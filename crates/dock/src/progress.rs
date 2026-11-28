@@ -4,6 +4,7 @@ use gtk4::prelude::*;
 use gtk4::{DrawingArea, Overlay};
 use libadwaita as adw;
 use malus_de_common::config::{DockAppConfig, NotificationsConfig};
+use malus_de_common::i18n::t;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -1025,7 +1026,7 @@ fn browser_display_meta(app_uri: &str) -> (&'static str, &'static str, &'static 
     } else if norm.contains("opera") {
         ("Opera", "opera", "opera")
     } else {
-        ("Descargas", "folder-download-symbolic", "malus-de-dock")
+        (t("dock.downloads"), "folder-download-symbolic", "malus-de-dock")
     }
 }
 
@@ -1443,7 +1444,7 @@ fn send_download_completed_notification(app_uri: &str, final_path: &Path, size_b
     let filename = final_path
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("Archivo descargado");
+        .unwrap_or_else(|| t("dock.downloaded_file"));
     let body = if size_bytes > 0 {
         format!("{} ({})", filename, format_download_size(size_bytes))
     } else {
@@ -1465,7 +1466,7 @@ fn send_download_completed_notification(app_uri: &str, final_path: &Path, size_b
         app_name.to_variant(),
         0u32.to_variant(),
         app_icon.to_variant(),
-        "Descarga completada".to_variant(),
+        t("dock.download_completed").to_variant(),
         body.to_variant(),
         actions.to_variant(),
         hints.end(),

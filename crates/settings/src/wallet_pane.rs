@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label, Orientation,
     PolicyType, Popover, ScrolledWindow, StringList, Window,
@@ -14,7 +15,6 @@ use crate::wifi_pane::{
 };
 
 pub const WALLET_PANEL_ID: &str = "wallet";
-pub const WALLET_PANEL_TITLE: &str = "Wallet";
 
 #[derive(Clone, Copy)]
 enum DetailFieldKind {
@@ -26,25 +26,25 @@ enum DetailFieldKind {
 impl DetailFieldKind {
     fn modal_title(self) -> &'static str {
         match self {
-            Self::Shipping => "Agregar domicilio de envío",
-            Self::Email => "Agregar correo electrónico",
-            Self::Phone => "Agregar teléfono",
+            Self::Shipping => t("settings_wallet.add_shipping_title"),
+            Self::Email => t("settings_wallet.add_email_title"),
+            Self::Phone => t("settings_wallet.add_phone_title"),
         }
     }
 
     fn placeholder(self) -> &'static str {
         match self {
-            Self::Shipping => "Ej. Av. Reforma 120, Ciudad de México",
-            Self::Email => "Ej. nombre@dominio.com",
-            Self::Phone => "Ej. 55 1234 5678",
+            Self::Shipping => t("settings_wallet.shipping_placeholder"),
+            Self::Email => t("settings_wallet.email_placeholder"),
+            Self::Phone => t("settings_wallet.phone_placeholder"),
         }
     }
 
     fn add_option_label(self) -> &'static str {
         match self {
-            Self::Shipping => "Agregar domicilio...",
-            Self::Email => "Agregar correo...",
-            Self::Phone => "Agregar teléfono...",
+            Self::Shipping => t("settings_wallet.add_shipping_option"),
+            Self::Email => t("settings_wallet.add_email_option"),
+            Self::Phone => t("settings_wallet.add_phone_option"),
         }
     }
 }
@@ -52,7 +52,7 @@ impl DetailFieldKind {
 fn build_detail_options(values: &[String], kind: DetailFieldKind) -> Vec<String> {
     let mut out = Vec::new();
     if values.is_empty() {
-        out.push("Sin configurar".to_string());
+        out.push(t("settings_wallet.not_configured").to_string());
     } else {
         out.extend(values.iter().cloned());
     }
@@ -104,8 +104,8 @@ fn show_add_detail_value_modal(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (save_wrap, save_btn) = make_squircle_button("Guardar", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (save_wrap, save_btn) = make_squircle_button(t("common.save"), true, None);
     actions.append(&cancel_wrap);
     actions.append(&save_wrap);
     root.append(&actions);
@@ -184,7 +184,7 @@ fn show_autofill_cards_modal(
         .build();
     hdr_row.append(
         &Label::builder()
-            .label("Tarjetas en Autorrelleno")
+            .label(t("settings_wallet.autofill_cards"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -195,9 +195,7 @@ fn show_autofill_cards_modal(
     root.append(
         &Label::builder()
             .label(
-                "Por seguridad, Malus DE guarda únicamente el alias, marca, titular, vencimiento \
-                 y últimos 4 dígitos. El autorrelleno automático en navegador se integrará con el \
-                 navegador nativo.",
+                t("settings_wallet.autofill_modal_desc"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -219,17 +217,17 @@ fn show_autofill_cards_modal(
         .build();
     form_card.append(
         &Label::builder()
-            .label("Agregar tarjeta de autorrelleno")
+            .label(t("settings_wallet.add_autofill_card_heading"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     let label_ent = Entry::builder()
-        .placeholder_text("Alias (ej. Débito personal)")
+        .placeholder_text(t("settings_wallet.card_alias_placeholder"))
         .css_classes(["sidebar-search"])
         .build();
     let num_ent = Entry::builder()
-        .placeholder_text("Número o últimos 4 dígitos (solo se guardan los últimos 4)")
+        .placeholder_text(t("settings_wallet.card_number_placeholder"))
         .css_classes(["sidebar-search"])
         .build();
     let row_meta = GtkBox::builder()
@@ -237,12 +235,12 @@ fn show_autofill_cards_modal(
         .spacing(8)
         .build();
     let holder_ent = Entry::builder()
-        .placeholder_text("Titular")
+        .placeholder_text(t("settings_wallet.card_holder_placeholder"))
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
     let exp_ent = Entry::builder()
-        .placeholder_text("MM/AA")
+        .placeholder_text(t("settings_wallet.card_expiry_placeholder"))
         .css_classes(["sidebar-search"])
         .width_request(92)
         .build();
@@ -255,7 +253,7 @@ fn show_autofill_cards_modal(
         .visible(false)
         .build();
 
-    let (add_card_wrap, add_card_btn) = make_squircle_button("Agregar tarjeta", false, None);
+    let (add_card_wrap, add_card_btn) = make_squircle_button(t("settings_wallet.add_card_btn"), false, None);
     let add_btn_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
@@ -298,7 +296,7 @@ fn show_autofill_cards_modal(
                     .build();
                 empty.append(
                     &Label::builder()
-                        .label("No hay tarjetas guardadas en Autorrelleno.")
+                        .label(t("settings_wallet.autofill_empty"))
                         .css_classes(["card-section-sub"])
                         .xalign(0.0)
                         .build(),
@@ -339,7 +337,7 @@ fn show_autofill_cards_modal(
                     sub_parts.push(card.holder.clone());
                 }
                 if !card.expiry.is_empty() {
-                    sub_parts.push(format!("Vence {}", card.expiry));
+                    sub_parts.push(tf("settings_wallet.card_expires", &[("expiry", &card.expiry)]));
                 }
                 if !sub_parts.is_empty() {
                     col.append(
@@ -350,7 +348,7 @@ fn show_autofill_cards_modal(
                             .build(),
                     );
                 }
-                let (del_wrap, del_btn) = make_squircle_button("Eliminar", false, None);
+                let (del_wrap, del_btn) = make_squircle_button(t("common.delete"), false, None);
                 let cfg_d = cfg_c.clone();
                 let id_d = card.id.clone();
                 let ch_d = on_ch.clone();
@@ -386,7 +384,7 @@ fn show_autofill_cards_modal(
                 .filter(|c| c.is_ascii_digit())
                 .collect();
             if digits.len() < 4 {
-                fb_lbl.set_label("Introduce al menos los últimos 4 dígitos de la tarjeta.");
+                fb_lbl.set_label(t("settings_wallet.err_min_4_digits"));
                 fb_lbl.set_visible(true);
                 return;
             }
@@ -453,7 +451,7 @@ fn show_wallet_privacy_modal(parent: &ApplicationWindow) {
     );
     root.append(
         &Label::builder()
-            .label("Wallet y la privacidad")
+            .label(t("settings_wallet.privacy_modal_title"))
             .css_classes(["card-section-title"])
             .halign(Align::Center)
             .build(),
@@ -461,10 +459,7 @@ fn show_wallet_privacy_modal(parent: &ApplicationWindow) {
     root.append(
         &Label::builder()
             .label(
-                "Tus domicilios de envío, correos, teléfonos y metadatos de tarjetas en Autorrelleno \
-                 se almacenan localmente en ~/.config/malus-de/wallet.toml y nunca se envían a \
-                 servidores externos. Por seguridad nunca se almacenan números completos de tarjeta \
-                 ni códigos CVV en texto plano.",
+                t("settings_wallet.privacy_modal_body"),
             )
             .css_classes(["card-section-sub"])
             .justify(gtk4::Justification::Center)
@@ -512,7 +507,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     // ========================================================
     pane.append(
         &Label::builder()
-            .label("Tarjetas de pago")
+            .label(t("settings_wallet.section_payment_cards"))
             .css_classes(["wifi-section-heading"])
             .xalign(0.0)
             .build(),
@@ -536,13 +531,13 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         .build();
     pay_left.append(
         &Label::builder()
-            .label("Tarjeta de crédito o débito")
+            .label(t("settings_wallet.credit_debit_card"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     pay_left.append(&make_pending_badge());
-    let (add_pay_wrap, add_pay_btn) = make_squircle_button("Agregar tarjeta...", false, None);
+    let (add_pay_wrap, add_pay_btn) = make_squircle_button(t("settings_wallet.add_card_ellipsis_btn"), false, None);
     add_pay_btn.set_sensitive(false);
     pay_row.append(&pay_left);
     pay_row.append(&add_pay_wrap);
@@ -566,7 +561,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         .build();
     autofill_row.append(
         &Label::builder()
-            .label("Tarjetas en Autorrelleno")
+            .label(t("settings_wallet.autofill_cards"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
@@ -596,8 +591,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     pane.append(
         &Label::builder()
             .label(
-                "Los datos guardados de tus tarjetas de débito y crédito utilizados para \
-                 autorrellenar formularios y sitios web.",
+                t("settings_wallet.autofill_cards_footnote"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -612,7 +606,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     // ========================================================
     pane.append(
         &Label::builder()
-            .label("Detalles de pago")
+            .label(t("settings_wallet.section_payment_details"))
             .css_classes(["wifi-section-heading"])
             .xalign(0.0)
             .margin_top(6)
@@ -632,7 +626,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         .build();
     tx_hdr.append(
         &Label::builder()
-            .label("Valores predeterminados de transacción")
+            .label(t("settings_wallet.transaction_defaults_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -640,9 +634,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     tx_hdr.append(
         &Label::builder()
             .label(
-                "Elige la información del modo de pago predeterminado que quieres usar cuando \
-                 hagas compras. Las direcciones y opciones pueden cambiarse al momento de la \
-                 transacción.",
+                t("settings_wallet.transaction_defaults_desc"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -666,7 +658,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
                 .build(),
         );
         let dd = DropDown::builder()
-            .model(&StringList::new(&["Sin configurar"]))
+            .model(&StringList::new(&[t("settings_wallet.not_configured")]))
             .selected(0)
             .valign(Align::Center)
             .css_classes(["wifi-compact-dropdown"])
@@ -675,9 +667,9 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         (row, dd)
     };
 
-    let (ship_row, ship_dd) = make_detail_dd_row("Domicilio de envío");
-    let (email_row, email_dd) = make_detail_dd_row("Correo electrónico");
-    let (phone_row, phone_dd) = make_detail_dd_row("Teléfono");
+    let (ship_row, ship_dd) = make_detail_dd_row(t("settings_wallet.shipping_address"));
+    let (email_row, email_dd) = make_detail_dd_row(t("settings_wallet.email_address"));
+    let (phone_row, phone_dd) = make_detail_dd_row(t("settings_wallet.phone_number"));
 
     tx_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     tx_card.append(&ship_row);
@@ -709,7 +701,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         .build();
     orders_title_row.append(
         &Label::builder()
-            .label("Agregar pedidos a Wallet")
+            .label(t("settings_wallet.add_orders_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -718,7 +710,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     orders_col.append(&orders_title_row);
     orders_col.append(
         &Label::builder()
-            .label("Los pedidos de los comercios participantes se agregarán automáticamente a Wallet.")
+            .label(t("settings_wallet.add_orders_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -746,8 +738,8 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         .margin_top(2)
         .build();
     let (privacy_wrap, privacy_btn) =
-        make_squircle_button("Consulta cómo se utiliza tu información...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Wallet");
+        make_squircle_button(t("settings_wallet.privacy_link_btn"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_wallet.help_tooltip"));
 
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
     let help_box = GtkBox::builder()
@@ -761,7 +753,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         .build();
     help_box.append(
         &Label::builder()
-            .label("Wallet")
+            .label(t("settings_wallet.title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -769,10 +761,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     help_box.append(
         &Label::builder()
             .label(
-                "Puedes administrar tarjetas en Autorrelleno y valores predeterminados de \
-                 envío, correo y teléfono localmente en wallet.toml. Los pagos con tarjeta \
-                 tokenizada y el seguimiento automático de pedidos están marcados como \
-                 «por implementar».",
+                t("settings_wallet.help_body"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)

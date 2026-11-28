@@ -210,7 +210,7 @@ pub fn current_username() -> String {
             }
         }
     }
-    std::env::var("USER").unwrap_or_else(|_| "Usuario".to_string())
+    std::env::var("USER").unwrap_or_else(|_| malus_de_common::i18n::t("session_lock.default_user").to_string())
 }
 
 /// Verifica la contraseña del usuario usando PAM (`system-auth` / `login`).

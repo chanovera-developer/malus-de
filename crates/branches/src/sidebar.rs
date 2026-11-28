@@ -4,6 +4,7 @@ use gtk4::{
     Align, Box as GtkBox, Button, DropTarget, GestureClick, Image, Label, ListBox, ListBoxRow,
     Orientation, PolicyType, Popover, ScrolledWindow,
 };
+use malus_de_common::i18n::{t, tf};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -122,8 +123,6 @@ impl Sidebar {
             .vexpand(false)
             .build();
 
-        let es = malus_de_common::is_spanish_locale();
-
         let home = std::env::var("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("/"));
@@ -131,7 +130,7 @@ impl Sidebar {
 
         // 0. Accesos superiores sin encabezado (Recientes y Compartidos, estilo Finder)
         let recents_row = create_virtual_row(
-            if es { "Recientes" } else { "Recents" },
+            t("branches.sidebar.recents"),
             "document-open-recent-symbolic",
             "target_recents",
         );
@@ -140,7 +139,7 @@ impl Sidebar {
 
         let mut default_removable_rows: Vec<(PathBuf, ListBoxRow)> = Vec::new();
 
-        let shared_title = if es { "Compartidos" } else { "Shared" };
+        let shared_title = t("branches.sidebar.shared");
         let shared_row = create_sidebar_row(
             shared_title,
             "folder-publicshare-symbolic",
@@ -160,10 +159,9 @@ impl Sidebar {
         default_removable_rows.push((shared_path, shared_row));
 
         // 1. Sección Favoritos
-        let favorites_header =
-            add_section_title(&list_box, if es { "Favoritos" } else { "Favorites" });
+        let favorites_header = add_section_title(&list_box, t("branches.sidebar.section_favorites"));
         attach_bookmark_drop_target(&favorites_header);
-        let apps_title = if es { "Aplicaciones" } else { "Applications" };
+        let apps_title = t("branches.sidebar.applications");
         let apps_row = create_virtual_row(
             apps_title,
             "system-software-install-symbolic",
@@ -189,65 +187,37 @@ impl Sidebar {
 
         let favorites = [
             SidebarEntry {
-                title: if es {
-                    "Escritorio".to_string()
-                } else {
-                    "Desktop".to_string()
-                },
+                title: t("branches.sidebar.desktop").to_string(),
                 icon_name: "user-desktop-symbolic",
                 path: desktop_path,
             },
             SidebarEntry {
-                title: if es {
-                    "Documentos".to_string()
-                } else {
-                    "Documents".to_string()
-                },
+                title: t("branches.sidebar.documents").to_string(),
                 icon_name: "folder-documents-symbolic",
                 path: docs_path,
             },
             SidebarEntry {
-                title: if es {
-                    "Descargas".to_string()
-                } else {
-                    "Downloads".to_string()
-                },
+                title: t("branches.sidebar.downloads").to_string(),
                 icon_name: "folder-download-symbolic",
                 path: downloads_path,
             },
             SidebarEntry {
-                title: if es {
-                    "Imágenes".to_string()
-                } else {
-                    "Pictures".to_string()
-                },
+                title: t("branches.sidebar.pictures").to_string(),
                 icon_name: "folder-pictures-symbolic",
                 path: pictures_path,
             },
             SidebarEntry {
-                title: if es {
-                    "Música".to_string()
-                } else {
-                    "Music".to_string()
-                },
+                title: t("branches.sidebar.music").to_string(),
                 icon_name: "folder-music-symbolic",
                 path: music_path,
             },
             SidebarEntry {
-                title: if es {
-                    "Vídeos".to_string()
-                } else {
-                    "Videos".to_string()
-                },
+                title: t("branches.sidebar.videos").to_string(),
                 icon_name: "folder-videos-symbolic",
                 path: videos_path,
             },
             SidebarEntry {
-                title: if es {
-                    "Proyectos".to_string()
-                } else {
-                    "Projects".to_string()
-                },
+                title: t("branches.sidebar.projects").to_string(),
                 icon_name: "folder-projects-symbolic",
                 path: projects_path,
             },
@@ -271,26 +241,20 @@ impl Sidebar {
         // 2. Sección Marcadores (personalizados por el usuario)
         let bookmarks_header = add_bookmarks_section_header(
             &list_box,
-            if es { "Marcadores" } else { "Bookmarks" },
+            t("branches.sidebar.section_bookmarks"),
             &get_current_folder,
         );
         attach_bookmark_drop_target(&bookmarks_header);
 
         // 3. Sección Ubicaciones (estilo macOS Finder: usuario, equipo, red, papelera)
         let locations_header =
-            add_section_title(&list_box, if es { "Ubicaciones" } else { "Locations" });
+            add_section_title(&list_box, t("branches.sidebar.section_locations"));
         attach_bookmark_drop_target(&locations_header);
         let home_label = home
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| {
-                if es {
-                    "Inicio".to_string()
-                } else {
-                    "Home".to_string()
-                }
-            });
+            .unwrap_or_else(|| t("branches.sidebar.home").to_string());
         let locations = [
             SidebarEntry {
                 title: home_label,
@@ -298,29 +262,17 @@ impl Sidebar {
                 path: home.clone(),
             },
             SidebarEntry {
-                title: if es {
-                    "Este Equipo".to_string()
-                } else {
-                    "This Computer".to_string()
-                },
+                title: t("branches.sidebar.this_computer").to_string(),
                 icon_name: "drive-harddisk-symbolic",
                 path: PathBuf::from("/"),
             },
             SidebarEntry {
-                title: if es {
-                    "Red".to_string()
-                } else {
-                    "Network".to_string()
-                },
+                title: t("branches.sidebar.network").to_string(),
                 icon_name: "network-workgroup-symbolic",
                 path: PathBuf::from("/mnt"),
             },
             SidebarEntry {
-                title: if es {
-                    "Papelera".to_string()
-                } else {
-                    "Trash".to_string()
-                },
+                title: t("branches.sidebar.trash").to_string(),
                 icon_name: "user-trash-symbolic",
                 path: trash_path,
             },
@@ -345,11 +297,11 @@ impl Sidebar {
                     crate::network::open_network_location(win.as_ref(), move |p| cb(p));
                 });
                 row.add_controller(click);
-                attach_network_context_menu(&row, es, &on_navigate);
+                attach_network_context_menu(&row, &on_navigate);
             } else if is_trash_entry {
                 attach_primary_and_middle_folder_nav(&row, &on_navigate, entry.path.clone());
                 attach_folder_drop_target(&row, entry.path, &on_files_dropped);
-                attach_trash_context_menu(&row, es);
+                attach_trash_context_menu(&row);
             } else {
                 let removable = if entry.path == home {
                     SidebarRemovalKind::DefaultEntry
@@ -377,7 +329,7 @@ impl Sidebar {
         let devices_anchor = devices_anchor.expect("locations no vacío");
 
         // 4. Sección Etiquetas (Tags)
-        let tags_header = add_section_title(&list_box, if es { "Etiquetas" } else { "Tags" });
+        let tags_header = add_section_title(&list_box, t("branches.sidebar.section_tags"));
         attach_bookmark_drop_target(&tags_header);
 
         // Manejador centralizado de activación de filas del ListBox
@@ -642,12 +594,11 @@ fn eject_volume(volume: &gio::Volume, parent: Option<gtk4::Window>) {
 }
 
 fn add_eject_button(row: &ListBoxRow, on_click: impl Fn() + 'static) {
-    let es = malus_de_common::is_spanish_locale();
     let btn = Button::builder()
         .icon_name("media-eject-symbolic")
         .has_frame(false)
         .valign(Align::Center)
-        .tooltip_text(if es { "Expulsar" } else { "Eject" })
+        .tooltip_text(t("branches.sidebar.eject_tooltip"))
         .css_classes(["branches-sidebar-eject-btn"])
         .build();
     btn.connect_clicked(move |_| on_click());
@@ -927,7 +878,7 @@ impl SidebarInner {
                     .iter()
                     .map(|def| crate::db::TagMetadata {
                         tag_id: def.id.to_string(),
-                        label: if es { def.label_es } else { def.label_en }.to_string(),
+                        label: def.label().to_string(),
                         color_id: def.id.to_string(),
                         hidden_in_sidebar: false,
                     })
@@ -1012,7 +963,6 @@ fn show_add_bookmark_popover(
     pointing_to: Option<(f64, f64)>,
     get_current_folder: &Rc<dyn Fn() -> PathBuf>,
 ) {
-    let es = malus_de_common::is_spanish_locale();
     let current = get_current_folder();
     let pop = Popover::builder()
         .has_arrow(false)
@@ -1032,11 +982,10 @@ fn show_add_bookmark_popover(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| current.to_string_lossy().into_owned());
-        let cur_lbl = if es {
-            format!("Añadir carpeta actual («{}»)", folder_name)
-        } else {
-            format!("Bookmark Current Folder (“{}”)", folder_name)
-        };
+        let cur_lbl = tf(
+            "branches.sidebar.bookmark_current_folder",
+            &[("folder", &folder_name)],
+        );
         let btn_cur = make_sidebar_menu_item(&cur_lbl);
         let pop_c = pop.downgrade();
         let cur_p = current;
@@ -1054,11 +1003,7 @@ fn show_add_bookmark_popover(
         vbox.append(&btn_cur);
     }
 
-    let btn_pick = make_sidebar_menu_item(if es {
-        "Elegir carpeta…"
-    } else {
-        "Choose Folder…"
-    });
+    let btn_pick = make_sidebar_menu_item(t("branches.sidebar.choose_folder"));
     let pop_p = pop.downgrade();
     let parent_for_dialog = anchor.clone().upcast::<gtk4::Widget>();
     btn_pick.connect_clicked(move |_| {
@@ -1066,11 +1011,7 @@ fn show_add_bookmark_popover(
             p.popdown();
         }
         let dialog = gtk4::FileDialog::builder()
-            .title(if es {
-                "Seleccionar carpeta para marcador"
-            } else {
-                "Select Folder to Bookmark"
-            })
+            .title(t("branches.sidebar.select_bookmark_folder_title"))
             .modal(true)
             .build();
         let win = parent_for_dialog
@@ -1101,11 +1042,7 @@ fn show_add_bookmark_popover(
         .unwrap_or(false);
     if has_hidden {
         vbox.append(&make_sidebar_menu_separator());
-        let btn_restore = make_sidebar_menu_item(if es {
-            "Restaurar barra lateral predeterminada"
-        } else {
-            "Restore Default Sidebar"
-        });
+        let btn_restore = make_sidebar_menu_item(t("branches.sidebar.restore_default_sidebar"));
         let pop_r = pop.downgrade();
         btn_restore.connect_clicked(move |_| {
             if let Some(p) = pop_r.upgrade() {
@@ -1129,7 +1066,6 @@ fn add_bookmarks_section_header(
     title: &str,
     get_current_folder: &Rc<dyn Fn() -> PathBuf>,
 ) -> ListBoxRow {
-    let es = malus_de_common::is_spanish_locale();
     let header_box = GtkBox::new(Orientation::Horizontal, 4);
     let label = Label::builder()
         .label(title)
@@ -1141,11 +1077,7 @@ fn add_bookmarks_section_header(
     let add_btn = Button::builder()
         .icon_name("list-add-symbolic")
         .has_frame(false)
-        .tooltip_text(if es {
-            "Añadir marcador"
-        } else {
-            "Add Bookmark"
-        })
+        .tooltip_text(t("branches.sidebar.add_bookmark_tooltip"))
         .css_classes(["branches-sidebar-add-btn"])
         .valign(Align::Center)
         .build();
@@ -1252,11 +1184,7 @@ fn dock_icon_for_sidebar_folder(sidebar_icon: &str) -> &'static str {
 
 fn applications_dock_app_config(title: &str) -> malus_de_common::config::DockAppConfig {
     let name = if title.trim().is_empty() {
-        if malus_de_common::is_spanish_locale() {
-            "Aplicaciones".to_string()
-        } else {
-            "Applications".to_string()
-        }
+        t("branches.sidebar.applications").to_string()
     } else {
         title.trim().to_string()
     };
@@ -1373,7 +1301,6 @@ fn attach_folder_context_menu(
         let Some(row_widget) = row_ref.upgrade() else {
             return;
         };
-        let es = malus_de_common::is_spanish_locale();
         let pop = Popover::builder()
             .has_arrow(false)
             .css_classes(["malus-popover-menu"])
@@ -1386,11 +1313,7 @@ fn attach_folder_context_menu(
         let vbox = GtkBox::new(Orientation::Vertical, 2);
 
         // 1. Abrir en una pestaña nueva
-        let new_tab_btn = make_sidebar_menu_item(if es {
-            "Abrir en una pestaña nueva"
-        } else {
-            "Open in New Tab"
-        });
+        let new_tab_btn = make_sidebar_menu_item(t("branches.menu.open_in_new_tab"));
         {
             let p_tab = pop.downgrade();
             let r_anchor = row_widget.downgrade();
@@ -1409,11 +1332,8 @@ fn attach_folder_context_menu(
         // 2. Mostrar en la carpeta contenedora
         if let Some(parent) = p_menu.parent() {
             let parent_path = parent.to_path_buf();
-            let enclosing_btn = make_sidebar_menu_item(if es {
-                "Mostrar en la carpeta contenedora"
-            } else {
-                "Show in Enclosing Folder"
-            });
+            let enclosing_btn =
+                make_sidebar_menu_item(t("branches.menu.show_in_enclosing_folder"));
             let p_enc = pop.downgrade();
             let nav = nav_menu.clone();
             enclosing_btn.connect_clicked(move |_| {
@@ -1428,11 +1348,7 @@ fn attach_folder_context_menu(
         // 3. Eliminar de la barra lateral (separado por divisores estilo Finder)
         if removal_kind != SidebarRemovalKind::None {
             vbox.append(&make_sidebar_menu_separator());
-            let remove_btn = make_sidebar_menu_item(if es {
-                "Eliminar de la barra lateral"
-            } else {
-                "Remove from Sidebar"
-            });
+            let remove_btn = make_sidebar_menu_item(t("branches.menu.remove_from_sidebar"));
             let p_rem = pop.downgrade();
             let target = p_menu.clone();
             remove_btn.connect_clicked(move |_| {
@@ -1460,11 +1376,7 @@ fn attach_folder_context_menu(
         vbox.append(&make_sidebar_menu_separator());
 
         // 4. Obtener información
-        let info_btn = make_sidebar_menu_item(if es {
-            "Obtener información"
-        } else {
-            "Get Info"
-        });
+        let info_btn = make_sidebar_menu_item(t("branches.menu.get_info"));
         {
             let p_info = pop.downgrade();
             let r_anchor = row_widget.downgrade();
@@ -1485,15 +1397,9 @@ fn attach_folder_context_menu(
         let dock_cfg = malus_de_common::config::DockConfig::load_or_create_default();
         let currently_pinned = is_folder_pinned_in_dock(&dock_cfg, &dock_app);
         let dock_label = if currently_pinned {
-            if es {
-                "Quitar del Dock"
-            } else {
-                "Remove from Dock"
-            }
-        } else if es {
-            "Agregar al Dock"
+            t("branches.menu.remove_from_dock")
         } else {
-            "Add to Dock"
+            t("branches.menu.add_to_dock")
         };
         let dock_btn = make_sidebar_menu_item(dock_label);
         {
@@ -1894,7 +1800,6 @@ fn attach_bookmark_context_menu(
         let Some(row_widget) = row_ref.upgrade() else {
             return;
         };
-        let es = malus_de_common::is_spanish_locale();
         let pop = Popover::builder()
             .has_arrow(false)
             .css_classes(["malus-popover-menu"])
@@ -1906,7 +1811,7 @@ fn attach_bookmark_context_menu(
 
         let vbox = GtkBox::new(Orientation::Vertical, 2);
 
-        let open_btn = make_sidebar_menu_item(if es { "Abrir" } else { "Open" });
+        let open_btn = make_sidebar_menu_item(t("branches.menu.open"));
         {
             let p_open = pop.downgrade();
             let target = folder_path.clone();
@@ -1921,11 +1826,8 @@ fn attach_bookmark_context_menu(
 
         if let Some(parent) = folder_path.parent() {
             let parent_path = parent.to_path_buf();
-            let enclosing_btn = make_sidebar_menu_item(if es {
-                "Mostrar en la carpeta contenedora"
-            } else {
-                "Show in Enclosing Folder"
-            });
+            let enclosing_btn =
+                make_sidebar_menu_item(t("branches.menu.show_in_enclosing_folder"));
             let p_enc = pop.downgrade();
             let nav = nav_cb.clone();
             enclosing_btn.connect_clicked(move |_| {
@@ -1939,11 +1841,7 @@ fn attach_bookmark_context_menu(
 
         vbox.append(&make_sidebar_menu_separator());
 
-        let remove_btn = make_sidebar_menu_item(if es {
-            "Eliminar de la barra lateral"
-        } else {
-            "Remove from Sidebar"
-        });
+        let remove_btn = make_sidebar_menu_item(t("branches.menu.remove_from_sidebar"));
         {
             let p_rem = pop.downgrade();
             let target = folder_path.clone();
@@ -1962,11 +1860,7 @@ fn attach_bookmark_context_menu(
 
         vbox.append(&make_sidebar_menu_separator());
 
-        let info_btn = make_sidebar_menu_item(if es {
-            "Obtener información"
-        } else {
-            "Get Info"
-        });
+        let info_btn = make_sidebar_menu_item(t("branches.menu.get_info"));
         {
             let p_info = pop.downgrade();
             let r_anchor = row_widget.downgrade();
@@ -2013,7 +1907,6 @@ fn attach_applications_row_handlers(
         let Some(row_widget) = row_ref.upgrade() else {
             return;
         };
-        let es = malus_de_common::is_spanish_locale();
         let pop = Popover::builder()
             .has_arrow(false)
             .css_classes(["malus-popover-menu"])
@@ -2026,11 +1919,7 @@ fn attach_applications_row_handlers(
         let vbox = GtkBox::new(Orientation::Vertical, 2);
 
         // 1. Abrir en una pestaña nueva
-        let new_tab_btn = make_sidebar_menu_item(if es {
-            "Abrir en una pestaña nueva"
-        } else {
-            "Open in New Tab"
-        });
+        let new_tab_btn = make_sidebar_menu_item(t("branches.menu.open_in_new_tab"));
         {
             let p_tab = pop.downgrade();
             let r_anchor = row_widget.downgrade();
@@ -2051,11 +1940,7 @@ fn attach_applications_row_handlers(
         } else {
             PathBuf::from("/")
         };
-        let enclosing_btn = make_sidebar_menu_item(if es {
-            "Mostrar en la carpeta contenedora"
-        } else {
-            "Show in Enclosing Folder"
-        });
+        let enclosing_btn = make_sidebar_menu_item(t("branches.menu.show_in_enclosing_folder"));
         {
             let p_enc = pop.downgrade();
             let nav = nav_menu.clone();
@@ -2070,11 +1955,7 @@ fn attach_applications_row_handlers(
 
         // 3. Eliminar de la barra lateral
         vbox.append(&make_sidebar_menu_separator());
-        let remove_btn = make_sidebar_menu_item(if es {
-            "Eliminar de la barra lateral"
-        } else {
-            "Remove from Sidebar"
-        });
+        let remove_btn = make_sidebar_menu_item(t("branches.menu.remove_from_sidebar"));
         {
             let p_rem = pop.downgrade();
             remove_btn.connect_clicked(move |_| {
@@ -2095,11 +1976,7 @@ fn attach_applications_row_handlers(
         vbox.append(&make_sidebar_menu_separator());
 
         // 4. Obtener información
-        let info_btn = make_sidebar_menu_item(if es {
-            "Obtener información"
-        } else {
-            "Get Info"
-        });
+        let info_btn = make_sidebar_menu_item(t("branches.menu.get_info"));
         {
             let p_info = pop.downgrade();
             let r_anchor = row_widget.downgrade();
@@ -2119,15 +1996,9 @@ fn attach_applications_row_handlers(
         let dock_cfg = malus_de_common::config::DockConfig::load_or_create_default();
         let currently_pinned = is_folder_pinned_in_dock(&dock_cfg, &dock_app);
         let dock_label = if currently_pinned {
-            if es {
-                "Quitar del Dock"
-            } else {
-                "Remove from Dock"
-            }
-        } else if es {
-            "Agregar al Dock"
+            t("branches.menu.remove_from_dock")
         } else {
-            "Add to Dock"
+            t("branches.menu.add_to_dock")
         };
         let dock_btn = make_sidebar_menu_item(dock_label);
         {
@@ -2168,7 +2039,6 @@ fn attach_virtual_row_handlers(row: &ListBoxRow, cb: Rc<dyn Fn()>, new_tab_targe
     let cb_menu = cb.clone();
     right_click.connect_pressed(move |g, _n, x, y| {
         g.set_state(gtk4::EventSequenceState::Claimed);
-        let es = malus_de_common::is_spanish_locale();
         let pop = Popover::builder()
             .has_arrow(false)
             .css_classes(["malus-popover-menu"])
@@ -2180,7 +2050,7 @@ fn attach_virtual_row_handlers(row: &ListBoxRow, cb: Rc<dyn Fn()>, new_tab_targe
 
         let vbox = GtkBox::new(Orientation::Vertical, 2);
 
-        let open_btn = make_sidebar_menu_item(if es { "Abrir" } else { "Open" });
+        let open_btn = make_sidebar_menu_item(t("branches.menu.open"));
         {
             let p_open = pop.clone();
             let cb_open = cb_menu.clone();
@@ -2191,11 +2061,7 @@ fn attach_virtual_row_handlers(row: &ListBoxRow, cb: Rc<dyn Fn()>, new_tab_targe
         }
         vbox.append(&open_btn);
 
-        let new_tab_btn = make_sidebar_menu_item(if es {
-            "Abrir en nueva pestaña"
-        } else {
-            "Open in New Tab"
-        });
+        let new_tab_btn = make_sidebar_menu_item(t("branches.menu.open_in_new_tab"));
         {
             let p_tab = pop.clone();
             let r_anchor = row_ref.clone();
@@ -2298,7 +2164,7 @@ fn create_sidebar_row(
     row
 }
 
-fn attach_network_context_menu(row: &ListBoxRow, es: bool, on_navigate: &Rc<dyn Fn(PathBuf)>) {
+fn attach_network_context_menu(row: &ListBoxRow, on_navigate: &Rc<dyn Fn(PathBuf)>) {
     let click = GestureClick::new();
     click.set_button(gdk::BUTTON_SECONDARY);
     let row_ref = row.clone();
@@ -2316,11 +2182,7 @@ fn attach_network_context_menu(row: &ListBoxRow, es: bool, on_navigate: &Rc<dyn 
 
         let vbox = GtkBox::new(Orientation::Vertical, 2);
 
-        let connect_btn = make_sidebar_menu_item(if es {
-            "Conectar al servidor…"
-        } else {
-            "Connect to Server…"
-        });
+        let connect_btn = make_sidebar_menu_item(t("branches.menu.connect_to_server"));
         let anchor = row_ref.clone();
         let pop = popover.clone();
         connect_btn.connect_clicked(move |_| {
@@ -2330,11 +2192,7 @@ fn attach_network_context_menu(row: &ListBoxRow, es: bool, on_navigate: &Rc<dyn 
         vbox.append(&connect_btn);
 
         if let Some(gvfs_root) = crate::network::gvfs_mounts_root() {
-            let gvfs_btn = make_sidebar_menu_item(if es {
-                "Abrir carpeta de montajes GVfs"
-            } else {
-                "Open GVfs Mounts Folder"
-            });
+            let gvfs_btn = make_sidebar_menu_item(t("branches.menu.open_gvfs_mounts"));
             let pop2 = popover.clone();
             let nav_c = nav_ref.clone();
             gvfs_btn.connect_clicked(move |_| {
@@ -2350,7 +2208,7 @@ fn attach_network_context_menu(row: &ListBoxRow, es: bool, on_navigate: &Rc<dyn 
     row.add_controller(click);
 }
 
-fn attach_trash_context_menu(row: &ListBoxRow, es: bool) {
+fn attach_trash_context_menu(row: &ListBoxRow) {
     let click = GestureClick::new();
     click.set_button(gdk::BUTTON_SECONDARY);
     let row_ref = row.clone();
@@ -2366,11 +2224,7 @@ fn attach_trash_context_menu(row: &ListBoxRow, es: bool) {
         popover.connect_closed(|p| p.unparent());
 
         let vbox = GtkBox::new(Orientation::Vertical, 2);
-        let empty_btn = make_sidebar_menu_item(if es {
-            "Vaciar Papelera…"
-        } else {
-            "Empty Trash…"
-        });
+        let empty_btn = make_sidebar_menu_item(t("branches.menu.empty_trash_ellipsis"));
         let anchor = row_ref.clone();
         let pop = popover.clone();
         empty_btn.connect_clicked(move |_| {
@@ -2455,17 +2309,12 @@ fn show_delete_tag_dialog(
     tag_label: &str,
     on_changed: &Rc<dyn Fn()>,
 ) {
-    let es = malus_de_common::is_spanish_locale();
     let mut builder = gtk4::Window::builder()
         .modal(true)
         .resizable(false)
         .destroy_with_parent(true)
         .default_width(360)
-        .title(if es {
-            format!("¿Eliminar la etiqueta “{}”?", tag_label)
-        } else {
-            format!("Delete Tag “{}”?", tag_label)
-        });
+        .title(tf("branches.dialogs.delete_tag_title", &[("tag", tag_label)]));
     if let Some(w) = parent_win {
         builder = builder.transient_for(w);
     }
@@ -2478,17 +2327,7 @@ fn show_delete_tag_dialog(
     vbox.set_margin_end(18);
 
     let body = Label::builder()
-        .label(if es {
-            format!(
-                "Esta acción quitará la etiqueta «{}» de todos los archivos y la eliminará de la barra lateral.",
-                tag_label
-            )
-        } else {
-            format!(
-                "This will remove the “{}” tag from all files and delete it from the sidebar.",
-                tag_label
-            )
-        })
+        .label(tf("branches.dialogs.delete_tag_body", &[("tag", tag_label)]))
         .wrap(true)
         .xalign(0.0)
         .build();
@@ -2496,9 +2335,9 @@ fn show_delete_tag_dialog(
 
     let btns = GtkBox::new(Orientation::Horizontal, 8);
     btns.set_halign(Align::End);
-    let cancel_btn = Button::with_label(if es { "Cancelar" } else { "Cancel" });
+    let cancel_btn = Button::with_label(t("branches.dialogs.cancel"));
     let delete_btn = Button::builder()
-        .label(if es { "Eliminar" } else { "Delete" })
+        .label(t("branches.dialogs.delete"))
         .css_classes(["destructive-action"])
         .build();
     btns.append(&cancel_btn);
@@ -2536,17 +2375,12 @@ fn show_rename_tag_dialog(
     current_label: &str,
     on_changed: &Rc<dyn Fn()>,
 ) {
-    let es = malus_de_common::is_spanish_locale();
     let mut builder = gtk4::Window::builder()
         .modal(true)
         .resizable(false)
         .destroy_with_parent(true)
         .default_width(340)
-        .title(if es {
-            "Renombrar etiqueta"
-        } else {
-            "Rename Tag"
-        });
+        .title(t("branches.dialogs.rename_tag_title"));
     if let Some(w) = parent_win {
         builder = builder.transient_for(w);
     }
@@ -2564,9 +2398,9 @@ fn show_rename_tag_dialog(
 
     let btns = GtkBox::new(Orientation::Horizontal, 8);
     btns.set_halign(Align::End);
-    let cancel_btn = Button::with_label(if es { "Cancelar" } else { "Cancel" });
+    let cancel_btn = Button::with_label(t("branches.dialogs.cancel"));
     let save_btn = Button::builder()
-        .label(if es { "Renombrar" } else { "Rename" })
+        .label(t("branches.dialogs.rename"))
         .css_classes(["suggested-action"])
         .build();
     btns.append(&cancel_btn);
@@ -2631,7 +2465,6 @@ fn attach_tag_context_menu(
         let Some(row_widget) = row_ref.upgrade() else {
             return;
         };
-        let es = malus_de_common::is_spanish_locale();
         let pop = Popover::builder()
             .has_arrow(false)
             .css_classes(["malus-popover-menu"])
@@ -2644,11 +2477,7 @@ fn attach_tag_context_menu(
         let vbox = GtkBox::new(Orientation::Vertical, 2);
 
         // 1. Abrir en una pestaña nueva
-        let new_tab_btn = make_sidebar_menu_item(if es {
-            "Abrir en una pestaña nueva"
-        } else {
-            "Open in New Tab"
-        });
+        let new_tab_btn = make_sidebar_menu_item(t("branches.menu.open_in_new_tab"));
         {
             let p_tab = pop.downgrade();
             let r_anchor = row_widget.downgrade();
@@ -2667,11 +2496,7 @@ fn attach_tag_context_menu(
         vbox.append(&make_sidebar_menu_separator());
 
         // 2. Eliminar de la barra lateral
-        let remove_sidebar_btn = make_sidebar_menu_item(if es {
-            "Eliminar de la barra lateral"
-        } else {
-            "Remove from Sidebar"
-        });
+        let remove_sidebar_btn = make_sidebar_menu_item(t("branches.menu.remove_from_sidebar"));
         {
             let p_rem = pop.downgrade();
             let tid = tag_id.clone();
@@ -2687,12 +2512,11 @@ fn attach_tag_context_menu(
         }
         vbox.append(&remove_sidebar_btn);
 
-        // 3. Eliminar etiqueta “<Nombre>”...
-        let delete_tag_btn = make_sidebar_menu_item(&if es {
-            format!("Eliminar etiqueta “{}”...", tag_label)
-        } else {
-            format!("Delete Tag “{}”...", tag_label)
-        });
+        // 3. Eliminar etiqueta “<Nombre>”…
+        let delete_tag_btn = make_sidebar_menu_item(&tf(
+            "branches.menu.delete_tag_ellipsis",
+            &[("tag", &tag_label)],
+        ));
         {
             let p_del = pop.downgrade();
             let r_anchor = row_widget.downgrade();
@@ -2715,11 +2539,10 @@ fn attach_tag_context_menu(
         vbox.append(&make_sidebar_menu_separator());
 
         // 4. Renombrar “<Nombre>”
-        let rename_btn = make_sidebar_menu_item(&if es {
-            format!("Renombrar “{}”", tag_label)
-        } else {
-            format!("Rename “{}”", tag_label)
-        });
+        let rename_btn = make_sidebar_menu_item(&tf(
+            "branches.menu.rename_quoted",
+            &[("name", &tag_label)],
+        ));
         {
             let p_ren = pop.downgrade();
             let r_anchor = row_widget.downgrade();
@@ -2742,8 +2565,7 @@ fn attach_tag_context_menu(
         vbox.append(&make_sidebar_menu_separator());
 
         // 5. Selector de color de etiqueta (Sin color + 7 colores estándar)
-        let no_color_btn =
-            make_tag_color_menu_item("none", if es { "Sin color" } else { "No Color" });
+        let no_color_btn = make_tag_color_menu_item("none", t("branches.sidebar.tag_no_color"));
         {
             let p_col = pop.downgrade();
             let tid = tag_id.clone();
@@ -2762,8 +2584,7 @@ fn attach_tag_context_menu(
         vbox.append(&no_color_btn);
 
         for def in crate::db::TAG_CATALOG.iter() {
-            let color_btn =
-                make_tag_color_menu_item(def.id, if es { def.label_es } else { def.label_en });
+            let color_btn = make_tag_color_menu_item(def.id, def.label());
             let p_col = pop.downgrade();
             let tid = tag_id.clone();
             let cid = def.id.to_string();

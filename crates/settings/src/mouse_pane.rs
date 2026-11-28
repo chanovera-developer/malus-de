@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::t;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, DropDown, Image,
     Label, Orientation, Popover, Scale, Stack, StackTransitionType, StringList, Window,
@@ -16,23 +17,26 @@ use crate::wifi_pane::{
 };
 
 pub const MOUSE_PANEL_ID: &str = "mouse";
-pub const MOUSE_PANEL_TITLE: &str = "Mouse";
 
 /// Mapeo de los 10 pasos del deslizador «Velocidad del cursor» (0..=9) a velocidad libinput (-1.0..=1.0).
 const MOUSE_CURSOR_SPEEDS: [f64; 10] = [-0.75, -0.55, -0.35, -0.18, 0.0, 0.16, 0.34, 0.52, 0.70, 0.88];
 
 const SECONDARY_CLICK_OPTIONS: &[&str] = &[
-    "Desactivado",
-    "Hacer clic en el lado derecho",
-    "Hacer clic en el lado izquierdo",
+    "settings_mouse.opt_off",
+    "settings_mouse.sec_click_right",
+    "settings_mouse.sec_click_left",
 ];
 
 const SWIPE_PAGES_OPTIONS: &[&str] = &[
-    "Desactivado",
-    "Ir a la izquierda o la derecha con 1 dedo",
-    "Ir a la izquierda o la derecha con 2 dedos",
-    "Deslizar con 1 o 2 dedos",
+    "settings_mouse.opt_off",
+    "settings_mouse.swipe_pages_1",
+    "settings_mouse.swipe_pages_2",
+    "settings_mouse.swipe_pages_1_or_2",
 ];
+
+fn translate_opts(keys: &[&str]) -> Vec<&'static str> {
+    keys.iter().map(|k| t(k)).collect()
+}
 
 fn speed_to_slider_idx(speed: f64) -> f64 {
     MOUSE_CURSOR_SPEEDS
@@ -116,7 +120,7 @@ fn probe_wireless_mouse_battery() -> Option<(String, u8)> {
                         .ok()
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "Mouse inalámbrico".to_string());
+                        .unwrap_or_else(|| t("settings_mouse.wireless_mouse_fallback").to_string());
                     return Some((model, pct.min(100)));
                 }
             }
@@ -151,7 +155,7 @@ fn probe_wireless_mouse_battery() -> Option<(String, u8)> {
         }
         if let Some(p) = pct {
             if model.is_empty() {
-                model = "Mouse Bluetooth".to_string();
+                model = t("settings_mouse.bluetooth_mouse_fallback").to_string();
             }
             return Some((model, p));
         }
@@ -532,7 +536,7 @@ fn open_advanced_mouse_modal(
     on_apply: Rc<dyn Fn()>,
 ) {
     let dialog = Window::builder()
-        .title("Avanzado")
+        .title(t("settings_mouse.advanced_modal_title"))
         .transient_for(parent)
         .modal(true)
         .default_width(480)
@@ -555,9 +559,9 @@ fn open_advanced_mouse_modal(
         .build();
 
     let (accel_row, accel_sw) = make_switch_row(
-        "Aceleración del puntero",
+        t("settings_mouse.pointer_accel_title"),
         Some(
-            "Si se activa, el puntero se desplazará más rápido al realizar movimientos rápidos con el mouse, y con más precisión al realizar movimientos lentos.",
+            t("settings_mouse.pointer_accel_sub"),
         ),
         input_cfg.borrow().mouse_pointer_acceleration,
         false,
@@ -572,7 +576,7 @@ fn open_advanced_mouse_modal(
         .halign(Align::End)
         .build();
     let done_btn = Button::builder()
-        .label("Listo")
+        .label(t("settings_mouse.done_btn"))
         .css_classes(["suggested-action"])
         .build();
     btn_row.append(&done_btn);
@@ -647,12 +651,12 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
         .build();
 
     let tab_point_btn = Button::builder()
-        .label("Señalamiento y clic")
+        .label(t("settings_mouse.tab_point_click"))
         .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
         .hexpand(true)
         .build();
     let tab_gestures_btn = Button::builder()
-        .label("Más gestos")
+        .label(t("settings_mouse.tab_more_gestures"))
         .css_classes(["bat-seg-tab"])
         .hexpand(true)
         .build();
@@ -680,7 +684,7 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
 
     // Velocidad del cursor (EN VIVO -> libinput accel speed + GSettings)
     let speed_row = make_card_row();
-    speed_row.append(&make_title_col("Velocidad del cursor", None, false));
+    speed_row.append(&make_title_col(t("settings_mouse.tracking_speed"), None, false));
     let speed_ctrl = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
@@ -712,7 +716,7 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
         .build();
     speed_marks.append(
         &Label::builder()
-            .label("Lenta")
+            .label(t("settings_mouse.slow"))
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["card-section-sub"])
@@ -720,7 +724,7 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
     );
     speed_marks.append(
         &Label::builder()
-            .label("Rápida")
+            .label(t("settings_mouse.fast"))
             .halign(Align::End)
             .css_classes(["card-section-sub"])
             .build(),
@@ -733,8 +737,8 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
 
     // Desplazamiento natural (EN VIVO -> libinput natural scroll + GSettings)
     let (nat_scroll_row, nat_scroll_sw) = make_switch_row(
-        "Desplazamiento natural",
-        Some("El contenido sigue el movimiento del dedo"),
+        t("settings_mouse.natural_scroll_title"),
+        Some(t("settings_mouse.natural_scroll_sub")),
         input_cfg.borrow().mouse_natural_scrolling,
         false,
     );
@@ -742,9 +746,10 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
     point_card_box.append(&make_row_divider());
 
     // Clic secundario (EN VIVO -> libinput left-handed + GSettings)
+    let sec_click_opts = translate_opts(SECONDARY_CLICK_OPTIONS);
     let (sec_click_row, sec_click_dd) = make_dropdown_row(
-        "Clic secundario",
-        SECONDARY_CLICK_OPTIONS,
+        t("settings_mouse.secondary_click_title"),
+        &sec_click_opts,
         secondary_click_to_idx(&input_cfg.borrow().mouse_secondary_click),
         false,
     );
@@ -753,8 +758,8 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
 
     // Zoom inteligente — Magic Mouse -> por implementar
     let (smart_zoom_row, smart_zoom_sw) = make_switch_row(
-        "Zoom inteligente",
-        Some("Presionar dos veces con 1 dedo"),
+        t("settings_mouse.smart_zoom_title"),
+        Some(t("settings_mouse.smart_zoom_sub")),
         mouse_prefs.borrow().smart_zoom,
         true,
     );
@@ -773,9 +778,10 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
         .build();
 
     // Cambiar de página — por implementar
+    let swipe_pages_opts = translate_opts(SWIPE_PAGES_OPTIONS);
     let (pages_row, pages_dd) = make_dropdown_row(
-        "Cambiar de página",
-        SWIPE_PAGES_OPTIONS,
+        t("settings_mouse.swipe_pages_title"),
+        &swipe_pages_opts,
         mouse_prefs.borrow().swipe_pages_idx as u32,
         true,
     );
@@ -784,8 +790,8 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
 
     // Cambiar entre apps en pantalla completa — por implementar
     let (fs_apps_row, fs_apps_sw) = make_switch_row(
-        "Cambiar entre apps en pantalla completa",
-        Some("Ir a la izquierda o la derecha con 2 dedos"),
+        t("settings_mouse.fullscreen_apps_title"),
+        Some(t("settings_mouse.swipe_pages_2")),
         mouse_prefs.borrow().swipe_fullscreen_apps,
         true,
     );
@@ -794,8 +800,8 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
 
     // Mission Control (presionar dos veces con 2 dedos en Magic Mouse) — por implementar
     let (mc_row, mc_sw) = make_switch_row(
-        "Mission Control",
-        Some("Presionar dos veces con 2 dedos"),
+        t("settings_mouse.mission_control_title"),
+        Some(t("settings_mouse.mission_control_sub")),
         mouse_prefs.borrow().mission_control_double_tap,
         true,
     );
@@ -815,13 +821,13 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
         .margin_top(2)
         .build();
 
-    let (adv_wrap, adv_btn) = make_squircle_button("Avanzado...", false, None);
-    let (bt_wrap, bt_btn) = make_squircle_button("Configurar mouse Bluetooth...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Mouse");
+    let (adv_wrap, adv_btn) = make_squircle_button(t("settings_mouse.advanced_btn"), false, None);
+    let (bt_wrap, bt_btn) = make_squircle_button(t("settings_mouse.setup_bt_btn"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_mouse.help_tooltip"));
     let help_pop = Popover::builder().has_arrow(true).build();
     let help_lbl = Label::builder()
         .label(
-            "Ajusta la velocidad del cursor, el desplazamiento natural, el clic secundario (diestro/zurdo) y la aceleración del puntero.\n\nLos controles compatibles con libinput se aplican en tiempo real en Malus DE.",
+            t("settings_mouse.help_body"),
         )
         .wrap(true)
         .max_width_chars(38)

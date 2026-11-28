@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::t;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label,
     Orientation, PolicyType, Popover, Scale, ScrolledWindow, StringList, Window,
@@ -24,36 +25,52 @@ const REPEAT_DELAYS_MS: [i32; 6] = [1000, 750, 550, 400, 280, 200];
 const XKB_LAYOUTS: &[(&str, &str, &str)] = &[
     (
         "latam",
-        "Latinoamericano",
-        "Español (Latinoamérica) · ñ, acentos muertos, ¿¡ y @ en AltGr+Q",
+        "settings_keyboard.layout_latam_label",
+        "settings_keyboard.layout_latam_desc",
     ),
     (
         "es",
-        "Español (España)",
-        "Distribución ISO española · ç, ñ y @ en AltGr+2",
+        "settings_keyboard.layout_es_label",
+        "settings_keyboard.layout_es_desc",
     ),
     (
         "us",
-        "Inglés (EE. UU.)",
-        "Distribución ANSI estadounidense estándar",
+        "settings_keyboard.layout_us_label",
+        "settings_keyboard.layout_us_desc",
     ),
-    ("fr", "Francés", "Distribución AZERTY francesa"),
-    ("de", "Alemán", "Distribución QWERTZ alemana"),
-    ("br", "Portugués (Brasil)", "Distribución ABNT2 brasileña"),
-    ("it", "Italiano", "Distribución italiana estándar"),
+    (
+        "fr",
+        "settings_keyboard.layout_fr_label",
+        "settings_keyboard.layout_fr_desc",
+    ),
+    (
+        "de",
+        "settings_keyboard.layout_de_label",
+        "settings_keyboard.layout_de_desc",
+    ),
+    (
+        "br",
+        "settings_keyboard.layout_br_label",
+        "settings_keyboard.layout_br_desc",
+    ),
+    (
+        "it",
+        "settings_keyboard.layout_it_label",
+        "settings_keyboard.layout_it_desc",
+    ),
 ];
 
 const SYSTEM_SHORTCUTS: &[(&str, &str)] = &[
-    ("Super + Espacio", "Abrir Canopy (búsqueda universal)"),
-    ("Super + Tab / Alt + Tab", "Cambiar entre aplicaciones abiertas"),
-    ("Super + ↑ / Ctrl + ↑", "Abrir Mission Control"),
-    ("Super + L / Ctrl + Cmd + Q", "Bloquear pantalla"),
-    ("Super + Shift + 3", "Captura de pantalla completa"),
-    ("Super + Shift + 4", "Captura de área o ventana"),
-    ("Super + Shift + 5", "Panel de captura y grabación"),
-    ("Super + W / Alt + F4", "Cerrar ventana activa"),
-    ("Super + M", "Minimizar ventana activa"),
-    ("Super + ,", "Abrir Ajustes del Sistema"),
+    ("settings_keyboard.shortcut_canopy_keys", "settings_keyboard.shortcut_canopy_desc"),
+    ("settings_keyboard.shortcut_switcher_keys", "settings_keyboard.shortcut_switcher_desc"),
+    ("settings_keyboard.shortcut_mission_keys", "settings_keyboard.shortcut_mission_desc"),
+    ("settings_keyboard.shortcut_lock_keys", "settings_keyboard.shortcut_lock_desc"),
+    ("settings_keyboard.shortcut_shot_full_keys", "settings_keyboard.shortcut_shot_full_desc"),
+    ("settings_keyboard.shortcut_shot_area_keys", "settings_keyboard.shortcut_shot_area_desc"),
+    ("settings_keyboard.shortcut_shot_panel_keys", "settings_keyboard.shortcut_shot_panel_desc"),
+    ("settings_keyboard.shortcut_close_keys", "settings_keyboard.shortcut_close_desc"),
+    ("settings_keyboard.shortcut_minimize_keys", "settings_keyboard.shortcut_minimize_desc"),
+    ("settings_keyboard.shortcut_settings_keys", "settings_keyboard.shortcut_settings_desc"),
 ];
 
 fn repeat_rate_to_slider_idx(rate: i32) -> f64 {
@@ -142,7 +159,7 @@ fn write_kbd_backlight_pct(dir: &std::path::Path, pct: u8) {
 }
 
 fn probe_microphone_sources() -> Vec<String> {
-    let mut sources = vec!["Automático".to_string()];
+    let mut sources = vec![t("settings_keyboard.mic_automatic").to_string()];
     if let Ok(out) = Command::new("pactl")
         .args(["-f", "text", "list", "sources"])
         .output()
@@ -187,7 +204,7 @@ fn show_input_sources_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>
 
     root.append(
         &Label::builder()
-            .label("Fuentes de entrada (XKB)")
+            .label(t("settings_keyboard.input_sources_modal_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -195,8 +212,7 @@ fn show_input_sources_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>
     root.append(
         &Label::builder()
             .label(
-                "Selecciona la distribución de teclado XKB activa en toda la sesión Wayland de \
-                 Malus DE.",
+                t("settings_keyboard.input_sources_modal_sub"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -233,14 +249,14 @@ fn show_input_sources_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>
             .build();
         col.append(
             &Label::builder()
-                .label(&format!("{label} ({code})"))
+                .label(&format!("{} ({code})", t(label)))
                 .css_classes(["wifi-row-title"])
                 .xalign(0.0)
                 .build(),
         );
         col.append(
             &Label::builder()
-                .label(*desc)
+                .label(t(desc))
                 .css_classes(["card-section-sub"])
                 .wrap(true)
                 .xalign(0.0)
@@ -295,7 +311,7 @@ fn show_input_sources_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>
 
     // Campo de prueba en vivo (conservado del panel original)
     let test_entry = Entry::builder()
-        .placeholder_text("Prueba en vivo: niño, canción, ¿qué tal?, @...")
+        .placeholder_text(t("settings_keyboard.live_test_placeholder"))
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
@@ -305,7 +321,7 @@ fn show_input_sources_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_keyboard.ok_btn"), true, None);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -335,14 +351,14 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
 
     root.append(
         &Label::builder()
-            .label("Atajos de teclado")
+            .label(t("settings_keyboard.shortcuts_modal_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     root.append(
         &Label::builder()
-            .label("Atajos activos en el compositor y entorno de Malus DE.")
+            .label(t("settings_keyboard.shortcuts_modal_sub"))
             .css_classes(["card-section-sub"])
             .xalign(0.0)
             .build(),
@@ -363,7 +379,7 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
             .build();
         row.append(
             &Label::builder()
-                .label(*desc)
+                .label(t(desc))
                 .css_classes(["wifi-row-title"])
                 .hexpand(true)
                 .xalign(0.0)
@@ -371,7 +387,7 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
         );
         row.append(
             &Label::builder()
-                .label(*keys)
+                .label(t(keys))
                 .css_classes(["card-section-sub"])
                 .halign(Align::End)
                 .build(),
@@ -384,7 +400,7 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_keyboard.ok_btn"), true, None);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -421,7 +437,7 @@ fn show_text_replacements_modal(
         .build();
     hdr.append(
         &Label::builder()
-            .label("Sustituciones de texto")
+            .label(t("settings_keyboard.text_repl_modal_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -432,8 +448,7 @@ fn show_text_replacements_modal(
     root.append(
         &Label::builder()
             .label(
-                "Define abreviaturas rápidas guardadas en keyboard.toml. La expansión automática \
-                 global mediante IME del sistema queda pendiente de implementar.",
+                t("settings_keyboard.text_repl_modal_sub"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -452,16 +467,16 @@ fn show_text_replacements_modal(
         .spacing(8)
         .build();
     let trig_ent = Entry::builder()
-        .placeholder_text("Reemplazar")
+        .placeholder_text(t("settings_keyboard.text_repl_trigger_placeholder"))
         .css_classes(["sidebar-search"])
         .width_request(115)
         .build();
     let repl_ent = Entry::builder()
-        .placeholder_text("Por texto...")
+        .placeholder_text(t("settings_keyboard.text_repl_with_placeholder"))
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
-    let (add_wrap, add_btn) = make_squircle_button("Agregar", false, None);
+    let (add_wrap, add_btn) = make_squircle_button(t("settings_keyboard.add_btn"), false, None);
     add_row.append(&trig_ent);
     add_row.append(&repl_ent);
     add_row.append(&add_wrap);
@@ -471,7 +486,7 @@ fn show_text_replacements_modal(
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_keyboard.ok_btn"), true, None);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -494,7 +509,7 @@ fn show_text_replacements_modal(
                     .build();
                 row.append(
                     &Label::builder()
-                        .label("No hay sustituciones de texto configuradas.")
+                        .label(t("settings_keyboard.text_repl_empty"))
                         .css_classes(["card-section-sub"])
                         .xalign(0.0)
                         .build(),
@@ -528,7 +543,7 @@ fn show_text_replacements_modal(
                         .ellipsize(gtk4::pango::EllipsizeMode::End)
                         .build(),
                 );
-                let (del_wrap, del_btn) = make_squircle_button("Quitar", false, None);
+                let (del_wrap, del_btn) = make_squircle_button(t("settings_keyboard.remove_btn"), false, None);
                 let p_d = prefs_c.clone();
                 let sl_d = slot_c.clone();
                 del_btn.connect_clicked(move |_| {
@@ -606,7 +621,7 @@ fn show_dictation_privacy_modal(parent: &ApplicationWindow) {
     );
     root.append(
         &Label::builder()
-            .label("Dictado y la privacidad")
+            .label(t("settings_keyboard.dictation_privacy_title"))
             .css_classes(["card-section-title"])
             .halign(Align::Center)
             .build(),
@@ -614,9 +629,7 @@ fn show_dictation_privacy_modal(parent: &ApplicationWindow) {
     root.append(
         &Label::builder()
             .label(
-                "El dictado por voz local para Malus DE está previsto mediante modelos locales \
-                 (Whisper / Vosk) sin envío obligatorio a la nube. Esta función está marcada como \
-                 «por implementar».",
+                t("settings_keyboard.dictation_privacy_body"),
             )
             .css_classes(["card-section-sub"])
             .justify(gtk4::Justification::Center)
@@ -627,7 +640,7 @@ fn show_dictation_privacy_modal(parent: &ApplicationWindow) {
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_keyboard.ok_btn"), true, None);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -676,7 +689,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     rate_col.append(
         &Label::builder()
-            .label("Velocidad de repetición de tecla")
+            .label(t("settings_keyboard.repeat_rate_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -705,7 +718,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     rate_labels.append(
         &Label::builder()
-            .label("Desactivada  Lenta")
+            .label(t("settings_keyboard.repeat_rate_off_slow"))
             .css_classes(["card-section-sub"])
             .hexpand(true)
             .xalign(0.0)
@@ -713,7 +726,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     );
     rate_labels.append(
         &Label::builder()
-            .label("Rápida")
+            .label(t("settings_keyboard.repeat_rate_fast"))
             .css_classes(["card-section-sub"])
             .xalign(1.0)
             .build(),
@@ -728,7 +741,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     delay_col.append(
         &Label::builder()
-            .label("Espera hasta la repetición")
+            .label(t("settings_keyboard.repeat_delay_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -757,7 +770,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     delay_labels.append(
         &Label::builder()
-            .label("Larga")
+            .label(t("settings_keyboard.repeat_delay_long"))
             .css_classes(["card-section-sub"])
             .hexpand(true)
             .xalign(0.0)
@@ -765,7 +778,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     );
     delay_labels.append(
         &Label::builder()
-            .label("Corta")
+            .label(t("settings_keyboard.repeat_delay_short"))
             .css_classes(["card-section-sub"])
             .xalign(1.0)
             .build(),
@@ -799,7 +812,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     low_light_left.append(
         &Label::builder()
-            .label("Ajustar brillo del teclado en condiciones de escasa iluminación")
+            .label(t("settings_keyboard.low_light_title"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
@@ -828,7 +841,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     bright_left.append(
         &Label::builder()
-            .label("Brillo del teclado")
+            .label(t("settings_keyboard.backlight_brightness_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -872,7 +885,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     idle_left.append(
         &Label::builder()
-            .label("Apagar la iluminación del teclado después de inactividad")
+            .label(t("settings_keyboard.backlight_idle_title"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
@@ -881,12 +894,12 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     idle_left.append(&make_pending_badge());
     let idle_dd = DropDown::builder()
         .model(&StringList::new(&[
-            "Después de 5 segundos",
-            "Después de 10 segundos",
-            "Después de 30 segundos",
-            "Después de 1 minuto",
-            "Después de 5 minutos",
-            "Nunca",
+            t("settings_keyboard.idle_5s"),
+            t("settings_keyboard.idle_10s"),
+            t("settings_keyboard.idle_30s"),
+            t("settings_keyboard.idle_1m"),
+            t("settings_keyboard.idle_5m"),
+            t("settings_keyboard.idle_never"),
         ]))
         .selected((prefs.borrow().backlight_idle_idx as u32).min(5))
         .valign(Align::Center)
@@ -909,7 +922,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     globe_left.append(
         &Label::builder()
-            .label("Presionar la tecla 🌐 para")
+            .label(t("settings_keyboard.globe_key_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -917,10 +930,10 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     globe_left.append(&make_pending_badge());
     let globe_dd = DropDown::builder()
         .model(&StringList::new(&[
-            "Cambiar fuente de entrada",
-            "Mostrar emojis y símbolos",
-            "Iniciar dictado",
-            "No hacer nada",
+            t("settings_keyboard.globe_switch_input"),
+            t("settings_keyboard.globe_emoji"),
+            t("settings_keyboard.globe_dictation"),
+            t("settings_keyboard.globe_nothing"),
         ]))
         .selected((prefs.borrow().globe_key_action_idx as u32).min(3))
         .valign(Align::Center)
@@ -946,7 +959,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     nav_hdr.append(
         &Label::builder()
-            .label("Navegación con teclado")
+            .label(t("settings_keyboard.keyboard_nav_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -956,9 +969,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     nav_col.append(
         &Label::builder()
             .label(
-                "Usa la navegación con teclado para desplazar el enfoque entre los controles: \
-                 presiona la tecla Tabulador para avanzar y las teclas Mayúsculas + Tabulador \
-                 para retroceder.",
+                t("settings_keyboard.keyboard_nav_sub"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -979,7 +990,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["wifi-pref-row"])
         .build();
     let (shortcuts_wrap, shortcuts_btn) =
-        make_squircle_button("Atajos de teclado...", false, None);
+        make_squircle_button(t("settings_keyboard.shortcuts_btn"), false, None);
     shortcuts_row.append(&shortcuts_wrap);
 
     let c2_rows = [
@@ -1003,7 +1014,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     // ========================================================
     pane.append(
         &Label::builder()
-            .label("Entrada de texto")
+            .label(t("settings_keyboard.text_input_section"))
             .css_classes(["wifi-section-heading"])
             .xalign(0.0)
             .margin_top(4)
@@ -1022,7 +1033,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     sources_row.append(
         &Label::builder()
-            .label("Fuentes de entrada")
+            .label(t("settings_keyboard.input_sources_title"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
@@ -1033,7 +1044,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["card-section-sub"])
         .valign(Align::Center)
         .build();
-    let (edit_sources_wrap, edit_sources_btn) = make_squircle_button("Editar...", false, None);
+    let (edit_sources_wrap, edit_sources_btn) = make_squircle_button(t("settings_keyboard.edit_btn"), false, None);
     sources_row.append(&active_layout_lbl);
     sources_row.append(&edit_sources_wrap);
 
@@ -1042,7 +1053,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .halign(Align::End)
         .css_classes(["wifi-pref-row"])
         .build();
-    let (repl_wrap, repl_btn) = make_squircle_button("Sustituciones de texto...", false, None);
+    let (repl_wrap, repl_btn) = make_squircle_button(t("settings_keyboard.text_repl_btn"), false, None);
     repl_row.append(&repl_wrap);
 
     text_card.append(&sources_row);
@@ -1055,7 +1066,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     // ========================================================
     pane.append(
         &Label::builder()
-            .label("Dictado")
+            .label(t("settings_keyboard.dictation_section"))
             .css_classes(["wifi-section-heading"])
             .xalign(0.0)
             .margin_top(4)
@@ -1092,8 +1103,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     dict_col.append(
         &Label::builder()
             .label(
-                "Usa Dictado donde sea que puedas escribir texto. Para empezar a dictar, usa el \
-                 atajo de teclado o selecciona Iniciar dictado en el menú Edición.",
+                t("settings_keyboard.dictation_desc"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -1121,7 +1131,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     lang_left.append(
         &Label::builder()
-            .label("Idiomas")
+            .label(t("settings_keyboard.dictation_languages"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -1132,7 +1142,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["card-section-sub"])
         .valign(Align::Center)
         .build();
-    let (edit_lang_wrap, edit_lang_btn) = make_squircle_button("Editar...", false, None);
+    let (edit_lang_wrap, edit_lang_btn) = make_squircle_button(t("settings_keyboard.edit_btn"), false, None);
     edit_lang_btn.set_sensitive(false);
     lang_row.append(&lang_left);
     lang_row.append(&lang_val);
@@ -1146,16 +1156,16 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     mic_row.append(
         &Label::builder()
-            .label("Fuente del micrófono")
+            .label(t("settings_keyboard.mic_source_title"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
             .build(),
     );
     let mic_sources: Rc<RefCell<Vec<String>>> =
-        Rc::new(RefCell::new(vec!["Automático".to_string()]));
+        Rc::new(RefCell::new(vec![t("settings_keyboard.mic_automatic").to_string()]));
     let mic_dd = DropDown::builder()
-        .model(&StringList::new(&["Automático"]))
+        .model(&StringList::new(&[t("settings_keyboard.mic_automatic")]))
         .selected(0)
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
@@ -1175,7 +1185,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     dshort_left.append(
         &Label::builder()
-            .label("Atajo")
+            .label(t("settings_keyboard.dictation_shortcut_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -1183,10 +1193,10 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     dshort_left.append(&make_pending_badge());
     let dshort_dd = DropDown::builder()
         .model(&StringList::new(&[
-            "Presionar 🎙",
-            "Presionar Ctrl dos veces",
-            "Presionar Fn dos veces",
-            "Desactivado",
+            t("settings_keyboard.dictation_shortcut_mic"),
+            t("settings_keyboard.dictation_shortcut_ctrl"),
+            t("settings_keyboard.dictation_shortcut_fn"),
+            t("settings_keyboard.dictation_shortcut_off"),
         ]))
         .selected((prefs.borrow().dictation_shortcut_idx as u32).min(3))
         .valign(Align::Center)
@@ -1201,7 +1211,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["wifi-pref-row"])
         .build();
     let (dict_priv_wrap, dict_priv_btn) =
-        make_squircle_button("Acerca de Dictado y la privacidad...", false, None);
+        make_squircle_button(t("settings_keyboard.dictation_privacy_btn"), false, None);
     dict_priv_row.append(&dict_priv_wrap);
 
     let d_rows = [dict_hdr_row, lang_row, mic_row, dshort_row, dict_priv_row];
@@ -1222,10 +1232,10 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (setup_wrap, setup_btn) = make_squircle_button("Configurar teclado...", false, None);
+    let (setup_wrap, setup_btn) = make_squircle_button(t("settings_keyboard.setup_keyboard_btn"), false, None);
     setup_btn.set_sensitive(false);
-    setup_btn.set_tooltip_text(Some("Asistente de teclado Bluetooth (por implementar)"));
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Teclado");
+    setup_btn.set_tooltip_text(Some(t("settings_keyboard.setup_keyboard_tooltip")));
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_keyboard.help_tooltip"));
 
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
     let help_box = GtkBox::builder()
@@ -1239,7 +1249,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     help_box.append(
         &Label::builder()
-            .label("Teclado")
+            .label(t("settings_keyboard.help_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -1247,9 +1257,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     help_box.append(
         &Label::builder()
             .label(
-                "Velocidad/espera de repetición, Fuentes de entrada (XKB en vivo), Atajos de \
-                 teclado y selección de micrófono están activos en Malus DE. El brillo del teclado \
-                 se conecta automáticamente si el equipo expone /sys/class/leds/*kbd_backlight*.",
+                t("settings_keyboard.help_body"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)

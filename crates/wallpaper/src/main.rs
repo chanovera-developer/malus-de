@@ -15,6 +15,7 @@ use malus_de_common::{
         parse_wallpaper_hex_color, DesktopIconsConfig, DisplaysConfig, WallpaperConfig,
         WallpaperFitMode, WallpaperMode,
     },
+    i18n::{t, tf},
     logging::init_logging,
 };
 use std::cell::{Cell, RefCell};
@@ -1263,15 +1264,15 @@ pub enum StackCategory {
 impl StackCategory {
     pub fn title(&self) -> &'static str {
         match self {
-            Self::Screenshots => "Capturas de pantalla",
-            Self::Images => "Imágenes",
-            Self::Documents => "Documentos",
-            Self::Videos => "Vídeos",
-            Self::Audio => "Música y Audio",
-            Self::Code => "Código y Scripts",
-            Self::Archives => "Comprimidos",
-            Self::Folders => "Carpetas",
-            Self::Other => "Otros",
+            Self::Screenshots => t("wallpaper.stack_screenshots"),
+            Self::Images => t("wallpaper.stack_images"),
+            Self::Documents => t("wallpaper.stack_documents"),
+            Self::Videos => t("wallpaper.stack_videos"),
+            Self::Audio => t("wallpaper.stack_audio"),
+            Self::Code => t("wallpaper.stack_code"),
+            Self::Archives => t("wallpaper.stack_archives"),
+            Self::Folders => t("wallpaper.stack_folders"),
+            Self::Other => t("wallpaper.stack_other"),
         }
     }
 
@@ -2018,10 +2019,11 @@ fn unique_destination_in_desktop_folder(src: &Path, dest_folder: &Path) -> Optio
         )
     };
 
+    let copy_suffix = t("wallpaper.copy_suffix");
     let mut counter = 2usize;
-    dest = dest_folder.join(format!("{} copia{}", stem, ext));
+    dest = dest_folder.join(format!("{} {}{}", stem, copy_suffix, ext));
     while dest.exists() || dest.symlink_metadata().is_ok() {
-        dest = dest_folder.join(format!("{} copia {}{}", stem, counter, ext));
+        dest = dest_folder.join(format!("{} {} {}{}", stem, copy_suffix, counter, ext));
         counter += 1;
     }
     Some(dest)
@@ -2178,11 +2180,12 @@ fn duplicate_file(path: &Path) {
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("archivo");
+            .unwrap_or_else(|| t("wallpaper.default_file_stem"));
         let ext = path.extension().and_then(|e| e.to_str());
+        let copy_suffix = t("wallpaper.copy_suffix");
         let new_name = match ext {
-            Some(e) => format!("{} copia.{}", stem, e),
-            None => format!("{} copia", stem),
+            Some(e) => format!("{} {}.{}", stem, copy_suffix, e),
+            None => format!("{} {}", stem, copy_suffix),
         };
         let dest = parent.join(new_name);
         let src_file = gio::File::for_path(path);
@@ -2211,7 +2214,7 @@ fn show_rename_dialog(parent_widget: &impl IsA<gtk4::Widget>, current_path: Path
     container.add_css_class("desktop-context-menu");
 
     let title_lbl = Label::builder()
-        .label("Renombrar")
+        .label(t("wallpaper.rename_title"))
         .halign(Align::Start)
         .css_classes(["card-section-title"])
         .build();
@@ -2228,7 +2231,7 @@ fn show_rename_dialog(parent_widget: &impl IsA<gtk4::Widget>, current_path: Path
     let btn_box = GtkBox::new(Orientation::Horizontal, 6);
     btn_box.set_halign(Align::End);
 
-    let cancel_btn = Button::with_label("Cancelar");
+    let cancel_btn = Button::with_label(t("wallpaper.cancel"));
     cancel_btn.add_css_class("desktop-context-btn");
     let popover_close = popover.downgrade();
     cancel_btn.connect_clicked(move |_| {
@@ -2238,7 +2241,7 @@ fn show_rename_dialog(parent_widget: &impl IsA<gtk4::Widget>, current_path: Path
     });
     btn_box.append(&cancel_btn);
 
-    let save_btn = Button::with_label("Aceptar");
+    let save_btn = Button::with_label(t("wallpaper.ok"));
     save_btn.add_css_class("desktop-context-btn");
     save_btn.add_css_class("suggested-action");
 
@@ -2560,9 +2563,9 @@ fn create_desktop_item_and_edit(
     is_dir: bool,
 ) {
     let target_path = if is_dir {
-        get_unique_folder_name(desktop_dir, "Nueva carpeta")
+        get_unique_folder_name(desktop_dir, t("wallpaper.new_folder_base"))
     } else {
-        get_unique_text_document_name(desktop_dir, "Nuevo documento")
+        get_unique_text_document_name(desktop_dir, t("wallpaper.new_document_base"))
     };
 
     let create_result = if is_dir {
@@ -2955,7 +2958,7 @@ fn build_organize_submenu(
         .css_classes(["desktop-context-menu"])
         .build();
 
-    let by_name_btn = create_menu_button("Por Nombre (Carpetas primero)", false);
+    let by_name_btn = create_menu_button(t("wallpaper.menu_sort_by_name_folders_first"), false);
     let p_c = popover.downgrade();
     let dir_c = desktop_dir.clone();
     let cfg_c = config.clone();
@@ -2992,7 +2995,7 @@ fn build_organize_submenu(
     });
     container.append(&by_name_btn);
 
-    let by_kind_btn = create_menu_button("Por Tipo / Clase", false);
+    let by_kind_btn = create_menu_button(t("wallpaper.menu_sort_by_kind"), false);
     let p_c = popover.downgrade();
     let dir_c = desktop_dir.clone();
     let cfg_c = config.clone();
@@ -3029,7 +3032,7 @@ fn build_organize_submenu(
     });
     container.append(&by_kind_btn);
 
-    let by_date_btn = create_menu_button("Por Fecha de modificación", false);
+    let by_date_btn = create_menu_button(t("wallpaper.menu_sort_by_date"), false);
     let p_c = popover.downgrade();
     let dir_c = desktop_dir;
     let cfg_c = config;
@@ -3088,7 +3091,7 @@ fn build_align_by_submenu(
         .css_classes(["desktop-context-menu"])
         .build();
 
-    let snap_btn = create_menu_button("Alineación automática", false);
+    let snap_btn = create_menu_button(t("wallpaper.menu_snap"), false);
     {
         let p_c = popover.downgrade();
         let cfg_c = config.clone();
@@ -3134,7 +3137,7 @@ fn build_align_by_submenu(
     }
     container.append(&snap_btn);
 
-    let align_left_btn = create_menu_button("Alinear a la izquierda", false);
+    let align_left_btn = create_menu_button(t("wallpaper.menu_align_left"), false);
     {
         let p_c = popover.downgrade();
         let cfg_c = config.clone();
@@ -3180,9 +3183,9 @@ fn build_align_by_submenu(
     container.append(&sep2);
 
     for (label, by) in [
-        ("Nombre", DesktopOrganizeBy::Name),
-        ("Clase", DesktopOrganizeBy::Kind),
-        ("Fecha de modificación", DesktopOrganizeBy::DateModified),
+        (t("wallpaper.menu_name"), DesktopOrganizeBy::Name),
+        (t("wallpaper.menu_kind"), DesktopOrganizeBy::Kind),
+        (t("wallpaper.menu_date_modified"), DesktopOrganizeBy::DateModified),
     ] {
         let btn = create_menu_button(label, false);
         let p_c = popover.downgrade();
@@ -3232,7 +3235,7 @@ fn build_view_options_submenu(
         .build();
 
     let size_lbl = Label::builder()
-        .label("Tamaño de los iconos")
+        .label(t("wallpaper.view_options_icon_size"))
         .xalign(0.0)
         .margin_start(8)
         .margin_top(2)
@@ -3269,7 +3272,7 @@ fn build_view_options_submenu(
     sep2.add_css_class("desktop-context-separator");
     container.append(&sep2);
 
-    let more_btn = create_menu_button("Abrir ajustes de Escritorio...", false);
+    let more_btn = create_menu_button(t("wallpaper.view_options_open_settings"), false);
     {
         let p_c = popover.downgrade();
         more_btn.connect_clicked(move |_| {
@@ -3490,7 +3493,10 @@ fn refresh_desktop_icons(
                 .height_request(metrics.box_height)
                 .focusable(true)
                 .css_classes(["desktop-icon"])
-                .tooltip_text(format!("{} ({} elementos)", cat.title(), count))
+                .tooltip_text(tf(
+                    "wallpaper.stack_tooltip",
+                    &[("title", cat.title()), ("count", &count.to_string())],
+                ))
                 .build();
 
             let stack_image = Image::from_icon_name(cat.icon_name());
@@ -3812,7 +3818,7 @@ fn create_menu_submenu_button(label: &str) -> Button {
 
 fn show_desktop_folder_info_dialog(desktop_dir: &Path) {
     let win = gtk4::Window::builder()
-        .title("Obtener información — Escritorio")
+        .title(t("wallpaper.info_window_title"))
         .default_width(340)
         .resizable(false)
         .build();
@@ -3832,13 +3838,13 @@ fn show_desktop_folder_info_dialog(desktop_dir: &Path) {
             desktop_dir
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Escritorio".to_string()),
+                .unwrap_or_else(|| t("wallpaper.info_desktop_default").to_string()),
         )
         .xalign(0.0)
         .css_classes(["title-3"])
         .build();
     let kind_lbl = Label::builder()
-        .label("Carpeta")
+        .label(t("wallpaper.info_kind_folder"))
         .xalign(0.0)
         .css_classes(["dim-label"])
         .build();
@@ -3858,8 +3864,8 @@ fn show_desktop_folder_info_dialog(desktop_dir: &Path) {
 
     let info_grid = GtkBox::new(Orientation::Vertical, 6);
     for (k, v) in [
-        ("Ubicación", desktop_dir.to_string_lossy().into_owned()),
-        ("Elementos", format!("{}", item_count)),
+        (t("wallpaper.info_location"), desktop_dir.to_string_lossy().into_owned()),
+        (t("wallpaper.info_items"), format!("{}", item_count)),
     ] {
         let row = GtkBox::new(Orientation::Horizontal, 8);
         let kl = Label::builder()
@@ -3883,8 +3889,8 @@ fn show_desktop_folder_info_dialog(desktop_dir: &Path) {
 
     let actions = GtkBox::new(Orientation::Horizontal, 8);
     actions.set_halign(Align::End);
-    let open_btn = Button::with_label("Abrir en Branches");
-    let close_btn = Button::with_label("Cerrar");
+    let open_btn = Button::with_label(t("wallpaper.info_open_in_branches"));
+    let close_btn = Button::with_label(t("wallpaper.close"));
     actions.append(&open_btn);
     actions.append(&close_btn);
     vbox.append(&actions);
@@ -4121,13 +4127,13 @@ fn build_single_desktop_drag_paintable(widget: &GtkBox) -> gtk4::gdk::Paintable 
 }
 
 const DESKTOP_TAG_CATALOG: [(&str, &str, (f64, f64, f64)); 7] = [
-    ("red", "Rojo", (1.0, 0.231, 0.188)),
-    ("orange", "Naranja", (1.0, 0.584, 0.0)),
-    ("yellow", "Amarillo", (1.0, 0.8, 0.0)),
-    ("green", "Verde", (0.204, 0.78, 0.349)),
-    ("blue", "Azul", (0.0, 0.478, 1.0)),
-    ("purple", "Morado", (0.686, 0.322, 0.871)),
-    ("gray", "Gris", (0.557, 0.557, 0.576)),
+    ("red", "wallpaper.tag_red", (1.0, 0.231, 0.188)),
+    ("orange", "wallpaper.tag_orange", (1.0, 0.584, 0.0)),
+    ("yellow", "wallpaper.tag_yellow", (1.0, 0.8, 0.0)),
+    ("green", "wallpaper.tag_green", (0.204, 0.78, 0.349)),
+    ("blue", "wallpaper.tag_blue", (0.0, 0.478, 1.0)),
+    ("purple", "wallpaper.tag_purple", (0.686, 0.322, 0.871)),
+    ("gray", "wallpaper.tag_gray", (0.557, 0.557, 0.576)),
 ];
 
 fn create_desktop_cairo_tag_dot(rgb: (f64, f64, f64), size: i32) -> gtk4::DrawingArea {
@@ -4628,7 +4634,7 @@ fn confirm_delete_desktop_permanent(path: PathBuf) {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
     let win = gtk4::Window::builder()
-        .title("Eliminar permanentemente")
+        .title(t("wallpaper.delete_perm_title"))
         .modal(true)
         .resizable(false)
         .default_width(360)
@@ -4639,19 +4645,16 @@ fn confirm_delete_desktop_permanent(path: PathBuf) {
     vbox.set_margin_start(18);
     vbox.set_margin_end(18);
     let lbl = Label::builder()
-        .label(format!(
-            "¿Seguro que quieres eliminar «{}» permanentemente? Esta acción no se puede deshacer.",
-            name
-        ))
+        .label(tf("wallpaper.delete_perm_message", &[("name", &name)]))
         .wrap(true)
         .xalign(0.0)
         .build();
     vbox.append(&lbl);
     let btns = GtkBox::new(Orientation::Horizontal, 8);
     btns.set_halign(Align::End);
-    let cancel_btn = Button::with_label("Cancelar");
+    let cancel_btn = Button::with_label(t("wallpaper.cancel"));
     let delete_btn = Button::builder()
-        .label("Eliminar")
+        .label(t("wallpaper.delete"))
         .css_classes(["destructive-action"])
         .build();
     btns.append(&cancel_btn);
@@ -4687,7 +4690,7 @@ fn make_desktop_alias(path: &Path) {
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "elemento".to_string());
+        .unwrap_or_else(|| t("wallpaper.default_item_name").to_string());
     let (stem, ext) = if is_dir {
         (file_name.clone(), String::new())
     } else if let Some((s, e)) = file_name.rsplit_once('.') {
@@ -4699,10 +4702,11 @@ fn make_desktop_alias(path: &Path) {
     } else {
         (file_name, String::new())
     };
-    let mut candidate = parent.join(format!("{} alias{}", stem, ext));
+    let alias_suffix = t("wallpaper.alias_suffix");
+    let mut candidate = parent.join(format!("{} {}{}", stem, alias_suffix, ext));
     let mut idx = 2usize;
     while candidate.symlink_metadata().is_ok() {
-        candidate = parent.join(format!("{} alias {}{}", stem, idx, ext));
+        candidate = parent.join(format!("{} {} {}{}", stem, alias_suffix, idx, ext));
         idx += 1;
     }
     let _ = std::os::unix::fs::symlink(path, &candidate);
@@ -4719,7 +4723,7 @@ fn compress_desktop_item(path: &Path) {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Archivo".to_string());
+        .unwrap_or_else(|| t("wallpaper.default_archive_stem").to_string());
     let mut archive = parent.join(format!("{}.zip", stem));
     let mut idx = 2usize;
     while archive.exists() {
@@ -4942,7 +4946,7 @@ impl DesktopIconContextMenu {
             .build();
 
         // 1. Abrir
-        let open_button = create_menu_button("Abrir", false);
+        let open_button = create_menu_button(t("wallpaper.menu_open"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -4958,7 +4962,7 @@ impl DesktopIconContextMenu {
         menu.append(&open_button);
 
         // 1b. Abrir en una pestaña nueva (solo carpetas)
-        let open_new_tab_button = create_menu_button("Abrir en una pestaña nueva", false);
+        let open_new_tab_button = create_menu_button(t("wallpaper.menu_open_new_tab"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -4977,7 +4981,7 @@ impl DesktopIconContextMenu {
         menu.append(&open_new_tab_button);
 
         // 2. Abrir con > (solo archivos)
-        let open_with_button = create_menu_submenu_button("Abrir con");
+        let open_with_button = create_menu_submenu_button(t("wallpaper.menu_open_with"));
         menu.append(&open_with_button);
 
         let sep_trash_top = GtkBox::new(Orientation::Horizontal, 0);
@@ -4985,8 +4989,11 @@ impl DesktopIconContextMenu {
         menu.append(&sep_trash_top);
 
         // 3. Transferir al basurero
-        let trash_button =
-            create_menu_icon_button("Transferir al basurero", Some("user-trash-symbolic"), false);
+        let trash_button = create_menu_icon_button(
+            t("wallpaper.menu_move_to_trash"),
+            Some("user-trash-symbolic"),
+            false,
+        );
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5006,7 +5013,7 @@ impl DesktopIconContextMenu {
         menu.append(&sep_info);
 
         // 4. Obtener información (abre la ventana Obtener información de Branches)
-        let info_button = create_menu_button("Obtener información", false);
+        let info_button = create_menu_button(t("wallpaper.menu_get_info"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5027,7 +5034,7 @@ impl DesktopIconContextMenu {
         menu.append(&info_button);
 
         // 5. Renombrar
-        let rename_button = create_menu_button("Renombrar", false);
+        let rename_button = create_menu_button(t("wallpaper.menu_rename"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5046,7 +5053,7 @@ impl DesktopIconContextMenu {
         menu.append(&rename_button);
 
         // 6. Comprimir “<Nombre>” + Extraer aquí
-        let compress_button = create_menu_button("Comprimir", false);
+        let compress_button = create_menu_button(t("wallpaper.menu_compress"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5061,7 +5068,7 @@ impl DesktopIconContextMenu {
         }
         menu.append(&compress_button);
 
-        let extract_button = create_menu_button("Extraer aquí", false);
+        let extract_button = create_menu_button(t("wallpaper.menu_extract_here"), false);
         extract_button.set_visible(false);
         {
             let target_c = target.clone();
@@ -5078,7 +5085,7 @@ impl DesktopIconContextMenu {
         menu.append(&extract_button);
 
         // 7. Duplicar
-        let dup_button = create_menu_button("Duplicar", false);
+        let dup_button = create_menu_button(t("wallpaper.menu_duplicate"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5094,7 +5101,7 @@ impl DesktopIconContextMenu {
         menu.append(&dup_button);
 
         // 8. Crear alias
-        let alias_button = create_menu_button("Crear alias", false);
+        let alias_button = create_menu_button(t("wallpaper.menu_make_alias"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5110,7 +5117,7 @@ impl DesktopIconContextMenu {
         menu.append(&alias_button);
 
         // 9. Vista rápida
-        let ql_button = create_menu_button("Vista rápida", false);
+        let ql_button = create_menu_button(t("wallpaper.menu_quick_look"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5126,7 +5133,7 @@ impl DesktopIconContextMenu {
         menu.append(&ql_button);
 
         // 10. Copiar
-        let copy_button = create_menu_button("Copiar", false);
+        let copy_button = create_menu_button(t("wallpaper.menu_copy"), false);
         {
             let target_c = target.clone();
             let sel_copy = selected_paths.clone();
@@ -5158,8 +5165,11 @@ impl DesktopIconContextMenu {
         menu.append(&sep_share);
 
         // 11. Compartir...
-        let share_button =
-            create_menu_icon_button("Compartir...", Some("emblem-shared-symbolic"), false);
+        let share_button = create_menu_icon_button(
+            t("wallpaper.menu_share"),
+            Some("emblem-shared-symbolic"),
+            false,
+        );
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5192,13 +5202,13 @@ impl DesktopIconContextMenu {
         let tag_dots_row = GtkBox::new(Orientation::Horizontal, 6);
         tag_dots_row.add_css_class("desktop-context-tag-row");
         tag_dots_row.set_halign(Align::Start);
-        for (tag_id, tag_label, rgb) in DESKTOP_TAG_CATALOG {
+        for (tag_id, tag_key, rgb) in DESKTOP_TAG_CATALOG {
             let dot_area = create_desktop_cairo_tag_dot(rgb, 16);
             let dot_btn = Button::builder()
                 .child(&dot_area)
                 .has_frame(false)
                 .valign(Align::Center)
-                .tooltip_text(tag_label)
+                .tooltip_text(t(tag_key))
                 .css_classes(["flat", "desktop-context-tag-btn"])
                 .build();
             let target_c = target.clone();
@@ -5216,7 +5226,8 @@ impl DesktopIconContextMenu {
         }
         menu.append(&tag_dots_row);
 
-        let tags_button = create_menu_icon_button("Etiquetas...", Some("tag-symbolic"), false);
+        let tags_button =
+            create_menu_icon_button(t("wallpaper.menu_tags"), Some("tag-symbolic"), false);
         menu.append(&tags_button);
 
         let sep_qa = GtkBox::new(Orientation::Horizontal, 0);
@@ -5225,7 +5236,7 @@ impl DesktopIconContextMenu {
 
         // 13. Menú de acciones rápidas >
         let qa_button = create_menu_icon_button(
-            "Menú de acciones rápidas",
+            t("wallpaper.menu_quick_actions"),
             Some("emblem-system-symbolic"),
             true,
         );
@@ -5233,7 +5244,7 @@ impl DesktopIconContextMenu {
 
         // 14. Establecer como imagen del escritorio
         let set_wallpaper_button =
-            create_menu_button("Establecer como imagen del escritorio", false);
+            create_menu_button(t("wallpaper.menu_set_wallpaper"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5273,11 +5284,11 @@ impl DesktopIconContextMenu {
             .valign(Align::Start)
             .css_classes(["desktop-context-menu"])
             .build();
-        for (tag_id, tag_label, rgb) in DESKTOP_TAG_CATALOG {
+        for (tag_id, tag_key, rgb) in DESKTOP_TAG_CATALOG {
             let hbox = GtkBox::new(Orientation::Horizontal, 8);
             hbox.append(&create_desktop_cairo_tag_dot(rgb, 12));
             let lbl = Label::builder()
-                .label(tag_label)
+                .label(t(tag_key))
                 .halign(Align::Start)
                 .xalign(0.0)
                 .hexpand(true)
@@ -5308,7 +5319,7 @@ impl DesktopIconContextMenu {
         let tags_sep2 = GtkBox::new(Orientation::Horizontal, 0);
         tags_sep2.add_css_class("desktop-context-separator");
         tags_page.append(&tags_sep2);
-        let clear_tags_btn = create_menu_button("Quitar etiquetas", false);
+        let clear_tags_btn = create_menu_button(t("wallpaper.menu_clear_tags"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5340,7 +5351,7 @@ impl DesktopIconContextMenu {
             .css_classes(["desktop-context-menu"])
             .build();
 
-        let qa_terminal_button = create_menu_button("Abrir en Terminal", false);
+        let qa_terminal_button = create_menu_button(t("wallpaper.menu_open_in_terminal"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5355,7 +5366,7 @@ impl DesktopIconContextMenu {
         }
         qa_page.append(&qa_terminal_button);
 
-        let qa_reveal_button = create_menu_button("Mostrar en la carpeta contenedora", false);
+        let qa_reveal_button = create_menu_button(t("wallpaper.menu_reveal_parent"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5372,7 +5383,7 @@ impl DesktopIconContextMenu {
         }
         qa_page.append(&qa_reveal_button);
 
-        let cut_button = create_menu_button("Cortar", false);
+        let cut_button = create_menu_button(t("wallpaper.menu_cut"), false);
         {
             let target_c = target.clone();
             let sel_cut = selected_paths.clone();
@@ -5399,7 +5410,7 @@ impl DesktopIconContextMenu {
         }
         qa_page.append(&cut_button);
 
-        let qa_paste_into_button = create_menu_button("Pegar en carpeta", false);
+        let qa_paste_into_button = create_menu_button(t("wallpaper.menu_paste_into_folder"), false);
         qa_paste_into_button.set_visible(false);
         {
             let target_c = target.clone();
@@ -5423,7 +5434,7 @@ impl DesktopIconContextMenu {
         }
         qa_page.append(&qa_paste_into_button);
 
-        let copy_path_button = create_menu_button("Copiar ruta", false);
+        let copy_path_button = create_menu_button(t("wallpaper.menu_copy_path"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5440,7 +5451,7 @@ impl DesktopIconContextMenu {
         }
         qa_page.append(&copy_path_button);
 
-        let qa_bookmark_button = create_menu_button("Añadir a marcadores", false);
+        let qa_bookmark_button = create_menu_button(t("wallpaper.menu_add_bookmark"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5455,7 +5466,7 @@ impl DesktopIconContextMenu {
         }
         qa_page.append(&qa_bookmark_button);
 
-        let qa_dock_button = create_menu_button("Agregar al Dock", false);
+        let qa_dock_button = create_menu_button(t("wallpaper.menu_add_to_dock"), false);
         qa_dock_button.set_visible(false);
         {
             let target_c = target.clone();
@@ -5480,7 +5491,7 @@ impl DesktopIconContextMenu {
         qa_sep.add_css_class("desktop-context-separator");
         qa_page.append(&qa_sep);
 
-        let qa_delete_perm_button = create_menu_button("Eliminar inmediatamente…", false);
+        let qa_delete_perm_button = create_menu_button(t("wallpaper.menu_delete_immediately"), false);
         {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
@@ -5555,7 +5566,7 @@ impl DesktopIconContextMenu {
         let apps = gio::AppInfo::all_for_type(&mime_type);
         if apps.is_empty() {
             let none_lbl = Label::builder()
-                .label("Sin aplicaciones compatibles")
+                .label(t("wallpaper.menu_no_compatible_apps"))
                 .margin_start(8)
                 .margin_end(8)
                 .margin_top(4)
@@ -5594,16 +5605,19 @@ impl DesktopIconContextMenu {
         let file_name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "elemento".to_string());
+            .unwrap_or_else(|| t("wallpaper.default_item_name").to_string());
         set_menu_button_label(
             &self.open_button,
             if desktop_app.is_some() {
-                "Abrir aplicación"
+                t("wallpaper.menu_open_app")
             } else {
-                "Abrir"
+                t("wallpaper.menu_open")
             },
         );
-        set_menu_button_label(&self.compress_button, &format!("Comprimir “{}”", file_name));
+        set_menu_button_label(
+            &self.compress_button,
+            &tf("wallpaper.menu_compress_named", &[("name", &file_name)]),
+        );
         self.extract_button
             .set_visible(!is_dir && desktop_is_supported_archive(path));
         self.open_new_tab_button.set_visible(is_dir);
@@ -5619,9 +5633,9 @@ impl DesktopIconContextMenu {
         set_menu_button_label(
             &self.qa_bookmark_button,
             if desktop_is_bookmark(path) {
-                "Quitar de marcadores"
+                t("wallpaper.menu_remove_bookmark")
             } else {
-                "Añadir a marcadores"
+                t("wallpaper.menu_add_bookmark")
             },
         );
         if let Some(app_cfg) = desktop_app {
@@ -5630,9 +5644,9 @@ impl DesktopIconContextMenu {
             set_menu_button_label(
                 &self.qa_dock_button,
                 if pinned {
-                    "Quitar del Dock"
+                    t("wallpaper.menu_remove_from_dock")
                 } else {
-                    "Agregar al Dock"
+                    t("wallpaper.menu_add_to_dock")
                 },
             );
             self.qa_dock_button.set_visible(true);
@@ -5692,8 +5706,9 @@ fn render_single_icon(
         match icon.as_ref() {
             Some(i) => {
                 if !(path.is_dir()
-                    && malus_de_common::folder_icon::apply_tinted_folder_icon(
+                    && malus_de_common::folder_icon::apply_tinted_folder_icon_for_path(
                         &icon_image,
+                        &path,
                         i,
                         metrics.icon_size,
                     ))
@@ -6223,7 +6238,7 @@ fn create_desktop_icons_layer_window(
 ) -> ApplicationWindow {
     let icons_win = ApplicationWindow::builder()
         .application(application)
-        .title("Iconos del Escritorio Malus DE")
+        .title(t("wallpaper.window_title_icons"))
         .decorated(false)
         .css_classes(["malus-desktop-icons-window"])
         .build();
@@ -6263,7 +6278,7 @@ fn create_wallpaper_window(
 
     let window = ApplicationWindow::builder()
         .application(application)
-        .title("Fondo de Pantalla Malus DE")
+        .title(t("wallpaper.window_title_wallpaper"))
         .decorated(false)
         .css_classes(["malus-wallpaper-window"])
         .build();
@@ -7166,7 +7181,7 @@ fn populate_wallpaper_role(
             .build();
 
         // 1. Nueva carpeta
-        let new_folder_btn = create_menu_button("Nueva carpeta", false);
+        let new_folder_btn = create_menu_button(t("wallpaper.menu_new_folder"), false);
         {
             let p_c = bg_popover.downgrade();
             let f_c = icons.downgrade();
@@ -7204,7 +7219,7 @@ fn populate_wallpaper_role(
         }
         bg_menu.append(&new_folder_btn);
 
-        let paste_btn = create_menu_button("Pegar", false);
+        let paste_btn = create_menu_button(t("wallpaper.menu_paste"), false);
         paste_btn.set_visible(false);
         {
             let popover_c = bg_popover.downgrade();
@@ -7249,7 +7264,7 @@ fn populate_wallpaper_role(
         bg_menu.append(&sep1);
 
         // 2. Obtener información
-        let info_btn = create_menu_button("Obtener información", false);
+        let info_btn = create_menu_button(t("wallpaper.menu_get_info"), false);
         {
             let popover_c = bg_popover.downgrade();
             let d_info = desktop_dir.to_path_buf();
@@ -7263,7 +7278,7 @@ fn populate_wallpaper_role(
         bg_menu.append(&info_btn);
 
         // 3. Cambiar el fondo de pantalla...
-        let wp_btn = create_menu_button("Cambiar el fondo de pantalla...", false);
+        let wp_btn = create_menu_button(t("wallpaper.menu_change_wallpaper"), false);
         {
             let popover_c = bg_popover.downgrade();
             wp_btn.connect_clicked(move |_| {
@@ -7279,7 +7294,7 @@ fn populate_wallpaper_role(
         bg_menu.append(&wp_btn);
 
         // 4. Editar widgets...
-        let widgets_btn = create_menu_button("Editar widgets...", false);
+        let widgets_btn = create_menu_button(t("wallpaper.menu_edit_widgets"), false);
         {
             let popover_c = bg_popover.downgrade();
             widgets_btn.connect_clicked(move |_| {
@@ -7299,7 +7314,7 @@ fn populate_wallpaper_role(
         bg_menu.append(&sep2);
 
         // 5. Apilar
-        let stacks_btn = create_menu_button("Apilar", false);
+        let stacks_btn = create_menu_button(t("wallpaper.menu_stacks"), false);
         {
             let popover_c = bg_popover.downgrade();
             let cfg_c2 = current_config.clone();
@@ -7318,7 +7333,7 @@ fn populate_wallpaper_role(
         bg_menu.append(&stacks_btn);
 
         // 6. Ordenar por >
-        let organize_by_btn = create_menu_submenu_button("Ordenar por");
+        let organize_by_btn = create_menu_submenu_button(t("wallpaper.menu_sort_by"));
         bg_menu.append(&organize_by_btn);
         attach_desktop_cascading_submenu(
             &overlay,
@@ -7330,7 +7345,7 @@ fn populate_wallpaper_role(
         );
 
         // 7. Alinear
-        let snap_all_btn = create_menu_button("Alinear", false);
+        let snap_all_btn = create_menu_button(t("wallpaper.menu_clean_up"), false);
         {
             let popover_c = bg_popover.downgrade();
             let cfg_c3 = current_config.clone();
@@ -7359,7 +7374,7 @@ fn populate_wallpaper_role(
         bg_menu.append(&snap_all_btn);
 
         // 8. Alinear por >
-        let align_by_btn = create_menu_submenu_button("Alinear por");
+        let align_by_btn = create_menu_submenu_button(t("wallpaper.menu_clean_up_by"));
         bg_menu.append(&align_by_btn);
         attach_desktop_cascading_submenu(
             &overlay,
@@ -7371,7 +7386,7 @@ fn populate_wallpaper_role(
         );
 
         // 9. Mostrar opciones de visualización
-        let view_opts_btn = create_menu_button("Mostrar opciones de visualización", false);
+        let view_opts_btn = create_menu_button(t("wallpaper.menu_view_options"), false);
         bg_menu.append(&view_opts_btn);
         attach_desktop_cascading_submenu(
             &overlay,
@@ -7417,16 +7432,20 @@ fn populate_wallpaper_role(
             if let Some(sb) = stacks_btn_ctx.upgrade() {
                 set_menu_button_label(
                     &sb,
-                    if is_stacks { "✓ Apilar" } else { "Apilar" },
+                    if is_stacks {
+                        t("wallpaper.menu_stacks_checked")
+                    } else {
+                        t("wallpaper.menu_stacks")
+                    },
                 );
             }
             if let Some(sn) = snap_btn_ctx.upgrade() {
                 set_menu_button_label(
                     &sn,
                     if is_snap {
-                        "✓ Alineación automática"
+                        t("wallpaper.menu_snap_checked")
                     } else {
-                        "Alineación automática"
+                        t("wallpaper.menu_snap")
                     },
                 );
             }
@@ -7434,9 +7453,9 @@ fn populate_wallpaper_role(
                 set_menu_button_label(
                     &al,
                     if is_align_left {
-                        "✓ Alinear a la izquierda"
+                        t("wallpaper.menu_align_left_checked")
                     } else {
-                        "Alinear a la izquierda"
+                        t("wallpaper.menu_align_left")
                     },
                 );
             }
@@ -8256,7 +8275,7 @@ fn populate_wallpaper_role(
             .css_classes(["desktop-context-menu"])
             .build();
 
-        let wp_btn = create_menu_button("Cambiar el fondo de pantalla...", false);
+        let wp_btn = create_menu_button(t("wallpaper.menu_change_wallpaper"), false);
         {
             let popover_c = sec_popover.downgrade();
             wp_btn.connect_clicked(move |_| {
@@ -8338,6 +8357,7 @@ fn select_primary_monitor_index(
 
 fn main() -> Result<()> {
     init_logging("malus_de_wallpaper");
+    let _ = malus_de_common::i18n::init();
     let args = Args::parse();
     info!("Iniciando Malus DE Wallpaper Daemon...");
 
@@ -8420,6 +8440,10 @@ fn main() -> Result<()> {
                         if let Some(ref trigger) = *sync_handler_rx.borrow() {
                             trigger();
                         }
+                    }
+                    malus_de_common::ipc::IpcMessage::LanguageChanged { .. } => {
+                        info!("🌐 [Wallpaper] IPC LanguageChanged recibido — recargando idioma");
+                        malus_de_common::i18n::reload_from_disk();
                     }
                     _ => {}
                 }
@@ -9501,6 +9525,7 @@ mod squircle_thumb_tests {
         assert_eq!(parsed.action, DesktopClipboardAction::Cut);
         assert_eq!(parsed.paths, vec![file.clone()]);
 
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         let copied = paste_desktop_payload_into(
             &DesktopClipboardPayload {
                 action: DesktopClipboardAction::Copy,

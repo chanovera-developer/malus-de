@@ -4,6 +4,7 @@ use gtk4::{
     MenuButton, Orientation, Overlay, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner,
     StateFlags, StringList,
 };
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::mac_switch::MacSwitch as Switch;
 
 /// Con superelipse n=4.2, r=19.0 px iguala la profundidad visual de esquina (~2.9 px) de `border-radius: 10px` en el sidebar.
@@ -579,20 +580,20 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .build();
 
     let wifi_title = Label::builder()
-        .label("Wi-Fi")
+        .label(t("settings_wifi.title"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .build();
 
     let desc_lbl = Label::builder()
-        .label("Configura la red Wi-Fi para conectar tu equipo de manera inalámbrica a Internet. Activa Wi-Fi y luego selecciona una red para conectarte a ella.")
+        .label(t("settings_wifi.description"))
         .css_classes(["card-section-sub"])
         .wrap(true)
         .xalign(0.0)
         .build();
 
     let get_details_link = Button::builder()
-        .label("Obtén detalles...")
+        .label(t("settings_wifi.get_details"))
         .css_classes(["wifi-link-btn"])
         .has_frame(false)
         .halign(Align::Start)
@@ -631,7 +632,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .build();
 
     let active_ssid_lbl = Label::builder()
-        .label("Buscando red Wi-Fi...")
+        .label(t("settings_wifi.searching_network"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .build();
@@ -646,7 +647,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .css_classes(["wifi-status-dot-disconnected"])
         .build();
     let status_text = Label::builder()
-        .label("Consultando estado...")
+        .label(t("settings_wifi.checking_status"))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
         .build();
@@ -663,7 +664,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .css_classes(["wifi-warn-label"])
         .build();
     let warn_lbl = Label::builder()
-        .label("Advertencia de seguridad")
+        .label(t("settings_wifi.security_warning"))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
         .build();
@@ -691,7 +692,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .visible(false)
         .build();
     let (active_details_wrap, active_details_btn) =
-        make_squircle_button("Detalles...", false, None);
+        make_squircle_button(t("settings_wifi.details_button"), false, None);
 
     active_right_box.append(&active_lock_icon);
     active_right_box.append(&active_signal_icon);
@@ -714,7 +715,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .vexpand(false)
         .build();
     let known_title = Label::builder()
-        .label("Redes conocidas")
+        .label(t("settings_wifi.known_networks"))
         .css_classes(["wifi-section-title"])
         .xalign(0.0)
         .valign(Align::Start)
@@ -746,7 +747,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .valign(Align::Center)
         .build();
     let others_title = Label::builder()
-        .label("Otras redes")
+        .label(t("settings_wifi.other_networks"))
         .css_classes(["wifi-section-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -762,7 +763,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .css_classes(["wifi-more-btn"])
         .has_frame(false)
         .valign(Align::Center)
-        .tooltip_text("Buscar redes cercanas nuevamente")
+        .tooltip_text(t("settings_wifi.rescan_tooltip"))
         .build();
     let rescan_wrap = wrap_squircle_round_control(&rescan_btn, 24, RoundControlStyle::SubtleHover);
     others_hdr.append(&others_title);
@@ -784,9 +785,9 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .margin_top(2)
         .build();
     let (other_network_wrap, other_network_btn) = make_squircle_button(
-        "Otra...",
+        t("settings_wifi.other_button"),
         false,
-        Some("Conectarse manualmente a una red oculta"),
+        Some(t("settings_wifi.other_button_tooltip")),
     );
     other_join_row.append(&other_network_wrap);
 
@@ -808,9 +809,9 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .build();
 
     let ask_join_row = build_preference_dropdown_row(
-        "Preguntar al conectar",
-        "Se accederá automáticamente a las redes conocidas. Si no hay ninguna red conocida disponible, se te avisará de las que lo estén.",
-        &["Notificar", "Preguntar al conectar", "Desactivado"],
+        t("settings_wifi.ask_to_join_title"),
+        t("settings_wifi.ask_to_join_sub"),
+        &[t("settings_wifi.ask_join_notify"), t("settings_wifi.ask_to_join_title"), t("settings_wifi.ask_join_off")],
         prefs.borrow().ask_to_join,
     );
     let ask_join_dd = ask_join_row.1;
@@ -826,9 +827,9 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .build();
 
     let ask_hotspot_row = build_preference_dropdown_row(
-        "Preguntar antes de conectarse",
-        "Permite a este equipo detectar automáticamente puntos de conexión que comparten Internet cuando no haya redes Wi-Fi disponibles.",
-        &["Preguntar al conectar", "Automático", "Nunca"],
+        t("settings_wifi.ask_hotspot_title"),
+        t("settings_wifi.ask_hotspot_sub"),
+        &[t("settings_wifi.ask_to_join_title"), t("settings_wifi.hotspot_auto"), t("settings_wifi.hotspot_never")],
         prefs.borrow().ask_before_hotspot,
     );
     let ask_hotspot_dd = ask_hotspot_row.1;
@@ -852,8 +853,8 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .vexpand(false)
         .build();
 
-    let (advanced_wrap, advanced_btn) = make_squircle_button("Avanzado...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Wi-Fi");
+    let (advanced_wrap, advanced_btn) = make_squircle_button(t("settings_wifi.advanced_button"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_wifi.help_tooltip"));
 
     footer_actions.append(&advanced_wrap);
     footer_actions.append(&help_wrap);
@@ -956,9 +957,9 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
                 *sync_sw.borrow_mut() = false;
 
                 if !snap.nm_available {
-                    ssid_lbl.set_label("NetworkManager no disponible");
+                    ssid_lbl.set_label(t("settings_wifi.nm_unavailable"));
                     set_status_dot(&dot, "disconnected");
-                    st_txt.set_label("No se pudo consultar nmcli");
+                    st_txt.set_label(t("settings_wifi.nm_query_failed"));
                     warn_row.set_visible(false);
                     lock_ico.set_visible(false);
                     sig_ico.set_visible(false);
@@ -972,9 +973,9 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
                 }
 
                 if !snap.radio_enabled {
-                    ssid_lbl.set_label("Wi-Fi desactivado");
+                    ssid_lbl.set_label(t("settings_wifi.wifi_off"));
                     set_status_dot(&dot, "disconnected");
-                    st_txt.set_label("Activa el interruptor Wi-Fi para ver redes cercanas");
+                    st_txt.set_label(t("settings_wifi.wifi_off_hint"));
                     warn_row.set_visible(false);
                     lock_ico.set_visible(false);
                     sig_ico.set_visible(false);
@@ -985,17 +986,20 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
                     ssid_lbl.set_label(&active_net.ssid);
                     set_status_dot(&dot, "connected");
                     let sub_info = if !active_net.freq.is_empty() && !active_net.rate.is_empty() {
-                        format!("Con conexión · {} · {}", active_net.freq, active_net.rate)
+                        tf(
+                            "settings_wifi.connected_with_info",
+                            &[("freq", &active_net.freq), ("rate", &active_net.rate)],
+                        )
                     } else {
-                        "Con conexión".to_string()
+                        t("settings_wifi.connected").to_string()
                     };
                     st_txt.set_label(&sub_info);
 
                     if !active_net.is_secured() && active_net.in_range {
-                        warn_text.set_label("Red abierta (sin cifrado)");
+                        warn_text.set_label(t("settings_wifi.open_network_warn"));
                         warn_row.set_visible(true);
                     } else if active_net.security.to_uppercase().contains("WEP") {
-                        warn_text.set_label("Seguridad débil (WEP)");
+                        warn_text.set_label(t("settings_wifi.wep_security_warn"));
                         warn_row.set_visible(true);
                     } else {
                         warn_row.set_visible(false);
@@ -1008,7 +1012,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
                     known_sec.set_visible(true);
                     others_sec.set_visible(true);
                 } else {
-                    ssid_lbl.set_label(snap.active_connection.as_deref().unwrap_or("Sin conexión"));
+                    ssid_lbl.set_label(snap.active_connection.as_deref().unwrap_or(t("settings_wifi.not_connected")));
                     let connecting = snap.interface_state.contains("connecting");
                     set_status_dot(
                         &dot,
@@ -1019,9 +1023,9 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
                         },
                     );
                     st_txt.set_label(if connecting {
-                        "Conectando..."
+                        t("settings_wifi.connecting")
                     } else {
-                        "Selecciona una red de la lista inferior para conectarte"
+                        t("settings_wifi.select_network_hint")
                     });
                     warn_row.set_visible(false);
                     lock_ico.set_visible(false);
@@ -1082,9 +1086,9 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
             return glib::Propagation::Proceed;
         }
         banner_sw.set_label(if state {
-            "Activando adaptador Wi-Fi..."
+            t("settings_wifi.enabling_adapter")
         } else {
-            "Desactivando adaptador Wi-Fi..."
+            t("settings_wifi.disabling_adapter")
         });
         banner_sw.set_visible(true);
         let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
@@ -1096,7 +1100,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         let b_after = banner_sw.clone();
         glib::spawn_future_local(async move {
             if let Ok(Err(err)) = rx.recv().await {
-                b_after.set_label(&format!("No se pudo cambiar Wi-Fi: {}", err));
+                b_after.set_label(&tf("settings_wifi.toggle_failed", &[("err", &err)]));
                 b_after.set_visible(true);
             } else {
                 b_after.set_visible(false);
@@ -1152,7 +1156,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .build();
     let help_pop_box = GtkBox::builder().orientation(Orientation::Vertical).build();
     let help_lbl = Label::builder()
-        .label("• Haz clic en cualquier red conocida para alternar conexión.\n• Pulsa ⋯ en cada red para ver detalles u olvidar su perfil.\n• En tarjetas Intel AX210, activar AirDrop pausa temporalmente el Wi-Fi mientras dura la transferencia.")
+        .label(t("settings_wifi.help_body"))
         .wrap(true)
         .max_width_chars(38)
         .xalign(0.0)
@@ -1346,11 +1350,11 @@ fn populate_wifi_list_card(
     if networks.is_empty() {
         let empty = Label::builder()
             .label(if is_known_section {
-                "No hay redes Wi-Fi guardadas."
+                t("settings_wifi.empty_known")
             } else if snapshot.radio_enabled {
-                "No se encontraron otras redes Wi-Fi cercanas."
+                t("settings_wifi.empty_others")
             } else {
-                "Wi-Fi desactivado."
+                t("settings_wifi.empty_off")
             })
             .css_classes(["card-section-sub"])
             .xalign(0.0)
@@ -1419,7 +1423,7 @@ fn populate_wifi_list_card(
 
         // Botón "Conectar" que aparece al pasar el cursor sobre redes desconectadas (estilo macOS)
         let hover_conn_btn = if !net.connected {
-            let (wrap, btn) = make_squircle_button("Conectar", false, None);
+            let (wrap, btn) = make_squircle_button(t("settings_wifi.connect_button"), false, None);
             wrap.set_visible(false);
             right_icons.append(&wrap);
 
@@ -1462,7 +1466,7 @@ fn populate_wifi_list_card(
                 .has_frame(false)
                 .always_show_arrow(false)
                 .valign(Align::Center)
-                .tooltip_text("Opciones de red")
+                .tooltip_text(t("settings_wifi.network_options_tooltip"))
                 .build();
             let more_wrap =
                 wrap_squircle_round_control(&more_btn, 20, RoundControlStyle::CircleOutline);
@@ -1483,7 +1487,7 @@ fn populate_wifi_list_card(
 
             let (auto_wrap, auto_btn) = make_popover_menu_row(
                 if net.autoconnect { Some("✓") } else { None },
-                "Conexión automática",
+                t("settings_wifi.auto_join"),
             );
             let pop_c = popover.clone();
             let ssid_c = net.ssid.clone();
@@ -1512,7 +1516,7 @@ fn populate_wifi_list_card(
             });
             menu_box.append(&auto_wrap);
 
-            let (copy_pw_wrap, copy_pw_btn) = make_popover_menu_row(None, "Copiar contraseña");
+            let (copy_pw_wrap, copy_pw_btn) = make_popover_menu_row(None, t("settings_wifi.copy_password"));
             copy_pw_btn.set_sensitive(net.is_secured());
             let pop_c = popover.clone();
             let ssid_c = net.ssid.clone();
@@ -1539,14 +1543,14 @@ fn populate_wifi_list_card(
                         Ok(Ok(pw)) if !pw.trim().is_empty() => {
                             if let Some(display) = gtk4::gdk::Display::default() {
                                 display.clipboard().set_text(pw.trim());
-                                b.set_label("Contraseña copiada al portapapeles.");
+                                b.set_label(t("settings_wifi.password_copied"));
                             } else {
-                                b.set_label("No se pudo acceder al portapapeles.");
+                                b.set_label(t("settings_wifi.clipboard_unavailable"));
                             }
                             b.set_visible(true);
                         }
                         _ => {
-                            b.set_label("Esta red no tiene contraseña guardada accesible.");
+                            b.set_label(t("settings_wifi.password_not_accessible"));
                             b.set_visible(true);
                         }
                     }
@@ -1554,7 +1558,7 @@ fn populate_wifi_list_card(
             });
             menu_box.append(&copy_pw_wrap);
 
-            let (det_wrap, det_item) = make_popover_menu_row(None, "Configuración de esta red...");
+            let (det_wrap, det_item) = make_popover_menu_row(None, t("settings_wifi.network_settings"));
             let pop_c = popover.clone();
             let win_c = parent_window.clone();
             let snap_c = snapshot.clone();
@@ -1567,7 +1571,7 @@ fn populate_wifi_list_card(
             });
             menu_box.append(&det_wrap);
 
-            let (forget_wrap, forget_item) = make_popover_menu_row(None, "Olvidar esta red...");
+            let (forget_wrap, forget_item) = make_popover_menu_row(None, t("settings_wifi.forget_network_ellipsis"));
             let pop_c = popover.clone();
             let ssid_c = net.ssid.clone();
             let ban_c = banner.clone();
@@ -1586,7 +1590,7 @@ fn populate_wifi_list_card(
                 .css_classes(["wifi-more-btn"])
                 .has_frame(false)
                 .valign(Align::Center)
-                .tooltip_text("Dirección Wi-Fi privada")
+                .tooltip_text(t("settings_wifi.private_address_title"))
                 .build();
             let more_wrap =
                 wrap_squircle_round_control(&more_btn, 20, RoundControlStyle::CircleOutline);
@@ -1899,7 +1903,7 @@ fn show_private_wifi_address_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title(&format!("{} — Dirección Wi-Fi privada", net.ssid))
+        .title(&tf("settings_wifi.private_address_dialog_title", &[("ssid", &net.ssid)]))
         .default_width(470)
         .build();
     attach_modal_scrim(parent, &dialog);
@@ -1931,12 +1935,12 @@ fn show_private_wifi_address_dialog(
         .hexpand(true)
         .build();
     let title_lbl = Label::builder()
-        .label("Dirección Wi-Fi privada")
+        .label(t("settings_wifi.private_address_title"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .build();
     let sub_lbl = Label::builder()
-        .label("Usar una dirección privada ayuda a reducir el rastreo de tu equipo por parte de los operadores de redes Wi-Fi. Si la dirección privada es fija, se permite que esta red rastree el equipo, pero dificulta rastrearlo en otras redes.")
+        .label(t("settings_wifi.private_address_sub"))
         .css_classes(["card-section-sub"])
         .wrap(true)
         .xalign(0.0)
@@ -1944,7 +1948,7 @@ fn show_private_wifi_address_dialog(
     text_col.append(&title_lbl);
     text_col.append(&sub_lbl);
 
-    let mode_list = StringList::new(&["Fija", "Desactivada", "Rotatoria"]);
+    let mode_list = StringList::new(&[t("settings_wifi.private_mode_fixed"), t("settings_wifi.private_mode_off"), t("settings_wifi.private_mode_rotating")]);
     let mode_dd = DropDown::builder()
         .model(&mode_list)
         .selected(0)
@@ -1964,7 +1968,7 @@ fn show_private_wifi_address_dialog(
         .css_classes(["wifi-pref-row"])
         .build();
     let addr_key = Label::builder()
-        .label("Dirección Wi-Fi")
+        .label(t("settings_wifi.wifi_address"))
         .css_classes(["card-section-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -1991,7 +1995,7 @@ fn show_private_wifi_address_dialog(
     mode_dd.connect_selected_notify(move |dd| match dd.selected() {
         0 => addr_val_c.set_label(&fixed_c),
         1 => addr_val_c.set_label(&hw_c),
-        _ => addr_val_c.set_label("Rotatoria (aleatoria)"),
+        _ => addr_val_c.set_label(t("settings_wifi.rotating_random")),
     });
 
     card.append(&mode_row);
@@ -2004,8 +2008,8 @@ fn show_private_wifi_address_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
     actions.append(&cancel_wrap);
     actions.append(&ok_wrap);
     vbox.append(&actions);
@@ -2059,11 +2063,11 @@ fn connect_wifi_protected_dbus(ssid: &str, password: &str, hidden: bool) -> Resu
     use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 
     if ssid.is_empty() {
-        return Err("El SSID no puede estar vacío.".to_string());
+        return Err(t("settings_wifi.err_empty_ssid").to_string());
     }
 
     let conn = zbus::blocking::Connection::system()
-        .map_err(|e| format!("No se pudo conectar al bus D-Bus del sistema: {e}"))?;
+        .map_err(|e| tf("settings_wifi.err_dbus_connect", &[("err", &e.to_string())]))?;
 
     let devices_msg = conn
         .call_method(
@@ -2073,11 +2077,11 @@ fn connect_wifi_protected_dbus(ssid: &str, password: &str, hidden: bool) -> Resu
             "GetDevices",
             &(),
         )
-        .map_err(|e| format!("NetworkManager GetDevices: {e}"))?;
+        .map_err(|e| tf("settings_wifi.err_nm_get_devices", &[("err", &e.to_string())]))?;
     let devices: Vec<OwnedObjectPath> = devices_msg
         .body()
         .deserialize()
-        .map_err(|e| format!("No se pudo leer lista de dispositivos NM: {e}"))?;
+        .map_err(|e| tf("settings_wifi.err_nm_read_devices", &[("err", &e.to_string())]))?;
 
     let mut wifi_device: Option<OwnedObjectPath> = None;
     for dev in devices {
@@ -2099,7 +2103,7 @@ fn connect_wifi_protected_dbus(ssid: &str, password: &str, hidden: bool) -> Resu
     }
 
     let device_path = wifi_device
-        .ok_or_else(|| "No se encontró ninguna interfaz Wi-Fi gestionada por NetworkManager.".to_string())?;
+        .ok_or_else(|| t("settings_wifi.err_no_wifi_interface").to_string())?;
 
     let mut connection_section: HashMap<&str, Value<'_>> = HashMap::new();
     connection_section.insert("id", Value::from(ssid));
@@ -2131,7 +2135,7 @@ fn connect_wifi_protected_dbus(ssid: &str, password: &str, hidden: bool) -> Resu
     settings.insert("ipv6", ipv6_section);
 
     let specific_object = ObjectPath::try_from("/")
-        .map_err(|e| format!("ObjectPath inválido: {e}"))?;
+        .map_err(|e| tf("settings_wifi.err_invalid_object_path", &[("err", &e.to_string())]))?;
 
     conn.call_method(
         Some("org.freedesktop.NetworkManager"),
@@ -2140,7 +2144,7 @@ fn connect_wifi_protected_dbus(ssid: &str, password: &str, hidden: bool) -> Resu
         "AddAndActivateConnection",
         &(settings, device_path.as_ref(), specific_object),
     )
-    .map_err(|e| format!("NetworkManager rechazó la conexión Wi-Fi: {e}"))?;
+    .map_err(|e| tf("settings_wifi.err_nm_rejected", &[("err", &e.to_string())]))?;
 
     Ok(())
 }
@@ -2152,7 +2156,7 @@ fn connect_wifi_async(
     banner: &Label,
     trigger_reload: &Rc<dyn Fn(bool)>,
 ) {
-    banner.set_label(&format!("Conectando a «{}»...", ssid));
+    banner.set_label(&tf("settings_wifi.connecting_to", &[("ssid", &ssid)]));
     banner.set_visible(true);
 
     let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
@@ -2175,7 +2179,7 @@ fn connect_wifi_async(
         match rx.recv().await {
             Ok(Ok(())) => b.set_visible(false),
             Ok(Err(err)) => {
-                b.set_label(&format!("Error al conectar: {}", err));
+                b.set_label(&tf("settings_wifi.connect_error", &[("err", &err)]));
                 b.set_visible(true);
             }
             Err(_) => b.set_visible(false),
@@ -2185,7 +2189,7 @@ fn connect_wifi_async(
 }
 
 fn forget_wifi_async(ssid: String, banner: &Label, trigger_reload: &Rc<dyn Fn(bool)>) {
-    banner.set_label(&format!("Olvidando red «{}»...", ssid));
+    banner.set_label(&tf("settings_wifi.forgetting_network", &[("ssid", &ssid)]));
     banner.set_visible(true);
     let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
     std::thread::spawn(move || {
@@ -2196,7 +2200,7 @@ fn forget_wifi_async(ssid: String, banner: &Label, trigger_reload: &Rc<dyn Fn(bo
     let rel = trigger_reload.clone();
     glib::spawn_future_local(async move {
         if let Ok(Err(err)) = rx.recv().await {
-            b.set_label(&format!("No se pudo olvidar la red: {}", err));
+            b.set_label(&tf("settings_wifi.forget_error", &[("err", &err)]));
             b.set_visible(true);
         } else {
             b.set_visible(false);
@@ -2216,7 +2220,7 @@ fn show_password_prompt_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title(&format!("Conectar a «{}»", ssid))
+        .title(&tf("settings_wifi.password_dialog_title", &[("ssid", &ssid)]))
         .default_width(360)
         .build();
 
@@ -2230,7 +2234,7 @@ fn show_password_prompt_dialog(
         .build();
 
     let title = Label::builder()
-        .label(&format!("La red «{}» requiere contraseña WPA2/WPA3", ssid))
+        .label(&tf("settings_wifi.password_required_prompt", &[("ssid", &ssid)]))
         .css_classes(["card-section-title"])
         .wrap(true)
         .xalign(0.0)
@@ -2238,7 +2242,7 @@ fn show_password_prompt_dialog(
 
     let pw_entry = PasswordEntry::builder()
         .show_peek_icon(true)
-        .placeholder_text("Contraseña")
+        .placeholder_text(t("settings_wifi.password_placeholder"))
         .hexpand(true)
         .build();
 
@@ -2247,8 +2251,8 @@ fn show_password_prompt_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button("Conectar", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.connect_button"), true, None);
     actions.append(&cancel_wrap);
     actions.append(&ok_wrap);
 
@@ -2290,7 +2294,7 @@ fn show_hidden_network_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Acceder a otra red")
+        .title(t("settings_wifi.hidden_dialog_title"))
         .default_width(380)
         .build();
 
@@ -2304,23 +2308,23 @@ fn show_hidden_network_dialog(
         .build();
 
     let hdr = Label::builder()
-        .label("Introduce el nombre y la seguridad de la red oculta:")
+        .label(t("settings_wifi.hidden_dialog_prompt"))
         .css_classes(["card-section-sub"])
         .wrap(true)
         .xalign(0.0)
         .build();
 
     let ssid_entry = Entry::builder()
-        .placeholder_text("Nombre de la red (SSID)")
+        .placeholder_text(t("settings_wifi.hidden_ssid_placeholder"))
         .hexpand(true)
         .build();
 
-    let sec_list = StringList::new(&["WPA2/WPA3 Personal", "Ninguna (Abierta)"]);
+    let sec_list = StringList::new(&[t("settings_wifi.security_wpa_personal"), t("settings_wifi.security_none_open")]);
     let sec_dd = DropDown::builder().model(&sec_list).selected(0).build();
 
     let pw_entry = PasswordEntry::builder()
         .show_peek_icon(true)
-        .placeholder_text("Contraseña")
+        .placeholder_text(t("settings_wifi.password_placeholder"))
         .hexpand(true)
         .build();
 
@@ -2335,8 +2339,8 @@ fn show_hidden_network_dialog(
         .halign(Align::End)
         .margin_top(6)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (join_wrap, join_btn) = make_squircle_button("Acceder", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (join_wrap, join_btn) = make_squircle_button(t("settings_wifi.join_button"), true, None);
     actions.append(&cancel_wrap);
     actions.append(&join_wrap);
 
@@ -2358,7 +2362,7 @@ fn show_hidden_network_dialog(
         let pw = pw_e_c.text().to_string();
         crate::close_attached_modal(&d_join);
 
-        ban_c.set_label(&format!("Conectando a red oculta «{}»...", ssid));
+        ban_c.set_label(&tf("settings_wifi.connecting_hidden", &[("ssid", &ssid)]));
         ban_c.set_visible(true);
         let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
         std::thread::spawn(move || {
@@ -2375,7 +2379,7 @@ fn show_hidden_network_dialog(
             match rx.recv().await {
                 Ok(Ok(())) => b.set_visible(false),
                 Ok(Err(e)) => {
-                    b.set_label(&format!("Error al conectar: {}", e));
+                    b.set_label(&tf("settings_wifi.connect_error", &[("err", &e)]));
                     b.set_visible(true);
                 }
                 Err(_) => b.set_visible(false),
@@ -2399,7 +2403,7 @@ fn show_adapter_info_dialog(parent: &ApplicationWindow, snap: &WifiSnapshot) {
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Detalles del adaptador Wi-Fi")
+        .title(t("settings_wifi.adapter_dialog_title"))
         .default_width(380)
         .build();
 
@@ -2414,14 +2418,14 @@ fn show_adapter_info_dialog(parent: &ApplicationWindow, snap: &WifiSnapshot) {
 
     let rows = [
         (
-            "Interfaz",
+            t("settings_wifi.field_interface"),
             snap.interface_name
                 .as_deref()
-                .unwrap_or("No detectada")
+                .unwrap_or(t("settings_wifi.not_detected"))
                 .to_string(),
         ),
         (
-            "Dirección MAC",
+            t("settings_wifi.field_mac_address"),
             if snap.details.hwaddr.is_empty() {
                 "—".to_string()
             } else {
@@ -2429,15 +2433,15 @@ fn show_adapter_info_dialog(parent: &ApplicationWindow, snap: &WifiSnapshot) {
             },
         ),
         (
-            "Estado del radio",
+            t("settings_wifi.field_radio_state"),
             if snap.radio_enabled {
-                "Activado".to_string()
+                t("settings_wifi.state_enabled").to_string()
             } else {
-                "Desactivado".to_string()
+                t("settings_wifi.ask_join_off").to_string()
             },
         ),
         (
-            "Estado",
+            t("settings_wifi.field_state"),
             if snap.details.state.is_empty() {
                 snap.interface_state.clone()
             } else {
@@ -2445,7 +2449,7 @@ fn show_adapter_info_dialog(parent: &ApplicationWindow, snap: &WifiSnapshot) {
             },
         ),
         (
-            "IPv4",
+            t("settings_wifi.field_ipv4"),
             if snap.details.ip4_addresses.is_empty() {
                 "—".to_string()
             } else {
@@ -2464,7 +2468,7 @@ fn show_adapter_info_dialog(parent: &ApplicationWindow, snap: &WifiSnapshot) {
     }
     vbox.append(&wrap_squircle_card(&rows_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     ok_wrap.set_halign(Align::End);
     ok_wrap.set_margin_top(6);
     let d_c = dialog.clone();
@@ -2485,14 +2489,14 @@ fn show_network_details_dialog(
     let title_ssid = net
         .map(|n| n.ssid.as_str())
         .or(snap.active_connection.as_deref())
-        .unwrap_or("Wi-Fi");
+        .unwrap_or(t("settings_wifi.title"));
 
     let dialog = gtk4::Window::builder()
         .transient_for(parent)
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title(&format!("Detalles — {}", title_ssid))
+        .title(&tf("settings_wifi.details_dialog_title", &[("ssid", &title_ssid)]))
         .default_width(430)
         .build();
 
@@ -2512,14 +2516,14 @@ fn show_network_details_dialog(
         .build();
 
     let is_connected = net.is_some_and(|n| n.connected);
-    card.append(&detail_kv_row("Red (SSID)", title_ssid));
+    card.append(&detail_kv_row(t("settings_wifi.field_network_ssid"), title_ssid));
     card.append(&detail_kv_row(
-        "Seguridad",
+        t("settings_wifi.field_security"),
         net.map(|n| {
             if n.is_secured() {
                 n.security.as_str()
             } else {
-                "Ninguna"
+                t("settings_wifi.security_none")
             }
         })
         .unwrap_or("—"),
@@ -2527,33 +2531,36 @@ fn show_network_details_dialog(
     if let Some(n) = net {
         if !n.freq.is_empty() || !n.channel.is_empty() {
             card.append(&detail_kv_row(
-                "Canal / Frecuencia",
-                &format!("Canal {} ({})", n.channel, n.freq),
+                t("settings_wifi.field_channel_freq"),
+                &tf(
+                    "settings_wifi.channel_freq_value",
+                    &[("channel", &n.channel), ("freq", &n.freq)],
+                ),
             ));
         }
         if !n.rate.is_empty() {
-            card.append(&detail_kv_row("Velocidad Tx", &n.rate));
+            card.append(&detail_kv_row(t("settings_wifi.field_tx_rate"), &n.rate));
         }
         if !n.bssid.is_empty() {
-            card.append(&detail_kv_row("BSSID", &n.bssid));
+            card.append(&detail_kv_row(t("settings_wifi.field_bssid"), &n.bssid));
         }
     }
     if is_connected {
         if !snap.details.ip4_addresses.is_empty() {
             card.append(&detail_kv_row(
-                "Dirección IPv4",
+                t("settings_wifi.field_ipv4_address"),
                 &snap.details.ip4_addresses.join(", "),
             ));
         }
         if !snap.details.ip4_gateway.is_empty() {
-            card.append(&detail_kv_row("Router", &snap.details.ip4_gateway));
+            card.append(&detail_kv_row(t("settings_wifi.field_router"), &snap.details.ip4_gateway));
         }
         if !snap.details.ip4_dns.is_empty() {
-            card.append(&detail_kv_row("DNS", &snap.details.ip4_dns.join(", ")));
+            card.append(&detail_kv_row(t("settings_wifi.field_dns"), &snap.details.ip4_dns.join(", ")));
         }
         if !snap.details.ip6_addresses.is_empty() {
             card.append(&detail_kv_row(
-                "Dirección IPv6",
+                t("settings_wifi.field_ipv6_address"),
                 &snap.details.ip6_addresses[0],
             ));
         }
@@ -2567,7 +2574,7 @@ fn show_network_details_dialog(
             .spacing(12)
             .build();
         let auto_lbl = Label::builder()
-            .label("Conectarse automáticamente a esta red")
+            .label(t("settings_wifi.auto_join_network_toggle"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
@@ -2611,7 +2618,7 @@ fn show_network_details_dialog(
         .build();
 
     if let Some(n) = net.filter(|n| n.known) {
-        let (forget_wrap, forget_btn) = make_squircle_button("Olvidar esta red...", false, None);
+        let (forget_wrap, forget_btn) = make_squircle_button(t("settings_wifi.forget_network_ellipsis"), false, None);
         let d_f = dialog.clone();
         let ssid_f = n.ssid.clone();
         let ban_f = banner.clone();
@@ -2624,7 +2631,7 @@ fn show_network_details_dialog(
     }
 
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     let d_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_ok));
 
@@ -2647,7 +2654,7 @@ fn show_advanced_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Opciones avanzadas de Wi-Fi")
+        .title(t("settings_wifi.advanced_dialog_title"))
         .default_width(450)
         .build();
 
@@ -2666,11 +2673,11 @@ fn show_advanced_dialog(
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
     hw_card.append(&detail_kv_row(
-        "Interfaz física",
+        t("settings_wifi.field_physical_interface"),
         snap.interface_name.as_deref().unwrap_or("—"),
     ));
     hw_card.append(&detail_kv_row(
-        "Dirección MAC Wi-Fi",
+        t("settings_wifi.field_wifi_mac"),
         if snap.details.hwaddr.is_empty() {
             "—"
         } else {
@@ -2678,7 +2685,7 @@ fn show_advanced_dialog(
         },
     ));
     hw_card.append(&detail_kv_row(
-        "DNS activos",
+        t("settings_wifi.field_active_dns"),
         &if snap.details.ip4_dns.is_empty() {
             "—".to_string()
         } else {
@@ -2688,7 +2695,7 @@ fn show_advanced_dialog(
     vbox.append(&wrap_squircle_card(&hw_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let known_lbl = Label::builder()
-        .label("Perfiles Wi-Fi conocidos:")
+        .label(t("settings_wifi.known_profiles_heading"))
         .css_classes(["wifi-section-title"])
         .xalign(0.0)
         .build();
@@ -2703,7 +2710,7 @@ fn show_advanced_dialog(
     if snap.known_networks.is_empty() {
         profiles_card.append(
             &Label::builder()
-                .label("Sin perfiles guardados.")
+                .label(t("settings_wifi.no_saved_profiles"))
                 .css_classes(["card-section-sub"])
                 .xalign(0.0)
                 .build(),
@@ -2715,20 +2722,16 @@ fn show_advanced_dialog(
                 .spacing(8)
                 .build();
             let lbl = Label::builder()
-                .label(&format!(
-                    "{}{}",
-                    net.ssid,
-                    if net.autoconnect {
-                        " · Automática"
-                    } else {
-                        ""
-                    }
-                ))
+                .label(&if net.autoconnect {
+                    tf("settings_wifi.profile_auto_label", &[("ssid", &net.ssid)])
+                } else {
+                    net.ssid.clone()
+                })
                 .css_classes(["wifi-row-title"])
                 .hexpand(true)
                 .xalign(0.0)
                 .build();
-            let (forget_wrap, forget) = make_squircle_button("Olvidar", false, None);
+            let (forget_wrap, forget) = make_squircle_button(t("settings_wifi.forget_button"), false, None);
             let d_c = dialog.clone();
             let ssid_c = net.ssid.clone();
             let ban_c = banner.clone();
@@ -2747,7 +2750,7 @@ fn show_advanced_dialog(
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     ok_wrap.set_halign(Align::End);
     let d_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
@@ -2787,7 +2790,7 @@ fn run_nmcli(args: &[&str]) -> Result<String, String> {
     let output = Command::new("nmcli")
         .args(args)
         .output()
-        .map_err(|e| format!("No se pudo ejecutar nmcli: {}", e))?;
+        .map_err(|e| tf("settings_wifi.err_nmcli_exec", &[("err", &e.to_string())]))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
@@ -2798,7 +2801,7 @@ fn run_nmcli(args: &[&str]) -> Result<String, String> {
         } else if !stdout.is_empty() {
             stdout
         } else {
-            format!("nmcli devolvió estado {}", output.status)
+            tf("settings_wifi.err_nmcli_status", &[("status", &output.status.to_string())])
         })
     }
 }

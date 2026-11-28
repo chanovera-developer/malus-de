@@ -7,6 +7,7 @@ use gtk4::{
     Overlay, PolicyType, ScrolledWindow,
 };
 use malus_de_common::config::BranchesConfig;
+use malus_de_common::i18n::t;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -699,10 +700,10 @@ fn create_cell_label(text: &str, align_end: bool) -> Label {
 }
 
 const HEADER_TITLES: [(&str, SortCol); 4] = [
-    ("Nombre", SortCol::Name),
-    ("Fecha de modificación", SortCol::Date),
-    ("Tamaño", SortCol::Size),
-    ("Clase", SortCol::Kind),
+    ("branches.views.col_name", SortCol::Name),
+    ("branches.views.col_date_modified", SortCol::Date),
+    ("branches.views.col_size", SortCol::Size),
+    ("branches.views.col_kind", SortCol::Kind),
 ];
 
 fn header_label(hbox: &GtkBox, idx: usize) -> Option<Label> {
@@ -723,7 +724,7 @@ fn header_label(hbox: &GtkBox, idx: usize) -> Option<Label> {
 }
 
 fn update_header_titles(hbox: &GtkBox, state: Option<(SortCol, bool)>) {
-    for (idx, (title, col)) in HEADER_TITLES.iter().enumerate() {
+    for (idx, (title_key, col)) in HEADER_TITLES.iter().enumerate() {
         if let Some(label) = header_label(hbox, idx) {
             let arrow = match state {
                 Some((c, asc)) if c == *col => {
@@ -735,6 +736,7 @@ fn update_header_titles(hbox: &GtkBox, state: Option<(SortCol, bool)>) {
                 }
                 _ => "",
             };
+            let title = t(title_key);
             label.set_label(&format!("{title}{arrow}"));
         }
     }
@@ -750,7 +752,7 @@ fn create_list_header(
     hbox.add_css_class("branches-list-header");
 
     let col_name = Label::builder()
-        .label(HEADER_TITLES[0].0)
+        .label(t(HEADER_TITLES[0].0))
         .halign(Align::Start)
         .hexpand(true)
         .css_classes(["branches-list-cell"])
@@ -761,9 +763,9 @@ fn create_list_header(
         vec![(col_name.clone().upcast(), SortCol::Name)];
 
     for i in 0..3 {
-        let (title, col) = HEADER_TITLES[i + 1];
+        let (title_key, col) = HEADER_TITLES[i + 1];
         let overlay = Overlay::new();
-        overlay.set_child(Some(&create_cell_label(title, col == SortCol::Size)));
+        overlay.set_child(Some(&create_cell_label(t(title_key), col == SortCol::Size)));
 
         // Asa de redimensionado en el borde izquierdo de la columna
         let handle = GtkBox::new(Orientation::Horizontal, 0);

@@ -1,6 +1,10 @@
 use anyhow::Result;
+use malus_de_common::i18n::{t, tf};
+use malus_de_common::ipc::{ipc_socket_path, IpcMessage};
 use malus_de_common::logging::init_logging;
+use std::io::{BufRead, BufReader};
 use std::net::UdpSocket;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -94,7 +98,7 @@ impl LinkServer {
         });
         rx.recv()
             .await
-            .unwrap_or_else(|_| (false, "Canal interno cerrado.".to_string()))
+            .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
     }
 
     #[zbus(name = "SendAirDropUrl")]
@@ -110,7 +114,7 @@ impl LinkServer {
         });
         rx.recv()
             .await
-            .unwrap_or_else(|_| (false, "Canal interno cerrado.".to_string()))
+            .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
     }
 
     #[zbus(name = "SimulateAirDropReceive")]
@@ -119,11 +123,8 @@ impl LinkServer {
             "📲 [AirDrop] Notificación de prueba '{}' desde '{}'...",
             file_name, sender_name
         );
-        let summary = format!("AirDrop de {}", sender_name);
-        let body = format!(
-            "Compartió el archivo '{}'\nGuardado en ~/Descargas",
-            file_name
-        );
+        let summary = tf("link.simulate_summary", &[("sender", &sender_name)]);
+        let body = tf("link.simulate_body", &[("file", &file_name)]);
         airdrop::notify_airdrop(&summary, &body);
         true
     }
@@ -174,7 +175,22 @@ impl LinkServer {
 
 fn main() -> Result<()> {
     init_logging("malus_de_link");
+    let _ = malus_de_common::i18n::init();
     info!("Iniciando Malus Link Daemon (Motor AirDrop AWDL/owly & Mobile Integration)...");
+
+    std::thread::spawn(|| loop {
+        if let Ok(stream) = UnixStream::connect(ipc_socket_path()) {
+            let reader = BufReader::new(stream);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(IpcMessage::LanguageChanged { .. }) =
+                    serde_json::from_str::<IpcMessage>(&line)
+                {
+                    malus_de_common::i18n::reload_from_disk();
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    });
 
     let is_running = Arc::new(AtomicBool::new(true));
     let airdrop_engine = Arc::new(Mutex::new(AirDropEngine::new()));

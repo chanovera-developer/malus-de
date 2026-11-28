@@ -1,5 +1,6 @@
 use cairo::{Context, Format, ImageSurface, LinearGradient, Operator, RadialGradient};
 use gio::prelude::AppInfoExt;
+use malus_de_common::i18n::{current_language, t, tf, Language};
 use serde::Deserialize;
 use smithay::{
     backend::{
@@ -134,9 +135,11 @@ impl SmoothTransition {
     }
 }
 
-/// Devuelve `(locale_completo, codigo_idioma)` de la sesión activa (p. ej. `("es_MX", "es")`).
+/// Devuelve `(locale_completo, codigo_idioma)` acorde al idioma activo de Malus DE (p. ej. `("es_ES", "es")`).
 fn session_locale_codes() -> (String, String) {
-    let raw = std::env::var("LC_ALL")
+    let active = current_language();
+    let (fallback_full, lang_code) = active.locale_pair();
+    let env_full = std::env::var("LC_ALL")
         .ok()
         .filter(|v| !v.trim().is_empty() && v != "C" && v != "POSIX")
         .or_else(|| {
@@ -151,26 +154,29 @@ fn session_locale_codes() -> (String, String) {
                 .filter(|v| !v.trim().is_empty() && v != "C" && v != "POSIX")
         })
         .or_else(|| std::env::var("LANG").ok().filter(|v| !v.trim().is_empty()))
-        .unwrap_or_else(|| "en_US.UTF-8".to_string());
-
-    let without_encoding = raw
-        .split('.')
-        .next()
-        .unwrap_or(&raw)
-        .split('@')
-        .next()
-        .unwrap_or(&raw)
-        .trim();
-    let lang = without_encoding
-        .split(['_', '-'])
-        .next()
-        .unwrap_or("en")
-        .to_lowercase();
-    (without_encoding.to_string(), lang)
+        .map(|raw| {
+            raw.split('.')
+                .next()
+                .unwrap_or(&raw)
+                .split('@')
+                .next()
+                .unwrap_or(&raw)
+                .trim()
+                .to_string()
+        })
+        .filter(|loc| {
+            loc.split(['_', '-'])
+                .next()
+                .is_some_and(|code| code.eq_ignore_ascii_case(lang_code))
+        });
+    (
+        env_full.unwrap_or_else(|| fallback_full.to_string()),
+        lang_code.to_string(),
+    )
 }
 
 pub fn is_spanish_session() -> bool {
-    session_locale_codes().1 == "es"
+    current_language() == Language::Es
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,84 +210,22 @@ impl SpotlightMode {
     }
 
     pub fn title(self) -> &'static str {
-        let es = is_spanish_session();
         match self {
-            Self::Search => {
-                if es {
-                    "Búsqueda de Canopy"
-                } else {
-                    "Canopy Search"
-                }
-            }
-            Self::Applications => {
-                if es {
-                    "Aplicaciones"
-                } else {
-                    "Applications"
-                }
-            }
-            Self::Files => {
-                if es {
-                    "Archivos"
-                } else {
-                    "Files"
-                }
-            }
-            Self::Actions => {
-                if es {
-                    "Acciones"
-                } else {
-                    "Actions"
-                }
-            }
-            Self::Clipboard => {
-                if es {
-                    "Portapapeles"
-                } else {
-                    "Clipboard"
-                }
-            }
+            Self::Search => t("compositor.canopy.mode_search_title"),
+            Self::Applications => t("compositor.canopy.mode_apps_title"),
+            Self::Files => t("compositor.canopy.mode_files_title"),
+            Self::Actions => t("compositor.canopy.mode_actions_title"),
+            Self::Clipboard => t("compositor.canopy.mode_clipboard_title"),
         }
     }
 
     pub fn placeholder(self) -> &'static str {
-        let es = is_spanish_session();
         match self {
-            Self::Search => {
-                if es {
-                    "Búsqueda de Canopy"
-                } else {
-                    "Canopy Search"
-                }
-            }
-            Self::Applications => {
-                if es {
-                    "Buscar aplicaciones"
-                } else {
-                    "Search Applications"
-                }
-            }
-            Self::Files => {
-                if es {
-                    "Buscar archivos"
-                } else {
-                    "Search Files"
-                }
-            }
-            Self::Actions => {
-                if es {
-                    "Buscar acciones"
-                } else {
-                    "Search Actions"
-                }
-            }
-            Self::Clipboard => {
-                if es {
-                    "Buscar en portapapeles"
-                } else {
-                    "Search Clipboard"
-                }
-            }
+            Self::Search => t("compositor.canopy.placeholder_search"),
+            Self::Applications => t("compositor.canopy.placeholder_apps"),
+            Self::Files => t("compositor.canopy.placeholder_files"),
+            Self::Actions => t("compositor.canopy.placeholder_actions"),
+            Self::Clipboard => t("compositor.canopy.placeholder_clipboard"),
         }
     }
 
@@ -295,50 +239,39 @@ impl SpotlightMode {
         }
     }
 
-    pub fn filter_chips(self) -> &'static [&'static str] {
-        let es = is_spanish_session();
+    pub fn filter_chips(self) -> Vec<&'static str> {
         match self {
-            Self::Search => {
-                if es {
-                    &["Todo", "Apps", "Archivos", "Acciones"]
-                } else {
-                    &["All", "Apps", "Files", "Actions"]
-                }
-            }
-            Self::Applications => {
-                if es {
-                    &[
-                        "Todo",
-                        "Productividad",
-                        "Desarrollo",
-                        "Multimedia",
-                        "Sistema",
-                    ]
-                } else {
-                    &["All", "Productivity", "Development", "Media", "System"]
-                }
-            }
-            Self::Files => {
-                if es {
-                    &["Todo", "PDF", "Imágenes", "Documentos", "Código"]
-                } else {
-                    &["All", "PDF", "Images", "Documents", "Code"]
-                }
-            }
-            Self::Actions => {
-                if es {
-                    &["Todo", "Sistema", "Nota rápida", "Escritorio"]
-                } else {
-                    &["All", "System", "Quick Note", "Desktop"]
-                }
-            }
-            Self::Clipboard => {
-                if es {
-                    &["Todo", "Texto", "Enlaces"]
-                } else {
-                    &["All", "Text", "Links"]
-                }
-            }
+            Self::Search => vec![
+                t("compositor.canopy.chip_all"),
+                t("compositor.canopy.chip_apps"),
+                t("compositor.canopy.chip_files"),
+                t("compositor.canopy.chip_actions"),
+            ],
+            Self::Applications => vec![
+                t("compositor.canopy.chip_all"),
+                t("compositor.canopy.chip_productivity"),
+                t("compositor.canopy.chip_development"),
+                t("compositor.canopy.chip_media"),
+                t("compositor.canopy.chip_system"),
+            ],
+            Self::Files => vec![
+                t("compositor.canopy.chip_all"),
+                t("compositor.canopy.chip_pdf"),
+                t("compositor.canopy.chip_images"),
+                t("compositor.canopy.chip_documents"),
+                t("compositor.canopy.chip_code"),
+            ],
+            Self::Actions => vec![
+                t("compositor.canopy.chip_all"),
+                t("compositor.canopy.chip_system"),
+                t("compositor.canopy.chip_quick_note"),
+                t("compositor.canopy.chip_desktop"),
+            ],
+            Self::Clipboard => vec![
+                t("compositor.canopy.chip_all"),
+                t("compositor.canopy.chip_text"),
+                t("compositor.canopy.chip_links"),
+            ],
         }
     }
 }
@@ -799,6 +732,13 @@ impl SpotlightState {
     pub fn open_on_output(&mut self, output_name: Option<String>) {
         self.active_output_name = output_name;
         self.open();
+    }
+
+    /// Reindexa nombres/comentarios localizados de `.desktop` e invalida la caché visual tras cambiar de idioma.
+    pub fn reload_for_language_change(&mut self) {
+        self.apps = index_applications();
+        self.last_render_signature = 0;
+        self.mask_dirty = true;
     }
 
     pub fn close(&mut self) {
@@ -1663,7 +1603,6 @@ impl SpotlightState {
 
     pub fn current_rows(&self) -> Vec<SpotlightRowItem> {
         let q = self.query.trim().to_lowercase();
-        let es = is_spanish_session();
 
         match self.mode {
             SpotlightMode::Applications => Vec::new(),
@@ -1728,27 +1667,9 @@ impl SpotlightState {
                 })
                 .map(|(title, subtitle, category_id, _, action)| {
                     let badge = match category_id {
-                        "system" => {
-                            if es {
-                                "Sistema"
-                            } else {
-                                "System"
-                            }
-                        }
-                        "quick_note" => {
-                            if es {
-                                "Nota rápida"
-                            } else {
-                                "Quick Note"
-                            }
-                        }
-                        "desktop" => {
-                            if es {
-                                "Escritorio"
-                            } else {
-                                "Desktop"
-                            }
-                        }
+                        "system" => t("compositor.canopy.chip_system"),
+                        "quick_note" => t("compositor.canopy.chip_quick_note"),
+                        "desktop" => t("compositor.canopy.chip_desktop"),
                         _ => category_id,
                     };
                     SpotlightRowItem {
@@ -1775,16 +1696,8 @@ impl SpotlightState {
                 })
                 .map(|(preview, full)| SpotlightRowItem {
                     title: preview.clone(),
-                    subtitle: if es {
-                        "Copiado al portapapeles — Pulsa Intro para copiar".to_string()
-                    } else {
-                        "Copied to Clipboard — Press Return to copy".to_string()
-                    },
-                    badge: if es {
-                        "Portapapeles".to_string()
-                    } else {
-                        "Clipboard".to_string()
-                    },
+                    subtitle: t("compositor.canopy.clipboard_subtitle").to_string(),
+                    badge: t("compositor.canopy.badge_clipboard").to_string(),
                     icon_kind: RowIconKind::Clipboard,
                     action: ResultExecuteAction::CopyText(full.clone()),
                 })
@@ -1799,16 +1712,11 @@ impl SpotlightState {
                     if let Some(calc) = try_calculate(&self.query) {
                         items.push(SpotlightRowItem {
                             title: format!("= {calc}"),
-                            subtitle: if es {
-                                format!("Resultado de cálculo para {}", self.query.trim())
-                            } else {
-                                format!("Calculation result for {}", self.query.trim())
-                            },
-                            badge: if es {
-                                "Copiar".to_string()
-                            } else {
-                                "Copy".to_string()
-                            },
+                            subtitle: tf(
+                                "compositor.canopy.calc_subtitle",
+                                &[("expr", self.query.trim())],
+                            ),
+                            badge: t("compositor.canopy.badge_copy").to_string(),
                             icon_kind: RowIconKind::Calculator,
                             action: ResultExecuteAction::CopyText(calc),
                         });
@@ -1831,15 +1739,11 @@ impl SpotlightState {
                         items.push(SpotlightRowItem {
                             title: app.name.clone(),
                             subtitle: if app.comment.is_empty() {
-                                if es {
-                                    "Aplicación".to_string()
-                                } else {
-                                    "Application".to_string()
-                                }
+                                t("compositor.canopy.app_subtitle_fallback").to_string()
                             } else {
                                 app.comment.clone()
                             },
-                            badge: "App".to_string(),
+                            badge: t("compositor.canopy.badge_app").to_string(),
                             icon_kind: RowIconKind::App(app.icon.clone()),
                             action: ResultExecuteAction::LaunchDesktopApp {
                                 desktop_file: app.desktop_file.clone(),
@@ -1858,11 +1762,7 @@ impl SpotlightState {
                             items.push(SpotlightRowItem {
                                 title: title.to_string(),
                                 subtitle: subtitle.to_string(),
-                                badge: if es {
-                                    "Acción".to_string()
-                                } else {
-                                    "Action".to_string()
-                                },
+                                badge: t("compositor.canopy.badge_action").to_string(),
                                 icon_kind: RowIconKind::Action(title),
                                 action,
                             });
@@ -1965,6 +1865,7 @@ impl SpotlightState {
         mix(&mut sig, self.applied_apps_version);
         mix(&mut sig, self.applied_files_version);
         mix(&mut sig, u64::from(is_dark_theme));
+        mix(&mut sig, current_language() as u64);
         mix(&mut sig, caret_blink);
         mix(&mut sig, phys_w as u64);
         mix(&mut sig, phys_h as u64);
@@ -2714,11 +2615,7 @@ impl SpotlightState {
                     ctx,
                     cap_x + cap_w * 0.5,
                     content_top + content_h * 0.48,
-                    if is_spanish_session() {
-                        "No se encontraron resultados."
-                    } else {
-                        "No results found."
-                    },
+                    t("compositor.canopy.no_results"),
                     fg_muted,
                     alpha,
                 );
@@ -2778,11 +2675,7 @@ impl SpotlightState {
                     ctx,
                     cap_x + cap_w * 0.5,
                     content_top + content_h * 0.48,
-                    if is_spanish_session() {
-                        "No se encontraron resultados."
-                    } else {
-                        "No results found."
-                    },
+                    t("compositor.canopy.no_results"),
                     fg_muted,
                     alpha,
                 );
@@ -3440,197 +3333,100 @@ fn builtin_actions() -> Vec<(
     &'static [&'static str],
     ResultExecuteAction,
 )> {
-    let es = is_spanish_session();
-    if es {
-        vec![
-            (
-                "Crear nota",
-                "Crear una nota rápida con contenido en ~/Notes",
-                "quick_note",
-                &["note", "nota", "crear nota", "create note", "apuntes"],
-                ResultExecuteAction::OpenTemplate {
-                    action_id: "create_note",
-                    label_prefix: "Crear nota",
-                    field1_placeholder: "Contenido",
-                    default_field2: "Notes",
-                    label_mid: "en",
-                    field2_placeholder: "Carpeta",
-                },
-            ),
-            (
-                "Ejecutar comando",
-                "Ejecutar un comando de shell directamente desde Spotlight",
-                "desktop",
-                &["run", "command", "terminal", "ejecutar", "comando"],
-                ResultExecuteAction::OpenTemplate {
-                    action_id: "run_cmd",
-                    label_prefix: "Ejecutar",
-                    field1_placeholder: "Comando",
-                    default_field2: "Segundo plano",
-                    label_mid: "modo",
-                    field2_placeholder: "Modo",
-                },
-            ),
-            (
-                "Ajustes del Sistema",
-                "Abrir Ajustes del Sistema de Malus DE",
+    vec![
+        (
+            t("compositor.canopy.action_create_note_title"),
+            t("compositor.canopy.action_create_note_subtitle"),
+            "quick_note",
+            &["note", "nota", "crear nota", "create note", "apuntes"],
+            ResultExecuteAction::OpenTemplate {
+                action_id: "create_note",
+                label_prefix: t("compositor.canopy.tpl_create_note_prefix"),
+                field1_placeholder: t("compositor.canopy.tpl_create_note_field1"),
+                default_field2: "Notes",
+                label_mid: t("compositor.canopy.tpl_create_note_mid"),
+                field2_placeholder: t("compositor.canopy.tpl_create_note_field2"),
+            },
+        ),
+        (
+            t("compositor.canopy.action_run_cmd_title"),
+            t("compositor.canopy.action_run_cmd_subtitle"),
+            "desktop",
+            &["run", "command", "terminal", "ejecutar", "comando"],
+            ResultExecuteAction::OpenTemplate {
+                action_id: "run_cmd",
+                label_prefix: t("compositor.canopy.tpl_run_cmd_prefix"),
+                field1_placeholder: t("compositor.canopy.tpl_run_cmd_field1"),
+                default_field2: t("compositor.canopy.tpl_run_cmd_default_field2"),
+                label_mid: t("compositor.canopy.tpl_run_cmd_mid"),
+                field2_placeholder: t("compositor.canopy.tpl_run_cmd_field2"),
+            },
+        ),
+        (
+            t("compositor.canopy.action_settings_title"),
+            t("compositor.canopy.action_settings_subtitle"),
+            "system",
+            &[
+                "settings",
+                "ajustes",
+                "configuracion",
+                "configuración",
+                "preferencias",
                 "system",
-                &[
-                    "settings",
-                    "ajustes",
-                    "configuracion",
-                    "configuración",
-                    "preferencias",
-                    "system",
-                ],
-                ResultExecuteAction::RunCommand("malus-de-settings".to_string()),
-            ),
-            (
-                "Capturar pantalla",
-                "Tomar una captura de la pantalla actual",
-                "desktop",
-                &["screenshot", "captura", "pantalla", "foto"],
-                ResultExecuteAction::RunCommand("malus-de-screenshot".to_string()),
-            ),
-            (
-                "Alternar modo oscuro / claro",
-                "Cambiar la apariencia del escritorio entre Liquid Glass oscuro y claro",
-                "desktop",
-                &[
-                    "dark", "light", "theme", "tema", "oscuro", "claro", "aspecto",
-                ],
-                ResultExecuteAction::ToggleTheme,
-            ),
-            (
-                "Bloquear pantalla",
-                "Bloquear la sesión actual de Malus DE inmediatamente",
-                "system",
-                &["lock", "bloquear", "pantalla"],
-                ResultExecuteAction::RunCommand("malus-de-session-lock".to_string()),
-            ),
-            (
-                "Cerrar sesión",
-                "Cerrar la sesión actual de Malus DE",
-                "system",
-                &[
-                    "logout",
-                    "log out",
-                    "cerrar sesion",
-                    "cerrar sesión",
-                    "salir",
-                ],
-                ResultExecuteAction::SystemLogout,
-            ),
-            (
-                "Reiniciar",
-                "Reiniciar el equipo",
-                "system",
-                &["restart", "reboot", "reiniciar"],
-                ResultExecuteAction::SystemReboot,
-            ),
-            (
-                "Apagar",
-                "Apagar el equipo",
-                "system",
-                &["shutdown", "shut down", "poweroff", "apagar"],
-                ResultExecuteAction::SystemPowerOff,
-            ),
-        ]
-    } else {
-        vec![
-            (
-                "Create Note",
-                "Create a quick note with title and content in ~/Notes",
-                "quick_note",
-                &["note", "nota", "crear nota", "create note", "apuntes"],
-                ResultExecuteAction::OpenTemplate {
-                    action_id: "create_note",
-                    label_prefix: "Create note",
-                    field1_placeholder: "Contents",
-                    default_field2: "Notes",
-                    label_mid: "in",
-                    field2_placeholder: "Folder",
-                },
-            ),
-            (
-                "Run Command",
-                "Execute a shell command directly from Spotlight",
-                "desktop",
-                &["run", "command", "terminal", "ejecutar", "comando"],
-                ResultExecuteAction::OpenTemplate {
-                    action_id: "run_cmd",
-                    label_prefix: "Run",
-                    field1_placeholder: "Command",
-                    default_field2: "Background",
-                    label_mid: "mode",
-                    field2_placeholder: "Mode",
-                },
-            ),
-            (
-                "System Settings",
-                "Open Malus DE System Settings",
-                "system",
-                &[
-                    "settings",
-                    "ajustes",
-                    "configuracion",
-                    "preferencias",
-                    "system",
-                ],
-                ResultExecuteAction::RunCommand("malus-de-settings".to_string()),
-            ),
-            (
-                "Take Screenshot",
-                "Capture screenshot of the current screen",
-                "desktop",
-                &["screenshot", "captura", "pantalla", "foto"],
-                ResultExecuteAction::RunCommand("malus-de-screenshot".to_string()),
-            ),
-            (
-                "Toggle Dark / Light Mode",
-                "Switch desktop appearance between Dark and Light Liquid Glass",
-                "desktop",
-                &[
-                    "dark", "light", "theme", "tema", "oscuro", "claro", "aspecto",
-                ],
-                ResultExecuteAction::ToggleTheme,
-            ),
-            (
-                "Lock Screen",
-                "Lock the current Malus DE session immediately",
-                "system",
-                &["lock", "bloquear", "pantalla"],
-                ResultExecuteAction::RunCommand("malus-de-session-lock".to_string()),
-            ),
-            (
-                "Log Out",
-                "Close current Malus DE session",
-                "system",
-                &[
-                    "logout",
-                    "log out",
-                    "cerrar sesion",
-                    "cerrar sesión",
-                    "salir",
-                ],
-                ResultExecuteAction::SystemLogout,
-            ),
-            (
-                "Restart",
-                "Reboot the computer",
-                "system",
-                &["restart", "reboot", "reiniciar"],
-                ResultExecuteAction::SystemReboot,
-            ),
-            (
-                "Shut Down",
-                "Power off the computer",
-                "system",
-                &["shutdown", "shut down", "poweroff", "apagar"],
-                ResultExecuteAction::SystemPowerOff,
-            ),
-        ]
-    }
+            ],
+            ResultExecuteAction::RunCommand("malus-de-settings".to_string()),
+        ),
+        (
+            t("compositor.canopy.action_screenshot_title"),
+            t("compositor.canopy.action_screenshot_subtitle"),
+            "desktop",
+            &["screenshot", "captura", "pantalla", "foto"],
+            ResultExecuteAction::RunCommand("malus-de-screenshot".to_string()),
+        ),
+        (
+            t("compositor.canopy.action_toggle_theme_title"),
+            t("compositor.canopy.action_toggle_theme_subtitle"),
+            "desktop",
+            &[
+                "dark", "light", "theme", "tema", "oscuro", "claro", "aspecto",
+            ],
+            ResultExecuteAction::ToggleTheme,
+        ),
+        (
+            t("compositor.canopy.action_lock_title"),
+            t("compositor.canopy.action_lock_subtitle"),
+            "system",
+            &["lock", "bloquear", "pantalla"],
+            ResultExecuteAction::RunCommand("malus-de-session-lock".to_string()),
+        ),
+        (
+            t("compositor.canopy.action_logout_title"),
+            t("compositor.canopy.action_logout_subtitle"),
+            "system",
+            &[
+                "logout",
+                "log out",
+                "cerrar sesion",
+                "cerrar sesión",
+                "salir",
+            ],
+            ResultExecuteAction::SystemLogout,
+        ),
+        (
+            t("compositor.canopy.action_restart_title"),
+            t("compositor.canopy.action_restart_subtitle"),
+            "system",
+            &["restart", "reboot", "reiniciar"],
+            ResultExecuteAction::SystemReboot,
+        ),
+        (
+            t("compositor.canopy.action_shutdown_title"),
+            t("compositor.canopy.action_shutdown_subtitle"),
+            "system",
+            &["shutdown", "shut down", "poweroff", "apagar"],
+            ResultExecuteAction::SystemPowerOff,
+        ),
+    ]
 }
 
 fn execute_template_action(tpl: &ActionTemplateState) {

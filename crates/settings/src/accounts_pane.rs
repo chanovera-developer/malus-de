@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label, Orientation,
     PolicyType, Popover, ScrolledWindow, StringList, Window,
@@ -17,7 +18,6 @@ use crate::wifi_pane::{
 };
 
 pub const ACCOUNTS_PANEL_ID: &str = "accounts";
-pub const ACCOUNTS_PANEL_TITLE: &str = "Cuentas de Internet";
 
 const BLUE_TOP: (f64, f64, f64) = (0.14, 0.54, 1.00);
 const BLUE_BOT: (f64, f64, f64) = (0.04, 0.42, 0.90);
@@ -158,13 +158,13 @@ fn load_goa_accounts() -> Vec<GoaAccountInfo> {
 
 fn provider_display_name(provider: &str) -> &str {
     match provider {
-        "google" => "Google",
-        "microsoft" | "exchange" | "ms_graph" => "Microsoft 365 / Exchange",
-        "nextcloud" | "owncloud" => "Nextcloud / ownCloud",
-        "imap" | "imap_smtp" => "Correo (IMAP / SMTP)",
-        "dav" | "webdav" => "CalDAV / CardDAV",
-        "fedora" => "Fedora",
-        "icloud" => "iCloud",
+        "google" => t("settings_accounts.provider_google"),
+        "microsoft" | "exchange" | "ms_graph" => t("settings_accounts.provider_microsoft_display"),
+        "nextcloud" | "owncloud" => t("settings_accounts.provider_nextcloud"),
+        "imap" | "imap_smtp" => t("settings_accounts.provider_imap"),
+        "dav" | "webdav" => t("settings_accounts.provider_dav"),
+        "fedora" => t("settings_accounts.provider_fedora_short"),
+        "icloud" => t("settings_accounts.provider_icloud"),
         other => other,
     }
 }
@@ -237,7 +237,7 @@ fn show_add_account_modal(
 
     root.append(
         &Label::builder()
-            .label("Agregar cuenta de Internet")
+            .label(t("settings_accounts.add_modal_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -245,8 +245,7 @@ fn show_add_account_modal(
     root.append(
         &Label::builder()
             .label(
-                "Registra una cuenta en Malus DE o abre el asistente de Cuentas en línea (GOA) \
-                 para iniciar sesión mediante OAuth2.",
+                t("settings_accounts.add_modal_desc"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -260,7 +259,7 @@ fn show_add_account_modal(
         .build();
     prov_row.append(
         &Label::builder()
-            .label("Proveedor")
+            .label(t("settings_accounts.provider_label"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
@@ -276,12 +275,12 @@ fn show_add_account_modal(
     root.append(&prov_row);
 
     let email_entry = Entry::builder()
-        .placeholder_text("Correo electrónico o usuario (ej. nombre@dominio.com)")
+        .placeholder_text(t("settings_accounts.email_placeholder"))
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
     let server_entry = Entry::builder()
-        .placeholder_text("Servidor (opcional, ej. https://cloud.midominio.com)")
+        .placeholder_text(t("settings_accounts.server_placeholder"))
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
@@ -305,7 +304,7 @@ fn show_add_account_modal(
 
     let has_goa_ui = std::path::Path::new("/usr/bin/gnome-control-center").is_file();
     if has_goa_ui {
-        let (goa_wrap, goa_btn) = make_squircle_button("Asistente GOA...", false, None);
+        let (goa_wrap, goa_btn) = make_squircle_button(t("settings_accounts.goa_assistant_btn"), false, None);
         let dlg_goa = dialog.clone();
         goa_btn.connect_clicked(move |_| {
             let _ = Command::new("gnome-control-center")
@@ -317,8 +316,8 @@ fn show_add_account_modal(
     }
 
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (add_wrap, add_btn) = make_squircle_button("Agregar", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (add_wrap, add_btn) = make_squircle_button(t("settings_accounts.add_btn_short"), true, None);
     actions.append(&spacer);
     actions.append(&cancel_wrap);
     actions.append(&add_wrap);
@@ -340,14 +339,14 @@ fn show_add_account_modal(
         Rc::new(move || {
             let user = email_c.text().trim().to_string();
             if user.is_empty() {
-                fb_c.set_label("Introduce un correo electrónico o nombre de usuario.");
+                fb_c.set_label(t("settings_accounts.err_empty_user"));
                 fb_c.set_visible(true);
                 return;
             }
             let (prov_id, prov_name, _) = PROVIDERS
                 .get(dd_c.selected() as usize)
                 .copied()
-                .unwrap_or(("other", "Cuenta", "goa-panel-symbolic"));
+                .unwrap_or(("other", t("settings_accounts.provider_other"), "goa-panel-symbolic"));
             let is_cloud = matches!(prov_id, "google" | "nextcloud" | "microsoft");
             let entry = InternetAccountEntry {
                 provider: prov_id.to_string(),
@@ -446,7 +445,7 @@ fn show_account_detail_modal(
     if !entry.server_url.is_empty() {
         root.append(
             &Label::builder()
-                .label(&format!("Servidor: {}", entry.server_url))
+                .label(&tf("settings_accounts.server_prefix", &[("url", &entry.server_url)]))
                 .css_classes(["card-section-sub"])
                 .xalign(0.0)
                 .build(),
@@ -489,7 +488,7 @@ fn show_account_detail_modal(
         (row, sw)
     };
 
-    let (en_row, en_sw) = make_svc_row("Activar esta cuenta", false, entry.enabled);
+    let (en_row, en_sw) = make_svc_row(t("settings_accounts.enable_account"), false, entry.enabled);
     let (mail_row, mail_sw) = make_svc_row("Correo", true, entry.sync_mail);
     let (cont_row, cont_sw) = make_svc_row("Contactos", true, entry.sync_contacts);
     let (cal_row, cal_sw) = make_svc_row("Calendarios", true, entry.sync_calendars);
@@ -532,7 +531,7 @@ fn show_account_detail_modal(
         .spacing(8)
         .margin_top(4)
         .build();
-    let (del_wrap, del_btn) = make_squircle_button("Eliminar cuenta", false, None);
+    let (del_wrap, del_btn) = make_squircle_button(t("settings_accounts.delete_account_btn"), false, None);
     let spacer = GtkBox::builder().hexpand(true).build();
     let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
     actions.append(&del_wrap);
@@ -599,8 +598,8 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .halign(Align::End)
         .build();
 
-    let (add_wrap, add_btn) = make_squircle_button("Agregar cuenta...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Cuentas de Internet");
+    let (add_wrap, add_btn) = make_squircle_button(t("settings_accounts.add_account_btn"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_accounts.help_tooltip"));
 
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
     let help_box = GtkBox::builder()
@@ -614,7 +613,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     help_box.append(
         &Label::builder()
-            .label("Cuentas de Internet")
+            .label(t("settings_accounts.title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -622,10 +621,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     help_box.append(
         &Label::builder()
             .label(
-                "Detecta automáticamente cuentas configuradas en GNOME Online Accounts \
-                 (~/.config/goa-1.0/accounts.conf) y permite administrar cuentas locales de \
-                 Malus DE en internet-accounts.toml. La sincronización nativa con iCloud y los \
-                 demonios de correo/calendario aparecen marcados como «por implementar».",
+                t("settings_accounts.help_body"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -680,7 +676,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                 .build();
             ic_hdr.append(
                 &Label::builder()
-                    .label("iCloud")
+                    .label(t("settings_accounts.provider_icloud"))
                     .css_classes(["wifi-row-title"])
                     .xalign(0.0)
                     .build(),
@@ -689,7 +685,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             ic_col.append(&ic_hdr);
             ic_col.append(
                 &Label::builder()
-                    .label("iCloud Drive, Contactos, Calendarios, Recordatorios, Notas, Fotos y Llavero")
+                    .label(t("settings_accounts.icloud_services_sub"))
                     .css_classes(["card-section-sub"])
                     .wrap(true)
                     .xalign(0.0)
@@ -739,7 +735,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                         .build(),
                 );
                 let sub = if acc.services.is_empty() {
-                    "Cuenta en línea (GOA)".to_string()
+                    t("settings_accounts.goa_account_fallback_sub").to_string()
                 } else {
                     acc.services.join(", ")
                 };

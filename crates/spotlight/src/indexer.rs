@@ -93,11 +93,21 @@ fn scan_dir(dir: &Path, apps: &mut Vec<AppEntry>) {
 
 fn parse_desktop_file(path: &Path) -> Option<AppEntry> {
     let content = fs::read_to_string(path).ok()?;
+    let (locale_full, locale_short) = malus_de_common::i18n::current_language().locale_pair();
+    let name_full_key = format!("Name[{locale_full}]");
+    let name_short_key = format!("Name[{locale_short}]");
+    let comment_full_key = format!("Comment[{locale_full}]");
+    let comment_short_key = format!("Comment[{locale_short}]");
+
     let mut in_desktop_entry = false;
     let mut name = None;
+    let mut localized_name_full = None;
+    let mut localized_name_short = None;
     let mut exec = None;
     let mut icon = None;
     let mut comment = None;
+    let mut localized_comment_full = None;
+    let mut localized_comment_short = None;
     let mut nodisplay = false;
 
     for line in content.lines() {
@@ -117,6 +127,12 @@ fn parse_desktop_file(path: &Path) -> Option<AppEntry> {
 
         match key {
             "Name" if name.is_none() => name = Some(value.to_string()),
+            k if k == name_full_key && localized_name_full.is_none() => {
+                localized_name_full = Some(value.to_string());
+            }
+            k if k == name_short_key && localized_name_short.is_none() => {
+                localized_name_short = Some(value.to_string());
+            }
             "Exec" if exec.is_none() => {
                 let clean_exec = value
                     .split_whitespace()
@@ -127,6 +143,12 @@ fn parse_desktop_file(path: &Path) -> Option<AppEntry> {
             }
             "Icon" if icon.is_none() => icon = Some(value.to_string()),
             "Comment" if comment.is_none() => comment = Some(value.to_string()),
+            k if k == comment_full_key && localized_comment_full.is_none() => {
+                localized_comment_full = Some(value.to_string());
+            }
+            k if k == comment_short_key && localized_comment_short.is_none() => {
+                localized_comment_short = Some(value.to_string());
+            }
             "NoDisplay" => nodisplay = value.eq_ignore_ascii_case("true"),
             _ => {}
         }
@@ -136,10 +158,15 @@ fn parse_desktop_file(path: &Path) -> Option<AppEntry> {
         return None;
     }
 
-    let name = name?;
+    let name = localized_name_full
+        .or(localized_name_short)
+        .or(name)?;
     let exec = exec?;
     let icon = icon.unwrap_or_else(|| "application-x-executable".to_string());
-    let comment = comment.unwrap_or_default();
+    let comment = localized_comment_full
+        .or(localized_comment_short)
+        .or(comment)
+        .unwrap_or_default();
 
     Some(AppEntry {
         name,

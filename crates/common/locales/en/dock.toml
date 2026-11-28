@@ -1,0 +1,32 @@
+# EN catalog: dock
+
+[dock]
+window_title = "Malus DE Dock"
+switcher_title = "Malus DE App Switcher"
+
+app_system_settings = "System Settings"
+app_files = "Files"
+app_text_editor = "Text Editor"
+app_calculator = "Calculator"
+
+action_new_window = "New Window"
+action_incognito = "New Incognito Window"
+action_new_empty_window = "New Empty Window"
+
+trash = "Trash"
+trash_open = "Open in Branches"
+trash_empty = "Empty Trash"
+
+menu_bring_to_front = "Bring to Front"
+menu_open = "Open"
+menu_show_window = "Show: {title}"
+menu_move_left = "Move Left"
+menu_move_right = "Move Right"
+menu_remove_from_dock = "Remove from Dock"
+menu_keep_in_dock = "Keep in Dock"
+menu_clear_badge = "Clear Notification Badge"
+menu_force_quit = "Force Quit"
+
+downloads = "Downloads"
+downloaded_file = "Downloaded file"
+download_completed = "Download Complete"

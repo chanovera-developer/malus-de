@@ -7,6 +7,7 @@ use crate::luminance::AdaptivePalette;
 use crate::popover::{build_popover_menu, PopoverConfig, PopoverMenuModel, PopoverNodes};
 use crate::text::{estimate_label_width, TextLabel, Weight};
 use anyhow::Result;
+use malus_de_common::i18n::t;
 use taffy::prelude::*;
 
 /// Configuración visual y de geometría para la barra superior.
@@ -94,12 +95,12 @@ impl Default for TopBarModel {
         Self {
             app_name: "Finder".to_string(),
             menus: vec![
-                "Archivo".to_string(),
-                "Edición".to_string(),
-                "Visualización".to_string(),
-                "Ir".to_string(),
-                "Ventana".to_string(),
-                "Ayuda".to_string(),
+                t("render.menu_file").to_string(),
+                t("render.menu_edit").to_string(),
+                t("render.menu_view").to_string(),
+                t("render.menu_go").to_string(),
+                t("render.menu_window").to_string(),
+                t("render.menu_help").to_string(),
             ],
             status_items: vec![
                 StatusItem::new("status:tray", "> +4")

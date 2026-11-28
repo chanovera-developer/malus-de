@@ -5,6 +5,7 @@ use gtk4::{
     PolicyType, Popover, Scale, ScrolledWindow, Separator,
 };
 use malus_de_common::config::ControlWidgetKind;
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::process::Command;
@@ -215,7 +216,7 @@ pub fn create_status_tray_widget() -> GtkBox {
         .hexpand(false)
         .vexpand(false)
         .visible(false)
-        .tooltip_text("Suelta aquí un control para fijarlo en la barra de menús")
+        .tooltip_text(t("tray.drop_slot_tooltip"))
         .build();
     let plus_ico = Image::builder()
         .icon_name("list-add-symbolic")
@@ -312,7 +313,7 @@ pub fn create_status_tray_widget() -> GtkBox {
 fn create_dark_mode_tray_button() -> (Button, Rc<dyn Fn()>) {
     let btn = Button::builder()
         .css_classes(["network-pill", "topbar-btn"])
-        .tooltip_text("Modo oscuro / claro (Arrastra al Centro de Control para quitar)")
+        .tooltip_text(t("tray.dark_mode_tooltip"))
         .has_frame(false)
         .build();
 
@@ -342,7 +343,7 @@ fn create_dark_mode_tray_button() -> (Button, Rc<dyn Fn()>) {
 fn create_desktop_finder_tray_button() -> Button {
     let btn = Button::builder()
         .css_classes(["network-pill", "topbar-btn"])
-        .tooltip_text("Escritorio y Finder (Clic: Mostrar escritorio · Clic derecho: Branches)")
+        .tooltip_text(t("tray.desktop_finder_tooltip"))
         .has_frame(false)
         .build();
     let ico = Image::builder()
@@ -374,9 +375,9 @@ fn create_keyboard_tray_button() -> Button {
     let btn = Button::builder()
         .css_classes(["network-pill", "topbar-btn"])
         .label(&format!("⌨ {}", input_cfg.layout_short_badge()))
-        .tooltip_text(&format!(
-            "Teclado: {} (Clic para alternar LATAM / ES / US)",
-            input_cfg.layout_display_name()
+        .tooltip_text(&tf(
+            "tray.kbd_tooltip",
+            &[("layout", input_cfg.layout_display_name())],
         ))
         .has_frame(false)
         .build();
@@ -399,9 +400,9 @@ fn create_keyboard_tray_button() -> Button {
             },
         );
         btn_click.set_label(&format!("⌨ {}", cfg.layout_short_badge()));
-        btn_click.set_tooltip_text(Some(&format!(
-            "Teclado: {} (Clic para alternar LATAM / ES / US)",
-            cfg.layout_display_name()
+        btn_click.set_tooltip_text(Some(&tf(
+            "tray.kbd_tooltip",
+            &[("layout", cfg.layout_display_name())],
         )));
     });
 
@@ -411,9 +412,9 @@ fn create_keyboard_tray_button() -> Button {
         let expected = format!("⌨ {}", cfg.layout_short_badge());
         if btn_sync.label().as_deref() != Some(expected.as_str()) {
             btn_sync.set_label(&expected);
-            btn_sync.set_tooltip_text(Some(&format!(
-                "Teclado: {} (Clic para alternar LATAM / ES / US)",
-                cfg.layout_display_name()
+            btn_sync.set_tooltip_text(Some(&tf(
+                "tray.kbd_tooltip",
+                &[("layout", cfg.layout_display_name())],
             )));
         }
     });
@@ -444,7 +445,7 @@ fn create_keyboard_tray_button() -> Button {
 fn create_wifi_tray_button() -> MenuButton {
     let menu_btn = MenuButton::builder()
         .css_classes(["network-pill", "topbar-btn"])
-        .tooltip_text("Wi-Fi")
+        .tooltip_text(t("tray.wifi"))
         .has_frame(false)
         .always_show_arrow(false)
         .build();
@@ -477,7 +478,7 @@ fn create_wifi_tray_button() -> MenuButton {
         .build();
 
     let title_lbl = Label::builder()
-        .label("Wi-Fi")
+        .label(t("tray.wifi"))
         .css_classes(["sound-menu-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -530,7 +531,7 @@ fn create_wifi_tray_button() -> MenuButton {
         .build();
     pref_btn.set_child(Some(
         &Label::builder()
-            .label("Preferencias de Wi-Fi...")
+            .label(t("tray.wifi_settings"))
             .xalign(0.0)
             .halign(Align::Start)
             .hexpand(true)
@@ -681,7 +682,7 @@ async fn refresh_wifi_tray_list(
 
     if !enabled {
         let disabled_lbl = Label::builder()
-            .label("Wi-Fi desactivado")
+            .label(t("tray.wifi_off"))
             .css_classes(["sound-menu-section"])
             .xalign(0.0)
             .halign(Align::Start)
@@ -697,7 +698,7 @@ async fn refresh_wifi_tray_list(
     // Red conectada actualmente
     if let Some(active) = networks.iter().find(|n| n.in_use) {
         let active_header = Label::builder()
-            .label("Red actual")
+            .label(t("tray.wifi_current_network"))
             .css_classes(["sound-menu-section"])
             .xalign(0.0)
             .halign(Align::Start)
@@ -768,7 +769,7 @@ async fn refresh_wifi_tray_list(
     let other_networks: Vec<&WifiApInfo> = networks.iter().filter(|n| !n.in_use).collect();
     if other_networks.is_empty() {
         let empty_lbl = Label::builder()
-            .label("No se detectaron otras redes")
+            .label(t("tray.wifi_no_other_networks"))
             .css_classes(["sound-menu-section"])
             .xalign(0.0)
             .halign(Align::Start)
@@ -779,7 +780,7 @@ async fn refresh_wifi_tray_list(
         content_box.append(&empty_lbl);
     } else {
         let others_lbl = Label::builder()
-            .label("Otras redes")
+            .label(t("tray.wifi_other_networks"))
             .css_classes(["sound-menu-section"])
             .xalign(0.0)
             .halign(Align::Start)
@@ -925,7 +926,7 @@ fn get_wifi_signal_icon(signal: u8) -> &'static str {
 fn create_bluetooth_tray_button() -> MenuButton {
     let menu_btn = MenuButton::builder()
         .css_classes(["bluetooth-pill", "topbar-btn"])
-        .tooltip_text("Bluetooth")
+        .tooltip_text(t("tray.bluetooth"))
         .has_frame(false)
         .always_show_arrow(false)
         .build();
@@ -958,7 +959,7 @@ fn create_bluetooth_tray_button() -> MenuButton {
         .build();
 
     let title_lbl = Label::builder()
-        .label("Bluetooth")
+        .label(t("tray.bluetooth"))
         .css_classes(["sound-menu-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -1011,7 +1012,7 @@ fn create_bluetooth_tray_button() -> MenuButton {
         .build();
     pref_btn.set_child(Some(
         &Label::builder()
-            .label("Configuración de Bluetooth...")
+            .label(t("tray.bluetooth_settings"))
             .xalign(0.0)
             .halign(Align::Start)
             .hexpand(true)
@@ -1164,7 +1165,7 @@ async fn refresh_bt_tray_list(
 
     if !powered {
         let disabled_lbl = Label::builder()
-            .label("Bluetooth desactivado")
+            .label(t("tray.bluetooth_off"))
             .css_classes(["sound-menu-section"])
             .xalign(0.0)
             .halign(Align::Start)
@@ -1181,7 +1182,7 @@ async fn refresh_bt_tray_list(
 
     if devices.is_empty() {
         let empty_lbl = Label::builder()
-            .label("No hay dispositivos vinculados")
+            .label(t("tray.bluetooth_no_devices"))
             .css_classes(["sound-menu-section"])
             .xalign(0.0)
             .halign(Align::Start)
@@ -1195,7 +1196,7 @@ async fn refresh_bt_tray_list(
     }
 
     let dev_lbl = Label::builder()
-        .label("Dispositivos")
+        .label(t("tray.bluetooth_devices"))
         .css_classes(["sound-menu-section"])
         .xalign(0.0)
         .halign(Align::Start)
@@ -1331,7 +1332,7 @@ async fn update_bluetooth_tray_icon(icon: &Image) {
 fn create_volume_tray_button() -> MenuButton {
     let menu_btn = MenuButton::builder()
         .css_classes(["volume-pill", "topbar-btn"])
-        .tooltip_text("Sonido")
+        .tooltip_text(t("tray.sound"))
         .has_frame(false)
         .always_show_arrow(false)
         .build();
@@ -1363,7 +1364,7 @@ fn create_volume_tray_button() -> MenuButton {
         .build();
 
     let sound_title = Label::builder()
-        .label("Sonido")
+        .label(t("tray.sound"))
         .css_classes(["sound-menu-title"])
         .xalign(0.0)
         .build();
@@ -1379,7 +1380,7 @@ fn create_volume_tray_button() -> MenuButton {
         .css_classes(["sound-menu-vol-btn"])
         .has_frame(false)
         .valign(Align::Center)
-        .tooltip_text("Silenciar / Reactivar audio")
+        .tooltip_text(t("tray.sound_mute_tooltip"))
         .build();
     let vol_low_icon = Image::builder()
         .icon_name("audio-volume-low-symbolic")
@@ -1399,7 +1400,7 @@ fn create_volume_tray_button() -> MenuButton {
         .css_classes(["sound-menu-vol-btn"])
         .has_frame(false)
         .valign(Align::Center)
-        .tooltip_text("Subir volumen")
+        .tooltip_text(t("tray.sound_vol_up_tooltip"))
         .build();
     let vol_high_icon = Image::builder()
         .icon_name("audio-volume-high-symbolic")
@@ -1428,7 +1429,7 @@ fn create_volume_tray_button() -> MenuButton {
         .build();
 
     let output_lbl = Label::builder()
-        .label("Salida")
+        .label(t("tray.sound_output"))
         .css_classes(["sound-menu-section"])
         .xalign(0.0)
         .margin_start(6)
@@ -1456,7 +1457,7 @@ fn create_volume_tray_button() -> MenuButton {
         .margin_end(6)
         .build();
     let apps_lbl = Label::builder()
-        .label("Aplicaciones")
+        .label(t("tray.sound_apps"))
         .css_classes(["sound-menu-section"])
         .xalign(0.0)
         .margin_start(6)
@@ -1490,7 +1491,7 @@ fn create_volume_tray_button() -> MenuButton {
         .build();
     pref_btn.set_child(Some(
         &Label::builder()
-            .label("Configuración de Sonido...")
+            .label(t("tray.sound_settings"))
             .xalign(0.0)
             .halign(Align::Start)
             .hexpand(true)
@@ -1848,7 +1849,7 @@ async fn refresh_volume_tray_ui(
 fn create_link_tray_button() -> MenuButton {
     let menu_btn = MenuButton::builder()
         .css_classes(["link-pill", "topbar-btn"])
-        .tooltip_text("AirDrop y Enlace Móvil")
+        .tooltip_text(t("tray.airdrop_tooltip"))
         .has_frame(false)
         .always_show_arrow(false)
         .build();
@@ -1876,16 +1877,14 @@ fn create_link_tray_button() -> MenuButton {
         .build();
 
     let title_lbl = Label::builder()
-        .label("AirDrop")
+        .label(t("tray.airdrop_title"))
         .css_classes(["cc-subview-title"])
         .xalign(0.0)
         .build();
     popover_box.append(&title_lbl);
 
     let desc_lbl = Label::builder()
-        .label(
-            "Comparte archivos vía AirDrop nativo (AWDL/owly) con MacBook, iPhone o iPad cercanos.",
-        )
+        .label(t("tray.airdrop_desc"))
         .css_classes(["cc-airdrop-desc"])
         .wrap(true)
         .xalign(0.0)
@@ -1893,7 +1892,7 @@ fn create_link_tray_button() -> MenuButton {
     popover_box.append(&desc_lbl);
 
     let status_lbl = Label::builder()
-        .label("Consultando estado del motor AirDrop...")
+        .label(t("tray.airdrop_checking"))
         .css_classes(["cc-item-subtitle"])
         .wrap(true)
         .xalign(0.0)
@@ -1902,11 +1901,11 @@ fn create_link_tray_button() -> MenuButton {
 
     // Opciones
     let (row_off, check_off) =
-        create_link_option_row("No recibir", "Desactiva AWDL y mantiene tu Wi-Fi normal");
+        create_link_option_row(t("tray.airdrop_off"), t("tray.airdrop_off_sub"));
     let (row_contacts, check_contacts) =
-        create_link_option_row("Solo contactos", "Requiere Apple ID (inactivo en Linux)");
+        create_link_option_row(t("tray.airdrop_contacts"), t("tray.airdrop_contacts_sub"));
     let (row_everyone, check_everyone) =
-        create_link_option_row("Todos durante 10 min", "Activa awdl0 y recibe en Descargas");
+        create_link_option_row(t("tray.airdrop_everyone"), t("tray.airdrop_everyone_sub"));
 
     popover_box.append(&row_off);
     popover_box.append(&row_contacts);
@@ -1929,18 +1928,16 @@ fn create_link_tray_button() -> MenuButton {
 
     let scan_btn = Button::builder()
         .css_classes(["cc-airdrop-sim-btn"])
-        .label("🔍 Buscar")
+        .label(t("tray.airdrop_scan"))
         .has_frame(false)
-        .tooltip_text(
-            "Buscar dispositivos Apple cercanos en awdl0 (requiere activar 'Todos durante 10 min')",
-        )
+        .tooltip_text(t("tray.airdrop_scan_tooltip"))
         .build();
 
     let send_btn = Button::builder()
         .css_classes(["cc-airdrop-sim-btn"])
-        .label("📤 Enviar archivo")
+        .label(t("tray.airdrop_send"))
         .has_frame(false)
-        .tooltip_text("Seleccionar un archivo y enviarlo al primer dispositivo AirDrop cercano")
+        .tooltip_text(t("tray.airdrop_send_tooltip"))
         .build();
 
     actions_row.append(&scan_btn);
@@ -1957,7 +1954,7 @@ fn create_link_tray_button() -> MenuButton {
         .build();
     down_btn.set_child(Some(
         &Label::builder()
-            .label("Abrir carpeta Descargas...")
+            .label(t("tray.airdrop_open_downloads"))
             .xalign(0.0)
             .hexpand(true)
             .build(),
@@ -2021,8 +2018,8 @@ fn create_link_tray_button() -> MenuButton {
     let pop_scan = popover.clone();
     scan_btn.connect_clicked(move |btn| {
         btn.set_sensitive(false);
-        btn.set_label("⏳ Buscando...");
-        status_scan.set_label("Buscando MacBook / iPhone cercanos vía AWDL...");
+        btn.set_label(t("tray.airdrop_scanning"));
+        status_scan.set_label(t("tray.airdrop_searching_peers"));
         let btn_c = btn.clone();
         let st_c = status_scan.clone();
         let pb_c = peers_scan.clone();
@@ -2030,12 +2027,15 @@ fn create_link_tray_button() -> MenuButton {
         glib::MainContext::default().spawn_local(async move {
             let peers = scan_airdrop_peers_dbus(6).await;
             btn_c.set_sensitive(true);
-            btn_c.set_label("🔍 Buscar");
+            btn_c.set_label(t("tray.airdrop_scan"));
             populate_airdrop_peers_list(&pb_c, &peers, &pop_peer);
             if peers.is_empty() {
-                st_c.set_label("Sin dispositivos encontrados. Asegúrate de tener 'Todos durante 10 min' activo aquí y en tu Mac.");
+                st_c.set_label(t("tray.airdrop_no_peers"));
             } else {
-                st_c.set_label(&format!("{} dispositivo(s) AirDrop encontrado(s). Haz clic para enviar un archivo.", peers.len()));
+                st_c.set_label(&tf(
+                    "tray.airdrop_peers_found",
+                    &[("count", &peers.len().to_string())],
+                ));
             }
         });
     });
@@ -2074,7 +2074,7 @@ fn create_link_tray_button() -> MenuButton {
                 } else {
                     let mode = get_link_mode_dbus().await;
                     u(&mode);
-                    s.set_label("malus-de-link no disponible en D-Bus.");
+                    s.set_label(t("tray.airdrop_dbus_unavailable"));
                 }
             });
         })
@@ -2099,9 +2099,7 @@ fn create_link_tray_button() -> MenuButton {
     let st_every = status_lbl.clone();
     row_everyone.connect_clicked(move |_| {
         u_every("everyone");
-        st_every.set_label(
-            "Levantando radio AWDL (awdl0)... En Intel AX210 el Wi-Fi se pausa temporalmente.",
-        );
+        st_every.set_label(t("tray.airdrop_starting_radio"));
         set_link_mode_dbus_and_refresh("everyone", ref_every.clone());
     });
 
@@ -2138,7 +2136,7 @@ fn format_airdrop_status_text(v: &serde_json::Value) -> String {
         }
     }
     match radio_state {
-        "starting" => format!("⏳ Iniciando awdl0 en {}...", station),
+        "starting" => tf("tray.airdrop_status_starting", &[("station", station)]),
         "active" => {
             let name = v["device_name"].as_str().unwrap_or("Malus DE");
             let time_part = if rem > 0 {
@@ -2146,21 +2144,21 @@ fn format_airdrop_status_text(v: &serde_json::Value) -> String {
             } else {
                 String::new()
             };
-            format!("🟢 Activo como '{}' en awdl0{}", name, time_part)
+            tf(
+                "tray.airdrop_status_active",
+                &[("name", name), ("time", &time_part)],
+            )
         }
-        "error" => "❌ Error activando radio AWDL.".to_string(),
+        "error" => t("tray.airdrop_status_error").to_string(),
         _ => {
             if hw_ready {
                 if rmode == "exclusive" {
-                    format!(
-                        "Listo ({} · modo exclusivo: pausa Wi-Fi al activar)",
-                        station
-                    )
+                    tf("tray.airdrop_status_ready_exclusive", &[("station", station)])
                 } else {
-                    format!("Listo ({} · modo compartido)", station)
+                    tf("tray.airdrop_status_ready_shared", &[("station", station)])
                 }
             } else {
-                "⚠️ Motor owly/hardware AWDL no listo.".to_string()
+                t("tray.airdrop_status_not_ready").to_string()
             }
         }
     }
@@ -2180,7 +2178,7 @@ fn populate_airdrop_peers_list(
     }
     peers_box.set_visible(true);
     let hdr = Label::builder()
-        .label("Dispositivos cercanos (clic para enviar):")
+        .label(t("tray.airdrop_nearby_header"))
         .css_classes(["cc-item-subtitle"])
         .xalign(0.0)
         .build();
@@ -2188,7 +2186,7 @@ fn populate_airdrop_peers_list(
 
     for (id, name, addr) in peers {
         let subtitle = if addr.is_empty() {
-            "Enviar archivo vía AirDrop".to_string()
+            t("tray.airdrop_send_via").to_string()
         } else {
             format!("AWDL · {}", addr)
         };
@@ -2205,7 +2203,7 @@ fn populate_airdrop_peers_list(
 
 fn pick_and_send_airdrop_file(target: String) {
     let dialog = gtk4::FileDialog::builder()
-        .title("Enviar archivo por AirDrop")
+        .title(t("tray.airdrop_file_dialog_title"))
         .build();
     dialog.open(
         None::<&gtk4::Window>,
@@ -2366,7 +2364,7 @@ async fn get_link_mode_dbus() -> String {
 fn create_spotlight_button() -> Button {
     let spotlight_btn = Button::builder()
         .css_classes(["spotlight-pill", "topbar-btn"])
-        .tooltip_text("Búsqueda de Canopy (Alt + Espacio / Super + K)")
+        .tooltip_text(t("tray.spotlight_tooltip"))
         .has_frame(false)
         .build();
     let spotlight_icon = Image::from_icon_name("system-search-symbolic");

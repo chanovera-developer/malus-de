@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Entry, GestureClick,
     GestureDrag, Image, Label, Orientation, Overlay, Popover, PolicyType, Scale, ScrolledWindow,
@@ -23,20 +24,31 @@ use crate::wifi_pane::{
     WIFI_CARD_SQUIRCLE_RADIUS,
 };
 
-const COLOR_PROFILE_OPTIONS: [&str; 4] = [
-    "LCD color",
-    "Monitor integrado",
-    "sRGB IEC61966-2.1",
-    "Display P3",
-];
-const ROTATION_OPTIONS: [&str; 4] = ["Estándar", "90°", "180°", "270°"];
-const TV_CONNECT_OPTIONS: [&str; 3] = [
-    "Preguntar qué mostrar",
-    "Duplicar pantalla",
-    "Pantalla extendida",
-];
-const NIGHT_SCHEDULE_OPTIONS: [&str; 3] =
-    ["Desactivado", "Anochecer al amanecer", "Personalizado"];
+fn color_profile_options() -> [&'static str; 4] {
+    [
+        t("settings_displays.color_profile_lcd"),
+        t("settings_displays.color_profile_builtin"),
+        t("settings_displays.color_profile_srgb"),
+        t("settings_displays.color_profile_p3"),
+    ]
+}
+fn rotation_options() -> [&'static str; 4] {
+    [t("settings_displays.rotation_standard"), "90°", "180°", "270°"]
+}
+fn tv_connect_options() -> [&'static str; 3] {
+    [
+        t("settings_displays.tv_ask"),
+        t("settings_displays.tv_mirror"),
+        t("settings_displays.extended_display"),
+    ]
+}
+fn night_schedule_options() -> [&'static str; 3] {
+    [
+        t("settings_displays.night_off"),
+        t("settings_displays.night_sunset"),
+        t("settings_displays.night_custom"),
+    ]
+}
 
 fn save_displays_and_reload(cfg: &DisplaysConfig) {
     let _ = cfg.save();
@@ -193,11 +205,11 @@ fn write_night_shift_temperature(kelvin: u32) {
 pub(crate) fn friendly_display_name(o: &DisplayOutputConfig) -> String {
     let trimmed = o.name.trim();
     if is_builtin_connector(&o.connector) && (trimmed.is_empty() || trimmed.eq_ignore_ascii_case("eDP-1")) {
-        "Pantalla integrada".to_string()
+        t("settings_displays.builtin_display").to_string()
     } else if trimmed.is_empty() {
         o.connector.clone()
     } else if is_builtin_connector(&o.connector) {
-        format!("Pantalla integrada ({})", trimmed)
+        tf("settings_displays.builtin_display_named", &[("name", trimmed)])
     } else {
         trimmed.to_string()
     }
@@ -670,7 +682,7 @@ fn show_arrange_modal(
         .modal(true)
         .resizable(false)
         .default_width(640)
-        .title("Ordenar pantallas")
+        .title(t("settings_displays.arrange_title"))
         .css_classes(["macos-modal-dialog"])
         .build();
     crate::attach_modal_scrim(&dialog, parent_window);
@@ -686,14 +698,14 @@ fn show_arrange_modal(
 
     root.append(
         &Label::builder()
-            .label("Ordenar pantallas")
+            .label(t("settings_displays.arrange_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     root.append(
         &Label::builder()
-            .label("Arrastra una pantalla para reorganizar su posición horizontal o alineación vertical. La barra blanca superior indica la pantalla principal.")
+            .label(t("settings_displays.arrange_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -784,7 +796,7 @@ fn show_arrange_modal(
             if !cfg.outputs.is_empty() {
                 sel_row_c.append(
                     &Label::builder()
-                        .label("Pantalla:")
+                        .label(t("settings_displays.arrange_display_label"))
                         .css_classes(["card-section-sub"])
                         .margin_end(2)
                         .build(),
@@ -794,7 +806,10 @@ fn show_arrange_modal(
                     let (wrap, btn) = make_squircle_button(
                         &pill_lbl,
                         idx == sel_idx,
-                        Some(&format!("Seleccionar {} para ajustar su posición vertical", out.connector)),
+                        Some(&tf(
+                            "settings_displays.arrange_select_tooltip",
+                            &[("connector", &out.connector)],
+                        )),
                     );
                     let st_btn = st_sync.clone();
                     let slot_btn = sync_slot_c.clone();
@@ -1033,15 +1048,15 @@ fn show_arrange_modal(
         }
     };
     append_step_buttons(&[
-        ("↑ 50 px", -50, "Subir pantalla seleccionada 50 píxeles"),
-        ("↑ 10 px", -10, "Subir pantalla seleccionada 10 píxeles"),
-        ("↑ 1 px", -1, "Subir pantalla seleccionada 1 píxel"),
+        ("↑ 50 px", -50, t("settings_displays.arrange_up_50_tip")),
+        ("↑ 10 px", -10, t("settings_displays.arrange_up_10_tip")),
+        ("↑ 1 px", -1, t("settings_displays.arrange_up_1_tip")),
     ]);
     vert_row.append(&y_readout_lbl);
     append_step_buttons(&[
-        ("↓ 1 px", 1, "Bajar pantalla seleccionada 1 píxel"),
-        ("↓ 10 px", 10, "Bajar pantalla seleccionada 10 píxeles"),
-        ("↓ 50 px", 50, "Bajar pantalla seleccionada 50 píxeles"),
+        ("↓ 1 px", 1, t("settings_displays.arrange_down_1_tip")),
+        ("↓ 10 px", 10, t("settings_displays.arrange_down_10_tip")),
+        ("↓ 50 px", 50, t("settings_displays.arrange_down_50_tip")),
     ]);
     canvas_overlay.add_overlay(&vert_row);
 
@@ -1055,7 +1070,7 @@ fn show_arrange_modal(
         .halign(Align::Start)
         .build();
 
-    let (swap_wrap, swap_btn) = make_squircle_button("Invertir", false, Some("Intercambiar izquierda / derecha"));
+    let (swap_wrap, swap_btn) = make_squircle_button(t("settings_displays.arrange_swap"), false, Some(t("settings_displays.arrange_swap_tip")));
     {
         let sync_c = sync_coords.clone();
         let on_ch = on_changed.clone();
@@ -1070,10 +1085,10 @@ fn show_arrange_modal(
     tools_row.append(&swap_wrap);
 
     for (label, mode) in [
-        ("Arriba", "top"),
-        ("Centrar", "center"),
-        ("Abajo", "bottom"),
-        ("Escritorio (y=519)", "desk"),
+        (t("settings_displays.arrange_align_top"), "top"),
+        (t("settings_displays.arrange_align_center"), "center"),
+        (t("settings_displays.arrange_align_bottom"), "bottom"),
+        (t("settings_displays.arrange_align_desk"), "desk"),
     ] {
         let (w_btn, b) = make_squircle_button(label, false, None);
         let sync_c = sync_coords.clone();
@@ -1095,7 +1110,7 @@ fn show_arrange_modal(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (done_wrap, done_btn) = make_squircle_button("Listo", true, None);
+    let (done_wrap, done_btn) = make_squircle_button(t("settings_displays.done_btn"), true, None);
     let dlg_close = dialog.clone();
     done_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_close));
     footer.append(&done_wrap);
@@ -1115,7 +1130,7 @@ fn show_advanced_modal(
         .modal(true)
         .resizable(false)
         .default_width(500)
-        .title("Avanzado")
+        .title(t("settings_displays.advanced_title"))
         .css_classes(["macos-modal-dialog"])
         .build();
     crate::attach_modal_scrim(&dialog, parent_window);
@@ -1131,7 +1146,7 @@ fn show_advanced_modal(
 
     let cfg_now = DisplaysConfig::load();
     let (list_row, _list_sw) = build_switch_row(
-        "Mostrar las resoluciones en forma de lista",
+        t("settings_displays.show_res_as_list"),
         None,
         cfg_now.show_resolutions_as_list,
         false,
@@ -1146,7 +1161,7 @@ fn show_advanced_modal(
 
     root.append(
         &Label::builder()
-            .label("Enlazar a Mac o iPad")
+            .label(t("settings_displays.link_section_title"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -1155,22 +1170,22 @@ fn show_advanced_modal(
 
     let link_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (r1, _) = build_switch_row(
-        "Permitir compartir el puntero y el teclado con dispositivos Mac o iPad cercanos",
-        Some("Tu puntero y teclado pueden usarse en cualquier Mac o iPad cercanos donde hayas iniciado sesión en tu cuenta de iCloud."),
+        t("settings_displays.link_share_pointer_title"),
+        Some(t("settings_displays.link_share_pointer_desc")),
         true,
         true,
         |_| {},
     );
     let (r2, _) = build_switch_row(
-        "Desplazar hacia afuera del borde de una pantalla para conectar con una Mac o iPad cercano",
-        Some("Permite que el puntero se conecte a una Mac o iPad cercanos al desplazarlo a través del borde de una pantalla."),
+        t("settings_displays.link_push_edge_title"),
+        Some(t("settings_displays.link_push_edge_desc")),
         true,
         true,
         |_| {},
     );
     let (r3, _) = build_switch_row(
-        "Reconectar automáticamente a dispositivos Mac o iPad cercanos",
-        Some("Permite que esta Mac se vuelva a conectar de forma automática a cualquier Mac o iPad con los que se ha establecido conexión previamente."),
+        t("settings_displays.link_auto_reconnect_title"),
+        Some(t("settings_displays.link_auto_reconnect_desc")),
         false,
         true,
         |_| {},
@@ -1187,7 +1202,7 @@ fn show_advanced_modal(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (done_wrap, done_btn) = make_squircle_button("Listo", true, None);
+    let (done_wrap, done_btn) = make_squircle_button(t("settings_displays.done_btn"), true, None);
     let dlg_close = dialog.clone();
     done_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_close));
     footer.append(&done_wrap);
@@ -1204,7 +1219,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
         .modal(true)
         .resizable(false)
         .default_width(480)
-        .title("Night Shift")
+        .title(t("settings_displays.night_shift_title"))
         .css_classes(["macos-modal-dialog"])
         .build();
     crate::attach_modal_scrim(&dialog, parent_window);
@@ -1220,7 +1235,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
 
     root.append(
         &Label::builder()
-            .label("Night Shift cambia automáticamente los colores de tu pantalla volviéndolos más cálidos después del atardecer, lo cual podría ayudarte a dormir mejor.")
+            .label(t("settings_displays.night_shift_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1230,9 +1245,9 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
 
     let (sched_row, ..) = build_apple_dropdown_row(
-        "Horario",
+        t("settings_displays.night_shift_schedule"),
         None,
-        &NIGHT_SCHEDULE_OPTIONS,
+        &night_schedule_options(),
         0,
         true,
         |_| {},
@@ -1242,7 +1257,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
 
     let initial_ns = read_night_shift_enabled();
     let (ns_row, _) = build_switch_row(
-        "Activar hasta mañana",
+        t("settings_displays.night_shift_until_tomorrow"),
         None,
         initial_ns,
         false,
@@ -1268,7 +1283,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
         .build();
     temp_title_row.append(
         &Label::builder()
-            .label("Temperatura de los colores")
+            .label(t("settings_displays.color_temp_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -1277,7 +1292,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
     temp_text.append(&temp_title_row);
     temp_text.append(
         &Label::builder()
-            .label("La configuración cálida podría afectar la apariencia de ciertos movimientos en la pantalla.")
+            .label(t("settings_displays.color_temp_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1306,7 +1321,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
         .build();
     temp_labels.append(
         &Label::builder()
-            .label("Menos cálidos")
+            .label(t("settings_displays.color_temp_less_warm"))
             .css_classes(["res-pct-label"])
             .hexpand(true)
             .xalign(0.0)
@@ -1314,7 +1329,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
     );
     temp_labels.append(
         &Label::builder()
-            .label("Más cálidos")
+            .label(t("settings_displays.color_temp_more_warm"))
             .css_classes(["res-pct-label"])
             .xalign(1.0)
             .build(),
@@ -1331,7 +1346,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (done_wrap, done_btn) = make_squircle_button("Listo", true, None);
+    let (done_wrap, done_btn) = make_squircle_button(t("settings_displays.done_btn"), true, None);
     let dlg_close = dialog.clone();
     done_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_close));
     footer.append(&done_wrap);
@@ -1480,7 +1495,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         });
     }
 
-    let (arrange_wrap, arrange_btn) = make_squircle_button("Ordenar...", false, None);
+    let (arrange_wrap, arrange_btn) = make_squircle_button(t("settings_displays.arrange_btn"), false, None);
     arrange_wrap.set_halign(Align::Start);
     arrange_wrap.set_valign(Align::End);
     arrange_wrap.set_margin_bottom(2);
@@ -1500,7 +1515,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     use_as_row.append(
         &Label::builder()
-            .label("Usar como")
+            .label(t("settings_displays.use_as"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1508,7 +1523,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             .build(),
     );
     let use_as_val_lbl = Label::builder()
-        .label("Pantalla principal")
+        .label(t("settings_displays.main_display"))
         .css_classes(["disp-inline-val"])
         .valign(Align::Center)
         .build();
@@ -1568,7 +1583,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     continuous_row.append(
         &Label::builder()
-            .label("Escala exacta:")
+            .label(t("settings_displays.exact_scale"))
             .css_classes(["card-section-sub"])
             .valign(Align::Center)
             .build(),
@@ -1580,7 +1595,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     let step_down_btn = Button::builder()
         .label("−")
         .has_frame(false)
-        .tooltip_text("Reducir escala (-5%)")
+        .tooltip_text(t("settings_displays.scale_down_tip"))
         .css_classes(["disp-stepper-inner-btn", "disp-stepper-left"])
         .width_request(22)
         .height_request(22)
@@ -1600,7 +1615,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     let step_up_btn = Button::builder()
         .label("+")
         .has_frame(false)
-        .tooltip_text("Aumentar escala (+5%)")
+        .tooltip_text(t("settings_displays.scale_up_tip"))
         .css_classes(["disp-stepper-inner-btn", "disp-stepper-right"])
         .width_request(22)
         .height_request(22)
@@ -1619,7 +1634,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     stepper_box.append(&scale_entry);
     stepper_box.append(&step_up_btn);
 
-    let (apply_scale_wrap, apply_scale_btn) = make_squircle_button("Aplicar", false, None);
+    let (apply_scale_wrap, apply_scale_btn) = make_squircle_button(t("settings_displays.apply_btn"), false, None);
     apply_scale_wrap.set_height_request(24);
     apply_scale_btn.set_height_request(24);
     continuous_row.append(&scale_slider);
@@ -1628,7 +1643,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     thumbs_mode_box.append(&continuous_row);
     thumbs_mode_box.append(
         &Label::builder()
-            .label("El uso de una resolución ajustada podría afectar al rendimiento del sistema.")
+            .label(t("settings_displays.scaled_res_warning"))
             .css_classes(["card-section-sub"])
             .xalign(0.0)
             .wrap(true)
@@ -1645,7 +1660,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     list_mode_box.append(&list_rows_box);
     list_mode_box.append(&make_card_separator());
     let (show_all_res_row, show_all_res_sw) = build_switch_row(
-        "Mostrar todas las resoluciones",
+        t("settings_displays.show_all_resolutions"),
         None,
         false,
         false,
@@ -1787,7 +1802,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     bright_top.append(
         &Label::builder()
-            .label("Brillo")
+            .label(t("settings_displays.brightness"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
@@ -1805,7 +1820,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         let (pw, pb) = make_squircle_button(
             &format!("{}%", pct as i32),
             false,
-            Some(&format!("Fijar brillo al {}%", pct as i32)),
+            Some(&tf(
+                "settings_displays.set_brightness_tip",
+                &[("pct", &(pct as i32).to_string())],
+            )),
         );
         pb.add_css_class("disp-bright-preset-btn");
         pw.set_height_request(24);
@@ -1818,7 +1836,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     let bright_down_btn = Button::builder()
         .label("−")
         .has_frame(false)
-        .tooltip_text("Reducir brillo (-5%)")
+        .tooltip_text(t("settings_displays.brightness_down_tip"))
         .css_classes(["disp-stepper-inner-btn", "disp-stepper-left"])
         .width_request(22)
         .height_request(22)
@@ -1836,7 +1854,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     let bright_up_btn = Button::builder()
         .label("+")
         .has_frame(false)
-        .tooltip_text("Aumentar brillo (+5%)")
+        .tooltip_text(t("settings_displays.brightness_up_tip"))
         .css_classes(["disp-stepper-inner-btn", "disp-stepper-right"])
         .width_request(22)
         .height_request(22)
@@ -1903,7 +1921,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     brightness_card.append(&make_card_separator());
 
     let (auto_bright_row, _) = build_switch_row(
-        "Ajustar brillo automáticamente",
+        t("settings_displays.auto_brightness"),
         None,
         true,
         true,
@@ -1913,8 +1931,8 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     brightness_card.append(&make_card_separator());
 
     let (true_tone_row, _) = build_switch_row(
-        "True Tone",
-        Some("Adapta automáticamente la pantalla para que los colores se vean consistentes en distintas condiciones de luz."),
+        t("settings_displays.true_tone_title"),
+        Some(t("settings_displays.true_tone_desc")),
         true,
         true,
         |_| {},
@@ -1941,14 +1959,14 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     ts_text.append(
         &Label::builder()
-            .label("Enlace físico 1:1 (TrueSize PPI)")
+            .label(t("settings_displays.truesize_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     ts_text.append(
         &Label::builder()
-            .label("Sincroniza la escala según la densidad de píxeles para conservar el tamaño físico entre pantallas.")
+            .label(t("settings_displays.truesize_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1971,9 +1989,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .spacing(8)
         .build();
     let (ts_p1_wrap, ts_p1_btn) =
-        make_squircle_button("Ajuste 1 · Equilibrado (150%)", false, None);
+        make_squircle_button(t("settings_displays.truesize_preset_1"), false, None);
     let (ts_p2_wrap, ts_p2_btn) =
-        make_squircle_button("Ajuste 2 · Más espacio (133%)", false, None);
+        make_squircle_button(t("settings_displays.truesize_preset_2"), false, None);
     ts_btns_row.append(&ts_p1_wrap);
     ts_btns_row.append(&ts_p2_wrap);
     let ts_math_lbl = Label::builder()
@@ -1992,9 +2010,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     // 5. Tarjeta 4: Perfil de color (por implementar)
     // ========================================================================
     let (color_row, ..) = build_apple_dropdown_row(
-        "Perfil de color",
+        t("settings_displays.color_profile"),
         None,
-        &COLOR_PROFILE_OPTIONS,
+        &color_profile_options(),
         0,
         true,
         |_| {},
@@ -2013,7 +2031,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     refresh_row.append(
         &Label::builder()
-            .label("Frecuencia de actualización")
+            .label(t("settings_displays.refresh_rate"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -2021,7 +2039,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             .build(),
     );
     let refresh_val_lbl = Label::builder()
-        .label("60 Hertz")
+        .label(&tf("settings_displays.refresh_hz", &[("hz", "60")]))
         .css_classes(["disp-inline-val"])
         .valign(Align::Center)
         .build();
@@ -2054,8 +2072,8 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     display_tech_card.append(&make_card_separator());
 
     let (hdr_row, _) = build_switch_row(
-        "Alto rango dinámico",
-        Some("Ajusta automáticamente la pantalla para mostrar contenido en alto rango dinámico."),
+        t("settings_displays.hdr_title"),
+        Some(t("settings_displays.hdr_desc")),
         false,
         true,
         |_| {},
@@ -2064,9 +2082,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     display_tech_card.append(&make_card_separator());
 
     let (rot_row, ..) = build_apple_dropdown_row(
-        "Rotación",
+        t("settings_displays.rotation"),
         None,
-        &ROTATION_OPTIONS,
+        &rotation_options(),
         0,
         true,
         |_| {},
@@ -2081,9 +2099,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     // 7. Tarjeta 6: Al conectarse a la TV (por implementar)
     // ========================================================================
     let (tv_row, ..) = build_apple_dropdown_row(
-        "Al conectarse a la TV",
-        Some("Elige qué mostrar o usa la TV como una pantalla secundaria."),
-        &TV_CONNECT_OPTIONS,
+        t("settings_displays.tv_connect_title"),
+        Some(t("settings_displays.tv_connect_desc")),
+        &tv_connect_options(),
         0,
         true,
         |_| {},
@@ -2100,16 +2118,16 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .margin_top(4)
         .build();
 
-    let (adv_wrap, adv_btn) = make_squircle_button("Avanzado...", false, None);
-    let (ns_wrap, ns_btn) = make_squircle_button("Night Shift...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Información sobre Pantallas y TrueSize PPI");
+    let (adv_wrap, adv_btn) = make_squircle_button(t("settings_displays.advanced_btn"), false, None);
+    let (ns_wrap, ns_btn) = make_squircle_button(t("settings_displays.night_shift_btn"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_displays.help_tooltip"));
     let help_pop = Popover::builder()
         .css_classes(["wifi-macos-popover"])
         .has_arrow(false)
         .build();
     help_pop.set_child(Some(
         &Label::builder()
-            .label("Selecciona una pantalla en la parte superior para ajustar su resolución, frecuencia, brillo y escala.\nUsa «Ordenar...» para reorganizar monitores físicos y «Enlace 1:1» para igualar milímetros físicos entre pantallas.")
+            .label(t("settings_displays.help_body"))
             .css_classes(["card-section-sub"])
             .max_width_chars(38)
             .wrap(true)
@@ -2200,9 +2218,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
 
             // 1. "Usar como" (Pantalla principal / Pantalla extendida)
             use_as_lbl_c.set_label(if output.primary {
-                "Pantalla principal"
+                t("settings_displays.main_display")
             } else {
-                "Pantalla extendida"
+                t("settings_displays.tv_extended")
             });
             use_as_btn_c.set_sensitive(multi);
 
@@ -2215,7 +2233,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                 .margin_end(4)
                 .build();
             let (row_prim, b_prim) = make_popover_action_row(
-                "Pantalla principal",
+                t("settings_displays.main_display"),
                 true,
                 if output.primary { Some("✓") } else { None },
             );
@@ -2238,7 +2256,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
 
             if cfg.outputs.len() > 1 {
                 let (row_ext, b_ext) = make_popover_action_row(
-                    "Pantalla extendida",
+                    t("settings_displays.tv_extended"),
                     true,
                     if !output.primary { Some("✓") } else { None },
                 );
@@ -2311,11 +2329,11 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                     );
                 });
                 let caption = if step == 0 {
-                    "Texto más grande".to_string()
+                    t("settings_displays.scale_larger_text").to_string()
                 } else if step + 1 == total_steps {
-                    "Más espacio".to_string()
+                    t("settings_displays.scale_more_space").to_string()
                 } else if (sc - rec_scale).abs() < 0.03 {
-                    "Predeterminada".to_string()
+                    t("settings_displays.scale_default").to_string()
                 } else {
                     String::new()
                 };
@@ -2408,7 +2426,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                     let is_def = (sc - rec_scale).abs() < 0.03;
                     let active = (output.scale - sc).abs() < 0.03;
                     let text = if is_def {
-                        format!("{} × {} (predeterminada)", lw, lh)
+                        tf(
+                            "settings_displays.res_default_fmt",
+                            &[("w", &lw.to_string()), ("h", &lh.to_string())],
+                        )
                     } else {
                         format!("{} × {}", lw, lh)
                     };
@@ -2458,13 +2479,20 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                 if let (Some(ppi0), Some(ppi1)) = (o0.ppi(), o1.ppi()) {
                     let mm0 = (100.0 * o0.scale / ppi0) * 25.4;
                     let mm1 = (100.0 * o1.scale / ppi1) * 25.4;
-                    ts_math_c.set_label(&format!(
-                        "Regla Física: 100 pt lógicos = {:.1} mm en {} ({:.0}%) · {:.1} mm en {} ({:.0}%)",
-                        mm0, o0.connector, o0.scale * 100.0, mm1, o1.connector, o1.scale * 100.0
+                    ts_math_c.set_label(&tf(
+                        "settings_displays.truesize_ruler",
+                        &[
+                            ("mm0", &format!("{mm0:.1}")),
+                            ("conn0", &o0.connector),
+                            ("pct0", &format!("{:.0}", o0.scale * 100.0)),
+                            ("mm1", &format!("{mm1:.1}")),
+                            ("conn1", &o1.connector),
+                            ("pct1", &format!("{:.0}", o1.scale * 100.0)),
+                        ],
                     ));
                 } else {
                     ts_math_c.set_label(
-                        "Falta el tamaño físico real (EDID) en al menos una pantalla para calcular 1:1.",
+                        t("settings_displays.truesize_missing_edid"),
                     );
                 }
             }
@@ -2482,7 +2510,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             rates.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
             rates.dedup_by(|a, b| (*a - *b).abs() < 0.5);
 
-            ref_val_c.set_label(&format!("{:.0} Hertz", output.refresh_rate));
+            ref_val_c.set_label(&tf(
+                "settings_displays.refresh_hz",
+                &[("hz", &format!("{:.0}", output.refresh_rate))],
+            ));
             let r_pop_box = GtkBox::builder()
                 .orientation(Orientation::Vertical)
                 .spacing(2)
@@ -2494,7 +2525,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             for hz in rates {
                 let active = (hz - output.refresh_rate).abs() < 0.5;
                 let (r_overlay, rb) = make_popover_action_row(
-                    &format!("{:.0} Hertz", hz),
+                    &tf("settings_displays.refresh_hz", &[("hz", &format!("{hz:.0}"))]),
                     true,
                     if active { Some("✓") } else { None },
                 );

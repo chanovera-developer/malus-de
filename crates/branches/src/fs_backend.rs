@@ -1,5 +1,6 @@
 use crate::state::{SortBy, SortOrder};
 use gio::prelude::*;
+use malus_de_common::i18n::{current_language, t, t_for, tf, tf_for, Language};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -133,34 +134,29 @@ fn ctime_from_meta(meta: &fs::Metadata) -> Option<SystemTime> {
 }
 
 fn time_bucket_rank_label(time: Option<SystemTime>, now: SystemTime, es: bool) -> (u8, String) {
-    let Some(t) = time else {
-        return (
-            6,
-            if es { "Sin fecha" } else { "No Date" }.to_string(),
-        );
+    let lang = if es { Language::Es } else { Language::En };
+    let Some(t_val) = time else {
+        return (6, t_for(lang, "branches.views.group_no_date").to_string());
     };
-    let secs = now.duration_since(t).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = now.duration_since(t_val).map(|d| d.as_secs()).unwrap_or(0);
     if secs < 86_400 {
-        (0, if es { "Hoy" } else { "Today" }.to_string())
+        (0, t_for(lang, "branches.views.group_today").to_string())
     } else if secs < 2 * 86_400 {
-        (1, if es { "Ayer" } else { "Yesterday" }.to_string())
+        (1, t_for(lang, "branches.views.group_yesterday").to_string())
     } else if secs < 7 * 86_400 {
         (
             2,
-            if es { "Últimos 7 días" } else { "Previous 7 Days" }.to_string(),
+            t_for(lang, "branches.views.group_last_7_days").to_string(),
         )
     } else if secs < 30 * 86_400 {
         (
             3,
-            if es { "Últimos 30 días" } else { "Previous 30 Days" }.to_string(),
+            t_for(lang, "branches.views.group_last_30_days").to_string(),
         )
     } else if secs < 365 * 86_400 {
-        (
-            4,
-            if es { "Este año" } else { "This Year" }.to_string(),
-        )
+        (4, t_for(lang, "branches.views.group_this_year").to_string())
     } else {
-        (5, if es { "Anterior" } else { "Earlier" }.to_string())
+        (5, t_for(lang, "branches.views.group_earlier").to_string())
     }
 }
 
@@ -171,10 +167,11 @@ fn item_group_key(
     now: SystemTime,
     es: bool,
 ) -> (u8, String) {
+    let lang = if es { Language::Es } else { Language::En };
     match sort_by {
         SortBy::Name => {
             if item.is_dir {
-                (0, if es { "Carpetas" } else { "Folders" }.to_string())
+                (0, t_for(lang, "branches.views.group_folders").to_string())
             } else {
                 let first = item
                     .name
@@ -192,7 +189,7 @@ fn item_group_key(
         }
         SortBy::Kind => {
             if item.is_dir {
-                (0, if es { "Carpetas" } else { "Folders" }.to_string())
+                (0, t_for(lang, "branches.views.group_folders").to_string())
             } else {
                 (1, item.kind_str.clone())
             }
@@ -203,50 +200,32 @@ fn item_group_key(
         SortBy::DateCreated => time_bucket_rank_label(item.created.or(item.modified), now, es),
         SortBy::Size => {
             if item.is_dir {
-                (0, if es { "Carpetas" } else { "Folders" }.to_string())
+                (0, t_for(lang, "branches.views.group_folders").to_string())
             } else if item.size >= 100 * 1024 * 1024 {
                 (
                     1,
-                    if es {
-                        "Grande (> 100 MB)"
-                    } else {
-                        "Large (> 100 MB)"
-                    }
-                    .to_string(),
+                    t_for(lang, "branches.views.group_size_large").to_string(),
                 )
             } else if item.size >= 1024 * 1024 {
                 (
                     2,
-                    if es {
-                        "Mediano (1 - 100 MB)"
-                    } else {
-                        "Medium (1 - 100 MB)"
-                    }
-                    .to_string(),
+                    t_for(lang, "branches.views.group_size_medium").to_string(),
                 )
             } else {
                 (
                     3,
-                    if es {
-                        "Pequeño (< 1 MB)"
-                    } else {
-                        "Small (< 1 MB)"
-                    }
-                    .to_string(),
+                    t_for(lang, "branches.views.group_size_small").to_string(),
                 )
             }
         }
         SortBy::Tags => {
             if let Some((first_tag, _)) = tags_map.get(&item.path).and_then(|t| t.first()) {
                 let label = crate::db::tag_definition(first_tag)
-                    .map(|d| if es { d.label_es } else { d.label_en }.to_string())
+                    .map(|d| d.label_for(lang).to_string())
                     .unwrap_or_else(|| first_tag.clone());
                 (0, label)
             } else {
-                (
-                    1,
-                    if es { "Sin etiqueta" } else { "No Tags" }.to_string(),
-                )
+                (1, t_for(lang, "branches.views.group_no_tags").to_string())
             }
         }
     }
@@ -466,7 +445,7 @@ pub fn format_size(bytes: u64) -> String {
     } else if bytes >= KB {
         format!("{:.1} KB", bytes as f64 / KB as f64)
     } else {
-        format!("{} bytes", bytes)
+        tf("branches.views.size_bytes", &[("count", &bytes.to_string())])
     }
 }
 
@@ -485,8 +464,8 @@ fn date_to_days(year: i32, month: i32, day: i32) -> i64 {
         - 32045
 }
 
-/// Lógica interna que permite inyectar el tiempo actual (`now`) para pruebas deterministas.
-fn format_modified_with_now(time: SystemTime, now: &glib::DateTime) -> String {
+/// Lógica interna que permite inyectar el tiempo actual (`now`) y el idioma para pruebas deterministas.
+fn format_modified_with_now_for(time: SystemTime, now: &glib::DateTime, lang: Language) -> String {
     let duration = time
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
@@ -503,14 +482,20 @@ fn format_modified_with_now(time: SystemTime, now: &glib::DateTime) -> String {
     let diff_days = now_days - dt_days;
 
     if diff_days == 0 {
-        format!("Hoy a las {}", dt.format("%H:%M").unwrap_or_default())
+        let hm = dt.format("%H:%M").unwrap_or_default();
+        tf_for(lang, "branches.views.today_at", &[("time", hm.as_str())])
     } else if diff_days == 1 {
-        format!("Ayer a las {}", dt.format("%H:%M").unwrap_or_default())
+        let hm = dt.format("%H:%M").unwrap_or_default();
+        tf_for(lang, "branches.views.yesterday_at", &[("time", hm.as_str())])
     } else if diff_days < 7 {
         format!("{}", dt.format("%a %H:%M").unwrap_or_default())
     } else {
         format!("{}", dt.format("%d/%m/%Y %H:%M").unwrap_or_default())
     }
+}
+
+fn format_modified_with_now(time: SystemTime, now: &glib::DateTime) -> String {
+    format_modified_with_now_for(time, now, current_language())
 }
 
 pub fn format_modified(time: SystemTime) -> String {
@@ -524,7 +509,10 @@ pub fn get_free_space(path: &Path) -> String {
     if let Ok(info) = gfile.query_filesystem_info("filesystem::free", gio::Cancellable::NONE) {
         let free = info.attribute_uint64("filesystem::free");
         if free > 0 {
-            return format!("{} disponibles", format_size(free));
+            return tf(
+                "branches.status.available_space",
+                &[("size", &format_size(free))],
+            );
         }
     }
     "".to_string()
@@ -552,7 +540,7 @@ pub fn open_file(path: &Path) -> Result<(), String> {
     malus_de_common::config::apply_isolated_environment(&mut cmd);
     cmd.spawn()
         .map(|_| ())
-        .map_err(|e| format!("Error al abrir archivo: {}", e))
+        .map_err(|e| tf("branches.dialogs.err_open_file", &[("error", &e.to_string())]))
 }
 
 fn launch_desktop_file(path: &Path) -> Result<(), String> {
@@ -561,9 +549,12 @@ fn launch_desktop_file(path: &Path) -> Result<(), String> {
     }
 
     if let Some(app_info) = gio::DesktopAppInfo::from_filename(path) {
-        app_info
-            .launch(&[], None::<&gio::AppLaunchContext>)
-            .map_err(|e| format!("Error al iniciar aplicación: {}", e))?;
+        app_info.launch(&[], None::<&gio::AppLaunchContext>).map_err(|e| {
+            tf(
+                "branches.dialogs.err_launch_app",
+                &[("error", &e.to_string())],
+            )
+        })?;
         return Ok(());
     }
 
@@ -603,11 +594,7 @@ pub fn file_item_from_desktop_entry(app: &malus_de_common::apps::DesktopAppEntry
     let modified_str = modified
         .map(format_modified)
         .unwrap_or_else(|| "--".to_string());
-    let kind_str = if malus_de_common::is_spanish_locale() {
-        "Aplicación".to_string()
-    } else {
-        "Application".to_string()
-    };
+    let kind_str = t("branches.views.kind_application").to_string();
 
     FileItem {
         name: app.name.clone(),
@@ -688,16 +675,12 @@ fn resolve_kind_and_icon(path: &Path, is_dir: bool, name: &str) -> (String, gio:
             _ => "folder",
         };
         let icon = gio::ThemedIcon::new(folder_icon_name);
-        return ("Carpeta".to_string(), icon.upcast());
+        return (t("branches.views.kind_folder").to_string(), icon.upcast());
     }
 
     if !is_dir && path.extension().and_then(|e| e.to_str()) == Some("desktop") {
         if let Some(entry) = malus_de_common::apps::parse_desktop_file_any(path) {
-            let kind = if malus_de_common::is_spanish_locale() {
-                "Aplicación".to_string()
-            } else {
-                "Application".to_string()
-            };
+            let kind = t("branches.views.kind_application").to_string();
             return (kind, resolve_desktop_gicon(&entry.icon));
         }
     }
@@ -735,21 +718,23 @@ fn resolve_kind_and_icon(path: &Path, is_dir: bool, name: &str) -> (String, gio:
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_lowercase();
-    let (desc, icon_name) = match ext.as_str() {
+    let (desc_key, icon_name) = match ext.as_str() {
         "rs" | "c" | "cpp" | "py" | "js" | "ts" | "html" | "css" | "sh" => {
-            ("Código Fuente", "text-x-script")
+            ("branches.views.kind_source_code", "text-x-script")
         }
-        "png" | "jpg" | "jpeg" | "webp" | "svg" | "gif" => ("Imagen", "image-x-generic"),
-        "mp4" | "mkv" | "mov" | "avi" | "webm" => ("Vídeo", "video-x-generic"),
-        "mp3" | "flac" | "wav" | "ogg" | "m4a" => ("Audio", "audio-x-generic"),
-        "pdf" => ("Documento PDF", "application-pdf"),
-        "zip" | "tar" | "gz" | "xz" | "7z" => ("Archivo Comprimido", "package-x-generic"),
-        "txt" | "md" => ("Documento de Texto", "text-plain"),
-        _ => ("Documento", "text-x-generic"),
+        "png" | "jpg" | "jpeg" | "webp" | "svg" | "gif" => {
+            ("branches.views.kind_image", "image-x-generic")
+        }
+        "mp4" | "mkv" | "mov" | "avi" | "webm" => ("branches.views.kind_video", "video-x-generic"),
+        "mp3" | "flac" | "wav" | "ogg" | "m4a" => ("branches.views.kind_audio", "audio-x-generic"),
+        "pdf" => ("branches.views.kind_pdf", "application-pdf"),
+        "zip" | "tar" | "gz" | "xz" | "7z" => ("branches.views.kind_archive", "package-x-generic"),
+        "txt" | "md" => ("branches.views.kind_text", "text-plain"),
+        _ => ("branches.views.kind_document", "text-x-generic"),
     };
 
     let icon = gio::ThemedIcon::new(icon_name);
-    (desc.to_string(), icon.upcast())
+    (t(desc_key).to_string(), icon.upcast())
 }
 
 pub(crate) fn percent_decode_file_uri(uri: &str) -> Option<PathBuf> {
@@ -923,9 +908,12 @@ mod tests {
             ("Desktop", "user-desktop"),
         ];
 
+        let expected_kind = t("branches.views.kind_folder");
+        assert_eq!(t_for(Language::Es, "branches.views.kind_folder"), "Carpeta");
+        assert_eq!(t_for(Language::En, "branches.views.kind_folder"), "Folder");
         for (name, expected_icon) in cases {
             let (kind, gicon) = resolve_kind_and_icon(Path::new(name), true, name);
-            assert_eq!(kind, "Carpeta");
+            assert_eq!(kind, expected_kind);
             let themed = gicon
                 .downcast_ref::<gio::ThemedIcon>()
                 .expect("las carpetas deben resolver a ThemedIcon");
@@ -1090,8 +1078,10 @@ mod tests {
         let time =
             std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(time_secs as u64);
 
-        let result = super::format_modified_with_now(time, &now);
-        assert!(result.starts_with("Hoy a las"));
+        let result_es = super::format_modified_with_now_for(time, &now, Language::Es);
+        assert!(result_es.starts_with("Hoy a las"));
+        let result_en = super::format_modified_with_now_for(time, &now, Language::En);
+        assert!(result_en.starts_with("Today at"));
     }
 
     #[test]
@@ -1105,8 +1095,10 @@ mod tests {
         let time =
             std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(time_secs as u64);
 
-        let result = super::format_modified_with_now(time, &now);
-        assert!(result.starts_with("Ayer a las"));
+        let result_es = super::format_modified_with_now_for(time, &now, Language::Es);
+        assert!(result_es.starts_with("Ayer a las"));
+        let result_en = super::format_modified_with_now_for(time, &now, Language::En);
+        assert!(result_en.starts_with("Yesterday at"));
     }
 
     #[test]
@@ -1122,6 +1114,8 @@ mod tests {
         assert!(result.contains('/'));
         assert!(!result.contains("Hoy"));
         assert!(!result.contains("Ayer"));
+        assert!(!result.contains("Today"));
+        assert!(!result.contains("Yesterday"));
     }
 
     #[test]

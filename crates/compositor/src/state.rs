@@ -645,7 +645,10 @@ fn is_root_window_surface(window: &smithay::desktop::Window, surface: &WlSurface
 }
 
 fn is_system_action_confirmation_surface(surface: &WlSurface) -> bool {
-    toplevel_info(surface).1.as_deref() == Some("Confirmación de acción del sistema")
+    matches!(
+        toplevel_info(surface).1.as_deref(),
+        Some("Confirmación de acción del sistema" | "System Action Confirmation")
+    )
 }
 
 /// Normaliza el identificador de aplicación para consistencia en la persistencia
@@ -1654,7 +1657,10 @@ impl MalusState {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let dest = dest_dir.join(format!("Grabación de pantalla-{timestamp}.mp4"));
+            let dest = dest_dir.join(malus_de_common::i18n::tf(
+                "compositor.recording.filename_template",
+                &[("timestamp", &timestamp.to_string())],
+            ));
 
             let crop = if is_area {
                 Some((
@@ -2803,6 +2809,31 @@ impl MalusState {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::WindowButtonsLayoutChanged { right });
                 }
+                IpcMessage::LanguageChanged { language } => {
+                    tracing::info!(
+                        "📥 IPC LanguageChanged recibido: idioma='{}'",
+                        language
+                    );
+                    let resolved = malus_de_common::i18n::reload_from_disk();
+                    tracing::info!("🌐 Idioma activo del compositor actualizado a {:?}", resolved);
+                    self.spotlight.reload_for_language_change();
+                    let osd_output = self.preferred_osd_output_name();
+                    let osd_title = malus_de_common::i18n::t("compositor.osd.language");
+                    let osd_subtitle = format!("{} · {}", osd_title, resolved.native_name());
+                    self.media_keys.show_osd(
+                        osd_output,
+                        crate::media_keys::OsdIconKind::Language,
+                        osd_title,
+                        &osd_subtitle,
+                        None,
+                        false,
+                        Instant::now(),
+                    );
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                    self.expose.bump_revision();
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::LanguageChanged { language });
+                }
                 IpcMessage::AnimateRestore { window_id } => {
                     tracing::info!(
                         "📥 IPC AnimateRestore recibido para ventana id={}",
@@ -3929,7 +3960,8 @@ impl MalusState {
                         if !app_id.is_empty() {
                             app_id.clone()
                         } else {
-                            "Ventana".to_string()
+                            malus_de_common::i18n::t("compositor.expose.fallback_window")
+                                .to_string()
                         }
                     });
                 let window_id = win
@@ -4436,9 +4468,18 @@ impl MalusState {
                         .filter_map(|entry| to_norm(entry.location, entry.window.geometry().size))
                         .collect()
                 };
+                let default_es = format!("Escritorio {}", idx + 1);
+                let display_name = if ws.name == default_es {
+                    malus_de_common::i18n::tf(
+                        "compositor.expose.desktop_n",
+                        &[("n", &(idx + 1).to_string())],
+                    )
+                } else {
+                    ws.name.clone()
+                };
                 crate::expose::SpaceThumbnailInfo {
                     index: idx,
-                    name: ws.name.clone(),
+                    name: display_name,
                     is_active,
                     mini_rects,
                 }
@@ -6785,7 +6826,7 @@ impl MalusState {
                 self.media_keys.trigger_mpris_command(
                     "PlayPause",
                     OsdIconKind::MediaPlayPause,
-                    "Reproducir / Pausar",
+                    malus_de_common::i18n::t("compositor.osd.play_pause"),
                     output_name,
                     now,
                 );
@@ -6795,7 +6836,7 @@ impl MalusState {
                 self.media_keys.trigger_mpris_command(
                     "Pause",
                     OsdIconKind::MediaPlayPause,
-                    "Pausa",
+                    malus_de_common::i18n::t("compositor.osd.pause"),
                     output_name,
                     now,
                 );
@@ -6805,7 +6846,7 @@ impl MalusState {
                 self.media_keys.trigger_mpris_command(
                     "Stop",
                     OsdIconKind::MediaStop,
-                    "Detenido",
+                    malus_de_common::i18n::t("compositor.osd.stopped"),
                     output_name,
                     now,
                 );
@@ -6815,7 +6856,7 @@ impl MalusState {
                 self.media_keys.trigger_mpris_command(
                     "Next",
                     OsdIconKind::MediaNext,
-                    "Siguiente",
+                    malus_de_common::i18n::t("compositor.osd.next"),
                     output_name,
                     now,
                 );
@@ -6825,7 +6866,7 @@ impl MalusState {
                 self.media_keys.trigger_mpris_command(
                     "Previous",
                     OsdIconKind::MediaPrev,
-                    "Anterior",
+                    malus_de_common::i18n::t("compositor.osd.previous"),
                     output_name,
                     now,
                 );
@@ -6896,8 +6937,12 @@ impl MalusState {
                     } else {
                         OsdIconKind::TouchpadOff
                     },
-                    "Trackpad",
-                    if next_enabled { "Activado" } else { "Desactivado" },
+                    malus_de_common::i18n::t("compositor.osd.trackpad"),
+                    if next_enabled {
+                        malus_de_common::i18n::t("compositor.osd.enabled")
+                    } else {
+                        malus_de_common::i18n::t("compositor.osd.disabled")
+                    },
                     None,
                     !next_enabled,
                     now,

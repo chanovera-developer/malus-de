@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, Box as GtkBox, Button, DrawingArea, Entry, Image, Label, MenuButton, Orientation,
     PolicyType, Popover, Scale, ScrolledWindow, SearchEntry, Stack, Window,
@@ -57,14 +58,14 @@ pub fn is_screentime_subpanel(id: &str) -> bool {
 
 pub fn screentime_subpanel_title(id: &str) -> Option<&'static str> {
     match id {
-        SCREENTIME_PANEL_ID => Some(SCREENTIME_PANEL_TITLE),
-        SCREENTIME_APPS_SUBPANEL_ID => Some("Apps y sitios"),
-        SCREENTIME_ALWAYS_SUBPANEL_ID => Some("Permitir siempre"),
-        SCREENTIME_SCHEDULE_SUBPANEL_ID => Some("Horario de Tiempo en pantalla"),
-        SCREENTIME_LIMITS_SUBPANEL_ID => Some("Límites de tiempo"),
-        SCREENTIME_CONTENT_SUBPANEL_ID => Some("Contenido y privacidad"),
-        SCREENTIME_SAFETY_SUBPANEL_ID => Some("Seguridad en la comunicación"),
-        SCREENTIME_PASSCODE_SUBPANEL_ID => Some("Código y administración"),
+        SCREENTIME_PANEL_ID => Some(t("settings_screentime.panel_title")),
+        SCREENTIME_APPS_SUBPANEL_ID => Some(t("settings_screentime.apps_title")),
+        SCREENTIME_ALWAYS_SUBPANEL_ID => Some(t("settings_screentime.always_title")),
+        SCREENTIME_SCHEDULE_SUBPANEL_ID => Some(t("settings_screentime.schedule_title")),
+        SCREENTIME_LIMITS_SUBPANEL_ID => Some(t("settings_screentime.limits_title")),
+        SCREENTIME_CONTENT_SUBPANEL_ID => Some(t("settings_screentime.content_title")),
+        SCREENTIME_SAFETY_SUBPANEL_ID => Some(t("settings_screentime.safety_title")),
+        SCREENTIME_PASSCODE_SUBPANEL_ID => Some(t("settings_screentime.passcode_title")),
         _ => None,
     }
 }
@@ -344,7 +345,7 @@ fn build_screentime_main_pane(
         INDIGO_TOP,
         INDIGO_BOT,
         SCREENTIME_PANEL_TITLE,
-        "Obtén información sobre el tiempo que pasas ante la pantalla y establece los límites que decidas. Los adultos podrán, además, establecer controles parentales en los dispositivos de menores.",
+        t("settings_screentime.banner_subtitle"),
     );
     pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -360,7 +361,7 @@ fn build_screentime_main_pane(
         .build();
     chart_hdr.append(
         &Label::builder()
-            .label("Promedio diario")
+            .label(t("settings_screentime.daily_average"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -406,8 +407,8 @@ fn build_screentime_main_pane(
         "view-app-grid-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Apps y sitios",
-        Some("18+ y Acceso completo a Internet"),
+        t("settings_screentime.apps_title"),
+        Some(t("settings_screentime.apps_default_restriction")),
         false,
         Some({
             let nav = navigate.clone();
@@ -421,8 +422,8 @@ fn build_screentime_main_pane(
         "system-users-symbolic",
         GREEN_TOP,
         GREEN_BOT,
-        "Contactos permitidos",
-        Some("Todos"),
+        t("settings_screentime.allowed_contacts"),
+        Some(t("settings_screentime.contacts_everyone")),
         true,
         None,
     );
@@ -433,7 +434,7 @@ fn build_screentime_main_pane(
         "emblem-ok-symbolic",
         GREEN_TOP,
         GREEN_BOT,
-        "Permitir siempre",
+        t("settings_screentime.always_title"),
         Some("0 apps"),
         false,
         Some({
@@ -450,8 +451,8 @@ fn build_screentime_main_pane(
         "x-office-calendar-symbolic",
         INDIGO_TOP,
         INDIGO_BOT,
-        "Horario de Tiempo en pantalla",
-        Some("Tiempo disponible para usar el dispositivo"),
+        t("settings_screentime.schedule_title"),
+        Some(t("settings_screentime.schedule_subtitle")),
         false,
         Some({
             let nav = navigate.clone();
@@ -465,8 +466,8 @@ fn build_screentime_main_pane(
         "preferences-system-time-symbolic",
         ORANGE_TOP,
         ORANGE_BOT,
-        "Límites de tiempo",
-        Some("Tiempo permitido para las categorías de contenido"),
+        t("settings_screentime.limits_title"),
+        Some(t("settings_screentime.limits_subtitle")),
         false,
         Some({
             let nav = navigate.clone();
@@ -482,8 +483,8 @@ fn build_screentime_main_pane(
         "action-unavailable-symbolic",
         RED_TOP,
         RED_BOT,
-        "Contenido y privacidad",
-        Some("Administrar contenido, funciones y privacidad"),
+        t("settings_screentime.content_title"),
+        Some(t("settings_screentime.content_subtitle")),
         false,
         Some({
             let nav = navigate.clone();
@@ -497,8 +498,8 @@ fn build_screentime_main_pane(
         "user-available-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Seguridad en la comunicación",
-        Some("Protege contra contenido delicado."),
+        t("settings_screentime.safety_title"),
+        Some(t("settings_screentime.safety_subtitle")),
         false,
         Some({
             let nav = navigate.clone();
@@ -514,7 +515,7 @@ fn build_screentime_main_pane(
         "changes-prevent-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Código y administración",
+        t("settings_screentime.passcode_title"),
         None,
         false,
         Some({
@@ -526,7 +527,7 @@ fn build_screentime_main_pane(
     group4.append(&pass_btn);
     pane.append(&wrap_squircle_card(&group4, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    pane.append(&make_help_footer("Ayuda sobre Tiempo en pantalla"));
+    pane.append(&make_help_footer(t("settings_screentime.help_tooltip")));
 
     let refresh: Rc<dyn Fn()> = {
         let c = cfg.clone();
@@ -544,16 +545,19 @@ fn build_screentime_main_pane(
             chart_c.queue_draw();
             if let Some(ref l) = apps_sub_c {
                 if conf.blocked_apps.is_empty() {
-                    l.set_label("18+ y Acceso completo a Internet");
+                    l.set_label(t("settings_screentime.apps_default_restriction"));
                 } else {
-                    l.set_label(&format!(
-                        "{} app(s) bloqueada(s)",
-                        conf.blocked_apps.len()
+                    l.set_label(&tf(
+                        "settings_screentime.blocked_apps_count",
+                        &[("count", &conf.blocked_apps.len().to_string())],
                     ));
                 }
             }
             if let Some(ref l) = always_sub_c {
-                l.set_label(&format!("{} apps", conf.always_allowed_apps.len()));
+                l.set_label(&tf(
+                    "settings_screentime.apps_count",
+                    &[("count", &conf.always_allowed_apps.len().to_string())],
+                ));
             }
             if let Some(ref l) = sched_sub_c {
                 if conf.schedule_enabled {
@@ -565,14 +569,17 @@ fn build_screentime_main_pane(
                         conf.schedule_end_minute
                     ));
                 } else {
-                    l.set_label("Tiempo disponible para usar el dispositivo");
+                    l.set_label(t("settings_screentime.schedule_subtitle"));
                 }
             }
             if let Some(ref l) = limits_sub_c {
                 if conf.all_limit_hours > 0 {
-                    l.set_label(&format!("Todo · {}", conf.limit_summary_label()));
+                    l.set_label(&tf(
+                        "settings_screentime.limits_all_summary",
+                        &[("summary", &conf.limit_summary_label())],
+                    ));
                 } else {
-                    l.set_label("Tiempo permitido para las categorías de contenido");
+                    l.set_label(t("settings_screentime.limits_subtitle"));
                 }
             }
         })
@@ -627,7 +634,7 @@ fn draw_weekly_screentime_chart(
     for (frac, label) in [
         (0.0, format!("{top_h} h")),
         (0.5, format!("{mid_h} h")),
-        (1.0, "0 s".to_string()),
+        (1.0, t("settings_screentime.chart_zero").to_string()),
     ] {
         let y = pad_top + plot_h * frac;
         cr.set_source_rgba(line_rgba.0, line_rgba.1, line_rgba.2, line_rgba.3);
@@ -654,7 +661,7 @@ fn draw_weekly_screentime_chart(
         cr.set_source_rgba(text_rgba.0, text_rgba.1, text_rgba.2, text_rgba.3);
         cr.set_font_size(10.0);
         cr.move_to(pad_left + plot_w + 8.0, avg_y + 3.0);
-        let _ = cr.show_text("prom.");
+        let _ = cr.show_text(t("settings_screentime.chart_avg"));
     }
 
     // Barras semanales + etiquetas de día
@@ -702,8 +709,8 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         "view-app-grid-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Apps y sitios",
-        "Limita el acceso a algunas apps y sitios web. También puedes administrar los permisos de tiendas y navegación web.",
+        t("settings_screentime.apps_title"),
+        t("settings_screentime.apps_banner_subtitle"),
     ));
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -714,7 +721,7 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         .build();
     restr_row.append(
         &Label::builder()
-            .label("Restricciones")
+            .label(t("settings_screentime.restrictions"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -724,7 +731,7 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
     restr_row.append(&make_pending_badge());
     restr_row.append(
         &Label::builder()
-            .label("18+ y Acceso completo a Internet")
+            .label(t("settings_screentime.apps_default_restriction"))
             .css_classes(["card-section-sub"])
             .valign(Align::Center)
             .build(),
@@ -739,8 +746,8 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         .spacing(4)
         .homogeneous(true)
         .build();
-    let (allowed_wrap, allowed_btn) = make_squircle_button("Permitido", true, None);
-    let (blocked_wrap, blocked_btn) = make_squircle_button("Bloqueado", false, None);
+    let (allowed_wrap, allowed_btn) = make_squircle_button(t("settings_screentime.tab_allowed"), true, None);
+    let (blocked_wrap, blocked_btn) = make_squircle_button(t("settings_screentime.tab_blocked"), false, None);
     allowed_wrap.set_hexpand(true);
     blocked_wrap.set_hexpand(true);
     seg_box.append(&allowed_wrap);
@@ -753,7 +760,7 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         .spacing(8)
         .build();
     let search = SearchEntry::builder()
-        .placeholder_text("Buscar")
+        .placeholder_text(t("common.search"))
         .hexpand(true)
         .build();
     tools_row.append(&search);
@@ -801,9 +808,9 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                 empty.append(
                     &Label::builder()
                         .label(if blocked_only {
-                            "No hay apps bloqueadas."
+                            t("settings_screentime.no_blocked_apps")
                         } else {
-                            "No se encontraron aplicaciones."
+                            t("settings_screentime.no_apps_found")
                         })
                         .css_classes(["card-section-sub"])
                         .xalign(0.0)
@@ -833,7 +840,7 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                         .ellipsize(gtk4::pango::EllipsizeMode::End)
                         .build(),
                 );
-                let action_lbl = if blocked_only { "Permitir" } else { "Bloquear" };
+                let action_lbl = if blocked_only { t("settings_screentime.action_allow") } else { t("settings_screentime.action_block") };
                 let (act_wrap, act_btn) = make_squircle_button(action_lbl, false, None);
                 let c_act = cfg_r.clone();
                 let name_act = app.name.clone();
@@ -903,8 +910,8 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         "emblem-ok-symbolic",
         GREEN_TOP,
         GREEN_BOT,
-        "Permitir siempre",
-        "Estas apps y personas se permitirán siempre, incluso durante la hora de dormir y cuando el dispositivo esté en pausa.",
+        t("settings_screentime.always_title"),
+        t("settings_screentime.always_banner_subtitle"),
     );
     pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -923,7 +930,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (add_wrap, add_btn) = make_squircle_button("Agregar apps...", false, None);
+    let (add_wrap, add_btn) = make_squircle_button(t("settings_screentime.add_apps_btn"), false, None);
     let pop = Popover::builder()
         .has_arrow(false)
         .autohide(true)
@@ -941,7 +948,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
     // Sección Personas (Por implementar)
     pane.append(
         &Label::builder()
-            .label("Personas")
+            .label(t("settings_screentime.section_people"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -955,7 +962,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         .build();
     people_row.append(
         &Label::builder()
-            .label("Contactos específicos...")
+            .label(t("settings_screentime.specific_contacts"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -973,7 +980,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
     );
     people_card.append(&people_row);
     pane.append(&wrap_squircle_card(&people_card, WIFI_CARD_SQUIRCLE_RADIUS));
-    pane.append(&make_help_footer("Ayuda sobre Permitir siempre"));
+    pane.append(&make_help_footer(t("settings_screentime.always_help_tooltip")));
 
     let refresh: Rc<dyn Fn()> = {
         let card = apps_card.clone();
@@ -984,7 +991,10 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                 card.remove(&ch);
             }
             let list = c.borrow().always_allowed_apps.clone();
-            cnt.set_label(&format!("{} apps", list.len()));
+            cnt.set_label(&tf(
+                "settings_screentime.apps_count",
+                &[("count", &list.len().to_string())],
+            ));
             if list.is_empty() {
                 let empty = GtkBox::builder()
                     .orientation(Orientation::Horizontal)
@@ -992,7 +1002,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                     .build();
                 empty.append(
                     &Label::builder()
-                        .label("Ninguna app agregada todavía.")
+                        .label(t("settings_screentime.no_always_apps"))
                         .css_classes(["card-section-sub"])
                         .xalign(0.0)
                         .build(),
@@ -1029,7 +1039,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                     .icon_name("window-close-symbolic")
                     .has_frame(false)
                     .css_classes(["flat"])
-                    .tooltip_text("Quitar")
+                    .tooltip_text(t("common.remove"))
                     .valign(Align::Center)
                     .build();
                 let c_rm = c.clone();
@@ -1046,7 +1056,10 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                         let _ = guard.save();
                         guard.always_allowed_apps.len()
                     };
-                    cnt_rm.set_label(&format!("{remaining} apps"));
+                    cnt_rm.set_label(&tf(
+                        "settings_screentime.apps_count",
+                        &[("count", &remaining.to_string())],
+                    ));
                     if let Some(prev) = row_rm.prev_sibling() {
                         card_rm.remove(&prev);
                     }
@@ -1110,7 +1123,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
             if count == 0 {
                 box_list.append(
                     &Label::builder()
-                        .label("Todas las apps ya están permitidas")
+                        .label(t("settings_screentime.all_apps_allowed"))
                         .css_classes(["card-section-sub"])
                         .margin_top(6)
                         .margin_bottom(6)
@@ -1137,8 +1150,8 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
         "x-office-calendar-symbolic",
         INDIGO_TOP,
         INDIGO_BOT,
-        "Horario de Tiempo en pantalla",
-        "Establece las categorías de límites de tiempo que están disponibles en diferentes momentos del día para controlar tu acceso a las apps y los sitios web. Los contactos y apps siempre permitidos seguirán accesibles.",
+        t("settings_screentime.schedule_title"),
+        t("settings_screentime.schedule_banner_subtitle"),
     ));
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -1149,7 +1162,7 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
         .build();
     toggle_row.append(
         &Label::builder()
-            .label("Horario")
+            .label(t("settings_screentime.schedule_toggle"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1165,7 +1178,7 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
 
     pane.append(
         &Label::builder()
-            .label("Se permite todos los días")
+            .label(t("settings_screentime.allowed_every_day"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -1185,7 +1198,7 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
         .build();
     range_col.append(
         &Label::builder()
-            .label("Todo el día")
+            .label(t("settings_screentime.all_day"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -1263,8 +1276,8 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
         .css_classes(["wifi-pref-row"])
         .build();
     actions_row.append(&make_pending_badge());
-    let (edit_days_wrap, edit_days_btn) = make_squircle_button("Editar días...", false, None);
-    let (add_int_wrap, add_int_btn) = make_squircle_button("Agregar intervalo", false, None);
+    let (edit_days_wrap, edit_days_btn) = make_squircle_button(t("settings_screentime.edit_days_btn"), false, None);
+    let (add_int_wrap, add_int_btn) = make_squircle_button(t("settings_screentime.add_interval_btn"), false, None);
     edit_days_btn.set_sensitive(false);
     add_int_btn.set_sensitive(false);
     actions_row.append(&edit_days_wrap);
@@ -1279,9 +1292,9 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (new_sched_wrap, new_sched_btn) = make_squircle_button("Agregar nuevo horario...", false, None);
+    let (new_sched_wrap, new_sched_btn) = make_squircle_button(t("settings_screentime.add_schedule_btn"), false, None);
     new_sched_btn.set_sensitive(false);
-    let (help_wrap, _) = make_help_circle_button("Ayuda sobre Horario de Tiempo en pantalla");
+    let (help_wrap, _) = make_help_circle_button(t("settings_screentime.schedule_help_tooltip"));
     footer.append(&new_sched_wrap);
     footer.append(&help_wrap);
     pane.append(&footer);
@@ -1319,8 +1332,8 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
         "preferences-system-time-symbolic",
         ORANGE_TOP,
         ORANGE_BOT,
-        "Límites de tiempo",
-        "Establece por cuánto tiempo puedes usar ciertas categorías de apps y sitios web.",
+        t("settings_screentime.limits_title"),
+        t("settings_screentime.limits_banner_subtitle"),
     ));
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -1331,7 +1344,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
         .build();
     cat_row.append(
         &Label::builder()
-            .label("Categorías")
+            .label(t("settings_screentime.categories"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1361,7 +1374,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
     // 2. Sección "Límites de tiempo" con fila expandible "Todo" + botones -/+ + deslizador (capturas #1 y #4)
     pane.append(
         &Label::builder()
-            .label("Límites de tiempo")
+            .label(t("settings_screentime.limits_title"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -1409,7 +1422,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
         .build();
     todo_title_row.append(
         &Label::builder()
-            .label("Todo")
+            .label(t("settings_screentime.category_all"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -1455,7 +1468,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
 
     pane.append(
         &Label::builder()
-            .label("De forma predeterminada, las apps nuevas usan el límite de tiempo correspondiente a su categoría. Las categorías sin límite de tiempo están disponibles excepto durante las horas restringidas.")
+            .label(t("settings_screentime.limits_footnote"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1473,7 +1486,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
         .build();
     adj_row.append(
         &Label::builder()
-            .label("Ajustar al horario de Tiempo en pantalla")
+            .label(t("settings_screentime.adjust_to_schedule"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1497,14 +1510,14 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
 
     pane.append(
         &Label::builder()
-            .label("Personaliza los límites de tiempo diarios desde tu horario de Tiempo en pantalla.")
+            .label(t("settings_screentime.adjust_to_schedule_footnote"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .margin_start(4)
             .build(),
     );
-    pane.append(&make_help_footer("Ayuda sobre Límites de tiempo"));
+    pane.append(&make_help_footer(t("settings_screentime.limits_help_tooltip")));
 
     let updating = Rc::new(Cell::new(false));
     let apply_hours: Rc<dyn Fn(u8)> = {
@@ -1598,8 +1611,8 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
         "action-unavailable-symbolic",
         RED_TOP,
         RED_BOT,
-        "Contenido y privacidad",
-        "Administra el contenido, las funciones y la privacidad en tu dispositivo, incluyendo el bloqueo de contenido inapropiado.",
+        t("settings_screentime.content_title"),
+        t("settings_screentime.content_banner_subtitle"),
     ));
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -1610,7 +1623,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
         .build();
     all_row.append(
         &Label::builder()
-            .label("Todas las restricciones")
+            .label(t("settings_screentime.all_restrictions"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1633,7 +1646,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
     // Restricciones de funciones
     sections_box.append(
         &Label::builder()
-            .label("Restricciones de funciones")
+            .label(t("settings_screentime.section_feature_restrictions"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -1641,9 +1654,9 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
     );
     let func_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     for (idx, (icon, top, bot, title, value)) in [
-        ("audio-input-microphone-symbolic", GRAY_TOP, GRAY_BOT, "Pip", "Permitido"),
-        ("video-display-symbolic", BLUE_TOP, BLUE_BOT, "Distancia de la pantalla", "No"),
-        ("view-paged-symbolic", GRAY_TOP, GRAY_BOT, "Otras funciones", ""),
+        ("audio-input-microphone-symbolic", GRAY_TOP, GRAY_BOT, "Pip", t("settings_screentime.tab_allowed")),
+        ("video-display-symbolic", BLUE_TOP, BLUE_BOT, t("settings_screentime.feat_screen_distance"), t("settings_screentime.val_off")),
+        ("view-paged-symbolic", GRAY_TOP, GRAY_BOT, t("settings_screentime.feat_other"), ""),
     ]
     .into_iter()
     .enumerate()
@@ -1658,7 +1671,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
     // Restricciones de contenido
     sections_box.append(
         &Label::builder()
-            .label("Restricciones de contenido")
+            .label(t("settings_screentime.section_content_restrictions"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -1666,12 +1679,12 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
     );
     let content_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     for (idx, (icon, top, bot, title, value)) in [
-        ("accessories-dictionary-symbolic", ORANGE_TOP, ORANGE_BOT, "Libros", "Contenido explícito"),
-        ("video-x-generic-symbolic", GRAY_TOP, GRAY_BOT, "Películas", "Permitir todo"),
-        ("tv-symbolic", GRAY_TOP, GRAY_BOT, "Programas de TV", "Permitir todo"),
-        ("audio-x-generic-symbolic", PINK_TOP, PINK_BOT, "Música, Podcasts y Noticias", "Contenido explícito"),
-        ("avatar-default-symbolic", PINK_TOP, PINK_BOT, "Perfiles de Música", "Permitido"),
-        ("multimedia-player-symbolic", PINK_TOP, PINK_BOT, "Videos musicales", "Permitido"),
+        ("accessories-dictionary-symbolic", ORANGE_TOP, ORANGE_BOT, t("settings_screentime.content_books"), t("settings_screentime.val_explicit")),
+        ("video-x-generic-symbolic", GRAY_TOP, GRAY_BOT, t("settings_screentime.content_movies"), t("settings_screentime.val_allow_all")),
+        ("tv-symbolic", GRAY_TOP, GRAY_BOT, t("settings_screentime.content_tv"), t("settings_screentime.val_allow_all")),
+        ("audio-x-generic-symbolic", PINK_TOP, PINK_BOT, t("settings_screentime.content_music_podcasts_news"), t("settings_screentime.val_explicit")),
+        ("avatar-default-symbolic", PINK_TOP, PINK_BOT, t("settings_screentime.content_music_profiles"), t("settings_screentime.tab_allowed")),
+        ("multimedia-player-symbolic", PINK_TOP, PINK_BOT, t("settings_screentime.content_music_videos"), t("settings_screentime.tab_allowed")),
     ]
     .into_iter()
     .enumerate()
@@ -1686,7 +1699,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
     // Restricciones de privacidad
     sections_box.append(
         &Label::builder()
-            .label("Restricciones de privacidad")
+            .label(t("settings_screentime.section_privacy_restrictions"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -1700,7 +1713,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
         .build();
     priv_row.append(
         &Label::builder()
-            .label("Permitir cambiar la configuración")
+            .label(t("settings_screentime.allow_config_changes"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1711,7 +1724,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
     sections_box.append(&wrap_squircle_card(&priv_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(&sections_box);
-    pane.append(&make_help_footer("Ayuda sobre Contenido y privacidad"));
+    pane.append(&make_help_footer(t("settings_screentime.content_help_tooltip")));
 
     {
         let c = cfg.clone();
@@ -1780,8 +1793,8 @@ fn build_comm_safety_pane(
         "user-available-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Seguridad en la comunicación",
-        "Detecta fotos y videos de desnudos antes de que se envíen o se muestren en el dispositivo del menor.",
+        t("settings_screentime.safety_title"),
+        t("settings_screentime.safety_banner_subtitle"),
     ));
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -1792,7 +1805,7 @@ fn build_comm_safety_pane(
         .build();
     sw_row.append(
         &Label::builder()
-            .label("Seguridad en la comunicación")
+            .label(t("settings_screentime.safety_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1822,7 +1835,7 @@ fn build_comm_safety_pane(
 
     pane.append(
         &Label::builder()
-            .label("Esta configuración ofrece orientación y recursos adecuados según la edad para tomar decisiones conscientes. El análisis local no comparte fotos ni videos.")
+            .label(t("settings_screentime.safety_footnote"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1839,7 +1852,7 @@ fn build_comm_safety_pane(
         .build();
     res_row.append(
         &Label::builder()
-            .label("Recursos para cuidar de los menores")
+            .label(t("settings_screentime.safety_resources"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1852,7 +1865,7 @@ fn build_comm_safety_pane(
     // Análisis y mejoras
     pane.append(
         &Label::builder()
-            .label("Análisis y mejoras")
+            .label(t("settings_screentime.section_analytics"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -1866,7 +1879,7 @@ fn build_comm_safety_pane(
         .build();
     imp_row.append(
         &Label::builder()
-            .label("Mejorar la seguridad en la comunicación")
+            .label(t("settings_screentime.improve_safety"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1888,7 +1901,7 @@ fn build_comm_safety_pane(
     imp_card.append(&imp_row);
     pane.append(&wrap_squircle_card(&imp_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    pane.append(&make_help_footer("Ayuda sobre Seguridad en la comunicación"));
+    pane.append(&make_help_footer(t("settings_screentime.safety_help_tooltip")));
     scrolled
 }
 
@@ -1929,14 +1942,14 @@ fn show_comm_safety_modal(
 
     root.append(
         &Label::builder()
-            .label("Protección de fotos y videos delicados")
+            .label(t("settings_screentime.safety_modal_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     root.append(
         &Label::builder()
-            .label("A través de recursos que brindan orientación, esta función ayuda a proteger a los menores evitando que compartan fotos o videos delicados.\n\nEsta función está marcada como «Por implementar» para el análisis multimedia local.")
+            .label(t("settings_screentime.safety_modal_body"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1949,8 +1962,8 @@ fn show_comm_safety_modal(
         .halign(Align::End)
         .margin_top(10)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Ahora no", false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button("Continuar", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("settings_screentime.btn_not_now"), false, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_screentime.btn_continue"), true, None);
     {
         let dlg = dialog.clone();
         let sw_c = sw.clone();
@@ -1987,8 +2000,8 @@ fn build_passcode_pane(
         "changes-prevent-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Código y administración",
-        "Administra la configuración del código de Tiempo en pantalla o deja de administrar tu dispositivo.",
+        t("settings_screentime.passcode_title"),
+        t("settings_screentime.passcode_banner_subtitle"),
     );
     pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -2001,7 +2014,7 @@ fn build_passcode_pane(
         .build();
     share_row.append(
         &Label::builder()
-            .label("Compartir entre dispositivos")
+            .label(t("settings_screentime.share_across_devices"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -2025,7 +2038,7 @@ fn build_passcode_pane(
 
     pane.append(
         &Label::builder()
-            .label("La configuración de Tiempo en pantalla se sincroniza entre tus dispositivos. Si quieres ajustar una configuración específica para este dispositivo, desactiva esta opción.")
+            .label(t("settings_screentime.share_across_devices_footnote"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -2042,7 +2055,7 @@ fn build_passcode_pane(
         .build();
     act_row.append(
         &Label::builder()
-            .label("Actividad en apps y sitios")
+            .label(t("settings_screentime.app_website_activity"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -2071,7 +2084,7 @@ fn build_passcode_pane(
 
     pane.append(
         &Label::builder()
-            .label("Si se desactiva esta opción, se desactivan los reportes en tiempo real, la hora de dormir, la pausa de los dispositivos, los límites de tiempo y los elementos siempre permitidos.")
+            .label(t("settings_screentime.app_website_activity_footnote"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -2087,7 +2100,7 @@ fn build_passcode_pane(
         .build();
     lock_inner.append(
         &Label::builder()
-            .label("Bloquear configuración de Tiempo en pantalla")
+            .label(t("settings_screentime.lock_settings"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -2096,9 +2109,9 @@ fn build_passcode_pane(
     );
     let pin_status_lbl = Label::builder()
         .label(if cfg.borrow().has_passcode() {
-            "Activado"
+            t("settings_screentime.state_on")
         } else {
-            "Desactivado"
+            t("settings_screentime.state_off")
         })
         .css_classes(["card-section-sub"])
         .valign(Align::Center)
@@ -2131,14 +2144,14 @@ fn build_passcode_pane(
 
     pane.append(
         &Label::builder()
-            .label("Usa un código de 4 dígitos para proteger la configuración de Tiempo en pantalla.")
+            .label(t("settings_screentime.lock_settings_footnote"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .margin_start(4)
             .build(),
     );
-    pane.append(&make_help_footer("Ayuda sobre Código y administración"));
+    pane.append(&make_help_footer(t("settings_screentime.passcode_help_tooltip")));
 
     let refresh: Rc<dyn Fn()> = {
         let c = cfg.clone();
@@ -2150,9 +2163,9 @@ fn build_passcode_pane(
             s_sw.set_active(conf.share_across_devices);
             a_sw.set_active(conf.activity_tracking);
             p_lbl.set_label(if conf.has_passcode() {
-                "Activado"
+                t("settings_screentime.state_on")
             } else {
-                "Desactivado"
+                t("settings_screentime.state_off")
             });
         })
     };
@@ -2188,9 +2201,9 @@ fn show_passcode_modal(
     root.append(
         &Label::builder()
             .label(if has_pin {
-                "Administrar código de Tiempo en pantalla"
+                t("settings_screentime.passcode_modal_manage_title")
             } else {
-                "Establecer código de 4 dígitos"
+                t("settings_screentime.passcode_modal_set_title")
             })
             .css_classes(["card-section-title"])
             .xalign(0.0)
@@ -2199,9 +2212,9 @@ fn show_passcode_modal(
 
     let pin_entry = Entry::builder()
         .placeholder_text(if has_pin {
-            "Ingresa el código actual (4 dígitos)"
+            t("settings_screentime.passcode_placeholder_current")
         } else {
-            "Nuevo código de 4 dígitos"
+            t("settings_screentime.passcode_placeholder_new")
         })
         .max_length(4)
         .visibility(false)
@@ -2222,9 +2235,9 @@ fn show_passcode_modal(
         .halign(Align::End)
         .margin_top(6)
         .build();
-    let (cancel_w, cancel_b) = make_squircle_button("Cancelar", false, None);
+    let (cancel_w, cancel_b) = make_squircle_button(t("common.cancel"), false, None);
     let (save_w, save_b) = make_squircle_button(
-        if has_pin { "Desactivar código" } else { "Guardar" },
+        if has_pin { t("settings_screentime.passcode_btn_disable") } else { t("common.save") },
         true,
         None,
     );
@@ -2244,18 +2257,18 @@ fn show_passcode_modal(
                 if c.borrow().verify_passcode(&val) {
                     c.borrow_mut().clear_passcode();
                     let _ = c.borrow().save();
-                    st.set_label("Desactivado");
+                    st.set_label(t("settings_screentime.state_off"));
                     crate::close_attached_modal(&dlg);
                 } else {
-                    err.set_label("Código incorrecto.");
+                    err.set_label(t("settings_screentime.passcode_err_wrong"));
                     err.set_visible(true);
                 }
             } else if c.borrow_mut().set_passcode(&val) {
                 let _ = c.borrow().save();
-                st.set_label("Activado");
+                st.set_label(t("settings_screentime.state_on"));
                 crate::close_attached_modal(&dlg);
             } else {
-                err.set_label("El código debe tener exactamente 4 dígitos numéricos.");
+                err.set_label(t("settings_screentime.passcode_err_format"));
                 err.set_visible(true);
             }
         });
@@ -2371,6 +2384,7 @@ mod tests {
 
     #[test]
     fn screentime_subpanels_and_titles_resolve() {
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         assert!(is_screentime_subpanel(SCREENTIME_PANEL_ID));
         assert!(is_screentime_subpanel(SCREENTIME_APPS_SUBPANEL_ID));
         assert!(is_screentime_subpanel(SCREENTIME_ALWAYS_SUBPANEL_ID));

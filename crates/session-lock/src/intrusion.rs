@@ -88,28 +88,21 @@ pub fn clear_state_at(path: &Path) -> IntrusionState {
 
 /// Envía una notificación crítica al daemon de notificaciones tras desbloquear
 /// si hubo intentos fallidos durante el bloqueo.
-pub fn dispatch_intrusion_alert(attempts: u32, last_failed: Option<&str>, spanish: bool) {
+pub fn dispatch_intrusion_alert(attempts: u32, last_failed: Option<&str>) {
     if attempts == 0 {
         return;
     }
-    let summary = if spanish {
-        "Alerta de seguridad de bloqueo"
-    } else {
-        "Lock screen security alert"
-    };
-    let body = match (spanish, last_failed) {
-        (true, Some(ts)) => {
-            format!("Se registraron {attempts} intento(s) fallido(s) de desbloqueo (último: {ts}).")
-        }
-        (true, None) => {
-            format!("Se registraron {attempts} intento(s) fallido(s) de desbloqueo.")
-        }
-        (false, Some(ts)) => {
-            format!("{attempts} failed unlock attempt(s) detected while locked (last: {ts}).")
-        }
-        (false, None) => {
-            format!("{attempts} failed unlock attempt(s) detected while locked.")
-        }
+    let summary = malus_de_common::i18n::t("session_lock.intrusion_alert_title");
+    let count = attempts.to_string();
+    let body = match last_failed {
+        Some(ts) => malus_de_common::i18n::tf(
+            "session_lock.intrusion_alert_body_with_time",
+            &[("count", &count), ("time", ts)],
+        ),
+        None => malus_de_common::i18n::tf(
+            "session_lock.intrusion_alert_body",
+            &[("count", &count)],
+        ),
     };
 
     if let Ok(conn) = zbus::blocking::Connection::session() {

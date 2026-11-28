@@ -32,14 +32,20 @@ impl DesktopAppEntry {
 }
 
 pub fn session_locale_codes() -> (String, String) {
-    let raw = std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default();
-    let without_encoding = raw.split('.').next().unwrap_or("");
-    let full = without_encoding.split('@').next().unwrap_or("").trim();
-    let lang = full.split('_').next().unwrap_or("").trim();
-    (full.to_string(), lang.to_string())
+    match crate::i18n::LocaleConfig::load().language {
+        crate::i18n::LanguagePreference::Es => ("es_ES".to_string(), "es".to_string()),
+        crate::i18n::LanguagePreference::En => ("en_US".to_string(), "en".to_string()),
+        crate::i18n::LanguagePreference::System => {
+            let raw = std::env::var("LC_ALL")
+                .or_else(|_| std::env::var("LC_MESSAGES"))
+                .or_else(|_| std::env::var("LANG"))
+                .unwrap_or_default();
+            let without_encoding = raw.split('.').next().unwrap_or("");
+            let full = without_encoding.split('@').next().unwrap_or("").trim();
+            let lang = full.split('_').next().unwrap_or("").trim();
+            (full.to_string(), lang.to_string())
+        }
+    }
 }
 
 pub fn application_dirs_from(

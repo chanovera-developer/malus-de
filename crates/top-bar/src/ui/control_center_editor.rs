@@ -5,6 +5,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 use malus_de_common::config::{ControlCenterConfig, ControlWidgetKind, MenuBarConfig};
+use malus_de_common::i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -23,43 +24,43 @@ struct EditorCategory {
 const CATEGORIES: &[EditorCategory] = &[
     EditorCategory {
         id: "all",
-        label: "Todos los controles",
+        label: "cc_editor.cat_all",
         icon_name: "view-grid-symbolic",
         badge_class: "cc-ed-cat-gray",
     },
     EditorCategory {
         id: "connectivity",
-        label: "Conectividad",
+        label: "cc_editor.cat_connectivity",
         icon_name: "network-wireless-symbolic",
         badge_class: "cc-ed-cat-blue",
     },
     EditorCategory {
         id: "now_playing",
-        label: "Ahora suena",
+        label: "cc_editor.cat_now_playing",
         icon_name: "audio-x-generic-symbolic",
         badge_class: "cc-ed-cat-pink",
     },
     EditorCategory {
         id: "focus",
-        label: "Enfoque",
+        label: "cc_editor.cat_focus",
         icon_name: "weather-clear-night-symbolic",
         badge_class: "cc-ed-cat-indigo",
     },
     EditorCategory {
         id: "desktop",
-        label: "Escritorio y Finder",
+        label: "cc_editor.cat_desktop",
         icon_name: "user-desktop-symbolic",
         badge_class: "cc-ed-cat-dark",
     },
     EditorCategory {
         id: "display",
-        label: "Pantalla y brillo",
+        label: "cc_editor.cat_display",
         icon_name: "display-brightness-symbolic",
         badge_class: "cc-ed-cat-blue",
     },
     EditorCategory {
         id: "sound",
-        label: "Sonidos",
+        label: "cc_editor.cat_sound",
         icon_name: "audio-volume-high-symbolic",
         badge_class: "cc-ed-cat-pink",
     },
@@ -99,7 +100,7 @@ pub fn create_control_center_editor_window(
     on_done: Rc<dyn Fn()>,
 ) -> ControlCenterEditorHandle {
     let mut win_builder = Window::builder()
-        .title("Editar controles")
+        .title(t("cc_editor.window_title"))
         .decorated(false)
         .resizable(false)
         .default_width(720)
@@ -141,7 +142,7 @@ pub fn create_control_center_editor_window(
         .build();
 
     let search_entry = SearchEntry::builder()
-        .placeholder_text("Buscar controles")
+        .placeholder_text(t("cc_editor.search_placeholder"))
         .css_classes(["cc-editor-search"])
         .width_chars(10)
         .max_width_chars(16)
@@ -201,7 +202,7 @@ pub fn create_control_center_editor_window(
         .build();
 
     let hint_lbl = Label::builder()
-        .label("Arrastra un control para colocarlo en el centro de control o en la barra de menús...")
+        .label(t("cc_editor.footer_hint"))
         .css_classes(["cc-editor-hint"])
         .wrap(true)
         .xalign(0.0)
@@ -209,7 +210,7 @@ pub fn create_control_center_editor_window(
         .build();
 
     let done_lbl = Label::builder()
-        .label("Listo")
+        .label(t("cc_editor.done"))
         .css_classes(["cc-editor-done-label"])
         .halign(Align::Center)
         .valign(Align::Center)
@@ -395,18 +396,18 @@ pub fn create_control_center_editor_window(
 
             let sections: Vec<(&str, &str)> = if active_cat == "all" {
                 vec![
-                    ("connectivity", "Conectividad"),
-                    ("now_playing", "Ahora suena"),
-                    ("desktop", "Escritorio y Finder"),
-                    ("focus", "Enfoque"),
-                    ("display", "Pantalla y brillo"),
-                    ("sound", "Sonidos"),
+                    ("connectivity", t("cc_editor.cat_connectivity")),
+                    ("now_playing", t("cc_editor.cat_now_playing")),
+                    ("desktop", t("cc_editor.cat_desktop")),
+                    ("focus", t("cc_editor.cat_focus")),
+                    ("display", t("cc_editor.cat_display")),
+                    ("sound", t("cc_editor.cat_sound")),
                 ]
             } else {
                 CATEGORIES
                     .iter()
                     .find(|c| c.id == active_cat)
-                    .map(|c| vec![(c.id, c.label)])
+                    .map(|c| vec![(c.id, t(c.label))])
                     .unwrap_or_default()
             };
 
@@ -464,7 +465,7 @@ pub fn create_control_center_editor_window(
 
             if total_shown == 0 {
                 let empty = Label::builder()
-                    .label("No se encontraron controles")
+                    .label(t("cc_editor.empty"))
                     .css_classes(["cc-editor-empty"])
                     .margin_top(40)
                     .build();
@@ -519,7 +520,7 @@ pub fn create_control_center_editor_window(
         badge.append(&ico);
 
         let lbl = Label::builder()
-            .label(cat.label)
+            .label(t(cat.label))
             .css_classes(["cc-editor-cat-label"])
             .halign(Align::Start)
             .valign(Align::Center)
@@ -612,17 +613,13 @@ fn build_whats_new_banner() -> GtkBox {
         .build();
 
     let title = Label::builder()
-        .label("Novedades")
+        .label(t("cc_editor.whats_new_title"))
         .css_classes(["cc-editor-banner-title"])
         .xalign(0.0)
         .build();
 
     let body = Label::builder()
-        .label(
-            "El centro de control es más flexible que nunca: puedes personalizarlo de acuerdo a \
-             tus prioridades cambiando el orden de los elementos. También puedes arrastrar tus \
-             controles favoritos a la barra de menús y viceversa.",
-        )
+        .label(t("cc_editor.whats_new_body"))
         .css_classes(["cc-editor-banner-body"])
         .wrap(true)
         .xalign(0.0)
@@ -693,11 +690,11 @@ fn build_gallery_widget_card(
         .css_classes(["cc-editor-preview-tile"])
         .has_frame(false)
         .tooltip_text(if in_cc {
-            "En el Centro de Control (arrastra para mover a la barra de menús)"
+            t("cc_editor.card_in_cc_tooltip")
         } else if in_tray {
-            "En la barra de menús (clic o arrastra para moverlo al Centro de Control)"
+            t("cc_editor.card_in_tray_tooltip")
         } else {
-            "Clic para añadir o arrastra al Centro de Control / barra de menús"
+            t("cc_editor.card_add_tooltip")
         })
         .build();
 
@@ -727,8 +724,8 @@ fn build_gallery_widget_card(
                 .height_request(36)
                 .halign(Align::Start)
                 .build();
-            let t = Label::builder()
-                .label("Sin reproducción")
+            let t_lbl = Label::builder()
+                .label(t("cc_editor.preview_not_playing"))
                 .css_classes(["cc-editor-preview-title"])
                 .xalign(0.0)
                 .build();
@@ -747,7 +744,7 @@ fn build_gallery_widget_card(
                 ctrls.append(&im);
             }
             v.append(&art);
-            v.append(&t);
+            v.append(&t_lbl);
             v.append(&ctrls);
             tile_btn.set_child(Some(&v));
         }

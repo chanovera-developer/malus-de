@@ -3,6 +3,7 @@ use crate::wifi_pane::{
     wrap_squircle_card, wrap_squircle_round_control, RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS,
     WIFI_CARD_SQUIRCLE_RADIUS,
 };
+use malus_de_common::i18n::{t, tf};
 use gtk4::prelude::*;
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, EventControllerMotion, Image, Label,
@@ -105,14 +106,14 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .build();
 
     let bt_title = Label::builder()
-        .label("Bluetooth")
+        .label(t("settings_bluetooth.title"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .build();
 
     let desc_lbl = Label::builder()
         .use_markup(true)
-        .label("Conéctate a accesorios que puedes usar para transmitir música, teclear, jugar y otras actividades. <a href=\"details\">Obtén detalles...</a>")
+        .label(t("settings_bluetooth.description_markup"))
         .css_classes(["card-section-sub", "bt-inline-desc"])
         .wrap(true)
         .xalign(0.0)
@@ -141,7 +142,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .css_classes(["wifi-active-section"])
         .build();
     let visibility_lbl = Label::builder()
-        .label("Consultando adaptador Bluetooth...")
+        .label(t("settings_bluetooth.checking_adapter"))
         .css_classes(["card-section-sub"])
         .wrap(true)
         .xalign(0.0)
@@ -163,7 +164,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .vexpand(false)
         .build();
     let my_title = Label::builder()
-        .label("Mis dispositivos")
+        .label(t("settings_bluetooth.my_devices"))
         .css_classes(["wifi-section-title"])
         .xalign(0.0)
         .valign(Align::Start)
@@ -186,7 +187,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .vexpand(false)
         .margin_top(2)
         .build();
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Bluetooth");
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_bluetooth.help_tooltip"));
     help_row.append(&help_wrap);
     my_section_box.append(&help_row);
 
@@ -207,7 +208,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .valign(Align::Center)
         .build();
     let nearby_title = Label::builder()
-        .label("Dispositivos cercanos")
+        .label(t("settings_bluetooth.nearby_devices"))
         .css_classes(["wifi-section-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -223,7 +224,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .css_classes(["wifi-more-btn"])
         .has_frame(false)
         .valign(Align::Center)
-        .tooltip_text("Buscar dispositivos Bluetooth cercanos")
+        .tooltip_text(t("settings_bluetooth.rescan_tooltip"))
         .build();
     let rescan_wrap = wrap_squircle_round_control(&rescan_btn, 22, RoundControlStyle::SubtleHover);
     nearby_hdr.append(&nearby_title);
@@ -302,7 +303,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         glib::spawn_future_local(async move {
             if start_scan {
                 if let Err(err) = ensure_adapter_discovering(true).await {
-                    banner.set_label(&format!("No se pudo iniciar la búsqueda: {err}"));
+                    banner.set_label(&tf("settings_bluetooth.err_start_scan", &[("err", &err)]));
                     banner.set_visible(true);
                 } else {
                     banner.set_visible(false);
@@ -341,7 +342,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
             sync_sw.set(false);
 
             if !snap.bluez_available || snap.adapter.is_none() {
-                vis_lbl.set_label("No se detectó ningún adaptador Bluetooth activo en el sistema.");
+                vis_lbl.set_label(t("settings_bluetooth.no_adapter"));
                 my_sec.set_visible(false);
                 near_sec.set_visible(false);
                 spin.set_spinning(false);
@@ -351,9 +352,9 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
 
             let adapter = snap.adapter.as_ref().unwrap();
             if powered {
-                vis_lbl.set_label(&format!(
-                    "Este equipo estará visible como “{}” mientras la configuración de Bluetooth esté abierta.",
-                    adapter.alias
+                vis_lbl.set_label(&tf(
+                    "settings_bluetooth.discoverable_as",
+                    &[("alias", &adapter.alias)],
                 ));
                 my_sec.set_visible(true);
                 near_sec.set_visible(true);
@@ -361,7 +362,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
                 spin.set_visible(scanning);
                 spin.set_spinning(scanning);
             } else {
-                vis_lbl.set_label("Bluetooth está desactivado.");
+                vis_lbl.set_label(t("settings_bluetooth.bluetooth_off"));
                 my_sec.set_visible(false);
                 near_sec.set_visible(false);
                 spin.set_spinning(false);
@@ -499,16 +500,16 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
             .and_then(|s| s.adapter.as_ref().map(|a| a.path.clone()))
             .unwrap_or_else(|| "/org/bluez/hci0".to_string());
         banner_sw.set_label(if state {
-            "Activando Bluetooth..."
+            t("settings_bluetooth.enabling")
         } else {
-            "Desactivando Bluetooth..."
+            t("settings_bluetooth.disabling")
         });
         banner_sw.set_visible(true);
         let ref_after = ref_sw.clone();
         let b_after = banner_sw.clone();
         glib::spawn_future_local(async move {
             if let Err(err) = set_adapter_powered(&adapter_path, state).await {
-                b_after.set_label(&format!("No se pudo cambiar Bluetooth: {err}"));
+                b_after.set_label(&tf("settings_bluetooth.toggle_failed", &[("err", &err)]));
                 b_after.set_visible(true);
             } else {
                 b_after.set_visible(false);
@@ -544,7 +545,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .build();
     let help_pop_box = GtkBox::builder().orientation(Orientation::Vertical).build();
     let help_lbl_pop = Label::builder()
-        .label("• Pasa el cursor sobre un dispositivo para conectarte o desconectarte rápidamente.\n• Pulsa ⓘ en «Mis dispositivos» para consultar batería, confianza automática o olvidar el dispositivo.\n• Al mantener este panel abierto, el equipo permanece visible para emparejar nuevos accesorios cercanos.")
+        .label(t("settings_bluetooth.help_body"))
         .wrap(true)
         .max_width_chars(38)
         .xalign(0.0)
@@ -620,9 +621,9 @@ fn populate_bluetooth_devices_card(
     if devices.is_empty() {
         let empty = Label::builder()
             .label(if is_my_devices {
-                "No hay dispositivos guardados."
+                t("settings_bluetooth.empty_saved")
             } else {
-                "Buscando..."
+                t("settings_bluetooth.searching")
             })
             .css_classes(["card-section-sub"])
             .xalign(if is_my_devices { 0.0 } else { 0.5 })
@@ -682,14 +683,20 @@ fn populate_bluetooth_devices_card(
         let in_progress = pending_ops.borrow().contains(&dev.path);
         let subtitle_text = if in_progress {
             if dev.connected {
-                "Desconectando...".to_string()
+                t("settings_bluetooth.disconnecting").to_string()
             } else {
-                "Conectando...".to_string()
+                t("settings_bluetooth.connecting").to_string()
             }
         } else if is_my_devices {
             format_my_device_subtitle(dev.connected, dev.battery)
         } else if let Some(rssi) = dev.rssi {
-            format!("{} · Señal {} dBm", dev.device_type_label, rssi)
+            tf(
+                "settings_bluetooth.nearby_signal_sub",
+                &[
+                    ("device_type", &dev.device_type_label),
+                    ("rssi", &rssi.to_string()),
+                ],
+            )
         } else {
             dev.device_type_label.clone()
         };
@@ -720,9 +727,9 @@ fn populate_bluetooth_devices_card(
             .build();
 
         let action_label = if dev.connected {
-            "Desconectar"
+            t("settings_bluetooth.disconnect_button")
         } else {
-            "Conectar"
+            t("settings_bluetooth.connect_button")
         };
         let (action_wrap, action_btn) = make_squircle_button(action_label, false, None);
         action_btn.set_sensitive(!in_progress);
@@ -768,7 +775,10 @@ fn populate_bluetooth_devices_card(
                     match res {
                         Ok(()) => ban_done.set_visible(false),
                         Err(err) => {
-                            ban_done.set_label(&format!("Bluetooth ({}): {}", d.name, err));
+                            ban_done.set_label(&tf(
+                                "settings_bluetooth.device_error",
+                                &[("name", &d.name), ("err", &err)],
+                            ));
                             ban_done.set_visible(true);
                         }
                     }
@@ -794,7 +804,7 @@ fn populate_bluetooth_devices_card(
                 .css_classes(["wifi-more-btn"])
                 .has_frame(false)
                 .valign(Align::Center)
-                .tooltip_text("Información y opciones del dispositivo")
+                .tooltip_text(t("settings_bluetooth.device_info_tooltip"))
                 .build();
             let info_wrap =
                 wrap_squircle_round_control(&info_btn, 20, RoundControlStyle::CircleOutline);
@@ -821,7 +831,7 @@ fn show_bluetooth_adapter_details_dialog(parent: &ApplicationWindow, snap: &Blue
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Detalles de Bluetooth")
+        .title(t("settings_bluetooth.adapter_dialog_title"))
         .default_width(390)
         .build();
 
@@ -841,36 +851,36 @@ fn show_bluetooth_adapter_details_dialog(parent: &ApplicationWindow, snap: &Blue
         .build();
 
     if let Some(ref adapter) = snap.adapter {
-        card.append(&detail_kv_row("Nombre visible", &adapter.alias));
-        card.append(&detail_kv_row("Controlador", &adapter.name));
-        card.append(&detail_kv_row("Dirección MAC", &adapter.address));
+        card.append(&detail_kv_row(t("settings_bluetooth.field_visible_name"), &adapter.alias));
+        card.append(&detail_kv_row(t("settings_bluetooth.field_controller"), &adapter.name));
+        card.append(&detail_kv_row(t("settings_bluetooth.field_mac_address"), &adapter.address));
         card.append(&detail_kv_row(
-            "Estado",
+            t("settings_bluetooth.field_state"),
             if adapter.powered {
-                "Activado"
+                t("settings_bluetooth.state_on")
             } else {
-                "Desactivado"
+                t("settings_bluetooth.state_off")
             },
         ));
         card.append(&detail_kv_row(
-            "Visibilidad",
+            t("settings_bluetooth.field_visibility"),
             if adapter.discoverable {
-                "Visible para dispositivos cercanos"
+                t("settings_bluetooth.visibility_discoverable")
             } else {
-                "Oculto"
+                t("settings_bluetooth.visibility_hidden")
             },
         ));
         card.append(&detail_kv_row(
-            "Dispositivos guardados",
+            t("settings_bluetooth.field_saved_devices"),
             &snap.my_devices.len().to_string(),
         ));
     } else {
-        card.append(&detail_kv_row("Adaptador", "No detectado"));
+        card.append(&detail_kv_row(t("settings_bluetooth.field_adapter"), t("settings_bluetooth.adapter_not_detected")));
     }
 
     vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     ok_wrap.set_halign(Align::End);
     let d_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
@@ -939,10 +949,10 @@ fn show_bt_device_details_dialog(
         .spacing(8)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    card.append(&detail_kv_row("Tipo", &dev.device_type_label));
-    card.append(&detail_kv_row("Dirección", &dev.address));
+    card.append(&detail_kv_row(t("settings_bluetooth.field_type"), &dev.device_type_label));
+    card.append(&detail_kv_row(t("settings_bluetooth.field_address"), &dev.address));
     if let Some(pct) = dev.battery {
-        card.append(&detail_kv_row("Batería", &format!("{pct}%")));
+        card.append(&detail_kv_row(t("settings_bluetooth.field_battery"), &format!("{pct}%")));
     }
 
     let trust_row = GtkBox::builder()
@@ -950,7 +960,7 @@ fn show_bt_device_details_dialog(
         .spacing(12)
         .build();
     let trust_lbl = Label::builder()
-        .label("Dispositivo de confianza (reconexión automática)")
+        .label(t("settings_bluetooth.trusted_toggle"))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
         .hexpand(true)
@@ -982,7 +992,7 @@ fn show_bt_device_details_dialog(
         .build();
 
     let (forget_wrap, forget_btn) =
-        make_squircle_button("Olvidar este dispositivo...", false, None);
+        make_squircle_button(t("settings_bluetooth.forget_device_button"), false, None);
     let d_f = dialog.clone();
     let dev_path_f = dev.path.clone();
     let dev_name_f = dev.name.clone();
@@ -998,7 +1008,10 @@ fn show_bt_device_details_dialog(
         let remembered_done = remembered_f.clone();
         glib::spawn_future_local(async move {
             if let Err(err) = remove_bt_device(&p).await {
-                b.set_label(&format!("No se pudo olvidar {n}: {err}"));
+                b.set_label(&tf(
+                    "settings_bluetooth.forget_device_failed",
+                    &[("name", &n), ("err", &err)],
+                ));
                 b.set_visible(true);
             } else {
                 remembered_done.borrow_mut().remove(&p);
@@ -1014,9 +1027,9 @@ fn show_bt_device_details_dialog(
 
     let (toggle_wrap, toggle_btn) = make_squircle_button(
         if dev.connected {
-            "Desconectar"
+            t("settings_bluetooth.disconnect_button")
         } else {
-            "Conectar"
+            t("settings_bluetooth.connect_button")
         },
         false,
         None,
@@ -1037,7 +1050,10 @@ fn show_bt_device_details_dialog(
                 connect_bt_device(&d.path).await
             };
             if let Err(err) = res {
-                b.set_label(&format!("Bluetooth ({}): {}", d.name, err));
+                b.set_label(&tf(
+                    "settings_bluetooth.device_error",
+                    &[("name", &d.name), ("err", &err)],
+                ));
                 b.set_visible(true);
             } else {
                 b.set_visible(false);
@@ -1047,7 +1063,7 @@ fn show_bt_device_details_dialog(
     });
     footer.append(&toggle_wrap);
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     let d_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_ok));
     footer.append(&ok_wrap);
@@ -1063,9 +1079,12 @@ fn show_bt_device_details_dialog(
 
 pub(crate) fn format_my_device_subtitle(connected: bool, battery: Option<u8>) -> String {
     match (connected, battery) {
-        (true, Some(pct)) => format!("Conectado · Batería {pct}%"),
-        (true, None) => "Conectado".to_string(),
-        (false, _) => "Sin conexión".to_string(),
+        (true, Some(pct)) => tf(
+            "settings_bluetooth.connected_battery",
+            &[("pct", &pct.to_string())],
+        ),
+        (true, None) => t("settings_bluetooth.connected").to_string(),
+        (false, _) => t("settings_bluetooth.not_connected").to_string(),
     }
 }
 
@@ -1084,44 +1103,44 @@ pub(crate) fn resolve_bt_icon_and_type(raw_icon: &str, name: &str) -> (String, S
     {
         (
             "audio-headset-symbolic".to_string(),
-            "Auriculares".to_string(),
+            t("settings_bluetooth.type_headphones").to_string(),
         )
     } else if icon_l.contains("audio-card")
         || icon_l.contains("speaker")
         || name_l.contains("speaker")
     {
-        ("audio-speakers-symbolic".to_string(), "Altavoz".to_string())
+        ("audio-speakers-symbolic".to_string(), t("settings_bluetooth.type_speaker").to_string())
     } else if icon_l.contains("input-keyboard")
         || name_l.contains("keyboard")
         || name_l.contains("teclado")
     {
-        ("input-keyboard-symbolic".to_string(), "Teclado".to_string())
+        ("input-keyboard-symbolic".to_string(), t("settings_bluetooth.type_keyboard").to_string())
     } else if icon_l.contains("input-mouse")
         || name_l.contains("mouse")
         || name_l.contains("ratón")
         || name_l.contains("raton")
     {
-        ("input-mouse-symbolic".to_string(), "Ratón".to_string())
+        ("input-mouse-symbolic".to_string(), t("settings_bluetooth.type_mouse").to_string())
     } else if icon_l.contains("input-gaming")
         || name_l.contains("controller")
         || name_l.contains("gamepad")
         || name_l.contains("dualsense")
         || name_l.contains("xbox")
     {
-        ("input-gaming-symbolic".to_string(), "Mando".to_string())
+        ("input-gaming-symbolic".to_string(), t("settings_bluetooth.type_controller").to_string())
     } else if icon_l.contains("phone")
         || name_l.contains("iphone")
         || name_l.contains("pixel")
         || name_l.contains("galaxy")
     {
-        ("phone-symbolic".to_string(), "Teléfono".to_string())
+        ("phone-symbolic".to_string(), t("settings_bluetooth.type_phone").to_string())
     } else if icon_l.contains("computer") || name_l.contains("macbook") || name_l.contains("laptop")
     {
-        ("computer-symbolic".to_string(), "Ordenador".to_string())
+        ("computer-symbolic".to_string(), t("settings_bluetooth.type_computer").to_string())
     } else {
         (
             "bluetooth-active-symbolic".to_string(),
-            "Dispositivo Bluetooth".to_string(),
+            t("settings_bluetooth.type_generic").to_string(),
         )
     }
 }
@@ -1321,10 +1340,10 @@ async fn find_first_adapter(conn: &Connection) -> Option<(String, bool, bool)> {
 async fn ensure_adapter_discovering(enable: bool) -> Result<(), String> {
     let conn = Connection::system().await.map_err(|e| e.to_string())?;
     let Some((adapter_path, powered, discovering)) = find_first_adapter(&conn).await else {
-        return Err("BlueZ no encontró ningún adaptador".to_string());
+        return Err(t("settings_bluetooth.err_bluez_no_adapter").to_string());
     };
     if !powered {
-        return Err("El adaptador Bluetooth está desactivado".to_string());
+        return Err(t("settings_bluetooth.err_adapter_powered_off").to_string());
     }
     // Discovery (buscar otros dispositivos) no depende de la visibilidad del
     // equipo. Ajustar Discoverable por separado evita que un permiso o una

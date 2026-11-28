@@ -3,6 +3,7 @@ use gtk4::{
     Align, Box as GtkBox, Button, DrawingArea, Image, Label, Orientation, PolicyType,
     ScrolledWindow,
 };
+use malus_de_common::i18n::t;
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::f64::consts::TAU;
 use std::rc::Rc;
@@ -57,7 +58,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
     );
     header_col.append(
         &Label::builder()
-            .label("Pip te ayuda a realizar tareas con tan sólo pedírselo. Malus DE todavía no cuenta con un asistente integrado.")
+            .label(t("settings_siri.banner_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -76,7 +77,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
         .build();
     activate_row.append(
         &Label::builder()
-            .label("Activar Pip")
+            .label(t("settings_siri.activate_pip"))
             .css_classes(["siri-accent-action"])
             .xalign(0.0)
             .hexpand(true)
@@ -89,20 +90,24 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
 
     // 3. Tarjeta Idioma / Voz / Respuestas
     let voice_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    voice_card.append(&make_pending_detail_row("Idioma", Some("español (México)")));
-    voice_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    voice_card.append(&make_pending_detail_row("Voz", Some("Mexicana (Voz 2)")));
-    voice_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    voice_card.append(&make_pending_detail_row("Respuestas", None));
-    pane.append(&wrap_squircle_card(&voice_card, WIFI_CARD_SQUIRCLE_RADIUS));
-    pane.append(&make_footnote(
-        "Esta voz se usará para las indicaciones detalladas de Mapas, la función Escuchar lectura de la página, ciertas funciones de accesibilidad y Atajos.",
+    voice_card.append(&make_pending_detail_row(
+        t("settings_siri.language_label"),
+        Some(t("settings_siri.language_value")),
     ));
+    voice_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    voice_card.append(&make_pending_detail_row(
+        t("settings_siri.voice_label"),
+        Some(t("settings_siri.voice_value")),
+    ));
+    voice_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    voice_card.append(&make_pending_detail_row(t("settings_siri.responses_label"), None));
+    pane.append(&wrap_squircle_card(&voice_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&make_footnote(t("settings_siri.voice_footnote")));
 
     // 4. Sección "Extensión"
     pane.append(
         &Label::builder()
-            .label("Extensión")
+            .label(t("settings_siri.section_extension"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -110,11 +115,12 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
     );
 
     let ext_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    ext_card.append(&make_pending_detail_row("ChatGPT", Some("Configurar")));
-    pane.append(&wrap_squircle_card(&ext_card, WIFI_CARD_SQUIRCLE_RADIUS));
-    pane.append(&make_footnote(
-        "Tu equipo puede usar una extensión de IA para ayudarte a escribir, crear imágenes, responder preguntas y más.",
+    ext_card.append(&make_pending_detail_row(
+        t("settings_siri.chatgpt_label"),
+        Some(t("settings_siri.configure_value")),
     ));
+    pane.append(&wrap_squircle_card(&ext_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&make_footnote(t("settings_siri.extension_footnote")));
 
     // 5. Tarjeta "Consulta visual automática"
     let visual_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -125,7 +131,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
         .build();
     visual_row.append(
         &Label::builder()
-            .label("Consulta visual automática")
+            .label(t("settings_siri.visual_lookup_label"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -142,21 +148,17 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
     visual_row.append(&*visual_sw);
     visual_card.append(&visual_row);
     pane.append(&wrap_squircle_card(&visual_card, WIFI_CARD_SQUIRCLE_RADIUS));
-    pane.append(&make_footnote(
-        "Identifica los objetos y lugares que se muestran en tus capturas de pantalla.",
-    ));
+    pane.append(&make_footnote(t("settings_siri.visual_lookup_footnote")));
 
     // 6. Tarjeta "Apps excluidas"
     let excluded_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    excluded_card.append(&make_pending_detail_row("Apps excluidas", None));
+    excluded_card.append(&make_pending_detail_row(t("settings_siri.excluded_apps_label"), None));
     pane.append(&wrap_squircle_card(&excluded_card, WIFI_CARD_SQUIRCLE_RADIUS));
-    pane.append(&make_footnote(
-        "Pip usará inteligencia del sistema para buscar información y llevar a cabo acciones en tus apps, protegiendo tu privacidad y manteniéndote en control de tus datos personales.",
-    ));
+    pane.append(&make_footnote(t("settings_siri.excluded_apps_footnote")));
 
     // 7. Tarjeta "Sugerencias"
     let suggestions_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    suggestions_card.append(&make_pending_detail_row("Sugerencias", None));
+    suggestions_card.append(&make_pending_detail_row(t("settings_siri.suggestions_label"), None));
     pane.append(&wrap_squircle_card(&suggestions_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 8. Tarjeta "Configuración de accesibilidad" (navega a Accesibilidad > Siri)
@@ -167,7 +169,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
         .build();
     a11y_row_box.append(
         &Label::builder()
-            .label("Configuración de accesibilidad")
+            .label(t("settings_siri.accessibility_settings_link"))
             .css_classes(["siri-accent-action"])
             .xalign(0.0)
             .hexpand(true)

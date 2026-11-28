@@ -12,6 +12,7 @@ const STYLE_CSS: &str = include_str!("styles/style.css");
 
 fn main() {
     init_logging("malus_de_top_bar");
+    let _ = malus_de_common::i18n::init();
     info!("Iniciando Malus DE Top Bar (GTK4 / Layer Shell)...");
 
     // Inicializar entorno aislado de Malus DE y limpiar variables residuales
@@ -263,7 +264,7 @@ fn load_css() {
 fn build_ui(app: &Application) {
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Malus DE Top Bar")
+        .title(malus_de_common::i18n::t("top_bar.window_title"))
         .default_height(36)
         .css_classes(["malus-topbar"])
         .build();
@@ -358,8 +359,10 @@ fn build_ui(app: &Application) {
         std::rc::Rc::new(std::cell::RefCell::new(None));
 
     let win_ipc = window.clone();
+    let root_ipc = root_box.clone();
     let active_app_ipc = has_active_app.clone();
     let sync_slot_ipc = sync_bar_slot.clone();
+    let lang_restarting = std::rc::Rc::new(std::cell::Cell::new(false));
     glib::spawn_future_local(async move {
         while let Ok(msg) = rx.recv().await {
             match msg {
@@ -459,6 +462,33 @@ fn build_ui(app: &Application) {
                 }
                 malus_de_common::ipc::IpcMessage::ToggleNotificationCenter => {
                     ui::control_center::close_control_center_if_not_editing();
+                }
+                malus_de_common::ipc::IpcMessage::LanguageChanged { .. } => {
+                    if lang_restarting.replace(true) {
+                        continue;
+                    }
+                    let lang = malus_de_common::i18n::reload_from_disk();
+                    info!(
+                        "🌐 [TopBar] IPC LanguageChanged recibido ({:?}) — animando transición y reiniciando Top Bar",
+                        lang
+                    );
+                    ui::control_center::close_control_center_if_not_editing();
+                    root_ipc.add_css_class("topbar-lang-transition-out");
+                    let start_opacity = win_ipc.opacity();
+                    let win_fade = win_ipc.clone();
+                    let started = std::time::Instant::now();
+                    let duration_ms = 180.0_f64;
+                    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                        let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms)
+                            .clamp(0.0, 1.0);
+                        let eased = t * t * t;
+                        win_fade.set_opacity((start_opacity * (1.0 - eased)).clamp(0.0, 1.0));
+                        win_fade.queue_draw();
+                        if t >= 1.0 {
+                            malus_de_common::i18n::exec_restart_self();
+                        }
+                        glib::ControlFlow::Continue
+                    });
                 }
                 _ => {}
             }
@@ -643,9 +673,36 @@ fn build_ui(app: &Application) {
     }
     window.add_controller(motion);
 
+    let entering_from_lang = malus_de_common::i18n::consume_language_transition_flag();
+    if entering_from_lang {
+        root_box.add_css_class("topbar-lang-transition-in");
+        window.set_opacity(0.0);
+    }
+
     window.set_child(Some(&revealer));
     window.present();
     sync_bar_vis();
+    if entering_from_lang {
+        let win_enter = window.clone();
+        let root_enter = root_box.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(24), move || {
+            root_enter.remove_css_class("topbar-lang-transition-in");
+            let started = std::time::Instant::now();
+            let duration_ms = 240.0_f64;
+            glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - t).powi(3);
+                win_enter.set_opacity(eased);
+                win_enter.queue_draw();
+                if t >= 1.0 {
+                    win_enter.set_opacity(1.0);
+                    glib::ControlFlow::Break
+                } else {
+                    glib::ControlFlow::Continue
+                }
+            });
+        });
+    }
     {
         let sync_init = sync_bar_vis.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
@@ -702,12 +759,7 @@ fn find_primary_gdk_monitor(
 }
 
 fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
-    let es = std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_lowercase()
-        .starts_with("es");
+    use malus_de_common::i18n::t;
 
     if let Some(id) = app_id {
         if ui::branches_menu::is_branches_app(Some(id), None) {
@@ -727,18 +779,18 @@ fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
                 return "LibreOffice".to_string();
             }
         } else if lower.contains("nautilus") || lower.contains("archivos") {
-            return if es { "Archivos" } else { "Files" }.to_string();
+            return t("top_bar.app_files").to_string();
         } else if lower.contains("calculator") || lower.contains("calculadora") {
-            return if es { "Calculadora" } else { "Calculator" }.to_string();
+            return t("top_bar.app_calculator").to_string();
         } else if lower.contains("ptyxis") || lower.contains("terminal") {
             return "Terminal".to_string();
         } else if lower.contains("texteditor")
             || lower.contains("text-editor")
             || lower.contains("gedit")
         {
-            return if es { "Editor de Texto" } else { "Text Editor" }.to_string();
+            return t("top_bar.app_text_editor").to_string();
         } else if lower.contains("control-center") || lower.contains("settings") {
-            return if es { "Configuración" } else { "Settings" }.to_string();
+            return t("top_bar.app_settings").to_string();
         }
     }
 

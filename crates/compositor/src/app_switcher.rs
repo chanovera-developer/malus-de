@@ -11,6 +11,7 @@ use std::f64::consts::FRAC_PI_2;
 use std::time::{Duration, Instant};
 
 use cairo::{Context, Format, ImageSurface};
+use malus_de_common::i18n::{current_language, t, tf};
 use malus_de_common::ipc::AppSwitcherItem;
 use smithay::{
     backend::{
@@ -57,6 +58,7 @@ struct HeaderCacheKey {
     align_right: bool,
     max_w_phys: i32,
     scale_milli: i32,
+    lang_code: &'static str,
 }
 
 /// Geometría y atributos visuales calculados para una tarjeta dentro de la pila.
@@ -265,6 +267,7 @@ impl AppSwitcherDeckState {
             align_right: layout.header_align_right,
             max_w_phys,
             scale_milli: (scale * 1000.0).round() as i32,
+            lang_code: current_language().code(),
         };
 
         if !self.header_cache.contains_key(&key) {
@@ -319,7 +322,7 @@ fn deck_display_name(item: &AppSwitcherItem) -> String {
         .rsplit('.')
         .next()
         .filter(|s| !s.is_empty())
-        .unwrap_or("Aplicación")
+        .unwrap_or_else(|| t("compositor.app_switcher.fallback_app"))
         .to_string()
 }
 
@@ -561,7 +564,7 @@ fn rasterize_card_header(
         let avail_text_w = (w - text_x - 4.0 * scale).max(0.0);
         if avail_text_w > 12.0 {
             let label = if is_minimized {
-                format!("{title} · Minimizada")
+                tf("compositor.app_switcher.minimized_title", &[("title", title)])
             } else {
                 title.to_string()
             };

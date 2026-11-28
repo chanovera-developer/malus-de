@@ -1,7 +1,10 @@
 [Desktop Entry]
-Name=Ajustes del Sistema
-GenericName=Ajustes del Sistema
-Comment=Ajustes y preferencias de Malus DE
+Name=System Settings
+Name[es]=Ajustes del Sistema
+GenericName=System Settings
+GenericName[es]=Ajustes del Sistema
+Comment=Settings and preferences for Malus DE
+Comment[es]=Ajustes y preferencias de Malus DE
 Exec=malus-de-settings
 Icon=preferences-system
 Terminal=false
@@ -9,5 +12,6 @@ Type=Application
 StartupNotify=true
 StartupWMClass=dev.malus.Settings
 Categories=Settings;DesktopSettings;GTK;
-Keywords=Ajustes;Configuración;Settings;Preferencias;Malus;
+Keywords=Settings;Preferences;System;Malus;Ajustes;Configuración;Preferencias;
+Keywords[es]=Ajustes;Configuración;Settings;Preferencias;Sistema;Malus;
 

@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::t;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Image,
     Label, MenuButton, Orientation, Overlay, PolicyType, Popover, Scale, ScrolledWindow, Stack,
@@ -256,27 +257,27 @@ pub fn is_accessibility_subpanel(id: &str) -> bool {
 
 pub fn accessibility_subpanel_title(id: &str) -> Option<&'static str> {
     match id {
-        "accessibility" => Some("Accesibilidad"),
-        "a11y-voiceover" => Some("VoiceOver"),
-        "a11y-zoom" => Some("Zoom"),
-        "a11y-hover-text" => Some("Texto flotante"),
-        "a11y-display" => Some("Pantalla"),
-        "a11y-motion" => Some("Movimiento"),
-        "a11y-spoken" => Some("Lectura y voz"),
-        "a11y-audio-desc" => Some("Descripciones de audio"),
-        "a11y-voice-control" => Some("Control por voz"),
-        "a11y-keyboard" => Some("Teclado"),
-        "a11y-pointer" => Some("Control del puntero"),
-        "a11y-switch-control" => Some("Control por botón"),
-        "a11y-audio" => Some("Audio"),
-        "a11y-captions" => Some("Subtítulos"),
-        "a11y-live-captions" => Some("Subtítulos en vivo"),
-        "a11y-name-rec" => Some("Reconocimiento de nombres"),
-        "a11y-live-speech" => Some("Lectura en vivo"),
-        "a11y-personal-voice" => Some("Voz personal"),
-        "a11y-vocal-shortcuts" => Some("Atajos de voz"),
-        "a11y-siri" => Some("Pip"),
-        "a11y-shortcut" => Some("Atajo"),
+        "accessibility" => Some(t("settings_accessibility.title")),
+        "a11y-voiceover" => Some(t("settings_accessibility.subpanel_voiceover")),
+        "a11y-zoom" => Some(t("settings_accessibility.subpanel_zoom")),
+        "a11y-hover-text" => Some(t("settings_accessibility.subpanel_hover_text")),
+        "a11y-display" => Some(t("settings_accessibility.subpanel_display")),
+        "a11y-motion" => Some(t("settings_accessibility.subpanel_motion")),
+        "a11y-spoken" => Some(t("settings_accessibility.subpanel_spoken")),
+        "a11y-audio-desc" => Some(t("settings_accessibility.subpanel_audio_desc")),
+        "a11y-voice-control" => Some(t("settings_accessibility.subpanel_voice_control")),
+        "a11y-keyboard" => Some(t("settings_accessibility.subpanel_keyboard")),
+        "a11y-pointer" => Some(t("settings_accessibility.subpanel_pointer")),
+        "a11y-switch-control" => Some(t("settings_accessibility.subpanel_switch_control")),
+        "a11y-audio" => Some(t("settings_accessibility.subpanel_audio")),
+        "a11y-captions" => Some(t("settings_accessibility.subpanel_captions")),
+        "a11y-live-captions" => Some(t("settings_accessibility.subpanel_live_captions")),
+        "a11y-name-rec" => Some(t("settings_accessibility.subpanel_name_rec")),
+        "a11y-live-speech" => Some(t("settings_accessibility.subpanel_live_speech")),
+        "a11y-personal-voice" => Some(t("settings_accessibility.subpanel_personal_voice")),
+        "a11y-vocal-shortcuts" => Some(t("settings_accessibility.subpanel_vocal_shortcuts")),
+        "a11y-siri" => Some(t("settings_accessibility.subpanel_siri")),
+        "a11y-shortcut" => Some(t("settings_accessibility.subpanel_shortcut")),
         _ => None,
     }
 }
@@ -422,13 +423,13 @@ fn build_a11y_hub_pane(
         .build();
     hero_text.append(
         &Label::builder()
-            .label("Accesibilidad")
+            .label(t("settings_accessibility.title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     let desc_lbl = Label::builder()
-        .label("Personaliza las funciones de accesibilidad del equipo diseñadas para mejorar tu experiencia visual, auditiva, motriz, de lectura y cognición. <a href=\"details\">Obtén detalles...</a>")
+        .label(t("settings_accessibility.hub_desc_markup"))
         .use_markup(true)
         .css_classes(["card-section-sub", "bt-inline-desc"])
         .wrap(true)
@@ -441,13 +442,13 @@ fn build_a11y_hub_pane(
             .destroy_with_parent(true)
             .modal(true)
             .resizable(false)
-            .title("Accesibilidad en Malus DE")
+            .title(t("settings_accessibility.hub_details_dialog_title"))
             .default_width(420)
             .build();
         crate::attach_modal_scrim(&dlg, &win_c);
         let vb = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).margin_top(18).margin_bottom(18).margin_start(20).margin_end(20).build();
-        vb.append(&Label::builder().label("Malus DE integra los esquemas GSettings de accesibilidad de GNOME/GTK, el lector de pantalla Orca y el sintetizador speech-dispatcher. Las funciones exclusivas de macOS sin equivalente directo en Linux llevan la etiqueta «por implementar».").css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
-        let (ow, ob) = make_squircle_button("Listo", true, None);
+        vb.append(&Label::builder().label(t("settings_accessibility.hub_details_dialog_body")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
+        let (ow, ob) = make_squircle_button(t("settings_accessibility.done_btn"), true, None);
         ow.set_halign(Align::End);
         let dc = dlg.clone();
         ob.connect_clicked(move |_| crate::close_attached_modal(&dc));
@@ -464,7 +465,7 @@ fn build_a11y_hub_pane(
     // Visión
     pane.append(
         &Label::builder()
-            .label("Visión")
+            .label(t("settings_accessibility.section_vision"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(4)
@@ -483,7 +484,7 @@ fn build_a11y_hub_pane(
             "preferences-desktop-accessibility-symbolic",
             DARK_TOP,
             DARK_BOT,
-            "VoiceOver",
+            t("settings_accessibility.subpanel_voiceover"),
             false,
             "a11y-voiceover",
         ),
@@ -491,7 +492,7 @@ fn build_a11y_hub_pane(
             "edit-find-symbolic",
             DARK_TOP,
             DARK_BOT,
-            "Zoom",
+            t("settings_accessibility.subpanel_zoom"),
             false,
             "a11y-zoom",
         ),
@@ -499,7 +500,7 @@ fn build_a11y_hub_pane(
             "insert-text-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Texto flotante",
+            t("settings_accessibility.subpanel_hover_text"),
             true,
             "a11y-hover-text",
         ),
@@ -507,7 +508,7 @@ fn build_a11y_hub_pane(
             "video-display-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Pantalla",
+            t("settings_accessibility.subpanel_display"),
             false,
             "a11y-display",
         ),
@@ -515,7 +516,7 @@ fn build_a11y_hub_pane(
             "media-playlist-repeat-symbolic",
             GREEN_TOP,
             GREEN_BOT,
-            "Movimiento",
+            t("settings_accessibility.subpanel_motion"),
             false,
             "a11y-motion",
         ),
@@ -523,7 +524,7 @@ fn build_a11y_hub_pane(
             "user-available-symbolic",
             DARK_TOP,
             DARK_BOT,
-            "Lectura y voz",
+            t("settings_accessibility.subpanel_spoken"),
             false,
             "a11y-spoken",
         ),
@@ -531,7 +532,7 @@ fn build_a11y_hub_pane(
             "audio-speakers-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Descripciones de audio",
+            t("settings_accessibility.subpanel_audio_desc"),
             true,
             "a11y-audio-desc",
         ),
@@ -542,7 +543,7 @@ fn build_a11y_hub_pane(
     // Físico y motriz
     pane.append(
         &Label::builder()
-            .label("Físico y motriz")
+            .label(t("settings_accessibility.section_motor"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -561,7 +562,7 @@ fn build_a11y_hub_pane(
             "audio-input-microphone-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Control por voz",
+            t("settings_accessibility.subpanel_voice_control"),
             true,
             "a11y-voice-control",
         ),
@@ -569,7 +570,7 @@ fn build_a11y_hub_pane(
             "input-keyboard-symbolic",
             GRAY_TOP,
             GRAY_BOT,
-            "Teclado",
+            t("settings_accessibility.subpanel_keyboard"),
             false,
             "a11y-keyboard",
         ),
@@ -577,7 +578,7 @@ fn build_a11y_hub_pane(
             "input-mouse-symbolic",
             GRAY_TOP,
             GRAY_BOT,
-            "Control del puntero",
+            t("settings_accessibility.subpanel_pointer"),
             false,
             "a11y-pointer",
         ),
@@ -585,7 +586,7 @@ fn build_a11y_hub_pane(
             "view-grid-symbolic",
             DARK_TOP,
             DARK_BOT,
-            "Control por botón",
+            t("settings_accessibility.subpanel_switch_control"),
             true,
             "a11y-switch-control",
         ),
@@ -596,7 +597,7 @@ fn build_a11y_hub_pane(
     // Audición
     pane.append(
         &Label::builder()
-            .label("Audición")
+            .label(t("settings_accessibility.section_hearing"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -615,7 +616,7 @@ fn build_a11y_hub_pane(
             "audio-volume-high-symbolic",
             RED_TOP,
             RED_BOT,
-            "Audio",
+            t("settings_accessibility.subpanel_audio"),
             false,
             "a11y-audio",
         ),
@@ -623,7 +624,7 @@ fn build_a11y_hub_pane(
             "media-view-subtitles-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Subtítulos",
+            t("settings_accessibility.subpanel_captions"),
             false,
             "a11y-captions",
         ),
@@ -631,7 +632,7 @@ fn build_a11y_hub_pane(
             "user-available-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Subtítulos en vivo",
+            t("settings_accessibility.subpanel_live_captions"),
             true,
             "a11y-live-captions",
         ),
@@ -639,7 +640,7 @@ fn build_a11y_hub_pane(
             "avatar-default-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Reconocimiento de nombres",
+            t("settings_accessibility.subpanel_name_rec"),
             true,
             "a11y-name-rec",
         ),
@@ -653,7 +654,7 @@ fn build_a11y_hub_pane(
     // Lectura
     pane.append(
         &Label::builder()
-            .label("Lectura")
+            .label(t("settings_accessibility.section_speech"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -672,7 +673,7 @@ fn build_a11y_hub_pane(
             "input-keyboard-symbolic",
             DARK_TOP,
             DARK_BOT,
-            "Lectura en vivo",
+            t("settings_accessibility.subpanel_live_speech"),
             false,
             "a11y-live-speech",
         ),
@@ -680,7 +681,7 @@ fn build_a11y_hub_pane(
             "avatar-default-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Voz personal",
+            t("settings_accessibility.subpanel_personal_voice"),
             true,
             "a11y-personal-voice",
         ),
@@ -688,7 +689,7 @@ fn build_a11y_hub_pane(
             "audio-input-microphone-symbolic",
             DARK_TOP,
             DARK_BOT,
-            "Atajos de voz",
+            t("settings_accessibility.subpanel_vocal_shortcuts"),
             true,
             "a11y-vocal-shortcuts",
         ),
@@ -699,7 +700,7 @@ fn build_a11y_hub_pane(
     // General
     pane.append(
         &Label::builder()
-            .label("General")
+            .label(t("settings_accessibility.section_general"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -718,7 +719,7 @@ fn build_a11y_hub_pane(
             "audio-input-microphone-symbolic",
             PURPLE_TOP,
             PURPLE_BOT,
-            "Pip",
+            t("settings_accessibility.subpanel_siri"),
             true,
             "a11y-siri",
         ),
@@ -726,7 +727,7 @@ fn build_a11y_hub_pane(
             "preferences-desktop-accessibility-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Atajo",
+            t("settings_accessibility.subpanel_shortcut"),
             false,
             "a11y-shortcut",
         ),
@@ -738,7 +739,7 @@ fn build_a11y_hub_pane(
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (hw, _) = make_help_circle_button("Ayuda de Accesibilidad");
+    let (hw, _) = make_help_circle_button(t("settings_accessibility.help_tooltip"));
     footer.append(&hw);
     pane.append(&footer);
 
@@ -798,14 +799,14 @@ fn build_voiceover_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
         .build();
     col.append(
         &Label::builder()
-            .label("VoiceOver (Lector de pantalla Orca)")
+            .label(t("settings_accessibility.voiceover_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     col.append(
         &Label::builder()
-            .label("Proporciona descripciones en voz alta y en braille de los elementos de la pantalla y permite controlar la computadora mediante el uso del teclado.")
+            .label(t("settings_accessibility.voiceover_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -813,7 +814,7 @@ fn build_voiceover_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
     );
     col.append(
         &Label::builder()
-            .label("Para activar o desactivar el lector rápidamente, usa Super+Alt+S.")
+            .label(t("settings_accessibility.voiceover_shortcut_hint"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -852,12 +853,12 @@ fn build_voiceover_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (tut_w, _) = make_squircle_button("Abrir tutorial de VoiceOver...", false, None);
-    let (util_w, util_btn) = make_squircle_button("Abrir Utilidad VoiceOver...", false, None);
+    let (tut_w, _) = make_squircle_button(t("settings_accessibility.voiceover_tutorial_btn"), false, None);
+    let (util_w, util_btn) = make_squircle_button(t("settings_accessibility.voiceover_utility_btn"), false, None);
     util_btn.connect_clicked(|_| {
         let _ = Command::new("orca").arg("-s").spawn();
     });
-    let (hw, _) = make_help_circle_button("Configuración de VoiceOver / Orca");
+    let (hw, _) = make_help_circle_button(t("settings_accessibility.voiceover_help_tooltip"));
     actions.append(&tut_w);
     actions.append(&util_w);
     actions.append(&hw);
@@ -874,8 +875,8 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
 
     card.append(&a11y_switch_row(
-        "Usar atajos de teclado para cambiar el zoom",
-        Some("Activar o desactivar zoom: ⌥⌘8\nAcercar: ⌥⌘=\nAlejar: ⌥⌘-"),
+        t("settings_accessibility.zoom_shortcuts_title"),
+        Some(t("settings_accessibility.zoom_shortcuts_desc")),
         cfg.borrow().zoom_shortcuts,
         false,
         {
@@ -893,8 +894,8 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     ));
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&a11y_switch_row(
-        "Usar gesto del trackpad para hacer zoom",
-        Some("Toca dos veces con tres dedos para activar o desactivar el zoom."),
+        t("settings_accessibility.zoom_trackpad_title"),
+        Some(t("settings_accessibility.zoom_trackpad_desc")),
         cfg.borrow().zoom_trackpad_gesture,
         true,
         {
@@ -907,7 +908,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     ));
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&a11y_switch_row(
-        "Usar gesto de desplazamiento con teclas modificadoras para zoom",
+        t("settings_accessibility.zoom_scroll_title"),
         None,
         cfg.borrow().zoom_scroll_gesture,
         false,
@@ -921,8 +922,8 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     ));
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&a11y_selector_row(
-        "Tecla modificadora para gesto de desplazamiento",
-        &["^ Control", "⌥ Opción (Alt)", "⌘ Comando (Super)"],
+        t("settings_accessibility.zoom_modifier_title"),
+        &[t("settings_accessibility.zoom_mod_ctrl"), t("settings_accessibility.zoom_mod_opt"), t("settings_accessibility.zoom_mod_cmd")],
         cfg.borrow().zoom_modifier_idx,
         {
             let c = cfg.clone();
@@ -934,11 +935,11 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     ));
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&a11y_selector_row(
-        "Estilo de zoom",
+        t("settings_accessibility.zoom_style_title"),
         &[
-            "Pantalla completa",
-            "Pantalla dividida",
-            "Imagen dentro de otra",
+            t("settings_accessibility.zoom_style_fullscreen"),
+            t("settings_accessibility.zoom_style_split"),
+            t("settings_accessibility.zoom_style_pip"),
         ],
         cfg.borrow().zoom_style_idx,
         {
@@ -955,7 +956,7 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         .halign(Align::End)
         .css_classes(["wifi-pref-row"])
         .build();
-    let (adv_w, _) = make_squircle_button("Avanzado...", false, None);
+    let (adv_w, _) = make_squircle_button(t("settings_accessibility.advanced_btn"), false, None);
     adv_row.append(&adv_w);
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&adv_row);
@@ -970,9 +971,9 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
 fn build_hover_text_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     let (scrolled, pane) = make_scrolled_pane();
     for (title, sub, val, key) in [
-        ("Texto flotante", Some("Presiona ⌘ para mostrar una visualización con texto más grande del elemento debajo del puntero."), cfg.borrow().hover_text, 0u8),
-        ("Color flotante", Some("Presiona ^ para describir el color que está debajo del puntero."), cfg.borrow().hover_color, 1u8),
-        ("Escritura flotante", None, cfg.borrow().hover_typing, 2u8),
+        (t("settings_accessibility.subpanel_hover_text"), Some(t("settings_accessibility.hover_text_desc")), cfg.borrow().hover_text, 0u8),
+        (t("settings_accessibility.hover_color_title"), Some(t("settings_accessibility.hover_color_desc")), cfg.borrow().hover_color, 1u8),
+        (t("settings_accessibility.hover_typing_title"), None, cfg.borrow().hover_typing, 2u8),
     ] {
         let c = GtkBox::builder().orientation(Orientation::Vertical).build();
         let c_ref = cfg.clone();
@@ -998,7 +999,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
 
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_switch_row(
-        "Invertir colores",
+        t("settings_accessibility.disp_invert_colors"),
         None,
         cfg.borrow().invert_colors,
         false,
@@ -1020,14 +1021,14 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
         .build();
     inv_mode.append(
         &Label::builder()
-            .label("Modo de inversión de colores")
+            .label(t("settings_accessibility.disp_invert_mode"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
-    let rb_smart = CheckButton::with_label("Inteligente");
-    let rb_classic = CheckButton::with_label("Clásico");
+    let rb_smart = CheckButton::with_label(t("settings_accessibility.disp_invert_smart"));
+    let rb_classic = CheckButton::with_label(t("settings_accessibility.disp_invert_classic"));
     rb_classic.set_group(Some(&rb_smart));
     rb_smart.set_active(true);
     inv_mode.append(&rb_smart);
@@ -1036,7 +1037,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     c1.append(&a11y_switch_row(
-        "Aumentar contraste",
+        t("settings_accessibility.disp_increase_contrast"),
         None,
         cfg.borrow().increase_contrast,
         false,
@@ -1051,7 +1052,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Reducir transparencia",
+        t("settings_accessibility.disp_reduce_transparency"),
         None,
         cfg.borrow().reduce_transparency,
         false,
@@ -1065,7 +1066,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Mostrar bordes",
+        t("settings_accessibility.disp_show_borders"),
         None,
         cfg.borrow().show_borders,
         false,
@@ -1079,7 +1080,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Diferenciar sin color",
+        t("settings_accessibility.disp_diff_without_color"),
         None,
         cfg.borrow().differentiate_without_color,
         false,
@@ -1094,8 +1095,8 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Atenuar luces parpadeantes",
-        Some("El contenido de vídeo que incluya luces parpadeantes o estroboscópicas se atenuará automáticamente."),
+        t("settings_accessibility.disp_dim_flashing_title"),
+        Some(t("settings_accessibility.disp_dim_flashing_desc")),
         cfg.borrow().dim_flashing_lights,
         true,
         {
@@ -1108,9 +1109,9 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_slider_row(
-        "Contraste de la pantalla",
-        "Normal",
-        "Máximo",
+        t("settings_accessibility.disp_contrast_title"),
+        t("settings_accessibility.disp_contrast_normal"),
+        t("settings_accessibility.disp_contrast_max"),
         0.0,
         1.0,
         cfg.borrow().display_contrast,
@@ -1127,7 +1128,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     // Texto
     pane.append(
         &Label::builder()
-            .label("Texto")
+            .label(t("settings_accessibility.disp_section_text"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1135,8 +1136,8 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     );
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_selector_row(
-        "Tamaño del texto",
-        &["90%", "Predeterminado (100%)", "115%", "125%", "150%"],
+        t("settings_accessibility.disp_text_size"),
+        &["90%", t("settings_accessibility.disp_text_size_default"), "115%", "125%", "150%"],
         1,
         {
             let c = cfg.clone();
@@ -1157,7 +1158,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c2.append(&a11y_switch_row(
-        "Preferir texto en horizontal",
+        t("settings_accessibility.disp_prefer_horizontal"),
         None,
         cfg.borrow().prefer_horizontal_text,
         true,
@@ -1174,7 +1175,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     // Puntero
     pane.append(
         &Label::builder()
-            .label("Puntero")
+            .label(t("settings_accessibility.disp_section_pointer"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1183,8 +1184,8 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let shake_initial = malus_de_common::config::InputConfig::load().shake_to_find_cursor;
     c3.append(&a11y_switch_row(
-        "Agitar puntero del mouse para encontrarlo",
-        Some("Mueve rápidamente el puntero del mouse de un lado a otro para agrandarlo."),
+        t("settings_accessibility.disp_shake_mouse_title"),
+        Some(t("settings_accessibility.disp_shake_mouse_desc")),
         shake_initial,
         false,
         {
@@ -1205,9 +1206,9 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c3.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c3.append(&a11y_slider_row(
-        "Tamaño del puntero",
-        "Normal",
-        "Grande",
+        t("settings_accessibility.disp_pointer_size"),
+        t("settings_accessibility.disp_contrast_normal"),
+        t("settings_accessibility.disp_pointer_large"),
         24.0,
         64.0,
         cfg.borrow().cursor_size as f64,
@@ -1227,7 +1228,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     // Filtros de colores con ilustración Cairo de 12 lápices de colores (Accesibilidad5.png)
     pane.append(
         &Label::builder()
-            .label("Filtros de colores")
+            .label(t("settings_accessibility.disp_section_color_filters"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1243,7 +1244,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     c4.append(&pencils);
     c4.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c4.append(&a11y_switch_row(
-        "Filtros de colores",
+        t("settings_accessibility.disp_section_color_filters"),
         None,
         cfg.borrow().color_filters_enabled,
         false,
@@ -1259,12 +1260,12 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c4.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c4.append(&a11y_selector_row(
-        "Tipo de filtro",
+        t("settings_accessibility.disp_filter_type"),
         &[
-            "Escala de grises",
-            "Rojo/verde (Protanopía)",
-            "Verde/rojo (Deuteranopía)",
-            "Azul/amarillo (Tritanopía)",
+            t("settings_accessibility.disp_filter_grayscale"),
+            t("settings_accessibility.disp_filter_protanopia"),
+            t("settings_accessibility.disp_filter_deuteranopia"),
+            t("settings_accessibility.disp_filter_tritanopia"),
         ],
         cfg.borrow().color_filter_type_idx,
         {
@@ -1277,9 +1278,9 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
     ));
     c4.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c4.append(&a11y_slider_row(
-        "Intensidad",
-        "Baja",
-        "Alta",
+        t("settings_accessibility.disp_intensity"),
+        t("settings_accessibility.disp_intensity_low"),
+        t("settings_accessibility.disp_intensity_high"),
         0.0,
         1.0,
         cfg.borrow().color_filter_intensity,
@@ -1353,7 +1354,7 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     let (scrolled, pane) = make_scrolled_pane();
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
     card.append(&a11y_switch_row(
-        "Reducir movimiento",
+        t("settings_accessibility.motion_reduce"),
         None,
         cfg.borrow().reduce_motion,
         false,
@@ -1368,7 +1369,7 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     ));
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&a11y_switch_row(
-        "Reproducir automáticamente imágenes animadas",
+        t("settings_accessibility.motion_autoplay_images"),
         None,
         cfg.borrow().autoplay_animated_images,
         false,
@@ -1382,7 +1383,7 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
     ));
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&a11y_switch_row(
-        "Preferir que el cursor no parpadee",
+        t("settings_accessibility.motion_non_blinking_cursor"),
         None,
         cfg.borrow().prefer_non_blinking_cursor,
         false,
@@ -1407,11 +1408,11 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
     let (scrolled, pane) = make_scrolled_pane();
 
     for (title, sub, val, pending) in [
-        ("Lector de accesibilidad", "Lee o escucha texto en el lector de accesibilidad y personaliza los tipos de letra, el diseño y los colores de fondo.", cfg.borrow().accessibility_reader, true),
-        ("Leer selección", "El texto seleccionado se leerá en voz alta mediante speech-dispatcher (spd-say).", cfg.borrow().speak_selection, false),
-        ("Leer elemento situado bajo el puntero", "El sistema leerá las palabras que estén bajo el cursor.", cfg.borrow().speak_item_under_pointer, true),
-        ("Leer avisos", "El sistema leerá en voz alta el texto de los cuadros de diálogo y avisos.", cfg.borrow().speak_announcements, false),
-        ("Leer en voz alta al teclear", "El sistema leerá en voz alta las teclas que presiones y los caracteres que escribas.", cfg.borrow().speak_while_typing, false),
+        (t("settings_accessibility.spoken_reader_title"), t("settings_accessibility.spoken_reader_desc"), cfg.borrow().accessibility_reader, true),
+        (t("settings_accessibility.spoken_selection_title"), t("settings_accessibility.spoken_selection_desc"), cfg.borrow().speak_selection, false),
+        (t("settings_accessibility.spoken_pointer_title"), t("settings_accessibility.spoken_pointer_desc"), cfg.borrow().speak_item_under_pointer, true),
+        (t("settings_accessibility.spoken_announcements_title"), t("settings_accessibility.spoken_announcements_desc"), cfg.borrow().speak_announcements, false),
+        (t("settings_accessibility.spoken_typing_title"), t("settings_accessibility.spoken_typing_desc"), cfg.borrow().speak_while_typing, false),
     ] {
         let c = GtkBox::builder().orientation(Orientation::Vertical).build();
         c.append(&a11y_switch_row(title, Some(sub), val, pending, |_| {}));
@@ -1420,12 +1421,12 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
 
     let voice_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     voice_card.append(&a11y_selector_row(
-        "Idioma de la voz del sistema",
+        t("settings_accessibility.spoken_voice_lang"),
         &[
-            "Usar idioma del sistema (Español)",
-            "Español (México)",
-            "Español (España)",
-            "English (US)",
+            t("settings_accessibility.spoken_lang_system_es"),
+            t("settings_accessibility.spoken_lang_es_mx"),
+            t("settings_accessibility.spoken_lang_es_es"),
+            t("settings_accessibility.spoken_lang_en_us"),
         ],
         cfg.borrow().voice_lang_idx,
         {
@@ -1438,12 +1439,12 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
     ));
     voice_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     voice_card.append(&a11y_selector_row(
-        "Voz del sistema",
+        t("settings_accessibility.spoken_system_voice"),
         &[
-            "Mónica (es-MX)",
-            "Paulina (es-MX)",
-            "Jorge (es-ES)",
-            "eSpeak-NG Predeterminada",
+            t("settings_accessibility.spoken_voice_monica"),
+            t("settings_accessibility.spoken_voice_paulina"),
+            t("settings_accessibility.spoken_voice_jorge"),
+            t("settings_accessibility.spoken_voice_espeak"),
         ],
         cfg.borrow().system_voice_idx,
         {
@@ -1451,15 +1452,16 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
             move |idx| {
                 c.borrow_mut().system_voice_idx = idx;
                 c.borrow().save();
+                let lang_code = malus_de_common::i18n::current_language().code();
                 let _ = Command::new("spd-say")
-                    .args(["-l", "es", "Voz del sistema activada"])
+                    .args(["-l", lang_code, t("settings_accessibility.spoken_tts_activated")])
                     .spawn();
             }
         },
     ));
     voice_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     voice_card.append(&a11y_switch_row(
-        "Detectar idiomas",
+        t("settings_accessibility.spoken_detect_langs"),
         None,
         cfg.borrow().detect_languages,
         false,
@@ -1483,8 +1485,8 @@ fn build_audio_descriptions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scro
     let (scrolled, pane) = make_scrolled_pane();
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
     card.append(&a11y_switch_row(
-        "Reproducir descripciones de audio cuando estén disponibles",
-        Some("Las descripciones de audio describen con voz la parte visual de los contenidos multimedia."),
+        t("settings_accessibility.audio_desc_title"),
+        Some(t("settings_accessibility.audio_desc_sub")),
         cfg.borrow().audio_descriptions,
         true,
         {
@@ -1507,8 +1509,8 @@ fn build_voice_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
     let (scrolled, pane) = make_scrolled_pane();
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_switch_row(
-        "Control por voz",
-        Some("Control por voz te permite usar tu voz para editar texto e interactuar con tu computadora."),
+        t("settings_accessibility.subpanel_voice_control"),
+        Some(t("settings_accessibility.vc_desc")),
         cfg.borrow().voice_control_enabled,
         true,
         {
@@ -1521,21 +1523,21 @@ fn build_voice_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_selector_row(
-        "Idioma",
-        &["Español (México)", "Español (España)", "English (US)"],
+        t("settings_accessibility.vc_language"),
+        &[t("settings_accessibility.spoken_lang_es_mx"), t("settings_accessibility.spoken_lang_es_es"), t("settings_accessibility.spoken_lang_en_us")],
         0,
         |_| {},
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_selector_row(
-        "Micrófono",
-        &["Automático (Micrófono predeterminado PipeWire)"],
+        t("settings_accessibility.vc_microphone"),
+        &[t("settings_accessibility.vc_mic_auto")],
         0,
         |_| {},
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Mostrar consejos",
+        t("settings_accessibility.vc_show_hints"),
         None,
         cfg.borrow().voice_control_show_hints,
         false,
@@ -1543,7 +1545,7 @@ fn build_voice_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Reproducir sonido al reconocer un comando",
+        t("settings_accessibility.vc_play_sound"),
         None,
         cfg.borrow().voice_control_play_sound,
         false,
@@ -1553,19 +1555,19 @@ fn build_voice_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_selector_row(
-        "Sobreposición",
+        t("settings_accessibility.vc_overlay"),
         &[
-            "Ninguna",
-            "Números de elementos",
-            "Nombres de elementos",
-            "Cuadrícula numerada",
+            t("settings_accessibility.vc_overlay_none"),
+            t("settings_accessibility.vc_overlay_item_numbers"),
+            t("settings_accessibility.vc_overlay_item_names"),
+            t("settings_accessibility.vc_overlay_grid"),
         ],
         0,
         |_| {},
     ));
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c2.append(&a11y_switch_row(
-        "Desvanecer sobreposición después de inactividad",
+        t("settings_accessibility.vc_fade_overlay"),
         None,
         false,
         false,
@@ -1587,8 +1589,8 @@ fn build_keyboard_a11y_pane(
 
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_switch_row(
-        "Acceso total con teclado",
-        Some("El acceso total con teclado permite que se controle la computadora mediante un teclado. Usa Tab, Espacio y flechas para navegar por los controles."),
+        t("settings_accessibility.kb_full_access_title"),
+        Some(t("settings_accessibility.kb_full_access_desc")),
         cfg.borrow().full_keyboard_access,
         false,
         {
@@ -1607,14 +1609,14 @@ fn build_keyboard_a11y_pane(
         .build();
     kb_link_row.append(
         &Label::builder()
-            .label("Puedes establecer más atajos de teclado en la configuración de Teclado.")
+            .label(t("settings_accessibility.kb_more_shortcuts_note"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
-    let (kb_w, kb_btn) = make_squircle_button("Configuración de Teclado...", false, None);
+    let (kb_w, kb_btn) = make_squircle_button(t("settings_accessibility.kb_settings_btn"), false, None);
     let nav_kb = navigate.clone();
     kb_btn.connect_clicked(move |_| nav_kb("keyboard"));
     kb_link_row.append(&kb_w);
@@ -1623,8 +1625,8 @@ fn build_keyboard_a11y_pane(
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_switch_row(
-        "Tecleado fácil (Sticky Keys)",
-        Some("Permite utilizar las teclas modificadoras (Shift, Ctrl, Alt, Super) sin tener que mantenerlas presionadas."),
+        t("settings_accessibility.kb_sticky_title"),
+        Some(t("settings_accessibility.kb_sticky_desc")),
         cfg.borrow().sticky_keys,
         false,
         {
@@ -1638,8 +1640,8 @@ fn build_keyboard_a11y_pane(
     ));
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c2.append(&a11y_switch_row(
-        "Teclas lentas (Slow Keys)",
-        Some("Establecen el intervalo de tiempo entre la presión de una tecla y su activación."),
+        t("settings_accessibility.kb_slow_title"),
+        Some(t("settings_accessibility.kb_slow_desc")),
         cfg.borrow().slow_keys,
         false,
         {
@@ -1655,8 +1657,8 @@ fn build_keyboard_a11y_pane(
 
     let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c3.append(&a11y_switch_row(
-        "Teclado de accesibilidad en pantalla",
-        Some("Te deja escribir e interactuar sin usar un teclado físico."),
+        t("settings_accessibility.kb_onscreen_title"),
+        Some(t("settings_accessibility.kb_onscreen_desc")),
         cfg.borrow().onscreen_keyboard,
         false,
         {
@@ -1684,16 +1686,16 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
     let (scrolled, pane) = make_scrolled_pane();
     pane.append(
         &Label::builder()
-            .label("Mouse y trackpad")
+            .label(t("settings_accessibility.ptr_section_mouse"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
     );
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_slider_row(
-        "Velocidad de doble clic",
-        "Lenta",
-        "Rápida",
+        t("settings_accessibility.ptr_double_click_speed"),
+        t("settings_accessibility.ptr_slow"),
+        t("settings_accessibility.ptr_fast"),
         0.1,
         1.0,
         cfg.borrow().double_click_speed,
@@ -1707,7 +1709,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Apertura automática",
+        t("settings_accessibility.ptr_spring_loading"),
         None,
         cfg.borrow().spring_loading,
         false,
@@ -1721,9 +1723,9 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_slider_row(
-        "Velocidad de apertura automática",
-        "Lenta",
-        "Rápida",
+        t("settings_accessibility.ptr_spring_loading_speed"),
+        t("settings_accessibility.ptr_slow"),
+        t("settings_accessibility.ptr_fast"),
         0.1,
         1.0,
         cfg.borrow().spring_loading_speed,
@@ -1737,7 +1739,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Ignorar el trackpad integrado cuando haya un mouse o trackpad inalámbrico",
+        t("settings_accessibility.ptr_ignore_trackpad"),
         None,
         cfg.borrow().ignore_trackpad_with_mouse,
         false,
@@ -1753,7 +1755,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
 
     pane.append(
         &Label::builder()
-            .label("Métodos de control alternativos")
+            .label(t("settings_accessibility.ptr_section_alt"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1761,8 +1763,8 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
     );
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_switch_row(
-        "Teclas para el mouse",
-        Some("Permite que se controle el puntero usando las teclas del teclado o del teclado numérico."),
+        t("settings_accessibility.ptr_mouse_keys_title"),
+        Some(t("settings_accessibility.ptr_mouse_keys_desc")),
         cfg.borrow().mouse_keys,
         false,
         {
@@ -1776,8 +1778,8 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
     ));
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c2.append(&a11y_switch_row(
-        "Acciones del puntero alternativas",
-        Some("Permite que se use un botón o expresión facial en lugar de los botones del mouse."),
+        t("settings_accessibility.ptr_alt_actions_title"),
+        Some(t("settings_accessibility.ptr_alt_actions_desc")),
         cfg.borrow().alternate_pointer_actions,
         true,
         {
@@ -1790,8 +1792,8 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
     ));
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c2.append(&a11y_switch_row(
-        "Puntero con seguimiento de cabeza",
-        Some("Permite que se controle el puntero usando el movimiento de tu cabeza capturado por la cámara."),
+        t("settings_accessibility.ptr_head_pointer_title"),
+        Some(t("settings_accessibility.ptr_head_pointer_desc")),
         cfg.borrow().head_pointer,
         true,
         {
@@ -1817,8 +1819,8 @@ fn build_switch_control_pane(
     let (scrolled, pane) = make_scrolled_pane();
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_switch_row(
-        "Control por botón",
-        Some("Permite que se controle la computadora usando uno o más botones dedicados, teclado o mando."),
+        t("settings_accessibility.subpanel_switch_control"),
+        Some(t("settings_accessibility.sw_desc")),
         cfg.borrow().switch_control_enabled,
         true,
         {
@@ -1831,8 +1833,8 @@ fn build_switch_control_pane(
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Exploración automática",
-        Some("Recorre secuencialmente los elementos de la interfaz."),
+        t("settings_accessibility.sw_auto_scan_title"),
+        Some(t("settings_accessibility.sw_auto_scan_desc")),
         cfg.borrow().switch_auto_scan,
         false,
         |_| {},
@@ -1847,14 +1849,14 @@ fn build_switch_control_pane(
         .build();
     r_kb.append(
         &Label::builder()
-            .label("En la configuración de Teclado puedes activar más funciones de escritura.")
+            .label(t("settings_accessibility.sw_kb_note"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
-    let (kb_w, kb_b) = make_squircle_button("Configuración de Teclado...", false, None);
+    let (kb_w, kb_b) = make_squircle_button(t("settings_accessibility.kb_settings_btn"), false, None);
     let nav = navigate.clone();
     kb_b.connect_clicked(move |_| nav("keyboard"));
     r_kb.append(&kb_w);
@@ -1874,7 +1876,7 @@ fn build_audio_a11y_pane(
     let (scrolled, pane) = make_scrolled_pane();
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_switch_row(
-        "Activar el parpadeo de la pantalla al emitir sonidos de alerta",
+        t("settings_accessibility.audio_flash_screen"),
         None,
         cfg.borrow().flash_screen_on_alert,
         false,
@@ -1889,7 +1891,7 @@ fn build_audio_a11y_pane(
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_switch_row(
-        "Reproducir el audio estéreo como mono",
+        t("settings_accessibility.audio_mono"),
         None,
         cfg.borrow().mono_audio,
         true,
@@ -1905,7 +1907,7 @@ fn build_audio_a11y_pane(
 
     pane.append(
         &Label::builder()
-            .label("Sonidos de fondo")
+            .label(t("settings_accessibility.audio_bg_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1913,8 +1915,8 @@ fn build_audio_a11y_pane(
     );
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_switch_row(
-        "Sonidos de fondo",
-        Some("Reproduce sonidos ambientales para enmascarar el ruido no deseado y ayudarte a concentrarte."),
+        t("settings_accessibility.audio_bg_section"),
+        Some(t("settings_accessibility.audio_bg_desc")),
         cfg.borrow().background_sounds,
         true,
         {
@@ -1927,13 +1929,13 @@ fn build_audio_a11y_pane(
     ));
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c2.append(&a11y_selector_row(
-        "Sonido de fondo",
+        t("settings_accessibility.audio_bg_sound"),
         &[
-            "Lluvia",
-            "Océano",
-            "Arroyo",
-            "Ruido blanco",
-            "Ruido equilibrado",
+            t("settings_accessibility.audio_bg_rain"),
+            t("settings_accessibility.audio_bg_ocean"),
+            t("settings_accessibility.audio_bg_stream"),
+            t("settings_accessibility.audio_bg_white_noise"),
+            t("settings_accessibility.audio_bg_balanced_noise"),
         ],
         cfg.borrow().background_sound_idx,
         {
@@ -1946,7 +1948,7 @@ fn build_audio_a11y_pane(
     ));
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c2.append(&a11y_slider_row(
-        "Volumen de sonidos de fondo",
+        t("settings_accessibility.audio_bg_volume"),
         "0%",
         "100%",
         0.0,
@@ -1968,14 +1970,14 @@ fn build_audio_a11y_pane(
         .build();
     snd_row.append(
         &Label::builder()
-            .label("El volumen del sistema puede ajustarse en la configuración de Sonido.")
+            .label(t("settings_accessibility.audio_sound_note"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
-    let (sw, sb) = make_squircle_button("Configuración de Sonido...", false, None);
+    let (sw, sb) = make_squircle_button(t("settings_accessibility.audio_sound_btn"), false, None);
     let nav = navigate.clone();
     sb.connect_clicked(move |_| nav("sound"));
     snd_row.append(&sw);
@@ -1984,7 +1986,7 @@ fn build_audio_a11y_pane(
 
     pane.append(
         &Label::builder()
-            .label("Adaptaciones de audífonos")
+            .label(t("settings_accessibility.audio_headphones_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1992,8 +1994,8 @@ fn build_audio_a11y_pane(
     );
     let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c3.append(&a11y_switch_row(
-        "Adaptaciones de audífonos",
-        Some("Personaliza el perfil de frecuencias de audio de tus audífonos."),
+        t("settings_accessibility.audio_headphones_section"),
+        Some(t("settings_accessibility.audio_headphones_desc")),
         cfg.borrow().headphone_accommodations,
         true,
         {
@@ -2006,8 +2008,8 @@ fn build_audio_a11y_pane(
     ));
     c3.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c3.append(&a11y_selector_row(
-        "Ajuste de audio",
-        &["Tono balanceado", "Rango vocal", "Brillo"],
+        t("settings_accessibility.audio_tune_title"),
+        &[t("settings_accessibility.audio_tune_balanced"), t("settings_accessibility.audio_tune_vocal"), t("settings_accessibility.audio_tune_brightness")],
         cfg.borrow().headphone_tune_idx,
         |_| {},
     ));
@@ -2038,10 +2040,10 @@ fn build_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow
 
     let styles_box = GtkBox::builder().orientation(Orientation::Vertical).build();
     let style_names = [
-        "Fondo transparente",
-        "Clásico",
-        "Texto con contorno",
-        "Texto grande",
+        t("settings_accessibility.cap_style_transparent"),
+        t("settings_accessibility.disp_invert_classic"),
+        t("settings_accessibility.cap_style_outline"),
+        t("settings_accessibility.cap_style_large"),
     ];
     let rebuild_styles: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let reb_fn: Rc<dyn Fn()> = {
@@ -2097,15 +2099,15 @@ fn build_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow
 
     let opts_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     opts_card.append(&a11y_switch_row(
-        "Preferir subtítulos opcionales y auxiliares para sordera (SDH)",
-        Some("Si están disponibles, se utilizarán subtítulos SDH en lugar de los estándar."),
+        t("settings_accessibility.cap_prefer_sdh_title"),
+        Some(t("settings_accessibility.cap_prefer_sdh_desc")),
         cfg.borrow().prefer_sdh_captions,
         false,
         |_| {},
     ));
     opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     opts_card.append(&a11y_switch_row(
-        "Mostrar automáticamente cuando los idiomas no coincidan",
+        t("settings_accessibility.cap_auto_mismatch"),
         None,
         cfg.borrow().auto_captions_on_lang_mismatch,
         false,
@@ -2113,7 +2115,7 @@ fn build_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow
     ));
     opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     opts_card.append(&a11y_switch_row(
-        "Mostrar al silenciar",
+        t("settings_accessibility.cap_on_mute"),
         None,
         cfg.borrow().show_captions_on_mute,
         false,
@@ -2121,7 +2123,7 @@ fn build_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow
     ));
     opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     opts_card.append(&a11y_switch_row(
-        "Mostrar al retroceder",
+        t("settings_accessibility.cap_on_skip_back"),
         None,
         cfg.borrow().show_captions_on_skip_back,
         false,
@@ -2129,7 +2131,7 @@ fn build_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow
     ));
     opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     opts_card.append(&a11y_switch_row(
-        "Aplicar a todas las apps",
+        t("settings_accessibility.cap_all_apps"),
         None,
         cfg.borrow().apply_captions_to_all_apps,
         false,
@@ -2154,7 +2156,7 @@ fn draw_caption_preview(cr: &gtk4::cairo::Context, w: f64, h: f64, style_idx: us
         gtk4::cairo::FontWeight::Bold,
     );
     cr.set_font_size(font_sz);
-    let text = "Los subtítulos se verán así.";
+    let text = t("settings_accessibility.cap_preview_sample");
     let ext = cr.text_extents(text).ok();
     let tw = ext.map(|e| e.width()).unwrap_or(180.0);
     let tx = (w - tw) * 0.5;
@@ -2193,8 +2195,8 @@ fn build_live_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
     let (scrolled, pane) = make_scrolled_pane();
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_switch_row(
-        "Subtítulos en vivo",
-        Some("Usa transcripción local en el dispositivo para mostrar subtítulos automáticamente en todas las apps."),
+        t("settings_accessibility.subpanel_live_captions"),
+        Some(t("settings_accessibility.livecap_desc")),
         cfg.borrow().live_captions_enabled,
         true,
         {
@@ -2207,15 +2209,15 @@ fn build_live_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_selector_row(
-        "Familia tipográfica",
-        &["Predeterminado (Sans)", "Monoespaciada", "Serif"],
+        t("settings_accessibility.livecap_font_family"),
+        &[t("settings_accessibility.livecap_font_default"), t("settings_accessibility.livecap_font_mono"), t("settings_accessibility.livecap_font_serif")],
         0,
         |_| {},
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_selector_row(
-        "Idioma",
-        &["español (México)", "español (España)", "English (US)"],
+        t("settings_accessibility.vc_language"),
+        &["español (México)", "español (España)", t("settings_accessibility.spoken_lang_en_us")],
         0,
         |_| {},
     ));
@@ -2244,21 +2246,21 @@ fn build_name_recognition_pane() -> ScrolledWindow {
         .build();
     col.append(
         &Label::builder()
-            .label("Reconocimiento de nombres")
+            .label(t("settings_accessibility.subpanel_name_rec"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     col.append(
         &Label::builder()
-            .label("Enseña a tu equipo a reconocer tu nombre mediante el micrófono.")
+            .label(t("settings_accessibility.namerec_desc"))
             .css_classes(["card-section-sub"])
             .xalign(0.0)
             .build(),
     );
     r.append(&col);
     r.append(&make_pending_badge());
-    let (cw, _) = make_squircle_button("Configurar", false, None);
+    let (cw, _) = make_squircle_button(t("settings_accessibility.setup_btn"), false, None);
     r.append(&cw);
     card.append(&r);
     pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -2269,8 +2271,8 @@ fn build_live_speech_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWin
     let (scrolled, pane) = make_scrolled_pane();
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_switch_row(
-        "Lectura en vivo",
-        Some("Permite ingresar texto para que se lea en voz alta mediante las bocinas o en llamadas."),
+        t("settings_accessibility.subpanel_live_speech"),
+        Some(t("settings_accessibility.livespeech_desc")),
         cfg.borrow().live_speech_enabled,
         false,
         {
@@ -2279,26 +2281,29 @@ fn build_live_speech_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWin
                 c.borrow_mut().live_speech_enabled = v;
                 c.borrow().save();
                 if v {
-                    let _ = Command::new("spd-say").args(["-l", "es", "Lectura en vivo activada"]).spawn();
+                    let lang_code = malus_de_common::i18n::current_language().code();
+                    let _ = Command::new("spd-say")
+                        .args(["-l", lang_code, t("settings_accessibility.livespeech_tts_activated")])
+                        .spawn();
                 }
             }
         },
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_selector_row(
-        "Idioma de la voz del sistema",
+        t("settings_accessibility.spoken_voice_lang"),
         &[
-            "Usar idioma del sistema",
-            "Español (México)",
-            "English (US)",
+            t("settings_accessibility.livespeech_lang_system"),
+            t("settings_accessibility.spoken_lang_es_mx"),
+            t("settings_accessibility.spoken_lang_en_us"),
         ],
         0,
         |_| {},
     ));
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c1.append(&a11y_selector_row(
-        "Voz",
-        &["Usar la voz del sistema (speech-dispatcher)"],
+        t("settings_accessibility.livespeech_voice"),
+        &[t("settings_accessibility.livespeech_voice_system")],
         0,
         |_| {},
     ));
@@ -2306,7 +2311,7 @@ fn build_live_speech_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWin
 
     pane.append(
         &Label::builder()
-            .label("Categorías")
+            .label(t("settings_accessibility.livespeech_categories"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -2314,8 +2319,8 @@ fn build_live_speech_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWin
     );
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     for (idx, (ico, txt)) in [
-        ("document-open-recent-symbolic", "Recientes"),
-        ("user-bookmarks-symbolic", "Guardadas"),
+        ("document-open-recent-symbolic", t("settings_accessibility.livespeech_recents")),
+        ("user-bookmarks-symbolic", t("settings_accessibility.livespeech_saved")),
     ]
     .into_iter()
     .enumerate()
@@ -2351,18 +2356,18 @@ fn build_personal_voice_pane() -> ScrolledWindow {
         .build();
     hdr.append(
         &Label::builder()
-            .label("Voz personal")
+            .label(t("settings_accessibility.subpanel_personal_voice"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
     );
     hdr.append(&make_pending_badge());
     pane.append(&hdr);
-    pane.append(&Label::builder().label("Voz personal es una manera sencilla y segura de crear una voz sintetizada local que suene como tú.").css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
+    pane.append(&Label::builder().label(t("settings_accessibility.pvoice_desc")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(
         &Label::builder()
-            .label("Sin voces personales")
+            .label(t("settings_accessibility.pvoice_empty"))
             .css_classes(["vpn-empty-label"])
             .halign(Align::Center)
             .build(),
@@ -2373,7 +2378,7 @@ fn build_personal_voice_pane() -> ScrolledWindow {
         .halign(Align::End)
         .css_classes(["wifi-pref-row"])
         .build();
-    let (bw, _) = make_squircle_button("Crear una voz personal", false, None);
+    let (bw, _) = make_squircle_button(t("settings_accessibility.pvoice_create_btn"), false, None);
     r.append(&bw);
     c1.append(&r);
     pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -2403,15 +2408,15 @@ fn build_vocal_shortcuts_pane() -> ScrolledWindow {
         .build();
     col.append(
         &Label::builder()
-            .label("Atajos de voz")
+            .label(t("settings_accessibility.subpanel_vocal_shortcuts"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
-    col.append(&Label::builder().label("Enséñale a tu equipo a reconocer una frase personalizada que puedes decir para ejecutar rápidamente una acción.").css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
+    col.append(&Label::builder().label(t("settings_accessibility.vshort_desc")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
     r.append(&col);
     r.append(&make_pending_badge());
-    let (cw, _) = make_squircle_button("Configurar", false, None);
+    let (cw, _) = make_squircle_button(t("settings_accessibility.setup_btn"), false, None);
     r.append(&cw);
     card.append(&r);
     pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -2422,8 +2427,8 @@ fn build_siri_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
     let (scrolled, pane) = make_scrolled_pane();
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&a11y_switch_row(
-        "Detectar variaciones del habla",
-        Some("Permite que el asistente de voz detecte más patrones del habla a fin de mejorar el reconocimiento de voz."),
+        t("settings_accessibility.siri_atypical_title"),
+        Some(t("settings_accessibility.siri_atypical_desc")),
         cfg.borrow().siri_detect_atypical_speech,
         true,
         {
@@ -2442,27 +2447,27 @@ fn build_siri_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
 // 21. Atajo de Accesibilidad (Accesibilidad21.png)
 // ============================================================================
 
-pub(crate) const SHORTCUT_FEATURE_NAMES: [&str; 20] = [
-    "VoiceOver",
-    "Zoom",
-    "Texto flotante",
-    "Escritura flotante",
-    "Invertir colores de la pantalla",
-    "Filtros de colores",
-    "Lector de accesibilidad",
-    "Tecleado fácil",
-    "Teclas lentas",
-    "Teclas para el mouse",
-    "Acceso total con teclado",
-    "Teclado de accesibilidad",
-    "Aumentar el contraste",
-    "Reducir transparencia",
-    "Mostrar bordes",
-    "Puntero con seguimiento de cabeza",
-    "Control por voz",
-    "Subtítulos en vivo",
-    "Lectura en vivo",
-    "Sonidos de fondo",
+const SHORTCUT_FEATURE_KEYS: [&str; 20] = [
+    "settings_accessibility.shortcut_feat_0",
+    "settings_accessibility.shortcut_feat_1",
+    "settings_accessibility.shortcut_feat_2",
+    "settings_accessibility.shortcut_feat_3",
+    "settings_accessibility.shortcut_feat_4",
+    "settings_accessibility.shortcut_feat_5",
+    "settings_accessibility.shortcut_feat_6",
+    "settings_accessibility.shortcut_feat_7",
+    "settings_accessibility.shortcut_feat_8",
+    "settings_accessibility.shortcut_feat_9",
+    "settings_accessibility.shortcut_feat_10",
+    "settings_accessibility.shortcut_feat_11",
+    "settings_accessibility.shortcut_feat_12",
+    "settings_accessibility.shortcut_feat_13",
+    "settings_accessibility.shortcut_feat_14",
+    "settings_accessibility.shortcut_feat_15",
+    "settings_accessibility.shortcut_feat_16",
+    "settings_accessibility.shortcut_feat_17",
+    "settings_accessibility.shortcut_feat_18",
+    "settings_accessibility.shortcut_feat_19",
 ];
 
 fn build_shortcut_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
@@ -2471,7 +2476,7 @@ fn build_shortcut_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(
         &Label::builder()
-            .label("Puedes activar o desactivar rápidamente las funciones de Accesibilidad al presionar ⌥⌘F5. Elige las funciones que quieres activar o desactivar:")
+            .label(t("settings_accessibility.shortcut_intro"))
             .css_classes(["card-section-sub", "wifi-pref-row"])
             .wrap(true)
             .xalign(0.0)
@@ -2479,7 +2484,7 @@ fn build_shortcut_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
     );
 
     let initial_mask = cfg.borrow().shortcut_enabled_mask;
-    for (idx, name) in SHORTCUT_FEATURE_NAMES.iter().enumerate() {
+    for (idx, key) in SHORTCUT_FEATURE_KEYS.iter().enumerate() {
         c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
         let row = GtkBox::builder()
             .orientation(Orientation::Horizontal)
@@ -2488,7 +2493,7 @@ fn build_shortcut_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
             .build();
         let bit = 1u32 << idx;
         let chk = CheckButton::builder()
-            .label(*name)
+            .label(t(key))
             .active((initial_mask & bit) != 0)
             .build();
         let cfg_c = cfg.clone();
@@ -2508,8 +2513,8 @@ fn build_shortcut_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_switch_row(
-        "Lectura",
-        Some("Leer los elementos del menú de atajos de accesibilidad al navegar por ellos."),
+        t("settings_accessibility.section_speech"),
+        Some(t("settings_accessibility.shortcut_speak_desc")),
         cfg.borrow().shortcut_speak_menu,
         false,
         {
@@ -2755,6 +2760,9 @@ mod tests {
             accessibility_subpanel_title("a11y-pointer"),
             Some("Control del puntero")
         );
-        assert_eq!(SHORTCUT_FEATURE_NAMES.len(), 20);
+        assert_eq!(SHORTCUT_FEATURE_KEYS.len(), 20);
+        for key in SHORTCUT_FEATURE_KEYS {
+            assert_ne!(t(key), key, "falta traducción para {key}");
+        }
     }
 }

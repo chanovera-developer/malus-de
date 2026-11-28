@@ -1,5 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Label, Orientation};
+use malus_de_common::i18n::{t, tf};
 
 pub struct StatusBar {
     container: GtkBox,
@@ -13,7 +14,7 @@ impl StatusBar {
         container.add_css_class("branches-statusbar");
 
         let items_label = Label::builder()
-            .label("0 ítems")
+            .label(&tf("branches.status.items_count", &[("count", "0")]))
             .halign(Align::Start)
             .hexpand(true)
             .build();
@@ -36,13 +37,20 @@ impl StatusBar {
 
     pub fn update(&self, total_items: usize, selected_items: usize, free_space_str: &str) {
         if selected_items > 0 {
-            self.items_label.set_label(&format!(
-                "{} de {} ítems seleccionados",
-                selected_items, total_items
+            self.items_label.set_label(&tf(
+                "branches.status.items_selected",
+                &[
+                    ("selected", &selected_items.to_string()),
+                    ("total", &total_items.to_string()),
+                ],
             ));
+        } else if total_items == 1 {
+            self.items_label.set_label(t("branches.status.item_one"));
         } else {
-            self.items_label
-                .set_label(&format!("{} ítems", total_items));
+            self.items_label.set_label(&tf(
+                "branches.status.items_count",
+                &[("count", &total_items.to_string())],
+            ));
         }
 
         self.free_space_label.set_label(free_space_str);

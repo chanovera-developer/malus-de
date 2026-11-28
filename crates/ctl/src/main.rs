@@ -1,5 +1,6 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use malus_de_common::i18n::{self, t, tf, LanguagePreference};
 use malus_de_common::logging::init_logging;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -92,6 +93,12 @@ enum Commands {
     Theme {
         #[command(subcommand)]
         action: Option<ThemeAction>,
+    },
+
+    /// Consulta o cambia el idioma de la interfaz de Malus DE (`system`, `es`, `en`)
+    Language {
+        /// Idioma deseado: `system`, `es` o `en` (omitir para consultar el estado actual)
+        value: Option<String>,
     },
 
     /// Cierra la sesión actual de Malus DE de forma limpia y vuelve al gestor de sesión (GDM)
@@ -246,73 +253,85 @@ enum AirDropAction {
 }
 
 fn main() -> Result<()> {
+    let _ = i18n::init();
     init_logging("malus_de_ctl");
     let cli = Cli::parse();
 
     match cli.command {
         Commands::Status => {
+            let active_lang = i18n::current_language();
+            let pref = i18n::current_preference();
+            let lang_line = tf(
+                "ctl.status_language",
+                &[
+                    ("lang", active_lang.native_name()),
+                    ("pref", pref.as_code()),
+                ],
+            );
             println!("╔═══════════════════════════════════════════════════════════╗");
-            println!("║              ✨ MALUS DESKTOP ENVIRONMENT                ║");
+            println!("║              {}                ║", t("ctl.status_title"));
             println!("╠═══════════════════════════════════════════════════════════╣");
-            println!("║ Versión:         0.1.0-alpha                              ║");
-            println!("║ Compositor:      Smithay 0.7 (Wayland Server Nativo)      ║");
-            println!("║ Shell:           GTK4 / Layer-Shell (TopBar + Dock)       ║");
-            println!("║ Renderizador:    GLES 3.2 Mesa Radeon (AMD Vega 7)        ║");
-            println!("║ Perfil Energía:  power-profiles-daemon (D-Bus)            ║");
-            println!("║ Auto-Tiling:     Disponible (Super + Y)                   ║");
-            println!("║ Integración:     Malus Link (KDE Connect Protocol)        ║");
+            println!("║ {:<57} ║", t("ctl.status_version"));
+            println!("║ {:<57} ║", t("ctl.status_compositor"));
+            println!("║ {:<57} ║", t("ctl.status_shell"));
+            println!("║ {:<57} ║", t("ctl.status_renderer"));
+            println!("║ {:<57} ║", t("ctl.status_power"));
+            println!("║ {:<57} ║", t("ctl.status_tiling"));
+            println!("║ {:<57} ║", t("ctl.status_integration"));
+            println!("║ {:<57} ║", lang_line);
             println!("╚═══════════════════════════════════════════════════════════╝");
         }
         Commands::Tiling { action } => match action {
             TilingAction::Toggle => {
-                println!("🔄 Alternando modo de auto-tiling...");
+                println!("{}", t("ctl.tiling_toggle"));
             }
             TilingAction::Enable => {
-                println!("✅ Auto-tiling activado (modo mosaico bspwm)");
+                println!("{}", t("ctl.tiling_enable"));
             }
             TilingAction::Disable => {
-                println!("⏹ Auto-tiling desactivado (modo flotante libre)");
+                println!("{}", t("ctl.tiling_disable"));
             }
             TilingAction::Status => {
-                println!("Modo de ventanas actual: Flotante libre con Snap Layouts");
+                println!("{}", t("ctl.tiling_status"));
             }
         },
         Commands::Power { action } => match action {
             PowerAction::Get => {
-                println!("Consultando perfil actual en power-profiles-daemon...");
+                println!("{}", t("ctl.power_querying"));
                 let out = Command::new("powerprofilesctl").arg("get").output();
                 if let Ok(o) = out {
-                    println!(
-                        "Perfil activo: {}",
-                        String::from_utf8_lossy(&o.stdout).trim()
-                    );
+                    let prof = String::from_utf8_lossy(&o.stdout);
+                    println!("{}", tf("ctl.power_active", &[("profile", prof.trim())]));
                 } else {
-                    println!("Perfil activo: balanced (local fallback)");
+                    println!("{}", t("ctl.power_fallback"));
                 }
             }
             PowerAction::Set { profile } => {
-                println!("Estableciendo perfil de energía a: {}", profile);
+                println!("{}", tf("ctl.power_setting", &[("profile", &profile)]));
                 let _ = Command::new("powerprofilesctl")
                     .args(["set", &profile])
                     .status();
             }
         },
         Commands::Workspace { action } => match action {
-            WorkspaceAction::Next => println!("Navegando al siguiente espacio de trabajo..."),
-            WorkspaceAction::Prev => println!("Navegando al espacio de trabajo anterior..."),
+            WorkspaceAction::Next => println!("{}", t("ctl.workspace_next")),
+            WorkspaceAction::Prev => println!("{}", t("ctl.workspace_prev")),
             WorkspaceAction::Goto { index } => {
-                println!("Saltando al espacio de trabajo #{}", index)
+                println!(
+                    "{}",
+                    tf("ctl.workspace_goto", &[("index", &index.to_string())])
+                );
             }
         },
         Commands::Spotlight => {
-            println!("Abriendo búsqueda universal Spotlight (Super + Espacio)...");
+            println!("{}", t("ctl.spotlight_opening"));
             let _ = Command::new("malus-de-spotlight").spawn();
         }
         Commands::Pip => {
-            println!("Alternando modo Picture-in-Picture en ventana activa (Super + P)...");
+            println!("{}", t("ctl.pip_toggling"));
         }
         Commands::Ocr => {
-            println!("Iniciando extractor OCR de pantalla (Super + Shift + T)...");
+            println!("{}", t("ctl.ocr_starting"));
         }
         Commands::Screenshot => {
             if let Err(err) = malus_de_common::ipc::IpcClient::send_command(
@@ -321,9 +340,9 @@ fn main() -> Result<()> {
                     record_video: false,
                 },
             ) {
-                eprintln!("❌ No se pudo abrir la captura de pantalla: {err}");
+                eprintln!("{}", tf("ctl.screenshot_err", &[("err", &err.to_string())]));
             } else {
-                println!("📸 Barra interactiva de captura abierta.");
+                println!("{}", t("ctl.screenshot_opened"));
             }
         }
         Commands::Recording { action } => match action {
@@ -334,30 +353,36 @@ fn main() -> Result<()> {
                         record_video: true,
                     },
                 ) {
-                    eprintln!("❌ No se pudo abrir el modo de grabación: {err}");
+                    eprintln!(
+                        "{}",
+                        tf("ctl.recording_start_err", &[("err", &err.to_string())])
+                    );
                 } else {
-                    println!("🎬 Barra de captura abierta en modo grabación.");
+                    println!("{}", t("ctl.recording_started"));
                 }
             }
             RecordingAction::Stop => {
                 if let Err(err) = malus_de_common::ipc::IpcClient::send_command(
                     malus_de_common::ipc::IpcMessage::StopScreenRecording,
                 ) {
-                    eprintln!("❌ No se pudo detener la grabación de pantalla: {err}");
+                    eprintln!(
+                        "{}",
+                        tf("ctl.recording_stop_err", &[("err", &err.to_string())])
+                    );
                 } else {
-                    println!("⏹ Solicitud de detención de grabación enviada al compositor.");
+                    println!("{}", t("ctl.recording_stopped"));
                 }
             }
         },
         Commands::Link { action } => match action {
             LinkAction::Status => {
-                println!("📱 Malus Link: Buscando dispositivos vinculados...");
+                println!("{}", t("ctl.link_status"));
             }
             LinkAction::Ring => {
-                println!("🔔 Enviando señal para hacer sonar el teléfono...");
+                println!("{}", t("ctl.link_ring"));
             }
             LinkAction::Share { path } => {
-                println!("📤 Compartiendo '{}' con el teléfono móvil...", path);
+                println!("{}", tf("ctl.link_share", &[("path", &path)]));
             }
         },
         Commands::AirDrop { action } => {
@@ -365,7 +390,10 @@ fn main() -> Result<()> {
                 let conn = match zbus::Connection::session().await {
                     Ok(c) => c,
                     Err(err) => {
-                        eprintln!("❌ No se pudo conectar al bus D-Bus de sesión: {}", err);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.dbus_session_err", &[("err", &err.to_string())])
+                        );
                         return;
                     }
                 };
@@ -384,46 +412,90 @@ fn main() -> Result<()> {
                             Ok(reply) => {
                                 let raw: String = reply.body().deserialize().unwrap_or_default();
                                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-                                    println!("📡 AirDrop (Malus Link / owly)");
+                                    println!("{}", t("ctl.airdrop_header"));
                                     println!(
-                                        "   Modo:        {}",
-                                        v["mode"].as_str().unwrap_or("off")
+                                        "{}",
+                                        tf(
+                                            "ctl.airdrop_mode",
+                                            &[("value", v["mode"].as_str().unwrap_or("off"))]
+                                        )
                                     );
                                     println!(
-                                        "   Radio AWDL:  {}",
-                                        v["radio_state"].as_str().unwrap_or("off")
+                                        "{}",
+                                        tf(
+                                            "ctl.airdrop_radio",
+                                            &[(
+                                                "value",
+                                                v["radio_state"].as_str().unwrap_or("off")
+                                            )]
+                                        )
                                     );
                                     let rem = v["remaining_seconds"].as_u64().unwrap_or(0);
                                     if rem > 0 {
-                                        println!("   Restante:    {}m {:02}s", rem / 60, rem % 60);
+                                        let mins = (rem / 60).to_string();
+                                        let secs = format!("{:02}", rem % 60);
+                                        println!(
+                                            "{}",
+                                            tf(
+                                                "ctl.airdrop_remaining",
+                                                &[("mins", &mins), ("secs", &secs)]
+                                            )
+                                        );
                                     }
                                     println!(
-                                        "   Nombre:      {}",
-                                        v["device_name"].as_str().unwrap_or("Malus DE")
+                                        "{}",
+                                        tf(
+                                            "ctl.airdrop_name",
+                                            &[(
+                                                "value",
+                                                v["device_name"].as_str().unwrap_or("Malus DE")
+                                            )]
+                                        )
                                     );
                                     println!(
-                                        "   Descargas:   {}",
-                                        v["downloads_dir"].as_str().unwrap_or("~/Descargas")
+                                        "{}",
+                                        tf(
+                                            "ctl.airdrop_downloads",
+                                            &[(
+                                                "value",
+                                                v["downloads_dir"]
+                                                    .as_str()
+                                                    .unwrap_or("~/Descargas")
+                                            )]
+                                        )
                                     );
+                                    let ready = if v["hardware_ready"].as_bool().unwrap_or(false) {
+                                        t("ctl.airdrop_hw_ready")
+                                    } else {
+                                        t("ctl.airdrop_hw_not_ready")
+                                    };
+                                    let ch = v["channel"]
+                                        .as_u64()
+                                        .map(|c| c.to_string())
+                                        .unwrap_or_else(|| "-".to_string());
                                     println!(
-                                        "   Hardware:    {} (modo: {}, interfaz: {}, canal: {})",
-                                        if v["hardware_ready"].as_bool().unwrap_or(false) {
-                                            "Listo ✅"
-                                        } else {
-                                            "No listo ❌"
-                                        },
-                                        v["radio_mode"].as_str().unwrap_or("-"),
-                                        v["station"].as_str().unwrap_or("-"),
-                                        v["channel"]
-                                            .as_u64()
-                                            .map(|c| c.to_string())
-                                            .unwrap_or_else(|| "-".to_string())
+                                        "{}",
+                                        tf(
+                                            "ctl.airdrop_hardware",
+                                            &[
+                                                ("ready", ready),
+                                                ("mode", v["radio_mode"].as_str().unwrap_or("-")),
+                                                ("station", v["station"].as_str().unwrap_or("-")),
+                                                ("channel", &ch),
+                                            ]
+                                        )
                                     );
                                     if let Some(err) = v["last_error"].as_str() {
-                                        println!("   Aviso:       {}", err);
+                                        println!("{}", tf("ctl.airdrop_notice", &[("err", err)]));
                                     }
                                     if let Some(peers) = v["peers"].as_array() {
-                                        println!("   Dispositivos cercanos: {}", peers.len());
+                                        println!(
+                                            "{}",
+                                            tf(
+                                                "ctl.airdrop_nearby_devices",
+                                                &[("count", &peers.len().to_string())]
+                                            )
+                                        );
                                         for p in peers {
                                             println!(
                                                 "     • {} [{}]",
@@ -437,7 +509,10 @@ fn main() -> Result<()> {
                                 }
                             }
                             Err(err) => {
-                                eprintln!("❌ malus-de-link no respondió en D-Bus ({}). Ejecuta 'malus-de-link &'.", err);
+                                eprintln!(
+                                    "{}",
+                                    tf("ctl.airdrop_no_response", &[("err", &err.to_string())])
+                                );
                             }
                         }
                     }
@@ -453,11 +528,13 @@ fn main() -> Result<()> {
                             .await
                         {
                             Ok(reply) if reply.body().deserialize::<bool>().unwrap_or(false) => {
-                                println!("📡 AirDrop activado en modo 'Todos durante 10 min'.");
-                                println!("   En modo exclusivo Intel AX210, el Wi-Fi se pausa temporalmente y se restaura al desactivar.");
+                                println!("{}", t("ctl.airdrop_on_ok"));
+                                println!("{}", t("ctl.airdrop_on_ax210_note"));
                             }
-                            Ok(_) => eprintln!("❌ No se pudo activar AirDrop (ejecuta `malus-ctl airdrop status` para ver el motivo)."),
-                            Err(err) => eprintln!("❌ Error D-Bus: {}", err),
+                            Ok(_) => eprintln!("{}", t("ctl.airdrop_on_failed")),
+                            Err(err) => {
+                                eprintln!("{}", tf("ctl.dbus_err", &[("err", &err.to_string())]))
+                            }
                         }
                     }
                     AirDropAction::Off => {
@@ -471,16 +548,16 @@ fn main() -> Result<()> {
                             )
                             .await
                         {
-                            Ok(_) => println!(
-                                "⏹ AirDrop desactivado. Radio AWDL liberado y Wi-Fi restaurado."
-                            ),
-                            Err(err) => eprintln!("❌ Error D-Bus: {}", err),
+                            Ok(_) => println!("{}", t("ctl.airdrop_off_ok")),
+                            Err(err) => {
+                                eprintln!("{}", tf("ctl.dbus_err", &[("err", &err.to_string())]))
+                            }
                         }
                     }
                     AirDropAction::Scan { seconds } => {
                         println!(
-                            "🔍 Buscando dispositivos Apple cercanos durante {}s...",
-                            seconds
+                            "{}",
+                            tf("ctl.airdrop_scanning", &[("seconds", &seconds.to_string())])
                         );
                         match conn
                             .call_method(
@@ -496,21 +573,27 @@ fn main() -> Result<()> {
                                 let peers: Vec<(String, String, String)> =
                                     reply.body().deserialize().unwrap_or_default();
                                 if peers.is_empty() {
-                                    println!("No se encontraron dispositivos AirDrop. Verifica que AirDrop esté activo en ambos equipos.");
+                                    println!("{}", t("ctl.airdrop_no_peers"));
                                 } else {
                                     for (id, name, addr) in peers {
                                         println!("  • {}  (id: {}, addr: {})", name, id, addr);
                                     }
                                 }
                             }
-                            Err(err) => eprintln!("❌ Error escaneando AirDrop: {}", err),
+                            Err(err) => eprintln!(
+                                "{}",
+                                tf("ctl.airdrop_scan_err", &[("err", &err.to_string())])
+                            ),
                         }
                     }
                     AirDropAction::Send { path, to } => {
                         let abs = std::fs::canonicalize(&path)
                             .map(|p| p.to_string_lossy().into_owned())
                             .unwrap_or(path);
-                        println!("📤 Enviando '{}' vía AirDrop (destino: {})...", abs, to);
+                        println!(
+                            "{}",
+                            tf("ctl.airdrop_sending_file", &[("path", &abs), ("to", &to)])
+                        );
                         match conn
                             .call_method(
                                 Some("org.malus_de.Link"),
@@ -530,13 +613,15 @@ fn main() -> Result<()> {
                                     eprintln!("❌ {}", msg);
                                 }
                             }
-                            Err(err) => eprintln!("❌ Error D-Bus: {}", err),
+                            Err(err) => {
+                                eprintln!("{}", tf("ctl.dbus_err", &[("err", &err.to_string())]))
+                            }
                         }
                     }
                     AirDropAction::SendUrl { url, to } => {
                         println!(
-                            "🔗 Enviando enlace '{}' vía AirDrop (destino: {})...",
-                            url, to
+                            "{}",
+                            tf("ctl.airdrop_sending_url", &[("url", &url), ("to", &to)])
                         );
                         match conn
                             .call_method(
@@ -557,7 +642,9 @@ fn main() -> Result<()> {
                                     eprintln!("❌ {}", msg);
                                 }
                             }
-                            Err(err) => eprintln!("❌ Error D-Bus: {}", err),
+                            Err(err) => {
+                                eprintln!("{}", tf("ctl.dbus_err", &[("err", &err.to_string())]))
+                            }
                         }
                     }
                 }
@@ -565,10 +652,7 @@ fn main() -> Result<()> {
         }
         Commands::Reload { component } => {
             let comp = component.as_deref().unwrap_or("all");
-            println!(
-                "🔄 Recargando componentes de interfaz de Malus DE (modo: {})...",
-                comp
-            );
+            println!("{}", tf("ctl.reload_starting", &[("comp", comp)]));
             let bin_dir = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(|p| p.to_path_buf()))
@@ -590,7 +674,7 @@ fn main() -> Result<()> {
             let wayland_disp =
                 std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".to_string());
             for binary in targets {
-                println!("  ↳ Reiniciando {}...", binary);
+                println!("{}", tf("ctl.reload_restarting", &[("binary", binary)]));
                 let _ = Command::new("killall").arg("-9").arg(binary).status();
                 let bin_path = bin_dir.join(binary);
                 let exec_cmd = if bin_path.exists() {
@@ -604,79 +688,162 @@ fn main() -> Result<()> {
                 cmd.process_group(0);
                 let _ = cmd.spawn();
             }
-            println!("✨ Componentes recargados con éxito sin afectar ventanas ni aplicaciones abiertas.");
+            println!("{}", t("ctl.reload_done"));
         }
         Commands::Displays { action } => {
             let mut cfg = malus_de_common::config::DisplaysConfig::load();
             match action {
                 DisplaysAction::Status => {
                     println!("╔═══════════════════════════════════════════════════════════════════════════════╗");
-                    println!("║             🖥  MALUS DE: ESTADO FÍSICO Y MATEMÁTICO DE PANTALLAS              ║");
+                    println!("║             {}              ║", t("ctl.displays_header"));
                     println!("╚═══════════════════════════════════════════════════════════════════════════════╝");
                     println!(
-                        " 🔗 Enlace Físico 1:1 (TrueSize Link): {}",
-                        if cfg.linked_physical_1to1 {
-                            "ACTIVADO ✅"
-                        } else {
-                            "DESACTIVADO ❌"
-                        }
+                        "{}",
+                        tf(
+                            "ctl.displays_link_line",
+                            &[(
+                                "state",
+                                if cfg.linked_physical_1to1 {
+                                    t("ctl.displays_link_on")
+                                } else {
+                                    t("ctl.displays_link_off")
+                                }
+                            )]
+                        )
                     );
                     println!(
-                        " 🎯 Escala Maestra Principal: {:.4} ({:.1}%)",
-                        cfg.master_scale,
-                        cfg.master_scale * 100.0
+                        "{}",
+                        tf(
+                            "ctl.displays_master_scale",
+                            &[
+                                ("scale", &format!("{:.4}", cfg.master_scale)),
+                                ("pct", &format!("{:.1}", cfg.master_scale * 100.0)),
+                            ]
+                        )
                     );
                     println!(
-                        " 📐 Radio de Esquinas (Border-Radius Pantallas): {:.1} px",
-                        cfg.screen_corner_radius
+                        "{}",
+                        tf(
+                            "ctl.displays_screen_radius",
+                            &[("radius", &format!("{:.1}", cfg.screen_corner_radius))]
+                        )
                     );
                     println!(
-                        " 🪟 Radio de Esquinas (Border-Radius Ventanas):   {:.1} px",
-                        cfg.window_corner_radius
+                        "{}",
+                        tf(
+                            "ctl.displays_window_radius",
+                            &[("radius", &format!("{:.1}", cfg.window_corner_radius))]
+                        )
                     );
                     println!("─────────────────────────────────────────────────────────────────────────────────");
                     for (i, o) in cfg.outputs.iter().enumerate() {
                         let (lw, lh) = o.logical_size();
-                        let primary_badge = if o.primary { " [PRIMARIO]" } else { "" };
+                        let primary_badge = if o.primary {
+                            t("ctl.displays_primary_badge")
+                        } else {
+                            ""
+                        };
                         println!(
-                            " Monitor #{}: {} ({}){}",
-                            i + 1,
-                            o.name,
-                            o.connector,
-                            primary_badge
+                            "{}",
+                            tf(
+                                "ctl.displays_monitor_line",
+                                &[
+                                    ("index", &(i + 1).to_string()),
+                                    ("name", &o.name),
+                                    ("connector", &o.connector),
+                                    ("primary", primary_badge),
+                                ]
+                            )
                         );
                         if let (Some(diag), Some(ppi), Some((w_mm, h_mm))) =
                             (o.effective_diagonal(), o.ppi(), o.physical_size_mm())
                         {
-                            println!("   • Panel Físico:   {:.1}\" diagonal | {:.1} x {:.1} mm | {:.2} PPI", diag, w_mm, h_mm, ppi);
                             println!(
-                                "   • Resolución:     {}x{} física @ {:.1} Hz",
-                                o.width, o.height, o.refresh_rate
+                                "{}",
+                                tf(
+                                    "ctl.displays_panel_known",
+                                    &[
+                                        ("diag", &format!("{diag:.1}")),
+                                        ("w_mm", &format!("{w_mm:.1}")),
+                                        ("h_mm", &format!("{h_mm:.1}")),
+                                        ("ppi", &format!("{ppi:.2}")),
+                                    ]
+                                )
                             );
                             println!(
-                                "   • Escala Activa:  {:.4}x ({:.1}%)",
-                                o.scale,
-                                o.scale * 100.0
+                                "{}",
+                                tf(
+                                    "ctl.displays_resolution",
+                                    &[
+                                        ("w", &o.width.to_string()),
+                                        ("h", &o.height.to_string()),
+                                        ("hz", &format!("{:.1}", o.refresh_rate)),
+                                    ]
+                                )
                             );
                             println!(
-                                "   • Espacio Lógico: {}x{} en coords ({}, {})",
-                                lw, lh, o.x, o.y
+                                "{}",
+                                tf(
+                                    "ctl.displays_active_scale",
+                                    &[
+                                        ("scale", &format!("{:.4}", o.scale)),
+                                        ("pct", &format!("{:.1}", o.scale * 100.0)),
+                                    ]
+                                )
                             );
-                            println!("   • Densidad Real:  100 puntos lógicos = {:.1} mm reales en vidrio", (100.0 * o.scale / ppi) * 25.4);
+                            println!(
+                                "{}",
+                                tf(
+                                    "ctl.displays_logical_space",
+                                    &[
+                                        ("lw", &lw.to_string()),
+                                        ("lh", &lh.to_string()),
+                                        ("x", &o.x.to_string()),
+                                        ("y", &o.y.to_string()),
+                                    ]
+                                )
+                            );
+                            println!(
+                                "{}",
+                                tf(
+                                    "ctl.displays_real_density",
+                                    &[("mm", &format!("{:.1}", (100.0 * o.scale / ppi) * 25.4))]
+                                )
+                            );
                         } else {
-                            println!("   • Panel Físico:   Tamaño físico desconocido (sin EDID ni diagonal manual)");
+                            println!("{}", t("ctl.displays_panel_unknown"));
                             println!(
-                                "   • Resolución:     {}x{} física @ {:.1} Hz",
-                                o.width, o.height, o.refresh_rate
+                                "{}",
+                                tf(
+                                    "ctl.displays_resolution",
+                                    &[
+                                        ("w", &o.width.to_string()),
+                                        ("h", &o.height.to_string()),
+                                        ("hz", &format!("{:.1}", o.refresh_rate)),
+                                    ]
+                                )
                             );
                             println!(
-                                "   • Escala Activa:  {:.4}x ({:.1}%)",
-                                o.scale,
-                                o.scale * 100.0
+                                "{}",
+                                tf(
+                                    "ctl.displays_active_scale",
+                                    &[
+                                        ("scale", &format!("{:.4}", o.scale)),
+                                        ("pct", &format!("{:.1}", o.scale * 100.0)),
+                                    ]
+                                )
                             );
                             println!(
-                                "   • Espacio Lógico: {}x{} en coords ({}, {})",
-                                lw, lh, o.x, o.y
+                                "{}",
+                                tf(
+                                    "ctl.displays_logical_space",
+                                    &[
+                                        ("lw", &lw.to_string()),
+                                        ("lh", &lh.to_string()),
+                                        ("x", &o.x.to_string()),
+                                        ("y", &o.y.to_string()),
+                                    ]
+                                )
                             );
                         }
                         println!();
@@ -690,13 +857,16 @@ fn main() -> Result<()> {
                     cfg.linked_physical_1to1 = enable;
                     if enable {
                         cfg.apply_1to1_link();
-                        println!("✅ Enlace Físico 1:1 ACTIVADO. Escalas recalculadas en proporción exacta a PPI.");
+                        println!("{}", t("ctl.displays_link_enabled"));
                     } else {
                         cfg.recalculate_layout();
-                        println!("❌ Enlace Físico 1:1 DESACTIVADO. Cada monitor ahora tiene escala independiente.");
+                        println!("{}", t("ctl.displays_link_disabled"));
                     }
                     if let Err(e) = cfg.save() {
-                        eprintln!("Error al guardar configuración: {:?}", e);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                        );
                     }
                     let _ = malus_de_common::ipc::IpcClient::send_command(
                         malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
@@ -705,105 +875,161 @@ fn main() -> Result<()> {
                 DisplaysAction::LinkPreset { preset } => {
                     if preset != 1 && preset != 2 {
                         eprintln!(
-                            "Preset inválido ({}). Solo están disponibles los ajustes 1 y 2:",
-                            preset
+                            "{}",
+                            tf(
+                                "ctl.displays_preset_invalid",
+                                &[("preset", &preset.to_string())]
+                            )
                         );
-                        eprintln!("  1: Escala base equilibrada (150% en la pantalla principal)");
-                        eprintln!("  2: Más espacio de trabajo (133% en la pantalla principal)");
+                        eprintln!("{}", t("ctl.displays_preset_1"));
+                        eprintln!("{}", t("ctl.displays_preset_2"));
                         return Ok(());
                     }
                     cfg.apply_linked_preset(preset);
                     if let Err(e) = cfg.save() {
-                        eprintln!("Error al guardar configuración: {:?}", e);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                        );
                     }
                     let _ = malus_de_common::ipc::IpcClient::send_command(
                         malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
                     );
                     println!(
-                        "✨ Ajuste #{} de enlace de resolución aplicado exitosamente:",
-                        preset
+                        "{}",
+                        tf(
+                            "ctl.displays_preset_applied",
+                            &[("preset", &preset.to_string())]
+                        )
                     );
                     for o in &cfg.outputs {
                         let (lw, lh) = o.logical_size();
                         println!(
-                            "   ↳ {} ({}): {:.4}x ({:.2}%) -> {}×{} en coords ({}, {})",
-                            o.name,
-                            o.connector,
-                            o.scale,
-                            o.scale * 100.0,
-                            lw,
-                            lh,
-                            o.x,
-                            o.y
+                            "{}",
+                            tf(
+                                "ctl.displays_preset_output_line",
+                                &[
+                                    ("name", &o.name),
+                                    ("connector", &o.connector),
+                                    ("scale", &format!("{:.4}", o.scale)),
+                                    ("pct", &format!("{:.2}", o.scale * 100.0)),
+                                    ("lw", &lw.to_string()),
+                                    ("lh", &lh.to_string()),
+                                    ("x", &o.x.to_string()),
+                                    ("y", &o.y.to_string()),
+                                ]
+                            )
                         );
                     }
                 }
                 DisplaysAction::SetScale { scale } => {
                     if scale < 0.5 || scale > 4.0 {
-                        eprintln!("Escala fuera de rango permitido (0.5x - 4.0x): {}", scale);
+                        eprintln!(
+                            "{}",
+                            tf(
+                                "ctl.displays_scale_out_of_range",
+                                &[("scale", &scale.to_string())]
+                            )
+                        );
                         return Ok(());
                     }
                     cfg.set_master_scale(scale);
                     if let Err(e) = cfg.save() {
-                        eprintln!("Error al guardar configuración: {:?}", e);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                        );
                     }
                     let _ = malus_de_common::ipc::IpcClient::send_command(
                         malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
                     );
                     println!(
-                        "✨ Escala maestra actualizada a {:.4}x ({:.1}%).",
-                        scale,
-                        scale * 100.0
+                        "{}",
+                        tf(
+                            "ctl.displays_master_scale_updated",
+                            &[
+                                ("scale", &format!("{scale:.4}")),
+                                ("pct", &format!("{:.1}", scale * 100.0)),
+                            ]
+                        )
                     );
                     for o in &cfg.outputs {
                         println!(
-                            "   ↳ {} ({}): {:.4}x ({:.1}%) en ({}, {})",
-                            o.name,
-                            o.connector,
-                            o.scale,
-                            o.scale * 100.0,
-                            o.x,
-                            o.y
+                            "{}",
+                            tf(
+                                "ctl.displays_output_line",
+                                &[
+                                    ("name", &o.name),
+                                    ("connector", &o.connector),
+                                    ("scale", &format!("{:.4}", o.scale)),
+                                    ("pct", &format!("{:.1}", o.scale * 100.0)),
+                                    ("x", &o.x.to_string()),
+                                    ("y", &o.y.to_string()),
+                                ]
+                            )
                         );
                     }
                 }
                 DisplaysAction::SetOutputScale { index, scale } => {
                     if scale < 0.5 || scale > 4.0 {
-                        eprintln!("Escala fuera de rango permitido (0.5x - 4.0x): {}", scale);
+                        eprintln!(
+                            "{}",
+                            tf(
+                                "ctl.displays_scale_out_of_range",
+                                &[("scale", &scale.to_string())]
+                            )
+                        );
                         return Ok(());
                     }
                     cfg.set_output_scale(index, scale);
                     if let Err(e) = cfg.save() {
-                        eprintln!("Error al guardar configuración: {:?}", e);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                        );
                     }
                     let _ = malus_de_common::ipc::IpcClient::send_command(
                         malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
                     );
                     println!(
-                        "✨ Escala de monitor #{} actualizada (linked_1to1={}).",
-                        index, cfg.linked_physical_1to1
+                        "{}",
+                        tf(
+                            "ctl.displays_output_scale_updated",
+                            &[
+                                ("index", &index.to_string()),
+                                ("linked", &cfg.linked_physical_1to1.to_string()),
+                            ]
+                        )
                     );
                     for o in &cfg.outputs {
                         println!(
-                            "   ↳ {} ({}): {:.4}x ({:.1}%) en ({}, {})",
-                            o.name,
-                            o.connector,
-                            o.scale,
-                            o.scale * 100.0,
-                            o.x,
-                            o.y
+                            "{}",
+                            tf(
+                                "ctl.displays_output_line",
+                                &[
+                                    ("name", &o.name),
+                                    ("connector", &o.connector),
+                                    ("scale", &format!("{:.4}", o.scale)),
+                                    ("pct", &format!("{:.1}", o.scale * 100.0)),
+                                    ("x", &o.x.to_string()),
+                                    ("y", &o.y.to_string()),
+                                ]
+                            )
                         );
                     }
                 }
                 DisplaysAction::SwapOrder => {
                     cfg.swap_horizontal_order();
                     if let Err(e) = cfg.save() {
-                        eprintln!("Error al guardar configuración: {:?}", e);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                        );
                     }
                     let _ = malus_de_common::ipc::IpcClient::send_command(
                         malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
                     );
-                    println!("⇄ Orden horizontal de pantallas intercambiado:");
+                    println!("{}", t("ctl.displays_swapped"));
                     for o in &cfg.outputs {
                         println!("   ↳ {} ({}): pos=({}, {})", o.name, o.connector, o.x, o.y);
                     }
@@ -811,12 +1037,15 @@ fn main() -> Result<()> {
                 DisplaysAction::Align { mode } => {
                     cfg.set_vertical_alignment(&mode);
                     if let Err(e) = cfg.save() {
-                        eprintln!("Error al guardar configuración: {:?}", e);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                        );
                     }
                     let _ = malus_de_common::ipc::IpcClient::send_command(
                         malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
                     );
-                    println!("📐 Alineación vertical '{}' aplicada:", mode);
+                    println!("{}", tf("ctl.displays_aligned", &[("mode", &mode)]));
                     for o in &cfg.outputs {
                         println!("   ↳ {} ({}): pos=({}, {})", o.name, o.connector, o.x, o.y);
                     }
@@ -829,8 +1058,14 @@ fn main() -> Result<()> {
                     {
                         o.diagonal_inches = Some(inches);
                         println!(
-                            "📐 Diagonal del monitor {} actualizada a {:.1} pulgadas.",
-                            connector, inches
+                            "{}",
+                            tf(
+                                "ctl.displays_diagonal_updated",
+                                &[
+                                    ("connector", &connector),
+                                    ("inches", &format!("{inches:.1}")),
+                                ]
+                            )
                         );
                         if cfg.linked_physical_1to1 {
                             cfg.apply_1to1_link();
@@ -838,53 +1073,77 @@ fn main() -> Result<()> {
                             cfg.recalculate_layout();
                         }
                         if let Err(e) = cfg.save() {
-                            eprintln!("Error al guardar configuración: {:?}", e);
+                            eprintln!(
+                                "{}",
+                                tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                            );
                         }
                         let _ = malus_de_common::ipc::IpcClient::send_command(
                             malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
                         );
                     } else {
-                        eprintln!("No se encontró monitor con conector '{}'", connector);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.displays_connector_not_found", &[("connector", &connector)])
+                        );
                     }
                 }
                 DisplaysAction::SetRadius { radius } => {
                     if radius < 0.0 || radius > 100.0 {
                         eprintln!(
-                            "Radio fuera de rango permitido (0.0 - 100.0 px): {}",
-                            radius
+                            "{}",
+                            tf(
+                                "ctl.displays_radius_out_of_range",
+                                &[("radius", &radius.to_string())]
+                            )
                         );
                         return Ok(());
                     }
                     cfg.screen_corner_radius = radius;
                     if let Err(e) = cfg.save() {
-                        eprintln!("Error al guardar configuración: {:?}", e);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                        );
                     }
                     let _ = malus_de_common::ipc::IpcClient::send_command(
                         malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
                     );
                     println!(
-                        "✨ Border-radius de las pantallas actualizado a {:.1} px.",
-                        radius
+                        "{}",
+                        tf(
+                            "ctl.displays_screen_radius_updated",
+                            &[("radius", &format!("{radius:.1}"))]
+                        )
                     );
                 }
                 DisplaysAction::SetWindowRadius { radius } => {
                     if radius < 0.0 || radius > 100.0 {
                         eprintln!(
-                            "Radio fuera de rango permitido (0.0 - 100.0 px): {}",
-                            radius
+                            "{}",
+                            tf(
+                                "ctl.displays_radius_out_of_range",
+                                &[("radius", &radius.to_string())]
+                            )
                         );
                         return Ok(());
                     }
                     cfg.window_corner_radius = radius;
                     if let Err(e) = cfg.save() {
-                        eprintln!("Error al guardar configuración: {:?}", e);
+                        eprintln!(
+                            "{}",
+                            tf("ctl.save_config_err", &[("err", &format!("{e:?}"))])
+                        );
                     }
                     let _ = malus_de_common::ipc::IpcClient::send_command(
                         malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig,
                     );
                     println!(
-                        "✨ Border-radius de las ventanas actualizado a {:.1} px.",
-                        radius
+                        "{}",
+                        tf(
+                            "ctl.displays_window_radius_updated",
+                            &[("radius", &format!("{radius:.1}"))]
+                        )
                     );
                 }
             }
@@ -893,19 +1152,33 @@ fn main() -> Result<()> {
             KeyboardAction::Status => {
                 let cfg = malus_de_common::config::InputConfig::load();
                 println!(
-                    "⌨️  Distribución XKB activa: '{}' ({})",
-                    cfg.keyboard_layout,
-                    cfg.layout_display_name()
+                    "{}",
+                    tf(
+                        "ctl.keyboard_active",
+                        &[
+                            ("layout", &cfg.keyboard_layout),
+                            ("name", cfg.layout_display_name()),
+                        ]
+                    )
                 );
-                println!("   • Variante: '{}'", cfg.keyboard_variant);
-                println!("   • Modelo:   '{}'", cfg.keyboard_model);
+                println!(
+                    "{}",
+                    tf("ctl.keyboard_variant", &[("variant", &cfg.keyboard_variant)])
+                );
+                println!(
+                    "{}",
+                    tf("ctl.keyboard_model", &[("model", &cfg.keyboard_model)])
+                );
             }
             KeyboardAction::Set { layout, variant } => {
                 let mut cfg = malus_de_common::config::InputConfig::load();
                 cfg.keyboard_layout = layout.clone();
                 cfg.keyboard_variant = variant.clone();
                 if let Err(e) = cfg.save() {
-                    eprintln!("Error al guardar input.toml: {:?}", e);
+                    eprintln!(
+                        "{}",
+                        tf("ctl.keyboard_save_err", &[("err", &format!("{e:?}"))])
+                    );
                 }
                 let _ = malus_de_common::ipc::IpcClient::send_command(
                     malus_de_common::ipc::IpcMessage::SetKeyboardLayout {
@@ -914,14 +1187,19 @@ fn main() -> Result<()> {
                     },
                 );
                 println!(
-                    "✅ Distribución de teclado actualizada en vivo a '{}' ({})",
-                    cfg.keyboard_layout,
-                    cfg.layout_display_name()
+                    "{}",
+                    tf(
+                        "ctl.keyboard_updated",
+                        &[
+                            ("layout", &cfg.keyboard_layout),
+                            ("name", cfg.layout_display_name()),
+                        ]
+                    )
                 );
             }
         },
         Commands::DismissAppSwitcher => {
-            println!("Descartando selector visual de aplicaciones (App Switcher)...");
+            println!("{}", t("ctl.dismiss_app_switcher"));
             let _ = malus_de_common::ipc::send_ipc_message(
                 &malus_de_common::ipc::IpcMessage::HideAppSwitcher,
             );
@@ -934,16 +1212,36 @@ fn main() -> Result<()> {
                 Some(ThemeAction::Toggle) | None => !is_dark_now,
                 Some(ThemeAction::Status) => {
                     println!(
-                        "Modo de apariencia: {}",
-                        if is_dark_now { "oscuro" } else { "claro" }
+                        "{}",
+                        tf(
+                            "ctl.theme_status",
+                            &[(
+                                "mode",
+                                if is_dark_now {
+                                    t("ctl.theme_dark")
+                                } else {
+                                    t("ctl.theme_light")
+                                }
+                            )]
+                        )
                     );
                     return Ok(());
                 }
             };
 
             println!(
-                "🎨 Cambiando modo de apariencia a: {}",
-                if to_dark { "oscuro" } else { "claro" }
+                "{}",
+                tf(
+                    "ctl.theme_switching",
+                    &[(
+                        "mode",
+                        if to_dark {
+                            t("ctl.theme_dark")
+                        } else {
+                            t("ctl.theme_light")
+                        }
+                    )]
+                )
             );
             let _ = malus_de_common::ipc::IpcClient::prepare_theme_transition();
             malus_de_common::config::sync_system_appearance(to_dark);
@@ -957,10 +1255,63 @@ fn main() -> Result<()> {
                     is_dark: to_dark,
                 },
             );
-            println!("✓ Apariencia sincronizada exitosamente en el sistema y componentes.");
+            println!("{}", t("ctl.theme_synced"));
         }
+        Commands::Language { value } => match value.as_deref().map(str::trim) {
+            None | Some("") | Some("status") => {
+                let lang = i18n::current_language();
+                let pref = i18n::current_preference();
+                println!(
+                    "{}",
+                    tf(
+                        "ctl.language_status",
+                        &[
+                            ("lang", lang.native_name()),
+                            ("code", lang.code()),
+                            ("pref", pref.as_code()),
+                        ]
+                    )
+                );
+            }
+            Some(raw) => {
+                let pref = match raw.to_ascii_lowercase().as_str() {
+                    "system" | "auto" => LanguagePreference::System,
+                    "es" | "spanish" | "español" | "espanol" => LanguagePreference::Es,
+                    "en" | "english" | "inglés" | "ingles" => LanguagePreference::En,
+                    _ => {
+                        eprintln!("{}", tf("ctl.language_invalid", &[("value", raw)]));
+                        return Ok(());
+                    }
+                };
+                match i18n::set_language_preference(pref) {
+                    Ok(resolved) => {
+                        let _ = malus_de_common::ipc::IpcClient::send_command(
+                            malus_de_common::ipc::IpcMessage::LanguageChanged {
+                                language: pref.as_code().to_string(),
+                            },
+                        );
+                        println!(
+                            "{}",
+                            tf(
+                                "ctl.language_updated",
+                                &[
+                                    ("lang", resolved.native_name()),
+                                    ("pref", pref.as_code()),
+                                ]
+                            )
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "{}",
+                            tf("ctl.language_save_err", &[("err", &err.to_string())])
+                        );
+                    }
+                }
+            }
+        },
         Commands::Logout => {
-            println!("👋 Cerrando sesión de Malus DE...");
+            println!("{}", t("ctl.logout_msg"));
             malus_de_common::crash::mark_clean_session_exit();
             let _ = Command::new("pkill")
                 .args(["-TERM", "-f", "malus-de-compositor"])

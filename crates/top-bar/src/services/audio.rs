@@ -31,19 +31,20 @@ pub struct AppAudioStream {
     pub channels: Vec<(String, f64)>,
 }
 
-/// Etiqueta legible en español para un canal PipeWire/PulseAudio.
+/// Etiqueta legible y localizada para un canal PipeWire/PulseAudio.
 pub fn format_channel_label(raw: &str) -> String {
+    use malus_de_common::i18n::t;
     match raw.trim().to_ascii_lowercase().as_str() {
-        "front-left" | "left" => "Izquierdo".to_string(),
-        "front-right" | "right" => "Derecho".to_string(),
-        "front-center" | "center" => "Centro".to_string(),
-        "mono" => "Mono".to_string(),
-        "lfe" | "subwoofer" => "Subwoofer".to_string(),
-        "rear-left" => "Trasero izq.".to_string(),
-        "rear-right" => "Trasero der.".to_string(),
-        "rear-center" => "Trasero centro".to_string(),
-        "side-left" => "Lateral izq.".to_string(),
-        "side-right" => "Lateral der.".to_string(),
+        "front-left" | "left" => t("audio.ch_left").to_string(),
+        "front-right" | "right" => t("audio.ch_right").to_string(),
+        "front-center" | "center" => t("audio.ch_center").to_string(),
+        "mono" => t("audio.ch_mono").to_string(),
+        "lfe" | "subwoofer" => t("audio.ch_subwoofer").to_string(),
+        "rear-left" => t("audio.ch_rear_left").to_string(),
+        "rear-right" => t("audio.ch_rear_right").to_string(),
+        "rear-center" => t("audio.ch_rear_center").to_string(),
+        "side-left" => t("audio.ch_side_left").to_string(),
+        "side-right" => t("audio.ch_side_right").to_string(),
         other => other.replace('-', " "),
     }
 }
@@ -613,8 +614,10 @@ impl AudioService {
     /// Obtiene el nombre del dispositivo de salida de audio activo
     pub async fn get_active_sink_name() -> String {
         let (sender, receiver) = async_channel::bounded::<String>(1);
+        let default_label = malus_de_common::i18n::t("audio.speakers").to_string();
+        let fallback_label = default_label.clone();
         std::thread::spawn(move || {
-            let mut name = "Altavoces".to_string();
+            let mut name = default_label;
             if let Ok(out) = Command::new("wpctl")
                 .args(["inspect", "@DEFAULT_AUDIO_SINK@"])
                 .output()
@@ -638,12 +641,13 @@ impl AudioService {
         receiver
             .recv()
             .await
-            .unwrap_or_else(|_| "Altavoces".to_string())
+            .unwrap_or(fallback_label)
     }
 
     /// Lista todos los dispositivos de salida de audio disponibles en PipeWire / PulseAudio.
     pub async fn list_output_devices() -> Vec<AudioOutputDevice> {
         let (sender, receiver) = async_channel::bounded::<Vec<AudioOutputDevice>>(1);
+        let default_builtin = malus_de_common::i18n::t("audio.builtin_speakers").to_string();
         std::thread::spawn(move || {
             let default_sink = Command::new("pactl")
                 .arg("get-default-sink")
@@ -665,7 +669,7 @@ impl AudioService {
                 .unwrap_or_default();
 
             if devices.is_empty() {
-                let mut fallback_name = "Altavoces integrados".to_string();
+                let mut fallback_name = default_builtin;
                 if let Ok(out) = Command::new("wpctl")
                     .args(["inspect", "@DEFAULT_AUDIO_SINK@"])
                     .output()
@@ -1177,8 +1181,12 @@ mod tests {
         assert!(!streams[1].muted);
         assert!((streams[1].volume_pct - 80.0).abs() < 0.01);
 
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         assert_eq!(format_channel_label("front-left"), "Izquierdo");
         assert_eq!(format_channel_label("front-right"), "Derecho");
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::En);
+        assert_eq!(format_channel_label("front-left"), "Left");
+        assert_eq!(format_channel_label("front-right"), "Right");
         assert_eq!(
             classify_pactl_event("Event 'new' on sink-input #42"),
             Some(PactlEventKind::Structural)

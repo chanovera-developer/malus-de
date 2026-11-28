@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use calloop::channel::{channel, Channel, Event};
 use calloop::EventLoop;
 use calloop_wayland_source::WaylandSource;
+use malus_de_common::i18n::t;
 use malus_de_common::ipc::{ipc_socket_path, IpcMessage};
 use malus_de_common::logging::init_logging;
 use malus_de_render::dbus_menu::{DbusMenuCategory, DbusMenuService};
@@ -37,6 +38,7 @@ pub struct StatusUpdate {
 
 fn main() -> Result<()> {
     init_logging("malus_wgpu_topbar");
+    let _ = malus_de_common::i18n::init();
     info!("🍏 Iniciando Malus DE Top Bar Nativa (WGPU / Layer-Shell / D-Bus Global Menu)...");
 
     // 1. Conexión a la sesión Wayland activa
@@ -289,6 +291,30 @@ fn main() -> Result<()> {
                                         is_dark,
                                     });
                                 }
+                                IpcMessage::LanguageChanged { .. } => {
+                                    info!("🌐 [TopBar] IPC LanguageChanged recibido — recargando idioma");
+                                    malus_de_common::i18n::reload_from_disk();
+                                    let (cur_app, cur_title) = {
+                                        let g = active_state.lock().unwrap();
+                                        (g.0.clone(), g.1.clone())
+                                    };
+                                    let display_name =
+                                        format_app_name(cur_app.as_deref(), cur_title.as_deref());
+                                    let _ = menu_tx.send(MenuUpdate {
+                                        app_name: display_name,
+                                        menus: default_menus_for_app(&cur_app),
+                                        categories: Vec::new(),
+                                    });
+                                    let clock = current_clock_string();
+                                    let status_items = fetch_current_status_items(read_battery_pct());
+                                    let is_dark =
+                                        malus_de_render::luminance::detect_system_is_dark();
+                                    let _ = status_tx.send(StatusUpdate {
+                                        clock,
+                                        status_items,
+                                        is_dark,
+                                    });
+                                }
                                 _ => {}
                             }
                         }
@@ -343,15 +369,15 @@ fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
         } else if lower.contains("brave") {
             return "Brave".to_string();
         } else if lower.contains("nautilus") || lower.contains("archivos") {
-            return "Archivos".to_string();
+            return t("render.app_files").to_string();
         } else if lower.contains("code") || lower.contains("vscode") {
             return "Visual Studio Code".to_string();
         } else if lower.contains("terminal") || lower.contains("ptyxis") {
-            return "Terminal".to_string();
+            return t("render.app_terminal").to_string();
         } else if lower.contains("calculator") || lower.contains("calculadora") {
-            return "Calculadora".to_string();
+            return t("render.app_calculator").to_string();
         } else if lower.contains("settings") || lower.contains("control-center") {
-            return "Configuración".to_string();
+            return t("render.app_settings").to_string();
         }
     }
 
@@ -375,27 +401,27 @@ fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
 fn default_menus_for_app(app_id: &Option<String>) -> Vec<String> {
     match app_id.as_deref().map(str::to_lowercase) {
         Some(ref id) if id.contains("terminal") || id.contains("ptyxis") => vec![
-            "Terminal".to_string(),
-            "Shell".to_string(),
-            "Edición".to_string(),
-            "Ver".to_string(),
-            "Ventana".to_string(),
-            "Ayuda".to_string(),
+            t("render.app_terminal").to_string(),
+            t("render.menu_shell").to_string(),
+            t("render.menu_edit").to_string(),
+            t("render.menu_view_short").to_string(),
+            t("render.menu_window").to_string(),
+            t("render.menu_help").to_string(),
         ],
         Some(ref id) if id.contains("nautilus") || id.contains("archivos") => vec![
-            "Archivo".to_string(),
-            "Edición".to_string(),
-            "Visualización".to_string(),
-            "Ir".to_string(),
-            "Ventana".to_string(),
-            "Ayuda".to_string(),
+            t("render.menu_file").to_string(),
+            t("render.menu_edit").to_string(),
+            t("render.menu_view").to_string(),
+            t("render.menu_go").to_string(),
+            t("render.menu_window").to_string(),
+            t("render.menu_help").to_string(),
         ],
         _ => vec![
-            "Archivo".to_string(),
-            "Edición".to_string(),
-            "Visualización".to_string(),
-            "Ventana".to_string(),
-            "Ayuda".to_string(),
+            t("render.menu_file").to_string(),
+            t("render.menu_edit").to_string(),
+            t("render.menu_view").to_string(),
+            t("render.menu_window").to_string(),
+            t("render.menu_help").to_string(),
         ],
     }
 }

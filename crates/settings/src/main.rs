@@ -5,12 +5,16 @@ use gtk4::{
     EventControllerFocus, Image, Label, Orientation, Overlay, PackType, PolicyType,
     ScrolledWindow, SearchEntry, Stack, StackTransitionType, WindowControls, WindowHandle,
 };
-use malus_de_common::ipc::{IpcClient, IpcMessage};
+use malus_de_common::i18n::{self, t, tf};
+use malus_de_common::ipc::{ipc_socket_path, IpcClient, IpcMessage};
 use malus_de_common::logging::init_logging;
 use std::cell::RefCell;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 mod accessibility_pane;
 mod accounts_pane;
@@ -56,15 +60,96 @@ const SQUIRCLE_SEGMENTS: usize = 20;
 #[command(about = "Ajustes del Sistema de Malus DE (macOS System Settings)")]
 struct Args {
     /// Panel inicial a mostrar: wifi, bluetooth, network, network-firewall, vpn, battery, displays, wallpaper, keyboard, appearance, dock, spotlight, sound, about
-    #[arg(short, long, default_value = "spotlight")]
-    panel: String,
+    #[arg(short, long)]
+    panel: Option<String>,
 
     /// Establecer tema GTK directamente (ej: WhiteSur-Dark, WhiteSur-Light, Adwaita) y salir
     #[arg(long)]
     theme: Option<String>,
 }
 
+const DEFAULT_SETTINGS_PANEL: &str = "spotlight";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+struct SettingsUiState {
+    #[serde(default)]
+    last_panel: String,
+}
+
+fn settings_state_path() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        let p = PathBuf::from(&xdg);
+        if p.file_name().is_some_and(|n| n == "malus-de") {
+            return p.join("settings-state.toml");
+        }
+        return p.join("malus-de").join("settings-state.toml");
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".config/malus-de/settings-state.toml")
+}
+
+fn normalize_persisted_panel_id(panel: &str) -> String {
+    let trimmed = panel.trim();
+    if trimmed.is_empty() {
+        return DEFAULT_SETTINGS_PANEL.to_string();
+    }
+    let resolved = resolve_panel_id(trimmed);
+    if resolved == notifications_pane::NOTIFICATIONS_APP_SUBPANEL_ID {
+        notifications_pane::NOTIFICATIONS_PANEL_ID.to_string()
+    } else if resolved == focus_pane::FOCUS_DETAIL_SUBPANEL_ID {
+        focus_pane::FOCUS_PANEL_ID.to_string()
+    } else {
+        resolved.to_string()
+    }
+}
+
+fn load_last_opened_panel_from(path: &std::path::Path) -> String {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return DEFAULT_SETTINGS_PANEL.to_string();
+    };
+    let Ok(state) = toml::from_str::<SettingsUiState>(&raw) else {
+        return DEFAULT_SETTINGS_PANEL.to_string();
+    };
+    normalize_persisted_panel_id(&state.last_panel)
+}
+
+fn load_last_opened_panel() -> String {
+    load_last_opened_panel_from(&settings_state_path())
+}
+
+fn save_last_opened_panel_to(path: &std::path::Path, panel: &str) -> std::io::Result<()> {
+    let normalized = normalize_persisted_panel_id(panel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let state = SettingsUiState {
+        last_panel: normalized,
+    };
+    let serialized = toml::to_string_pretty(&state)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(path, serialized)
+}
+
+fn save_last_opened_panel(panel: &str) {
+    let normalized = normalize_persisted_panel_id(panel);
+    let already_saved = SETTINGS_LAST_SAVED_PANEL.with(|cell| {
+        let mut last = cell.borrow_mut();
+        if last.as_deref() == Some(normalized.as_str()) {
+            true
+        } else {
+            *last = Some(normalized.clone());
+            false
+        }
+    });
+    if !already_saved {
+        let _ = save_last_opened_panel_to(&settings_state_path(), &normalized);
+    }
+}
+
+static SETTINGS_RESTARTING_FOR_LANG: AtomicBool = AtomicBool::new(false);
+
 fn main() {
+    let _ = i18n::init();
     init_logging("malus_de_settings");
     let _ = malus_de_common::config::setup_isolated_session_environment();
 
@@ -76,12 +161,31 @@ fn main() {
     let args = Args::parse();
     if let Some(theme) = args.theme {
         set_gtk_theme(&theme);
-        println!(
-            "✓ Tema GTK '{}' aplicado con éxito a GTK3, GTK4 y Libadwaita.",
-            theme
-        );
+        println!("{}", tf("settings_main.cli_theme_applied", &[("theme", &theme)]));
         return;
     }
+
+    // Escuchar eventos IPC del compositor para recargar idioma si se cambia desde ctl u otro proceso
+    let (lang_tx, lang_rx) = async_channel::unbounded::<()>();
+    std::thread::spawn(move || loop {
+        if let Ok(stream) = UnixStream::connect(ipc_socket_path()) {
+            let reader = BufReader::new(stream);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(IpcMessage::LanguageChanged { .. }) =
+                    serde_json::from_str::<IpcMessage>(&line)
+                {
+                    let _ = i18n::reload_from_disk();
+                    let _ = lang_tx.send_blocking(());
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    });
+    glib::spawn_future_local(async move {
+        if lang_rx.recv().await.is_ok() {
+            restart_settings_for_language_change(None);
+        }
+    });
 
     libadwaita::StyleManager::default().set_color_scheme(if is_dark_mode_active() {
         libadwaita::ColorScheme::ForceDark
@@ -108,7 +212,11 @@ fn main() {
         });
     });
 
-    let initial_panel = args.panel.clone();
+    let initial_panel = args
+        .panel
+        .as_deref()
+        .map(|p| resolve_panel_id(p).to_string())
+        .unwrap_or_else(load_last_opened_panel);
 
     let app = Application::builder()
         .application_id(APP_ID)
@@ -196,9 +304,11 @@ fn resolve_panel_id(raw: &str) -> &str {
         "firewall" => "network-firewall",
         "bateria" | "batería" => "battery",
         "general" => "about",
+        "idioma" | "idioma y region" | "idioma y región" | "language" | "locale"
+        | "language-region" => "general-locale",
         "accesibilidad" => "accessibility",
         "aspecto" => "appearance",
-        "temas" => "appearance-themes",
+        "temas" | "themes" => "appearance-themes",
         "pip" => "siri",
         "canopy" => "spotlight",
         "notificaciones" => "notifications",
@@ -216,7 +326,7 @@ fn resolve_panel_id(raw: &str) -> &str {
         "raton" | "ratón" => "mouse",
         "impresoras" | "escaneres" | "escáneres" | "impresoras y escaneres"
         | "impresoras y escáneres" | "printers-scanners" | "cups" => "printers",
-        "barra de menus" | "barra de menús" => "menubar",
+        "barra de menus" | "barra de menús" | "menu-bar" => "menubar",
         p if general_pane::is_general_subpanel(p) => p,
         p if accessibility_pane::is_accessibility_subpanel(p) => p,
         p if appearance_pane::is_appearance_subpanel(p) => p,
@@ -238,6 +348,47 @@ thread_local! {
     static SETTINGS_ACCENT_DRAW_AREAS: RefCell<Vec<glib::WeakRef<DrawingArea>>> = const { RefCell::new(Vec::new()) };
     static SETTINGS_NAVIGATE_PANEL: RefCell<Option<Rc<dyn Fn(&str)>>> = const { RefCell::new(None) };
     static SETTINGS_MODAL_STACK: RefCell<Vec<(gtk4::Window, Rc<dyn Fn()>)>> = const { RefCell::new(Vec::new()) };
+    static SETTINGS_ACTIVE_PANEL: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SETTINGS_LAST_SAVED_PANEL: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SETTINGS_MAIN_WINDOW: RefCell<Option<glib::WeakRef<ApplicationWindow>>> =
+        const { RefCell::new(None) };
+    static SETTINGS_ROOT_OVERLAY: RefCell<Option<glib::WeakRef<Overlay>>> =
+        const { RefCell::new(None) };
+}
+
+pub(crate) fn restart_settings_for_language_change(target_panel: Option<&str>) {
+    if SETTINGS_RESTARTING_FOR_LANG.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let panel = target_panel
+        .map(str::to_string)
+        .or_else(|| SETTINGS_ACTIVE_PANEL.with(|c| c.borrow().clone()))
+        .unwrap_or_else(|| "spotlight".to_string());
+    let win_opt = SETTINGS_MAIN_WINDOW.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade()));
+    let overlay_opt = SETTINGS_ROOT_OVERLAY.with(|c| c.borrow().as_ref().and_then(|o| o.upgrade()));
+
+    if let Some(win) = win_opt {
+        if let Some(overlay) = overlay_opt {
+            overlay.add_css_class("settings-lang-out");
+        }
+        let start_opacity = win.opacity();
+        let started = std::time::Instant::now();
+        let duration_ms = 180.0_f64;
+        glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+            let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms).clamp(0.0, 1.0);
+            let eased = t * t * t;
+            win.set_opacity((start_opacity * (1.0 - eased)).clamp(0.0, 1.0));
+            win.queue_draw();
+            if t >= 1.0 {
+                i18n::exec_restart_self_with_args(["--panel", panel.as_str()]);
+            }
+            glib::ControlFlow::Continue
+        });
+    } else {
+        glib::idle_add_local_once(move || {
+            i18n::exec_restart_self_with_args(["--panel", panel.as_str()]);
+        });
+    }
 }
 
 static SETTINGS_REDUCE_TRANSPARENCY: std::sync::atomic::AtomicBool =
@@ -411,7 +562,7 @@ pub(crate) fn squircle_path(context: &gtk4::cairo::Context, width: f64, height: 
 fn build_sidebar_search_entry() -> SearchEntry {
     let clamped_height = SIDEBAR_SEARCH_HEIGHT.min(SIDEBAR_SEARCH_MAX_HEIGHT);
     SearchEntry::builder()
-        .placeholder_text("Buscar")
+        .placeholder_text(t("settings_main.search_placeholder"))
         .height_request(clamped_height)
         .valign(Align::Center)
         .vexpand(false)
@@ -557,7 +708,7 @@ fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
 fn build_settings_window(app: &Application, initial_panel: &str) {
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Ajustes del Sistema")
+        .title(t("settings_main.window_title"))
         .default_width(940)
         .default_height(680)
         .decorated(true)
@@ -647,7 +798,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
     let profile_sub = Label::builder()
-        .label("Malus DE · Ecosistema Activo")
+        .label(t("settings_main.profile_subtitle"))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -661,105 +812,105 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
 
     // Items de navegación de la barra lateral con glifos del sistema (estilo Branches)
     let nav_items = [
-        ("wifi", "network-wireless-symbolic", "Wi-Fi"),
-        ("bluetooth", "bluetooth-active-symbolic", "Bluetooth"),
-        ("network", "network-workgroup-symbolic", "Red"),
-        ("vpn", "network-vpn-symbolic", "VPN"),
-        ("battery", "battery-level-100-symbolic", "Batería"),
-        ("about", "preferences-system-symbolic", "General"),
+        ("wifi", "network-wireless-symbolic", t("settings_main.nav_wifi")),
+        ("bluetooth", "bluetooth-active-symbolic", t("settings_main.nav_bluetooth")),
+        ("network", "network-workgroup-symbolic", t("settings_main.nav_network")),
+        ("vpn", "network-vpn-symbolic", t("settings_main.nav_vpn")),
+        ("battery", "battery-level-100-symbolic", t("settings_main.nav_battery")),
+        ("about", "preferences-system-symbolic", t("settings_main.nav_general")),
         (
             "accessibility",
             "preferences-desktop-accessibility-symbolic",
-            "Accesibilidad",
+            t("settings_main.nav_accessibility"),
         ),
         (
             "appearance",
             "preferences-desktop-appearance-symbolic",
-            "Aspecto",
+            t("settings_main.nav_appearance"),
         ),
-        ("menubar", "control-center-symbolic", "Barra de menús"),
-        ("dock", "user-desktop-symbolic", "Escritorio y Dock"),
+        ("menubar", "control-center-symbolic", t("settings_main.nav_menubar")),
+        ("dock", "user-desktop-symbolic", t("settings_main.nav_dock")),
         (
             "wallpaper",
             "preferences-desktop-wallpaper-symbolic",
-            "Fondo de pantalla",
+            t("settings_main.nav_wallpaper"),
         ),
-        ("displays", "video-display-symbolic", "Pantallas"),
+        ("displays", "video-display-symbolic", t("settings_main.nav_displays")),
         (
             siri_pane::SIRI_PANEL_ID,
             "audio-input-microphone-symbolic",
-            siri_pane::SIRI_PANEL_TITLE,
+            t("settings_main.nav_siri"),
         ),
         (
             canopy_pane::CANOPY_PANEL_ID,
             "system-search-symbolic",
-            canopy_pane::CANOPY_PANEL_TITLE,
+            t("settings_main.nav_canopy"),
         ),
         (
             notifications_pane::NOTIFICATIONS_PANEL_ID,
             "preferences-system-notifications-symbolic",
-            notifications_pane::NOTIFICATIONS_PANEL_TITLE,
+            t("settings_main.nav_notifications"),
         ),
         (
             sound_pane::SOUND_PANEL_ID,
             "audio-volume-high-symbolic",
-            sound_pane::SOUND_PANEL_TITLE,
+            t("settings_main.nav_sound"),
         ),
         (
             focus_pane::FOCUS_PANEL_ID,
             "weather-clear-night-symbolic",
-            focus_pane::FOCUS_PANEL_TITLE,
+            t("settings_main.nav_focus"),
         ),
         (
             screentime_pane::SCREENTIME_PANEL_ID,
             "preferences-system-time-symbolic",
-            screentime_pane::SCREENTIME_PANEL_TITLE,
+            t("settings_main.nav_screentime"),
         ),
         (
             lockscreen_pane::LOCKSCREEN_PANEL_ID,
             "system-lock-screen-symbolic",
-            lockscreen_pane::LOCKSCREEN_PANEL_TITLE,
+            t("settings_main.nav_lockscreen"),
         ),
         (
             privacy_pane::PRIVACY_PANEL_ID,
             "security-high-symbolic",
-            privacy_pane::PRIVACY_PANEL_TITLE,
+            t("settings_main.nav_privacy"),
         ),
         (
             biometrics_pane::BIOMETRICS_PANEL_ID,
             "auth-fingerprint-symbolic",
-            biometrics_pane::BIOMETRICS_PANEL_TITLE,
+            t("settings_main.nav_biometrics"),
         ),
         (
             users_pane::USERS_PANEL_ID,
             "system-users-symbolic",
-            users_pane::USERS_PANEL_TITLE,
+            t("settings_main.nav_users"),
         ),
         (
             accounts_pane::ACCOUNTS_PANEL_ID,
             "goa-panel-symbolic",
-            accounts_pane::ACCOUNTS_PANEL_TITLE,
+            t("settings_main.nav_accounts"),
         ),
         (
             wallet_pane::WALLET_PANEL_ID,
             "auth-smartcard-symbolic",
-            wallet_pane::WALLET_PANEL_TITLE,
+            t("settings_main.nav_wallet"),
         ),
-        ("keyboard", "input-keyboard-symbolic", "Teclado"),
+        ("keyboard", "input-keyboard-symbolic", t("settings_main.nav_keyboard")),
         (
             mouse_pane::MOUSE_PANEL_ID,
             "input-mouse-symbolic",
-            mouse_pane::MOUSE_PANEL_TITLE,
+            t("settings_main.nav_mouse"),
         ),
         (
             trackpad_pane::TRACKPAD_PANEL_ID,
             "input-touchpad-symbolic",
-            trackpad_pane::TRACKPAD_PANEL_TITLE,
+            t("settings_main.nav_trackpad"),
         ),
         (
             printers_pane::PRINTERS_PANEL_ID,
             "printer-symbolic",
-            printers_pane::PRINTERS_PANEL_TITLE,
+            t("settings_main.nav_printers"),
         ),
     ];
 
@@ -807,34 +958,34 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                 btn.set_visible(true);
             } else {
                 let matches = id.contains(&query) || match id.as_str() {
-                    "wifi" => "wi-fi wifi red inalambrica internet redes",
-                    "bluetooth" => "bluetooth dispositivos audio auriculares teclado raton inalambrico emparejar",
-                    "network" => "red network ethernet puente thunderbolt firewall firewalld servicios ubicaciones",
-                    "vpn" => "vpn wireguard openvpn ipsec ikev2 l2tp cisco red privada",
-                    "battery" => "bateria battery energia recarga condicion ciclos ahorro sdr hdr reposo",
-                    "displays" => "pantallas monitor resolucion ppi truesize",
-                    "wallpaper" => "fondo pantalla wallpaper imagen",
-                    "keyboard" => "teclado distribucion lenguaje idioma xkb repeticion brillo atajos sustituciones dictado microfono fuentes entrada",
-                    "mouse" => "mouse raton puntero cursor velocidad desplazamiento natural clic secundario zurdo diestro aceleracion avanzado zoom bluetooth gestos",
-                    "trackpad" => "trackpad touchpad panel tactil cursor velocidad clic secundario presionar desplazamiento natural zoom girar gestos espacios mission control expose escritorio apps bluetooth",
-                    "printers" => "impresoras escaneres escáneres imprimir fax papel carta a4 cups sane cola agregar ip ipp usb",
-                    "appearance" => "aspecto tema oscuro claro cursor",
-                    "menubar" => "barra de menus menubar centro de control reloj bateria spotlight bluetooth airdrop enfoque pantalla sonido clima",
-                    "dock" => "escritorio dock organizador visual widgets navegador ventanas mosaico mission control esquinas activas atajos aladino",
-                    "siri" => "pip siri asistente voz inteligencia chatgpt extension consulta visual sugerencias idioma respuestas",
-                    "spotlight" => "canopy spotlight busqueda aplicaciones archivos carpetas portapapeles privacidad",
-                    "notifications" => "notificaciones avisos tiras alertas banners sonidos previsualizar centro apps",
-                    "sound" => "sonido volumen audio alerta salida entrada microfono bocinas balance silencio efectos",
-                    "focus" => "enfoque focus no molestar dnd silencio concentracion interrupciones horario",
-                    "screentime" => "tiempo en pantalla screentime limites horario uso actividad apps sitios permitir siempre contenido privacidad comunicacion codigo pin parental",
-                    "lockscreen" => "pantalla bloqueada lockscreen bloqueo contrasena contraseña pistas mensaje reposo reiniciar apagar protector inactividad usuario",
-                    "privacy" => "privacidad seguridad privacy security localizacion camara microfono archivos disco filevault luks accesorios usb analisis mejoras hermetico flatpak permisos",
-                    "biometrics" => "biometria biometría touch id touchid huella digital fingerprint fprintd contrasena contraseña cambiar pam desbloqueo",
-                    "users" => "usuarios grupos cuentas administracion estandar invitado inicio sesion automatico gdm red agregar",
-                    "accounts" => "cuentas internet online google icloud nextcloud owncloud microsoft exchange correo imap caldav carddav goa nube",
-                    "wallet" => "wallet cartera pagos apple pay tarjeta credito debito autorrelleno domicilio envio correo telefono pedidos",
-                    "about" => "general acerca sistema procesador ram version informacion actualizacion almacenamiento airdrop compartir disco arranque inicio extensiones fecha hora idioma region time machine",
-                    "accessibility" => "accesibilidad accessibility vision voiceover orca zoom pantalla contraste movimiento voz teclado puntero subtitulos audio",
+                    "wifi" => "wi-fi wifi red inalambrica wireless internet redes networks",
+                    "bluetooth" => "bluetooth dispositivos devices audio auriculares headphones teclado keyboard raton mouse inalambrico wireless emparejar pair",
+                    "network" => "red network ethernet puente bridge thunderbolt firewall firewalld servicios services ubicaciones locations",
+                    "vpn" => "vpn wireguard openvpn ipsec ikev2 l2tp cisco red privada private network",
+                    "battery" => "bateria battery energia power energy recarga charge condicion health ciclos cycles ahorro low power sdr hdr reposo sleep",
+                    "displays" => "pantallas displays monitor screen resolucion resolution ppi truesize brightness brillo refresh",
+                    "wallpaper" => "fondo pantalla wallpaper background imagen picture photo color",
+                    "keyboard" => "teclado keyboard distribucion layout lenguaje idioma language xkb repeticion repeat brillo brightness atajos shortcuts sustituciones text replacement dictado dictation microfono microphone fuentes entrada input sources",
+                    "mouse" => "mouse raton puntero pointer cursor velocidad speed desplazamiento natural scrolling clic secundario secondary click zurdo diestro aceleracion acceleration avanzado advanced zoom bluetooth gestos gestures",
+                    "trackpad" => "trackpad touchpad panel tactil cursor velocidad speed clic secundario secondary click presionar tap desplazamiento natural scrolling zoom girar rotate gestos gestures espacios spaces mission control expose escritorio desktop apps bluetooth",
+                    "printers" => "impresoras printers escaneres escáneres scanners imprimir print fax papel paper carta letter a4 cups sane cola queue agregar add ip ipp usb",
+                    "appearance" => "aspecto appearance tema theme oscuro dark claro light cursor pointer accent color liquid glass",
+                    "menubar" => "barra de menus menu bar menubar centro de control control center reloj clock bateria battery spotlight canopy bluetooth airdrop enfoque focus pantalla display sonido sound clima weather",
+                    "dock" => "escritorio desktop dock organizador visual stage manager widgets navegador browser ventanas windows mosaico tiling mission control esquinas activas hot corners atajos shortcuts aladino genie",
+                    "siri" => "pip siri asistente assistant voz voice inteligencia intelligence chatgpt extension consulta visual visual lookup sugerencias suggestions idioma language respuestas responses",
+                    "spotlight" => "canopy spotlight busqueda search aplicaciones apps archivos files carpetas folders portapapeles clipboard privacidad privacy",
+                    "notifications" => "notificaciones notifications avisos alerts tiras banners sonidos sounds previsualizar previews centro center apps",
+                    "sound" => "sonido sound volumen volume audio alerta alert salida output entrada input microfono microphone bocinas speakers balance silencio mute efectos effects",
+                    "focus" => "enfoque focus no molestar do not disturb dnd silencio quiet concentracion interrupciones interruptions horario schedule",
+                    "screentime" => "tiempo en pantalla screen time screentime limites limits horario downtime uso usage actividad activity apps sitios websites permitir siempre always allowed contenido content privacidad privacy comunicacion communication codigo pin passcode parental",
+                    "lockscreen" => "pantalla bloqueada lock screen lockscreen bloqueo lock contrasena contraseña password pistas hints mensaje message reposo sleep reiniciar restart apagar shutdown protector screensaver inactividad idle usuario user",
+                    "privacy" => "privacidad seguridad privacy security localizacion location camara camera microfono microphone archivos files disco disk filevault luks accesorios usb accessories analisis analytics mejoras improvements hermetico lockdown flatpak permisos permissions",
+                    "biometrics" => "biometria biometría biometrics touch id touchid huella digital fingerprint fprintd contrasena contraseña password cambiar change pam desbloqueo unlock",
+                    "users" => "usuarios users grupos groups cuentas accounts administracion admin estandar standard invitado guest inicio sesion login automatico automatic gdm red network agregar add",
+                    "accounts" => "cuentas internet online accounts google icloud nextcloud owncloud microsoft exchange correo mail imap caldav carddav goa nube cloud",
+                    "wallet" => "wallet cartera pagos pay apple pay tarjeta card credito credit debito debit autorrelleno autofill domicilio address envio shipping correo email telefono phone pedidos orders",
+                    "about" => "general acerca about sistema system procesador processor cpu ram memory version informacion info actualizacion update software almacenamiento storage airdrop compartir sharing disco arranque startup disk inicio login items extensiones extensions fecha hora date time idioma language region locale time machine",
+                    "accessibility" => "accesibilidad accessibility vision voiceover orca zoom pantalla display contraste contrast movimiento motion voz speech teclado keyboard puntero pointer subtitulos captions audio",
                     _ => "",
                 }.contains(&query);
                 btn.set_visible(matches);
@@ -1192,7 +1343,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
 
     let btn_back = Button::builder()
         .icon_name("go-previous-symbolic")
-        .tooltip_text("Atrás (Alt+Izquierda)")
+        .tooltip_text(t("settings_main.nav_back_tooltip"))
         .css_classes(["branches-nav-btn"])
         .has_frame(false)
         .sensitive(false)
@@ -1207,7 +1358,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
 
     let btn_forward = Button::builder()
         .icon_name("go-next-symbolic")
-        .tooltip_text("Adelante (Alt+Derecha)")
+        .tooltip_text(t("settings_main.nav_forward_tooltip"))
         .css_classes(["branches-nav-btn"])
         .has_frame(false)
         .sensitive(false)
@@ -1245,8 +1396,18 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     let start_id = resolve_panel_id(initial_panel);
 
     let all_btns = Rc::new(sidebar_buttons.clone());
-    let nav_history: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(vec![start_id.to_string()]));
-    let nav_index: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
+    let (initial_history, initial_idx) = if is_subsection_panel(start_id) {
+        let parent = section_group(start_id);
+        if parent != start_id {
+            (vec![parent.to_string(), start_id.to_string()], 1usize)
+        } else {
+            (vec![start_id.to_string()], 0usize)
+        }
+    } else {
+        (vec![start_id.to_string()], 0usize)
+    };
+    let nav_history: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(initial_history));
+    let nav_index: Rc<RefCell<usize>> = Rc::new(RefCell::new(initial_idx));
     let current_panel: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
     let select_panel = {
@@ -1271,6 +1432,10 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
             stack_c.set_transition_type(trans_type);
             stack_c.set_transition_duration(trans_ms);
             *cur_panel_c.borrow_mut() = Some(target.to_string());
+            SETTINGS_ACTIVE_PANEL.with(|cell| {
+                *cell.borrow_mut() = Some(target.to_string());
+            });
+            save_last_opened_panel(target);
 
             let sidebar_id = if target == "network-firewall" {
                 "network"
@@ -1315,30 +1480,30 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                 .or_else(|| privacy_pane::privacy_subpanel_title(target).map(str::to_string))
                 .unwrap_or_else(|| {
                     match target {
-                        "wifi" => "Wi-Fi",
-                        "bluetooth" => "Bluetooth",
-                        "network" => "Red",
-                        "network-firewall" => "Firewall",
-                        "vpn" => "VPN",
-                        "battery" => "Batería",
-                        "displays" => "Pantallas",
-                        "wallpaper" => "Fondo de pantalla",
-                        "keyboard" => "Teclado",
-                        "mouse" => mouse_pane::MOUSE_PANEL_TITLE,
-                        "trackpad" => trackpad_pane::TRACKPAD_PANEL_TITLE,
-                        "printers" => printers_pane::PRINTERS_PANEL_TITLE,
-                        "appearance" => "Aspecto",
-                        "menubar" => "Barra de menús",
-                        "dock" => "Escritorio y Dock",
-                        "siri" => siri_pane::SIRI_PANEL_TITLE,
-                        "spotlight" => canopy_pane::CANOPY_PANEL_TITLE,
-                        "sound" => "Sonido",
-                        "lockscreen" => lockscreen_pane::LOCKSCREEN_PANEL_TITLE,
-                        "biometrics" => biometrics_pane::BIOMETRICS_PANEL_TITLE,
-                        "users" => users_pane::USERS_PANEL_TITLE,
-                        "accounts" => accounts_pane::ACCOUNTS_PANEL_TITLE,
-                        "wallet" => wallet_pane::WALLET_PANEL_TITLE,
-                        _ => "Ajustes",
+                        "wifi" => t("settings_main.nav_wifi"),
+                        "bluetooth" => t("settings_main.nav_bluetooth"),
+                        "network" => t("settings_main.nav_network"),
+                        "network-firewall" => t("settings_main.nav_firewall"),
+                        "vpn" => t("settings_main.nav_vpn"),
+                        "battery" => t("settings_main.nav_battery"),
+                        "displays" => t("settings_main.nav_displays"),
+                        "wallpaper" => t("settings_main.nav_wallpaper"),
+                        "keyboard" => t("settings_main.nav_keyboard"),
+                        "mouse" => t("settings_main.nav_mouse"),
+                        "trackpad" => t("settings_main.nav_trackpad"),
+                        "printers" => t("settings_main.nav_printers"),
+                        "appearance" => t("settings_main.nav_appearance"),
+                        "menubar" => t("settings_main.nav_menubar"),
+                        "dock" => t("settings_main.nav_dock"),
+                        "siri" => t("settings_main.nav_siri"),
+                        "spotlight" => t("settings_main.nav_canopy"),
+                        "sound" => t("settings_main.nav_sound"),
+                        "lockscreen" => t("settings_main.nav_lockscreen"),
+                        "biometrics" => t("settings_main.nav_biometrics"),
+                        "users" => t("settings_main.nav_users"),
+                        "accounts" => t("settings_main.nav_accounts"),
+                        "wallet" => t("settings_main.nav_wallet"),
+                        _ => t("settings_main.header_fallback"),
                     }
                     .to_string()
                 });
@@ -1426,6 +1591,12 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         SETTINGS_MODAL_STACK.with(|stack| {
             stack.borrow_mut().clear();
         });
+        SETTINGS_MAIN_WINDOW.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+        SETTINGS_ROOT_OVERLAY.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
     });
 
     // Cerrar el modal anclado superior al pulsar Escape
@@ -1454,6 +1625,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     let split_host = frosted_sidebar::SettingsSplitBox::new(&content_area, &sidebar, &stack);
 
     let root_overlay = Overlay::new();
+    root_overlay.add_css_class("settings-lang-root");
     root_overlay.set_child(Some(&split_host));
     let modal_scrim = GtkBox::builder()
         .name("settings-modal-scrim")
@@ -1465,8 +1637,43 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .build();
     root_overlay.add_overlay(&modal_scrim);
 
+    SETTINGS_MAIN_WINDOW.with(|cell| {
+        *cell.borrow_mut() = Some(window.downgrade());
+    });
+    SETTINGS_ROOT_OVERLAY.with(|cell| {
+        *cell.borrow_mut() = Some(root_overlay.downgrade());
+    });
+
+    let entering_from_lang = i18n::consume_language_transition_flag();
+    if entering_from_lang {
+        root_overlay.add_css_class("settings-lang-in");
+        window.set_opacity(0.0);
+    }
+
     window.set_child(Some(&root_overlay));
     window.present();
+
+    if entering_from_lang {
+        let win_enter = window.clone();
+        let overlay_enter = root_overlay.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(24), move || {
+            overlay_enter.remove_css_class("settings-lang-in");
+            let started = std::time::Instant::now();
+            let duration_ms = 240.0_f64;
+            glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - t).powi(3);
+                win_enter.set_opacity(eased);
+                win_enter.queue_draw();
+                if t >= 1.0 {
+                    win_enter.set_opacity(1.0);
+                    glib::ControlFlow::Break
+                } else {
+                    glib::ControlFlow::Continue
+                }
+            });
+        });
+    }
 
     // Precalentamiento suave en tiempo muerto (solo mientras la ventana siga abierta):
     // construye de a una las secciones ligeras sin sondas de hardware/red para que
@@ -1980,15 +2187,18 @@ pub(crate) fn get_installed_cursor_themes() -> Vec<(String, String, &'static str
                         if name != "default" && found_names.insert(name.to_string()) {
                             let (label, desc) = match name {
                                 "macOS" => (
-                                    "macOS Original",
-                                    "Flecha negra clásica con contorno blanco Apple",
+                                    t("settings_main.cursor_macos_label"),
+                                    t("settings_main.cursor_macos_desc"),
                                 ),
-                                "macOS-White" => {
-                                    ("macOS Blanco", "Variante blanca oficial de Apple")
+                                "macOS-White" => (
+                                    t("settings_main.cursor_macos_white_label"),
+                                    t("settings_main.cursor_macos_white_desc"),
+                                ),
+                                "Adwaita" => ("Adwaita", t("settings_main.cursor_adwaita_desc")),
+                                "AdwaitaLegacy" => {
+                                    ("Adwaita Legacy", t("settings_main.cursor_adwaita_legacy_desc"))
                                 }
-                                "Adwaita" => ("Adwaita", "Tema estándar de GNOME Linux"),
-                                "AdwaitaLegacy" => ("Adwaita Legacy", "Tema clásico de GNOME"),
-                                other => (other, "Tema instalado por el usuario"),
+                                other => (other, t("settings_main.cursor_user_desc")),
                             };
                             themes.push((name.to_string(), label.to_string(), desc));
                         }
@@ -2001,18 +2211,18 @@ pub(crate) fn get_installed_cursor_themes() -> Vec<(String, String, &'static str
     if themes.is_empty() {
         themes.push((
             "macOS".to_string(),
-            "macOS Original".to_string(),
-            "Flecha negra clásica con contorno blanco Apple",
+            t("settings_main.cursor_macos_label").to_string(),
+            t("settings_main.cursor_macos_desc"),
         ));
         themes.push((
             "macOS-White".to_string(),
-            "macOS Blanco".to_string(),
-            "Variante blanca oficial de Apple",
+            t("settings_main.cursor_macos_white_label").to_string(),
+            t("settings_main.cursor_macos_white_desc"),
         ));
         themes.push((
             "Adwaita".to_string(),
             "Adwaita".to_string(),
-            "Tema estándar de GNOME Linux",
+            t("settings_main.cursor_adwaita_desc"),
         ));
     }
 
@@ -2057,13 +2267,13 @@ pub(crate) fn get_installed_gtk_themes() -> Vec<(String, String, &'static str)> 
     vec![
         (
             "Adwaita-Dark".to_string(),
-            "Adwaita macOS Oscuro".to_string(),
-            "Estilo macOS Sonoma oscuro con semáforos integrados y recortes Squircle",
+            t("settings_main.gtk_dark_label").to_string(),
+            t("settings_main.gtk_dark_desc"),
         ),
         (
             "Adwaita-Light".to_string(),
-            "Adwaita macOS Claro".to_string(),
-            "Estilo macOS Sonoma claro con semáforos integrados y recortes Squircle",
+            t("settings_main.gtk_light_label").to_string(),
+            t("settings_main.gtk_light_desc"),
         ),
     ]
 }
@@ -2247,6 +2457,7 @@ mod tests {
 
     #[test]
     fn gtk_ui_smoke_checks() {
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         if gtk4::init().is_err() {
             return;
         }
@@ -2462,5 +2673,41 @@ mod tests {
         assert_eq!(resolve_panel_id("sound"), "sound");
         assert_eq!(resolve_panel_id("sonido"), "sound");
         assert_eq!(resolve_panel_id("audio"), "sound");
+    }
+
+    #[test]
+    fn persists_and_restores_last_opened_panel_cleanly() {
+        let dir =
+            std::env::temp_dir().join(format!("malus-settings-state-test-{}", std::process::id()));
+        let path = dir.join("settings-state.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Sin archivo guardado vuelve al panel por defecto
+        assert_eq!(load_last_opened_panel_from(&path), DEFAULT_SETTINGS_PANEL);
+
+        // Guarda y restaura un subpanel válido
+        save_last_opened_panel_to(&path, "general-locale").expect("save settings state");
+        assert_eq!(load_last_opened_panel_from(&path), "general-locale");
+
+        // Subpaneles dependientes de contexto volátil se normalizan a su sección padre
+        save_last_opened_panel_to(&path, notifications_pane::NOTIFICATIONS_APP_SUBPANEL_ID)
+            .expect("save notifications app subpanel");
+        assert_eq!(
+            load_last_opened_panel_from(&path),
+            notifications_pane::NOTIFICATIONS_PANEL_ID
+        );
+
+        save_last_opened_panel_to(&path, focus_pane::FOCUS_DETAIL_SUBPANEL_ID)
+            .expect("save focus detail subpanel");
+        assert_eq!(
+            load_last_opened_panel_from(&path),
+            focus_pane::FOCUS_PANEL_ID
+        );
+
+        // Alias conocidos se resuelven a su identificador canónico
+        save_last_opened_panel_to(&path, "sonido").expect("save alias");
+        assert_eq!(load_last_opened_panel_from(&path), "sound");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

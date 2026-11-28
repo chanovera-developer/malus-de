@@ -1,4 +1,5 @@
 use gio::prelude::FileExt;
+use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -60,35 +61,12 @@ pub enum UndoEntry {
 
 impl UndoEntry {
     pub fn description(&self, es: bool) -> &'static str {
+        let lang = if es { Language::Es } else { Language::En };
         match self {
-            UndoEntry::Rename { .. } => {
-                if es {
-                    "Deshacer renombrado"
-                } else {
-                    "Undo Rename"
-                }
-            }
-            UndoEntry::Moves { .. } => {
-                if es {
-                    "Deshacer movimiento"
-                } else {
-                    "Undo Move"
-                }
-            }
-            UndoEntry::CreatedPaths { .. } => {
-                if es {
-                    "Deshacer creación/copia"
-                } else {
-                    "Undo Copy/Create"
-                }
-            }
-            UndoEntry::Trashed { .. } => {
-                if es {
-                    "Deshacer mover a papelera"
-                } else {
-                    "Undo Move to Trash"
-                }
-            }
+            UndoEntry::Rename { .. } => t_for(lang, "branches.jobs.undo_rename"),
+            UndoEntry::Moves { .. } => t_for(lang, "branches.jobs.undo_move"),
+            UndoEntry::CreatedPaths { .. } => t_for(lang, "branches.jobs.undo_create_copy"),
+            UndoEntry::Trashed { .. } => t_for(lang, "branches.jobs.undo_trash"),
         }
     }
 }
@@ -122,62 +100,40 @@ pub enum JobRequest {
 
 impl JobRequest {
     pub fn title(&self, es: bool) -> String {
+        let lang = if es { Language::Es } else { Language::En };
         match self {
             JobRequest::Copy { sources, .. } => {
-                if es {
-                    format!("Copiando {} elemento(s)", sources.len())
-                } else {
-                    format!("Copying {} item(s)", sources.len())
-                }
+                let count = sources.len().to_string();
+                tf_for(lang, "branches.jobs.copying", &[("count", &count)])
             }
             JobRequest::Move { sources, .. } => {
-                if es {
-                    format!("Moviendo {} elemento(s)", sources.len())
-                } else {
-                    format!("Moving {} item(s)", sources.len())
-                }
+                let count = sources.len().to_string();
+                tf_for(lang, "branches.jobs.moving", &[("count", &count)])
             }
             JobRequest::Duplicate { sources } => {
-                if es {
-                    format!("Duplicando {} elemento(s)", sources.len())
-                } else {
-                    format!("Duplicating {} item(s)", sources.len())
-                }
+                let count = sources.len().to_string();
+                tf_for(lang, "branches.jobs.duplicating", &[("count", &count)])
             }
             JobRequest::Trash { sources } => {
-                if es {
-                    format!("Moviendo {} a la Papelera", sources.len())
-                } else {
-                    format!("Moving {} to Trash", sources.len())
-                }
+                let count = sources.len().to_string();
+                tf_for(lang, "branches.jobs.trashing", &[("count", &count)])
             }
             JobRequest::Compress {
                 sources, format, ..
             } => {
-                if es {
-                    format!(
-                        "Comprimiendo {} elemento(s) (.{})",
-                        sources.len(),
-                        format.extension()
-                    )
-                } else {
-                    format!(
-                        "Compressing {} item(s) (.{})",
-                        sources.len(),
-                        format.extension()
-                    )
-                }
+                let count = sources.len().to_string();
+                tf_for(
+                    lang,
+                    "branches.jobs.compressing",
+                    &[("count", &count), ("ext", format.extension())],
+                )
             }
             JobRequest::Extract { archive, .. } => {
                 let name = archive
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "archivo".to_string());
-                if es {
-                    format!("Extrayendo {}", name)
-                } else {
-                    format!("Extracting {}", name)
-                }
+                    .unwrap_or_else(|| t_for(lang, "branches.jobs.default_file_name").to_string());
+                tf_for(lang, "branches.jobs.extracting", &[("name", &name)])
             }
         }
     }
@@ -365,7 +321,7 @@ fn resolve_target_with_conflict(
 ) -> Result<Option<PathBuf>, String> {
     let file_name = src
         .file_name()
-        .ok_or_else(|| "Nombre de archivo inválido".to_string())?;
+        .ok_or_else(|| t("branches.jobs.err_invalid_filename").to_string())?;
     let target = dest_folder.join(file_name);
     if target.symlink_metadata().is_err() {
         return Ok(Some(target));
@@ -395,9 +351,19 @@ fn remove_existing_path(path: &Path) -> Result<(), String> {
         return Ok(());
     };
     if meta.is_dir() && !meta.file_type().is_symlink() {
-        fs::remove_dir_all(path).map_err(|e| format!("No se pudo reemplazar carpeta: {}", e))
+        fs::remove_dir_all(path).map_err(|e| {
+            tf(
+                "branches.jobs.err_replace_folder",
+                &[("error", &e.to_string())],
+            )
+        })
     } else {
-        fs::remove_file(path).map_err(|e| format!("No se pudo reemplazar archivo: {}", e))
+        fs::remove_file(path).map_err(|e| {
+            tf(
+                "branches.jobs.err_replace_file",
+                &[("error", &e.to_string())],
+            )
+        })
     }
 }
 
@@ -407,26 +373,52 @@ fn copy_file_chunked(
     dest: &Path,
     label: &str,
 ) -> Result<(), String> {
-    let mut reader =
-        fs::File::open(src).map_err(|e| format!("No se pudo abrir '{}': {}", src.display(), e))?;
-    let mut writer = fs::File::create(dest)
-        .map_err(|e| format!("No se pudo crear '{}': {}", dest.display(), e))?;
+    let mut reader = fs::File::open(src).map_err(|e| {
+        tf(
+            "branches.jobs.err_open_path",
+            &[
+                ("path", &src.display().to_string()),
+                ("error", &e.to_string()),
+            ],
+        )
+    })?;
+    let mut writer = fs::File::create(dest).map_err(|e| {
+        tf(
+            "branches.jobs.err_create_path",
+            &[
+                ("path", &dest.display().to_string()),
+                ("error", &e.to_string()),
+            ],
+        )
+    })?;
     let mut buf = vec![0u8; COPY_BUF_SIZE];
     loop {
         if ctx.is_cancelled() {
             drop(writer);
             let _ = fs::remove_file(dest);
-            return Err("Operación cancelada".to_string());
+            return Err(t("branches.jobs.err_cancelled").to_string());
         }
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("Error leyendo '{}': {}", src.display(), e))?;
+        let n = reader.read(&mut buf).map_err(|e| {
+            tf(
+                "branches.jobs.err_read_path",
+                &[
+                    ("path", &src.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        })?;
         if n == 0 {
             break;
         }
-        writer
-            .write_all(&buf[..n])
-            .map_err(|e| format!("Error escribiendo '{}': {}", dest.display(), e))?;
+        writer.write_all(&buf[..n]).map_err(|e| {
+            tf(
+                "branches.jobs.err_write_path",
+                &[
+                    ("path", &dest.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        })?;
         ctx.done_bytes = ctx.done_bytes.saturating_add(n as u64);
         ctx.emit_progress(label);
     }
@@ -440,10 +432,17 @@ fn copy_file_chunked(
 
 fn copy_tree_chunked(ctx: &mut JobContext<'_>, src: &Path, dest: &Path) -> Result<(), String> {
     if ctx.is_cancelled() {
-        return Err("Operación cancelada".to_string());
+        return Err(t("branches.jobs.err_cancelled").to_string());
     }
-    let meta = fs::symlink_metadata(src)
-        .map_err(|e| format!("Error leyendo '{}': {}", src.display(), e))?;
+    let meta = fs::symlink_metadata(src).map_err(|e| {
+        tf(
+            "branches.jobs.err_read_path",
+            &[
+                ("path", &src.display().to_string()),
+                ("error", &e.to_string()),
+            ],
+        )
+    })?;
     let name = src
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -452,10 +451,24 @@ fn copy_tree_chunked(ctx: &mut JobContext<'_>, src: &Path, dest: &Path) -> Resul
     if meta.file_type().is_symlink() {
         #[cfg(unix)]
         {
-            let link_target = fs::read_link(src)
-                .map_err(|e| format!("No se pudo leer enlace '{}': {}", src.display(), e))?;
-            std::os::unix::fs::symlink(&link_target, dest)
-                .map_err(|e| format!("No se pudo crear enlace '{}': {}", dest.display(), e))?;
+            let link_target = fs::read_link(src).map_err(|e| {
+                tf(
+                    "branches.jobs.err_read_symlink",
+                    &[
+                        ("path", &src.display().to_string()),
+                        ("error", &e.to_string()),
+                    ],
+                )
+            })?;
+            std::os::unix::fs::symlink(&link_target, dest).map_err(|e| {
+                tf(
+                    "branches.jobs.err_create_symlink",
+                    &[
+                        ("path", &dest.display().to_string()),
+                        ("error", &e.to_string()),
+                    ],
+                )
+            })?;
         }
         ctx.done_items += 1;
         ctx.emit_progress(&name);
@@ -463,12 +476,26 @@ fn copy_tree_chunked(ctx: &mut JobContext<'_>, src: &Path, dest: &Path) -> Resul
     }
 
     if meta.is_dir() {
-        fs::create_dir_all(dest)
-            .map_err(|e| format!("No se pudo crear carpeta '{}': {}", dest.display(), e))?;
+        fs::create_dir_all(dest).map_err(|e| {
+            tf(
+                "branches.jobs.err_create_folder_path",
+                &[
+                    ("path", &dest.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        })?;
         ctx.done_items += 1;
         ctx.emit_progress(&name);
-        let entries = fs::read_dir(src)
-            .map_err(|e| format!("No se pudo leer carpeta '{}': {}", src.display(), e))?;
+        let entries = fs::read_dir(src).map_err(|e| {
+            tf(
+                "branches.jobs.err_read_folder_path",
+                &[
+                    ("path", &src.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        })?;
         for entry in entries.flatten() {
             copy_tree_chunked(ctx, &entry.path(), &dest.join(entry.file_name()))?;
         }
@@ -705,11 +732,9 @@ fn unique_archive_path(sources: &[PathBuf], dest_dir: &Path, format: ArchiveForm
             .file_stem()
             .or_else(|| sources[0].file_name())
             .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Archivo".to_string())
-    } else if malus_de_common::is_spanish_locale() {
-        "Archivo".to_string()
+            .unwrap_or_else(|| t("branches.jobs.default_archive_name").to_string())
     } else {
-        "Archive".to_string()
+        t("branches.jobs.default_archive_name").to_string()
     };
     let ext = format.extension();
     let mut candidate = dest_dir.join(format!("{}.{}", base, ext));
@@ -730,13 +755,18 @@ fn run_command_cancellable(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("No se pudo iniciar comando: {}", e))?;
+        .map_err(|e| {
+            tf(
+                "branches.jobs.err_spawn_cmd",
+                &[("error", &e.to_string())],
+            )
+        })?;
 
     loop {
         if ctx.is_cancelled() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Operación cancelada".to_string());
+            return Err(t("branches.jobs.err_cancelled").to_string());
         }
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -749,7 +779,10 @@ fn run_command_cancellable(
                 }
                 let trimmed = stderr_msg.trim();
                 return Err(if trimmed.is_empty() {
-                    format!("El comando terminó con código {}", status)
+                    tf(
+                        "branches.jobs.err_cmd_status",
+                        &[("status", &status.to_string())],
+                    )
                 } else {
                     trimmed.to_string()
                 });
@@ -758,7 +791,12 @@ fn run_command_cancellable(
                 ctx.emit_progress(current_label);
                 std::thread::sleep(std::time::Duration::from_millis(60));
             }
-            Err(e) => return Err(format!("Error supervisando proceso: {}", e)),
+            Err(e) => {
+                return Err(tf(
+                    "branches.jobs.err_watch_process",
+                    &[("error", &e.to_string())],
+                ))
+            }
         }
     }
 }
@@ -793,7 +831,7 @@ fn execute_compress_job(
         }
     }
     if rel_names.is_empty() {
-        return Err("No hay elementos válidos para comprimir".to_string());
+        return Err(t("branches.jobs.err_no_items_compress").to_string());
     }
 
     let mut cmd = match format {
@@ -874,9 +912,14 @@ fn validate_archive_before_extract(archive: &Path, lower: &str) -> Result<(), St
             .args(["-Z1", "--"])
             .arg(archive)
             .output()
-            .map_err(|e| format!("No se pudo inspeccionar archivo zip: {e}"))?;
+            .map_err(|e| {
+                tf(
+                    "branches.jobs.err_inspect_zip",
+                    &[("error", &e.to_string())],
+                )
+            })?;
         if !out.status.success() {
-            return Err("No se pudo validar el contenido del archivo zip".to_string());
+            return Err(t("branches.jobs.err_validate_zip").to_string());
         }
         String::from_utf8_lossy(&out.stdout)
             .lines()
@@ -887,9 +930,14 @@ fn validate_archive_before_extract(archive: &Path, lower: &str) -> Result<(), St
             .args(["l", "-slt", "--"])
             .arg(archive)
             .output()
-            .map_err(|e| format!("No se pudo inspeccionar archivo 7z: {e}"))?;
+            .map_err(|e| {
+                tf(
+                    "branches.jobs.err_inspect_7z",
+                    &[("error", &e.to_string())],
+                )
+            })?;
         if !out.status.success() {
-            return Err("No se pudo validar el contenido del archivo 7z".to_string());
+            return Err(t("branches.jobs.err_validate_7z").to_string());
         }
         let mut parsed = Vec::new();
         let mut seen_header_sep = false;
@@ -910,9 +958,14 @@ fn validate_archive_before_extract(archive: &Path, lower: &str) -> Result<(), St
             .args(["--force-local", "-tf"])
             .arg(archive)
             .output()
-            .map_err(|e| format!("No se pudo inspeccionar archivo tar: {e}"))?;
+            .map_err(|e| {
+                tf(
+                    "branches.jobs.err_inspect_tar",
+                    &[("error", &e.to_string())],
+                )
+            })?;
         if !out.status.success() {
-            return Err("No se pudo validar el contenido del archivo tar".to_string());
+            return Err(t("branches.jobs.err_validate_tar").to_string());
         }
         String::from_utf8_lossy(&out.stdout)
             .lines()
@@ -922,9 +975,9 @@ fn validate_archive_before_extract(archive: &Path, lower: &str) -> Result<(), St
 
     for entry in entries {
         if !is_safe_archive_entry_path(&entry) {
-            return Err(format!(
-                "Archivo comprimido rechazado por ruta insegura (posible path traversal): {}",
-                entry
+            return Err(tf(
+                "branches.jobs.err_unsafe_archive_path",
+                &[("entry", &entry)],
             ));
         }
     }
@@ -932,23 +985,39 @@ fn validate_archive_before_extract(archive: &Path, lower: &str) -> Result<(), St
 }
 
 fn verify_extracted_tree_safe(root: &Path) -> Result<(), String> {
-    let canonical_root = fs::canonicalize(root)
-        .map_err(|e| format!("No se pudo resolver directorio de extracción: {e}"))?;
+    let canonical_root = fs::canonicalize(root).map_err(|e| {
+        tf(
+            "branches.jobs.err_resolve_extract_dir",
+            &[("error", &e.to_string())],
+        )
+    })?;
     let mut stack = vec![canonical_root.clone()];
     while let Some(dir) = stack.pop() {
-        let rd = fs::read_dir(&dir)
-            .map_err(|e| format!("Error validando árbol extraído: {e}"))?;
+        let rd = fs::read_dir(&dir).map_err(|e| {
+            tf(
+                "branches.jobs.err_validate_extracted",
+                &[("error", &e.to_string())],
+            )
+        })?;
         for entry in rd.flatten() {
             let p = entry.path();
-            let meta = fs::symlink_metadata(&p)
-                .map_err(|e| format!("Error inspeccionando metadatos extraídos: {e}"))?;
+            let meta = fs::symlink_metadata(&p).map_err(|e| {
+                tf(
+                    "branches.jobs.err_inspect_extracted_meta",
+                    &[("error", &e.to_string())],
+                )
+            })?;
             if meta.file_type().is_symlink() {
-                let target = fs::read_link(&p)
-                    .map_err(|e| format!("Error leyendo enlace simbólico extraído: {e}"))?;
+                let target = fs::read_link(&p).map_err(|e| {
+                    tf(
+                        "branches.jobs.err_read_extracted_symlink",
+                        &[("error", &e.to_string())],
+                    )
+                })?;
                 if target.is_absolute() {
-                    return Err(format!(
-                        "Enlace simbólico absoluto rechazado en archivo comprimido: {}",
-                        p.display()
+                    return Err(tf(
+                        "branches.jobs.err_abs_symlink_rejected",
+                        &[("path", &p.display().to_string())],
                     ));
                 }
                 let parent = p.parent().unwrap_or(&canonical_root);
@@ -966,9 +1035,9 @@ fn verify_extracted_tree_safe(root: &Path) -> Result<(), String> {
                     acc
                 });
                 if !resolved.starts_with(&canonical_root) {
-                    return Err(format!(
-                        "Enlace simbólico fuera del directorio destino rechazado: {}",
-                        p.display()
+                    return Err(tf(
+                        "branches.jobs.err_escape_symlink_rejected",
+                        &[("path", &p.display().to_string())],
                     ));
                 }
             } else if meta.is_dir() {
@@ -985,7 +1054,7 @@ fn execute_extract_job(
     dest_dir: &Path,
 ) -> Result<JobOutcome, String> {
     if !archive.is_file() {
-        return Err("Archivo comprimido no encontrado".to_string());
+        return Err(t("branches.jobs.err_archive_not_found").to_string());
     }
     let archive_name = archive
         .file_name()
@@ -998,8 +1067,12 @@ fn execute_extract_job(
     validate_archive_before_extract(archive, &lower)?;
 
     let tmp_dir = dest_dir.join(format!(".branches_extract_{}", ctx.id));
-    fs::create_dir_all(&tmp_dir)
-        .map_err(|e| format!("No se pudo preparar extracción temporal: {}", e))?;
+    fs::create_dir_all(&tmp_dir).map_err(|e| {
+        tf(
+            "branches.jobs.err_prepare_extract",
+            &[("error", &e.to_string())],
+        )
+    })?;
 
     let cmd = if lower.ends_with(".zip") {
         let mut c = std::process::Command::new("unzip");
@@ -1039,7 +1112,12 @@ fn execute_extract_job(
     }
 
     let extracted_entries: Vec<PathBuf> = fs::read_dir(&tmp_dir)
-        .map_err(|e| format!("Error leyendo contenido extraído: {}", e))?
+        .map_err(|e| {
+            tf(
+                "branches.jobs.err_read_extracted",
+                &[("error", &e.to_string())],
+            )
+        })?
         .flatten()
         .map(|e| e.path())
         .collect();
@@ -1083,13 +1161,18 @@ pub fn apply_undo_entry(entry: UndoEntry) -> Result<Vec<PathBuf>, String> {
     match entry {
         UndoEntry::Rename { from, to } => {
             if !to.exists() && to.symlink_metadata().is_err() {
-                return Err("El elemento a deshacer ya no existe".to_string());
+                return Err(t("branches.jobs.err_undo_missing").to_string());
             }
             if from.exists() || from.symlink_metadata().is_ok() {
-                return Err("Ya existe un elemento en el nombre original".to_string());
+                return Err(t("branches.jobs.err_undo_conflict").to_string());
             }
             let is_dir = to.is_dir();
-            fs::rename(&to, &from).map_err(|e| format!("Error al deshacer renombrado: {}", e))?;
+            fs::rename(&to, &from).map_err(|e| {
+                tf(
+                    "branches.jobs.err_undo_rename",
+                    &[("error", &e.to_string())],
+                )
+            })?;
             if let Ok(mut conn) = crate::db::open_db() {
                 let _ = crate::db::rename_item_metadata(&mut conn, &to, &from, is_dir);
             }
@@ -1232,7 +1315,12 @@ mod tests {
         let comp = finished.expect("Debe terminar el trabajo");
         assert!(comp.changed);
         assert!(comp.error.is_none());
-        let copy_path = dst_dir.join("nota copia.txt");
+        let copy_name = comp.select_name.as_deref().expect("Debe devolver nombre de copia");
+        assert!(
+            copy_name == "nota copia.txt" || copy_name == "nota copy.txt",
+            "Nombre de copia inesperado: {copy_name}"
+        );
+        let copy_path = dst_dir.join(copy_name);
         assert!(copy_path.exists());
         assert_eq!(fs::read(&existing_dst).unwrap(), b"contenido viejo");
         assert_eq!(fs::read(&copy_path).unwrap(), b"contenido nuevo");

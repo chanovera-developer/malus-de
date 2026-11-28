@@ -1,0 +1,32 @@
+# Catálogo ES: dock
+
+[dock]
+window_title = "Malus DE Dock"
+switcher_title = "Selector de aplicaciones de Malus DE"
+
+app_system_settings = "Ajustes del Sistema"
+app_files = "Archivos"
+app_text_editor = "Editor de Texto"
+app_calculator = "Calculadora"
+
+action_new_window = "Abrir nueva ventana"
+action_incognito = "Abrir en modo incógnito"
+action_new_empty_window = "Abrir nueva ventana vacía"
+
+trash = "Papelera"
+trash_open = "Abrir en Branches"
+trash_empty = "Vaciar Papelera"
+
+menu_bring_to_front = "Traer al frente"
+menu_open = "Abrir"
+menu_show_window = "Mostrar: {title}"
+menu_move_left = "Mover a la izquierda"
+menu_move_right = "Mover a la derecha"
+menu_remove_from_dock = "Eliminar del Dock"
+menu_keep_in_dock = "Mantener en el Dock"
+menu_clear_badge = "Limpiar globo de notificaciones"
+menu_force_quit = "Forzar salida"
+
+downloads = "Descargas"
+downloaded_file = "Archivo descargado"
+download_completed = "Descarga completada"

@@ -10,6 +10,7 @@ use gtk4::{
     Label, Orientation, Overflow, Overlay, Picture, PolicyType, PropagationPhase, ScrolledWindow,
     Separator, Spinner, TextView, Window, WindowHandle,
 };
+use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::fs;
@@ -867,37 +868,30 @@ fn default_open_app_name(path: &Path) -> Option<String> {
 }
 
 fn format_open_pill_label(path: &Path, compact: bool, es: bool) -> String {
+    let lang = if es { Language::Es } else { Language::En };
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     let app_name = default_open_app_name(path).unwrap_or_else(|| {
         if is_image_extension(&ext) || ext == "pdf" {
-            if es {
-                "Vista Previa".to_string()
-            } else {
-                "Preview".to_string()
-            }
-        } else if es {
-            "Abrir".to_string()
+            t_for(lang, "branches.quick_look.preview_app").to_string()
         } else {
-            "Open".to_string()
+            t_for(lang, "branches.quick_look.open").to_string()
         }
     });
     if compact {
         if app_name.chars().count() > 16 {
-            if es {
-                "Abrir".to_string()
-            } else {
-                "Open".to_string()
-            }
+            t_for(lang, "branches.quick_look.open").to_string()
         } else {
             app_name
         }
-    } else if es {
-        format!("Abrir con {app_name}")
     } else {
-        format!("Open with {app_name}")
+        tf_for(
+            lang,
+            "branches.quick_look.open_with_app",
+            &[("app", &app_name)],
+        )
     }
 }
 
@@ -1751,11 +1745,7 @@ impl QuickLook {
             .can_focus(false)
             .valign(Align::Center)
             .css_classes(["branches-quicklook-close-btn", "branches-quicklook-hud-btn"])
-            .tooltip_text(if es {
-                "Cerrar Vista Rápida (Espacio / Esc)"
-            } else {
-                "Close Quick Look (Space / Esc)"
-            })
+            .tooltip_text(t("branches.quick_look.close_tooltip"))
             .build();
         let ql_close = self.clone();
         close_btn.connect_clicked(move |_| ql_close.close());
@@ -1769,11 +1759,7 @@ impl QuickLook {
             .can_focus(false)
             .valign(Align::Center)
             .css_classes(["branches-quicklook-hud-btn"])
-            .tooltip_text(if es {
-                "Ampliar / restaurar"
-            } else {
-                "Expand / Restore"
-            })
+            .tooltip_text(t("branches.quick_look.expand_tooltip"))
             .build();
         {
             let ql_exp = self.clone();
@@ -1802,11 +1788,7 @@ impl QuickLook {
             .valign(Align::Center)
             .visible(is_img)
             .css_classes(["branches-quicklook-icon-btn"])
-            .tooltip_text(if es {
-                "Girar a la izquierda"
-            } else {
-                "Rotate Left"
-            })
+            .tooltip_text(t("branches.quick_look.rotate_left_tooltip"))
             .build();
         {
             let ql_rot = self.clone();
@@ -1823,7 +1805,7 @@ impl QuickLook {
             .can_focus(false)
             .valign(Align::Center)
             .css_classes(["branches-quicklook-icon-btn"])
-            .tooltip_text(if es { "Compartir" } else { "Share" })
+            .tooltip_text(t("branches.quick_look.share_tooltip"))
             .build();
         {
             let p_share = self.open_btn_path.clone();
@@ -1979,14 +1961,16 @@ fn is_archive_extension(ext: &str) -> bool {
 }
 
 fn is_text_preview_candidate(ext: &str, kind_str: &str) -> bool {
+    let kind_lower = kind_str.to_lowercase();
     [
         "rs", "toml", "json", "md", "txt", "sh", "c", "cpp", "h", "py", "js", "ts", "html", "css",
         "yaml", "yml", "xml", "ini", "conf", "log",
     ]
     .iter()
     .any(|e| *e == ext)
-        || kind_str.to_lowercase().contains("texto")
-        || kind_str.to_lowercase().contains("código")
+        || kind_lower.contains("text")
+        || kind_lower.contains("código")
+        || kind_lower.contains("code")
 }
 
 fn needs_background_preview(ext: &str, kind_str: &str) -> bool {
@@ -2719,17 +2703,21 @@ fn create_pdf_preview_from_frame(
             .has_frame(false)
             .can_focus(false)
             .sensitive(false)
-            .tooltip_text("Página anterior (Re Pág)")
+            .tooltip_text(t("branches.quick_look.prev_page_tooltip"))
             .build();
+        let total_str = total_pages.to_string();
         let page_lbl = Label::builder()
-            .label(&format!("Página 1 de {}", total_pages))
+            .label(tf(
+                "branches.quick_look.page_of",
+                &[("page", "1"), ("total", &total_str)],
+            ))
             .css_classes(["caption", "bold"])
             .build();
         let next_btn = Button::builder()
             .icon_name("go-next-symbolic")
             .has_frame(false)
             .can_focus(false)
-            .tooltip_text("Página siguiente (Av Pág)")
+            .tooltip_text(t("branches.quick_look.next_page_tooltip"))
             .build();
 
         let step_page: PageStepCallback = Rc::new({
@@ -2747,7 +2735,12 @@ fn create_pdf_preview_from_frame(
                     return false;
                 }
                 current_page.set(target);
-                page_lbl.set_label(&format!("Página {} de {}", target, total_pages));
+                let target_str = target.to_string();
+                let total_s = total_pages.to_string();
+                page_lbl.set_label(&tf(
+                    "branches.quick_look.page_of",
+                    &[("page", &target_str), ("total", &total_s)],
+                ));
                 prev_btn.set_sensitive(target > 1);
                 next_btn.set_sensitive(target < total_pages);
 
@@ -3123,7 +3116,7 @@ fn create_video_preview_from_payload(
 
     let play_btn = Button::builder()
         .icon_name("media-playback-stop-symbolic")
-        .label("Detener")
+        .label(t("branches.quick_look.stop"))
         .has_frame(true)
         .can_focus(false)
         .css_classes(["branches-quicklook-btn"])
@@ -3133,7 +3126,7 @@ fn create_video_preview_from_payload(
         .icon_name("audio-volume-high-symbolic")
         .has_frame(false)
         .can_focus(false)
-        .tooltip_text("Silenciar / Activar audio")
+        .tooltip_text(t("branches.quick_look.mute_tooltip"))
         .visible(meta.has_audio)
         .build();
 
@@ -3174,14 +3167,14 @@ fn create_video_preview_from_payload(
             }
             is_playing.set(true);
             play_btn.set_icon_name("media-playback-stop-symbolic");
-            play_btn.set_label("Detener");
+            play_btn.set_label(t("branches.quick_look.stop"));
 
             let is_playing_end = is_playing.clone();
             let play_btn_end = play_btn.clone();
             let on_end: Rc<dyn Fn()> = Rc::new(move || {
                 is_playing_end.set(false);
                 play_btn_end.set_icon_name("media-playback-start-symbolic");
-                play_btn_end.set_label("Reproducir");
+                play_btn_end.set_label(t("branches.quick_look.play"));
             });
 
             let h = spawn_video_playback(
@@ -3221,7 +3214,7 @@ fn create_video_preview_from_payload(
             }
             ip_toggle.set(false);
             pb_toggle.set_icon_name("media-playback-start-symbolic");
-            pb_toggle.set_label("Reproducir");
+            pb_toggle.set_label(t("branches.quick_look.play"));
         } else {
             sp_toggle();
         }
@@ -3274,10 +3267,10 @@ fn create_audio_preview_from_payload(
 
     let mut info = Vec::new();
     if let Some(ref d) = meta.duration_str {
-        info.push(format!("Duración: {}", d));
+        info.push(tf("branches.quick_look.duration", &[("duration", d)]));
     }
     if let Some(ref c) = meta.codec {
-        info.push(format!("Códec: {}", c));
+        info.push(tf("branches.quick_look.codec", &[("codec", c)]));
     }
     if !info.is_empty() {
         let lbl = Label::builder()
@@ -3290,7 +3283,7 @@ fn create_audio_preview_from_payload(
     let is_playing = Rc::new(Cell::new(true));
     let current_handle: Rc<RefCell<Option<Rc<MediaPlaybackHandle>>>> = Rc::new(RefCell::new(None));
     let toggle_btn = Button::builder()
-        .label("Detener audio")
+        .label(t("branches.quick_look.stop_audio"))
         .icon_name("media-playback-stop-symbolic")
         .can_focus(false)
         .css_classes(["suggested-action", "branches-quicklook-btn"])
@@ -3321,7 +3314,7 @@ fn create_audio_preview_from_payload(
                 media_handles.borrow_mut().push(h.clone());
                 *current_handle.borrow_mut() = Some(h);
                 is_playing.set(true);
-                toggle_btn.set_label("Detener audio");
+                toggle_btn.set_label(t("branches.quick_look.stop_audio"));
                 toggle_btn.set_icon_name("media-playback-stop-symbolic");
             }
         }
@@ -3349,7 +3342,7 @@ fn create_audio_preview_from_payload(
                 h.stop();
             }
             ip_btn.set(false);
-            tb_btn.set_label("Reproducir audio");
+            tb_btn.set_label(t("branches.quick_look.play_audio"));
             tb_btn.set_icon_name("media-playback-start-symbolic");
         } else {
             sa_btn();
@@ -3389,7 +3382,7 @@ fn read_archive_listing_text(path: &Path, ext: &str) -> Option<String> {
         .map(ToString::to_string)
         .collect();
     if lines.is_empty() {
-        Some("(Archivo comprimido vacío)".to_string())
+        Some(t("branches.quick_look.empty_archive").to_string())
     } else {
         Some(lines.join("\n"))
     }
@@ -3405,7 +3398,7 @@ fn read_text_preview_string(path: &Path) -> String {
             };
             String::from_utf8_lossy(truncated).to_string()
         }
-        Err(_) => "(No se pudo leer el archivo de texto)".to_string(),
+        Err(_) => t("branches.quick_look.unreadable_text").to_string(),
     }
 }
 
@@ -3458,8 +3451,12 @@ fn create_generic_preview(item: &FileItem) -> gtk4::Widget {
     let subtitle_text = if item.is_dir {
         let count = fs::read_dir(&item.path)
             .map(|rd| rd.flatten().count())
-            .unwrap_or(0);
-        format!("{} • {} elementos", item.kind_str, count)
+            .unwrap_or(0)
+            .to_string();
+        tf(
+            "branches.quick_look.folder_items_subtitle",
+            &[("kind", &item.kind_str), ("count", &count)],
+        )
     } else {
         format!("{} • {}", item.kind_str, item.size_str)
     };
@@ -3493,14 +3490,19 @@ fn create_generic_preview(item: &FileItem) -> gtk4::Widget {
         *r += 1;
     };
 
-    add_row(&grid, &mut row, "Modificado:", &item.modified_str);
-    add_row(&grid, &mut row, "Ubicación:", &item.path.to_string_lossy());
+    add_row(&grid, &mut row, t("branches.info.field_modified"), &item.modified_str);
+    add_row(
+        &grid,
+        &mut row,
+        t("branches.info.field_where"),
+        &item.path.to_string_lossy(),
+    );
 
     vbox.append(&grid);
 
     let p_clone = item.path.clone();
     let btn = Button::builder()
-        .label("Abrir archivo")
+        .label(t("branches.quick_look.open_file"))
         .can_focus(false)
         .css_classes(["suggested-action", "branches-quicklook-btn"])
         .margin_top(16)

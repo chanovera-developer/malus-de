@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::t;
 use gtk4::{
     Align, Box as GtkBox, Button, Image, Label, MenuButton, Orientation, PolicyType, Popover,
     ScrolledWindow, Stack,
@@ -19,28 +20,27 @@ use crate::wifi_pane::{
 
 pub const NOTIFICATIONS_PANEL_ID: &str = "notifications";
 pub const NOTIFICATIONS_APP_SUBPANEL_ID: &str = "notifications-app";
-pub const NOTIFICATIONS_PANEL_TITLE: &str = "Notificaciones";
 
 const RED_TOP: (f64, f64, f64) = (1.0, 0.31, 0.27);
 const RED_BOT: (f64, f64, f64) = (0.89, 0.16, 0.14);
 
 const PREVIEW_OPTIONS: [(&str, NotificationPreviewMode); 3] = [
-    ("Siempre", NotificationPreviewMode::Always),
-    ("Si desbloqueaste", NotificationPreviewMode::WhenUnlocked),
-    ("Nunca", NotificationPreviewMode::Never),
+    ("settings_notifications.preview_always", NotificationPreviewMode::Always),
+    ("settings_notifications.preview_when_unlocked", NotificationPreviewMode::WhenUnlocked),
+    ("settings_notifications.preview_never", NotificationPreviewMode::Never),
 ];
 
 const APP_PREVIEW_OPTIONS: [(&str, Option<NotificationPreviewMode>); 4] = [
-    ("Por omisión", None),
-    ("Siempre", Some(NotificationPreviewMode::Always)),
-    ("Si desbloqueaste", Some(NotificationPreviewMode::WhenUnlocked)),
-    ("Nunca", Some(NotificationPreviewMode::Never)),
+    ("settings_notifications.preview_default", None),
+    ("settings_notifications.preview_always", Some(NotificationPreviewMode::Always)),
+    ("settings_notifications.preview_when_unlocked", Some(NotificationPreviewMode::WhenUnlocked)),
+    ("settings_notifications.preview_never", Some(NotificationPreviewMode::Never)),
 ];
 
 const STYLE_OPTIONS: [(&str, NotificationAlertStyle); 3] = [
-    ("Ninguno", NotificationAlertStyle::None),
-    ("Tiras", NotificationAlertStyle::Banners),
-    ("Alertas", NotificationAlertStyle::Alerts),
+    ("settings_notifications.style_none", NotificationAlertStyle::None),
+    ("settings_notifications.style_banners", NotificationAlertStyle::Banners),
+    ("settings_notifications.style_alerts", NotificationAlertStyle::Alerts),
 ];
 
 pub fn is_notifications_subpanel(id: &str) -> bool {
@@ -51,24 +51,24 @@ fn preview_label(mode: NotificationPreviewMode) -> &'static str {
     PREVIEW_OPTIONS
         .iter()
         .find(|(_, m)| *m == mode)
-        .map(|(l, _)| *l)
-        .unwrap_or("Si desbloqueaste")
+        .map(|(k, _)| t(k))
+        .unwrap_or(t("settings_notifications.preview_when_unlocked"))
 }
 
 fn app_preview_label(mode: Option<NotificationPreviewMode>) -> &'static str {
     APP_PREVIEW_OPTIONS
         .iter()
         .find(|(_, m)| *m == mode)
-        .map(|(l, _)| *l)
-        .unwrap_or("Por omisión")
+        .map(|(k, _)| t(k))
+        .unwrap_or(t("settings_notifications.preview_default"))
 }
 
 fn style_label(style: NotificationAlertStyle) -> &'static str {
     STYLE_OPTIONS
         .iter()
         .find(|(_, s)| *s == style)
-        .map(|(l, _)| *l)
-        .unwrap_or("Tiras")
+        .map(|(k, _)| t(k))
+        .unwrap_or(t("settings_notifications.style_banners"))
 }
 
 #[derive(Clone)]
@@ -92,12 +92,12 @@ pub fn create_notifications_pane_loader(
     let title_fn: Rc<dyn Fn(&str) -> Option<String>> = {
         let sel = selected_app.clone();
         Rc::new(move |id: &str| match id {
-            NOTIFICATIONS_PANEL_ID => Some(NOTIFICATIONS_PANEL_TITLE.to_string()),
+            NOTIFICATIONS_PANEL_ID => Some(t("settings_notifications.panel_title").to_string()),
             NOTIFICATIONS_APP_SUBPANEL_ID => Some(
                 sel.borrow()
                     .as_ref()
                     .map(|a| a.name.clone())
-                    .unwrap_or_else(|| NOTIFICATIONS_PANEL_TITLE.to_string()),
+                    .unwrap_or_else(|| t("settings_notifications.panel_title").to_string()),
             ),
             _ => None,
         })
@@ -176,14 +176,14 @@ fn build_notifications_main_pane(
         .build();
     banner_col.append(
         &Label::builder()
-            .label(NOTIFICATIONS_PANEL_TITLE)
+            .label(t("settings_notifications.panel_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     banner_col.append(
         &Label::builder()
-            .label("Personaliza cuándo y cómo se mostrarán las notificaciones, si reproducirán un sonido y qué apps las pueden enviar.")
+            .label(t("settings_notifications.banner_subtitle"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -200,14 +200,14 @@ fn build_notifications_main_pane(
         .build();
     center_hdr.append(
         &Label::builder()
-            .label("Centro de notificaciones")
+            .label(t("settings_notifications.section_center"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
     );
     center_hdr.append(
         &Label::builder()
-            .label("El centro de notificaciones muestra tus notificaciones en la esquina superior derecha de la pantalla y puedes mostrarlo u ocultarlo haciendo clic en el reloj en la barra de menús.")
+            .label(t("settings_notifications.section_center_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -226,7 +226,7 @@ fn build_notifications_main_pane(
         .build();
     preview_row.append(
         &Label::builder()
-            .label("Previsualizar")
+            .label(t("settings_notifications.show_previews"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -258,7 +258,7 @@ fn build_notifications_main_pane(
         .build();
     show_hdr.append(
         &Label::builder()
-            .label("Mostrar notificaciones:")
+            .label(t("settings_notifications.allow_notifications_when"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -266,12 +266,12 @@ fn build_notifications_main_pane(
     center_card.append(&show_hdr);
 
     center_card.append(&make_indented_pending_switch_row(
-        "cuando la pantalla esté en reposo",
+        t("settings_notifications.when_display_sleeping"),
         false,
     ));
     center_card.append(&make_indented_hairline());
     center_card.append(&make_indented_pending_switch_row(
-        "cuando la pantalla está bloqueada",
+        t("settings_notifications.when_screen_locked"),
         true,
     ));
     center_card.append(&make_indented_hairline());
@@ -284,7 +284,7 @@ fn build_notifications_main_pane(
         .build();
     share_row.append(
         &Label::builder()
-            .label("al duplicar o compartir la pantalla")
+            .label(t("settings_notifications.when_mirroring_or_sharing"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -294,7 +294,7 @@ fn build_notifications_main_pane(
     share_row.append(&make_pending_badge());
     share_row.append(
         &Label::builder()
-            .label("Notificaciones desactivadas")
+            .label(t("settings_notifications.notifications_off"))
             .css_classes(["card-section-sub"])
             .valign(Align::Center)
             .build(),
@@ -310,7 +310,7 @@ fn build_notifications_main_pane(
         .build();
     sum_row.append(
         &Label::builder()
-            .label("Resumir notificaciones")
+            .label(t("settings_notifications.summarize_notifications"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -320,7 +320,7 @@ fn build_notifications_main_pane(
     sum_row.append(&make_pending_badge());
     sum_row.append(
         &Label::builder()
-            .label("No")
+            .label(t("settings_notifications.off_short"))
             .css_classes(["card-section-sub"])
             .valign(Align::Center)
             .build(),
@@ -339,7 +339,7 @@ fn build_notifications_main_pane(
     // 4. Sección "Notificaciones de apps" (REAL: lista de apps instaladas + subvista editable)
     pane.append(
         &Label::builder()
-            .label("Notificaciones de apps")
+            .label(t("settings_notifications.section_app_notifications"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -357,7 +357,7 @@ fn build_notifications_main_pane(
             .build();
         empty.append(
             &Label::builder()
-                .label("No se encontraron aplicaciones instaladas.")
+                .label(t("settings_notifications.no_apps_found"))
                 .css_classes(["card-section-sub"])
                 .xalign(0.0)
                 .build(),
@@ -439,7 +439,7 @@ fn build_notifications_main_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, _) = make_help_circle_button("Ayuda sobre Notificaciones");
+    let (help_wrap, _) = make_help_circle_button(t("settings_notifications.help_tooltip"));
     footer.append(&help_wrap);
     pane.append(&footer);
 
@@ -515,7 +515,7 @@ fn build_app_detail_pane(
             );
             hdr_col.append(
                 &Label::builder()
-                    .label("Configura si esta aplicación puede mostrar tiras, alertas y sonidos en Malus DE.")
+                    .label(t("settings_notifications.app_detail_subtitle"))
                     .css_classes(["card-section-sub"])
                     .wrap(true)
                     .xalign(0.0)
@@ -533,7 +533,7 @@ fn build_app_detail_pane(
                 .build();
             allow_row.append(
                 &Label::builder()
-                    .label("Permitir notificaciones")
+                    .label(t("settings_notifications.allow_notifications"))
                     .css_classes(["wifi-row-title"])
                     .xalign(0.0)
                     .hexpand(true)
@@ -563,7 +563,7 @@ fn build_app_detail_pane(
                 .build();
             style_row.append(
                 &Label::builder()
-                    .label("Estilo de alerta")
+                    .label(t("settings_notifications.alert_style"))
                     .css_classes(["wifi-row-title"])
                     .xalign(0.0)
                     .hexpand(true)
@@ -600,7 +600,7 @@ fn build_app_detail_pane(
                 .build();
             sound_row.append(
                 &Label::builder()
-                    .label("Reproducir sonido de notificación")
+                    .label(t("settings_notifications.play_sound"))
                     .css_classes(["wifi-row-title"])
                     .xalign(0.0)
                     .hexpand(true)
@@ -636,7 +636,7 @@ fn build_app_detail_pane(
                 .build();
             prev_row.append(
                 &Label::builder()
-                    .label("Previsualizar")
+                    .label(t("settings_notifications.show_previews"))
                     .css_classes(["wifi-row-title"])
                     .xalign(0.0)
                     .hexpand(true)
@@ -673,7 +673,7 @@ fn build_app_detail_pane(
                 .build();
             badge_row.append(
                 &Label::builder()
-                    .label("Contadores en el ícono de la app")
+                    .label(t("settings_notifications.badge_app_icon"))
                     .css_classes(["wifi-row-title"])
                     .xalign(0.0)
                     .hexpand(true)
@@ -702,7 +702,7 @@ fn build_app_detail_pane(
             opts_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
             // Notificaciones urgentes / críticas (por implementar)
-            opts_card.append(&make_pending_switch_row("Notificaciones urgentes"));
+            opts_card.append(&make_pending_switch_row(t("settings_notifications.time_sensitive")));
 
             let opts_card_c = opts_card.clone();
             {
@@ -846,7 +846,8 @@ fn build_inline_popover_menu<T: Copy + 'static>(
         .build();
 
     let cb = Rc::new(on_select);
-    for &(label, val) in options {
+    for &(label_key, val) in options {
+        let label = t(label_key);
         let (item_wrap, item_btn) = make_popover_action_row(label, false, None);
         let cb_c = cb.clone();
         let pop_c = popover.clone();

@@ -1,5 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{Button, Image};
+use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -36,11 +37,11 @@ fn apply_tiling_visual(btn: &Button, state: &Cell<bool>, enabled: bool) {
     if enabled {
         btn.set_child(Some(&Image::from_icon_name("view-grid-symbolic")));
         btn.add_css_class("active-pill");
-        btn.set_tooltip_text(Some("Ordenamiento de ventanas: Mosaico activo (Super+Y)"));
+        btn.set_tooltip_text(Some(t("top_bar.tiling_active_tooltip")));
     } else {
         btn.set_child(Some(&Image::from_icon_name("view-paged-symbolic")));
         btn.remove_css_class("active-pill");
-        btn.set_tooltip_text(Some("Ordenamiento de ventanas: Flotante (Clic o Super+Y)"));
+        btn.set_tooltip_text(Some(t("top_bar.tiling_floating_tooltip")));
     }
 }
 
@@ -49,7 +50,7 @@ pub fn create_auto_tiling_widget() -> Button {
 
     let btn = Button::builder()
         .css_classes(["tiling-pill", "topbar-btn"])
-        .tooltip_text("Ordenamiento de ventanas: Flotante (Clic o Super+Y)")
+        .tooltip_text(t("top_bar.tiling_floating_tooltip"))
         .has_frame(false)
         .build();
     btn.set_visible(malus_de_common::config::MenuBarConfig::load().window_tiling);

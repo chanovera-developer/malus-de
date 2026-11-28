@@ -10,6 +10,7 @@ use gtk4::{
     Orientation, ScrolledWindow,
 };
 use malus_de_common::{
+    i18n::{t, tf},
     ipc::{ipc_socket_path, IpcMessage},
     logging::init_logging,
 };
@@ -145,6 +146,7 @@ enum UiEvent {
     Refresh,
     ToggleWindow,
     SensitiveSkipped,
+    LanguageChanged,
 }
 
 #[derive(Clone)]
@@ -163,6 +165,7 @@ struct HistoryUi {
 
 fn main() -> Result<()> {
     init_logging("malus_de_clipboard");
+    let _ = malus_de_common::i18n::init();
 
     match std::env::args().nth(1).as_deref() {
         Some("--capture") => {
@@ -170,10 +173,10 @@ fn main() -> Result<()> {
             capture_clipboard_change(primary_selection)
         }
         Some("--help") => {
-            println!("malus-de-clipboard\n\nComponente de historial del portapapeles de Malus DE.");
+            println!("{}", t("clipboard.cli_help"));
             Ok(())
         }
-        Some(argument) => bail!("Argumento no reconocido: {argument}"),
+        Some(argument) => bail!("{}", tf("clipboard.cli_unknown_arg", &[("arg", argument)])),
         None => run_manager(),
     }
 }
@@ -1132,13 +1135,18 @@ fn start_compositor_listener(event_tx: Sender<UiEvent>) -> Result<()> {
                             let Ok(line) = line else {
                                 break;
                             };
-                            if matches!(
-                                serde_json::from_str::<IpcMessage>(&line),
-                                Ok(IpcMessage::ToggleClipboardHistory)
-                            ) {
-                                if event_tx.send_blocking(UiEvent::ToggleWindow).is_err() {
+                            match serde_json::from_str::<IpcMessage>(&line) {
+                                Ok(IpcMessage::ToggleClipboardHistory) => {
+                                    if event_tx.send_blocking(UiEvent::ToggleWindow).is_err() {
+                                        return;
+                                    }
+                                }
+                                Ok(IpcMessage::LanguageChanged { .. }) => {
+                                    malus_de_common::i18n::reload_from_disk();
+                                    let _ = event_tx.send_blocking(UiEvent::LanguageChanged);
                                     return;
                                 }
+                                _ => {}
                             }
                         }
                         warn!("Se desconectó el canal IPC del compositor");
@@ -1171,7 +1179,7 @@ fn build_history_ui(
 ) -> HistoryUi {
     let window = ApplicationWindow::builder()
         .application(application)
-        .title("Historial del portapapeles")
+        .title(t("clipboard.window_title"))
         .default_width(460)
         .default_height(540)
         .build();
@@ -1188,27 +1196,27 @@ fn build_history_ui(
         .margin_end(16)
         .build();
     let heading = Label::builder()
-        .label("Historial del portapapeles")
+        .label(t("clipboard.window_title"))
         .xalign(0.0)
         .css_classes(["title-2"])
         .build();
     layout.append(&heading);
 
     let search = Entry::builder()
-        .placeholder_text("Buscar en el historial")
+        .placeholder_text(t("clipboard.search_placeholder"))
         .hexpand(true)
         .build();
     layout.append(&search);
 
-    let sync_primary_button = CheckButton::with_label("Sincronizar con la selección primaria");
+    let sync_primary_button = CheckButton::with_label(t("clipboard.sync_primary"));
     sync_primary_button.set_active(sync_primary_selection.load(Ordering::Relaxed));
     layout.append(&sync_primary_button);
     let filter_sensitive_button =
-        CheckButton::with_label("Omitir contraseñas y credenciales detectadas del historial");
+        CheckButton::with_label(t("clipboard.filter_sensitive"));
     filter_sensitive_button.set_active(filter_sensitive_content.load(Ordering::Relaxed));
     layout.append(&filter_sensitive_button);
     let privacy_note = Label::builder()
-        .label("El historial se guarda localmente en este dispositivo. El filtro automático detecta señales comunes de credenciales, pero no puede identificar todos los secretos. Borrar historial elimina también la copia persistente.")
+        .label(t("clipboard.privacy_note"))
         .xalign(0.0)
         .wrap(true)
         .css_classes(["dim-label", "caption"])
@@ -1222,13 +1230,13 @@ fn build_history_ui(
     layout.append(&scroller);
 
     let status = Label::builder()
-        .label("Selecciona un elemento para copiarlo de nuevo.")
+        .label(t("clipboard.status_select_item"))
         .xalign(0.0)
         .wrap(true)
         .build();
     layout.append(&status);
 
-    let clear_button = Button::with_label("Borrar historial");
+    let clear_button = Button::with_label(t("clipboard.clear_history"));
     layout.append(&clear_button);
     window.set_child(Some(&layout));
 
@@ -1272,9 +1280,10 @@ fn build_history_ui(
                 Ok(()) => refresh_history(&ui_clear),
                 Err(error) => {
                     refresh_history(&ui_clear);
-                    ui_clear
-                        .status
-                        .set_label(&format!("No se pudo guardar el historial vacío: {error:#}"));
+                    ui_clear.status.set_label(&tf(
+                        "clipboard.error_save_empty",
+                        &[("error", &format!("{error:#}"))],
+                    ));
                     error!("No se pudo persistir el borrado del historial: {error:#}");
                 }
             }
@@ -1282,7 +1291,7 @@ fn build_history_ui(
         Err(error) => {
             ui_clear
                 .status
-                .set_label("No se pudo acceder al historial.");
+                .set_label(t("clipboard.error_access_history"));
             error!("El historial del portapapeles está bloqueado: {error}");
         }
     });
@@ -1301,13 +1310,14 @@ fn build_history_ui(
             },
         ) {
             Ok(()) => ui_sync.status.set_label(if enabled {
-                "La selección primaria y el portapapeles ahora se sincronizan."
+                t("clipboard.status_sync_enabled")
             } else {
-                "La sincronización con la selección primaria está desactivada."
+                t("clipboard.status_sync_disabled")
             }),
             Err(error) => {
-                ui_sync.status.set_label(&format!(
-                    "No se pudo guardar la preferencia de sincronización: {error:#}"
+                ui_sync.status.set_label(&tf(
+                    "clipboard.error_save_sync_pref",
+                    &[("error", &format!("{error:#}"))],
                 ));
                 error!("No se pudo guardar la preferencia del portapapeles: {error:#}");
             }
@@ -1328,13 +1338,14 @@ fn build_history_ui(
             },
         ) {
             Ok(()) => ui_filter.status.set_label(if enabled {
-                "El filtro automático está activo para el nuevo contenido."
+                t("clipboard.status_filter_enabled")
             } else {
-                "Aviso: el contenido sensible nuevo puede guardarse en el historial."
+                t("clipboard.status_filter_disabled")
             }),
             Err(error) => {
-                ui_filter.status.set_label(&format!(
-                    "No se pudo guardar la preferencia del filtro: {error:#}"
+                ui_filter.status.set_label(&tf(
+                    "clipboard.error_save_filter_pref",
+                    &[("error", &format!("{error:#}"))],
                 ));
                 error!("No se pudo guardar la preferencia del filtro sensible: {error:#}");
             }
@@ -1360,9 +1371,9 @@ fn refresh_history(ui: &HistoryUi) {
     let items = filtered_items(ui);
 
     ui.status.set_label(if items.is_empty() {
-        "El historial está vacío. Copia texto, una imagen o archivos para empezar."
+        t("clipboard.empty_state")
     } else {
-        "Selecciona un elemento para copiarlo de nuevo."
+        t("clipboard.status_select_item")
     });
 
     for item in items {
@@ -1393,7 +1404,7 @@ fn refresh_history(ui: &HistoryUi) {
             .build();
         content.append(&mime);
 
-        let copy_button = Button::with_label("Copiar");
+        let copy_button = Button::with_label(t("clipboard.copy_button"));
         let item_id_for_copy = item.id;
         let ui_for_copy = ui.clone();
         copy_button.connect_clicked(move |_| {
@@ -1430,9 +1441,10 @@ fn refresh_history(ui: &HistoryUi) {
             }
             refresh_history(&ui_for_pin);
             if let Some(error) = save_error {
-                ui_for_pin
-                    .status
-                    .set_label(&format!("No se pudo guardar el elemento fijado: {error:#}"));
+                ui_for_pin.status.set_label(&tf(
+                    "clipboard.error_save_pinned",
+                    &[("error", &format!("{error:#}"))],
+                ));
             }
         });
 
@@ -1471,15 +1483,19 @@ fn filtered_items(ui: &HistoryUi) -> Vec<FilteredItemRow> {
 
 fn restore_clipboard_item(ui: &HistoryUi, item: &ClipboardItem) {
     if let Err(error) = mark_manager_copy(&ui.history, item) {
-        ui.status
-            .set_label(&format!("No se pudo preparar el portapapeles: {error:#}"));
+        ui.status.set_label(&tf(
+            "clipboard.error_prepare_clipboard",
+            &[("error", &format!("{error:#}"))],
+        ));
         error!("No se pudo preparar la restauración del historial: {error:#}");
         return;
     }
     if let Ok(history) = ui.history.lock() {
         if let Err(error) = save_history(&ui.history_path, &history) {
-            ui.status
-                .set_label(&format!("No se pudo guardar el historial: {error:#}"));
+            ui.status.set_label(&tf(
+                "clipboard.error_save_history",
+                &[("error", &format!("{error:#}"))],
+            ));
             error!("No se pudo persistir el historial al restaurar: {error:#}");
         }
     }
@@ -1489,8 +1505,10 @@ fn restore_clipboard_item(ui: &HistoryUi, item: &ClipboardItem) {
             info!("Elemento del historial copiado al portapapeles");
         }
         Err(error) => {
-            ui.status
-                .set_label(&format!("No se pudo copiar: {error:#}"));
+            ui.status.set_label(&tf(
+                "clipboard.error_copy",
+                &[("error", &format!("{error:#}"))],
+            ));
             error!("No se pudo restaurar un elemento del historial: {error:#}");
         }
     }
@@ -1498,18 +1516,24 @@ fn restore_clipboard_item(ui: &HistoryUi, item: &ClipboardItem) {
 
 fn item_preview(item: &ClipboardItem) -> String {
     if item.mime_type.starts_with("image/") {
-        return format!(
-            "Imagen {} ({} KiB)",
-            item.mime_type.trim_start_matches("image/"),
-            item.data.len().div_ceil(1024)
+        let size_kib = item.data.len().div_ceil(1024).to_string();
+        return tf(
+            "clipboard.preview_image",
+            &[
+                ("format", item.mime_type.trim_start_matches("image/")),
+                ("size_kib", &size_kib),
+            ],
         );
     }
     match item.mime_type.as_str() {
-        "application/pdf" => format!("Documento PDF ({} KiB)", item.data.len().div_ceil(1024)),
+        "application/pdf" => {
+            let size_kib = item.data.len().div_ceil(1024).to_string();
+            tf("clipboard.preview_pdf", &[("size_kib", &size_kib)])
+        }
         "text/uri-list" => String::from_utf8_lossy(&item.data)
             .lines()
             .find(|line| !line.trim().is_empty() && !line.starts_with('#'))
-            .unwrap_or("Lista de archivos vacía")
+            .unwrap_or_else(|| t("clipboard.preview_empty_file_list"))
             .to_string(),
         _ => {
             if !item.mime_type.starts_with("text/")
@@ -1532,7 +1556,7 @@ fn item_preview(item: &ClipboardItem) -> String {
             let first_line = text.lines().next().unwrap_or_default();
             let preview: String = first_line.chars().take(160).collect();
             if preview.is_empty() {
-                "(contenido vacío)".to_string()
+                t("clipboard.preview_empty_content").to_string()
             } else {
                 preview
             }
@@ -1543,6 +1567,41 @@ fn item_preview(item: &ClipboardItem) -> String {
 fn poll_ui_events(receiver: Receiver<UiEvent>, ui_state: Arc<Mutex<Option<HistoryUi>>>) {
     glib::MainContext::default().spawn_local(async move {
         while let Ok(event) = receiver.recv().await {
+            if matches!(event, UiEvent::LanguageChanged) {
+                malus_de_common::i18n::reload_from_disk();
+                let visible_win = ui_state
+                    .lock()
+                    .ok()
+                    .and_then(|guard| {
+                        guard.as_ref().and_then(|ui| {
+                            if ui.window.is_visible() && ui.window.opacity() > 0.05 {
+                                Some((ui.window.clone(), ui.window.opacity()))
+                            } else {
+                                None
+                            }
+                        })
+                    });
+                if let Some((win, start_op)) = visible_win {
+                    let started = std::time::Instant::now();
+                    let duration_ms = 165.0_f64;
+                    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                        let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms)
+                            .clamp(0.0, 1.0);
+                        let eased = t * t * t;
+                        win.set_opacity((start_op * (1.0 - eased)).clamp(0.0, 1.0));
+                        win.queue_draw();
+                        if t >= 1.0 {
+                            malus_de_common::i18n::exec_restart_self();
+                        }
+                        glib::ControlFlow::Continue
+                    });
+                } else {
+                    glib::idle_add_local_once(|| {
+                        malus_de_common::i18n::exec_restart_self();
+                    });
+                }
+                return;
+            }
             let mut ui_guard = ui_state.lock().unwrap();
             if ui_guard.is_none() {
                 continue;
@@ -1556,7 +1615,7 @@ fn poll_ui_events(receiver: Receiver<UiEvent>, ui_state: Arc<Mutex<Option<Histor
                 }
                 UiEvent::SensitiveSkipped => ui
                     .status
-                    .set_label("Se omitió del historial contenido que parece sensible."),
+                    .set_label(t("clipboard.status_sensitive_skipped")),
                 UiEvent::ToggleWindow => {
                     if ui.window.is_visible() {
                         ui.window.set_visible(false);
@@ -1566,6 +1625,7 @@ fn poll_ui_events(receiver: Receiver<UiEvent>, ui_state: Arc<Mutex<Option<Histor
                         refresh_history(ui);
                     }
                 }
+                UiEvent::LanguageChanged => {}
             }
         }
     });

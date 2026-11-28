@@ -2722,35 +2722,25 @@ impl ControlWidgetKind {
     }
 
     pub fn display_name(self, es: bool) -> &'static str {
-        if es {
-            match self {
-                Self::Wifi => "Wi-Fi",
-                Self::Bluetooth => "Bluetooth",
-                Self::AirDrop => "AirDrop",
-                Self::NowPlaying => "Ahora suena",
-                Self::StageManager => "Organizador visual",
-                Self::ScreenMirroring => "Duplicar pantalla",
-                Self::DarkMode => "Modo oscuro",
-                Self::DesktopFinder => "Escritorio y Finder",
-                Self::Focus => "No molestar",
-                Self::Display => "Pantalla",
-                Self::Sound => "Sonido",
-            }
+        let lang = if es {
+            crate::i18n::Language::Es
         } else {
-            match self {
-                Self::Wifi => "Wi-Fi",
-                Self::Bluetooth => "Bluetooth",
-                Self::AirDrop => "AirDrop",
-                Self::NowPlaying => "Now Playing",
-                Self::StageManager => "Stage Manager",
-                Self::ScreenMirroring => "Screen Mirroring",
-                Self::DarkMode => "Dark Mode",
-                Self::DesktopFinder => "Desktop & Finder",
-                Self::Focus => "Focus",
-                Self::Display => "Display",
-                Self::Sound => "Sound",
-            }
-        }
+            crate::i18n::Language::En
+        };
+        let key = match self {
+            Self::Wifi => "config_ui.widget_wifi",
+            Self::Bluetooth => "config_ui.widget_bluetooth",
+            Self::AirDrop => "config_ui.widget_air_drop",
+            Self::NowPlaying => "config_ui.widget_now_playing",
+            Self::StageManager => "config_ui.widget_stage_manager",
+            Self::ScreenMirroring => "config_ui.widget_screen_mirroring",
+            Self::DarkMode => "config_ui.widget_dark_mode",
+            Self::DesktopFinder => "config_ui.widget_desktop_finder",
+            Self::Focus => "config_ui.widget_focus",
+            Self::Display => "config_ui.widget_display",
+            Self::Sound => "config_ui.widget_sound",
+        };
+        crate::i18n::t_for(lang, key)
     }
 
     pub fn category_id(self) -> &'static str {
@@ -3788,16 +3778,17 @@ impl InputConfig {
     }
 
     pub fn layout_display_name(&self) -> &'static str {
-        match self.keyboard_layout.as_str() {
-            "latam" => "Latinoamericano",
-            "es" => "Español (España)",
-            "us" => "Inglés (EE. UU.)",
-            "fr" => "Francés",
-            "de" => "Alemán",
-            "br" => "Portugués (Brasil)",
-            "it" => "Italiano",
-            _ => "Personalizado",
-        }
+        let key = match self.keyboard_layout.as_str() {
+            "latam" => "config_ui.layout_latam",
+            "es" => "config_ui.layout_es",
+            "us" => "config_ui.layout_us",
+            "fr" => "config_ui.layout_fr",
+            "de" => "config_ui.layout_de",
+            "br" => "config_ui.layout_br",
+            "it" => "config_ui.layout_it",
+            _ => "config_ui.layout_custom",
+        };
+        crate::i18n::t(key)
     }
 
     pub fn layout_short_badge(&self) -> &'static str {
@@ -5165,22 +5156,22 @@ impl AppNotificationRule {
     /// Resumen compacto estilo macOS (ej. «Tiras, Sonidos, Globos» o «Desactivadas»).
     pub fn summary_label(&self) -> String {
         if !self.enabled {
-            return "Desactivadas".to_string();
+            return crate::i18n::t("config_ui.notif_disabled").to_string();
         }
         let mut parts = Vec::new();
         match self.style {
             NotificationAlertStyle::None => {}
-            NotificationAlertStyle::Banners => parts.push("Tiras"),
-            NotificationAlertStyle::Alerts => parts.push("Alertas"),
+            NotificationAlertStyle::Banners => parts.push(crate::i18n::t("config_ui.notif_banners")),
+            NotificationAlertStyle::Alerts => parts.push(crate::i18n::t("config_ui.notif_alerts")),
         }
         if self.sound {
-            parts.push("Sonidos");
+            parts.push(crate::i18n::t("config_ui.notif_sounds"));
         }
         if self.badge_icon {
-            parts.push("Globos");
+            parts.push(crate::i18n::t("config_ui.notif_badges"));
         }
         if parts.is_empty() {
-            "Silenciosas".to_string()
+            crate::i18n::t("config_ui.notif_silent").to_string()
         } else {
             parts.join(", ")
         }
@@ -5352,7 +5343,7 @@ impl FocusModeConfig {
         vec![
             Self {
                 id: "do-not-disturb".to_string(),
-                name: "No molestar".to_string(),
+                name: crate::i18n::t("config_ui.focus_dnd").to_string(),
                 icon: "weather-clear-night-symbolic".to_string(),
                 color: "indigo".to_string(),
                 builtin: true,
@@ -5364,7 +5355,7 @@ impl FocusModeConfig {
             },
             Self {
                 id: "reduce-interruptions".to_string(),
-                name: "Menos interrupciones".to_string(),
+                name: crate::i18n::t("config_ui.focus_reduce_interruptions").to_string(),
                 icon: "starred-symbolic".to_string(),
                 color: "purple".to_string(),
                 builtin: true,
@@ -5375,6 +5366,15 @@ impl FocusModeConfig {
                 schedule: FocusSchedule::default(),
             },
         ]
+    }
+
+    /// Devuelve el nombre visible localizado para los modos integrados o el nombre personalizado.
+    pub fn display_name(&self) -> &str {
+        match self.id.as_str() {
+            "do-not-disturb" => crate::i18n::t("config_ui.focus_dnd"),
+            "reduce-interruptions" => crate::i18n::t("config_ui.focus_reduce_interruptions"),
+            _ => self.name.as_str(),
+        }
     }
 
     pub fn allows_app(&self, app_name: &str, desktop_entry: &str) -> bool {
@@ -5533,7 +5533,7 @@ impl FocusConfig {
     pub fn add_custom_mode(&mut self, name: &str, icon: &str, color: &str) -> String {
         let clean_name = name.trim();
         let display_name = if clean_name.is_empty() {
-            "Enfoque personalizado"
+            crate::i18n::t("config_ui.focus_custom")
         } else {
             clean_name
         };
@@ -5653,7 +5653,15 @@ impl Default for ScreenTimeConfig {
 }
 
 fn local_date_key_with_offset_days(offset_days: i64) -> (String, &'static str) {
-    const DAY_LETTERS: [&str; 7] = ["D", "L", "M", "M", "J", "V", "S"];
+    const DAY_KEYS: [&str; 7] = [
+        "config_ui.day_sun",
+        "config_ui.day_mon",
+        "config_ui.day_tue",
+        "config_ui.day_wed",
+        "config_ui.day_thu",
+        "config_ui.day_fri",
+        "config_ui.day_sat",
+    ];
     unsafe {
         let now = libc::time(std::ptr::null_mut()) + offset_days * 86_400;
         let mut tm: libc::tm = std::mem::zeroed();
@@ -5662,10 +5670,13 @@ fn local_date_key_with_offset_days(offset_days: i64) -> (String, &'static str) {
             let month = (tm.tm_mon + 1).clamp(1, 12);
             let day = tm.tm_mday.clamp(1, 31);
             let wday = (tm.tm_wday as usize) % 7;
-            return (format!("{year:04}-{month:02}-{day:02}"), DAY_LETTERS[wday]);
+            return (
+                format!("{year:04}-{month:02}-{day:02}"),
+                crate::i18n::t(DAY_KEYS[wday]),
+            );
         }
     }
-    ("1970-01-01".to_string(), "L")
+    ("1970-01-01".to_string(), crate::i18n::t("config_ui.day_mon"))
 }
 
 fn system_uptime_minutes() -> u32 {
@@ -5761,22 +5772,28 @@ impl ScreenTimeConfig {
 
     pub fn format_minutes_es(minutes: u32) -> String {
         if minutes == 0 {
-            return "0 min".to_string();
+            return crate::i18n::t("config_ui.duration_zero").to_string();
         }
         let hours = minutes / 60;
         let rem = minutes % 60;
         match (hours, rem) {
-            (0, m) => format!("{m} min"),
-            (h, 0) => format!("{h} h"),
-            (h, m) => format!("{h} h {m} min"),
+            (0, m) => crate::i18n::tf("config_ui.duration_min", &[("m", &m.to_string())]),
+            (h, 0) => crate::i18n::tf("config_ui.duration_hr", &[("h", &h.to_string())]),
+            (h, m) => crate::i18n::tf(
+                "config_ui.duration_hr_min",
+                &[("h", &h.to_string()), ("m", &m.to_string())],
+            ),
         }
     }
 
     pub fn limit_summary_label(&self) -> String {
         if self.all_limit_hours == 0 {
-            "Sin límite".to_string()
+            crate::i18n::t("config_ui.limit_none").to_string()
         } else {
-            format!("Hasta {} h", self.all_limit_hours.min(23))
+            crate::i18n::tf(
+                "config_ui.limit_up_to_hours",
+                &[("hours", &self.all_limit_hours.min(23).to_string())],
+            )
         }
     }
 
@@ -6129,26 +6146,26 @@ impl Default for InternetAccountEntry {
 impl InternetAccountEntry {
     pub fn enabled_services_summary(&self) -> String {
         if !self.enabled {
-            return "Inactiva".to_string();
+            return crate::i18n::t("config_ui.account_inactive").to_string();
         }
         let mut active = Vec::new();
         if self.sync_mail {
-            active.push("Correo");
+            active.push(crate::i18n::t("config_ui.service_mail"));
         }
         if self.sync_contacts {
-            active.push("Contactos");
+            active.push(crate::i18n::t("config_ui.service_contacts"));
         }
         if self.sync_calendars {
-            active.push("Calendarios");
+            active.push(crate::i18n::t("config_ui.service_calendars"));
         }
         if self.sync_notes {
-            active.push("Notas");
+            active.push(crate::i18n::t("config_ui.service_notes"));
         }
         if self.sync_files {
-            active.push("Archivos");
+            active.push(crate::i18n::t("config_ui.service_files"));
         }
         if active.is_empty() {
-            "Sin servicios activos".to_string()
+            crate::i18n::t("config_ui.account_no_services").to_string()
         } else {
             active.join(", ")
         }
@@ -6329,10 +6346,10 @@ impl WalletConfig {
             if (51..=55).contains(&p2) {
                 "Mastercard"
             } else {
-                "Tarjeta"
+                crate::i18n::t("config_ui.card_generic")
             }
         } else {
-            "Tarjeta"
+            crate::i18n::t("config_ui.card_generic")
         }
     }
 
@@ -6438,14 +6455,25 @@ impl SoundConfig {
 mod tests {
     use super::*;
 
+    static I18N_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn notifications_config_rules_and_summary_labels_work() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::i18n::set_language(crate::i18n::Language::Es);
+
         let mut cfg = NotificationsConfig::default();
         assert_eq!(cfg.preview_mode, NotificationPreviewMode::WhenUnlocked);
         assert_eq!(
             cfg.rule_for_app("Branches").summary_label(),
             "Tiras, Sonidos, Globos"
         );
+        crate::i18n::set_language(crate::i18n::Language::En);
+        assert_eq!(
+            cfg.rule_for_app("Branches").summary_label(),
+            "Banners, Sounds, Badges"
+        );
+        crate::i18n::set_language(crate::i18n::Language::Es);
 
         cfg.set_rule_for_app(
             "Firefox",
@@ -6460,6 +6488,9 @@ mod tests {
         assert!(!cfg.rule_for_app("firefox").enabled);
         assert!(!cfg.rule_for_app("firefox").badge_icon);
         assert_eq!(cfg.rule_for_app("Firefox").summary_label(), "Desactivadas");
+        crate::i18n::set_language(crate::i18n::Language::En);
+        assert_eq!(cfg.rule_for_app("Firefox").summary_label(), "Off");
+        crate::i18n::set_language(crate::i18n::Language::Es);
         assert_eq!(
             cfg.effective_preview_mode("firefox"),
             NotificationPreviewMode::Never
@@ -7766,6 +7797,9 @@ apps = []
 
     #[test]
     fn screentime_config_usage_limits_and_passcode_work() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::i18n::set_language(crate::i18n::Language::Es);
+
         let mut cfg = ScreenTimeConfig::default();
         assert_eq!(ScreenTimeConfig::format_minutes_es(0), "0 min");
         assert_eq!(ScreenTimeConfig::format_minutes_es(45), "45 min");
@@ -7777,6 +7811,14 @@ apps = []
         assert_eq!(cfg.limit_summary_label(), "Hasta 18 h");
         cfg.all_limit_hours = 30;
         assert_eq!(cfg.limit_summary_label(), "Hasta 23 h");
+
+        crate::i18n::set_language(crate::i18n::Language::En);
+        assert_eq!(ScreenTimeConfig::format_minutes_es(120), "2 hr");
+        assert_eq!(ScreenTimeConfig::format_minutes_es(224), "3 hr 44 min");
+        assert_eq!(cfg.limit_summary_label(), "Up to 23 hr");
+        cfg.all_limit_hours = 0;
+        assert_eq!(cfg.limit_summary_label(), "No Limit");
+        crate::i18n::set_language(crate::i18n::Language::Es);
 
         // Barras semanales y promedio diario
         let (today_key, _) = local_date_key_with_offset_days(0);
@@ -7906,6 +7948,9 @@ apps = []
 
     #[test]
     fn internet_accounts_config_crud_and_summary_work() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::i18n::set_language(crate::i18n::Language::Es);
+
         let mut cfg = InternetAccountsConfig::default();
         let entry = InternetAccountEntry {
             provider: "google".to_string(),
@@ -7922,6 +7967,12 @@ apps = []
             entry.enabled_services_summary(),
             "Correo, Contactos, Calendarios, Archivos"
         );
+        crate::i18n::set_language(crate::i18n::Language::En);
+        assert_eq!(
+            entry.enabled_services_summary(),
+            "Mail, Contacts, Calendars, Files"
+        );
+        crate::i18n::set_language(crate::i18n::Language::Es);
 
         let id = cfg.add_account(entry);
         assert_eq!(cfg.accounts.len(), 1);
@@ -7944,10 +7995,16 @@ apps = []
 
     #[test]
     fn wallet_config_crud_and_brand_detection_work() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::i18n::set_language(crate::i18n::Language::Es);
+
         assert_eq!(WalletConfig::detect_card_brand("4111 1111"), "Visa");
         assert_eq!(WalletConfig::detect_card_brand("5200 1234"), "Mastercard");
         assert_eq!(WalletConfig::detect_card_brand("3714 4963"), "American Express");
         assert_eq!(WalletConfig::detect_card_brand("9999"), "Tarjeta");
+        crate::i18n::set_language(crate::i18n::Language::En);
+        assert_eq!(WalletConfig::detect_card_brand("9999"), "Card");
+        crate::i18n::set_language(crate::i18n::Language::Es);
 
         let mut cfg = WalletConfig::default();
         let id = cfg.add_autofill_card(WalletCardEntry {

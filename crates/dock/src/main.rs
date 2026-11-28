@@ -9,6 +9,7 @@ use gtk4::{
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
 use malus_de_common::config::{DockAppConfig, DockConfig, DockIconAppearance, DockPosition};
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, IpcMessage, MinimizedWindowInfo};
 use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
@@ -16,8 +17,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
+
+static DOCK_RESTARTING_FOR_LANG: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 mod progress;
 
@@ -741,6 +745,7 @@ fn main() {
 
     // Inicializar entorno aislado de Malus DE y limpiar variables residuales
     let _ = malus_de_common::config::setup_isolated_session_environment();
+    let _ = malus_de_common::i18n::init();
 
     // Esperar de forma activa a que el compositor esté listo y aceptando conexiones
     malus_de_common::wayland::wait_for_wayland(10);
@@ -2116,7 +2121,7 @@ fn resolve_launchable_desktop_app_config(identifier: &str) -> Option<DockAppConf
         || (lower.contains("malus") && lower.contains("settings"))
     {
         return Some(DockAppConfig {
-            name: "Ajustes del Sistema".to_string(),
+            name: t("dock.app_system_settings").to_string(),
             icon: "preferences-system".to_string(),
             command: "malus-de-settings".to_string(),
             matchers: vec![
@@ -2223,6 +2228,31 @@ fn resolve_desktop_app_info(identifier: &str) -> (String, String, String, Vec<St
     (name, icon, exec, matchers)
 }
 
+fn dock_app_display_name(app_cfg: &DockAppConfig) -> &str {
+    let cmd_base = normalized_command_basename(&app_cfg.command);
+    let name_low = app_cfg.name.trim().to_lowercase();
+    if cmd_base.as_deref() == Some("malus-de-settings")
+        || matches!(name_low.as_str(), "ajustes del sistema" | "system settings")
+    {
+        return t("dock.app_system_settings");
+    }
+    if cmd_base.as_deref() == Some("nautilus") && matches!(name_low.as_str(), "archivos" | "files")
+    {
+        return t("dock.app_files");
+    }
+    if cmd_base.as_deref() == Some("gnome-text-editor")
+        && matches!(name_low.as_str(), "editor de texto" | "text editor")
+    {
+        return t("dock.app_text_editor");
+    }
+    if cmd_base.as_deref() == Some("gnome-calculator")
+        && matches!(name_low.as_str(), "calculadora" | "calculator")
+    {
+        return t("dock.app_calculator");
+    }
+    &app_cfg.name
+}
+
 fn dock_app_context_actions(
     app_cfg: &DockAppConfig,
     is_running: bool,
@@ -2245,14 +2275,14 @@ fn dock_app_context_actions(
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|part| part == "branches");
     if identity.contains("nautilus") || (is_branches && is_running) {
-        actions.push(("Abrir nueva ventana", &["--new-window"][..]));
+        actions.push((t("dock.action_new_window"), &["--new-window"][..]));
     }
 
     if identity
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|part| part == "brave")
     {
-        actions.push(("Abrir en modo incógnito", &["--incognito"][..]));
+        actions.push((t("dock.action_incognito"), &["--incognito"][..]));
     }
 
     let is_code_editor = identity.contains("antigravity")
@@ -2264,7 +2294,7 @@ fn dock_app_context_actions(
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|part| part == "code");
     if is_code_editor {
-        actions.push(("Abrir nueva ventana vacía", &["--new-window"][..]));
+        actions.push((t("dock.action_new_empty_window"), &["--new-window"][..]));
     }
 
     actions
@@ -2460,7 +2490,7 @@ fn build_dock_ui(app: &Application) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Malus DE Dock")
+        .title(t("dock.window_title"))
         .decorated(false)
         .css_classes(["malus-dock-window"])
         .build();
@@ -2499,6 +2529,7 @@ fn build_dock_ui(app: &Application) {
     let dock_bar = Overlay::builder()
         .valign(gtk4::Align::End)
         .halign(gtk4::Align::Center)
+        .css_classes(["dock-bar-anim"])
         .build();
     dock_bar.set_overflow(gtk4::Overflow::Visible);
 
@@ -2641,7 +2672,7 @@ fn build_dock_ui(app: &Application) {
 
     // Ventana modal Overlay del Selector Visual de Aplicaciones (⌘Tab App Switcher HUD)
     let switcher_window = Window::builder()
-        .title("Malus DE App Switcher")
+        .title(t("dock.switcher_title"))
         .css_classes(["malus-switcher-window"])
         .build();
 
@@ -3705,6 +3736,45 @@ fn build_dock_ui(app: &Application) {
                         });
                     }
                 }
+                IpcMessage::LanguageChanged { language } => {
+                    if DOCK_RESTARTING_FOR_LANG.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        continue;
+                    }
+                    info!(
+                        "🌐 [Dock] IPC LanguageChanged recibido: language={} — animando transición y recargando Dock",
+                        language
+                    );
+                    malus_de_common::i18n::reload_from_disk();
+                    let start_opacity = win_ref.opacity();
+                    if start_opacity <= 0.05 {
+                        glib::idle_add_local_once(|| {
+                            malus_de_common::i18n::exec_restart_self();
+                        });
+                    } else {
+                        let out_class = match DOCK_CURRENT_POSITION.get() {
+                            DockPosition::Bottom => "dock-lang-out-bottom",
+                            DockPosition::Left => "dock-lang-out-left",
+                            DockPosition::Right => "dock-lang-out-right",
+                        };
+                        dock_bar_ref.add_css_class(out_class);
+                        let win_fade = win_ref.clone();
+                        let root_fade = dock_root_ref.clone();
+                        let started = Instant::now();
+                        let duration_ms = 180.0_f64;
+                        glib::timeout_add_local(Duration::from_millis(16), move || {
+                            let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms)
+                                .clamp(0.0, 1.0);
+                            let eased = t * t * t;
+                            win_fade.set_opacity((start_opacity * (1.0 - eased)).clamp(0.0, 1.0));
+                            root_fade.queue_draw();
+                            win_fade.queue_draw();
+                            if t >= 1.0 {
+                                malus_de_common::i18n::exec_restart_self();
+                            }
+                            glib::ControlFlow::Continue
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -3780,6 +3850,19 @@ fn build_dock_ui(app: &Application) {
         });
     }
 
+    let entering_from_lang = malus_de_common::i18n::consume_language_transition_flag();
+    let should_animate_lang_enter =
+        entering_from_lang && (!initial_cfg.auto_hide || auto_hide_revealed.get());
+    let in_class = match initial_cfg.position {
+        DockPosition::Bottom => "dock-lang-in-bottom",
+        DockPosition::Left => "dock-lang-in-left",
+        DockPosition::Right => "dock-lang-in-right",
+    };
+    if should_animate_lang_enter {
+        dock_bar.add_css_class(in_class);
+        window.set_opacity(0.0);
+    }
+
     window.set_child(Some(&dock_root));
     DOCK_REPAINT_TARGETS.with(|cell| {
         use glib::object::ObjectExt;
@@ -3797,6 +3880,29 @@ fn build_dock_ui(app: &Application) {
         }
     });
     window.present();
+    if should_animate_lang_enter {
+        let win_enter = window.clone();
+        let root_enter = dock_root.clone();
+        let bar_enter = dock_bar.clone();
+        glib::timeout_add_local_once(Duration::from_millis(24), move || {
+            bar_enter.remove_css_class(in_class);
+            let started = Instant::now();
+            let duration_ms = 250.0_f64;
+            glib::timeout_add_local(Duration::from_millis(16), move || {
+                let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - t).powi(3);
+                win_enter.set_opacity(eased);
+                root_enter.queue_draw();
+                win_enter.queue_draw();
+                if t >= 1.0 {
+                    win_enter.set_opacity(1.0);
+                    glib::ControlFlow::Break
+                } else {
+                    glib::ControlFlow::Continue
+                }
+            });
+        });
+    }
     if initial_cfg.auto_hide && !auto_hide_revealed.get() {
         update_dock_surface_input_region(&window, false, 1, 1);
     }
@@ -6413,7 +6519,7 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
         create_magnifiable_icon(&trash_img, icon_size, DockIconRenderMode::RawNative);
     btn.set_child(Some(&trash_overlay));
 
-    let trash_tooltip = attach_dock_hover_tooltip(&btn, "Papelera");
+    let trash_tooltip = attach_dock_hover_tooltip(&btn, t("dock.trash"));
     let tip_click = trash_tooltip.clone();
     btn.connect_clicked(move |_| {
         tip_click.popdown();
@@ -6434,7 +6540,7 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
         .build();
 
     let header = Label::builder()
-        .label("Papelera")
+        .label(t("dock.trash"))
         .css_classes(["popover-menu-header"])
         .halign(gtk4::Align::Start)
         .build();
@@ -6444,14 +6550,14 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
     sep.add_css_class("popover-separator");
     menu_box.append(&sep);
 
-    let btn_open = make_dock_menu_button("Abrir en Branches", false);
+    let btn_open = make_dock_menu_button(t("dock.trash_open"), false);
     let p_open = popover.clone();
     btn_open.connect_clicked(move |_| {
         p_open.popdown();
         spawn_dock_app("Branches", "malus-de-branches", &["trash:///"]);
     });
 
-    let btn_empty = make_dock_menu_button("Vaciar Papelera", false);
+    let btn_empty = make_dock_menu_button(t("dock.trash_empty"), false);
     let img_clone = trash_img.clone();
     let popover_clone = popover.clone();
     btn_empty.connect_clicked(move |_| {
@@ -6545,7 +6651,7 @@ fn populate_dock_app_menu_box(
 
     // 1. Título de la app en la cabecera
     let header = Label::builder()
-        .label(&app_cfg.name)
+        .label(dock_app_display_name(app_cfg))
         .css_classes(["popover-menu-header"])
         .halign(gtk4::Align::Start)
         .build();
@@ -6558,9 +6664,9 @@ fn populate_dock_app_menu_box(
     // 2. Acción Abrir / Traer al frente
     let btn_open = make_dock_menu_button(
         if is_running {
-            "Traer al frente"
+            t("dock.menu_bring_to_front")
         } else {
-            "Abrir"
+            t("dock.menu_open")
         },
         false,
     );
@@ -6597,7 +6703,7 @@ fn populate_dock_app_menu_box(
         menu_box.append(&sep_min);
 
         for win in app_minimized {
-            let label_txt = format!("Mostrar: {}", win.title);
+            let label_txt = tf("dock.menu_show_window", &[("title", &win.title)]);
             let btn_win = make_dock_menu_button(&label_txt, false);
             let p_win = popover.clone();
             let win_id = win.window_id;
@@ -6612,7 +6718,7 @@ fn populate_dock_app_menu_box(
     // 3. Opciones de anclado / organización
     if is_pinned {
         if idx > 0 {
-            let btn_move_left = make_dock_menu_button("Mover a la izquierda", false);
+            let btn_move_left = make_dock_menu_button(t("dock.menu_move_left"), false);
             let p_mv_l = popover.clone();
             let cfg_mv_l = dock_config.clone();
             let on_rf_mv_l = on_refresh.clone();
@@ -6629,7 +6735,7 @@ fn populate_dock_app_menu_box(
         }
 
         if idx + 1 < total_pinned {
-            let btn_move_right = make_dock_menu_button("Mover a la derecha", false);
+            let btn_move_right = make_dock_menu_button(t("dock.menu_move_right"), false);
             let p_mv_r = popover.clone();
             let cfg_mv_r = dock_config.clone();
             let on_rf_mv_r = on_refresh.clone();
@@ -6645,7 +6751,7 @@ fn populate_dock_app_menu_box(
             menu_box.append(&btn_move_right);
         }
 
-        let btn_unpin = make_dock_menu_button("Eliminar del Dock", false);
+        let btn_unpin = make_dock_menu_button(t("dock.menu_remove_from_dock"), false);
         let p_unpin = popover.clone();
         let cfg_unpin = dock_config.clone();
         let name_unpin = app_cfg.name.clone();
@@ -6661,7 +6767,7 @@ fn populate_dock_app_menu_box(
         });
         menu_box.append(&btn_unpin);
     } else {
-        let btn_pin = make_dock_menu_button("Mantener en el Dock", false);
+        let btn_pin = make_dock_menu_button(t("dock.menu_keep_in_dock"), false);
         let p_pin = popover.clone();
         let cfg_pin = dock_config.clone();
         let app_to_pin = app_cfg.clone();
@@ -6680,7 +6786,7 @@ fn populate_dock_app_menu_box(
 
     // 3.5. Limpiar globo de notificaciones push si la app tiene contador activo
     if progress::badge_count_for_dock_app(app_cfg) > 0 {
-        let btn_clear_badge = make_dock_menu_button("Limpiar globo de notificaciones", false);
+        let btn_clear_badge = make_dock_menu_button(t("dock.menu_clear_badge"), false);
         let p_cb = popover.clone();
         let app_cb = app_cfg.clone();
         btn_clear_badge.connect_clicked(move |_| {
@@ -6696,7 +6802,7 @@ fn populate_dock_app_menu_box(
         sep2.add_css_class("popover-separator");
         menu_box.append(&sep2);
 
-        let btn_force_quit = make_dock_menu_button("Forzar salida", true);
+        let btn_force_quit = make_dock_menu_button(t("dock.menu_force_quit"), true);
         let p_fq = popover.clone();
         let matchers_fq = app_cfg.matchers.clone();
         let cmd_fq = app_cfg.command.clone();
@@ -6865,7 +6971,7 @@ fn create_dock_item(
     };
 
     // Popover píldora con cola curva al pasar el cursor (nombre de la app estilo macOS Tahoe)
-    let hover_tooltip = attach_dock_hover_tooltip(&btn, &app_cfg.name);
+    let hover_tooltip = attach_dock_hover_tooltip(&btn, dock_app_display_name(app_cfg));
 
     let act_click = activate_or_spawn.clone();
     let tip_click = hover_tooltip.clone();
@@ -7028,6 +7134,10 @@ fn spawn_dock_app(name: &str, cmd: &str, extra_args: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malus_de_common::i18n::{set_language, Language};
+    use std::sync::Mutex;
+
+    static I18N_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn app(name: &str, command: &str) -> DockAppConfig {
         DockAppConfig {
@@ -7041,45 +7151,75 @@ mod tests {
 
     #[test]
     fn brave_has_incognito_action() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap();
+        set_language(Language::Es);
         assert_eq!(
             dock_app_context_actions(&app("Brave", "brave-browser"), false),
             vec![("Abrir en modo incógnito", &["--incognito"][..])]
+        );
+        set_language(Language::En);
+        assert_eq!(
+            dock_app_context_actions(&app("Brave", "brave-browser"), false),
+            vec![("New Incognito Window", &["--incognito"][..])]
         );
     }
 
     #[test]
     fn code_editors_have_empty_window_action() {
-        for app in [
+        let _guard = I18N_TEST_LOCK.lock().unwrap();
+        for app_item in [
             app("Visual Studio Code", "code"),
             app("Antigravity", "antigravity"),
         ] {
+            set_language(Language::Es);
             assert_eq!(
-                dock_app_context_actions(&app, false),
+                dock_app_context_actions(&app_item, false),
                 vec![("Abrir nueva ventana vacía", &["--new-window"][..])]
+            );
+            set_language(Language::En);
+            assert_eq!(
+                dock_app_context_actions(&app_item, false),
+                vec![("New Empty Window", &["--new-window"][..])]
             );
         }
     }
 
     #[test]
     fn nautilus_has_new_window_action() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap();
+        set_language(Language::Es);
         assert_eq!(
             dock_app_context_actions(&app("Archivos", "nautilus"), false),
             vec![("Abrir nueva ventana", &["--new-window"][..])]
+        );
+        set_language(Language::En);
+        assert_eq!(
+            dock_app_context_actions(&app("Archivos", "nautilus"), false),
+            vec![("New Window", &["--new-window"][..])]
         );
     }
 
     #[test]
     fn branches_has_new_window_action_when_running() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap();
         let branches = app("Branches", "malus-de-branches");
         assert!(dock_app_context_actions(&branches, false).is_empty());
+        set_language(Language::Es);
         assert_eq!(
             dock_app_context_actions(&branches, true),
             vec![("Abrir nueva ventana", &["--new-window"][..])]
+        );
+        set_language(Language::En);
+        assert_eq!(
+            dock_app_context_actions(&branches, true),
+            vec![("New Window", &["--new-window"][..])]
         );
     }
 
     #[test]
     fn is_dock_item_running_tracks_live_running_cache() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap();
+        set_language(Language::Es);
         let branches = DockAppConfig {
             name: "Branches".to_string(),
             icon: "system-file-manager".to_string(),
@@ -7105,6 +7245,30 @@ mod tests {
             dock_app_context_actions(&branches, live_running),
             vec![("Abrir nueva ventana", &["--new-window"][..])]
         );
+    }
+
+    #[test]
+    fn dock_app_display_name_localizes_default_apps() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap();
+        let settings = app("Ajustes del Sistema", "malus-de-settings");
+        let files = app("Archivos", "nautilus --new-window");
+        let editor = app("Editor de Texto", "gnome-text-editor -s");
+        let calc = app("Calculadora", "gnome-calculator");
+        let custom = app("Firefox", "firefox");
+
+        set_language(Language::Es);
+        assert_eq!(dock_app_display_name(&settings), "Ajustes del Sistema");
+        assert_eq!(dock_app_display_name(&files), "Archivos");
+        assert_eq!(dock_app_display_name(&editor), "Editor de Texto");
+        assert_eq!(dock_app_display_name(&calc), "Calculadora");
+        assert_eq!(dock_app_display_name(&custom), "Firefox");
+
+        set_language(Language::En);
+        assert_eq!(dock_app_display_name(&settings), "System Settings");
+        assert_eq!(dock_app_display_name(&files), "Files");
+        assert_eq!(dock_app_display_name(&editor), "Text Editor");
+        assert_eq!(dock_app_display_name(&calc), "Calculator");
+        assert_eq!(dock_app_display_name(&custom), "Firefox");
     }
 
     #[test]
@@ -7248,11 +7412,17 @@ mod tests {
 
     #[test]
     fn resolve_desktop_app_info_maps_malus_settings() {
+        let _guard = I18N_TEST_LOCK.lock().unwrap();
+        set_language(Language::Es);
         let (name, icon, exec, matchers) = resolve_desktop_app_info("dev.malus.Settings");
         assert_eq!(name, "Ajustes del Sistema");
         assert_eq!(icon, "preferences-system");
         assert_eq!(exec, "malus-de-settings");
         assert!(matchers.iter().any(|m| m.contains("malus")));
+
+        set_language(Language::En);
+        let (name_en, _, _, _) = resolve_desktop_app_info("dev.malus.Settings");
+        assert_eq!(name_en, "System Settings");
     }
 
     #[test]

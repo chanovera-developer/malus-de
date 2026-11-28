@@ -17,6 +17,7 @@ use history::{
     NotificationImage, NotificationRecord,
 };
 use libadwaita as adw;
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, IpcMessage};
 use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
@@ -576,6 +577,7 @@ pub enum NotificationEvent {
     RunningAppsChanged(Vec<String>),
     ToggleCenter,
     SessionLockChanged(bool),
+    LanguageChanged,
 }
 
 #[derive(Debug, Clone)]
@@ -1010,6 +1012,7 @@ impl NotificationServer {
 
 fn main() -> Result<()> {
     init_logging("malus_de_notifications");
+    let _ = malus_de_common::i18n::init();
     let _ = malus_de_common::config::setup_isolated_session_environment();
     info!("Iniciando Malus DE Notification Daemon (D-Bus / GTK4 Layer Shell)...");
 
@@ -1104,6 +1107,10 @@ fn main() -> Result<()> {
                         IpcMessage::SessionLockChanged { locked } => {
                             let _ =
                                 ipc_tx.send_blocking(NotificationEvent::SessionLockChanged(locked));
+                        }
+                        IpcMessage::LanguageChanged { .. } => {
+                            malus_de_common::i18n::reload_from_disk();
+                            let _ = ipc_tx.send_blocking(NotificationEvent::LanguageChanged);
                         }
                         _ => {}
                     }
@@ -1206,6 +1213,47 @@ fn main() -> Result<()> {
                     SESSION_LOCKED.with(|c| c.set(locked));
                     if locked {
                         hide_notification_center();
+                    }
+                }
+                NotificationEvent::LanguageChanged => {
+                    malus_de_common::i18n::reload_from_disk();
+                    let mut visible_windows: Vec<(ApplicationWindow, f64)> = Vec::new();
+                    NOTIFICATION_CENTER.with(|cell| {
+                        if let Some(ref rt) = *cell.borrow() {
+                            if rt.window.is_visible() && rt.window.opacity() > 0.05 {
+                                visible_windows.push((rt.window.clone(), rt.window.opacity()));
+                            }
+                        }
+                    });
+                    ACTIVE_BANNERS.with(|cell| {
+                        for banner in cell.borrow().iter() {
+                            if let Some(ref win) = banner.window {
+                                if win.is_visible() && win.opacity() > 0.05 {
+                                    visible_windows.push((win.clone(), win.opacity()));
+                                }
+                            }
+                        }
+                    });
+                    if visible_windows.is_empty() {
+                        glib::idle_add_local_once(|| {
+                            malus_de_common::i18n::exec_restart_self();
+                        });
+                    } else {
+                        let started = Instant::now();
+                        let duration_ms = 165.0_f64;
+                        glib::timeout_add_local(Duration::from_millis(16), move || {
+                            let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms)
+                                .clamp(0.0, 1.0);
+                            let eased = t * t * t;
+                            for (win, start_op) in &visible_windows {
+                                win.set_opacity((*start_op * (1.0 - eased)).clamp(0.0, 1.0));
+                                win.queue_draw();
+                            }
+                            if t >= 1.0 {
+                                malus_de_common::i18n::exec_restart_self();
+                            }
+                            glib::ControlFlow::Continue
+                        });
                     }
                 }
             }
@@ -1502,7 +1550,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Notificación")
+        .title(t("notifications.banner_window_title"))
         .css_classes(["malus-notification-window"])
         .resizable(false)
         .build();
@@ -1553,7 +1601,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
     } else if !msg.app_name.trim().is_empty() {
         msg.app_name.as_str()
     } else {
-        "Notificación"
+        t("notifications.default_title")
     };
     let title = Label::builder()
         .label(title_text)
@@ -1566,13 +1614,13 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
     title_row.append(&title);
 
     if stacked_count > 1 {
-        let extra = stacked_count - 1;
+        let extra = (stacked_count - 1).to_string();
         let stack_btn = Button::builder()
-            .label(&format!("+{extra} más"))
+            .label(&tf("notifications.stack_more", &[("count", &extra)]))
             .css_classes(["notif-stack-pill"])
             .has_frame(false)
             .valign(Align::Start)
-            .tooltip_text("Expandir notificaciones agrupadas")
+            .tooltip_text(t("notifications.stack_expand_tooltip"))
             .build();
         let app_c = app.clone();
         let gk_c = msg.group_key.clone();
@@ -1586,7 +1634,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
 
     if hide_preview {
         let body = Label::builder()
-            .label("Notificación")
+            .label(t("notifications.hidden_preview_body"))
             .css_classes(["notif-body"])
             .xalign(0.0)
             .build();
@@ -1666,9 +1714,9 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
         .valign(Align::Start)
         .can_target(false)
         .tooltip_text(if stacked_count > 1 {
-            "Cerrar pila de notificaciones"
+            t("notifications.close_stack_tooltip")
         } else {
-            "Cerrar notificación"
+            t("notifications.close_tooltip")
         })
         .build();
 
@@ -1797,7 +1845,7 @@ fn ensure_notification_center_window(app: &Application) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Centro de Notificaciones")
+        .title(t("notifications.center_window_title"))
         .css_classes(["malus-notification-center-window"])
         .resizable(false)
         .default_width(380)
@@ -1846,13 +1894,13 @@ fn ensure_notification_center_window(app: &Application) {
         .spacing(8)
         .build();
     let title = Label::builder()
-        .label("Notificaciones")
+        .label(t("notifications.center_title"))
         .css_classes(["notif-center-title"])
         .hexpand(true)
         .xalign(0.0)
         .build();
     let clear_btn = Button::builder()
-        .label("Borrar todo")
+        .label(t("notifications.clear_all"))
         .css_classes(["notif-center-clear-btn"])
         .has_frame(false)
         .build();
@@ -1885,7 +1933,7 @@ fn ensure_notification_center_window(app: &Application) {
         .xalign(0.0)
         .build();
     let focus_off_btn = Button::builder()
-        .label("Desactivar")
+        .label(t("notifications.focus_turn_off"))
         .css_classes(["notif-action-btn"])
         .has_frame(false)
         .build();
@@ -2010,8 +2058,10 @@ fn rebuild_notification_center_contents(app: &Application) {
         };
 
         if let Some(mode) = active_focus {
-            rt.focus_lbl
-                .set_label(&format!("Enfoque activo: {}", mode.name));
+            rt.focus_lbl.set_label(&tf(
+                "notifications.focus_active",
+                &[("name", &mode.name)],
+            ));
             rt.focus_bar.set_visible(true);
         } else {
             rt.focus_bar.set_visible(false);
@@ -2025,7 +2075,7 @@ fn rebuild_notification_center_contents(app: &Application) {
 
         if groups.is_empty() {
             let empty = Label::builder()
-                .label("Sin notificaciones recientes")
+                .label(t("notifications.empty_state"))
                 .css_classes(["notif-center-empty"])
                 .halign(Align::Center)
                 .build();
@@ -2067,9 +2117,10 @@ fn rebuild_notification_center_contents(app: &Application) {
 
             if group.items.len() > 1 {
                 let toggle_lbl = if is_expanded {
-                    "Colapsar".to_string()
+                    t("notifications.collapse").to_string()
                 } else {
-                    format!("+{} más", group.items.len() - 1)
+                    let extra = (group.items.len() - 1).to_string();
+                    tf("notifications.stack_more", &[("count", &extra)])
                 };
                 let expand_btn = Button::builder()
                     .label(&toggle_lbl)
@@ -2099,7 +2150,7 @@ fn rebuild_notification_center_contents(app: &Application) {
                 )
                 .css_classes(["notif-center-item-close"])
                 .has_frame(false)
-                .tooltip_text("Borrar grupo")
+                .tooltip_text(t("notifications.clear_group_tooltip"))
                 .build();
             {
                 let gk = group.group_key.clone();
@@ -2170,7 +2221,7 @@ fn rebuild_notification_center_contents(app: &Application) {
 
                 if rec.silenced_by_focus {
                     let badge = Label::builder()
-                        .label("Enfoque")
+                        .label(t("notifications.focus_badge"))
                         .css_classes(["notif-center-silenced-badge"])
                         .valign(Align::Start)
                         .build();

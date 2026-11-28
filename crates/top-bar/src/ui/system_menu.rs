@@ -5,6 +5,7 @@ use gtk4::{
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
 use tracing::info;
 
 const MENU_LOGO_SVG: &str = include_str!("../../../../data/icons/menu-logo.svg");
@@ -20,17 +21,16 @@ thread_local! {
 }
 
 fn format_force_quit_label(app_name: Option<&str>, es: bool) -> String {
+    let lang = if es { Language::Es } else { Language::En };
     match app_name.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(name) if es => format!("Forzar salida de {name}"),
-        Some(name) => format!("Force Quit {name}"),
-        None if es => "Forzar salida...".to_string(),
-        None => "Force Quit...".to_string(),
+        Some(name) => tf_for(lang, "apple_menu.force_quit_app", &[("app", name)]),
+        None => t_for(lang, "apple_menu.force_quit").to_string(),
     }
 }
 
 /// Actualiza la etiqueta «Forzar salida de `<App>`» del menú principal con la aplicación activa.
 pub fn update_active_app_for_system_menu(app_display_name: Option<&str>) {
-    let text = format_force_quit_label(app_display_name, is_spanish_locale());
+    let text = format_force_quit_label(app_display_name, malus_de_common::is_spanish_locale());
     SYSTEM_MENU_FORCEQUIT_LABEL.with(|cell| {
         if let Some(lbl) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
             lbl.set_label(&text);
@@ -56,7 +56,7 @@ fn extract_first_name_from_gecos(gecos: &str) -> Option<String> {
     }
 }
 
-fn resolve_display_first_name(es: bool) -> String {
+fn resolve_display_first_name() -> String {
     let username = std::env::var("USER").unwrap_or_default();
     if !username.is_empty() {
         if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
@@ -76,11 +76,7 @@ fn resolve_display_first_name(es: bool) -> String {
             return cap;
         }
     }
-    if es {
-        "Usuario".to_string()
-    } else {
-        "User".to_string()
-    }
+    t("apple_menu.default_user").to_string()
 }
 
 pub fn refresh_system_menu_logo() {
@@ -117,7 +113,7 @@ pub fn refresh_system_menu_logo() {
 pub fn create_system_menu() -> MenuButton {
     let menu_btn = MenuButton::builder()
         .css_classes(["menu-logo-btn", "topbar-btn"])
-        .tooltip_text("Menú Malus DE")
+        .tooltip_text(t("apple_menu.tooltip"))
         .has_frame(false)
         .always_show_arrow(false)
         .valign(gtk4::Align::Center)
@@ -214,44 +210,18 @@ pub fn create_system_menu() -> MenuButton {
         .margin_end(0)
         .build();
 
-    let es = is_spanish_locale();
+    let label_about = t("apple_menu.about");
+    let label_settings = t("apple_menu.settings");
+    let label_appstore = t("apple_menu.software");
+    let label_recent = t("apple_menu.recent_items");
+    let label_forcequit = t("apple_menu.force_quit").to_string();
+    let label_sleep = t("apple_menu.sleep");
+    let label_restart = t("apple_menu.restart");
+    let label_shutdown = t("apple_menu.shutdown");
+    let label_lock = t("apple_menu.lock_screen");
 
-    let label_about = if es {
-        "Acerca de este equipo"
-    } else {
-        "About This Computer"
-    };
-    let label_settings = if es {
-        "Configuración del Sistema..."
-    } else {
-        "System Settings..."
-    };
-    let label_appstore = if es { "Software" } else { "Software" };
-    let label_recent = if es {
-        "Elementos recientes"
-    } else {
-        "Recent Items"
-    };
-    let label_forcequit = format_force_quit_label(None, es);
-    let label_sleep = if es { "Reposo" } else { "Sleep" };
-    let label_restart = if es { "Reiniciar..." } else { "Restart..." };
-    let label_shutdown = if es {
-        "Apagar equipo..."
-    } else {
-        "Shut Down..."
-    };
-    let label_lock = if es {
-        "Bloquear pantalla"
-    } else {
-        "Lock Screen"
-    };
-
-    let user_name = resolve_display_first_name(es);
-    let label_logout = if es {
-        format!("Cerrar sesión de {}...", user_name)
-    } else {
-        format!("Log Out {}...", user_name)
-    };
+    let user_name = resolve_display_first_name();
+    let label_logout = tf("apple_menu.logout_user", &[("user", &user_name)]);
 
     // Elementos del menú principal estilo macOS Tahoe (íconos únicamente en los 3 primeros elementos)
     // 1. Acerca de este equipo
@@ -853,33 +823,12 @@ fn create_divider() -> Separator {
     sep
 }
 
-fn is_spanish_locale() -> bool {
-    std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_lowercase()
-        .starts_with("es")
-}
-
 fn show_about_dialog() {
-    let es = is_spanish_locale();
-    let comments = if es {
-        "Entorno de Escritorio Wayland Autónomo y Ultraligero escrito en Rust y Smithay. Fusión de diseño macOS y gestión de ventanas avanzada."
-    } else {
-        "Autonomous, ultra-lightweight Wayland Desktop Environment written in Rust and Smithay. Blending macOS design with advanced window management."
-    };
-    let dev = if es {
-        "Equipo Malus DE"
-    } else {
-        "Malus DE Team"
-    };
-
     let about_window = adw::AboutDialog::builder()
         .application_name("Malus Desktop Environment")
         .version("0.1.0-alpha")
-        .developer_name(dev)
-        .comments(comments)
+        .developer_name(t("apple_menu.about_developer"))
+        .comments(t("apple_menu.about_comments"))
         .website("https://github.com/cristian/malus-de")
         .issue_url("https://github.com/cristian/malus-de/issues")
         .license_type(gtk4::License::Gpl30)
@@ -902,14 +851,10 @@ fn show_power_action_dialog(
     let (title, body, _, cancel_label, confirm_label) = malus_de_dialogs::power_dialog_copy(
         kind,
         malus_de_dialogs::POWER_DIALOG_COUNTDOWN_SECS,
-        is_spanish_locale(),
+        malus_de_common::is_spanish_locale(),
     );
     let dialog = adw::MessageDialog::builder()
-        .title(if is_spanish_locale() {
-            "Confirmación de acción del sistema"
-        } else {
-            "System Action Confirmation"
-        })
+        .title(t("apple_menu.power_dialog_title"))
         .heading(title)
         .body(&body)
         .build();

@@ -7,11 +7,182 @@ use crate::views::list_view::ListView;
 use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, GestureClick, Image, Label, Orientation, Stack};
+use malus_de_common::i18n::t;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
+
+pub(crate) const SPLIT_PANE_SQUIRCLE_RADIUS: f64 = 12.0;
+pub(crate) const SPLIT_PANE_ACTIVE_BORDER_WIDTH: f64 = 2.0;
+pub(crate) const SPLIT_PANE_INACTIVE_BORDER_WIDTH: f64 = 1.0;
+
+mod split_pane_frame {
+    use super::{
+        SPLIT_PANE_ACTIVE_BORDER_WIDTH, SPLIT_PANE_INACTIVE_BORDER_WIDTH,
+        SPLIT_PANE_SQUIRCLE_RADIUS,
+    };
+    use gtk4::glib;
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+    use std::cell::Cell;
+
+    mod imp {
+        use super::*;
+
+        pub struct SplitPaneFrame {
+            pub split_mode: Cell<bool>,
+            pub is_active: Cell<bool>,
+        }
+
+        impl Default for SplitPaneFrame {
+            fn default() -> Self {
+                Self {
+                    split_mode: Cell::new(false),
+                    is_active: Cell::new(false),
+                }
+            }
+        }
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for SplitPaneFrame {
+            const NAME: &'static str = "MalusBranchesSplitPaneFrame";
+            type Type = super::SplitPaneFrame;
+            type ParentType = gtk4::Widget;
+
+            fn class_init(klass: &mut Self::Class) {
+                klass.set_layout_manager_type::<gtk4::BinLayout>();
+            }
+        }
+
+        impl ObjectImpl for SplitPaneFrame {
+            fn dispose(&self) {
+                while let Some(child) = self.obj().first_child() {
+                    child.unparent();
+                }
+            }
+        }
+
+        impl WidgetImpl for SplitPaneFrame {
+            fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+                let obj = self.obj();
+                let w = obj.width() as f32;
+                let h = obj.height() as f32;
+                if w <= 2.0 || h <= 2.0 {
+                    return;
+                }
+
+                if !self.split_mode.get() {
+                    if let Some(child) = obj.first_child() {
+                        obj.snapshot_child(&child, snapshot);
+                    }
+                    return;
+                }
+
+                let bounds = gtk4::graphene::Rect::new(0.0, 0.0, w, h);
+
+                // 1. Enmascarar el contenido del panel (cabecera + vista) con squircle continuo (n = 4.2)
+                let source_snap = gtk4::Snapshot::new();
+                if let Some(child) = obj.first_child() {
+                    obj.snapshot_child(&child, &source_snap);
+                }
+
+                let mask_snap = gtk4::Snapshot::new();
+                {
+                    let cr = mask_snap.append_cairo(&bounds);
+                    crate::app_window::squircle_path(
+                        &cr,
+                        w as f64,
+                        h as f64,
+                        SPLIT_PANE_SQUIRCLE_RADIUS,
+                    );
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+                    let _ = cr.fill();
+                }
+
+                if let (Some(source_node), Some(mask_node)) =
+                    (source_snap.to_node(), mask_snap.to_node())
+                {
+                    let masked = gtk4::gsk::MaskNode::new(
+                        source_node,
+                        mask_node,
+                        gtk4::gsk::MaskMode::Alpha,
+                    );
+                    snapshot.append_node(&masked);
+                }
+
+                // 2. Dibujar borde squircle por encima del contenido: color de énfasis en panel activo
+                let cr = snapshot.append_cairo(&bounds);
+                let (line_width, r, g, b, a) = if self.is_active.get() {
+                    let (ar, ag, ab) = malus_de_common::config::load_accent_color();
+                    (SPLIT_PANE_ACTIVE_BORDER_WIDTH, ar, ag, ab, 1.0)
+                } else {
+                    let is_dark = libadwaita::StyleManager::default().is_dark();
+                    if is_dark {
+                        (SPLIT_PANE_INACTIVE_BORDER_WIDTH, 1.0, 1.0, 1.0, 0.12)
+                    } else {
+                        (SPLIT_PANE_INACTIVE_BORDER_WIDTH, 0.0, 0.0, 0.0, 0.12)
+                    }
+                };
+                let inset = line_width * 0.5;
+                let inner_w = (w as f64 - line_width).max(1.0);
+                let inner_h = (h as f64 - line_width).max(1.0);
+                let inner_r = (SPLIT_PANE_SQUIRCLE_RADIUS - inset).max(1.0);
+                crate::app_window::squircle_path_corners(
+                    &cr,
+                    inset,
+                    inset,
+                    inner_w,
+                    inner_h,
+                    inner_r,
+                    true,
+                    true,
+                );
+                cr.set_source_rgba(r, g, b, a);
+                cr.set_line_width(line_width);
+                let _ = cr.stroke();
+            }
+        }
+    }
+
+    glib::wrapper! {
+        pub struct SplitPaneFrame(ObjectSubclass<imp::SplitPaneFrame>)
+            @extends gtk4::Widget;
+    }
+
+    impl SplitPaneFrame {
+        pub fn new(child: &impl IsA<gtk4::Widget>, initially_active: bool) -> Self {
+            let obj: Self = glib::Object::new();
+            obj.set_hexpand(true);
+            obj.set_vexpand(true);
+            obj.set_overflow(gtk4::Overflow::Visible);
+            obj.imp().is_active.set(initially_active);
+            child.set_parent(&obj);
+
+            let obj_weak = obj.downgrade();
+            libadwaita::StyleManager::default().connect_dark_notify(move |_| {
+                if let Some(frame) = obj_weak.upgrade() {
+                    frame.queue_draw();
+                }
+            });
+
+            obj
+        }
+
+        pub fn set_split_mode(&self, active: bool) {
+            self.imp().split_mode.set(active);
+            self.queue_draw();
+        }
+
+        pub fn set_is_active(&self, active: bool) {
+            self.imp().is_active.set(active);
+            self.queue_draw();
+        }
+    }
+}
+
+use split_pane_frame::SplitPaneFrame;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneId {
@@ -30,6 +201,7 @@ pub struct FolderPane {
     pub id: PaneId,
     pub state: Rc<RefCell<AppState>>,
     virtual_folder: RefCell<Option<VirtualFolder>>,
+    frame: SplitPaneFrame,
     container: GtkBox,
     view_stack: Stack,
     icon_view: Rc<IconView>,
@@ -69,41 +241,56 @@ impl FolderPane {
         let items_cache = Rc::new(RefCell::new(Vec::new()));
 
         let container = GtkBox::new(Orientation::Vertical, 0);
-        container.add_css_class("branches-folder-pane");
-        if id == PaneId::Primary {
-            container.add_css_class("branches-pane-active");
+        container.add_css_class("branches-folder-pane-inner");
+
+        let frame = SplitPaneFrame::new(&container, id == PaneId::Primary);
+        frame.add_css_class("branches-folder-pane");
+        match id {
+            PaneId::Primary => {
+                frame.add_css_class("branches-pane-primary");
+                frame.add_css_class("branches-pane-active");
+            }
+            PaneId::Secondary => {
+                frame.add_css_class("branches-pane-secondary");
+            }
         }
 
         // Mini cabecera de panel (se muestra en modo Split View)
-        let pane_header = GtkBox::new(Orientation::Horizontal, 8);
+        let pane_header = GtkBox::new(Orientation::Horizontal, 6);
         pane_header.add_css_class("branches-pane-header");
         pane_header.set_visible(false); // Oculta por defecto en modo individual
+
+        // Si es el panel secundario, añadir botón de cierre a la izquierda
+        // con el mismo diseño y tamaño que el botón de cerrar pestaña
+        let close_btn_ref = if let Some(close_cb) = on_close_split.clone() {
+            let close_btn = Button::builder()
+                .icon_name("window-close-symbolic")
+                .tooltip_text(t("branches.toolbar.close_split_tooltip"))
+                .valign(Align::Center)
+                .has_frame(false)
+                .css_classes(["branches-pane-close-btn"])
+                .build();
+            close_btn.connect_clicked(move |_| {
+                close_cb();
+            });
+            pane_header.append(&close_btn);
+            Some(close_btn)
+        } else {
+            None
+        };
 
         let pane_icon = Image::from_icon_name("folder-symbolic");
         pane_icon.set_pixel_size(14);
         pane_header.append(&pane_icon);
 
         let pane_title = Label::builder()
-            .label("Carpeta")
+            .label(t("branches.views.kind_folder"))
             .halign(Align::Start)
             .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
             .css_classes(["branches-pane-title"])
             .build();
         pane_header.append(&pane_title);
-
-        // Si es el panel secundario, añadir botón para cerrar el split
-        if let Some(close_cb) = on_close_split.clone() {
-            let close_btn = Button::builder()
-                .icon_name("window-close-symbolic")
-                .tooltip_text("Cerrar división de pantalla")
-                .valign(Align::Center)
-                .css_classes(["flat", "circular", "branches-pane-close-btn"])
-                .build();
-            close_btn.connect_clicked(move |_| {
-                close_cb();
-            });
-            pane_header.append(&close_btn);
-        }
 
         container.append(&pane_header);
 
@@ -144,10 +331,20 @@ impl FolderPane {
 
         container.append(&view_stack);
 
-        // Gesto para activar el panel al hacer clic en él
+        // Gesto para activar el panel al hacer clic en cualquier parte de él (fase Capture)
         let click_gesture = GestureClick::new();
+        click_gesture.set_button(0);
+        click_gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let act_cb = on_activated.clone();
-        click_gesture.connect_pressed(move |_, _, _, _| {
+        let container_for_pick = container.clone();
+        click_gesture.connect_pressed(move |_, _, x, y| {
+            if let Some(ref close_btn) = close_btn_ref {
+                if let Some(picked) = container_for_pick.pick(x, y, gtk4::PickFlags::DEFAULT) {
+                    if picked == *close_btn || picked.is_ancestor(close_btn) {
+                        return;
+                    }
+                }
+            }
             act_cb(id);
         });
         container.add_controller(click_gesture);
@@ -166,6 +363,7 @@ impl FolderPane {
             id,
             state,
             virtual_folder: RefCell::new(None),
+            frame,
             container,
             view_stack,
             icon_view,
@@ -203,24 +401,30 @@ impl FolderPane {
         folder_pane
     }
 
-    pub fn widget(&self) -> &GtkBox {
-        &self.container
+    pub fn widget(&self) -> &gtk4::Widget {
+        self.frame.upcast_ref()
+    }
+
+    pub fn queue_draw_frame(&self) {
+        self.frame.queue_draw();
     }
 
     pub fn set_split_mode_active(&self, active: bool) {
         self.pane_header.set_visible(active);
+        self.frame.set_split_mode(active);
         if active {
-            self.container.add_css_class("branches-split-mode");
+            self.frame.add_css_class("branches-split-mode");
         } else {
-            self.container.remove_css_class("branches-split-mode");
+            self.frame.remove_css_class("branches-split-mode");
         }
     }
 
     pub fn set_is_active(&self, active: bool) {
+        self.frame.set_is_active(active);
         if active {
-            self.container.add_css_class("branches-pane-active");
+            self.frame.add_css_class("branches-pane-active");
         } else {
-            self.container.remove_css_class("branches-pane-active");
+            self.frame.remove_css_class("branches-pane-active");
         }
     }
 
@@ -608,14 +812,14 @@ impl FolderPane {
         };
 
         let folder_name = if current_path == PathBuf::from("/") {
-            "Malus SSD".to_string()
+            t("branches.app.root_disk_name").to_string()
         } else if current_path.ends_with("Trash/files") {
-            "Papelera".to_string()
+            t("branches.sidebar.trash").to_string()
         } else {
             current_path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Carpeta".to_string())
+                .unwrap_or_else(|| t("branches.views.kind_folder").to_string())
         };
         self.pane_title.set_label(&folder_name);
 
@@ -892,11 +1096,7 @@ impl FolderPane {
         if !crate::views::can_create_in_folder(&current_path) {
             return;
         }
-        let default_name = if malus_de_common::is_spanish_locale() {
-            "Nueva carpeta"
-        } else {
-            "New Folder"
-        };
+        let default_name = t("branches.jobs.new_folder_default");
         match crate::operations::create_new_folder(&current_path, default_name) {
             Ok(created_path) => {
                 let created_str = created_path.to_string_lossy().to_string();
@@ -1168,11 +1368,7 @@ impl FolderPane {
         if !query.is_empty() {
             items.retain(|item| item.name.to_lowercase().contains(&query));
         }
-        let title = if malus_de_common::is_spanish_locale() {
-            "Recientes"
-        } else {
-            "Recents"
-        };
+        let title = t("branches.sidebar.recents");
         self.pane_title.set_label(title);
         self.apply_items_snapshot(items);
     }
@@ -1185,11 +1381,7 @@ impl FolderPane {
     fn reload_applications(&self) {
         let query = self.state.borrow().search_query.clone();
         let items = crate::fs_backend::load_applications_items(&query);
-        let title = if malus_de_common::is_spanish_locale() {
-            "Aplicaciones"
-        } else {
-            "Applications"
-        };
+        let title = t("branches.sidebar.applications");
         self.pane_title.set_label(title);
         self.apply_items_snapshot(items);
     }

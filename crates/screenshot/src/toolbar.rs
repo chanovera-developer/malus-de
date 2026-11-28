@@ -6,6 +6,7 @@ use gtk4::{
     Separator, ToggleButton,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use malus_de_common::i18n::t;
 use std::cell::RefCell;
 use std::f64::consts::PI;
 use std::rc::Rc;
@@ -150,7 +151,7 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
     let main_loop = glib::MainLoop::new(None, false);
 
     let window = gtk4::Window::builder()
-        .title("Barra de Captura de Pantalla Malus")
+        .title(t("screenshot.toolbar_window_title"))
         .decorated(false)
         .css_classes(["malus-screenshot-selector"])
         .build();
@@ -264,7 +265,7 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
 
     // Botón Cerrar (✕)
     let close_btn = Button::from_icon_name("window-close-symbolic");
-    close_btn.set_tooltip_text(Some("Cerrar (Esc)"));
+    close_btn.set_tooltip_text(Some(t("screenshot.toolbar_close_tooltip")));
     close_btn.add_css_class("screenshot-pill-btn");
     {
         let window = window.clone();
@@ -284,19 +285,19 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
 
     let btn_full = ToggleButton::builder()
         .icon_name("video-display-symbolic")
-        .tooltip_text("Capturar toda la pantalla")
+        .tooltip_text(t("screenshot.toolbar_capture_full"))
         .css_classes(["screenshot-pill-btn"])
         .build();
 
     let btn_win = ToggleButton::builder()
         .icon_name("window-new-symbolic")
-        .tooltip_text("Capturar ventana")
+        .tooltip_text(t("screenshot.toolbar_capture_window"))
         .css_classes(["screenshot-pill-btn"])
         .build();
 
     let btn_area = ToggleButton::builder()
         .icon_name("edit-select-all-symbolic")
-        .tooltip_text("Capturar parte seleccionada")
+        .tooltip_text(t("screenshot.toolbar_capture_area"))
         .css_classes(["screenshot-pill-btn"])
         .build();
 
@@ -313,13 +314,13 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
 
     let btn_rec_full = ToggleButton::builder()
         .icon_name("camera-video-symbolic")
-        .tooltip_text("Grabar toda la pantalla")
+        .tooltip_text(t("screenshot.toolbar_record_full"))
         .css_classes(["screenshot-pill-btn"])
         .build();
 
     let btn_rec_area = ToggleButton::builder()
         .icon_name("media-record-symbolic")
-        .tooltip_text("Grabar parte seleccionada")
+        .tooltip_text(t("screenshot.toolbar_record_area"))
         .css_classes(["screenshot-pill-btn"])
         .build();
 
@@ -331,7 +332,7 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
 
     // Menú Opciones (Popover desplegable)
     let options_btn = MenuButton::new();
-    options_btn.set_label("Opciones ▾");
+    options_btn.set_label(t("screenshot.toolbar_options"));
     options_btn.add_css_class("screenshot-pill-btn");
 
     let popover = Popover::new();
@@ -341,16 +342,16 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
     popover_vbox.set_margin_start(12);
     popover_vbox.set_margin_end(12);
 
-    let save_title = Label::new(Some("GUARDAR EN"));
+    let save_title = Label::new(Some(t("screenshot.toolbar_save_to")));
     save_title.set_halign(Align::Start);
     save_title.add_css_class("dim-label");
     popover_vbox.append(&save_title);
 
-    let radio_screenshots = CheckButton::with_label("Carpeta Capturas de pantalla");
+    let radio_screenshots = CheckButton::with_label(t("screenshot.toolbar_dest_screenshots"));
     radio_screenshots.set_active(true);
-    let radio_desktop = CheckButton::with_label("Escritorio");
+    let radio_desktop = CheckButton::with_label(t("screenshot.toolbar_dest_desktop"));
     radio_desktop.set_group(Some(&radio_screenshots));
-    let radio_clipboard = CheckButton::with_label("Portapapeles");
+    let radio_clipboard = CheckButton::with_label(t("screenshot.toolbar_dest_clipboard"));
     radio_clipboard.set_group(Some(&radio_screenshots));
 
     popover_vbox.append(&radio_screenshots);
@@ -359,16 +360,16 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
 
     popover_vbox.append(&Separator::new(Orientation::Horizontal));
 
-    let timer_title = Label::new(Some("TEMPORIZADOR"));
+    let timer_title = Label::new(Some(t("screenshot.toolbar_timer")));
     timer_title.set_halign(Align::Start);
     timer_title.add_css_class("dim-label");
     popover_vbox.append(&timer_title);
 
-    let timer_0 = CheckButton::with_label("Ninguno");
+    let timer_0 = CheckButton::with_label(t("screenshot.toolbar_timer_none"));
     timer_0.set_active(true);
-    let timer_5 = CheckButton::with_label("5 segundos");
+    let timer_5 = CheckButton::with_label(t("screenshot.toolbar_timer_5s"));
     timer_5.set_group(Some(&timer_0));
-    let timer_10 = CheckButton::with_label("10 segundos");
+    let timer_10 = CheckButton::with_label(t("screenshot.toolbar_timer_10s"));
     timer_10.set_group(Some(&timer_0));
 
     popover_vbox.append(&timer_0);
@@ -377,10 +378,10 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
 
     popover_vbox.append(&Separator::new(Orientation::Horizontal));
 
-    let audio_chk = CheckButton::with_label("Grabar audio del micrófono");
+    let audio_chk = CheckButton::with_label(t("screenshot.toolbar_record_audio"));
     popover_vbox.append(&audio_chk);
 
-    let lossless_chk = CheckButton::with_label("Video sin pérdidas (RGB 1:1)");
+    let lossless_chk = CheckButton::with_label(t("screenshot.toolbar_lossless_full"));
     popover_vbox.append(&lossless_chk);
 
     popover.set_child(Some(&popover_vbox));
@@ -389,8 +390,8 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
 
     // Botón directo "Sin pérdidas" visible en modo de grabación de video
     let lossless_btn = ToggleButton::builder()
-        .label("Sin pérdidas")
-        .tooltip_text("Activar grabación de video sin pérdidas (RGB 1:1)")
+        .label(t("screenshot.toolbar_lossless_short"))
+        .tooltip_text(t("screenshot.toolbar_lossless_tooltip"))
         .css_classes(["screenshot-pill-btn"])
         .visible(initial_mode.is_video())
         .build();
@@ -414,9 +415,9 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
 
     // Botón de Acción Principal (Capturar / Grabar)
     let action_btn = Button::with_label(if initial_mode.is_video() {
-        "Grabar"
+        t("screenshot.toolbar_record_action")
     } else {
-        "Capturar"
+        t("screenshot.toolbar_capture_action")
     });
     action_btn.add_css_class("screenshot-action-btn");
     action_btn.add_css_class(if initial_mode.is_video() {
@@ -447,11 +448,11 @@ pub fn run_interactive_toolbar(default_mode: Option<ToolbarMode>) -> Result<Tool
             lossless_btn.set_visible(mode.is_video());
 
             if mode.is_video() {
-                action_btn.set_label("Grabar");
+                action_btn.set_label(t("screenshot.toolbar_record_action"));
                 action_btn.remove_css_class("capture");
                 action_btn.add_css_class("record");
             } else {
-                action_btn.set_label("Capturar");
+                action_btn.set_label(t("screenshot.toolbar_capture_action"));
                 action_btn.remove_css_class("record");
                 action_btn.add_css_class("capture");
             }

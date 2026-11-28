@@ -11,6 +11,13 @@ fi
 # Aislar configuración de usuario de GNOME/GTK para Malus DE (macOS: botones a la izquierda)
 HOST_XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_CONFIG_HOME="$HOME/.config/malus-de"
+if [ -f "$XDG_CONFIG_HOME/locale.toml" ]; then
+    MALUS_LOCALE_PREF="$(grep -E '^[[:space:]]*language[[:space:]]*=' "$XDG_CONFIG_HOME/locale.toml" 2>/dev/null | head -n 1 | sed -E 's/.*=[[:space:]]*"?([^"[:space:]#]+)"?.*/\1/' || true)"
+    case "$MALUS_LOCALE_PREF" in
+        es|ES) export LANGUAGE="es" ;;
+        en|EN) export LANGUAGE="en" ;;
+    esac
+fi
 export XDG_CURRENT_DESKTOP="Malus:GNOME"
 export XDG_SESSION_DESKTOP="malus"
 export XDG_SESSION_TYPE="wayland"

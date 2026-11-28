@@ -505,7 +505,7 @@ fn parse_shortcut_value(val: &Value<'_>) -> Option<String> {
                                     "return" | "enter" => "↩".to_string(),
                                     "backspace" => "⌫".to_string(),
                                     "tab" => "⇥".to_string(),
-                                    "space" => "Espacio".to_string(),
+                                    "space" => malus_de_common::i18n::t("top_bar.key_space").to_string(),
                                     "escape" | "esc" => "⎋".to_string(),
                                     "delete" => "⌦".to_string(),
                                     "up" => "↑".to_string(),

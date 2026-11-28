@@ -5,6 +5,7 @@ use gtk4::{
     Align, CssProvider, DrawingArea, EventControllerKey, GestureDrag, Label, Overlay,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{send_ipc_message, IpcMessage};
 use malus_de_common::logging::init_logging;
 use std::cell::RefCell;
@@ -106,6 +107,7 @@ fn parse_crop_arg(crop_str: &str) -> Option<AreaSelection> {
 
 fn main() -> Result<()> {
     init_logging("malus_de_screenshot");
+    let _ = malus_de_common::i18n::init();
     let args = Args::parse();
 
     if let Some(recording_path) = args.show_recording {
@@ -113,7 +115,7 @@ fn main() -> Result<()> {
         show_capture_ui(
             CaptureMode::Record,
             Some(recording_path),
-            "Grabación de video completada.".to_string(),
+            t("screenshot.recording_completed").to_string(),
         );
         return Ok(());
     }
@@ -162,13 +164,13 @@ fn main() -> Result<()> {
                                 let home = std::env::var_os("HOME")
                                     .map(PathBuf::from)
                                     .unwrap_or_else(|| PathBuf::from("."));
-                                home.join("Escritorio")
+                                home.join(t("screenshot.dir_desktop"))
                             }
                             toolbar::SaveDestination::Documents => {
                                 let home = std::env::var_os("HOME")
                                     .map(PathBuf::from)
                                     .unwrap_or_else(|| PathBuf::from("."));
-                                home.join("Documentos")
+                                home.join(t("screenshot.dir_documents"))
                             }
                             _ => screenshots_directory(),
                         };
@@ -193,13 +195,16 @@ fn main() -> Result<()> {
                         let video_path = recorder::start_screen_recording(rect, &options)?;
                         play_capture_sound();
                         send_capture_notification(
-                            "Grabación de pantalla guardada",
-                            &format!("Guardada en {}", video_path.display()),
+                            t("screenshot.notif_recording_saved_title"),
+                            &tf(
+                                "screenshot.notif_saved_to",
+                                &[("path", &video_path.display().to_string())],
+                            ),
                         );
                         show_capture_ui(
                             CaptureMode::Record,
                             Some(video_path),
-                            "Grabación de video completada".to_string(),
+                            t("screenshot.recording_completed").to_string(),
                         );
                     }
                     toolbar::ToolbarResult::Cancel => {}
@@ -304,8 +309,11 @@ fn finish_capture_with_dir(
         remove_temporary_capture(&source);
         copy_result?;
         info!("Captura copiada al portapapeles.");
-        send_capture_notification("Captura lista", "La captura se copió al portapapeles.");
-        show_capture_ui(mode, None, "Captura copiada al portapapeles.".to_string());
+        send_capture_notification(
+            t("screenshot.notif_capture_ready_title"),
+            t("screenshot.notif_copied_to_clipboard"),
+        );
+        show_capture_ui(mode, None, t("screenshot.clipboard_copied").to_string());
         return Ok(());
     }
 
@@ -316,17 +324,23 @@ fn finish_capture_with_dir(
     let clipboard_status = match copy_image_to_clipboard(&path) {
         Ok(()) => {
             info!("Captura copiada al portapapeles.");
-            "Captura copiada al portapapeles.".to_string()
+            t("screenshot.clipboard_copied").to_string()
         }
         Err(error) => {
-            let message = format!("No se pudo copiar al portapapeles: {error:#}");
+            let message = tf(
+                "screenshot.clipboard_copy_error",
+                &[("error", &format!("{error:#}"))],
+            );
             tracing::warn!("{message}");
             message
         }
     };
     send_capture_notification(
-        "Captura de pantalla",
-        &format!("Guardada en {}", path.display()),
+        t("screenshot.notif_screenshot_title"),
+        &tf(
+            "screenshot.notif_saved_to",
+            &[("path", &path.display().to_string())],
+        ),
     );
     show_capture_ui(mode, Some(path), clipboard_status);
     Ok(())
@@ -570,8 +584,8 @@ fn run_ocr_capture(
             }
             remove_temporary_capture(&cropped);
             send_capture_notification(
-                "Motor OCR no instalado",
-                "Instala tesseract y tesseract-langpack-spa para extraer texto de pantalla.",
+                t("screenshot.notif_ocr_missing_title"),
+                t("screenshot.notif_ocr_missing_body"),
             );
             anyhow::bail!(
                 "tesseract no está instalado; instala 'tesseract' y 'tesseract-langpack-spa'"
@@ -595,7 +609,7 @@ fn run_ocr_capture(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        send_capture_notification("Error en OCR", stderr.trim());
+        send_capture_notification(t("screenshot.notif_ocr_error_title"), stderr.trim());
         anyhow::bail!("tesseract finalizó con error: {}", stderr.trim());
     }
 
@@ -604,8 +618,8 @@ fn run_ocr_capture(
 
     if extracted.is_empty() {
         send_capture_notification(
-            "OCR sin texto detectado",
-            "No se encontró texto legible en el área seleccionada.",
+            t("screenshot.notif_ocr_empty_title"),
+            t("screenshot.notif_ocr_empty_body"),
         );
         info!("OCR completado sin texto legible.");
         return Ok(());
@@ -614,7 +628,7 @@ fn run_ocr_capture(
     copy_text_to_clipboard(&extracted)?;
     let preview = format_ocr_preview(&extracted, 120);
     info!("Texto OCR copiado al portapapeles ({} caracteres)", extracted.chars().count());
-    send_capture_notification("Texto copiado (OCR)", &preview);
+    send_capture_notification(t("screenshot.notif_ocr_copied_title"), &preview);
     Ok(())
 }
 
@@ -699,7 +713,7 @@ fn select_area() -> Result<AreaSelection> {
     );
 
     let window = gtk4::Window::builder()
-        .title("Seleccionar área de captura")
+        .title(t("screenshot.selector_window_title"))
         .decorated(false)
         .css_classes(["malus-screenshot-selector"])
         .build();
@@ -734,7 +748,7 @@ fn select_area() -> Result<AreaSelection> {
 
     let overlay = Overlay::new();
     overlay.set_child(Some(&drawing_area));
-    let hint = Label::new(Some("Arrastra para seleccionar · Esc para cancelar"));
+    let hint = Label::new(Some(t("screenshot.selector_hint")));
     hint.set_halign(Align::Center);
     hint.set_valign(Align::Start);
     hint.set_margin_top(28);
@@ -1071,7 +1085,7 @@ fn save_capture(source: PathBuf, destination_dir: &std::path::Path) -> Result<Pa
         .duration_since(std::time::UNIX_EPOCH)
         .context("El reloj del sistema está antes de UNIX_EPOCH")?
         .as_secs();
-    let stem = format!("Captura de pantalla-{timestamp}");
+    let stem = format!("{}-{timestamp}", t("screenshot.filename_screenshot_prefix"));
     for index in 0..=u32::MAX {
         let name = if index == 0 {
             format!("{stem}.png")
@@ -1109,10 +1123,6 @@ fn screenshots_directory() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let spanish = std::env::var_os("LC_ALL")
-        .or_else(|| std::env::var_os("LC_MESSAGES"))
-        .or_else(|| std::env::var_os("LANG"))
-        .is_some_and(|locale| locale.to_string_lossy().to_lowercase().starts_with("es"));
 
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -1121,12 +1131,8 @@ fn screenshots_directory() -> PathBuf {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| read_xdg_pictures_dir(&config_dir.join("user-dirs.dirs"), &home))
-        .unwrap_or_else(|| home.join(if spanish { "Imágenes" } else { "Pictures" }));
-    pictures_dir.join(if spanish {
-        "Capturas de pantalla"
-    } else {
-        "Screenshots"
-    })
+        .unwrap_or_else(|| home.join(t("screenshot.dir_pictures")));
+    pictures_dir.join(t("screenshot.dir_screenshots"))
 }
 
 fn read_xdg_pictures_dir(path: &std::path::Path, home: &std::path::Path) -> Option<PathBuf> {

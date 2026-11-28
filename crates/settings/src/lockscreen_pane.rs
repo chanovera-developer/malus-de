@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, CheckButton, DropDown, Entry, Label, Orientation,
     PolicyType, ScrolledWindow, StringList, Window,
@@ -14,32 +15,31 @@ use crate::wifi_pane::{
 };
 
 pub const LOCKSCREEN_PANEL_ID: &str = "lockscreen";
-pub const LOCKSCREEN_PANEL_TITLE: &str = "Pantalla bloqueada";
 
 const DISPLAY_OFF_OPTIONS: &[(&str, u32)] = &[
-    ("Durante 1 minuto", 60),
-    ("Durante 2 minutos", 120),
-    ("Durante 3 minutos", 180),
-    ("Durante 5 minutos", 300),
-    ("Durante 10 minutos", 600),
-    ("Durante 20 minutos", 1200),
-    ("Durante 30 minutos", 1800),
-    ("Durante 1 hora", 3600),
-    ("Durante 2 horas", 7200),
-    ("Durante 3 horas", 10800),
-    ("Nunca", 0),
+    ("settings_lockscreen.display_off_1m", 60),
+    ("settings_lockscreen.display_off_2m", 120),
+    ("settings_lockscreen.display_off_3m", 180),
+    ("settings_lockscreen.display_off_5m", 300),
+    ("settings_lockscreen.display_off_10m", 600),
+    ("settings_lockscreen.display_off_20m", 1200),
+    ("settings_lockscreen.display_off_30m", 1800),
+    ("settings_lockscreen.display_off_1h", 3600),
+    ("settings_lockscreen.display_off_2h", 7200),
+    ("settings_lockscreen.display_off_3h", 10800),
+    ("settings_lockscreen.never", 0),
 ];
 
 const REQUIRE_PASSWORD_OPTIONS: &[(&str, i32)] = &[
-    ("Inmediatamente", 0),
-    ("Después de 5 segundos", 5),
-    ("Después de 1 minuto", 60),
-    ("Después de 5 minutos", 300),
-    ("Después de 15 minutos", 900),
-    ("Después de 1 hora", 3600),
-    ("Después de 4 horas", 14400),
-    ("Después de 8 horas", 28800),
-    ("Nunca", -1),
+    ("settings_lockscreen.req_pwd_immediately", 0),
+    ("settings_lockscreen.req_pwd_5s", 5),
+    ("settings_lockscreen.req_pwd_1m", 60),
+    ("settings_lockscreen.req_pwd_5m", 300),
+    ("settings_lockscreen.req_pwd_15m", 900),
+    ("settings_lockscreen.req_pwd_1h", 3600),
+    ("settings_lockscreen.req_pwd_4h", 14400),
+    ("settings_lockscreen.req_pwd_8h", 28800),
+    ("settings_lockscreen.never", -1),
 ];
 
 fn display_off_index_for_secs(secs: u32) -> u32 {
@@ -150,14 +150,13 @@ fn show_lock_message_modal(
         .build();
 
     let title = Label::builder()
-        .label("Mensaje de la pantalla bloqueada")
+        .label(t("settings_lockscreen.lock_message_modal_title"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .build();
     let desc = Label::builder()
         .label(
-            "Este mensaje aparecerá en la parte inferior de la pantalla bloqueada de Malus DE \
-             (por ejemplo, información de contacto en caso de extravío).",
+            t("settings_lockscreen.lock_message_modal_desc"),
         )
         .css_classes(["card-section-sub"])
         .wrap(true)
@@ -165,7 +164,7 @@ fn show_lock_message_modal(
         .build();
 
     let entry = Entry::builder()
-        .placeholder_text("Ej. Si encuentras este equipo, llama al...")
+        .placeholder_text(t("settings_lockscreen.lock_message_placeholder"))
         .text(&cfg.borrow().lock_message)
         .css_classes(["sidebar-search"])
         .hexpand(true)
@@ -178,7 +177,7 @@ fn show_lock_message_modal(
         .margin_top(6)
         .build();
 
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
     let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
     actions.append(&cancel_wrap);
     actions.append(&ok_wrap);
@@ -247,12 +246,12 @@ fn show_accessibility_options_modal(
         .build();
 
     let title = Label::builder()
-        .label("Opciones de Accesibilidad")
+        .label(t("settings_lockscreen.a11y_modal_title"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .build();
     let desc = Label::builder()
-        .label("Ajustes rápidos de accesibilidad activos en la sesión y en la pantalla bloqueada.")
+        .label(t("settings_lockscreen.a11y_modal_desc"))
         .css_classes(["card-section-sub"])
         .wrap(true)
         .xalign(0.0)
@@ -285,7 +284,7 @@ fn show_accessibility_options_modal(
     };
 
     let (sr_row, sr_sw) = make_opt_row(
-        "Lector de pantalla (Orca)",
+        t("settings_lockscreen.a11y_screen_reader"),
         read_gsetting_bool(
             "org.gnome.desktop.a11y.applications",
             "screen-reader-enabled",
@@ -302,7 +301,7 @@ fn show_accessibility_options_modal(
     });
 
     let (hc_row, hc_sw) = make_opt_row(
-        "Aumentar contraste",
+        t("settings_lockscreen.a11y_increase_contrast"),
         read_gsetting_bool("org.gnome.desktop.a11y.interface", "high-contrast", false),
     );
     hc_sw.connect_state_set(|_, active| {
@@ -311,7 +310,7 @@ fn show_accessibility_options_modal(
     });
 
     let (rm_row, rm_sw) = make_opt_row(
-        "Reducir movimiento",
+        t("settings_lockscreen.a11y_reduce_motion"),
         !read_gsetting_bool("org.gnome.desktop.interface", "enable-animations", true),
     );
     rm_sw.connect_state_set(|_, active| {
@@ -332,7 +331,7 @@ fn show_accessibility_options_modal(
         .margin_top(6)
         .build();
 
-    let (open_wrap, open_btn) = make_squircle_button("Abrir Accesibilidad...", false, None);
+    let (open_wrap, open_btn) = make_squircle_button(t("settings_lockscreen.a11y_open_btn"), false, None);
     let spacer = GtkBox::builder().hexpand(true).build();
     let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
     actions.append(&open_wrap);
@@ -385,8 +384,8 @@ pub fn create_lockscreen_pane(
     // ========================================================
     // Tarjeta 1: Temporizadores de apagado de pantalla y contraseña
     // ========================================================
-    let display_labels: Vec<&str> = DISPLAY_OFF_OPTIONS.iter().map(|(l, _)| *l).collect();
-    let pwd_labels: Vec<&str> = REQUIRE_PASSWORD_OPTIONS.iter().map(|(l, _)| *l).collect();
+    let display_labels: Vec<&str> = DISPLAY_OFF_OPTIONS.iter().map(|(k, _)| t(k)).collect();
+    let pwd_labels: Vec<&str> = REQUIRE_PASSWORD_OPTIONS.iter().map(|(k, _)| t(k)).collect();
 
     let card1_inner = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -394,19 +393,19 @@ pub fn create_lockscreen_pane(
         .build();
 
     let (bat_row, bat_dd) = make_dropdown_row(
-        "Apagar pantalla cuando se use la batería y no haya actividad",
+        t("settings_lockscreen.display_off_battery"),
         &display_labels,
         display_off_index_for_secs(cfg.borrow().battery_display_off_secs),
         true,
     );
     let (ac_row, ac_dd) = make_dropdown_row(
-        "Apagar pantalla cuando se use adaptador de corriente y no haya actividad",
+        t("settings_lockscreen.display_off_ac"),
         &display_labels,
         display_off_index_for_secs(cfg.borrow().ac_display_off_secs),
         true,
     );
     let (req_pwd_row, req_pwd_dd) = make_dropdown_row(
-        "Solicitar contraseña cuando se apague la pantalla o se muestre el protector",
+        t("settings_lockscreen.require_password"),
         &pwd_labels,
         require_password_index_for_secs(cfg.borrow().require_password_after_secs),
         true,
@@ -441,7 +440,7 @@ pub fn create_lockscreen_pane(
         .build();
     hints_left.append(
         &Label::builder()
-            .label("Mostrar pistas de contraseña")
+            .label(t("settings_lockscreen.show_password_hints"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -467,7 +466,7 @@ pub fn create_lockscreen_pane(
         .valign(Align::Center)
         .build();
     let msg_title = Label::builder()
-        .label("Mostrar mensaje en pantalla bloqueada")
+        .label(t("settings_lockscreen.show_lock_message"))
         .css_classes(["wifi-row-title"])
         .xalign(0.0)
         .build();
@@ -484,7 +483,7 @@ pub fn create_lockscreen_pane(
         .valign(Align::Center)
         .active(cfg.borrow().show_lock_message)
         .build();
-    let (set_msg_wrap, set_msg_btn) = make_squircle_button("Establecer...", false, None);
+    let (set_msg_wrap, set_msg_btn) = make_squircle_button(t("settings_lockscreen.set_btn"), false, None);
     set_msg_btn.set_sensitive(cfg.borrow().show_lock_message);
 
     msg_row.append(&msg_col);
@@ -516,7 +515,7 @@ pub fn create_lockscreen_pane(
         .build();
     live_left.append(
         &Label::builder()
-            .label("Mostrar actividades en vivo con dispositivo bloqueado")
+            .label(t("settings_lockscreen.show_live_activities"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
@@ -536,7 +535,7 @@ pub fn create_lockscreen_pane(
     // Sección: Al cambiar de usuario
     // ========================================================
     let switch_heading = Label::builder()
-        .label("Al cambiar de usuario")
+        .label(t("settings_lockscreen.section_switching_user"))
         .css_classes(["wifi-section-heading"])
         .xalign(0.0)
         .margin_top(4)
@@ -560,7 +559,7 @@ pub fn create_lockscreen_pane(
         .build();
     login_mode_header.append(
         &Label::builder()
-            .label("La ventana de inicio de sesión muestra")
+            .label(t("settings_lockscreen.login_window_shows"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -568,8 +567,8 @@ pub fn create_lockscreen_pane(
     login_mode_header.append(&make_pending_badge());
     login_mode_box.append(&login_mode_header);
 
-    let rb_user_list = CheckButton::with_label("Lista de usuarios");
-    let rb_name_pwd = CheckButton::with_label("Nombre y contraseña");
+    let rb_user_list = CheckButton::with_label(t("settings_lockscreen.login_mode_user_list"));
+    let rb_name_pwd = CheckButton::with_label(t("settings_lockscreen.login_mode_name_password"));
     rb_name_pwd.set_group(Some(&rb_user_list));
     rb_user_list.add_css_class("macos-radio");
     rb_name_pwd.add_css_class("macos-radio");
@@ -587,7 +586,7 @@ pub fn create_lockscreen_pane(
         .css_classes(["wifi-pref-row"])
         .build();
     let power_lbl = Label::builder()
-        .label("Mostrar los botones Reposo, Reiniciar y Apagar")
+        .label(t("settings_lockscreen.show_power_buttons"))
         .css_classes(["wifi-row-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -615,8 +614,8 @@ pub fn create_lockscreen_pane(
         .build();
 
     let (a11y_wrap, a11y_btn) =
-        make_squircle_button("Opciones de Accesibilidad...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Pantalla bloqueada");
+        make_squircle_button(t("settings_lockscreen.a11y_options_btn"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_lockscreen.help_tooltip"));
 
     let help_popover = gtk4::Popover::builder()
         .has_arrow(true)
@@ -633,7 +632,7 @@ pub fn create_lockscreen_pane(
         .build();
     help_box.append(
         &Label::builder()
-            .label("Pantalla bloqueada")
+            .label(t("settings_lockscreen.title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -641,10 +640,7 @@ pub fn create_lockscreen_pane(
     help_box.append(
         &Label::builder()
             .label(
-                "El mensaje en pantalla bloqueada, los botones Reposo/Reiniciar/Apagar y las \
-                 opciones rápidas de Accesibilidad se aplican en vivo en la pantalla de bloqueo \
-                 de Malus DE. Las preferencias marcadas como «por implementar» se guardan en \
-                 lockscreen.toml para futuras integraciones del compositor y gestor de sesiones.",
+                t("settings_lockscreen.help_body"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -669,7 +665,7 @@ pub fn create_lockscreen_pane(
             let c = cfg_c.borrow();
             set_btn_c.set_sensitive(c.show_lock_message);
             if let Some(msg) = c.effective_lock_message() {
-                preview_c.set_label(&format!("«{msg}»"));
+                preview_c.set_label(&tf("settings_lockscreen.quoted_message", &[("msg", msg)]));
                 preview_c.set_visible(true);
             } else {
                 preview_c.set_visible(false);

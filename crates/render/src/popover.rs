@@ -10,6 +10,7 @@ use crate::layout::{SquircleStyle, UiTree};
 use crate::squircle::MACOS_SQUIRCLE_POWER;
 use crate::text::{TextLabel, Weight};
 use anyhow::Result;
+use malus_de_common::i18n::{t, tf};
 use taffy::prelude::*;
 
 /// Representación de un ítem individual dentro de un menú desplegable.
@@ -179,34 +180,38 @@ pub struct PopoverMenuModel {
 impl PopoverMenuModel {
     /// Menú principal de Malus DE / Apple con opciones del sistema exactas de la captura de macOS.
     pub fn apple_menu(anchor_x: f32, anchor_y: f32) -> Self {
+        let user = std::env::var("USER")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| t("render.default_user").to_string());
         Self {
             menu_id: "apple".to_string(),
             title: Some("Apple".to_string()),
             anchor_x,
             anchor_y,
             items: vec![
-                PopoverItem::new(1, "Acerca de este equipo").with_icon("\u{F108}"),
+                PopoverItem::new(1, t("render.apple_about")).with_icon("\u{F108}"),
                 PopoverItem::separator(),
-                PopoverItem::new(2, "Ajustes del Sistema...")
+                PopoverItem::new(2, t("render.apple_settings"))
                     .with_shortcut("⌘,")
                     .with_icon("\u{F013}"),
-                PopoverItem::new(10, "Software...").with_icon("\u{F290}"),
-                PopoverItem::new(11, "Ítems recientes")
+                PopoverItem::new(10, t("render.apple_software")).with_icon("\u{F290}"),
+                PopoverItem::new(11, t("render.apple_recent_items"))
                     .with_shortcut(">")
                     .with_icon("\u{F017}"),
                 PopoverItem::separator(),
-                PopoverItem::new(3, "Forzar salida...")
+                PopoverItem::new(3, t("render.apple_force_quit"))
                     .with_shortcut("⌥⌘⎋")
                     .with_icon("\u{F05E}"),
                 PopoverItem::separator(),
-                PopoverItem::new(12, "Reposo").with_icon("\u{F186}"),
-                PopoverItem::new(6, "Reiniciar...").with_icon("\u{F01E}"),
-                PopoverItem::new(7, "Apagar el Equipo...").with_icon("\u{F011}"),
+                PopoverItem::new(12, t("render.apple_sleep")).with_icon("\u{F186}"),
+                PopoverItem::new(6, t("render.apple_restart")).with_icon("\u{F01E}"),
+                PopoverItem::new(7, t("render.apple_shutdown")).with_icon("\u{F011}"),
                 PopoverItem::separator(),
-                PopoverItem::new(5, "Bloquear Pantalla")
+                PopoverItem::new(5, t("render.apple_lock_screen"))
                     .with_shortcut("⌃⌘Q")
                     .with_icon("\u{F023}"),
-                PopoverItem::new(13, "Cerrar sesión cristian...")
+                PopoverItem::new(13, tf("render.apple_logout", &[("user", &user)]))
                     .with_shortcut("⇧⌘Q")
                     .with_icon("\u{F2F5}"),
             ],
@@ -218,7 +223,7 @@ impl PopoverMenuModel {
     /// Popover de la Bandeja del Sistema flotante (estilo Bartender / Hidden by the notch).
     pub fn tray_popover(anchor_x: f32, anchor_y: f32, apps: &[(&str, &str)]) -> Self {
         let mut items = vec![
-            PopoverItem::new(-10, "Bandeja del sistema").with_enabled(false),
+            PopoverItem::new(-10, t("render.tray_title")).with_enabled(false),
             PopoverItem::separator(),
         ];
         if apps.is_empty() {
@@ -237,11 +242,11 @@ impl PopoverMenuModel {
             }
         }
         items.push(PopoverItem::separator());
-        items.push(PopoverItem::new(399, "Gestionar aplicaciones...").with_icon("\u{F013}"));
+        items.push(PopoverItem::new(399, t("render.tray_manage_apps")).with_icon("\u{F013}"));
 
         Self {
             menu_id: "status:tray".to_string(),
-            title: Some("Bandeja del sistema".to_string()),
+            title: Some(t("render.tray_title").to_string()),
             anchor_x,
             anchor_y,
             items,
@@ -252,27 +257,28 @@ impl PopoverMenuModel {
 
     /// Menú de prueba representativo ("Archivo").
     pub fn sample_file_menu(anchor_x: f32, anchor_y: f32) -> Self {
+        let file_title = t("render.menu_file");
         Self {
-            menu_id: "menu:Archivo".to_string(),
-            title: Some("Archivo".to_string()),
+            menu_id: format!("menu:{file_title}"),
+            title: Some(file_title.to_string()),
             anchor_x,
             anchor_y,
             items: vec![
-                PopoverItem::new(101, "Nueva Ventana")
+                PopoverItem::new(101, t("render.file_new_window"))
                     .with_shortcut("⌘N")
                     .with_icon("\u{F044}"),
                 PopoverItem::separator(),
-                PopoverItem::new(102, "Cerrar Ventana")
+                PopoverItem::new(102, t("render.file_close_window"))
                     .with_shortcut("⌘W")
                     .with_icon("\u{F00D}"),
-                PopoverItem::new(103, "Abrir en Nueva Ventana").with_icon("\u{F2D0}"),
+                PopoverItem::new(103, t("render.file_open_new_window")).with_icon("\u{F2D0}"),
                 PopoverItem::separator(),
-                PopoverItem::new(104, "Guardar")
+                PopoverItem::new(104, t("render.file_save"))
                     .with_shortcut("⌘S")
                     .with_icon("\u{F0C7}"),
-                PopoverItem::new(105, "Guardar como...").with_shortcut("⇧⌘S"),
+                PopoverItem::new(105, t("render.file_save_as")).with_shortcut("⇧⌘S"),
                 PopoverItem::separator(),
-                PopoverItem::new(106, "Imprimir...")
+                PopoverItem::new(106, t("render.file_print"))
                     .with_shortcut("⌘P")
                     .with_icon("\u{F02F}")
                     .with_enabled(false),
@@ -286,9 +292,9 @@ impl PopoverMenuModel {
     pub fn wifi_popover(anchor_x: f32, anchor_y: f32, ssid: &str, signal: u8) -> Self {
         let is_connected = !ssid.is_empty();
         let status_text = if is_connected {
-            format!("Wi-Fi: {}", ssid)
+            tf("render.wifi_connected", &[("ssid", ssid)])
         } else {
-            "Wi-Fi: Desconectado".to_string()
+            t("render.wifi_disconnected").to_string()
         };
 
         Self {
@@ -305,9 +311,9 @@ impl PopoverMenuModel {
                         "".to_string()
                     }),
                 PopoverItem::separator(),
-                PopoverItem::new(201, "Activar / Desactivar Wi-Fi").with_icon("\u{F011}"),
+                PopoverItem::new(201, t("render.wifi_toggle")).with_icon("\u{F011}"),
                 PopoverItem::separator(),
-                PopoverItem::new(202, "Preferencias de Red...")
+                PopoverItem::new(202, t("render.wifi_settings"))
                     .with_shortcut("⌘,")
                     .with_icon("\u{F013}"),
             ],
@@ -319,30 +325,33 @@ impl PopoverMenuModel {
     /// Popover de ajuste de Sonido / Salida de Audio.
     pub fn volume_popover(anchor_x: f32, anchor_y: f32, volume: u32, muted: bool) -> Self {
         let status = if muted {
-            "Silenciado"
+            t("render.sound_muted_status")
         } else {
-            "Altavoces integrados"
+            t("render.sound_speakers")
         };
+        let vol_str = volume.to_string();
         Self {
             menu_id: "status:volume".to_string(),
-            title: Some("Sonido".to_string()),
+            title: Some(t("render.sound_title").to_string()),
             anchor_x,
             anchor_y,
             items: vec![
-                PopoverItem::new(210, format!("Salida: {}", status)).with_icon("\u{F028}"),
+                PopoverItem::new(210, tf("render.sound_output", &[("status", status)]))
+                    .with_icon("\u{F028}"),
                 PopoverItem::separator(),
-                PopoverItem::new(211, format!("Volumen: {}%", volume)).with_icon("\u{F027}"),
+                PopoverItem::new(211, tf("render.sound_volume", &[("volume", &vol_str)]))
+                    .with_icon("\u{F027}"),
                 PopoverItem::new(
                     212,
                     if muted {
-                        "Reactivar Sonido"
+                        t("render.sound_unmute")
                     } else {
-                        "Silenciar Volumen"
+                        t("render.sound_mute")
                     },
                 )
                 .with_icon("\u{F6A9}"),
                 PopoverItem::separator(),
-                PopoverItem::new(213, "Preferencias de Sonido...").with_icon("\u{F013}"),
+                PopoverItem::new(213, t("render.sound_settings")).with_icon("\u{F013}"),
             ],
             hovered_index: None,
             control_center: None,
@@ -352,22 +361,25 @@ impl PopoverMenuModel {
     /// Popover de información de Batería y Periféricos.
     pub fn battery_popover(anchor_x: f32, anchor_y: f32, pct: u32, is_charging: bool) -> Self {
         let pwr = if is_charging {
-            "Cargando (Adaptador)"
+            t("render.battery_charging")
         } else {
-            "Alimentación por Batería"
+            t("render.battery_on_battery")
         };
+        let pct_str = pct.to_string();
         Self {
             menu_id: "status:battery".to_string(),
-            title: Some("Batería".to_string()),
+            title: Some(t("render.battery_title").to_string()),
             anchor_x,
             anchor_y,
             items: vec![
-                PopoverItem::new(220, format!("Fuente: {}", pwr)).with_icon("\u{F0E7}"),
+                PopoverItem::new(220, tf("render.battery_source", &[("source", pwr)]))
+                    .with_icon("\u{F0E7}"),
                 PopoverItem::separator(),
-                PopoverItem::new(221, format!("Nivel: {}%", pct)).with_icon("\u{F240}"),
-                PopoverItem::new(222, "Dispositivo: Apple Mouse (13%)").with_icon("\u{F87C}"),
+                PopoverItem::new(221, tf("render.battery_level", &[("level", &pct_str)]))
+                    .with_icon("\u{F240}"),
+                PopoverItem::new(222, t("render.battery_device")).with_icon("\u{F87C}"),
                 PopoverItem::separator(),
-                PopoverItem::new(223, "Preferencias de Batería...").with_icon("\u{F013}"),
+                PopoverItem::new(223, t("render.battery_settings")).with_icon("\u{F013}"),
             ],
             hovered_index: None,
             control_center: None,
@@ -378,7 +390,7 @@ impl PopoverMenuModel {
     pub fn control_center_popover(anchor_x: f32, anchor_y: f32) -> Self {
         Self {
             menu_id: "control_center".to_string(),
-            title: Some("Centro de Control".to_string()),
+            title: Some(t("render.cc_title").to_string()),
             anchor_x,
             anchor_y,
             items: Vec::new(),
@@ -391,7 +403,7 @@ impl PopoverMenuModel {
     pub fn control_center_panel(anchor_x: f32, anchor_y: f32, cc: ControlCenterModel) -> Self {
         Self {
             menu_id: "control_center".to_string(),
-            title: Some("Centro de Control".to_string()),
+            title: Some(t("render.cc_title").to_string()),
             anchor_x,
             anchor_y,
             items: Vec::new(),
@@ -939,9 +951,9 @@ pub fn build_control_center_panel(
             Some("cc:wifi_sub"),
         )?;
         let ssid_text = if cc.wifi_enabled {
-            &cc.wifi_ssid
+            cc.wifi_ssid.as_str()
         } else {
-            "Desactivado"
+            t("render.cc_off")
         };
         ui.set_text(
             sub,
@@ -1045,9 +1057,9 @@ pub fn build_control_center_panel(
             Some("cc:bt_sub"),
         )?;
         let bt_text = if cc.bluetooth_enabled {
-            "Activado"
+            t("render.cc_on")
         } else {
-            "Desactivado"
+            t("render.cc_off")
         };
         ui.set_text(
             sub,
@@ -1151,9 +1163,9 @@ pub fn build_control_center_panel(
             Some("cc:airdrop_sub"),
         )?;
         let ad_text = if cc.airdrop_enabled {
-            "Todos"
+            t("render.cc_airdrop_everyone")
         } else {
-            "Inactivo"
+            t("render.cc_airdrop_inactive")
         };
         ui.set_text(
             sub,
@@ -1473,7 +1485,7 @@ pub fn build_control_center_panel(
     )?;
     ui.set_text(
         focus_label,
-        TextLabel::new("Concentración")
+        TextLabel::new(t("render.cc_focus"))
             .left_aligned()
             .with_size(11.5)
             .with_weight(Weight::BOLD)
@@ -1595,7 +1607,7 @@ pub fn build_control_center_panel(
         )?;
         ui.set_text(
             disp_label,
-            TextLabel::new("Pantalla")
+            TextLabel::new(t("render.cc_display"))
                 .left_aligned()
                 .with_size(11.5)
                 .with_weight(Weight::BOLD)
@@ -1728,9 +1740,9 @@ pub fn build_control_center_panel(
             Some("cc:sound_label"),
         )?;
         let sound_text = if cc.sound_muted {
-            "Sonido (Silenciado)"
+            t("render.cc_sound_muted")
         } else {
-            "Sonido"
+            t("render.cc_sound")
         };
         ui.set_text(
             sound_label,
@@ -2001,7 +2013,7 @@ pub fn build_control_center_panel(
         )?;
         ui.set_text(
             edit_label,
-            TextLabel::new("Editar controles")
+            TextLabel::new(t("render.cc_edit_controls"))
                 .centered()
                 .with_size(11.0)
                 .with_color(config.text_dimmed_color),

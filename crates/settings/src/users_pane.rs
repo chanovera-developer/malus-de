@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, DropDown, Entry,
     Image, Label, Orientation, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner,
@@ -18,7 +19,6 @@ use crate::wifi_pane::{
 };
 
 pub const USERS_PANEL_ID: &str = "users";
-pub const USERS_PANEL_TITLE: &str = "Usuarios y grupos";
 
 const GDM_CUSTOM_CONF: &str = "/etc/gdm/custom.conf";
 
@@ -453,15 +453,20 @@ fn show_user_detail_modal(
     );
     hdr_col.append(
         &Label::builder()
-            .label(&format!(
-                "{} · UID {} · {}",
-                user.username,
-                user.uid,
-                if user.is_admin {
-                    "Administración"
-                } else {
-                    "Estándar"
-                }
+            .label(&tf(
+                "settings_users.user_meta_subtitle",
+                &[
+                    ("username", &user.username),
+                    ("uid", &user.uid.to_string()),
+                    (
+                        "role",
+                        if user.is_admin {
+                            t("settings_users.role_admin")
+                        } else {
+                            t("settings_users.role_standard")
+                        },
+                    ),
+                ],
             ))
             .css_classes(["card-section-sub"])
             .xalign(0.0)
@@ -483,7 +488,7 @@ fn show_user_detail_modal(
         .build();
     admin_row.append(
         &Label::builder()
-            .label("Permitir que este usuario administre esta computadora")
+            .label(t("settings_users.allow_admin"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .hexpand(true)
@@ -508,14 +513,14 @@ fn show_user_detail_modal(
         .build();
     info_row.append(
         &Label::builder()
-            .label(&format!("Carpeta personal: {}", user.home))
+            .label(&tf("settings_users.home_folder", &[("path", &user.home)]))
             .css_classes(["card-section-sub"])
             .xalign(0.0)
             .build(),
     );
     info_row.append(
         &Label::builder()
-            .label(&format!("Shell de inicio: {}", user.shell))
+            .label(&tf("settings_users.login_shell", &[("shell", &user.shell)]))
             .css_classes(["card-section-sub"])
             .xalign(0.0)
             .build(),
@@ -532,7 +537,7 @@ fn show_user_detail_modal(
         .build();
     pwd_box.append(
         &Label::builder()
-            .label("Restablecer contraseña")
+            .label(t("settings_users.reset_pwd_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -542,11 +547,11 @@ fn show_user_detail_modal(
         .spacing(8)
         .build();
     let new_pwd = PasswordEntry::builder()
-        .placeholder_text("Nueva contraseña (mín. 4 caracteres)")
+        .placeholder_text(t("settings_users.reset_pwd_placeholder"))
         .show_peek_icon(true)
         .hexpand(true)
         .build();
-    let (set_pwd_wrap, set_pwd_btn) = make_squircle_button("Cambiar", false, None);
+    let (set_pwd_wrap, set_pwd_btn) = make_squircle_button(t("settings_users.change_btn"), false, None);
     pwd_row.append(&new_pwd);
     pwd_row.append(&set_pwd_wrap);
     pwd_box.append(&pwd_row);
@@ -569,7 +574,7 @@ fn show_user_detail_modal(
         .build();
 
     if !is_self {
-        let (del_wrap, del_btn) = make_squircle_button("Eliminar usuario...", false, None);
+        let (del_wrap, del_btn) = make_squircle_button(t("settings_users.delete_user_btn"), false, None);
         let uname_del = user.username.clone();
         let fb_del = feedback_lbl.clone();
         let dlg_del = dialog.clone();
@@ -586,13 +591,13 @@ fn show_user_detail_modal(
                     let out = Command::new("pkexec")
                         .args(["userdel", "-r", &u])
                         .output()
-                        .map_err(|e| format!("Error al lanzar userdel: {e}"))?;
+                        .map_err(|e| tf("settings_users.err_spawn_userdel", &[("err", &e.to_string())]))?;
                     if out.status.success() {
                         Ok(())
                     } else {
                         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
                         Err(if e.is_empty() {
-                            "No se pudo eliminar el usuario (cancelado o denegado).".to_string()
+                            t("settings_users.err_delete_user").to_string()
                         } else {
                             e
                         })
@@ -610,7 +615,7 @@ fn show_user_detail_modal(
                         fb.set_visible(true);
                     }
                     Err(e) => {
-                        fb.set_label(&format!("Error interno: {e:?}"));
+                        fb.set_label(&tf("settings_users.err_internal", &[("err", &format!("{e:?}"))]));
                         fb.set_visible(true);
                     }
                 }
@@ -653,13 +658,13 @@ fn show_user_detail_modal(
                             .args(["gpasswd", "-d", &u, "wheel"])
                             .output()
                     }
-                    .map_err(|e| format!("Error al actualizar grupo wheel: {e}"))?;
+                    .map_err(|e| tf("settings_users.err_wheel_update", &[("err", &e.to_string())]))?;
                     if out.status.success() {
                         Ok(())
                     } else {
                         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
                         Err(if e.is_empty() {
-                            "Operación cancelada o denegada.".to_string()
+                            t("settings_users.err_cancelled_denied").to_string()
                         } else {
                             e
                         })
@@ -668,7 +673,7 @@ fn show_user_detail_modal(
                 .await;
                 match res {
                     Ok(Ok(())) => {
-                        fb_c.set_label("Permisos actualizados correctamente.");
+                        fb_c.set_label(t("settings_users.permissions_updated"));
                         fb_c.set_visible(true);
                         cb_c();
                     }
@@ -694,7 +699,7 @@ fn show_user_detail_modal(
         set_pwd_btn.connect_clicked(move |btn| {
             let p = pwd_c.text().to_string();
             if p.len() < 4 || p.contains('\n') || p.contains('\r') {
-                fb.set_label("Introduce una contraseña válida de al menos 4 caracteres.");
+                fb.set_label(t("settings_users.err_invalid_pwd"));
                 fb.set_visible(true);
                 return;
             }
@@ -711,21 +716,21 @@ fn show_user_detail_modal(
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped())
                         .spawn()
-                        .map_err(|e| format!("Error al lanzar chpasswd: {e}"))?;
+                        .map_err(|e| tf("settings_users.err_spawn_chpasswd", &[("err", &e.to_string())]))?;
                     if let Some(mut stdin) = child.stdin.take() {
                         stdin
                             .write_all(format!("{u}:{p}\n").as_bytes())
-                            .map_err(|e| format!("Error al escribir contraseña: {e}"))?;
+                            .map_err(|e| tf("settings_users.err_write_pwd", &[("err", &e.to_string())]))?;
                     }
                     let out = child
                         .wait_with_output()
-                        .map_err(|e| format!("Error al esperar chpasswd: {e}"))?;
+                        .map_err(|e| tf("settings_users.err_wait_chpasswd", &[("err", &e.to_string())]))?;
                     if out.status.success() {
                         Ok(())
                     } else {
                         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
                         Err(if e.is_empty() {
-                            "Operación cancelada o denegada.".to_string()
+                            t("settings_users.err_cancelled_denied").to_string()
                         } else {
                             e
                         })
@@ -736,7 +741,7 @@ fn show_user_detail_modal(
                 match res {
                     Ok(Ok(())) => {
                         pwd_r.set_text("");
-                        fb_c.set_label("Contraseña actualizada correctamente.");
+                        fb_c.set_label(t("settings_users.pwd_updated"));
                         fb_c.set_visible(true);
                     }
                     Ok(Err(msg)) => {
@@ -744,7 +749,7 @@ fn show_user_detail_modal(
                         fb_c.set_visible(true);
                     }
                     Err(e) => {
-                        fb_c.set_label(&format!("Error interno: {e:?}"));
+                        fb_c.set_label(&tf("settings_users.err_internal", &[("err", &format!("{e:?}"))]));
                         fb_c.set_visible(true);
                     }
                 }
@@ -779,7 +784,7 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
 
     root.append(
         &Label::builder()
-            .label("Agregar usuario")
+            .label(t("settings_users.add_user_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -791,13 +796,13 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
         .build();
     role_row.append(
         &Label::builder()
-            .label("Nueva cuenta")
+            .label(t("settings_users.new_account_label"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
             .build(),
     );
-    let role_model = StringList::new(&["Estándar", "Administración"]);
+    let role_model = StringList::new(&[t("settings_users.role_standard"), t("settings_users.role_admin")]);
     let role_dd = DropDown::builder()
         .model(&role_model)
         .selected(0)
@@ -807,22 +812,22 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
     root.append(&role_row);
 
     let full_name_entry = Entry::builder()
-        .placeholder_text("Nombre completo (ej. Ada Lovelace)")
+        .placeholder_text(t("settings_users.full_name_placeholder"))
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
     let username_entry = Entry::builder()
-        .placeholder_text("Nombre de la cuenta (ej. ada)")
+        .placeholder_text(t("settings_users.account_name_placeholder"))
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
     let pwd_entry = PasswordEntry::builder()
-        .placeholder_text("Contraseña")
+        .placeholder_text(t("settings_users.pwd_placeholder"))
         .show_peek_icon(true)
         .hexpand(true)
         .build();
     let confirm_entry = PasswordEntry::builder()
-        .placeholder_text("Verificar contraseña")
+        .placeholder_text(t("settings_users.confirm_pwd_placeholder"))
         .show_peek_icon(true)
         .hexpand(true)
         .build();
@@ -865,8 +870,8 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
         .halign(Align::End)
         .margin_top(6)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (create_wrap, create_btn) = make_squircle_button("Crear usuario", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (create_wrap, create_btn) = make_squircle_button(t("settings_users.create_user_btn"), true, None);
     actions.append(&spinner);
     actions.append(&cancel_wrap);
     actions.append(&create_wrap);
@@ -900,24 +905,24 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
             let is_admin = dd_c.selected() == 1;
 
             if full_name.is_empty() {
-                fb_c.set_label("Introduce un nombre completo.");
+                fb_c.set_label(t("settings_users.err_empty_full_name"));
                 fb_c.set_visible(true);
                 return;
             }
             if !is_valid_linux_name(&username) {
                 fb_c.set_label(
-                    "El nombre de la cuenta debe empezar con letra minúscula o '_' y usar solo letras minúsculas, números, '_' o '-'.",
+                    t("settings_users.err_invalid_account_name"),
                 );
                 fb_c.set_visible(true);
                 return;
             }
             if p1.len() < 4 || p1.contains('\n') || p1.contains('\r') {
-                fb_c.set_label("La contraseña debe tener al menos 4 caracteres.");
+                fb_c.set_label(t("settings_users.err_pwd_min_len"));
                 fb_c.set_visible(true);
                 return;
             }
             if p1 != p2 {
-                fb_c.set_label("Las contraseñas no coinciden.");
+                fb_c.set_label(t("settings_users.err_pwd_mismatch"));
                 fb_c.set_visible(true);
                 return;
             }
@@ -944,11 +949,11 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
                     let out = Command::new("pkexec")
                         .args(&args)
                         .output()
-                        .map_err(|e| format!("No se pudo lanzar useradd: {e}"))?;
+                        .map_err(|e| tf("settings_users.err_spawn_useradd", &[("err", &e.to_string())]))?;
                     if !out.status.success() {
                         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
                         return Err(if e.is_empty() {
-                            "Operación cancelada o denegada.".to_string()
+                            t("settings_users.err_cancelled_denied").to_string()
                         } else {
                             e
                         });
@@ -960,16 +965,16 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped())
                         .spawn()
-                        .map_err(|e| format!("Usuario creado, pero falló chpasswd: {e}"))?;
+                        .map_err(|e| tf("settings_users.err_user_created_chpasswd", &[("err", &e.to_string())]))?;
                     if let Some(mut stdin) = child.stdin.take() {
                         let _ = stdin.write_all(format!("{username}:{p1}\n").as_bytes());
                     }
                     let ch_out = child
                         .wait_with_output()
-                        .map_err(|e| format!("Error al establecer contraseña: {e}"))?;
+                        .map_err(|e| tf("settings_users.err_set_pwd", &[("err", &e.to_string())]))?;
                     if !ch_out.status.success() {
                         let e = String::from_utf8_lossy(&ch_out.stderr).trim().to_string();
-                        return Err(format!("Usuario creado, pero no se fijó contraseña: {e}"));
+                        return Err(tf("settings_users.err_user_created_no_pwd", &[("err", &e.to_string())]));
                     }
                     Ok(())
                 })
@@ -989,7 +994,7 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
                         fb_r.set_visible(true);
                     }
                     Err(e) => {
-                        fb_r.set_label(&format!("Error interno: {e:?}"));
+                        fb_r.set_label(&tf("settings_users.err_internal", &[("err", &format!("{e:?}"))]));
                         fb_r.set_visible(true);
                     }
                 }
@@ -1027,13 +1032,13 @@ fn show_add_group_modal(
 
     root.append(
         &Label::builder()
-            .label("Agregar grupo")
+            .label(t("settings_users.add_group_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     let name_entry = Entry::builder()
-        .placeholder_text("Nombre del grupo (ej. diseño -> diseno)")
+        .placeholder_text(t("settings_users.group_name_placeholder"))
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
@@ -1043,7 +1048,7 @@ fn show_add_group_modal(
     if !users.is_empty() {
         root.append(
             &Label::builder()
-                .label("Miembros iniciales")
+                .label(t("settings_users.initial_members"))
                 .css_classes(["card-section-sub"])
                 .xalign(0.0)
                 .build(),
@@ -1074,8 +1079,8 @@ fn show_add_group_modal(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (create_wrap, create_btn) = make_squircle_button("Crear grupo", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (create_wrap, create_btn) = make_squircle_button(t("settings_users.create_group_btn"), true, None);
     actions.append(&cancel_wrap);
     actions.append(&create_wrap);
     root.append(&actions);
@@ -1093,7 +1098,7 @@ fn show_add_group_modal(
         create_btn.connect_clicked(move |btn| {
             let gname = name_c.text().trim().to_string();
             if !is_valid_linux_name(&gname) {
-                fb_c.set_label("Usa solo letras minúsculas, números, '_' o '-' empezando por letra o '_'.");
+                fb_c.set_label(t("settings_users.err_invalid_group_name"));
                 fb_c.set_visible(true);
                 return;
             }
@@ -1114,11 +1119,11 @@ fn show_add_group_modal(
                     let out = Command::new("pkexec")
                         .args(["groupadd", &gname])
                         .output()
-                        .map_err(|e| format!("Error al lanzar groupadd: {e}"))?;
+                        .map_err(|e| tf("settings_users.err_spawn_groupadd", &[("err", &e.to_string())]))?;
                     if !out.status.success() {
                         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
                         return Err(if e.is_empty() {
-                            "Operación cancelada o denegada.".to_string()
+                            t("settings_users.err_cancelled_denied").to_string()
                         } else {
                             e
                         });
@@ -1142,7 +1147,7 @@ fn show_add_group_modal(
                         fb_r.set_visible(true);
                     }
                     Err(e) => {
-                        fb_r.set_label(&format!("Error interno: {e:?}"));
+                        fb_r.set_label(&tf("settings_users.err_internal", &[("err", &format!("{e:?}"))]));
                         fb_r.set_visible(true);
                     }
                 }
@@ -1180,19 +1185,22 @@ fn show_group_detail_modal(
 
     root.append(
         &Label::builder()
-            .label(&format!("Grupo «{}»", group.name))
+            .label(&tf("settings_users.group_modal_title", &[("name", &group.name)]))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     let members_txt = if group.members.is_empty() {
-        "Sin miembros adicionales".to_string()
+        t("settings_users.group_no_extra_members").to_string()
     } else {
-        format!("Miembros: {}", group.members.join(", "))
+        tf("settings_users.group_members_list", &[("members", &group.members.join(", "))])
     };
     root.append(
         &Label::builder()
-            .label(&format!("GID {} · {}", group.gid, members_txt))
+            .label(&tf(
+                "settings_users.group_meta_subtitle",
+                &[("gid", &group.gid.to_string()), ("members", &members_txt)],
+            ))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1212,7 +1220,7 @@ fn show_group_detail_modal(
         .spacing(8)
         .margin_top(4)
         .build();
-    let (del_wrap, del_btn) = make_squircle_button("Eliminar grupo", false, None);
+    let (del_wrap, del_btn) = make_squircle_button(t("settings_users.delete_group_btn"), false, None);
     let spacer = GtkBox::builder().hexpand(true).build();
     let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
     actions.append(&del_wrap);
@@ -1238,13 +1246,13 @@ fn show_group_detail_modal(
                     let out = Command::new("pkexec")
                         .args(["groupdel", &g])
                         .output()
-                        .map_err(|e| format!("Error al lanzar groupdel: {e}"))?;
+                        .map_err(|e| tf("settings_users.err_spawn_groupdel", &[("err", &e.to_string())]))?;
                     if out.status.success() {
                         Ok(())
                     } else {
                         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
                         Err(if e.is_empty() {
-                            "Operación cancelada o denegada.".to_string()
+                            t("settings_users.err_cancelled_denied").to_string()
                         } else {
                             e
                         })
@@ -1262,7 +1270,7 @@ fn show_group_detail_modal(
                         fb_c.set_visible(true);
                     }
                     Err(e) => {
-                        fb_c.set_label(&format!("Error interno: {e:?}"));
+                        fb_c.set_label(&tf("settings_users.err_internal", &[("err", &format!("{e:?}"))]));
                         fb_c.set_visible(true);
                     }
                 }
@@ -1316,8 +1324,8 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (add_grp_wrap, add_grp_btn) = make_squircle_button("Agregar grupo...", false, None);
-    let (add_usr_wrap, add_usr_btn) = make_squircle_button("Agregar usuario...", false, None);
+    let (add_grp_wrap, add_grp_btn) = make_squircle_button(t("settings_users.add_group_btn"), false, None);
+    let (add_usr_wrap, add_usr_btn) = make_squircle_button(t("settings_users.add_user_btn"), false, None);
     add_bar.append(&add_grp_wrap);
     add_bar.append(&add_usr_wrap);
     pane.append(&add_bar);
@@ -1343,7 +1351,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .build();
     auto_col.append(
         &Label::builder()
-            .label("Iniciar sesión automáticamente como")
+            .label(t("settings_users.autologin_label"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -1356,7 +1364,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .build();
     auto_col.append(&auto_sub);
 
-    let auto_model = StringList::new(&["Desactivado"]);
+    let auto_model = StringList::new(&[t("settings_users.status_off")]);
     let auto_dd = DropDown::builder()
         .model(&auto_model)
         .selected(0)
@@ -1380,13 +1388,13 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .build();
     net_left.append(
         &Label::builder()
-            .label("Servidor de cuentas de red")
+            .label(t("settings_users.network_account_server"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     net_left.append(&make_pending_badge());
-    let (edit_net_wrap, edit_net_btn) = make_squircle_button("Editar...", false, None);
+    let (edit_net_wrap, edit_net_btn) = make_squircle_button(t("settings_users.edit_btn"), false, None);
     edit_net_btn.set_sensitive(false);
     net_row.append(&net_left);
     net_row.append(&edit_net_wrap);
@@ -1404,7 +1412,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Usuarios y grupos");
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_users.help_tooltip"));
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
     let help_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -1417,7 +1425,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .build();
     help_box.append(
         &Label::builder()
-            .label("Usuarios y grupos")
+            .label(t("settings_users.title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -1425,10 +1433,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
     help_box.append(
         &Label::builder()
             .label(
-                "Lee y administra cuentas locales reales (/etc/passwd, /etc/group) con useradd, \
-                 usermod, userdel, groupadd y chpasswd, e inicio de sesión automático vía GDM \
-                 (/etc/gdm/custom.conf). «Usuario invitado» y «Servidor de cuentas de red» quedan \
-                 marcados como por implementar.",
+                t("settings_users.help_body"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -1510,9 +1515,9 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                     col.append(
                         &Label::builder()
                             .label(if user.is_admin {
-                                "Administración"
+                                t("settings_users.role_admin")
                             } else {
-                                "Estándar"
+                                t("settings_users.role_standard")
                             })
                             .css_classes(["card-section-sub"])
                             .xalign(0.0)
@@ -1520,7 +1525,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                     );
                     row.append(&col);
 
-                    let info_btn = make_info_circle_button("Detalles del usuario");
+                    let info_btn = make_info_circle_button(t("settings_users.user_details_tooltip"));
                     let u_clone = user.clone();
                     let w_clone = win_r.clone();
                     let sl_clone = slot_r.clone();
@@ -1575,9 +1580,9 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                             .build(),
                     );
                     let m_sub = match grp.members.len() {
-                        0 => "Grupo · Sin miembros".to_string(),
-                        1 => "Grupo · 1 miembro".to_string(),
-                        n => format!("Grupo · {n} miembros"),
+                        0 => t("settings_users.group_no_members").to_string(),
+                        1 => t("settings_users.group_one_member").to_string(),
+                        n => tf("settings_users.group_many_members", &[("n", &n.to_string())]),
                     };
                     col.append(
                         &Label::builder()
@@ -1588,7 +1593,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                     );
                     row.append(&col);
 
-                    let info_btn = make_info_circle_button("Detalles del grupo");
+                    let info_btn = make_info_circle_button(t("settings_users.group_details_tooltip"));
                     let g_clone = grp.clone();
                     let w_clone = win_r.clone();
                     let sl_clone = slot_r.clone();
@@ -1638,7 +1643,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                     .build();
                 guest_title_row.append(
                     &Label::builder()
-                        .label("Usuario invitado")
+                        .label(t("settings_users.guest_user"))
                         .css_classes(["wifi-row-title"])
                         .xalign(0.0)
                         .build(),
@@ -1647,19 +1652,19 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
                 guest_col.append(&guest_title_row);
                 guest_col.append(
                     &Label::builder()
-                        .label("Desactivado")
+                        .label(t("settings_users.status_off"))
                         .css_classes(["card-section-sub"])
                         .xalign(0.0)
                         .build(),
                 );
                 guest_row.append(&guest_col);
-                let guest_info = make_info_circle_button("Sesión de invitado (por implementar)");
+                let guest_info = make_info_circle_button(t("settings_users.guest_session_tooltip"));
                 guest_info.set_sensitive(false);
                 guest_row.append(&guest_info);
                 card_r.append(&guest_row);
 
                 // Actualizar dropdown de inicio de sesión automático
-                let mut labels: Vec<String> = vec!["Desactivado".to_string()];
+                let mut labels: Vec<String> = vec![t("settings_users.status_off").to_string()];
                 let mut map: Vec<Option<String>> = vec![None];
                 let mut selected_idx = 0u32;
                 for (i, u) in snap.users.iter().enumerate() {
@@ -1678,8 +1683,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
 
                 if snap.luks_active {
                     sub_r.set_label(
-                        "El cifrado de disco FileVault (LUKS) está activado: el sistema seguirá \
-                         pidiendo la clave de descifrado al arrancar.",
+                        t("settings_users.luks_autologin_note"),
                     );
                     sub_r.set_visible(true);
                 } else {

@@ -9,6 +9,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
+use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
@@ -524,7 +525,7 @@ pub fn rename_capture_file(current_path: &Path, requested_stem: &str) -> Result<
         .collect();
     let cleaned = cleaned.trim().trim_matches('.').to_string();
     if cleaned.is_empty() {
-        return Err("El nombre no puede estar vacío".to_string());
+        return Err(t("screenshot.rename_error_empty").to_string());
     }
 
     let ext = current_path
@@ -545,7 +546,7 @@ pub fn rename_capture_file(current_path: &Path, requested_stem: &str) -> Result<
     };
 
     if cleaned_without_dup_ext.is_empty() {
-        return Err("El nombre no puede estar vacío".to_string());
+        return Err(t("screenshot.rename_error_empty").to_string());
     }
 
     let new_file_name = match ext {
@@ -555,18 +556,25 @@ pub fn rename_capture_file(current_path: &Path, requested_stem: &str) -> Result<
 
     let parent = current_path
         .parent()
-        .ok_or_else(|| "No se pudo determinar la carpeta de la captura".to_string())?;
+        .ok_or_else(|| t("screenshot.rename_error_parent").to_string())?;
     let target = parent.join(&new_file_name);
 
     if target == current_path {
         return Ok(current_path.to_path_buf());
     }
     if target.exists() {
-        return Err(format!("Ya existe un archivo llamado «{new_file_name}»"));
+        return Err(tf(
+            "screenshot.rename_error_exists",
+            &[("name", &new_file_name)],
+        ));
     }
 
-    fs::rename(current_path, &target)
-        .map_err(|err| format!("No se pudo renombrar la captura: {err}"))?;
+    fs::rename(current_path, &target).map_err(|err| {
+        tf(
+            "screenshot.rename_error_failed",
+            &[("error", &err.to_string())],
+        )
+    })?;
     Ok(target)
 }
 
@@ -914,7 +922,7 @@ pub fn show_capture_preview_flow(
 
                 let flash_window = ApplicationWindow::builder()
                     .application(application)
-                    .title("Destello de captura")
+                    .title(t("screenshot.flash_window_title"))
                     .decorated(false)
                     .css_classes(["malus-screenshot-flash"])
                     .opacity(0.85)
@@ -984,7 +992,7 @@ fn show_floating_thumbnail(
 
     let window = ApplicationWindow::builder()
         .application(application)
-        .title("Miniatura de captura")
+        .title(t("screenshot.thumbnail_window_title"))
         .decorated(false)
         .css_classes(["malus-screenshot-thumbnail"])
         .default_width(thumb_w + 20)
@@ -1035,7 +1043,7 @@ fn show_floating_thumbnail(
             .css_classes(["thumbnail-video-icon"])
             .build();
         let lbl = Label::builder()
-            .label("Grabación lista")
+            .label(t("screenshot.recording_ready"))
             .css_classes(["thumbnail-video-caption"])
             .margin_bottom(10)
             .build();
@@ -1125,7 +1133,6 @@ fn open_preview_editor_window(
     kind: PreviewKind,
     on_copy_clipboard: fn(&Path) -> anyhow::Result<()>,
 ) {
-    let es = malus_de_common::is_spanish_locale();
     let current_path = Rc::new(RefCell::new(initial_path.clone()));
     let strokes: Rc<RefCell<Vec<MarkupStroke>>> = Rc::new(RefCell::new(Vec::new()));
     let active_tool = Rc::new(Cell::new(MarkupTool::Pen));
@@ -1187,7 +1194,7 @@ fn open_preview_editor_window(
     let title_name = initial_path
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("Captura de pantalla")
+        .unwrap_or_else(|| t("screenshot.notif_screenshot_title"))
         .to_string();
 
     let window = ApplicationWindow::builder()
@@ -1299,11 +1306,7 @@ fn open_preview_editor_window(
         .can_focus(false)
         .valign(Align::Center)
         .css_classes(["branches-quicklook-close-btn", "branches-quicklook-hud-btn"])
-        .tooltip_text(if es {
-            "Cerrar Vista Rápida (Espacio / Esc)"
-        } else {
-            "Close Quick Look (Space / Esc)"
-        })
+        .tooltip_text(t("screenshot.preview_close_tooltip"))
         .build();
     {
         let close_fn = close_with_animation.clone();
@@ -1320,11 +1323,7 @@ fn open_preview_editor_window(
         .can_focus(false)
         .valign(Align::Center)
         .css_classes(["branches-quicklook-hud-btn"])
-        .tooltip_text(if es {
-            "Ampliar / restaurar"
-        } else {
-            "Expand / Restore"
-        })
+        .tooltip_text(t("screenshot.preview_expand_tooltip"))
         .build();
     {
         let exp = expanded.clone();
@@ -1353,7 +1352,7 @@ fn open_preview_editor_window(
     let initial_stem = initial_path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("Captura de pantalla")
+        .unwrap_or_else(|| t("screenshot.notif_screenshot_title"))
         .to_string();
     let initial_ext = initial_path
         .extension()
@@ -1363,8 +1362,8 @@ fn open_preview_editor_window(
 
     let name_entry = Entry::builder()
         .text(&initial_stem)
-        .placeholder_text("Nombre de la captura")
-        .tooltip_text("Haz clic para cambiar el nombre de la captura y pulsa Enter")
+        .placeholder_text(t("screenshot.preview_name_placeholder"))
+        .tooltip_text(t("screenshot.preview_name_tooltip"))
         .css_classes(["branches-quicklook-title-entry"])
         .width_chars(initial_stem.chars().count().clamp(10, 34) as i32)
         .max_width_chars(38)
@@ -1421,7 +1420,7 @@ fn open_preview_editor_window(
                     }
                     if changed {
                         info!("✏️ Captura renombrada a {}", new_path.display());
-                        feedback.set_label("Renombrado");
+                        feedback.set_label(t("screenshot.preview_renamed"));
                         feedback.remove_css_class("error");
                         feedback.set_visible(true);
                         let fb = feedback.clone();
@@ -1470,11 +1469,7 @@ fn open_preview_editor_window(
         .valign(Align::Center)
         .visible(kind == PreviewKind::Image)
         .css_classes(["branches-quicklook-icon-btn"])
-        .tooltip_text(if es {
-            "Girar a la izquierda"
-        } else {
-            "Rotate Left"
-        })
+        .tooltip_text(t("screenshot.preview_rotate_left"))
         .build();
     header_box.append(&rotate_btn);
 
@@ -1488,7 +1483,7 @@ fn open_preview_editor_window(
         .valign(Align::Center)
         .visible(kind == PreviewKind::Image)
         .css_classes(["branches-quicklook-icon-btn"])
-        .tooltip_text("Marcación y anotaciones")
+        .tooltip_text(t("screenshot.preview_markup_tooltip"))
         .build();
     header_box.append(&markup_btn);
 
@@ -1501,7 +1496,7 @@ fn open_preview_editor_window(
         .can_focus(false)
         .valign(Align::Center)
         .css_classes(["branches-quicklook-icon-btn"])
-        .tooltip_text("Transferir al basurero")
+        .tooltip_text(t("screenshot.preview_trash_tooltip"))
         .build();
     {
         let cur_path = current_path.clone();
@@ -1530,7 +1525,7 @@ fn open_preview_editor_window(
         .can_focus(false)
         .valign(Align::Center)
         .css_classes(["branches-quicklook-icon-btn"])
-        .tooltip_text(if es { "Compartir" } else { "Share" })
+        .tooltip_text(t("screenshot.preview_share_tooltip"))
         .build();
 
     let share_pop = Popover::builder()
@@ -1565,7 +1560,7 @@ fn open_preview_editor_window(
     };
 
     if kind == PreviewKind::Image {
-        let copy_row = make_share_row("edit-copy-symbolic", "Copiar imagen");
+        let copy_row = make_share_row("edit-copy-symbolic", t("screenshot.preview_copy_image"));
         let cur_path = current_path.clone();
         let commit = commit_rename.clone();
         let pop = share_pop.clone();
@@ -1587,9 +1582,9 @@ fn open_preview_editor_window(
             "image-x-generic-symbolic"
         },
         if kind == PreviewKind::Video {
-            "Abrir con reproductor predeterminado"
+            t("screenshot.preview_open_video")
         } else {
-            "Abrir con visor predeterminado"
+            t("screenshot.preview_open_image")
         },
     );
     {
@@ -1605,7 +1600,7 @@ fn open_preview_editor_window(
     }
     share_box.append(&open_row);
 
-    let folder_row = make_share_row("folder-symbolic", "Mostrar en Branches");
+    let folder_row = make_share_row("folder-symbolic", t("screenshot.preview_show_in_branches"));
     {
         let cur_path = current_path.clone();
         let commit = commit_rename.clone();
@@ -1626,7 +1621,7 @@ fn open_preview_editor_window(
 
     share_box.append(&Separator::new(Orientation::Horizontal));
 
-    let airdrop_row = make_share_row("network-wireless-symbolic", "AirDrop / Malus Link...");
+    let airdrop_row = make_share_row("network-wireless-symbolic", t("screenshot.preview_airdrop"));
     {
         let cur_path = current_path.clone();
         let commit = commit_rename.clone();
@@ -1649,7 +1644,7 @@ fn open_preview_editor_window(
 
     // Botón píldora OK (idéntico a `.branches-quicklook-open-pill` de Branches)
     let ok_btn = Button::builder()
-        .label("OK")
+        .label(t("screenshot.preview_done"))
         .has_frame(false)
         .can_focus(false)
         .css_classes(["branches-quicklook-open-pill"])
@@ -1672,17 +1667,17 @@ fn open_preview_editor_window(
         .build();
 
     let pen_btn = ToggleButton::builder()
-        .label("Lápiz")
+        .label(t("screenshot.markup_pen"))
         .active(true)
         .css_classes(["screenshot-markup-tool"])
         .build();
     let rect_btn = ToggleButton::builder()
-        .label("Rectángulo")
+        .label(t("screenshot.markup_rect"))
         .group(&pen_btn)
         .css_classes(["screenshot-markup-tool"])
         .build();
     let arrow_btn = ToggleButton::builder()
-        .label("Flecha")
+        .label(t("screenshot.markup_arrow"))
         .group(&pen_btn)
         .css_classes(["screenshot-markup-tool"])
         .build();
@@ -1734,7 +1729,7 @@ fn open_preview_editor_window(
     markup_bar.append(&Separator::new(Orientation::Vertical));
 
     let undo_btn = Button::builder()
-        .label("Deshacer")
+        .label(t("screenshot.markup_undo"))
         .css_classes(["screenshot-markup-tool"])
         .build();
     markup_bar.append(&undo_btn);
@@ -1939,7 +1934,7 @@ fn open_preview_editor_window(
 
         let play_btn = Button::builder()
             .icon_name("media-playback-stop-symbolic")
-            .label("Detener")
+            .label(t("screenshot.video_stop"))
             .has_frame(true)
             .can_focus(false)
             .css_classes(["branches-quicklook-btn"])
@@ -1949,7 +1944,7 @@ fn open_preview_editor_window(
             .icon_name("audio-volume-high-symbolic")
             .has_frame(false)
             .can_focus(false)
-            .tooltip_text("Silenciar / Activar audio")
+            .tooltip_text(t("screenshot.video_mute_tooltip"))
             .visible(meta.has_audio)
             .build();
 
@@ -1990,14 +1985,14 @@ fn open_preview_editor_window(
                 }
                 is_playing.set(true);
                 play_btn.set_icon_name("media-playback-stop-symbolic");
-                play_btn.set_label("Detener");
+                play_btn.set_label(t("screenshot.video_stop"));
 
                 let is_playing_end = is_playing.clone();
                 let play_btn_end = play_btn.clone();
                 let on_end: Rc<dyn Fn()> = Rc::new(move || {
                     is_playing_end.set(false);
                     play_btn_end.set_icon_name("media-playback-start-symbolic");
-                    play_btn_end.set_label("Reproducir");
+                    play_btn_end.set_label(t("screenshot.video_play"));
                 });
 
                 let path = cur_path.borrow().clone();
@@ -2037,7 +2032,7 @@ fn open_preview_editor_window(
                     }
                     ip_toggle.set(false);
                     pb_toggle.set_icon_name("media-playback-start-symbolic");
-                    pb_toggle.set_label("Reproducir");
+                    pb_toggle.set_label(t("screenshot.video_play"));
                 } else {
                     sp_toggle();
                 }

@@ -5,6 +5,26 @@ window.macos-settings-window {
     box-shadow: none;
 }
 
+.settings-lang-root {
+    opacity: 1.0;
+    transform: scale(1.0);
+    transition: opacity 240ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
+                transform 250ms cubic-bezier(0.22, 1.0, 0.36, 1.0);
+}
+
+.settings-lang-root.settings-lang-out {
+    opacity: 0.0;
+    transform: scale(0.982);
+    transition: opacity 175ms cubic-bezier(0.4, 0.0, 1.0, 1.0),
+                transform 175ms cubic-bezier(0.4, 0.0, 1.0, 1.0);
+}
+
+.settings-lang-root.settings-lang-in {
+    opacity: 0.0;
+    transform: scale(0.986);
+    transition: none;
+}
+
 window.macos-modal-dialog {
     background-color: @window_bg_color;
     color: @window_fg_color;

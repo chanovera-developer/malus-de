@@ -1,4 +1,5 @@
 use gio::prelude::FileExt;
+use malus_de_common::i18n::{t, t_for, Language};
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 use std::fs;
@@ -8,52 +9,54 @@ use std::path::{Path, PathBuf};
 pub struct TagDefinition {
     pub id: &'static str,
     pub color_hex: &'static str,
-    pub label_es: &'static str,
-    pub label_en: &'static str,
+    pub label_key: &'static str,
+}
+
+impl TagDefinition {
+    pub fn label(&self) -> &'static str {
+        t(self.label_key)
+    }
+
+    pub fn label_for(&self, lang: Language) -> &'static str {
+        t_for(lang, self.label_key)
+    }
 }
 
 pub const TAG_CATALOG: [TagDefinition; 7] = [
     TagDefinition {
         id: "red",
         color_hex: "#ff3b30",
-        label_es: "Rojo",
-        label_en: "Red",
+        label_key: "branches.sidebar.tag_red",
     },
     TagDefinition {
         id: "orange",
         color_hex: "#ff9500",
-        label_es: "Naranja",
-        label_en: "Orange",
+        label_key: "branches.sidebar.tag_orange",
     },
     TagDefinition {
         id: "yellow",
         color_hex: "#ffcc00",
-        label_es: "Amarillo",
-        label_en: "Yellow",
+        label_key: "branches.sidebar.tag_yellow",
     },
     TagDefinition {
         id: "green",
         color_hex: "#34c759",
-        label_es: "Verde",
-        label_en: "Green",
+        label_key: "branches.sidebar.tag_green",
     },
     TagDefinition {
         id: "blue",
         color_hex: "#007aff",
-        label_es: "Azul",
-        label_en: "Blue",
+        label_key: "branches.sidebar.tag_blue",
     },
     TagDefinition {
         id: "purple",
         color_hex: "#af52de",
-        label_es: "Morado",
-        label_en: "Purple",
+        label_key: "branches.sidebar.tag_purple",
     },
     TagDefinition {
         id: "gray",
         color_hex: "#8e8e93",
-        label_es: "Gris",
-        label_en: "Gray",
+        label_key: "branches.sidebar.tag_gray",
     },
 ];
 
@@ -78,11 +81,8 @@ pub fn tag_definition(id_or_name: &str) -> Option<&'static TagDefinition> {
 
 pub fn tag_display_label(id_or_name: &str, es: bool) -> String {
     if let Some(def) = tag_definition(id_or_name) {
-        if es {
-            def.label_es.to_string()
-        } else {
-            def.label_en.to_string()
-        }
+        let lang = if es { Language::Es } else { Language::En };
+        def.label_for(lang).to_string()
     } else {
         id_or_name.to_string()
     }
@@ -176,6 +176,10 @@ pub fn open_db() -> Result<Connection, rusqlite::Error> {
                 custom_label TEXT,
                 color_id TEXT,
                 hidden_in_sidebar INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS file_comments (
+                file_path TEXT PRIMARY KEY,
+                comment TEXT NOT NULL DEFAULT ''
             );",
         )?;
 
@@ -582,7 +586,7 @@ pub struct BookmarkEntry {
 
 fn default_bookmark_title(folder: &Path) -> String {
     if folder == Path::new("/") {
-        "Malus SSD".to_string()
+        t("branches.app.root_disk_name").to_string()
     } else {
         folder
             .file_name()
@@ -923,6 +927,10 @@ pub fn rename_item_metadata(
         "UPDATE OR REPLACE file_tags SET file_path = ?1 WHERE file_path = ?2",
         params![new_str, old_str],
     )?;
+    let _ = tx.execute(
+        "UPDATE OR REPLACE file_comments SET file_path = ?1 WHERE file_path = ?2",
+        params![new_str, old_str],
+    );
     if !is_dir && old_str != new_str {
         let _ = tx.execute(
             "UPDATE OR REPLACE sidebar_bookmarks
@@ -973,6 +981,51 @@ pub fn rename_item_metadata(
     }
 
     tx.commit()?;
+    if is_dir && old_str != new_str {
+        malus_de_common::folder_icon::rename_folder_custom_style(old_path, new_path);
+    }
+    Ok(())
+}
+
+pub fn get_file_comment(conn: &Connection, file_path: &Path) -> String {
+    let p_str = file_path.to_string_lossy();
+    conn.query_row(
+        "SELECT comment FROM file_comments WHERE file_path = ?1",
+        params![p_str],
+        |row| row.get::<_, String>(0),
+    )
+    .unwrap_or_default()
+}
+
+pub fn set_file_comment(
+    conn: &Connection,
+    file_path: &Path,
+    comment: &str,
+) -> Result<(), rusqlite::Error> {
+    let p_str = file_path.to_string_lossy();
+    let trimmed = comment.trim();
+    if trimmed.is_empty() {
+        conn.execute(
+            "DELETE FROM file_comments WHERE file_path = ?1",
+            params![p_str],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO file_comments (file_path, comment)
+             VALUES (?1, ?2)
+             ON CONFLICT(file_path) DO UPDATE SET comment = excluded.comment",
+            params![p_str, comment],
+        )?;
+    }
+    if file_path.symlink_metadata().is_ok() {
+        let gfile = gio::File::for_path(file_path);
+        let _ = gfile.set_attribute_string(
+            "xattr::user.malus.comment",
+            trimmed,
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        );
+    }
     Ok(())
 }
 

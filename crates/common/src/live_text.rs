@@ -370,7 +370,6 @@ pub struct LiveTextController {
 impl LiveTextController {
     /// Adjunta Live Text al `img_frame: Overlay` y lanza el reconocimiento OCR asíncrono en segundo plano.
     pub fn attach(img_frame: &Overlay, image_path: &Path, img_w: i32, img_h: i32) -> Self {
-        let es = crate::is_spanish_locale();
         let doc = Rc::new(RefCell::new(LiveTextDocument::default()));
         let selection: Rc<Cell<Option<(usize, usize)>>> = Rc::new(Cell::new(None));
         let highlight_all = Rc::new(Cell::new(false));
@@ -491,7 +490,7 @@ impl LiveTextController {
             .build();
 
         let copy_pill_btn = Button::builder()
-            .label(if es { "Copiar todo" } else { "Copy All" })
+            .label(crate::i18n::t("live_text.copy_all"))
             .has_frame(false)
             .can_focus(false)
             .visible(false)
@@ -544,11 +543,7 @@ impl LiveTextController {
             .child(&live_icon)
             .has_frame(false)
             .can_focus(false)
-            .tooltip_text(if es {
-                "Texto en vivo (Live Text): resalta y copia texto de la imagen"
-            } else {
-                "Live Text: highlight and copy text from image"
-            })
+            .tooltip_text(crate::i18n::t("live_text.tooltip"))
             .build();
         live_btn.set_size_request(30, 30);
         live_btn.set_cursor_from_name(Some("pointer"));
@@ -559,7 +554,7 @@ impl LiveTextController {
 
         // Toast discreto «Texto copiado» en la parte inferior central de la imagen
         let toast_label = Label::builder()
-            .label(if es { "Texto copiado" } else { "Text Copied" })
+            .label(crate::i18n::t("live_text.text_copied"))
             .halign(Align::Center)
             .valign(Align::End)
             .margin_bottom(14)
@@ -760,11 +755,9 @@ impl LiveTextController {
 
                 let copy_btn = Button::builder()
                     .label(if sel_r.get().is_some() {
-                        if es { "Copiar texto" } else { "Copy Text" }
-                    } else if es {
-                        "Copiar todo el texto"
+                        crate::i18n::t("live_text.copy_text")
                     } else {
-                        "Copy All Text"
+                        crate::i18n::t("live_text.copy_all_text")
                     })
                     .has_frame(false)
                     .build();
@@ -779,11 +772,7 @@ impl LiveTextController {
                 menu_box.append(&copy_btn);
 
                 let sel_all_btn = Button::builder()
-                    .label(if es {
-                        "Seleccionar todo"
-                    } else {
-                        "Select All"
-                    })
+                    .label(crate::i18n::t("live_text.select_all"))
                     .has_frame(false)
                     .build();
                 {
@@ -954,16 +943,13 @@ impl LiveTextController {
     }
 
     fn sync_copy_pill(&self) {
-        let es = crate::is_spanish_locale();
         let has_sel = self.selection.get().is_some();
         let show = has_sel || self.highlight_all.get();
         self.copy_pill_btn.set_visible(show);
         self.copy_pill_btn.set_label(if has_sel {
-            if es { "Copiar" } else { "Copy" }
-        } else if es {
-            "Copiar todo"
+            crate::i18n::t("live_text.copy")
         } else {
-            "Copy All"
+            crate::i18n::t("live_text.copy_all")
         });
     }
 

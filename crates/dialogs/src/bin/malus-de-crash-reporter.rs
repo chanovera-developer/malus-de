@@ -32,6 +32,7 @@ fn resolve_target_report() -> Option<(PathBuf, String, usize)> {
 }
 
 fn main() {
+    let _ = malus_de_common::i18n::init();
     init_logging("malus_de_crash_reporter");
     let _ = malus_de_common::config::setup_isolated_session_environment();
     let _ = gtk4::init();

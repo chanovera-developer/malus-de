@@ -1,5 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Label, MenuButton, Orientation, Popover, Separator};
+use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::process::Command;
 use std::rc::Rc;
@@ -74,129 +75,133 @@ pub struct MenuCategoryDef {
 // --- 1. Firefox ---
 const FIREFOX_MENUS: &[MenuCategoryDef] = &[
     MenuCategoryDef {
-        title: "Archivo",
+        title: "global_menu.cat_file",
         items: &[
             MenuItemDef::item(
-                "Nueva pestaña",
+                "global_menu.new_tab",
                 Some("⌘T"),
                 MenuAction::Command(&["firefox", "--new-tab", "about:blank"]),
             ),
             MenuItemDef::item(
-                "Nueva ventana",
+                "global_menu.new_window",
                 Some("⌘N"),
                 MenuAction::Command(&["firefox", "--new-window"]),
             ),
             MenuItemDef::item(
-                "Nueva ventana privada",
+                "global_menu.new_private_window",
                 Some("⇧⌘P"),
                 MenuAction::Command(&["firefox", "--private-window"]),
             ),
-            MenuItemDef::item("Abrir archivo...", Some("⌘O"), MenuAction::None),
+            MenuItemDef::item("global_menu.open_file", Some("⌘O"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Cerrar pestaña", Some("⌘W"), MenuAction::None),
-            MenuItemDef::item("Cerrar ventana", Some("⇧⌘W"), MenuAction::CloseActiveWindow),
-            MenuItemDef::item("Guardar página como...", Some("⌘S"), MenuAction::None),
-            MenuItemDef::item("Imprimir...", Some("⌘P"), MenuAction::None),
+            MenuItemDef::item("global_menu.close_tab", Some("⌘W"), MenuAction::None),
+            MenuItemDef::item(
+                "global_menu.close_window",
+                Some("⇧⌘W"),
+                MenuAction::CloseActiveWindow,
+            ),
+            MenuItemDef::item("global_menu.save_page_as", Some("⌘S"), MenuAction::None),
+            MenuItemDef::item("global_menu.print_ellipsis", Some("⌘P"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Edición",
+        title: "global_menu.cat_edit",
         items: &[
-            MenuItemDef::item("Deshacer", Some("⌘Z"), MenuAction::None),
-            MenuItemDef::item("Rehacer", Some("⇧⌘Z"), MenuAction::None),
+            MenuItemDef::item("global_menu.undo", Some("⌘Z"), MenuAction::None),
+            MenuItemDef::item("global_menu.redo", Some("⇧⌘Z"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Cortar", Some("⌘X"), MenuAction::None),
-            MenuItemDef::item("Copiar", Some("⌘C"), MenuAction::None),
-            MenuItemDef::item("Pegar", Some("⌘V"), MenuAction::None),
-            MenuItemDef::item("Seleccionar todo", Some("⌘A"), MenuAction::None),
+            MenuItemDef::item("global_menu.cut", Some("⌘X"), MenuAction::None),
+            MenuItemDef::item("global_menu.copy", Some("⌘C"), MenuAction::None),
+            MenuItemDef::item("global_menu.paste", Some("⌘V"), MenuAction::None),
+            MenuItemDef::item("global_menu.select_all", Some("⌘A"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Buscar en la página...", Some("⌘F"), MenuAction::None),
+            MenuItemDef::item("global_menu.find_in_page", Some("⌘F"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ver",
+        title: "global_menu.cat_view",
         items: &[
-            MenuItemDef::item("Acercar (+)", Some("⌘+"), MenuAction::None),
-            MenuItemDef::item("Alejar (-)", Some("⌘-"), MenuAction::None),
-            MenuItemDef::item("Tamaño real", Some("⌘0"), MenuAction::None),
+            MenuItemDef::item("global_menu.zoom_in", Some("⌘+"), MenuAction::None),
+            MenuItemDef::item("global_menu.zoom_out", Some("⌘-"), MenuAction::None),
+            MenuItemDef::item("global_menu.actual_size", Some("⌘0"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Pantalla completa", Some("F11"), MenuAction::None),
-            MenuItemDef::item("Barra lateral de marcadores", Some("⌘B"), MenuAction::None),
-            MenuItemDef::item("Barra lateral de historial", Some("⌘H"), MenuAction::None),
+            MenuItemDef::item("global_menu.full_screen", Some("F11"), MenuAction::None),
+            MenuItemDef::item("global_menu.bookmarks_sidebar", Some("⌘B"), MenuAction::None),
+            MenuItemDef::item("global_menu.history_sidebar", Some("⌘H"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Historial",
+        title: "global_menu.cat_history",
         items: &[
-            MenuItemDef::item("Atrás", Some("⌘["), MenuAction::None),
-            MenuItemDef::item("Adelante", Some("⌘]"), MenuAction::None),
+            MenuItemDef::item("global_menu.back", Some("⌘["), MenuAction::None),
+            MenuItemDef::item("global_menu.forward", Some("⌘]"), MenuAction::None),
             MenuItemDef::separator(),
             MenuItemDef::item(
-                "Pestañas cerradas recientemente",
+                "global_menu.recently_closed_tabs",
                 Some("⇧⌘T"),
                 MenuAction::None,
             ),
-            MenuItemDef::item("Mostrar todo el historial", Some("⇧⌘H"), MenuAction::None),
+            MenuItemDef::item("global_menu.show_all_history", Some("⇧⌘H"), MenuAction::None),
             MenuItemDef::item(
-                "Limpiar el historial reciente...",
-                Some("⇧⌘Supr"),
+                "global_menu.clear_recent_history",
+                Some("global_menu.shortcut_clear_history"),
                 MenuAction::None,
             ),
         ],
     },
     MenuCategoryDef {
-        title: "Marcadores",
+        title: "global_menu.cat_bookmarks",
         items: &[
-            MenuItemDef::item("Añadir a marcadores", Some("⌘D"), MenuAction::None),
+            MenuItemDef::item("global_menu.add_bookmark", Some("⌘D"), MenuAction::None),
             MenuItemDef::item(
-                "Mostrar todos los marcadores",
+                "global_menu.show_all_bookmarks",
                 Some("⌥⌘B"),
                 MenuAction::None,
             ),
         ],
     },
     MenuCategoryDef {
-        title: "Herramientas",
+        title: "global_menu.cat_tools",
         items: &[
-            MenuItemDef::item("Descargas", Some("⌘J"), MenuAction::None),
+            MenuItemDef::item("global_menu.downloads", Some("⌘J"), MenuAction::None),
             MenuItemDef::item(
-                "Complementos y temas",
+                "global_menu.addons_and_themes",
                 Some("⇧⌘A"),
                 MenuAction::Command(&["firefox", "about:addons"]),
             ),
             MenuItemDef::item(
-                "Herramientas para desarrolladores",
+                "global_menu.developer_tools",
                 Some("F12"),
                 MenuAction::None,
             ),
         ],
     },
     MenuCategoryDef {
-        title: "Ventana",
+        title: "global_menu.cat_window",
         items: &[
-            MenuItemDef::item("Minimizar", Some("⌘M"), MenuAction::HideActiveWindow),
-            MenuItemDef::item("Zoom", None, MenuAction::None),
+            MenuItemDef::item("global_menu.minimize", Some("⌘M"), MenuAction::HideActiveWindow),
+            MenuItemDef::item("global_menu.zoom", None, MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Siguiente pestaña", Some("⌃⇥"), MenuAction::None),
-            MenuItemDef::item("Pestaña anterior", Some("⌃⇧⇥"), MenuAction::None),
+            MenuItemDef::item("global_menu.next_tab", Some("⌃⇥"), MenuAction::None),
+            MenuItemDef::item("global_menu.previous_tab", Some("⌃⇧⇥"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ayuda",
+        title: "global_menu.cat_help",
         items: &[
             MenuItemDef::item(
-                "Ayuda de Firefox",
+                "global_menu.firefox_help",
                 Some("F1"),
                 MenuAction::Command(&["firefox", "https://support.mozilla.org"]),
             ),
             MenuItemDef::item(
-                "Información para solucionar problemas",
+                "global_menu.troubleshooting_info",
                 None,
                 MenuAction::Command(&["firefox", "about:support"]),
             ),
             MenuItemDef::separator(),
             MenuItemDef::item(
-                "Acerca de Firefox",
+                "global_menu.about_firefox",
                 None,
                 MenuAction::Command(&["firefox", "about:about"]),
             ),
@@ -207,76 +212,80 @@ const FIREFOX_MENUS: &[MenuCategoryDef] = &[
 // --- 2. Archivos / Nautilus ---
 const NAUTILUS_MENUS: &[MenuCategoryDef] = &[
     MenuCategoryDef {
-        title: "Archivo",
+        title: "global_menu.cat_file",
         items: &[
             MenuItemDef::item(
-                "Nueva ventana",
+                "global_menu.new_window",
                 Some("⌘N"),
                 MenuAction::Command(&["nautilus", "--new-window"]),
             ),
-            MenuItemDef::item("Nueva pestaña", Some("⌘T"), MenuAction::None),
-            MenuItemDef::item("Nueva carpeta", Some("⇧⌘N"), MenuAction::None),
+            MenuItemDef::item("global_menu.new_tab", Some("⌘T"), MenuAction::None),
+            MenuItemDef::item("global_menu.new_folder", Some("⇧⌘N"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Propiedades", Some("⌘I"), MenuAction::None),
-            MenuItemDef::item("Cerrar ventana", Some("⌘W"), MenuAction::CloseActiveWindow),
+            MenuItemDef::item("global_menu.properties", Some("⌘I"), MenuAction::None),
+            MenuItemDef::item(
+                "global_menu.close_window",
+                Some("⌘W"),
+                MenuAction::CloseActiveWindow,
+            ),
         ],
     },
     MenuCategoryDef {
-        title: "Edición",
+        title: "global_menu.cat_edit",
         items: &[
-            MenuItemDef::item("Cortar", Some("⌘X"), MenuAction::None),
-            MenuItemDef::item("Copiar", Some("⌘C"), MenuAction::None),
-            MenuItemDef::item("Pegar", Some("⌘V"), MenuAction::None),
-            MenuItemDef::item("Seleccionar todo", Some("⌘A"), MenuAction::None),
+            MenuItemDef::item("global_menu.cut", Some("⌘X"), MenuAction::None),
+            MenuItemDef::item("global_menu.copy", Some("⌘C"), MenuAction::None),
+            MenuItemDef::item("global_menu.paste", Some("⌘V"), MenuAction::None),
+            MenuItemDef::item("global_menu.select_all", Some("⌘A"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ver",
+        title: "global_menu.cat_view",
         items: &[
-            MenuItemDef::item("Iconos en cuadrícula", Some("⌘1"), MenuAction::None),
-            MenuItemDef::item("Lista detallada", Some("⌘2"), MenuAction::None),
+            MenuItemDef::item("global_menu.icon_grid", Some("⌘1"), MenuAction::None),
+            MenuItemDef::item("global_menu.detailed_list", Some("⌘2"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Mostrar archivos ocultos", Some("⌘H"), MenuAction::None),
-            MenuItemDef::item("Recargar", Some("⌘R"), MenuAction::None),
+            MenuItemDef::item("global_menu.show_hidden_files", Some("⌘H"), MenuAction::None),
+            MenuItemDef::item("global_menu.reload", Some("⌘R"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ir",
+        title: "global_menu.cat_go",
         items: &[
             MenuItemDef::item(
-                "Carpeta personal",
+                "global_menu.home_folder",
                 Some("⌥⌘H"),
                 MenuAction::Command(&["nautilus"]),
             ),
             MenuItemDef::item(
-                "Descargas",
+                "global_menu.downloads",
                 Some("⌥⌘L"),
                 MenuAction::Command(&["nautilus", "Downloads"]),
             ),
             MenuItemDef::item(
-                "Documentos",
+                "global_menu.documents",
                 Some("⌥⌘D"),
                 MenuAction::Command(&["nautilus", "Documents"]),
             ),
             MenuItemDef::item(
-                "Papelera",
+                "global_menu.trash",
                 Some("⌥⌘T"),
                 MenuAction::Command(&["nautilus", "trash:///"]),
             ),
         ],
     },
     MenuCategoryDef {
-        title: "Ventana",
+        title: "global_menu.cat_window",
         items: &[
-            MenuItemDef::item("Minimizar", Some("⌘M"), MenuAction::HideActiveWindow),
-            MenuItemDef::item("Cerrar", Some("⌘W"), MenuAction::CloseActiveWindow),
+            MenuItemDef::item("global_menu.minimize", Some("⌘M"), MenuAction::HideActiveWindow),
+            MenuItemDef::item("global_menu.close", Some("⌘W"), MenuAction::CloseActiveWindow),
         ],
     },
     MenuCategoryDef {
-        title: "Ayuda",
+        title: "global_menu.cat_help",
         items: &[
-            MenuItemDef::item("Ayuda de Archivos", Some("F1"), MenuAction::None),
-            MenuItemDef::item("Acerca de Archivos", None, MenuAction::None),
+            MenuItemDef::item("global_menu.files_help", Some("F1"), MenuAction::None),
+            MenuItemDef::item("global_menu.about_files", None, MenuAction::None),
         ],
     },
 ];
@@ -284,104 +293,116 @@ const NAUTILUS_MENUS: &[MenuCategoryDef] = &[
 // --- 2.1 LibreOffice (Writer / Calc / Impress) ---
 const LIBREOFFICE_MENUS: &[MenuCategoryDef] = &[
     MenuCategoryDef {
-        title: "Archivo",
+        title: "global_menu.cat_file",
         items: &[
             MenuItemDef::item(
-                "Nuevo",
+                "global_menu.new_item",
                 Some("⌘N"),
                 MenuAction::Command(&["libreoffice", "--writer"]),
             ),
-            MenuItemDef::item("Abrir...", Some("⌘O"), MenuAction::None),
+            MenuItemDef::item("global_menu.open_ellipsis", Some("⌘O"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Guardar", Some("⌘S"), MenuAction::None),
-            MenuItemDef::item("Guardar como...", Some("⇧⌘S"), MenuAction::None),
-            MenuItemDef::item("Exportar a PDF...", None, MenuAction::None),
+            MenuItemDef::item("global_menu.save", Some("⌘S"), MenuAction::None),
+            MenuItemDef::item("global_menu.save_as", Some("⇧⌘S"), MenuAction::None),
+            MenuItemDef::item("global_menu.export_pdf", None, MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Imprimir...", Some("⌘P"), MenuAction::None),
-            MenuItemDef::item("Cerrar ventana", Some("⌘W"), MenuAction::CloseActiveWindow),
+            MenuItemDef::item("global_menu.print_ellipsis", Some("⌘P"), MenuAction::None),
+            MenuItemDef::item(
+                "global_menu.close_window",
+                Some("⌘W"),
+                MenuAction::CloseActiveWindow,
+            ),
         ],
     },
     MenuCategoryDef {
-        title: "Editar",
+        title: "global_menu.cat_edit_alt",
         items: &[
-            MenuItemDef::item("Deshacer", Some("⌘Z"), MenuAction::None),
-            MenuItemDef::item("Rehacer", Some("⇧⌘Z"), MenuAction::None),
+            MenuItemDef::item("global_menu.undo", Some("⌘Z"), MenuAction::None),
+            MenuItemDef::item("global_menu.redo", Some("⇧⌘Z"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Cortar", Some("⌘X"), MenuAction::None),
-            MenuItemDef::item("Copiar", Some("⌘C"), MenuAction::None),
-            MenuItemDef::item("Pegar", Some("⌘V"), MenuAction::None),
-            MenuItemDef::item("Pegar texto sin formato", Some("⌥⇧⌘V"), MenuAction::None),
-            MenuItemDef::item("Seleccionar todo", Some("⌘A"), MenuAction::None),
+            MenuItemDef::item("global_menu.cut", Some("⌘X"), MenuAction::None),
+            MenuItemDef::item("global_menu.copy", Some("⌘C"), MenuAction::None),
+            MenuItemDef::item("global_menu.paste", Some("⌘V"), MenuAction::None),
+            MenuItemDef::item("global_menu.paste_plain_text", Some("⌥⇧⌘V"), MenuAction::None),
+            MenuItemDef::item("global_menu.select_all", Some("⌘A"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Buscar...", Some("⌘F"), MenuAction::None),
-            MenuItemDef::item("Buscar y reemplazar...", Some("⌥⌘F"), MenuAction::None),
+            MenuItemDef::item("global_menu.find_ellipsis", Some("⌘F"), MenuAction::None),
+            MenuItemDef::item(
+                "global_menu.find_and_replace_ellipsis",
+                Some("⌥⌘F"),
+                MenuAction::None,
+            ),
         ],
     },
     MenuCategoryDef {
-        title: "Ver",
+        title: "global_menu.cat_view",
         items: &[
-            MenuItemDef::item("Diseño normal", None, MenuAction::None),
-            MenuItemDef::item("Diseño web", None, MenuAction::None),
+            MenuItemDef::item("global_menu.normal_layout", None, MenuAction::None),
+            MenuItemDef::item("global_menu.web_layout", None, MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Barra lateral", Some("⌘F13"), MenuAction::None),
-            MenuItemDef::item("Reglas", Some("⇧⌘R"), MenuAction::None),
+            MenuItemDef::item("global_menu.sidebar", Some("⌘F13"), MenuAction::None),
+            MenuItemDef::item("global_menu.rulers", Some("⇧⌘R"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Pantalla completa", Some("⇧⌘J"), MenuAction::None),
-            MenuItemDef::item("Zoom...", None, MenuAction::None),
+            MenuItemDef::item("global_menu.full_screen", Some("⇧⌘J"), MenuAction::None),
+            MenuItemDef::item("global_menu.zoom_ellipsis", None, MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Insertar",
+        title: "global_menu.cat_insert",
         items: &[
-            MenuItemDef::item("Salto de página", Some("⌘Intro"), MenuAction::None),
-            MenuItemDef::item("Imagen...", None, MenuAction::None),
-            MenuItemDef::item("Tabla...", Some("⌘F12"), MenuAction::None),
-            MenuItemDef::item("Gráfico...", None, MenuAction::None),
-            MenuItemDef::item("Hiperenlace...", Some("⌘K"), MenuAction::None),
+            MenuItemDef::item(
+                "global_menu.page_break",
+                Some("global_menu.shortcut_page_break"),
+                MenuAction::None,
+            ),
+            MenuItemDef::item("global_menu.image_ellipsis", None, MenuAction::None),
+            MenuItemDef::item("global_menu.table_ellipsis", Some("⌘F12"), MenuAction::None),
+            MenuItemDef::item("global_menu.chart_ellipsis", None, MenuAction::None),
+            MenuItemDef::item("global_menu.hyperlink_ellipsis", Some("⌘K"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Encabezado y pie", None, MenuAction::None),
-            MenuItemDef::item("Número de página", None, MenuAction::None),
-            MenuItemDef::item("Comentario", Some("⌥⌘C"), MenuAction::None),
+            MenuItemDef::item("global_menu.header_and_footer", None, MenuAction::None),
+            MenuItemDef::item("global_menu.page_number", None, MenuAction::None),
+            MenuItemDef::item("global_menu.comment", Some("⌥⌘C"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Formato",
+        title: "global_menu.cat_format",
         items: &[
-            MenuItemDef::item("Texto (Negrita, Cursiva...)", None, MenuAction::None),
-            MenuItemDef::item("Espaciado y sangría", None, MenuAction::None),
-            MenuItemDef::item("Alineación", None, MenuAction::None),
+            MenuItemDef::item("global_menu.text_formatting", None, MenuAction::None),
+            MenuItemDef::item("global_menu.spacing_and_indent", None, MenuAction::None),
+            MenuItemDef::item("global_menu.alignment", None, MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Párrafo...", None, MenuAction::None),
-            MenuItemDef::item("Carácter...", None, MenuAction::None),
-            MenuItemDef::item("Página...", None, MenuAction::None),
+            MenuItemDef::item("global_menu.paragraph_ellipsis", None, MenuAction::None),
+            MenuItemDef::item("global_menu.character_ellipsis", None, MenuAction::None),
+            MenuItemDef::item("global_menu.page_ellipsis", None, MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Limpiar formato directo", Some("⌘M"), MenuAction::None),
+            MenuItemDef::item("global_menu.clear_direct_formatting", Some("⌘M"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Herramientas",
+        title: "global_menu.cat_tools",
         items: &[
-            MenuItemDef::item("Ortografía...", Some("F7"), MenuAction::None),
-            MenuItemDef::item("Contar palabras", None, MenuAction::None),
-            MenuItemDef::item("Idioma", None, MenuAction::None),
+            MenuItemDef::item("global_menu.spelling_ellipsis", Some("F7"), MenuAction::None),
+            MenuItemDef::item("global_menu.word_count", None, MenuAction::None),
+            MenuItemDef::item("global_menu.language", None, MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Personalizar...", None, MenuAction::None),
-            MenuItemDef::item("Opciones...", Some("⌥F12"), MenuAction::None),
+            MenuItemDef::item("global_menu.customize_ellipsis", None, MenuAction::None),
+            MenuItemDef::item("global_menu.options_ellipsis", Some("⌥F12"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ventana",
+        title: "global_menu.cat_window",
         items: &[
-            MenuItemDef::item("Nueva ventana", None, MenuAction::None),
-            MenuItemDef::item("Minimizar", Some("⌘M"), MenuAction::HideActiveWindow),
-            MenuItemDef::item("Cerrar", Some("⌘W"), MenuAction::CloseActiveWindow),
+            MenuItemDef::item("global_menu.new_window", None, MenuAction::None),
+            MenuItemDef::item("global_menu.minimize", Some("⌘M"), MenuAction::HideActiveWindow),
+            MenuItemDef::item("global_menu.close", Some("⌘W"), MenuAction::CloseActiveWindow),
         ],
     },
     MenuCategoryDef {
-        title: "Ayuda",
+        title: "global_menu.cat_help",
         items: &[
-            MenuItemDef::item("Ayuda de LibreOffice", Some("F1"), MenuAction::None),
-            MenuItemDef::item("Acerca de LibreOffice", None, MenuAction::None),
+            MenuItemDef::item("global_menu.libreoffice_help", Some("F1"), MenuAction::None),
+            MenuItemDef::item("global_menu.about_libreoffice", None, MenuAction::None),
         ],
     },
 ];
@@ -389,56 +410,60 @@ const LIBREOFFICE_MENUS: &[MenuCategoryDef] = &[
 // --- 3. Terminal / Ptyxis ---
 const TERMINAL_MENUS: &[MenuCategoryDef] = &[
     MenuCategoryDef {
-        title: "Terminal",
+        title: "global_menu.cat_terminal",
         items: &[
             MenuItemDef::item(
-                "Nueva ventana",
+                "global_menu.new_window",
                 Some("⇧⌘N"),
                 MenuAction::Command(&["ptyxis", "--new-window"]),
             ),
             MenuItemDef::item(
-                "Nueva pestaña",
+                "global_menu.new_tab",
                 Some("⇧⌘T"),
                 MenuAction::Command(&["ptyxis", "--tab"]),
             ),
             MenuItemDef::separator(),
-            MenuItemDef::item("Cerrar pestaña", Some("⇧⌘W"), MenuAction::None),
-            MenuItemDef::item("Cerrar ventana", Some("⇧⌘Q"), MenuAction::CloseActiveWindow),
+            MenuItemDef::item("global_menu.close_tab", Some("⇧⌘W"), MenuAction::None),
+            MenuItemDef::item(
+                "global_menu.close_window",
+                Some("⇧⌘Q"),
+                MenuAction::CloseActiveWindow,
+            ),
         ],
     },
     MenuCategoryDef {
-        title: "Editar",
+        title: "global_menu.cat_edit_alt",
         items: &[
-            MenuItemDef::item("Copiar", Some("⇧⌘C"), MenuAction::None),
-            MenuItemDef::item("Pegar", Some("⇧⌘V"), MenuAction::None),
-            MenuItemDef::item("Seleccionar todo", Some("⇧⌘A"), MenuAction::None),
+            MenuItemDef::item("global_menu.copy", Some("⇧⌘C"), MenuAction::None),
+            MenuItemDef::item("global_menu.paste", Some("⇧⌘V"), MenuAction::None),
+            MenuItemDef::item("global_menu.select_all", Some("⇧⌘A"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Buscar...", Some("⇧⌘F"), MenuAction::None),
+            MenuItemDef::item("global_menu.find_ellipsis", Some("⇧⌘F"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ver",
+        title: "global_menu.cat_view",
         items: &[
-            MenuItemDef::item("Acercar (+)", Some("⌘+"), MenuAction::None),
-            MenuItemDef::item("Alejar (-)", Some("⌘-"), MenuAction::None),
-            MenuItemDef::item("Tamaño normal", Some("⌘0"), MenuAction::None),
+            MenuItemDef::item("global_menu.zoom_in", Some("⌘+"), MenuAction::None),
+            MenuItemDef::item("global_menu.zoom_out", Some("⌘-"), MenuAction::None),
+            MenuItemDef::item("global_menu.normal_size", Some("⌘0"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Pantalla completa", Some("F11"), MenuAction::None),
+            MenuItemDef::item("global_menu.full_screen", Some("F11"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ventana",
+        title: "global_menu.cat_window",
         items: &[MenuItemDef::item(
-            "Minimizar",
+            "global_menu.minimize",
             Some("⌘M"),
             MenuAction::HideActiveWindow,
         )],
     },
     MenuCategoryDef {
-        title: "Ayuda",
+        title: "global_menu.cat_help",
         items: &[
-            MenuItemDef::item("Atajos de teclado", Some("F1"), MenuAction::None),
-            MenuItemDef::item("Acerca de Terminal", None, MenuAction::None),
+            MenuItemDef::item("global_menu.keyboard_shortcuts", Some("F1"), MenuAction::None),
+            MenuItemDef::item("global_menu.about_terminal", None, MenuAction::None),
         ],
     },
 ];
@@ -446,53 +471,53 @@ const TERMINAL_MENUS: &[MenuCategoryDef] = &[
 // --- 4. Editor de Texto ---
 const TEXT_EDITOR_MENUS: &[MenuCategoryDef] = &[
     MenuCategoryDef {
-        title: "Archivo",
+        title: "global_menu.cat_file",
         items: &[
             MenuItemDef::item(
-                "Nuevo documento",
+                "global_menu.new_document",
                 Some("⌘N"),
                 MenuAction::Command(&["gnome-text-editor"]),
             ),
-            MenuItemDef::item("Abrir...", Some("⌘O"), MenuAction::None),
-            MenuItemDef::item("Guardar", Some("⌘S"), MenuAction::None),
-            MenuItemDef::item("Guardar como...", Some("⇧⌘S"), MenuAction::None),
+            MenuItemDef::item("global_menu.open_ellipsis", Some("⌘O"), MenuAction::None),
+            MenuItemDef::item("global_menu.save", Some("⌘S"), MenuAction::None),
+            MenuItemDef::item("global_menu.save_as", Some("⇧⌘S"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Cerrar", Some("⌘W"), MenuAction::CloseActiveWindow),
+            MenuItemDef::item("global_menu.close", Some("⌘W"), MenuAction::CloseActiveWindow),
         ],
     },
     MenuCategoryDef {
-        title: "Editar",
+        title: "global_menu.cat_edit_alt",
         items: &[
-            MenuItemDef::item("Deshacer", Some("⌘Z"), MenuAction::None),
-            MenuItemDef::item("Rehacer", Some("⇧⌘Z"), MenuAction::None),
+            MenuItemDef::item("global_menu.undo", Some("⌘Z"), MenuAction::None),
+            MenuItemDef::item("global_menu.redo", Some("⇧⌘Z"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Cortar", Some("⌘X"), MenuAction::None),
-            MenuItemDef::item("Copiar", Some("⌘C"), MenuAction::None),
-            MenuItemDef::item("Pegar", Some("⌘V"), MenuAction::None),
-            MenuItemDef::item("Seleccionar todo", Some("⌘A"), MenuAction::None),
+            MenuItemDef::item("global_menu.cut", Some("⌘X"), MenuAction::None),
+            MenuItemDef::item("global_menu.copy", Some("⌘C"), MenuAction::None),
+            MenuItemDef::item("global_menu.paste", Some("⌘V"), MenuAction::None),
+            MenuItemDef::item("global_menu.select_all", Some("⌘A"), MenuAction::None),
             MenuItemDef::separator(),
-            MenuItemDef::item("Buscar y reemplazar", Some("⌘F"), MenuAction::None),
+            MenuItemDef::item("global_menu.find_and_replace", Some("⌘F"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ver",
+        title: "global_menu.cat_view",
         items: &[
-            MenuItemDef::item("Números de línea", None, MenuAction::None),
-            MenuItemDef::item("Ajuste de línea", None, MenuAction::None),
+            MenuItemDef::item("global_menu.line_numbers", None, MenuAction::None),
+            MenuItemDef::item("global_menu.word_wrap", None, MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ventana",
+        title: "global_menu.cat_window",
         items: &[MenuItemDef::item(
-            "Minimizar",
+            "global_menu.minimize",
             Some("⌘M"),
             MenuAction::HideActiveWindow,
         )],
     },
     MenuCategoryDef {
-        title: "Ayuda",
+        title: "global_menu.cat_help",
         items: &[MenuItemDef::item(
-            "Acerca de Editor de Texto",
+            "global_menu.about_text_editor",
             None,
             MenuAction::None,
         )],
@@ -502,41 +527,41 @@ const TEXT_EDITOR_MENUS: &[MenuCategoryDef] = &[
 // --- 5. Calculadora ---
 const CALCULATOR_MENUS: &[MenuCategoryDef] = &[
     MenuCategoryDef {
-        title: "Modo",
+        title: "global_menu.cat_mode",
         items: &[
-            MenuItemDef::item("Modo Básico", Some("⌘1"), MenuAction::None),
-            MenuItemDef::item("Modo Avanzado", Some("⌘2"), MenuAction::None),
-            MenuItemDef::item("Modo Financiero", Some("⌘3"), MenuAction::None),
-            MenuItemDef::item("Modo Programador", Some("⌘4"), MenuAction::None),
+            MenuItemDef::item("global_menu.calc_basic_mode", Some("⌘1"), MenuAction::None),
+            MenuItemDef::item("global_menu.calc_advanced_mode", Some("⌘2"), MenuAction::None),
+            MenuItemDef::item("global_menu.calc_financial_mode", Some("⌘3"), MenuAction::None),
+            MenuItemDef::item("global_menu.calc_programming_mode", Some("⌘4"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Editar",
+        title: "global_menu.cat_edit_alt",
         items: &[
-            MenuItemDef::item("Copiar resultado", Some("⌘C"), MenuAction::None),
-            MenuItemDef::item("Pegar valor", Some("⌘V"), MenuAction::None),
-            MenuItemDef::item("Deshacer", Some("⌘Z"), MenuAction::None),
+            MenuItemDef::item("global_menu.copy_result", Some("⌘C"), MenuAction::None),
+            MenuItemDef::item("global_menu.paste_value", Some("⌘V"), MenuAction::None),
+            MenuItemDef::item("global_menu.undo", Some("⌘Z"), MenuAction::None),
         ],
     },
     MenuCategoryDef {
-        title: "Ver",
+        title: "global_menu.cat_view",
         items: &[MenuItemDef::item(
-            "Historial de cálculos",
+            "global_menu.calculation_history",
             Some("⌘H"),
             MenuAction::None,
         )],
     },
     MenuCategoryDef {
-        title: "Ventana",
+        title: "global_menu.cat_window",
         items: &[
-            MenuItemDef::item("Minimizar", Some("⌘M"), MenuAction::HideActiveWindow),
-            MenuItemDef::item("Cerrar", Some("⌘W"), MenuAction::CloseActiveWindow),
+            MenuItemDef::item("global_menu.minimize", Some("⌘M"), MenuAction::HideActiveWindow),
+            MenuItemDef::item("global_menu.close", Some("⌘W"), MenuAction::CloseActiveWindow),
         ],
     },
     MenuCategoryDef {
-        title: "Ayuda",
+        title: "global_menu.cat_help",
         items: &[MenuItemDef::item(
-            "Acerca de Calculadora",
+            "global_menu.about_calculator",
             None,
             MenuAction::None,
         )],
@@ -546,56 +571,56 @@ const CALCULATOR_MENUS: &[MenuCategoryDef] = &[
 // --- 6. Menú General por defecto (Malus DE) ---
 const DEFAULT_MENUS: &[MenuCategoryDef] = &[
     MenuCategoryDef {
-        title: "Archivo",
+        title: "global_menu.cat_file",
         items: &[
             MenuItemDef::item(
-                "Búsqueda de Canopy",
-                Some("⌘Espacio"),
+                "global_menu.canopy_search",
+                Some("global_menu.shortcut_spotlight"),
                 MenuAction::Command(&["malus-de-spotlight"]),
             ),
             MenuItemDef::item(
-                "Bloquear pantalla",
+                "global_menu.lock_screen",
                 Some("⌘L"),
                 MenuAction::Command(&["malus-de-session-lock"]),
             ),
         ],
     },
     MenuCategoryDef {
-        title: "Edición",
+        title: "global_menu.cat_edit",
         items: &[MenuItemDef::item(
-            "Preferencias del Sistema...",
+            "global_menu.system_preferences",
             Some("⌘,"),
             MenuAction::Command(&["gnome-control-center"]),
         )],
     },
     MenuCategoryDef {
-        title: "Ver",
+        title: "global_menu.cat_view",
         items: &[MenuItemDef::item(
-            "Alternar Modo Oscuro",
+            "global_menu.toggle_dark_mode",
             None,
             MenuAction::None,
         )],
     },
     MenuCategoryDef {
-        title: "Ventana",
+        title: "global_menu.cat_window",
         items: &[
             MenuItemDef::item(
-                "Minimizar ventana activa",
+                "global_menu.minimize_active_window",
                 Some("⌘M"),
                 MenuAction::HideActiveWindow,
             ),
             MenuItemDef::item(
-                "Cerrar ventana activa",
+                "global_menu.close_active_window",
                 Some("⌘W"),
                 MenuAction::CloseActiveWindow,
             ),
         ],
     },
     MenuCategoryDef {
-        title: "Ayuda",
+        title: "global_menu.cat_help",
         items: &[
-            MenuItemDef::item("Guía de Malus DE", None, MenuAction::None),
-            MenuItemDef::item("Atajos de teclado", None, MenuAction::None),
+            MenuItemDef::item("global_menu.malus_guide", None, MenuAction::None),
+            MenuItemDef::item("global_menu.keyboard_shortcuts", None, MenuAction::None),
         ],
     },
 ];
@@ -696,22 +721,8 @@ fn populate_generic_app_menu(handles: &GlobalMenuHandles, display_name: &str) {
     clear_app_menu_contents(handles);
     handles.app_menu_content.set_width_request(-1);
 
-    let es = std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_lowercase()
-        .starts_with("es");
-    let hide_txt = if es {
-        format!("Ocultar {}", display_name)
-    } else {
-        format!("Hide {}", display_name)
-    };
-    let quit_txt = if es {
-        format!("Salir de {}", display_name)
-    } else {
-        format!("Quit {}", display_name)
-    };
+    let hide_txt = tf("global_menu.hide_app", &[("app", display_name)]);
+    let quit_txt = tf("global_menu.quit_app", &[("app", display_name)]);
 
     let hide_btn = create_menu_row(&hide_txt, Some("⌘H"));
     let popover_hide = handles.app_menu_popover.clone();
@@ -773,22 +784,8 @@ pub fn update_active_app_menu(
         return;
     }
 
-    let es = std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_lowercase()
-        .starts_with("es");
-    let hide_txt = if es {
-        format!("Ocultar {}", display_name)
-    } else {
-        format!("Hide {}", display_name)
-    };
-    let quit_txt = if es {
-        format!("Salir de {}", display_name)
-    } else {
-        format!("Quit {}", display_name)
-    };
+    let hide_txt = tf("global_menu.hide_app", &[("app", display_name)]);
+    let quit_txt = tf("global_menu.quit_app", &[("app", display_name)]);
     if let Some(ref btn) = *handles.hide_btn.borrow() {
         update_menu_row_label(btn, &hide_txt);
     }
@@ -1097,15 +1094,19 @@ fn get_static_categories(
             || lower.contains("impress")
             || lower.contains("documento")
             || lower.contains("sin título")
+            || lower.contains("untitled")
         {
             return Some(LIBREOFFICE_MENUS);
-        } else if lower.contains("archivos") || lower.contains("nautilus") {
+        } else if lower.contains("archivos")
+            || lower.contains("nautilus")
+            || lower == "files"
+        {
             return Some(NAUTILUS_MENUS);
         } else if lower.contains("terminal") || lower.contains("ptyxis") {
             return Some(TERMINAL_MENUS);
         } else if lower.contains("editor") {
             return Some(TEXT_EDITOR_MENUS);
-        } else if lower.contains("calculadora") {
+        } else if lower.contains("calculadora") || lower.contains("calculator") {
             return Some(CALCULATOR_MENUS);
         }
     }
@@ -1153,7 +1154,7 @@ fn render_static_categories(handles: &GlobalMenuHandles, categories: &[MenuCateg
     // Construir menús dinámicos correspondientes a la app activa
     for cat in categories {
         let label = Label::builder()
-            .label(cat.title)
+            .label(t(cat.title))
             .css_classes(["global-menu-item"])
             .build();
 
@@ -1188,7 +1189,14 @@ fn render_static_categories(handles: &GlobalMenuHandles, categories: &[MenuCateg
                 continue;
             }
 
-            let btn = create_menu_row(item.label, item.shortcut);
+            let shortcut_resolved = item.shortcut.map(|sc| {
+                if sc.starts_with("global_menu.") {
+                    t(sc)
+                } else {
+                    sc
+                }
+            });
+            let btn = create_menu_row(t(item.label), shortcut_resolved);
             let pop_clone = popover.clone();
             let action = item.action;
 

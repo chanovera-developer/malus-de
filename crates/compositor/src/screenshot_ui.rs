@@ -1,4 +1,5 @@
 use cairo::{Context, Format, ImageSurface, LinearGradient, Operator};
+use malus_de_common::i18n::{current_language, t, tf};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -755,6 +756,7 @@ impl ScreenshotUiState {
             *s = s.wrapping_mul(1099511628211);
         };
         mix(&mut sig, u64::from(is_dark));
+        mix(&mut sig, current_language() as u64);
         mix(&mut sig, accent_idx);
         mix(&mut sig, (scale * 1000.0).round() as u64);
         mix(&mut sig, (glass_scale * 1000.0).round() as u64);
@@ -968,7 +970,13 @@ impl ScreenshotUiState {
 
                 // Etiqueta de dimensiones en píldora squircle
                 let badge_text = if self.mode.is_ocr() {
-                    format!("OCR · {} × {}", rw.round() as i32, rh.round() as i32)
+                    tf(
+                        "compositor.screenshot.ocr_dimensions_badge",
+                        &[
+                            ("width", &(rw.round() as i32).to_string()),
+                            ("height", &(rh.round() as i32).to_string()),
+                        ],
+                    )
                 } else {
                     format!("{} × {}", rw.round() as i32, rh.round() as i32)
                 };
@@ -1167,11 +1175,11 @@ impl ScreenshotUiState {
         // Botón de Acción Principal ("Capturar" / "Grabar" / "Extraer")
         let is_video = self.mode.is_video();
         let act_label = if is_video {
-            "Grabar"
+            t("compositor.screenshot.action_record")
         } else if self.mode.is_ocr() {
-            "Extraer"
+            t("compositor.screenshot.action_extract")
         } else {
-            "Capturar"
+            t("compositor.screenshot.action_capture")
         };
         let act_hov = self.hovered_item == Some(7);
         let act_x = x + 440.0;
@@ -1228,14 +1236,29 @@ impl ScreenshotUiState {
         };
 
         // Cabecera: GUARDAR EN
-        draw_menu_header(ctx, x + 28.0, y + 19.0, "Guardar en", fg);
+        draw_menu_header(
+            ctx,
+            x + 28.0,
+            y + 19.0,
+            t("compositor.screenshot.menu_save_to"),
+            fg,
+        );
 
         // Items de destino
         let items_dest = [
-            (SaveTarget::Desktop, "Escritorio"),
-            (SaveTarget::Documents, "Documentos"),
-            (SaveTarget::Clipboard, "Portapapeles"),
-            (SaveTarget::Screenshots, "Carpeta Capturas"),
+            (SaveTarget::Desktop, t("compositor.screenshot.dest_desktop")),
+            (
+                SaveTarget::Documents,
+                t("compositor.screenshot.dest_documents"),
+            ),
+            (
+                SaveTarget::Clipboard,
+                t("compositor.screenshot.dest_clipboard"),
+            ),
+            (
+                SaveTarget::Screenshots,
+                t("compositor.screenshot.dest_screenshots"),
+            ),
         ];
 
         for (i, (tgt, label)) in items_dest.iter().enumerate() {
@@ -1259,9 +1282,19 @@ impl ScreenshotUiState {
         draw_menu_h_sep(ctx, x + 12.0, y + 108.0, w - 24.0, fg);
 
         // Cabecera: TEMPORIZADOR
-        draw_menu_header(ctx, x + 28.0, y + 125.0, "Temporizador", fg);
+        draw_menu_header(
+            ctx,
+            x + 28.0,
+            y + 125.0,
+            t("compositor.screenshot.menu_timer"),
+            fg,
+        );
 
-        let timers = [(0, "Ninguno"), (5, "5 segundos"), (10, "10 segundos")];
+        let timers = [
+            (0, t("compositor.screenshot.timer_none")),
+            (5, t("compositor.screenshot.timer_5s")),
+            (10, t("compositor.screenshot.timer_10s")),
+        ];
         for (i, (sec, label)) in timers.iter().enumerate() {
             let item_idx = 4 + i;
             let iy = y + 130.0 + i as f64 * 20.0;
@@ -1284,16 +1317,34 @@ impl ScreenshotUiState {
         draw_menu_h_sep(ctx, x + 12.0, y + 194.0, w - 24.0, fg);
 
         // Cabecera: OPCIONES
-        draw_menu_header(ctx, x + 28.0, y + 211.0, "Opciones", fg);
+        draw_menu_header(
+            ctx,
+            x + 28.0,
+            y + 211.0,
+            t("compositor.screenshot.menu_options"),
+            fg,
+        );
 
         let opts = [
-            (7, self.options.remember_selection, "Recordar selección"),
-            (8, self.options.include_audio, "Grabar micrófono"),
-            (9, self.options.lossless, "Video sin pérdidas"),
+            (
+                7,
+                self.options.remember_selection,
+                t("compositor.screenshot.opt_remember_selection"),
+            ),
+            (
+                8,
+                self.options.include_audio,
+                t("compositor.screenshot.opt_record_mic"),
+            ),
+            (
+                9,
+                self.options.lossless,
+                t("compositor.screenshot.opt_lossless_video"),
+            ),
             (
                 10,
                 self.options.transparent_window_bg,
-                "Fondo transparente (ventana)",
+                t("compositor.screenshot.opt_transparent_window_bg"),
             ),
         ];
         for (i, (item_idx, checked, label)) in opts.iter().enumerate() {
@@ -1397,7 +1448,7 @@ impl ScreenshotUiState {
         };
 
         let cy = y + h * 0.5;
-        let label = "Sin pérdidas";
+        let label = t("compositor.screenshot.lossless_pill");
         ctx.set_font_size(12.0);
         if let Ok(ext) = ctx.text_extents(label) {
             let icon_w = 14.0;
@@ -1729,7 +1780,7 @@ fn draw_options_button(
     }
 
     ctx.set_font_size(12.5);
-    let label = "Opciones";
+    let label = t("compositor.screenshot.options_button");
     if let Ok(ext) = ctx.text_extents(label) {
         let total_w = ext.width() + 5.0 + 6.0;
         let start_x = x + (w - total_w) * 0.5;

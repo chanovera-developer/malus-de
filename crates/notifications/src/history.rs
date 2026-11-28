@@ -105,7 +105,7 @@ impl NotificationHistory {
                 } else if !rec.desktop_entry.trim().is_empty() {
                     rec.desktop_entry.trim().to_string()
                 } else {
-                    "Sistema".to_string()
+                    malus_de_common::i18n::t("notifications.default_app_system").to_string()
                 };
                 groups.push(NotificationGroup {
                     group_key: rec.group_key.clone(),
@@ -193,7 +193,7 @@ pub fn format_current_hhmm() -> String {
     glib::DateTime::now_local()
         .and_then(|dt| dt.format("%H:%M"))
         .map(|s| s.to_string())
-        .unwrap_or_else(|_| "Ahora".to_string())
+        .unwrap_or_else(|_| malus_de_common::i18n::t("notifications.time_now").to_string())
 }
 
 fn value_as_i32(v: &Value<'_>) -> Option<i32> {

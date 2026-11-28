@@ -321,11 +321,11 @@ impl WaylandTopBarApp {
             self.model.menus = menus;
         } else {
             self.model.menus = vec![
-                "Archivo".to_string(),
-                "Edición".to_string(),
-                "Visualización".to_string(),
-                "Ventana".to_string(),
-                "Ayuda".to_string(),
+                malus_de_common::i18n::t("render.menu_file").to_string(),
+                malus_de_common::i18n::t("render.menu_edit").to_string(),
+                malus_de_common::i18n::t("render.menu_view").to_string(),
+                malus_de_common::i18n::t("render.menu_window").to_string(),
+                malus_de_common::i18n::t("render.menu_help").to_string(),
             ];
         }
 

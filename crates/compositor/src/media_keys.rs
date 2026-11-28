@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cairo::{Context, Format, ImageSurface, Operator};
+use malus_de_common::i18n::t;
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -245,6 +246,7 @@ pub enum OsdIconKind {
     MediaStop,
     TouchpadOn,
     TouchpadOff,
+    Language,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -421,7 +423,7 @@ impl MediaKeysState {
                     ) {
                         osd.icon = volume_icon_for(vol, muted);
                         osd.subtitle = if muted || vol < 0.5 {
-                            "Silenciado".to_string()
+                            t("compositor.osd.muted").to_string()
                         } else {
                             format!("{}%", vol.round() as i32)
                         };
@@ -501,14 +503,14 @@ impl MediaKeysState {
         };
 
         let subtitle = if next_muted {
-            "Silenciado".to_string()
+            t("compositor.osd.muted").to_string()
         } else {
             format!("{}%", next_vol.round() as i32)
         };
         self.show_osd(
             output_name,
             volume_icon_for(next_vol, next_muted),
-            "Volumen",
+            t("compositor.osd.volume"),
             subtitle,
             Some(if next_muted { 0.0 } else { next_vol }),
             next_muted,
@@ -607,14 +609,14 @@ impl MediaKeysState {
         };
 
         let subtitle = if next_muted || vol < 0.5 {
-            "Silenciado".to_string()
+            t("compositor.osd.muted").to_string()
         } else {
             format!("{}%", vol.round() as i32)
         };
         self.show_osd(
             output_name,
             volume_icon_for(vol, next_muted),
-            "Volumen",
+            t("compositor.osd.volume"),
             subtitle,
             Some(if next_muted { 0.0 } else { vol }),
             next_muted,
@@ -657,8 +659,12 @@ impl MediaKeysState {
             } else {
                 OsdIconKind::MicActive
             },
-            "Micrófono",
-            if next_muted { "Silenciado" } else { "Activo" },
+            t("compositor.osd.microphone"),
+            if next_muted {
+                t("compositor.osd.muted")
+            } else {
+                t("compositor.osd.active")
+            },
             Some(if next_muted { 0.0 } else { 100.0 }),
             next_muted,
             now,
@@ -697,7 +703,7 @@ impl MediaKeysState {
         self.show_osd(
             output_name,
             OsdIconKind::Brightness,
-            "Brillo",
+            t("compositor.osd.brightness"),
             format!("{}%", target.round() as i32),
             Some(target),
             false,
@@ -730,14 +736,14 @@ impl MediaKeysState {
             .unwrap_or_else(|| (self.cached_kbd_brightness_pct + delta_pct).clamp(0.0, 100.0));
         self.cached_kbd_brightness_pct = next;
         let subtitle = if next < 0.5 {
-            "Apagado".to_string()
+            t("compositor.osd.off").to_string()
         } else {
             format!("{}%", next.round() as i32)
         };
         self.show_osd(
             output_name,
             OsdIconKind::KbdBrightness,
-            "Luz de teclado",
+            t("compositor.osd.keyboard_backlight"),
             subtitle,
             Some(next),
             next < 0.5,
@@ -756,14 +762,14 @@ impl MediaKeysState {
         });
         self.cached_kbd_brightness_pct = next;
         let subtitle = if next < 0.5 {
-            "Apagado".to_string()
+            t("compositor.osd.off").to_string()
         } else {
             format!("{}%", next.round() as i32)
         };
         self.show_osd(
             output_name,
             OsdIconKind::KbdBrightness,
-            "Luz de teclado",
+            t("compositor.osd.keyboard_backlight"),
             subtitle,
             Some(next),
             next < 0.5,
@@ -780,7 +786,15 @@ impl MediaKeysState {
         output_name: String,
         now: Instant,
     ) {
-        self.show_osd(output_name, icon, "Multimedia", label, None, false, now);
+        self.show_osd(
+            output_name,
+            icon,
+            t("compositor.osd.media"),
+            label,
+            None,
+            false,
+            now,
+        );
         std::thread::spawn(move || {
             dispatch_mpris_method(method);
         });
@@ -1360,6 +1374,31 @@ fn draw_osd_vector_icon(
                 ctx.line_to(cx + 9.0, cy + 8.0);
                 let _ = ctx.stroke();
             }
+        }
+        OsdIconKind::Language => {
+            // Globo terráqueo vectorial minimalista estilo macOS (globe)
+            let r = 8.6;
+            ctx.set_line_width(1.65);
+            ctx.new_sub_path();
+            ctx.arc(cx, cy, r, 0.0, std::f64::consts::TAU);
+            let _ = ctx.stroke();
+            // Ecuador y paralelos suaves
+            ctx.move_to(cx - r, cy);
+            ctx.line_to(cx + r, cy);
+            ctx.move_to(cx - r * 0.82, cy - r * 0.45);
+            ctx.line_to(cx + r * 0.82, cy - r * 0.45);
+            ctx.move_to(cx - r * 0.82, cy + r * 0.45);
+            ctx.line_to(cx + r * 0.82, cy + r * 0.45);
+            let _ = ctx.stroke();
+            // Meridiano elíptico central
+            let _ = ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(0.46, 1.0);
+            ctx.new_sub_path();
+            ctx.arc(0.0, 0.0, r, 0.0, std::f64::consts::TAU);
+            let _ = ctx.restore();
+            ctx.set_line_width(1.55);
+            let _ = ctx.stroke();
         }
     }
 

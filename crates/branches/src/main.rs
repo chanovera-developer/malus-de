@@ -15,11 +15,12 @@ mod status_bar;
 mod views;
 
 use app_window::BranchesWindow;
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use gtk4::gdk::Display;
 use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{Application, CssProvider};
+use malus_de_common::i18n::t;
 use malus_de_common::logging::init_logging;
 use std::path::{Path, PathBuf};
 
@@ -98,6 +99,7 @@ fn resolve_cli_target_path(raw: &str, home: &Path, xdg_data_home: Option<&Path>)
 }
 
 fn main() {
+    let _ = malus_de_common::i18n::init();
     init_logging("malus_de_branches");
     let _ = malus_de_common::config::setup_isolated_session_environment();
 
@@ -106,7 +108,29 @@ fn main() {
         tracing::warn!("Aviso al inicializar libadwaita: {:?}", err);
     }
 
-    let args = Args::parse();
+    let matches = Args::command()
+        .about(t("branches.app.cli_about"))
+        .mut_arg("quick_look", |arg| {
+            arg.help(t("branches.app.cli_quick_look"))
+                .value_name(t("branches.app.cli_val_file"))
+        })
+        .mut_arg("info", |arg| {
+            arg.help(t("branches.app.cli_info"))
+                .value_name(t("branches.app.cli_val_path"))
+        })
+        .mut_arg("share", |arg| {
+            arg.help(t("branches.app.cli_share"))
+                .value_name(t("branches.app.cli_val_path"))
+        })
+        .mut_arg("new_window", |arg| {
+            arg.help(t("branches.app.cli_new_window"))
+        })
+        .mut_arg("path", |arg| {
+            arg.help(t("branches.app.cli_path"))
+                .value_name(t("branches.app.cli_val_path"))
+        })
+        .get_matches();
+    let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
     if let Some(ql_path) = args.quick_look {
         let app = Application::builder()
@@ -231,6 +255,8 @@ thread_local! {
     static BRANCHES_GLASS_PROVIDER: std::cell::RefCell<Option<CssProvider>> =
         const { std::cell::RefCell::new(None) };
     static BRANCHES_GLASS_MONITOR: std::cell::RefCell<Option<gio::FileMonitor>> =
+        const { std::cell::RefCell::new(None) };
+    static BRANCHES_FOLDER_STYLES_MONITOR: std::cell::RefCell<Option<gio::FileMonitor>> =
         const { std::cell::RefCell::new(None) };
     static LAST_FOLDER_TINT_HEX: std::cell::RefCell<String> =
         const { std::cell::RefCell::new(String::new()) };
@@ -375,10 +401,25 @@ fn load_custom_css() {
             });
             if changed {
                 app_window::reload_all_open_windows();
+            } else {
+                app_window::redraw_all_open_windows();
             }
         });
         BRANCHES_GLASS_MONITOR.with(|cell| {
             *cell.borrow_mut() = Some(monitor);
+        });
+    }
+
+    let styles_file = gio::File::for_path(malus_de_common::folder_icon::folder_custom_styles_path());
+    if let Ok(styles_monitor) =
+        styles_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+    {
+        styles_monitor.connect_changed(|_, _, _, _| {
+            malus_de_common::folder_icon::invalidate_folder_custom_styles_cache();
+            app_window::reload_all_open_windows();
+        });
+        BRANCHES_FOLDER_STYLES_MONITOR.with(|cell| {
+            *cell.borrow_mut() = Some(styles_monitor);
         });
     }
 }
@@ -555,16 +596,96 @@ mod tests {
         assert!(app_window_src.contains("META_MASK"));
 
         let views_src = include_str!("views/mod.rs");
-        assert!(views_src.contains("Abrir en una pestaña nueva"));
+        assert!(views_src.contains("branches.menu.open_in_new_tab"));
         assert!(views_src.contains("win.open_in_new_tab"));
         assert!(views_src.contains("win.copy_item"));
         assert!(views_src.contains("win.cut_item"));
         assert!(views_src.contains("win.paste_into"));
 
         let sidebar_src = include_str!("sidebar.rs");
-        assert!(sidebar_src.contains("Abrir en nueva pestaña"));
+        assert!(sidebar_src.contains("branches.menu.open_in_new_tab"));
         assert!(sidebar_src.contains("win.open_in_new_tab"));
         assert!(sidebar_src.contains("@recents"));
         assert!(sidebar_src.contains("@applications"));
+        assert_eq!(
+            malus_de_common::i18n::t_for(
+                malus_de_common::i18n::Language::Es,
+                "branches.menu.open_in_new_tab"
+            ),
+            "Abrir en una pestaña nueva"
+        );
+        assert_eq!(
+            malus_de_common::i18n::t_for(
+                malus_de_common::i18n::Language::En,
+                "branches.menu.open_in_new_tab"
+            ),
+            "Open in New Tab"
+        );
+    }
+
+    #[test]
+    fn test_branches_split_pane_squircle_border_and_left_close_button() {
+        let css = include_str!("styles/macos-branches.css");
+        let pane_close_block = css
+            .split("button.branches-pane-close-btn {")
+            .nth(1)
+            .and_then(|s| s.split('}').next())
+            .expect("Debe existir button.branches-pane-close-btn");
+        assert!(pane_close_block.contains("min-width: 14px;"));
+        assert!(pane_close_block.contains("min-height: 14px;"));
+        assert!(pane_close_block.contains("padding: 0;"));
+        assert!(pane_close_block.contains("margin: 0;"));
+        assert!(pane_close_block.contains("border-radius: 50%;"));
+        assert!(pane_close_block.contains("background: transparent;"));
+        assert!(css.contains("button.branches-pane-close-btn image {\n    -gtk-icon-size: 10px;"));
+        assert!(css.contains("button.branches-pane-close-btn:hover"));
+        assert!(css.contains(".branches-folder-pane.branches-split-mode"));
+
+        let folder_pane_src = include_str!("folder_pane.rs");
+        assert!(folder_pane_src.contains("struct SplitPaneFrame"));
+        assert!(folder_pane_src.contains("crate::app_window::squircle_path"));
+        assert!(folder_pane_src.contains("gtk4::gsk::MaskNode::new"));
+        assert!(folder_pane_src.contains("malus_de_common::config::load_accent_color()"));
+        assert!(folder_pane_src.contains(".has_frame(false)"));
+        assert!(folder_pane_src.contains(".css_classes([\"branches-pane-close-btn\"])"));
+        assert!(!folder_pane_src.contains("\"flat\", \"circular\", \"branches-pane-close-btn\""));
+
+        let close_append_pos = folder_pane_src
+            .find("pane_header.append(&close_btn);")
+            .expect("Debe añadir close_btn a pane_header");
+        let icon_append_pos = folder_pane_src
+            .find("pane_header.append(&pane_icon);")
+            .expect("Debe añadir pane_icon a pane_header");
+        let title_append_pos = folder_pane_src
+            .find("pane_header.append(&pane_title);")
+            .expect("Debe añadir pane_title a pane_header");
+        assert!(
+            close_append_pos < icon_append_pos && icon_append_pos < title_append_pos,
+            "El botón de cerrar panel dividido debe ubicarse a la izquierda antes del ícono y el título"
+        );
+    }
+
+    #[test]
+    fn test_branches_get_info_macos_design_and_folder_customization() {
+        let css = include_str!("styles/macos-branches.css");
+        assert!(css.contains(".branches-info-titlebar"));
+        assert!(css.contains(".branches-info-tags-box"));
+        assert!(css.contains("button.branches-info-section-btn"));
+        assert!(css.contains(".branches-info-preview-image"));
+        assert!(css.contains("button.branches-info-color-swatch"));
+        assert!(css.contains("button.branches-info-glyph-btn.active"));
+
+        let info_src = include_str!("info_window.rs");
+        assert!(info_src.contains("branches.info.section_general"));
+        assert!(info_src.contains("branches.info.section_more_info"));
+        assert!(info_src.contains("branches.info.section_name_extension"));
+        assert!(info_src.contains("branches.info.section_comments"));
+        assert!(info_src.contains("branches.info.section_open_with"));
+        assert!(info_src.contains("branches.info.section_preview"));
+        assert!(info_src.contains("branches.info.section_customize_folder"));
+        assert!(info_src.contains("branches.info.section_permissions"));
+        assert!(info_src.contains("FOLDER_COLOR_PRESETS"));
+        assert!(info_src.contains("FOLDER_GLYPH_CATALOG"));
+        assert!(info_src.contains("set_folder_custom_style"));
     }
 }

@@ -3,6 +3,7 @@ use gtk4::{
     Align, Box as GtkBox, Button, Image, Label, MenuButton, Orientation, Popover, Scale, Separator,
 };
 use malus_de_common::config::{DisplaysConfig, MenuBarConfig};
+use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::Command;
@@ -162,12 +163,12 @@ fn is_focus_active() -> bool {
 fn active_focus_status_text() -> String {
     let focus_cfg = malus_de_common::config::FocusConfig::load();
     if let Some(mode) = focus_cfg.active_mode_now() {
-        return format!("{} activado", mode.name);
+        return tf("tray.focus_mode_on", &[("mode", mode.display_name())]);
     }
     if is_focus_active() {
-        "No molestar activado".to_string()
+        t("tray.focus_dnd_on").to_string()
     } else {
-        "Enfoque desactivado".to_string()
+        t("tray.focus_off").to_string()
     }
 }
 
@@ -183,7 +184,7 @@ fn set_focus_mode_active(mode_id: Option<&str>) {
 }
 
 fn resolve_user_names() -> (String, String) {
-    let acct = std::env::var("USER").unwrap_or_else(|_| "usuario".to_string());
+    let acct = std::env::var("USER").unwrap_or_else(|_| t("tray.fast_user_fallback").to_string());
     if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
         for line in passwd.lines() {
             let mut parts = line.split(':');
@@ -216,7 +217,7 @@ fn find_kbd_backlight_dir() -> Option<PathBuf> {
 
 pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     // 1. Batería
-    let (bat_btn, bat_pop, bat_box) = make_extra_menu_button("Batería", 240);
+    let (bat_btn, bat_pop, bat_box) = make_extra_menu_button(t("tray.battery_title"), 240);
     let bat_pill = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(4)
@@ -229,17 +230,17 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     bat_btn.set_child(Some(&bat_pill));
 
     let bat_pop_title = Label::builder()
-        .label("Batería")
+        .label(t("tray.battery_title"))
         .css_classes(["cc-tile-title"])
         .xalign(0.0)
         .build();
     let bat_pop_status = Label::builder()
-        .label("Fuente: Adaptador / Batería")
+        .label(t("tray.battery_source_default"))
         .css_classes(["cc-tile-subtitle"])
         .xalign(0.0)
         .build();
     let bat_settings_btn = Button::builder()
-        .label("Configuración de batería...")
+        .label(t("tray.battery_settings"))
         .css_classes(["popover-menu-item"])
         .has_frame(false)
         .build();
@@ -254,11 +255,11 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     bat_box.append(&bat_settings_btn);
 
     // 2. Enfoque (selector dinámico de perfiles: No molestar, Menos interrupciones y personalizados)
-    let (focus_btn, focus_pop, focus_box) = make_extra_menu_button("Enfoque", 240);
+    let (focus_btn, focus_pop, focus_box) = make_extra_menu_button(t("tray.focus_title"), 240);
     let focus_icon = Image::from_icon_name("weather-clear-night-symbolic");
     focus_btn.set_child(Some(&focus_icon));
     let focus_status_lbl = Label::builder()
-        .label("Enfoque desactivado")
+        .label(t("tray.focus_off"))
         .css_classes(["cc-tile-title"])
         .xalign(0.0)
         .build();
@@ -267,7 +268,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         .spacing(2)
         .build();
     let focus_settings_btn = Button::builder()
-        .label("Configuración de enfoque...")
+        .label(t("tray.focus_settings"))
         .css_classes(["popover-menu-item"])
         .has_frame(false)
         .build();
@@ -285,16 +286,16 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     focus_box.append(&focus_settings_btn);
 
     // 3. Duplicar pantalla / Pantallas
-    let (mirror_btn, mirror_pop, mirror_box) = make_extra_menu_button("Duplicar pantalla", 240);
+    let (mirror_btn, mirror_pop, mirror_box) = make_extra_menu_button(t("tray.mirror_title"), 240);
     mirror_btn.set_child(Some(&Image::from_icon_name("video-display-symbolic")));
     let mirror_info = Label::builder()
-        .label("Pantallas conectadas")
+        .label(t("tray.mirror_connected"))
         .css_classes(["cc-tile-subtitle"])
         .wrap(true)
         .xalign(0.0)
         .build();
     let mirror_open_btn = Button::builder()
-        .label("Configuración de pantallas...")
+        .label(t("tray.display_settings"))
         .css_classes(["popover-menu-item"])
         .has_frame(false)
         .build();
@@ -303,17 +304,31 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         mp_c.popdown();
         launch_settings_panel("displays");
     });
-    mirror_box.append(&Label::builder().label("Duplicar pantalla").css_classes(["cc-tile-title"]).xalign(0.0).build());
+    mirror_box.append(
+        &Label::builder()
+            .label(t("tray.mirror_title"))
+            .css_classes(["cc-tile-title"])
+            .xalign(0.0)
+            .build(),
+    );
     mirror_box.append(&mirror_info);
     mirror_box.append(&Separator::new(Orientation::Horizontal));
     mirror_box.append(&mirror_open_btn);
 
     // 4. Pantalla (Brillo)
-    let (disp_btn, disp_pop, disp_box) = make_extra_menu_button("Brillo de pantalla", 250);
+    let (disp_btn, disp_pop, disp_box) =
+        make_extra_menu_button(t("tray.display_brightness_tooltip"), 250);
     disp_btn.set_child(Some(&Image::from_icon_name("display-brightness-symbolic")));
     let disp_pct_lbl = Label::builder().label("80%").css_classes(["cc-tile-subtitle"]).build();
     let disp_hdr = GtkBox::builder().orientation(Orientation::Horizontal).spacing(8).build();
-    disp_hdr.append(&Label::builder().label("Pantalla").css_classes(["cc-tile-title"]).hexpand(true).xalign(0.0).build());
+    disp_hdr.append(
+        &Label::builder()
+            .label(t("tray.display_title"))
+            .css_classes(["cc-tile-title"])
+            .hexpand(true)
+            .xalign(0.0)
+            .build(),
+    );
     disp_hdr.append(&disp_pct_lbl);
     let disp_scale = Scale::with_range(Orientation::Horizontal, 5.0, 100.0, 1.0);
     crate::ui::control_center::disable_scale_scroll(&disp_scale);
@@ -333,7 +348,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         });
     }
     let disp_open_btn = Button::builder()
-        .label("Configuración de pantallas...")
+        .label(t("tray.display_settings"))
         .css_classes(["popover-menu-item"])
         .has_frame(false)
         .build();
@@ -360,14 +375,34 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     }
 
     // 5. Ahora suena (MPRIS)
-    let (np_btn, _np_pop, np_box) = make_extra_menu_button("Ahora suena", 250);
+    let (np_btn, _np_pop, np_box) = make_extra_menu_button(t("tray.now_playing_title"), 250);
     np_btn.set_child(Some(&Image::from_icon_name("multimedia-player-symbolic")));
-    let np_title = Label::builder().label("Sin reproducción activa").css_classes(["cc-tile-title"]).xalign(0.0).wrap(true).build();
+    let np_title = Label::builder()
+        .label(t("tray.now_playing_idle"))
+        .css_classes(["cc-tile-title"])
+        .xalign(0.0)
+        .wrap(true)
+        .build();
     let np_artist = Label::builder().label("").css_classes(["cc-tile-subtitle"]).xalign(0.0).wrap(true).build();
     let np_ctrl_row = GtkBox::builder().orientation(Orientation::Horizontal).spacing(6).halign(Align::Center).build();
-    let np_prev = Button::builder().icon_name("media-skip-backward-symbolic").has_frame(false).css_classes(["topbar-btn"]).build();
-    let np_play = Button::builder().icon_name("media-playback-start-symbolic").has_frame(false).css_classes(["topbar-btn"]).build();
-    let np_next = Button::builder().icon_name("media-skip-forward-symbolic").has_frame(false).css_classes(["topbar-btn"]).build();
+    let np_prev = Button::builder()
+        .icon_name("media-skip-backward-symbolic")
+        .tooltip_text(t("control_center.prev_track"))
+        .has_frame(false)
+        .css_classes(["topbar-btn"])
+        .build();
+    let np_play = Button::builder()
+        .icon_name("media-playback-start-symbolic")
+        .tooltip_text(t("control_center.play_pause"))
+        .has_frame(false)
+        .css_classes(["topbar-btn"])
+        .build();
+    let np_next = Button::builder()
+        .icon_name("media-skip-forward-symbolic")
+        .tooltip_text(t("control_center.next_track"))
+        .has_frame(false)
+        .css_classes(["topbar-btn"])
+        .build();
     let np_bus: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     {
         let b = np_bus.clone();
@@ -401,43 +436,76 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     np_box.append(&np_ctrl_row);
 
     // 6. Cambio rápido de usuario
-    let (user_btn, user_pop, user_box) = make_extra_menu_button("Cambio rápido de usuario", 230);
+    let (user_btn, user_pop, user_box) = make_extra_menu_button(t("tray.fast_user_tooltip"), 230);
     let user_row = GtkBox::builder().orientation(Orientation::Horizontal).spacing(5).valign(Align::Center).build();
     user_row.append(&Image::from_icon_name("avatar-default-symbolic"));
     let user_lbl = Label::builder().css_classes(["cc-tile-subtitle"]).build();
     user_row.append(&user_lbl);
     user_btn.set_child(Some(&user_row));
     let (full_name, acct_name) = resolve_user_names();
-    let lock_btn = Button::builder().label("Bloquear pantalla").css_classes(["popover-menu-item"]).has_frame(false).build();
+    let lock_btn = Button::builder()
+        .label(t("tray.lock_screen"))
+        .css_classes(["popover-menu-item"])
+        .has_frame(false)
+        .build();
     let up_c = user_pop;
     lock_btn.connect_clicked(move |_| {
         up_c.popdown();
         let _ = Command::new("malus-de-session-lock").spawn();
     });
     user_box.append(&Label::builder().label(&full_name).css_classes(["cc-tile-title"]).xalign(0.0).build());
-    user_box.append(&Label::builder().label(&format!("Cuenta: {acct_name}")).css_classes(["cc-tile-subtitle"]).xalign(0.0).build());
+    user_box.append(
+        &Label::builder()
+            .label(&tf("tray.fast_user_account", &[("account", &acct_name)]))
+            .css_classes(["cc-tile-subtitle"])
+            .xalign(0.0)
+            .build(),
+    );
     user_box.append(&Separator::new(Orientation::Horizontal));
     user_box.append(&lock_btn);
 
     // 7. Time Machine
-    let (tm_btn, tm_pop, tm_box) = make_extra_menu_button("Time Machine", 230);
+    let (tm_btn, tm_pop, tm_box) = make_extra_menu_button(t("tray.time_machine_title"), 230);
     tm_btn.set_child(Some(&Image::from_icon_name("document-open-recent-symbolic")));
-    let tm_open_btn = Button::builder().label("Abrir configuración de Time Machine...").css_classes(["popover-menu-item"]).has_frame(false).build();
+    let tm_open_btn = Button::builder()
+        .label(t("tray.time_machine_open"))
+        .css_classes(["popover-menu-item"])
+        .has_frame(false)
+        .build();
     let tmp_c = tm_pop;
     tm_open_btn.connect_clicked(move |_| {
         tmp_c.popdown();
         launch_settings_panel("general-timemachine");
     });
-    tm_box.append(&Label::builder().label("Time Machine").css_classes(["cc-tile-title"]).xalign(0.0).build());
-    tm_box.append(&Label::builder().label("Copias de seguridad locales del sistema").css_classes(["cc-tile-subtitle"]).wrap(true).xalign(0.0).build());
+    tm_box.append(
+        &Label::builder()
+            .label(t("tray.time_machine_title"))
+            .css_classes(["cc-tile-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    tm_box.append(
+        &Label::builder()
+            .label(t("tray.time_machine_subtitle"))
+            .css_classes(["cc-tile-subtitle"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
     tm_box.append(&Separator::new(Orientation::Horizontal));
     tm_box.append(&tm_open_btn);
 
     // 8. Brillo del teclado
-    let (kbd_btn, _kbd_pop, kbd_box) = make_extra_menu_button("Brillo del teclado", 240);
+    let (kbd_btn, _kbd_pop, kbd_box) = make_extra_menu_button(t("tray.kbd_brightness_title"), 240);
     kbd_btn.set_child(Some(&Image::from_icon_name("keyboard-brightness-symbolic")));
     let kbd_dir = find_kbd_backlight_dir();
-    kbd_box.append(&Label::builder().label("Brillo del teclado").css_classes(["cc-tile-title"]).xalign(0.0).build());
+    kbd_box.append(
+        &Label::builder()
+            .label(t("tray.kbd_brightness_title"))
+            .css_classes(["cc-tile-title"])
+            .xalign(0.0)
+            .build(),
+    );
     if let Some(dir) = kbd_dir {
         let max_b = std::fs::read_to_string(dir.join("max_brightness")).ok().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(100.0).max(1.0);
         let cur_b = std::fs::read_to_string(dir.join("brightness")).ok().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(0.0);
@@ -450,11 +518,18 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
         });
         kbd_box.append(&ks);
     } else {
-        kbd_box.append(&Label::builder().label("Retroiluminación de teclado no detectada en este equipo.").css_classes(["cc-tile-subtitle"]).wrap(true).xalign(0.0).build());
+        kbd_box.append(
+            &Label::builder()
+                .label(t("tray.kbd_brightness_missing"))
+                .css_classes(["cc-tile-subtitle"])
+                .wrap(true)
+                .xalign(0.0)
+                .build(),
+        );
     }
 
     // 9. Temporizador
-    let (timer_btn, _timer_pop, timer_box) = make_extra_menu_button("Temporizador", 230);
+    let (timer_btn, _timer_pop, timer_box) = make_extra_menu_button(t("tray.timer_title"), 230);
     let timer_pill = GtkBox::builder().orientation(Orientation::Horizontal).spacing(4).valign(Align::Center).build();
     timer_pill.append(&Image::from_icon_name("alarm-symbolic"));
     let timer_lbl = Label::builder().css_classes(["cc-tile-subtitle"]).visible(false).build();
@@ -464,7 +539,11 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     let timer_rem = Rc::new(Cell::new(0u32));
     let timer_running = Rc::new(Cell::new(false));
     let timer_source_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-    let timer_status = Label::builder().label("Sin temporizador activo").css_classes(["cc-tile-title"]).xalign(0.0).build();
+    let timer_status = Label::builder()
+        .label(t("tray.timer_idle"))
+        .css_classes(["cc-tile-title"])
+        .xalign(0.0)
+        .build();
     timer_box.append(&timer_status);
 
     let start_countdown_timer: Rc<dyn Fn()> = {
@@ -496,12 +575,12 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
                     let txt = format!("{:02}:{:02}", next / 60, next % 60);
                     tl.set_label(&txt);
                     tl.set_visible(true);
-                    ts.set_label(&format!("Restante: {txt}"));
+                    ts.set_label(&tf("tray.timer_remaining", &[("time", &txt)]));
                     glib::ControlFlow::Continue
                 } else {
                     run.set(false);
                     tl.set_visible(false);
-                    ts.set_label("¡Tiempo finalizado!");
+                    ts.set_label(t("tray.timer_finished"));
                     let c = MenuBarConfig::load();
                     tb.set_visible(c.timer && c.timer_mode == 0);
                     let _ = src_clear.borrow_mut().take();
@@ -526,12 +605,16 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
             let txt = format!("{mins:02}:00");
             tl.set_label(&txt);
             tl.set_visible(true);
-            ts.set_label(&format!("Restante: {txt}"));
+            ts.set_label(&tf("tray.timer_remaining", &[("time", &txt)]));
             start_cb();
         });
         preset_row.append(&pb);
     }
-    let stop_btn = Button::builder().label("Detener / Limpiar").css_classes(["popover-menu-item"]).has_frame(false).build();
+    let stop_btn = Button::builder()
+        .label(t("tray.timer_stop"))
+        .css_classes(["popover-menu-item"])
+        .has_frame(false)
+        .build();
     {
         let tr = timer_rem.clone();
         let run = timer_running.clone();
@@ -545,17 +628,30 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
                 id.remove();
             }
             tl.set_visible(false);
-            ts.set_label("Sin temporizador activo");
+            ts.set_label(t("tray.timer_idle"));
         });
     }
     timer_box.append(&preset_row);
     timer_box.append(&stop_btn);
 
     // 10. Clima
-    let (weather_btn, _w_pop, w_box) = make_extra_menu_button("Clima", 220);
+    let (weather_btn, _w_pop, w_box) = make_extra_menu_button(t("tray.weather_title"), 220);
     weather_btn.set_child(Some(&Image::from_icon_name("weather-few-clouds-symbolic")));
-    w_box.append(&Label::builder().label("Clima").css_classes(["cc-tile-title"]).xalign(0.0).build());
-    w_box.append(&Label::builder().label("Pronóstico local integrado en la barra de menús.").css_classes(["cc-tile-subtitle"]).wrap(true).xalign(0.0).build());
+    w_box.append(
+        &Label::builder()
+            .label(t("tray.weather_title"))
+            .css_classes(["cc-tile-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    w_box.append(
+        &Label::builder()
+            .label(t("tray.weather_subtitle"))
+            .css_classes(["cc-tile-subtitle"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
 
     let np_active = Rc::new(Cell::new(false));
 
@@ -593,7 +689,14 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
                 bat_ico_c.set_icon_name(Some(battery_icon_name(pct, charging)));
                 bat_pct_c.set_label(&format!("{pct}%"));
                 bat_pct_c.set_visible(cfg.battery_show_percentage);
-                bat_stat_c.set_label(&format!("{pct}% · {}", if charging { "Cargando" } else { &status }));
+                let localized_status = match status.to_ascii_lowercase().as_str() {
+                    "charging" => t("tray.battery_status_charging"),
+                    "discharging" => t("tray.battery_status_discharging"),
+                    "full" => t("tray.battery_status_full"),
+                    "not charging" => t("tray.battery_status_not_charging"),
+                    _ => t("tray.battery_status_unknown"),
+                };
+                bat_stat_c.set_label(&format!("{pct}% · {localized_status}"));
                 bat_btn_c.set_visible(cfg.battery);
             } else {
                 bat_btn_c.set_visible(false);
@@ -612,7 +715,12 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
 
             let dcfg = DisplaysConfig::load();
             let outs = dcfg.outputs.len().max(1);
-            mirror_info_c.set_label(&format!("{outs} pantalla(s) configurada(s)"));
+            let mirror_txt = if outs == 1 {
+                t("tray.mirror_configured_one").to_string()
+            } else {
+                tf("tray.mirror_configured_many", &[("count", &outs.to_string())])
+            };
+            mirror_info_c.set_label(&mirror_txt);
             mirror_btn_c.set_visible(cfg.screen_mirroring && (cfg.screen_mirroring_mode == 0 || outs > 1));
             disp_btn_c.set_visible(cfg.display && (cfg.display_mode == 0 || dcfg.brightness < 99.5));
 
@@ -658,7 +766,7 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
                         *npbus.borrow_mut() = Some(m.player_bus);
                     } else {
                         np_a.set(false);
-                        npt.set_label("Sin reproducción activa");
+                        npt.set_label(t("tray.now_playing_idle"));
                         npa.set_label("");
                         npp.set_icon_name("media-playback-start-symbolic");
                         *npbus.borrow_mut() = None;
@@ -681,10 +789,11 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
             let active_id = focus_cfg.active_mode_now().map(|m| m.id.clone());
             for mode in focus_cfg.modes {
                 let is_active = active_id.as_deref() == Some(mode.id.as_str());
+                let display_name = mode.display_name();
                 let label = if is_active {
-                    format!("✓ {}", mode.name)
+                    format!("✓ {}", display_name)
                 } else {
-                    mode.name.clone()
+                    display_name.to_string()
                 };
                 let item_btn = Button::builder()
                     .label(&label)

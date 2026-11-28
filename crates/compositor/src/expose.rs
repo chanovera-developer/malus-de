@@ -5,6 +5,7 @@
 //! de resaltado, etiquetas de título y barra de filtrado en tiempo real.
 
 use cairo::{Context, Format, ImageSurface};
+use malus_de_common::i18n::{current_language, tf};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -102,6 +103,7 @@ struct LabelKey {
 struct FilterKey {
     query: String,
     scale_milli: i32,
+    lang_code: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -114,6 +116,7 @@ struct SpacesBarKey {
     can_add: bool,
     hovered_target: Option<(u8, usize)>,
     drop_target: Option<(u8, usize)>,
+    lang_code: &'static str,
 }
 
 pub struct ExposeState {
@@ -504,11 +507,15 @@ impl ExposeState {
         let key = FilterKey {
             query: self.filter_query.clone(),
             scale_milli: (scale * 1000.0).round() as i32,
+            lang_code: current_language().code(),
         };
         let needs_rebuild = self.filter_cache.as_ref().is_none_or(|(k, _, _)| *k != key);
         if needs_rebuild {
             let max_w = ((output_phys_size.w as f64) * 0.45).round() as i32;
-            let text = format!("Buscar: {}", self.filter_query);
+            let text = tf(
+                "compositor.expose.search_filter",
+                &[("query", &self.filter_query)],
+            );
             let (bytes, w, h) = rasterize_label_pill(&text, max_w.max(220), scale * 1.15, true)?;
             let buf = MemoryRenderBuffer::from_slice(
                 &bytes,
@@ -612,6 +619,7 @@ impl ExposeState {
             can_add,
             hovered_target,
             drop_target,
+            lang_code: current_language().code(),
         };
         if !self.spaces_bar_cache.contains_key(&key) {
             if self.spaces_bar_cache.len() > 12 {

@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label, Orientation,
     PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner, StringList, Window,
@@ -16,7 +17,6 @@ use crate::wifi_pane::{
 };
 
 pub const BIOMETRICS_PANEL_ID: &str = "biometrics";
-pub const BIOMETRICS_PANEL_TITLE: &str = "Biometría y contraseña";
 
 const ENROLL_FINGERS: &[(&str, &str)] = &[
     ("Índice derecho", "right-index-finger"),
@@ -46,16 +46,16 @@ fn current_username() -> String {
 
 fn finger_label_es(raw: &str) -> String {
     match raw.trim() {
-        "right-index-finger" => "Índice derecho".to_string(),
-        "left-index-finger" => "Índice izquierdo".to_string(),
-        "right-thumb" => "Pulgar derecho".to_string(),
-        "left-thumb" => "Pulgar izquierdo".to_string(),
-        "right-middle-finger" => "Medio derecho".to_string(),
-        "left-middle-finger" => "Medio izquierdo".to_string(),
-        "right-ring-finger" => "Anular derecho".to_string(),
-        "left-ring-finger" => "Anular izquierdo".to_string(),
-        "right-little-finger" => "Meñique derecho".to_string(),
-        "left-little-finger" => "Meñique izquierdo".to_string(),
+        "right-index-finger" => t("settings_biometrics.finger_right_index").to_string(),
+        "left-index-finger" => t("settings_biometrics.finger_left_index").to_string(),
+        "right-thumb" => t("settings_biometrics.finger_right_thumb").to_string(),
+        "left-thumb" => t("settings_biometrics.finger_left_thumb").to_string(),
+        "right-middle-finger" => t("settings_biometrics.finger_right_middle").to_string(),
+        "left-middle-finger" => t("settings_biometrics.finger_left_middle").to_string(),
+        "right-ring-finger" => t("settings_biometrics.finger_right_ring").to_string(),
+        "left-ring-finger" => t("settings_biometrics.finger_left_ring").to_string(),
+        "right-little-finger" => t("settings_biometrics.finger_right_little").to_string(),
+        "left-little-finger" => t("settings_biometrics.finger_left_little").to_string(),
         other => other.to_string(),
     }
 }
@@ -65,14 +65,14 @@ fn parse_fprintd_list_output(stdout: &str, stderr: &str) -> (bool, Option<String
     if combined.contains("no devices available") || combined.contains("failed to get devices") {
         return (
             false,
-            Some("No se detectó lector de huellas compatible en este equipo.".to_string()),
+            Some(t("settings_biometrics.no_device_detected").to_string()),
             Vec::new(),
         );
     }
     if combined.contains("failed to connect") || combined.contains("no existe el fichero") {
         return (
             false,
-            Some("Servicio fprintd no disponible en esta sesión.".to_string()),
+            Some(t("settings_biometrics.fprintd_unavailable").to_string()),
             Vec::new(),
         );
     }
@@ -117,7 +117,7 @@ fn probe_fingerprint_snapshot() -> FingerprintSnapshot {
         }
         Err(_) => FingerprintSnapshot {
             device_available: false,
-            status_note: Some("fprintd no está instalado en el sistema.".to_string()),
+            status_note: Some(t("settings_biometrics.fprintd_not_installed").to_string()),
             enrolled_fingers: Vec::new(),
             pam_fingerprint_enabled: pam_enabled,
         },
@@ -146,16 +146,16 @@ fn show_change_password_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn(
 
     root.append(
         &Label::builder()
-            .label("Cambiar contraseña")
+            .label(t("settings_biometrics.change_pwd_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     root.append(
         &Label::builder()
-            .label(format!(
-                "Actualiza la contraseña de inicio de sesión de «{}». Se solicitará autorización del sistema.",
-                current_username()
+            .label(tf(
+                "settings_biometrics.change_pwd_desc",
+                &[("user", &current_username())],
             ))
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -164,18 +164,18 @@ fn show_change_password_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn(
     );
 
     let new_pwd = PasswordEntry::builder()
-        .placeholder_text("Nueva contraseña")
+        .placeholder_text(t("settings_biometrics.new_pwd_placeholder"))
         .show_peek_icon(true)
         .hexpand(true)
         .build();
     let confirm_pwd = PasswordEntry::builder()
-        .placeholder_text("Verificar nueva contraseña")
+        .placeholder_text(t("settings_biometrics.confirm_pwd_placeholder"))
         .show_peek_icon(true)
         .hexpand(true)
         .build();
     let lock_cfg = LockScreenConfig::load();
     let hint_entry = Entry::builder()
-        .placeholder_text("Pista de contraseña (opcional)")
+        .placeholder_text(t("settings_biometrics.pwd_hint_placeholder"))
         .text(&lock_cfg.password_hint)
         .css_classes(["sidebar-search"])
         .hexpand(true)
@@ -200,8 +200,8 @@ fn show_change_password_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn(
         .halign(Align::End)
         .margin_top(6)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (save_wrap, save_btn) = make_squircle_button("Cambiar contraseña", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (save_wrap, save_btn) = make_squircle_button(t("settings_biometrics.change_pwd_title"), true, None);
     actions.append(&spinner);
     actions.append(&cancel_wrap);
     actions.append(&save_wrap);
@@ -233,17 +233,17 @@ fn show_change_password_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn(
             let hint_val = hint_c.text().trim().to_string();
 
             if p1.len() < 4 {
-                fb_c.set_label("La nueva contraseña debe tener al menos 4 caracteres.");
+                fb_c.set_label(t("settings_biometrics.err_pwd_min_len"));
                 fb_c.set_visible(true);
                 return;
             }
             if p1 != p2 {
-                fb_c.set_label("Las contraseñas no coinciden.");
+                fb_c.set_label(t("settings_biometrics.err_pwd_mismatch"));
                 fb_c.set_visible(true);
                 return;
             }
             if p1.contains('\n') || p1.contains('\r') {
-                fb_c.set_label("La contraseña no puede contener saltos de línea.");
+                fb_c.set_label(t("settings_biometrics.err_pwd_newlines"));
                 fb_c.set_visible(true);
                 return;
             }
@@ -268,21 +268,21 @@ fn show_change_password_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn(
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped())
                         .spawn()
-                        .map_err(|e| format!("No se pudo lanzar pkexec chpasswd: {e}"))?;
+                        .map_err(|e| tf("settings_biometrics.err_spawn_chpasswd", &[("err", &e.to_string())]))?;
                     if let Some(mut stdin) = child.stdin.take() {
                         stdin
                             .write_all(format!("{user}:{p1}\n").as_bytes())
-                            .map_err(|e| format!("Error al enviar datos: {e}"))?;
+                            .map_err(|e| tf("settings_biometrics.err_send_data", &[("err", &e.to_string())]))?;
                     }
                     let output = child
                         .wait_with_output()
-                        .map_err(|e| format!("Error al esperar chpasswd: {e}"))?;
+                        .map_err(|e| tf("settings_biometrics.err_wait_chpasswd", &[("err", &e.to_string())]))?;
                     if output.status.success() {
                         Ok(())
                     } else {
                         let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
                         Err(if err.is_empty() {
-                            "Operación cancelada o denegada.".to_string()
+                            t("settings_biometrics.err_cancelled_denied").to_string()
                         } else {
                             err
                         })
@@ -307,7 +307,7 @@ fn show_change_password_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn(
                         fb_res.set_visible(true);
                     }
                     Err(e) => {
-                        fb_res.set_label(&format!("Error interno: {e:?}"));
+                        fb_res.set_label(&tf("settings_biometrics.err_internal", &[("err", &format!("{e:?}"))]));
                         fb_res.set_visible(true);
                     }
                 }
@@ -352,14 +352,14 @@ fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn(
 
     root.append(
         &Label::builder()
-            .label("Agregar huella digital")
+            .label(t("settings_biometrics.enroll_title"))
             .css_classes(["card-section-title"])
             .halign(Align::Center)
             .build(),
     );
 
     let status_lbl = Label::builder()
-        .label("Selecciona el dedo y presiona «Iniciar captura» para registrar tu huella mediante fprintd.")
+        .label(t("settings_biometrics.enroll_instructions"))
         .css_classes(["card-section-sub"])
         .justify(gtk4::Justification::Center)
         .wrap(true)
@@ -389,8 +389,8 @@ fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (close_wrap, close_btn) = make_squircle_button("Cerrar", false, None);
-    let (start_wrap, start_btn) = make_squircle_button("Iniciar captura", true, None);
+    let (close_wrap, close_btn) = make_squircle_button(t("common.close"), false, None);
+    let (start_wrap, start_btn) = make_squircle_button(t("settings_biometrics.enroll_start_btn"), true, None);
     actions.append(&close_wrap);
     actions.append(&start_wrap);
     root.append(&actions);
@@ -417,7 +417,7 @@ fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn(
                 .to_string();
             let user = current_username();
             status_c.set_label(
-                "Coloca y levanta repetidamente el dedo sobre el sensor hasta completar la captura...",
+                t("settings_biometrics.enroll_capturing"),
             );
             spin_c.set_visible(true);
             spin_c.set_spinning(true);
@@ -436,7 +436,7 @@ fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn(
                     let out = Command::new("fprintd-enroll")
                         .args(["-f", &finger_id, &user])
                         .output()
-                        .map_err(|e| format!("No se pudo ejecutar fprintd-enroll: {e}"))?;
+                        .map_err(|e| tf("settings_biometrics.err_spawn_enroll", &[("err", &e.to_string())]))?;
                     if out.status.success() {
                         Ok(())
                     } else {
@@ -447,7 +447,7 @@ fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn(
                             err
                         };
                         Err(if msg.is_empty() {
-                            "No se pudo completar el registro de huella.".to_string()
+                            t("settings_biometrics.err_enroll_failed").to_string()
                         } else {
                             msg
                         })
@@ -469,7 +469,7 @@ fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn(
                         st_res.set_label(&err);
                     }
                     Err(e) => {
-                        st_res.set_label(&format!("Error interno: {e:?}"));
+                        st_res.set_label(&tf("settings_biometrics.err_internal", &[("err", &format!("{e:?}"))]));
                     }
                 }
             });
@@ -506,7 +506,7 @@ pub fn create_biometrics_pane(
     // ========================================================
     pane.append(
         &Label::builder()
-            .label("Contraseña")
+            .label(t("settings_biometrics.section_password"))
             .css_classes(["wifi-section-heading"])
             .xalign(0.0)
             .build(),
@@ -529,7 +529,7 @@ pub fn create_biometrics_pane(
         .build();
     pwd_col.append(
         &Label::builder()
-            .label("Se definió una contraseña de inicio de sesión para este usuario.")
+            .label(t("settings_biometrics.password_set_label"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
@@ -541,7 +541,7 @@ pub fn create_biometrics_pane(
         .visible(false)
         .build();
     pwd_col.append(&hint_sub);
-    let (change_wrap, change_btn) = make_squircle_button("Cambiar...", false, None);
+    let (change_wrap, change_btn) = make_squircle_button(t("settings_biometrics.change_btn"), false, None);
     pwd_row.append(&pwd_col);
     pwd_row.append(&change_wrap);
     pwd_card.append(&pwd_row);
@@ -557,7 +557,7 @@ pub fn create_biometrics_pane(
         .build();
     bio_hdr.append(
         &Label::builder()
-            .label("Biometría")
+            .label(t("settings_biometrics.section_biometrics"))
             .css_classes(["wifi-section-heading"])
             .xalign(0.0)
             .build(),
@@ -565,8 +565,7 @@ pub fn create_biometrics_pane(
     bio_hdr.append(
         &Label::builder()
             .label(
-                "La biometría te permite usar tu huella digital (fprintd) para desbloquear tu \
-                 equipo y autorizar acciones del sistema.",
+                t("settings_biometrics.biometrics_desc"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -635,27 +634,27 @@ pub fn create_biometrics_pane(
     };
 
     let (unlock_row, unlock_sw) = make_bio_row(
-        "Usar biometría para desbloquear el equipo",
+        t("settings_biometrics.toggle_unlock"),
         false,
         cfg.borrow().unlock_with_biometrics,
     );
     let (pay_row, pay_sw) = make_bio_row(
-        "Usar biometría para pagos",
+        t("settings_biometrics.toggle_payments"),
         true,
         cfg.borrow().biometrics_for_payments,
     );
     let (store_row, store_sw) = make_bio_row(
-        "Usar biometría para compras en tiendas de aplicaciones",
+        t("settings_biometrics.toggle_store"),
         true,
         cfg.borrow().biometrics_for_store_purchases,
     );
     let (autofill_row, autofill_sw) = make_bio_row(
-        "Usar biometría para autorrellenar contraseñas",
+        t("settings_biometrics.toggle_autofill"),
         true,
         cfg.borrow().biometrics_for_autofill,
     );
     let (switch_user_row, switch_user_sw) = make_bio_row(
-        "Usar biometría para el cambio rápido de usuario",
+        t("settings_biometrics.toggle_fast_switch"),
         true,
         cfg.borrow().biometrics_for_fast_user_switch,
     );
@@ -677,7 +676,7 @@ pub fn create_biometrics_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Biometría y contraseña");
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_biometrics.help_tooltip"));
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
     let help_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -690,7 +689,7 @@ pub fn create_biometrics_pane(
         .build();
     help_box.append(
         &Label::builder()
-            .label("Biometría y contraseña")
+            .label(t("settings_biometrics.title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -698,9 +697,7 @@ pub fn create_biometrics_pane(
     help_box.append(
         &Label::builder()
             .label(
-                "El cambio de contraseña usa chpasswd con autorización del sistema; el registro \
-                 y gestión de huellas usa fprintd y la opción de desbloqueo sincroniza el perfil \
-                 PAM with-fingerprint mediante authselect.",
+                t("settings_biometrics.help_body"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -737,7 +734,7 @@ pub fn create_biometrics_pane(
 
             let lcfg = LockScreenConfig::load();
             if !lcfg.password_hint.trim().is_empty() {
-                hint_lbl_c.set_label(&format!("Pista configurada: {}", lcfg.password_hint.trim()));
+                hint_lbl_c.set_label(&tf("settings_biometrics.configured_hint", &[("hint", lcfg.password_hint.trim())]));
                 hint_lbl_c.set_visible(true);
             } else {
                 hint_lbl_c.set_visible(false);
@@ -787,7 +784,7 @@ pub fn create_biometrics_pane(
                         .height_request(44)
                         .halign(Align::Center)
                         .css_classes(["circular"])
-                        .tooltip_text("Clic para eliminar esta huella")
+                        .tooltip_text(t("settings_biometrics.fp_delete_tooltip"))
                         .build();
 
                     let pop = Popover::builder().has_arrow(true).autohide(true).build();
@@ -805,7 +802,7 @@ pub fn create_biometrics_pane(
                             .css_classes(["card-section-title"])
                             .build(),
                     );
-                    let (del_wrap, del_btn) = make_squircle_button("Eliminar huella", false, None);
+                    let (del_wrap, del_btn) = make_squircle_button(t("settings_biometrics.fp_delete_btn"), false, None);
                     pbox.append(&del_wrap);
                     pop.set_child(Some(&pbox));
                     pop.set_parent(&fp_btn);
@@ -861,9 +858,9 @@ pub fn create_biometrics_pane(
                     .css_classes(["circular"])
                     .sensitive(snap.device_available)
                     .tooltip_text(if snap.device_available {
-                        "Registrar una nueva huella digital"
+                        t("settings_biometrics.add_fp_tooltip")
                     } else {
-                        "No se detectó lector de huellas"
+                        t("settings_biometrics.add_fp_no_reader_tooltip")
                     })
                     .build();
 
@@ -884,7 +881,7 @@ pub fn create_biometrics_pane(
                 add_col.append(&add_btn);
                 add_col.append(
                     &Label::builder()
-                        .label("Agregar huella")
+                        .label(t("settings_biometrics.add_fp_label"))
                         .css_classes(["card-section-sub"])
                         .halign(Align::Center)
                         .build(),

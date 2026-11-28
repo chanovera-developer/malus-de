@@ -3,6 +3,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, DropTarget, Image, Label, Orientation, PolicyType, ScrolledWindow,
 };
+use malus_de_common::i18n::t;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -62,10 +63,10 @@ impl PathBar {
             }
 
             let name = if ancestor == Path::new("/") {
-                "Malus SSD".to_string()
+                t("branches.app.root_disk_name").to_string()
             } else if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
                 if ancestor == &home {
-                    "Inicio".to_string()
+                    t("branches.sidebar.home").to_string()
                 } else {
                     ancestor
                         .file_name()

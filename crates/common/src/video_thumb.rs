@@ -784,11 +784,7 @@ pub fn wrap_video_thumbnail_with_play_button(
         .width_request(btn_px)
         .height_request(btn_px)
         .css_classes(["malus-video-play-btn"])
-        .tooltip_text(if crate::is_spanish_locale() {
-            "Reproducir / Pausar vista previa"
-        } else {
-            "Play / Pause preview"
-        })
+        .tooltip_text(crate::i18n::t("video_thumb.play_pause_tooltip"))
         .build();
 
     let ov_click = overlay.downgrade();

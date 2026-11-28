@@ -19,24 +19,10 @@ fn format_elapsed(secs: u64) -> String {
     format!("{:02}:{:02}", secs / 60, secs % 60)
 }
 
-fn is_spanish_locale() -> bool {
-    std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_lowercase()
-        .starts_with("es")
-}
-
 /// Widget de la barra superior estilo macOS que aparece mientras hay una grabación de pantalla activa.
 /// Al pulsarlo detiene inmediatamente la grabación (`IpcMessage::StopScreenRecording`).
 pub fn create_recording_indicator_widget() -> Button {
-    let es = is_spanish_locale();
-    let tooltip = if es {
-        "Detener grabación de pantalla (⌃⌘⎋ o ⇧⌘R)"
-    } else {
-        "Stop Screen Recording (⌃⌘⎋ or ⇧⌘R)"
-    };
+    let tooltip = malus_de_common::i18n::t("top_bar.recording_stop_tooltip");
 
     let btn = Button::builder()
         .css_classes(["topbar-btn", "recording-stop-pill"])

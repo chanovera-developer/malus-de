@@ -85,14 +85,14 @@ pub fn install_panic_hook(component: &str) {
             let location = info
                 .location()
                 .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-                .unwrap_or_else(|| "ubicación desconocida".to_string());
+                .unwrap_or_else(|| crate::i18n::t("crash.unknown_location").to_string());
 
             let message = if let Some(s) = info.payload().downcast_ref::<&str>() {
                 (*s).to_string()
             } else if let Some(s) = info.payload().downcast_ref::<String>() {
                 s.clone()
             } else {
-                "panic sin mensaje explícito".to_string()
+                crate::i18n::t("crash.panic_no_message").to_string()
             };
 
             let thread_name = std::thread::current()
@@ -188,34 +188,49 @@ pub fn format_panic_report_text(
 ) -> String {
     let timestamp = current_utc_iso_like();
     let distro = read_distro_pretty_name();
-    let kernel = read_trimmed("/proc/sys/kernel/osrelease").unwrap_or_else(|| "desconocido".into());
-    let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "(no definido)".into());
-    let x11 = std::env::var("DISPLAY").unwrap_or_else(|_| "(no definido)".into());
+    let kernel = read_trimmed("/proc/sys/kernel/osrelease")
+        .unwrap_or_else(|| crate::i18n::t("common.unknown").into());
+    let wayland = std::env::var("WAYLAND_DISPLAY")
+        .unwrap_or_else(|_| crate::i18n::t("crash.not_set").into());
+    let x11 = std::env::var("DISPLAY")
+        .unwrap_or_else(|_| crate::i18n::t("crash.not_set").into());
 
     let raw = format!(
         "============================================================\n\
-         MALUS DE - INFORME DE FALLO (CRASH DUMP)\n\
+         {title}\n\
          ============================================================\n\
-         Fecha (UTC): {timestamp}\n\
-         Componente:  {component}\n\
-         Hilo:        {thread_name}\n\
-         Ubicación:   {location}\n\
-         Distro:      {distro}\n\
-         Kernel:      {kernel} ({arch})\n\
-         Wayland:     {wayland}\n\
-         Display X11: {x11}\n\
+         {f_date} {timestamp}\n\
+         {f_comp} {component}\n\
+         {f_thread} {thread_name}\n\
+         {f_loc} {location}\n\
+         {f_distro} {distro}\n\
+         {f_kernel} {kernel} ({arch})\n\
+         {f_wayland} {wayland}\n\
+         {f_x11} {x11}\n\
          \n\
-         --- MENSAJE DEL ERROR ---\n\
+         {sec_err}\n\
          {message}\n\
          \n\
-         --- BACKTRACE DE RUST ---\n\
+         {sec_bt}\n\
          {backtrace}\n\
          \n\
-         --- ÚLTIMAS LÍNEAS DE session.log ---\n\
+         {sec_log}\n\
          {log_section}\n",
+        title = crate::i18n::t("crash.report_title"),
+        f_date = crate::i18n::t("crash.field_date"),
+        f_comp = crate::i18n::t("crash.field_component"),
+        f_thread = crate::i18n::t("crash.field_thread"),
+        f_loc = crate::i18n::t("crash.field_location"),
+        f_distro = crate::i18n::t("crash.field_distro"),
+        f_kernel = crate::i18n::t("crash.field_kernel"),
+        f_wayland = crate::i18n::t("crash.field_wayland"),
+        f_x11 = crate::i18n::t("crash.field_x11"),
+        sec_err = crate::i18n::t("crash.section_error"),
+        sec_bt = crate::i18n::t("crash.section_backtrace"),
+        sec_log = crate::i18n::t("crash.section_session_log"),
         arch = std::env::consts::ARCH,
         log_section = if session_log_tail.trim().is_empty() {
-            "(session.log no disponible o vacío)"
+            crate::i18n::t("crash.session_log_empty")
         } else {
             session_log_tail
         },
@@ -242,7 +257,7 @@ pub fn sanitize_sensitive_log_patterns(text: &str) -> String {
             || lower.contains("token=")
             || lower.contains("ipsec-psk=");
         if has_sensitive_marker {
-            out.push("[LÍNEA REDACTADA POR CONTENER POSIBLE CREDENCIAL]".to_string());
+            out.push(crate::i18n::t("crash.redacted_credential_line").to_string());
         } else if (lower.contains("http://") || lower.contains("https://")) && line.contains('@') {
             out.push(redact_url_userinfo(line));
         } else {
@@ -284,14 +299,14 @@ pub fn validate_crash_endpoint(endpoint: &str) -> Result<String, String> {
         || trimmed.starts_with('-')
         || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
     {
-        return Err("URL de endpoint de reportes inválida.".to_string());
+        return Err(crate::i18n::t("crash.err_invalid_endpoint").to_string());
     }
     let Some(rest) = trimmed.strip_prefix("https://") else {
-        return Err("El endpoint de reportes debe utilizar estrictamente HTTPS.".to_string());
+        return Err(crate::i18n::t("crash.err_https_required").to_string());
     };
     let host = rest.split('/').next().unwrap_or("");
     if host.is_empty() || host.contains('@') {
-        return Err("El endpoint HTTPS no contiene un host válido.".to_string());
+        return Err(crate::i18n::t("crash.err_invalid_host").to_string());
     }
     Ok(trimmed.to_string())
 }
@@ -425,7 +440,7 @@ pub fn send_report_via_endpoint(
     };
 
     let json_bytes = serde_json::to_vec(&payload)
-        .map_err(|e| format!("No se pudo serializar el reporte: {e}"))?;
+        .map_err(|e| crate::i18n::tf("crash.err_serialize", &[("err", &e.to_string())]))?;
 
     let mut child = Command::new("curl")
         .args([
@@ -455,22 +470,25 @@ pub fn send_report_via_endpoint(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("No se pudo ejecutar curl: {e}"))?;
+        .map_err(|e| crate::i18n::tf("crash.err_spawn_curl", &[("err", &e.to_string())]))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(&json_bytes)
-            .map_err(|e| format!("Error enviando datos al proceso curl: {e}"))?;
+            .map_err(|e| crate::i18n::tf("crash.err_write_curl", &[("err", &e.to_string())]))?;
     }
 
     let output = child
         .wait_with_output()
-        .map_err(|e| format!("Error esperando respuesta de red: {e}"))?;
+        .map_err(|e| crate::i18n::tf("crash.err_wait_network", &[("err", &e.to_string())]))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            format!("curl terminó con código {:?}", output.status.code())
+            crate::i18n::tf(
+                "crash.err_curl_exit",
+                &[("code", &format!("{:?}", output.status.code()))],
+            )
         } else {
             stderr
         });
@@ -489,11 +507,12 @@ fn parse_curl_http_output(raw_stdout: &str) -> Result<String, String> {
 
     let status: u16 = code_str
         .parse()
-        .map_err(|_| format!("Respuesta HTTP inválida del servidor ({code_str})"))?;
+        .map_err(|_| crate::i18n::tf("crash.err_invalid_http", &[("code", code_str)]))?;
 
     if (200..300).contains(&status) {
-        return Ok(format!(
-            "Reporte enviado directamente a {CRASH_REPORT_EMAIL}."
+        return Ok(crate::i18n::tf(
+            "crash.sent_directly",
+            &[("email", CRASH_REPORT_EMAIL)],
         ));
     }
 
@@ -504,7 +523,7 @@ fn parse_curl_http_output(raw_stdout: &str) -> Result<String, String> {
     }
 
     Err(if body.is_empty() {
-        format!("El servidor respondió con estado HTTP {status}")
+        crate::i18n::tf("crash.err_http_status", &[("status", &status.to_string())])
     } else {
         format!(
             "HTTP {status}: {}",
@@ -520,15 +539,15 @@ pub fn build_mailto_uri(
     report_path: &Path,
     summary_line: &str,
 ) -> String {
-    let subject = format!("Reporte de fallo Malus DE ({component})");
-    let body = format!(
-        "Hola,\n\n\
-         Adjunto el archivo de diagnóstico generado tras un cierre inesperado en Malus DE.\n\n\
-         Componente: {component}\n\
-         Resumen: {summary_line}\n\
-         Archivo guardado en: {path}\n\n\
-         (También copiado al portapapeles por si prefieres pegarlo directamente.)\n",
-        path = report_path.display()
+    let subject = crate::i18n::tf("crash.mailto_subject", &[("component", component)]);
+    let path_str = report_path.display().to_string();
+    let body = crate::i18n::tf(
+        "crash.mailto_body",
+        &[
+            ("component", component),
+            ("summary", summary_line),
+            ("path", &path_str),
+        ],
     );
     format!(
         "mailto:{recipient}?subject={}&body={}",

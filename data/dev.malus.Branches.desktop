@@ -1,7 +1,9 @@
 [Desktop Entry]
 Name=Branches
-GenericName=Explorador de Archivos
-Comment=Explorador de archivos nativo de Malus DE
+GenericName=File Manager
+GenericName[es]=Explorador de Archivos
+Comment=Native file manager for Malus DE
+Comment[es]=Explorador de archivos nativo de Malus DE
 Exec=malus-de-branches %U
 Icon=system-file-manager
 Terminal=false
@@ -10,4 +12,5 @@ StartupNotify=true
 StartupWMClass=dev.malus.Branches
 Categories=System;FileTools;FileManager;GTK;
 MimeType=inode/directory;x-scheme-handler/trash;
-Keywords=Archivos;Carpetas;Explorador;Files;FileManager;Finder;Branches;
+Keywords=Files;Folders;Explorer;FileManager;Finder;Branches;Archivos;Carpetas;Explorador;
+Keywords[es]=Archivos;Carpetas;Explorador;Files;FileManager;Finder;Branches;

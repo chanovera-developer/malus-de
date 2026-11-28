@@ -6,7 +6,7 @@ use gtk4::{
     Align, Box as GtkBox, Button, Entry, Label, ListBox, ListBoxRow, Orientation, ScrolledWindow,
     Spinner, Window,
 };
-use malus_de_common::is_spanish_locale;
+use malus_de_common::i18n::{t, tf};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -33,19 +33,11 @@ pub fn is_network_uri(uri: &str) -> bool {
 pub fn normalize_network_uri(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(if is_spanish_locale() {
-            "Introduce una dirección de servidor (ej. smb://servidor/compartido).".to_string()
-        } else {
-            "Enter a server address (e.g. smb://server/share).".to_string()
-        });
+        return Err(t("branches.network.err_empty_address").to_string());
     }
 
     let Some((raw_scheme, rest)) = trimmed.split_once("://") else {
-        return Err(if is_spanish_locale() {
-            "La dirección debe incluir el protocolo (smb://, sftp://, nfs://, dav://).".to_string()
-        } else {
-            "Address must include a protocol scheme (smb://, sftp://, nfs://, dav://).".to_string()
-        });
+        return Err(t("branches.network.err_missing_scheme").to_string());
     };
 
     let lower_scheme = raw_scheme.to_ascii_lowercase();
@@ -54,17 +46,10 @@ pub fn normalize_network_uri(raw: &str) -> Result<String, String> {
     } else if SUPPORTED_SCHEMES.contains(&lower_scheme.as_str()) {
         lower_scheme
     } else {
-        return Err(if is_spanish_locale() {
-            format!(
-                "Protocolo «{}» no soportado. Usa smb://, sftp://, nfs://, dav:// o ftp://.",
-                raw_scheme
-            )
-        } else {
-            format!(
-                "Unsupported protocol \"{}\". Use smb://, sftp://, nfs://, dav://, or ftp://.",
-                raw_scheme
-            )
-        });
+        return Err(tf(
+            "branches.network.err_unsupported_protocol",
+            &[("protocol", raw_scheme)],
+        ));
     };
 
     let rest_trimmed = rest.trim();
@@ -78,11 +63,7 @@ pub fn normalize_network_uri(raw: &str) -> Result<String, String> {
         .unwrap_or("")
         .trim();
     if host_part.is_empty() {
-        return Err(if is_spanish_locale() {
-            "Falta el nombre de host o IP del servidor.".to_string()
-        } else {
-            "Server hostname or IP address is missing.".to_string()
-        });
+        return Err(t("branches.network.err_missing_host").to_string());
     }
 
     Ok(format!("{}://{}", canonical_scheme, rest_trimmed))
@@ -232,15 +213,10 @@ pub fn open_network_location<F: Fn(PathBuf) + 'static>(parent: Option<&Window>, 
 
 /// Muestra el diálogo macOS/Finder «Conectar al servidor…» (`Ctrl/Cmd+K`) y monta por GVfs.
 pub fn open_connect_server_dialog<F: Fn(PathBuf) + 'static>(parent: &Window, on_mounted: F) {
-    let es = is_spanish_locale();
     let on_mounted: Rc<dyn Fn(PathBuf)> = Rc::new(on_mounted);
 
     let dialog = Window::builder()
-        .title(if es {
-            "Conectar al servidor"
-        } else {
-            "Connect to Server"
-        })
+        .title(t("branches.network.connect_title"))
         .transient_for(parent)
         .modal(true)
         .default_width(470)
@@ -254,18 +230,14 @@ pub fn open_connect_server_dialog<F: Fn(PathBuf) + 'static>(parent: &Window, on_
     root.set_margin_end(18);
 
     let heading = Label::builder()
-        .label(if es {
-            "Dirección del servidor:"
-        } else {
-            "Server Address:"
-        })
+        .label(t("branches.network.server_address"))
         .halign(Align::Start)
         .css_classes(["heading"])
         .build();
     root.append(&heading);
 
     let uri_entry = Entry::builder()
-        .placeholder_text("smb://servidor/compartido  o  sftp://usuario@servidor/ruta")
+        .placeholder_text(t("branches.network.address_placeholder"))
         .hexpand(true)
         .build();
     root.append(&uri_entry);
@@ -312,11 +284,7 @@ pub fn open_connect_server_dialog<F: Fn(PathBuf) + 'static>(parent: &Window, on_
 
     if !active_mounts.is_empty() || !recent_paths.is_empty() {
         let list_title = Label::builder()
-            .label(if es {
-                "Servidores recientes y montados"
-            } else {
-                "Recent & Mounted Servers"
-            })
+            .label(t("branches.network.recent_and_mounted"))
             .halign(Align::Start)
             .css_classes(["dim-label", "caption"])
             .build();
@@ -335,7 +303,7 @@ pub fn open_connect_server_dialog<F: Fn(PathBuf) + 'static>(parent: &Window, on_
             hbox.set_margin_start(10);
             hbox.set_margin_end(10);
             let badge = Label::builder()
-                .label(if es { "Conectado" } else { "Mounted" })
+                .label(t("branches.network.status_mounted"))
                 .css_classes(["success", "caption"])
                 .build();
             let lbl = Label::builder()
@@ -406,8 +374,8 @@ pub fn open_connect_server_dialog<F: Fn(PathBuf) + 'static>(parent: &Window, on_
 
     let actions_row = GtkBox::new(Orientation::Horizontal, 8);
     actions_row.set_halign(Align::End);
-    let cancel_btn = Button::with_label(if es { "Cancelar" } else { "Cancel" });
-    let connect_btn = Button::with_label(if es { "Conectar" } else { "Connect" });
+    let cancel_btn = Button::with_label(t("branches.dialogs.cancel"));
+    let connect_btn = Button::with_label(t("branches.network.connect"));
     connect_btn.add_css_class("suggested-action");
     actions_row.append(&cancel_btn);
     actions_row.append(&connect_btn);
@@ -444,11 +412,7 @@ pub fn open_connect_server_dialog<F: Fn(PathBuf) + 'static>(parent: &Window, on_
 
             status_label.remove_css_class("error");
             status_label.add_css_class("dim-label");
-            status_label.set_label(if es {
-                "Conectando mediante GVfs…"
-            } else {
-                "Connecting via GVfs…"
-            });
+            status_label.set_label(t("branches.network.connecting"));
             spinner.set_visible(true);
             spinner.start();
             connect_btn.set_sensitive(false);
@@ -501,11 +465,7 @@ pub fn open_connect_server_dialog<F: Fn(PathBuf) + 'static>(parent: &Window, on_
                         } else {
                             status_c.remove_css_class("dim-label");
                             status_c.add_css_class("error");
-                            status_c.set_label(if es {
-                                "Conectado, pero no se encontró punto de montaje FUSE local (¿gvfs-fuse activo?)."
-                            } else {
-                                "Connected, but no local FUSE mount point was found (is gvfs-fuse running?)."
-                            });
+                            status_c.set_label(t("branches.network.err_no_fuse"));
                         }
                     } else if let Err(err) = res {
                         status_c.remove_css_class("dim-label");

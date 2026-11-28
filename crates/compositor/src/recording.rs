@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use malus_de_common::i18n::{t, tf};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -103,21 +104,21 @@ fn detect_vaapi_h264_device() -> Option<PathBuf> {
 /// y dentro de un directorio del usuario permitido (`$HOME`, `$XDG_VIDEOS_DIR` o `$XDG_RUNTIME_DIR`).
 pub fn validate_recording_destination(destination: &Path) -> Result<PathBuf> {
     if !destination.is_absolute() {
-        bail!("La ruta de grabación debe ser absoluta");
+        bail!("{}", t("compositor.recording.err_path_not_absolute"));
     }
     if destination
         .components()
         .any(|c| matches!(c, Component::ParentDir))
     {
-        bail!("La ruta de grabación no puede contener componentes '..'");
+        bail!("{}", t("compositor.recording.err_path_parent_dir"));
     }
 
     let file_name = destination
         .file_name()
         .and_then(|n| n.to_str())
-        .context("La ruta de grabación no tiene un nombre de archivo UTF-8 válido")?;
+        .with_context(|| t("compositor.recording.err_invalid_utf8_filename"))?;
     if file_name.is_empty() || file_name.starts_with('-') || file_name.starts_with('.') {
-        bail!("Nombre de archivo de grabación inválido");
+        bail!("{}", t("compositor.recording.err_invalid_filename"));
     }
 
     let ext_ok = destination
@@ -129,7 +130,7 @@ pub fn validate_recording_destination(destination: &Path) -> Result<PathBuf> {
                 || e.eq_ignore_ascii_case("webm")
         });
     if !ext_ok {
-        bail!("La grabación de pantalla solo permite archivos .mp4, .mkv o .webm");
+        bail!("{}", t("compositor.recording.err_unsupported_ext"));
     }
 
     let allowed_roots: Vec<PathBuf> = ["HOME", "XDG_VIDEOS_DIR", "XDG_RUNTIME_DIR"]
@@ -142,7 +143,7 @@ pub fn validate_recording_destination(destination: &Path) -> Result<PathBuf> {
         .collect();
 
     if allowed_roots.is_empty() {
-        bail!("No se pudo determinar un directorio base permitido para grabaciones");
+        bail!("{}", t("compositor.recording.err_no_allowed_root"));
     }
 
     // Verificar ancestro existente más cercano para evitar escapes por enlaces simbólicos
@@ -153,17 +154,21 @@ pub fn validate_recording_destination(destination: &Path) -> Result<PathBuf> {
             None => break,
         }
     }
-    let canonical_ancestor = std::fs::canonicalize(existing_ancestor)
-        .with_context(|| format!("No se pudo resolver {}", existing_ancestor.display()))?;
+    let canonical_ancestor = std::fs::canonicalize(existing_ancestor).with_context(|| {
+        tf(
+            "compositor.recording.err_resolve_path",
+            &[("path", &existing_ancestor.display().to_string())],
+        )
+    })?;
     if !allowed_roots
         .iter()
         .any(|root| canonical_ancestor.starts_with(root))
     {
-        bail!("La ruta de grabación debe residir dentro del directorio del usuario");
+        bail!("{}", t("compositor.recording.err_outside_user_dir"));
     }
 
     if std::fs::symlink_metadata(destination).is_ok() {
-        bail!("La ruta de grabación ya existe; se rechaza sobrescribir archivos existentes");
+        bail!("{}", t("compositor.recording.err_file_exists"));
     }
 
     let relative_tail = destination
@@ -201,7 +206,7 @@ pub fn build_ffmpeg_args(
 ) -> Result<Vec<String>> {
     let dest_str = destination
         .to_str()
-        .context("La ruta de grabación no es UTF-8 válida")?;
+        .with_context(|| t("compositor.recording.err_path_not_utf8"))?;
     let is_mp4 = destination
         .extension()
         .and_then(|e| e.to_str())
@@ -221,7 +226,7 @@ pub fn build_ffmpeg_args(
     if let VideoEncoderBackend::VaapiH264 { render_node } = backend {
         let node_str = render_node
             .to_str()
-            .context("La ruta del nodo VA-API no es UTF-8 válida")?;
+            .with_context(|| t("compositor.recording.err_vaapi_node_not_utf8"))?;
         args.extend([
             "-init_hw_device".to_string(),
             format!("vaapi=va:{node_str}"),
@@ -439,11 +444,11 @@ impl ScreenRecordingSession {
 
         let mut child = cmd
             .spawn()
-            .context("No se pudo iniciar ffmpeg para grabación de pantalla")?;
+            .with_context(|| t("compositor.recording.err_ffmpeg_spawn"))?;
         let mut stdin = child
             .stdin
             .take()
-            .context("No se pudo abrir stdin de ffmpeg")?;
+            .with_context(|| t("compositor.recording.err_ffmpeg_stdin"))?;
         let stderr = child.stderr.take();
 
         let (sender, receiver) = sync_channel::<Vec<u8>>(8);
@@ -580,14 +585,18 @@ impl ScreenRecordingSession {
 
             if success {
                 let path_str = dest_clone.to_string_lossy().to_string();
+                let notif_body = tf(
+                    "compositor.recording.notif_saved_body",
+                    &[("path", &path_str)],
+                );
                 let _ = Command::new("notify-send")
                     .args([
                         "-a",
                         "Malus DE",
                         "-i",
                         "video-x-generic",
-                        "Grabación de pantalla completada",
-                        &format!("Guardada en {}", path_str),
+                        t("compositor.recording.notif_completed_title"),
+                        &notif_body,
                     ])
                     .spawn();
 
@@ -618,9 +627,12 @@ impl ScreenRecordingSession {
                 } else {
                     let msg = err_text.trim();
                     Some(if msg.is_empty() {
-                        "ffmpeg finalizó con error".to_string()
+                        t("compositor.recording.err_ffmpeg_failed").to_string()
                     } else {
-                        format!("ffmpeg finalizó con error: {msg}")
+                        tf(
+                            "compositor.recording.err_ffmpeg_failed_detail",
+                            &[("detail", msg)],
+                        )
                     })
                 },
             });

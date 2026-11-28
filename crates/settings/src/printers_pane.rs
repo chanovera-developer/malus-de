@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label, Orientation,
     PolicyType, Popover, ScrolledWindow, Stack, StackTransitionType, StringList, Window,
@@ -15,24 +16,23 @@ use crate::wifi_pane::{
 };
 
 pub const PRINTERS_PANEL_ID: &str = "printers";
-pub const PRINTERS_PANEL_TITLE: &str = "Impresoras y escáneres";
 
-/// Tamaños de papel estándar: `(clave_cups, etiqueta_es)`.
+/// Tamaños de papel estándar: `(clave_cups, etiqueta_o_clave_i18n)`.
 const PAPER_SIZES: &[(&str, &str)] = &[
-    ("Letter", "Carta (EE.UU.)"),
-    ("Legal", "Oficio (EE.UU.)"),
+    ("Letter", "settings_printers.paper_letter"),
+    ("Legal", "settings_printers.paper_legal"),
     ("A4", "A4"),
     ("A5", "A5"),
-    ("Tabloid", "Tabloide"),
-    ("Executive", "Ejecutivo"),
-    ("Env10", "Sobre #10"),
+    ("Tabloid", "settings_printers.paper_tabloid"),
+    ("Executive", "settings_printers.paper_executive"),
+    ("Env10", "settings_printers.paper_env10"),
 ];
 
 const IP_PROTOCOLS: &[(&str, &str)] = &[
-    ("ipp", "Protocolo de impresión de Internet (IPP)"),
-    ("ipps", "IPP seguro (IPPS)"),
-    ("lpd", "Line Printer Daemon (LPD)"),
-    ("socket", "HP JetDirect (Socket)"),
+    ("ipp", "settings_printers.proto_ipp"),
+    ("ipps", "settings_printers.proto_ipps"),
+    ("lpd", "settings_printers.proto_lpd"),
+    ("socket", "settings_printers.proto_socket"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,11 +102,11 @@ fn parse_lpstat_output(raw: &str) -> (Vec<CupsPrinter>, Option<String>) {
             };
             let state_desc = parts.next().unwrap_or("").to_lowercase();
             let (status_label, paused) = if state_desc.contains("disabled") {
-                ("En pausa".to_string(), true)
+                (t("settings_printers.status_paused").to_string(), true)
             } else if state_desc.contains("now printing") {
-                ("Imprimiendo".to_string(), false)
+                (t("settings_printers.status_printing").to_string(), false)
             } else {
-                ("Inactiva".to_string(), false)
+                (t("settings_printers.status_idle").to_string(), false)
             };
             if !printers.iter().any(|p| p.name == name) {
                 printers.push(CupsPrinter {
@@ -174,8 +174,8 @@ fn parse_lpinfo_devices(raw: &str) -> Vec<DiscoveredDevice> {
             continue;
         }
         let kind_label = match kind {
-            "direct" => "USB / Local",
-            "network" => "Red",
+            "direct" => t("settings_printers.kind_usb_local"),
+            "network" => t("settings_printers.kind_network"),
             other => other,
         };
         let display_name = derive_device_display_name(uri);
@@ -282,11 +282,11 @@ fn query_printer_queue(printer_name: &str) -> String {
         .args(["-P", printer_name])
         .output()
     else {
-        return "No se pudo consultar la cola de impresión.".to_string();
+        return t("settings_printers.queue_query_error").to_string();
     };
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if text.is_empty() || text.to_lowercase().contains("no entries") {
-        "No hay trabajos pendientes en la cola.".to_string()
+        t("settings_printers.queue_empty").to_string()
     } else {
         text
     }
@@ -344,7 +344,7 @@ fn open_printer_detail_modal(
             .build(),
     );
     let subtitle_txt = if printer.is_default {
-        format!("{} · Predeterminada", printer.status_label)
+        tf("settings_printers.status_with_default", &[("status", &printer.status_label)])
     } else {
         printer.status_label.clone()
     };
@@ -373,7 +373,7 @@ fn open_printer_detail_modal(
         .build();
     uri_row.append(
         &Label::builder()
-            .label("Ubicación / URI")
+            .label(t("settings_printers.location_uri_label"))
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["wifi-row-title"])
@@ -382,7 +382,7 @@ fn open_printer_detail_modal(
     uri_row.append(
         &Label::builder()
             .label(if printer.uri.is_empty() {
-                "Local"
+                t("settings_printers.location_local")
             } else {
                 &printer.uri
             })
@@ -402,13 +402,13 @@ fn open_printer_detail_modal(
         .build();
     queue_row.append(
         &Label::builder()
-            .label("Cola de impresión")
+            .label(t("settings_printers.print_queue_label"))
             .halign(Align::Start)
             .css_classes(["wifi-row-title"])
             .build(),
     );
     let queue_lbl = Label::builder()
-        .label("Consultando cola…")
+        .label(t("settings_printers.querying_queue"))
         .halign(Align::Start)
         .wrap(true)
         .xalign(0.0)
@@ -426,10 +426,10 @@ fn open_printer_detail_modal(
         .halign(Align::Start)
         .build();
 
-    let (test_wrap, test_btn) = make_squircle_button("Página de prueba", false, None);
-    let pause_title = if printer.paused { "Reanudar" } else { "Pausar" };
+    let (test_wrap, test_btn) = make_squircle_button(t("settings_printers.test_page_btn"), false, None);
+    let pause_title = if printer.paused { t("settings_printers.resume_btn") } else { t("settings_printers.pause_btn") };
     let (pause_wrap, pause_btn) = make_squircle_button(pause_title, false, None);
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Vaciar cola", false, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("settings_printers.clear_queue_btn"), false, None);
     actions_row.append(&test_wrap);
     actions_row.append(&pause_wrap);
     actions_row.append(&cancel_wrap);
@@ -450,12 +450,12 @@ fn open_printer_detail_modal(
         .margin_top(4)
         .build();
     let remove_btn = Button::builder()
-        .label("Eliminar impresora")
+        .label(t("settings_printers.remove_printer_btn"))
         .css_classes(["destructive-action"])
         .build();
     let spacer = GtkBox::builder().hexpand(true).build();
     let done_btn = Button::builder()
-        .label("Listo")
+        .label(t("settings_printers.done_btn"))
         .css_classes(["suggested-action"])
         .build();
     footer.append(&remove_btn);
@@ -487,7 +487,7 @@ fn open_printer_detail_modal(
             let pname = pname.clone();
             let fb = fb.clone();
             let qlbl = qlbl.clone();
-            fb.set_label("Enviando página de prueba…");
+            fb.set_label(t("settings_printers.sending_test_page"));
             fb.set_visible(true);
             glib::MainContext::default().spawn_local(async move {
                 let pname_bg = pname.clone();
@@ -503,7 +503,7 @@ fn open_printer_detail_modal(
                         let tmp = std::env::temp_dir().join("malus-de-testprint.txt");
                         let _ = std::fs::write(
                             &tmp,
-                            "Malus DE — Página de prueba de impresión\nCUPS funcionando correctamente.\n",
+                            t("settings_printers.test_page_content"),
                         );
                         Command::new("lp")
                             .args(["-d", &pname_bg])
@@ -518,9 +518,9 @@ fn open_printer_detail_modal(
                     return;
                 };
                 if ok {
-                    fb.set_label("Página de prueba enviada a la cola.");
+                    fb.set_label(t("settings_printers.test_page_sent"));
                 } else {
-                    fb.set_label("No se pudo enviar la página de prueba (verifica el servicio CUPS).");
+                    fb.set_label(t("settings_printers.test_page_error"));
                 }
                 let q = gtk4::gio::spawn_blocking(move || query_printer_queue(&pname))
                     .await
@@ -559,7 +559,7 @@ fn open_printer_detail_modal(
                     on_chg();
                     crate::close_attached_modal(&dlg_c);
                 } else {
-                    fb.set_label("Operación cancelada o sin permisos suficientes.");
+                    fb.set_label(t("settings_printers.op_cancelled_no_perms"));
                     fb.set_visible(true);
                 }
             });
@@ -581,7 +581,7 @@ fn open_printer_detail_modal(
                     let _ = Command::new("cancel").args(["-a", &p2]).status();
                 })
                 .await;
-                fb.set_label("Se cancelaron los trabajos pendientes.");
+                fb.set_label(t("settings_printers.jobs_cancelled"));
                 fb.set_visible(true);
                 let q = gtk4::gio::spawn_blocking(move || query_printer_queue(&pname))
                     .await
@@ -618,7 +618,7 @@ fn open_printer_detail_modal(
                     on_chg();
                     crate::close_attached_modal(&dlg_c);
                 } else {
-                    fb.set_label("No se pudo eliminar la impresora (operación cancelada).");
+                    fb.set_label(t("settings_printers.remove_printer_error"));
                     fb.set_visible(true);
                 }
             });
@@ -636,7 +636,7 @@ fn open_printer_detail_modal(
 /// Modal anclado «Agregar impresora, escáner o fax...» con pestañas Predeterminado / IP / Fax.
 fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
     let dialog = Window::builder()
-        .title("Agregar impresora, escáner o fax")
+        .title(t("settings_printers.add_modal_title"))
         .transient_for(parent)
         .modal(true)
         .default_width(500)
@@ -654,7 +654,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
 
     root.append(
         &Label::builder()
-            .label("Agregar impresora, escáner o fax")
+            .label(t("settings_printers.add_modal_title"))
             .halign(Align::Start)
             .css_classes(["title-3"])
             .build(),
@@ -669,7 +669,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .hexpand(true)
         .build();
     let tab_def_btn = Button::builder()
-        .label("Predeterminado")
+        .label(t("settings_printers.tab_default"))
         .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
         .hexpand(true)
         .build();
@@ -679,7 +679,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .hexpand(true)
         .build();
     let tab_fax_btn = Button::builder()
-        .label("Fax")
+        .label(t("settings_printers.tab_fax"))
         .css_classes(["bat-seg-tab"])
         .hexpand(true)
         .build();
@@ -710,7 +710,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .css_classes(["wifi-card-compact"])
         .build();
     let scan_status = Label::builder()
-        .label("Buscando impresoras USB y de red con CUPS…")
+        .label(t("settings_printers.searching_cups"))
         .halign(Align::Center)
         .margin_top(16)
         .margin_bottom(16)
@@ -741,21 +741,21 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .build();
     def_name_row.append(
         &Label::builder()
-            .label("Nombre:")
+            .label(t("settings_printers.name_colon"))
             .width_chars(10)
             .xalign(0.0)
             .css_classes(["wifi-row-title"])
             .build(),
     );
     let def_name_entry = Entry::builder()
-        .placeholder_text("Ej. HP_LaserJet_Oficina")
+        .placeholder_text(t("settings_printers.name_placeholder"))
         .hexpand(true)
         .build();
     def_name_row.append(&def_name_entry);
     def_page.append(&def_name_row);
 
     let def_uri_lbl = Label::builder()
-        .label("Selecciona un dispositivo detectado arriba o usa la pestaña IP.")
+        .label(t("settings_printers.select_device_hint"))
         .halign(Align::Start)
         .ellipsize(gtk4::pango::EllipsizeMode::Middle)
         .css_classes(["card-section-sub"])
@@ -777,14 +777,14 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .build();
     ip_addr_row.append(
         &Label::builder()
-            .label("Dirección")
+            .label(t("settings_printers.address_label"))
             .width_chars(12)
             .xalign(0.0)
             .css_classes(["wifi-row-title"])
             .build(),
     );
     let ip_addr_entry = Entry::builder()
-        .placeholder_text("192.168.1.50 o impresora.local")
+        .placeholder_text(t("settings_printers.address_placeholder"))
         .hexpand(true)
         .build();
     ip_addr_row.append(&ip_addr_entry);
@@ -798,13 +798,13 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .build();
     ip_proto_row.append(
         &Label::builder()
-            .label("Protocolo")
+            .label(t("settings_printers.protocol_label"))
             .width_chars(12)
             .xalign(0.0)
             .css_classes(["wifi-row-title"])
             .build(),
     );
-    let proto_labels: Vec<&str> = IP_PROTOCOLS.iter().map(|(_, l)| *l).collect();
+    let proto_labels: Vec<&str> = IP_PROTOCOLS.iter().map(|(_, k)| t(k)).collect();
     let ip_proto_dd = DropDown::builder()
         .model(&StringList::new(&proto_labels))
         .selected(0)
@@ -822,14 +822,14 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .build();
     ip_queue_row.append(
         &Label::builder()
-            .label("Cola")
+            .label(t("settings_printers.queue_label"))
             .width_chars(12)
             .xalign(0.0)
             .css_classes(["wifi-row-title"])
             .build(),
     );
     let ip_queue_entry = Entry::builder()
-        .placeholder_text("ipp/print (opcional)")
+        .placeholder_text(t("settings_printers.queue_placeholder"))
         .hexpand(true)
         .build();
     ip_queue_row.append(&ip_queue_entry);
@@ -843,14 +843,14 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .build();
     ip_name_row.append(
         &Label::builder()
-            .label("Nombre")
+            .label(t("settings_printers.name_label"))
             .width_chars(12)
             .xalign(0.0)
             .css_classes(["wifi-row-title"])
             .build(),
     );
     let ip_name_entry = Entry::builder()
-        .placeholder_text("Impresora_Red")
+        .placeholder_text(t("settings_printers.ip_name_placeholder"))
         .hexpand(true)
         .build();
     ip_name_row.append(&ip_name_entry);
@@ -871,7 +871,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .build();
     fax_title_row.append(
         &Label::builder()
-            .label("Configurar módem de fax")
+            .label(t("settings_printers.fax_setup_title"))
             .halign(Align::Start)
             .css_classes(["wifi-row-title"])
             .build(),
@@ -881,7 +881,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
     fax_inner.append(
         &Label::builder()
             .label(
-                "El envío y recepción de fax mediante módem telefónico aún no está disponible en Malus DE.",
+                t("settings_printers.fax_unavailable"),
             )
             .halign(Align::Start)
             .wrap(true)
@@ -912,11 +912,11 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .spacing(8)
         .margin_top(2)
         .build();
-    let (rescan_wrap, rescan_btn) = make_squircle_button("Actualizar", false, None);
+    let (rescan_wrap, rescan_btn) = make_squircle_button(t("settings_printers.refresh_btn"), false, None);
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("settings_printers.cancel_btn"), false, None);
     let add_btn = Button::builder()
-        .label("Agregar")
+        .label(t("settings_printers.add_btn"))
         .css_classes(["suggested-action"])
         .build();
     btn_row.append(&rescan_wrap);
@@ -981,7 +981,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
             }
             list_c.append(
                 &Label::builder()
-                    .label("Buscando impresoras USB y de red con CUPS…")
+                    .label(t("settings_printers.searching_cups"))
                     .halign(Align::Center)
                     .margin_top(16)
                     .margin_bottom(16)
@@ -1003,7 +1003,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
                     list_r.append(
                         &Label::builder()
                             .label(
-                                "No se detectaron impresoras automáticamente. Conecta una por USB o agrégala en la pestaña IP.",
+                                t("settings_printers.no_printers_detected"),
                             )
                             .halign(Align::Center)
                             .wrap(true)
@@ -1068,7 +1068,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
                         if name_btn.text().trim().is_empty() {
                             name_btn.set_text(&sanitize_cups_queue_name(&disp_val));
                         }
-                        uri_lbl_btn.set_label(&format!("URI seleccionada: {uri_val}"));
+                        uri_lbl_btn.set_label(&tf("settings_printers.selected_uri", &[("uri", &uri_val)]));
                     });
 
                     list_r.append(&row_btn);
@@ -1098,7 +1098,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         add_btn.connect_clicked(move |_| {
             let (queue_name, uri) = if mode_c.get() == 0 {
                 let Some(u) = sel_uri.borrow().clone() else {
-                    fb.set_label("Selecciona una impresora de la lista o usa la pestaña IP.");
+                    fb.set_label(t("settings_printers.select_printer_or_ip"));
                     fb.set_visible(true);
                     return;
                 };
@@ -1112,7 +1112,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
             } else if mode_c.get() == 1 {
                 let addr = ip_addr.text().trim().to_string();
                 if addr.is_empty() {
-                    fb.set_label("Ingresa una dirección IP o nombre de host válido.");
+                    fb.set_label(t("settings_printers.enter_valid_ip"));
                     fb.set_visible(true);
                     return;
                 }
@@ -1139,7 +1139,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
                 return;
             };
 
-            fb.set_label("Instalando impresora en CUPS…");
+            fb.set_label(t("settings_printers.installing_cups"));
             fb.set_visible(true);
 
             let fb_r = fb.clone();
@@ -1155,12 +1155,12 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
                         Ok(o) => {
                             let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
                             Err(if err.is_empty() {
-                                "No se pudo agregar la impresora (operación cancelada o URI no compatible).".to_string()
+                                t("settings_printers.add_printer_error").to_string()
                             } else {
                                 err
                             })
                         }
-                        Err(e) => Err(format!("Error al ejecutar lpadmin: {e}")),
+                        Err(e) => Err(tf("settings_printers.lpadmin_exec_error", &[("err", &e.to_string())])),
                     }
                 })
                 .await
@@ -1222,14 +1222,14 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
     def_printer_row.append(
         &Label::builder()
-            .label("Impresora predeterminada")
+            .label(t("settings_printers.default_printer_label"))
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["wifi-row-title"])
             .build(),
     );
     let def_printer_dd = DropDown::builder()
-        .model(&StringList::new(&["Última impresora utilizada"]))
+        .model(&StringList::new(&[t("settings_printers.last_used_printer")]))
         .selected(0)
         .css_classes(["wifi-compact-dropdown"])
         .valign(Align::Center)
@@ -1246,13 +1246,16 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
     paper_row.append(
         &Label::builder()
-            .label("Tamaño del papel predeterminado")
+            .label(t("settings_printers.default_paper_label"))
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["wifi-row-title"])
             .build(),
     );
-    let paper_labels: Vec<&str> = PAPER_SIZES.iter().map(|(_, l)| *l).collect();
+    let paper_labels: Vec<&str> = PAPER_SIZES
+        .iter()
+        .map(|(_, l)| if l.starts_with("settings_printers.") { t(l) } else { *l })
+        .collect();
     let paper_dd = DropDown::builder()
         .model(&StringList::new(&paper_labels))
         .selected(paper_size_to_idx(&prefs.borrow().default_paper_size))
@@ -1277,7 +1280,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
     list_card_box.append(
         &Label::builder()
-            .label("Sin impresoras")
+            .label(t("settings_printers.no_printers_empty"))
             .halign(Align::Center)
             .margin_top(10)
             .margin_bottom(10)
@@ -1300,12 +1303,12 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
 
     let (add_wrap, add_btn) =
-        make_squircle_button("Agregar impresora, escáner o fax...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Impresoras y escáneres");
+        make_squircle_button(t("settings_printers.add_printer_btn"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_printers.help_tooltip"));
     let help_pop = Popover::builder().has_arrow(true).build();
     let help_lbl = Label::builder()
         .label(
-            "Administra impresoras CUPS locales o en red (IPP Everywhere) y escáneres SANE.\n\nUsa «Agregar impresora, escáner o fax...» para descubrir equipos conectados por USB o agregar una impresora por dirección IP.",
+            t("settings_printers.help_body"),
         )
         .wrap(true)
         .max_width_chars(38)
@@ -1396,7 +1399,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
                 };
 
                 // Actualizar desplegable de impresora predeterminada
-                let mut labels = vec!["Última impresora utilizada".to_string()];
+                let mut labels = vec![t("settings_printers.last_used_printer").to_string()];
                 let mut keys = vec!["last_used".to_string()];
                 for p in &snap.printers {
                     labels.push(p.name.clone());
@@ -1433,7 +1436,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
                 if snap.printers.is_empty() && snap.scanners.is_empty() {
                     list_r.append(
                         &Label::builder()
-                            .label("Sin impresoras")
+                            .label(t("settings_printers.no_printers_empty"))
                             .halign(Align::Center)
                             .margin_top(10)
                             .margin_bottom(10)
@@ -1480,7 +1483,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
                             .build(),
                     );
                     let status_sub = if printer.is_default {
-                        format!("{} · Predeterminada", printer.status_label)
+                        tf("settings_printers.status_with_default", &[("status", &printer.status_label)])
                     } else {
                         printer.status_label.clone()
                     };
@@ -1551,14 +1554,14 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
                     );
                     col.append(
                         &Label::builder()
-                            .label(&format!("Escáner · {}", scanner.device_id))
+                            .label(&tf("settings_printers.scanner_subtitle", &[("id", &scanner.device_id)]))
                             .halign(Align::Start)
                             .ellipsize(gtk4::pango::EllipsizeMode::Middle)
                             .css_classes(["card-section-sub"])
                             .build(),
                     );
                     row.append(&col);
-                    let (scan_wrap, scan_btn) = make_squircle_button("Abrir escáner…", false, None);
+                    let (scan_wrap, scan_btn) = make_squircle_button(t("settings_printers.open_scanner_btn"), false, None);
                     scan_btn.connect_clicked(|_| {
                         let _ = Command::new("simple-scan").spawn();
                     });
@@ -1590,6 +1593,7 @@ mod tests {
 
     #[test]
     fn parse_lpstat_extracts_printers_uris_and_default() {
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         let sample = "\
 printer HP_LaserJet is idle.  enabled since Mon 24 Nov 2026
 printer Canon_Pixma disabled since Mon 24 Nov 2026 - Paused
@@ -1611,6 +1615,7 @@ device for Canon_Pixma: usb://Canon/PIXMA?serial=1234
 
     #[test]
     fn parse_scanimage_and_lpinfo_and_queue_sanitization_work() {
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         let scan_sample =
             "device `escl:http://192.168.1.40:80' is a HP LaserJet MFP flatbed scanner\n";
         let scanners = parse_scanimage_output(scan_sample);

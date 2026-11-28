@@ -9,6 +9,7 @@ use malus_de_common::config::{
     titlebar_double_click_gtk_action, AppSwitcherStyle, DesktopDockConfig, DesktopIconsConfig,
     DockConfig, DockPosition, HotCornerAction, InputConfig,
 };
+use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
@@ -21,25 +22,54 @@ use crate::wifi_pane::{
     WIFI_CARD_SQUIRCLE_RADIUS,
 };
 
-const POSITION_OPTIONS: [&str; 3] = ["Abajo", "Izquierda", "Derecha"];
-const MINIMIZE_OPTIONS: [&str; 2] = ["Efecto Aladino", "Efecto de escala"];
-const DBLCLICK_OPTIONS: [&str; 3] = ["Zoom", "Minimizar", "No hacer nada"];
-const CLICK_WALLPAPER_OPTIONS: [&str; 2] = ["Siempre", "Sólo en el organizador visual"];
-const APP_WINDOWS_OPTIONS: [&str; 2] = ["Todas a la vez", "Una a la vez"];
-const DIM_WIDGETS_OPTIONS: [&str; 3] = ["Automáticamente", "Siempre", "Nunca"];
-const PREFER_TABS_OPTIONS: [&str; 3] = ["Nunca", "Al abrir documentos", "En pantalla completa"];
-const SWITCHER_OPTIONS: [&str; 2] = [
-    "Tarjetas en cascada (Predeterminado)",
-    "Barra clásica de iconos",
+const POSITION_OPTION_KEYS: [&str; 3] = [
+    "settings_dock.pos_bottom",
+    "settings_dock.pos_left",
+    "settings_dock.pos_right",
+];
+const MINIMIZE_OPTION_KEYS: [&str; 2] = [
+    "settings_dock.minimize_genie",
+    "settings_dock.minimize_scale",
+];
+const DBLCLICK_OPTION_KEYS: [&str; 3] = [
+    "settings_dock.dblclick_zoom",
+    "settings_dock.dblclick_minimize",
+    "settings_dock.dblclick_none",
+];
+const CLICK_WALLPAPER_OPTION_KEYS: [&str; 2] = [
+    "settings_dock.click_wp_always",
+    "settings_dock.click_wp_stage",
+];
+const APP_WINDOWS_OPTION_KEYS: [&str; 2] = [
+    "settings_dock.app_win_all",
+    "settings_dock.app_win_one",
+];
+const DIM_WIDGETS_OPTION_KEYS: [&str; 3] = [
+    "settings_dock.dim_auto",
+    "settings_dock.dim_always",
+    "settings_dock.dim_never",
+];
+const PREFER_TABS_OPTION_KEYS: [&str; 3] = [
+    "settings_dock.tabs_never",
+    "settings_dock.tabs_always_docs",
+    "settings_dock.tabs_fullscreen",
+];
+const SWITCHER_OPTION_KEYS: [&str; 2] = [
+    "settings_dock.switcher_deck",
+    "settings_dock.switcher_classic",
 ];
 
 const HOT_CORNER_LABELS: [(HotCornerAction, &str); 5] = [
-    (HotCornerAction::None, "—"),
-    (HotCornerAction::MissionControl, "Mission Control"),
-    (HotCornerAction::NotificationCenter, "Centro de notificaciones"),
-    (HotCornerAction::ShowDesktop, "Escritorio"),
-    (HotCornerAction::LockScreen, "Bloquear pantalla"),
+    (HotCornerAction::None, "settings_dock.hc_none"),
+    (HotCornerAction::MissionControl, "settings_dock.hc_mission_control"),
+    (HotCornerAction::NotificationCenter, "settings_dock.hc_notif_center"),
+    (HotCornerAction::ShowDesktop, "settings_dock.hc_desktop"),
+    (HotCornerAction::LockScreen, "settings_dock.hc_lock_screen"),
 ];
+
+fn localized_options(keys: &[&str]) -> Vec<&'static str> {
+    keys.iter().map(|k| t(k)).collect()
+}
 
 fn save_dock_and_reload(cfg: &DockConfig) {
     let _ = cfg.save();
@@ -125,7 +155,7 @@ pub fn create_dock_pane(
     // ========================================================================
     pane.append(
         &Label::builder()
-            .label("Dock")
+            .label(t("settings_dock.section_dock"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -148,7 +178,7 @@ pub fn create_dock_pane(
         .build();
     size_col.append(
         &Label::builder()
-            .label("Tamaño")
+            .label(t("settings_dock.size_label"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -168,8 +198,8 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider"])
         .hexpand(true)
         .build();
-    size_slider.add_mark(36.0, gtk4::PositionType::Bottom, Some("Chico"));
-    size_slider.add_mark(96.0, gtk4::PositionType::Bottom, Some("Grande"));
+    size_slider.add_mark(36.0, gtk4::PositionType::Bottom, Some(t("settings_dock.size_small")));
+    size_slider.add_mark(96.0, gtk4::PositionType::Bottom, Some(t("settings_dock.size_large")));
     {
         let dc = dock_cfg.clone();
         let sc = syncing.clone();
@@ -202,7 +232,7 @@ pub fn create_dock_pane(
         .build();
     mag_col.append(
         &Label::builder()
-            .label("Ampliación")
+            .label(t("settings_dock.magnification_label"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -224,9 +254,9 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider"])
         .hexpand(true)
         .build();
-    mag_slider.add_mark(0.0, gtk4::PositionType::Bottom, Some("Desactivada"));
-    mag_slider.add_mark(16.0, gtk4::PositionType::Bottom, Some("Chica"));
-    mag_slider.add_mark(48.0, gtk4::PositionType::Bottom, Some("Grande"));
+    mag_slider.add_mark(0.0, gtk4::PositionType::Bottom, Some(t("settings_dock.mag_off")));
+    mag_slider.add_mark(16.0, gtk4::PositionType::Bottom, Some(t("settings_dock.mag_small")));
+    mag_slider.add_mark(48.0, gtk4::PositionType::Bottom, Some(t("settings_dock.mag_large")));
     {
         let dc = dock_cfg.clone();
         let sc = syncing.clone();
@@ -267,10 +297,11 @@ pub fn create_dock_pane(
 
     // Posición del Dock
     let pos_idx = position_to_idx(dock_cfg.borrow().position);
+    let pos_opts = localized_options(&POSITION_OPTION_KEYS);
     let (pos_row, set_pos) = build_dropdown_row(
-        "Posición del Dock en la pantalla",
+        t("settings_dock.position_label"),
         None,
-        &POSITION_OPTIONS,
+        &pos_opts,
         pos_idx,
         {
             let dc = dock_cfg.clone();
@@ -297,10 +328,11 @@ pub fn create_dock_pane(
 
     // Animación al minimizar
     let min_anim_idx = if dock_cfg.borrow().genie_effect { 0 } else { 1 };
+    let min_opts = localized_options(&MINIMIZE_OPTION_KEYS);
     let (min_anim_row, set_min_anim) = build_dropdown_row(
-        "Animación al minimizar ventanas",
+        t("settings_dock.minimize_anim_label"),
         None,
-        &MINIMIZE_OPTIONS,
+        &min_opts,
         min_anim_idx,
         {
             let dc = dock_cfg.clone();
@@ -322,10 +354,11 @@ pub fn create_dock_pane(
     dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     // Doble clic en barra de título
+    let dbl_opts = localized_options(&DBLCLICK_OPTION_KEYS);
     let (dbl_row, set_dbl) = build_dropdown_row(
-        "Acción al hacer doble clic en barra de título de ventana",
+        t("settings_dock.dblclick_label"),
         None,
-        &DBLCLICK_OPTIONS,
+        &dbl_opts,
         dock_cfg.borrow().titlebar_double_click_action as usize,
         {
             let dc = dock_cfg.clone();
@@ -358,10 +391,11 @@ pub fn create_dock_pane(
         AppSwitcherStyle::Deck => 0,
         AppSwitcherStyle::Classic => 1,
     };
+    let switcher_opts = localized_options(&SWITCHER_OPTION_KEYS);
     let (switcher_row, set_switcher) = build_dropdown_row(
-        "Selector de aplicaciones (Alt+Tab)",
+        t("settings_dock.switcher_label"),
         None,
-        &SWITCHER_OPTIONS,
+        &switcher_opts,
         sw_idx,
         {
             let dc = dock_cfg.clone();
@@ -391,7 +425,7 @@ pub fn create_dock_pane(
 
     // Efecto Hoyo negro para cerrar
     let (black_hole_row, black_hole_sw) = build_switch_row(
-        "Efecto Hoyo negro para cerrar",
+        t("settings_dock.black_hole_label"),
         None,
         dd_cfg.borrow().black_hole_close_effect,
         {
@@ -415,7 +449,7 @@ pub fn create_dock_pane(
 
     // Minimizar en el icono de la aplicación
     let (min_icon_row, min_icon_sw) = build_switch_row(
-        "Minimizar ventanas en el ícono de la aplicación",
+        t("settings_dock.minimize_to_icon_label"),
         None,
         dock_cfg.borrow().minimize_to_app_icon,
         {
@@ -446,22 +480,22 @@ pub fn create_dock_pane(
         fn(&mut DockConfig, bool),
     ); 4] = [
         (
-            "Ocultar y mostrar el Dock automáticamente",
+            t("settings_dock.auto_hide_label"),
             |c| c.auto_hide,
             |c, v| c.auto_hide = v,
         ),
         (
-            "Animar apertura de aplicaciones",
+            t("settings_dock.animate_opening_label"),
             |c| c.animate_opening,
             |c, v| c.animate_opening = v,
         ),
         (
-            "Mostrar indicadores en las aplicaciones abiertas",
+            t("settings_dock.show_indicators_label"),
             |c| c.show_indicators,
             |c, v| c.show_indicators = v,
         ),
         (
-            "Mostrar apps recientes y sugeridas en el Dock",
+            t("settings_dock.show_recent_label"),
             |c| c.show_recent_apps,
             |c, v| c.show_recent_apps = v,
         ),
@@ -498,7 +532,7 @@ pub fn create_dock_pane(
     // ========================================================================
     pane.append(
         &Label::builder()
-            .label("Escritorio y Organizador visual")
+            .label(t("settings_dock.section_desktop_stage"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -507,10 +541,10 @@ pub fn create_dock_pane(
 
     let desk_card1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (show_items_row, chk_items_desk, chk_items_sm) = build_dual_checkbox_row(
-        "Mostrar elementos",
-        "En el escritorio",
+        t("settings_dock.show_items_label"),
+        t("settings_dock.on_desktop"),
         DesktopIconsConfig::load().show_icons,
-        "En el organizador visual",
+        t("settings_dock.in_stage_manager"),
         dd_cfg.borrow().show_items_in_stage_manager,
         {
             let ddc = dd_cfg.clone();
@@ -548,10 +582,11 @@ pub fn create_dock_pane(
     desk_card1.append(&show_items_row);
     desk_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
+    let click_wp_opts = localized_options(&CLICK_WALLPAPER_OPTION_KEYS);
     let (click_wp_row, set_click_wp) = build_dropdown_row(
-        "Hacer clic en el fondo de pantalla para mostrar el escritorio",
-        Some("Haz clic en el fondo de pantalla para apartar las ventanas y mostrar los elementos y widgets del escritorio."),
-        &CLICK_WALLPAPER_OPTIONS,
+        t("settings_dock.click_wallpaper_label"),
+        Some(t("settings_dock.click_wallpaper_sub")),
+        &click_wp_opts,
         dd_cfg.borrow().click_wallpaper_shows_desktop as usize,
         {
             let ddc = dd_cfg.clone();
@@ -575,8 +610,8 @@ pub fn create_dock_pane(
     // Organizador visual Card 2
     let desk_card2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (sm_row, sm_sw) = build_switch_row(
-        "Organizador visual",
-        Some("El organizador visual acomoda tus ventanas recientes en una sola franja para reducir el desorden y ofrecer un acceso más rápido."),
+        t("settings_dock.stage_manager_label"),
+        Some(t("settings_dock.stage_manager_sub")),
         dd_cfg.borrow().stage_manager_enabled,
         {
             let ddc = dd_cfg.clone();
@@ -599,7 +634,7 @@ pub fn create_dock_pane(
     desk_card2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let (sm_rec_row, sm_rec_sw) = build_switch_row(
-        "Mostrar apps recientes en el organizador visual",
+        t("settings_dock.stage_recent_apps"),
         None,
         dd_cfg.borrow().stage_manager_recent_apps,
         {
@@ -621,10 +656,11 @@ pub fn create_dock_pane(
     desk_card2.append(&sm_rec_row);
     desk_card2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
+    let app_win_opts = localized_options(&APP_WINDOWS_OPTION_KEYS);
     let (sm_win_row, set_sm_win) = build_dropdown_row(
-        "Mostrar las ventanas de una app",
+        t("settings_dock.stage_app_windows"),
         None,
-        &APP_WINDOWS_OPTIONS,
+        &app_win_opts,
         dd_cfg.borrow().stage_manager_app_windows as usize,
         {
             let ddc = dd_cfg.clone();
@@ -655,7 +691,7 @@ pub fn create_dock_pane(
         .build();
     widgets_hdr.append(
         &Label::builder()
-            .label("Widgets")
+            .label(t("settings_dock.section_widgets"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -665,10 +701,10 @@ pub fn create_dock_pane(
 
     let widgets_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (w_show_row, chk_w_desk, chk_w_sm) = build_dual_checkbox_row(
-        "Mostrar widgets",
-        "En el escritorio",
+        t("settings_dock.show_widgets_label"),
+        t("settings_dock.on_desktop"),
         dd_cfg.borrow().widgets_on_desktop,
-        "En el organizador visual",
+        t("settings_dock.in_stage_manager"),
         dd_cfg.borrow().widgets_in_stage_manager,
         {
             let ddc = dd_cfg.clone();
@@ -702,10 +738,11 @@ pub fn create_dock_pane(
     widgets_card.append(&w_show_row);
     widgets_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
+    let dim_opts = localized_options(&DIM_WIDGETS_OPTION_KEYS);
     let (dim_row, set_dim) = build_dropdown_row(
-        "Atenuar widgets en el escritorio",
+        t("settings_dock.dim_widgets_label"),
         None,
-        &DIM_WIDGETS_OPTIONS,
+        &dim_opts,
         dd_cfg.borrow().dim_widgets_on_desktop as usize,
         {
             let ddc = dd_cfg.clone();
@@ -738,7 +775,7 @@ pub fn create_dock_pane(
     let browser_ids: Vec<String> = browsers.iter().map(|(_, id, _)| id.clone()).collect();
     let browser_icons: Vec<String> = browsers.iter().map(|(_, _, ic)| ic.clone()).collect();
     let (browser_row, _set_browser) = build_browser_selector_row(
-        "Navegador predeterminado",
+        t("settings_dock.default_browser_label"),
         &browser_names,
         &browser_icons,
         initial_browser_idx,
@@ -759,7 +796,7 @@ pub fn create_dock_pane(
     // ========================================================================
     pane.append(
         &Label::builder()
-            .label("Ventanas")
+            .label(t("settings_dock.section_windows"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -767,10 +804,11 @@ pub fn create_dock_pane(
     );
 
     let win_card1 = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let tabs_opts = localized_options(&PREFER_TABS_OPTION_KEYS);
     let (tabs_row, set_tabs) = build_dropdown_row(
-        "Utilizar pestañas al abrir documentos",
+        t("settings_dock.prefer_tabs_label"),
         None,
-        &PREFER_TABS_OPTIONS,
+        &tabs_opts,
         dd_cfg.borrow().prefer_tabs_mode as usize,
         {
             let ddc = dd_cfg.clone();
@@ -793,7 +831,7 @@ pub fn create_dock_pane(
     win_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let (ask_row, ask_sw) = build_switch_row(
-        "Preguntar si se guardan los cambios al cerrar los documentos",
+        t("settings_dock.ask_keep_changes_label"),
         None,
         dd_cfg.borrow().ask_to_keep_changes,
         {
@@ -817,8 +855,8 @@ pub fn create_dock_pane(
     win_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let (close_q_row, close_q_sw) = build_switch_row(
-        "Cerrar ventanas al salir de una app",
-        Some("Si se activa, las ventanas y documentos abiertos no se restaurarán cuando se vuelva a abrir una app."),
+        t("settings_dock.close_on_quit_label"),
+        Some(t("settings_dock.close_on_quit_sub")),
         dd_cfg.borrow().close_windows_on_quit,
         {
             let ddc = dd_cfg.clone();
@@ -848,22 +886,22 @@ pub fn create_dock_pane(
         fn(&mut DesktopDockConfig, bool),
     ); 4] = [
         (
-            "Arrastrar ventanas al borde izquierdo o derecho de la pantalla para disponerlas en mosaico",
+            t("settings_dock.drag_edges_tile"),
             |c| c.drag_to_edges_tile,
             |c, v| c.drag_to_edges_tile = v,
         ),
         (
-            "Arrastrar ventanas a la barra de menús para llenar la pantalla",
+            t("settings_dock.drag_top_maximize"),
             |c| c.drag_to_top_maximize,
             |c, v| c.drag_to_top_maximize = v,
         ),
         (
-            "Mantener presionada la tecla ⌥ al arrastrar las ventanas para disponerlas en mosaico",
+            t("settings_dock.option_drag_tile"),
             |c| c.option_drag_tile,
             |c, v| c.option_drag_tile = v,
         ),
         (
-            "Usar márgenes para ventanas en mosaico",
+            t("settings_dock.tiled_margins"),
             |c| c.tiled_windows_have_margins,
             |c, v| c.tiled_windows_have_margins = v,
         ),
@@ -905,14 +943,14 @@ pub fn create_dock_pane(
         .build();
     mc_hdr.append(
         &Label::builder()
-            .label("Mission Control")
+            .label(t("settings_dock.section_mission_control"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
     );
     mc_hdr.append(
         &Label::builder()
-            .label("Mission Control muestra una visualización unificada de todas las ventanas abiertas y las miniaturas de las apps que están en pantalla completa.")
+            .label(t("settings_dock.mc_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -927,27 +965,27 @@ pub fn create_dock_pane(
         fn(&mut DesktopDockConfig, bool),
     ); 5] = [
         (
-            "Reordenar Spaces automáticamente en función del uso más reciente",
+            t("settings_dock.mc_auto_rearrange"),
             |c| c.mc_auto_rearrange_spaces,
             |c, v| c.mc_auto_rearrange_spaces = v,
         ),
         (
-            "Al cambiar de aplicación, ir a un Space con ventanas abiertas de esa aplicación",
+            t("settings_dock.mc_switch_to_space"),
             |c| c.mc_switch_to_space_with_app,
             |c, v| c.mc_switch_to_space_with_app = v,
         ),
         (
-            "Agrupar ventanas por aplicación",
+            t("settings_dock.mc_group_by_app"),
             |c| c.mc_group_windows_by_app,
             |c, v| c.mc_group_windows_by_app = v,
         ),
         (
-            "Las pantallas tienen Spaces separados",
+            t("settings_dock.mc_separate_spaces"),
             |c| c.mc_displays_have_separate_spaces,
             |c, v| c.mc_displays_have_separate_spaces = v,
         ),
         (
-            "Arrastrar ventanas a la parte superior de la pantalla para abrir Mission Control",
+            t("settings_dock.mc_drag_top_expose"),
             |c| c.mc_drag_to_top_for_expose,
             |c, v| c.mc_drag_to_top_for_expose = v,
         ),
@@ -988,12 +1026,11 @@ pub fn create_dock_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (shortcuts_wrap, shortcuts_btn) = make_squircle_button("Atajos...", false, None);
+    let (shortcuts_wrap, shortcuts_btn) =
+        make_squircle_button(t("settings_dock.btn_shortcuts"), false, None);
     let (hot_corners_wrap, hot_corners_btn) =
-        make_squircle_button("Esquinas activas...", false, None);
-    let (help_wrap, _) = make_help_circle_button(
-        "Configura el tamaño, posición y comportamiento del Dock, la vista de ventanas en mosaico y las esquinas activas.",
-    );
+        make_squircle_button(t("settings_dock.btn_hot_corners"), false, None);
+    let (help_wrap, _) = make_help_circle_button(t("settings_dock.help_tooltip"));
     footer.append(&shortcuts_wrap);
     footer.append(&hot_corners_wrap);
     footer.append(&help_wrap);
@@ -1344,7 +1381,7 @@ fn open_shortcuts_dialog(parent: &ApplicationWindow, navigate: &Rc<dyn Fn(&str)>
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Atajos de Escritorio y Mission Control")
+        .title(t("settings_dock.dlg_shortcuts_title"))
         .default_width(440)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
@@ -1360,12 +1397,12 @@ fn open_shortcuts_dialog(parent: &ApplicationWindow, navigate: &Rc<dyn Fn(&str)>
 
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let entries = [
-        ("Mission Control", "Ctrl + ↑"),
-        ("Ventanas de aplicación", "Ctrl + ↓"),
-        ("Cambiar de espacio", "Ctrl + ← / →"),
-        ("Canopy", "⌘ + Espacio"),
-        ("Ordenamiento en mosaico", "⌘ + Y"),
-        ("Bloquear pantalla", "Ctrl + ⌘ + Q"),
+        (t("settings_dock.sc_mission_control"), "Ctrl + ↑"),
+        (t("settings_dock.sc_app_windows"), "Ctrl + ↓"),
+        (t("settings_dock.sc_switch_space"), "Ctrl + ← / →"),
+        (t("settings_dock.sc_canopy"), t("settings_dock.sc_canopy_keys")),
+        (t("settings_dock.sc_window_tiling"), "⌘ + Y"),
+        (t("settings_dock.sc_lock_screen"), "Ctrl + ⌘ + Q"),
     ];
     for (idx, (label, keys)) in entries.iter().enumerate() {
         if idx > 0 {
@@ -1400,14 +1437,14 @@ fn open_shortcuts_dialog(parent: &ApplicationWindow, navigate: &Rc<dyn Fn(&str)>
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (kb_wrap, kb_btn) = make_squircle_button("Ir a Teclado...", false, None);
+    let (kb_wrap, kb_btn) = make_squircle_button(t("settings_dock.btn_go_keyboard"), false, None);
     let dlg_nav = dialog.clone();
     let nav_c = navigate.clone();
     kb_btn.connect_clicked(move |_| {
         crate::close_attached_modal(&dlg_nav);
         nav_c("keyboard");
     });
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     let dlg_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));
     btn_row.append(&kb_wrap);
@@ -1431,7 +1468,7 @@ fn open_hot_corners_dialog(parent: &ApplicationWindow) {
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Esquinas activas")
+        .title(t("settings_dock.dlg_hot_corners_title"))
         .default_width(460)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
@@ -1447,7 +1484,7 @@ fn open_hot_corners_dialog(parent: &ApplicationWindow) {
 
     vbox.append(
         &Label::builder()
-            .label("Asigna una acción al mover el cursor a cada esquina de la pantalla.")
+            .label(t("settings_dock.dlg_hot_corners_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1456,7 +1493,7 @@ fn open_hot_corners_dialog(parent: &ApplicationWindow) {
 
     let input_cfg = Rc::new(RefCell::new(InputConfig::load()));
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let corner_opts: Vec<&str> = HOT_CORNER_LABELS.iter().map(|(_, l)| *l).collect();
+    let corner_opts: Vec<&str> = HOT_CORNER_LABELS.iter().map(|(_, k)| t(k)).collect();
 
     let corners: [(
         &str,
@@ -1464,22 +1501,22 @@ fn open_hot_corners_dialog(parent: &ApplicationWindow) {
         fn(&mut InputConfig, HotCornerAction),
     ); 4] = [
         (
-            "Esquina superior izquierda",
+            t("settings_dock.corner_top_left"),
             |c| c.hot_corners.top_left,
             |c, a| c.hot_corners.top_left = a,
         ),
         (
-            "Esquina superior derecha",
+            t("settings_dock.corner_top_right"),
             |c| c.hot_corners.top_right,
             |c, a| c.hot_corners.top_right = a,
         ),
         (
-            "Esquina inferior izquierda",
+            t("settings_dock.corner_bottom_left"),
             |c| c.hot_corners.bottom_left,
             |c, a| c.hot_corners.bottom_left = a,
         ),
         (
-            "Esquina inferior derecha",
+            t("settings_dock.corner_bottom_right"),
             |c| c.hot_corners.bottom_right,
             |c, a| c.hot_corners.bottom_right = a,
         ),
@@ -1510,7 +1547,7 @@ fn open_hot_corners_dialog(parent: &ApplicationWindow) {
 
     vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     ok_wrap.set_halign(Align::End);
     let dlg_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));

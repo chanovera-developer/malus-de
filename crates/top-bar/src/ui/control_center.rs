@@ -7,6 +7,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::config::{ControlCenterConfig, ControlWidgetKind};
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{GlassRegion, IpcClient, IpcMessage};
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
@@ -126,7 +127,7 @@ pub fn set_auto_tiling_cc_state(enabled: bool) {
 pub fn create_control_center_widget() -> ToggleButton {
     let toggle_btn = ToggleButton::builder()
         .css_classes(["control-center-toggle", "topbar-btn"])
-        .tooltip_text("Centro de Control")
+        .tooltip_text(t("control_center.title"))
         .has_frame(false)
         .build();
 
@@ -220,7 +221,7 @@ fn sync_cc_top_margin(cc_window: &Window) {
 
 fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Application>) {
     let mut win_builder = Window::builder()
-        .title("Centro de Control")
+        .title(t("control_center.title"))
         .decorated(false)
         .resizable(false)
         .css_classes(["cc-floating-window"]);
@@ -265,16 +266,25 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     // Construcción de los 11 controles visibles (todos con bordes squircle n=4.2)
     // ==========================================
     let (wifi_inner, wifi_power_btn, wifi_nav_btn, wifi_icon, wifi_sub) =
-        create_tahoe_connectivity_pill("network-wireless-symbolic", "Wi-Fi", "Buscando...", true);
+        create_tahoe_connectivity_pill(
+            "network-wireless-symbolic",
+            t("tray.wifi"),
+            t("control_center.searching"),
+            true,
+        );
     let wifi_surface = wrap_squircle_glass_container(&wifi_inner, CC_TILE_SQUIRCLE_RADIUS);
-    let (bt_inner, bt_power_btn, bt_nav_btn, bt_icon, bt_sub) =
-        create_tahoe_connectivity_pill("bluetooth-active-symbolic", "Bluetooth", "Activado", true);
+    let (bt_inner, bt_power_btn, bt_nav_btn, bt_icon, bt_sub) = create_tahoe_connectivity_pill(
+        "bluetooth-active-symbolic",
+        t("tray.bluetooth"),
+        t("control_center.on"),
+        true,
+    );
     let bt_surface = wrap_squircle_glass_container(&bt_inner, CC_TILE_SQUIRCLE_RADIUS);
     let (airdrop_inner, airdrop_power_btn, airdrop_nav_btn, airdrop_icon, airdrop_sub) =
         create_tahoe_connectivity_pill(
             "network-wireless-hotspot-symbolic",
-            "AirDrop",
-            "Todos",
+            t("tray.airdrop_title"),
+            t("control_center.everyone"),
             false,
         );
     let airdrop_surface = wrap_squircle_glass_container(&airdrop_inner, CC_TILE_SQUIRCLE_RADIUS);
@@ -284,20 +294,22 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     let (stage_btn, stage_icon, stage_active_flag) = create_tahoe_circle_control(
         "view-paged-symbolic",
-        "Organizador visual / Auto-Tiling",
+        t("control_center.stage_manager_tooltip"),
     );
 
     let (mirror_btn, _, _) = create_tahoe_circle_control(
         "video-display-symbolic",
-        "Duplicar pantalla y disposición de monitores",
+        t("control_center.screen_mirroring_tooltip"),
     );
 
-    let (dark_btn, _, dark_state_flag) =
-        create_tahoe_circle_control("dark-mode-symbolic", "Modo oscuro / claro");
+    let (dark_btn, _, dark_state_flag) = create_tahoe_circle_control(
+        "dark-mode-symbolic",
+        t("control_center.dark_mode_tooltip"),
+    );
 
     let (desktop_btn, _, _) = create_tahoe_circle_control(
         "user-desktop-symbolic",
-        "Escritorio y Finder (Clic: Mostrar escritorio · Clic derecho: Branches)",
+        t("control_center.desktop_finder_tooltip"),
     );
 
     let (focus_btn, focus_icon_circle, focus_icon, focus_title, focus_sub) =
@@ -331,9 +343,9 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         .build();
     let link_icon_label = Label::builder()
         .label(if current_disp_cfg.linked_physical_1to1 {
-            "🔗 TrueSize 1:1"
+            t("control_center.truesize_linked_btn")
         } else {
-            "🔓 Escala Libre"
+            t("control_center.truesize_free_btn")
         })
         .build();
     link_btn.set_child(Some(&link_icon_label));
@@ -365,7 +377,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         .build();
 
     let edit_controls_lbl = Label::builder()
-        .label("Editar controles")
+        .label(t("control_center.edit_controls"))
         .css_classes(["cc-glass-edit-label"])
         .halign(Align::Center)
         .valign(Align::Center)
@@ -459,20 +471,20 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 btn_c.add_css_class("cc-tile-active");
                 circle_c.add_css_class("cc-focus-circle-active");
                 ico_c.set_icon_name(Some(&mode.icon));
-                title_c.set_label(&mode.name);
-                sub_c.set_label("Activado");
+                title_c.set_label(mode.display_name());
+                sub_c.set_label(t("control_center.on"));
             } else if is_focus_active() {
                 btn_c.add_css_class("cc-tile-active");
                 circle_c.add_css_class("cc-focus-circle-active");
                 ico_c.set_icon_name(Some("weather-clear-night-symbolic"));
-                title_c.set_label("No\nmolestar");
-                sub_c.set_label("Activado");
+                title_c.set_label(t("control_center.focus_dnd_multiline"));
+                sub_c.set_label(t("control_center.on"));
             } else {
                 btn_c.remove_css_class("cc-tile-active");
                 circle_c.remove_css_class("cc-focus-circle-active");
                 ico_c.set_icon_name(Some("weather-clear-night-symbolic"));
-                title_c.set_label("Enfoque");
-                sub_c.set_label("Desactivado");
+                title_c.set_label(t("control_center.focus_title"));
+                sub_c.set_label(t("control_center.off"));
             }
         })
     };
@@ -696,7 +708,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             .valign(Align::Start)
             .has_frame(false)
             .visible(false)
-            .tooltip_text("Quitar del Centro de Control")
+            .tooltip_text(t("control_center.remove_from_cc"))
             .build();
         overlay.add_overlay(&remove_btn);
 
@@ -1661,7 +1673,7 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
         .height_request(70)
         .valign(Align::Fill)
         .halign(Align::Fill)
-        .tooltip_text("Enfoque (Clic: elegir perfil · Clic derecho: alternar No molestar)")
+        .tooltip_text(t("control_center.focus_tooltip"))
         .build();
 
     let row = GtkBox::builder()
@@ -1698,14 +1710,14 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
         .build();
 
     let title_lbl = Label::builder()
-        .label("Enfoque")
+        .label(t("control_center.focus_title"))
         .css_classes(["cc-glass-title"])
         .xalign(0.0)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
 
     let sub_lbl = Label::builder()
-        .label("Desactivado")
+        .label(t("control_center.off"))
         .css_classes(["cc-glass-subtitle"])
         .xalign(0.0)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -1750,7 +1762,7 @@ fn create_focus_subview(
     let back_btn = Button::builder()
         .css_classes(["cc-back-btn"])
         .has_frame(false)
-        .tooltip_text("Volver")
+        .tooltip_text(t("control_center.back"))
         .build();
     back_btn.set_child(Some(&Image::from_icon_name("go-previous-symbolic")));
     {
@@ -1761,7 +1773,7 @@ fn create_focus_subview(
     }
 
     let title_lbl = Label::builder()
-        .label("Enfoque")
+        .label(t("control_center.focus_title"))
         .css_classes(["cc-subview-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -1780,7 +1792,7 @@ fn create_focus_subview(
     view_box.append(&Separator::new(Orientation::Horizontal));
 
     let settings_btn = Button::builder()
-        .label("Configuración de enfoque...")
+        .label(t("control_center.focus_settings"))
         .css_classes(["cc-footer-btn"])
         .has_frame(false)
         .halign(Align::Fill)
@@ -1812,13 +1824,16 @@ fn create_focus_subview(
             for mode in focus_cfg.modes {
                 let is_active = active_id.as_deref() == Some(mode.id.as_str());
                 let subtitle = if is_active {
-                    "Activado · Clic para desactivar".to_string()
+                    t("control_center.focus_active_sub").to_string()
                 } else if mode.schedule.enabled {
-                    format!("Horario {}", mode.schedule.summary_label())
+                    tf(
+                        "control_center.focus_schedule_sub",
+                        &[("schedule", &mode.schedule.summary_label())],
+                    )
                 } else if mode.allow_urgent {
-                    "Permite notificaciones urgentes".to_string()
+                    t("control_center.focus_urgent_sub").to_string()
                 } else {
-                    "Silencia todas las alertas".to_string()
+                    t("control_center.focus_silence_all_sub").to_string()
                 };
 
                 let row_btn = Button::builder()
@@ -1847,7 +1862,7 @@ fn create_focus_subview(
                     .build();
                 tcol.append(
                     &Label::builder()
-                        .label(&mode.name)
+                        .label(mode.display_name())
                         .css_classes(["cc-item-title"])
                         .xalign(0.0)
                         .build(),
@@ -1933,7 +1948,7 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
         .build();
 
     let title_lbl = Label::builder()
-        .label("Sin reproducción")
+        .label(t("control_center.not_playing"))
         .css_classes(["cc-glass-media-title"])
         .xalign(0.0)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -1964,7 +1979,7 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
     let prev_btn = Button::builder()
         .css_classes(["cc-glass-media-btn"])
         .has_frame(false)
-        .tooltip_text("Pista anterior")
+        .tooltip_text(t("control_center.prev_track"))
         .build();
     let prev_ico = Image::from_icon_name("media-skip-backward-symbolic");
     prev_ico.set_pixel_size(18);
@@ -1973,7 +1988,7 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
     let play_btn = Button::builder()
         .css_classes(["cc-glass-media-btn", "cc-glass-media-play"])
         .has_frame(false)
-        .tooltip_text("Reproducir / Pausar")
+        .tooltip_text(t("control_center.play_pause"))
         .build();
     let play_icon = Image::from_icon_name("media-playback-start-symbolic");
     play_icon.set_pixel_size(22);
@@ -1982,7 +1997,7 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
     let next_btn = Button::builder()
         .css_classes(["cc-glass-media-btn"])
         .has_frame(false)
-        .tooltip_text("Siguiente pista")
+        .tooltip_text(t("control_center.next_track"))
         .build();
     let next_ico = Image::from_icon_name("media-skip-forward-symbolic");
     next_ico.set_pixel_size(18);
@@ -2000,7 +2015,7 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
     let bus_c = current_bus.clone();
 
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
-        let t = t_c.clone();
+        let t_lbl_ref = t_c.clone();
         let a = a_c.clone();
         let pi = pi_c.clone();
         let bus = bus_c.clone();
@@ -2008,7 +2023,7 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
         glib::MainContext::default().spawn_local(async move {
             if let Some(media) = MprisService::get_current_media().await {
                 *bus.borrow_mut() = media.player_bus.clone();
-                t.set_label(&media.title);
+                t_lbl_ref.set_label(&media.title);
                 if media.artist.trim().is_empty() {
                     a.set_visible(false);
                 } else {
@@ -2022,7 +2037,7 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
                 }
             } else {
                 *bus.borrow_mut() = String::new();
-                t.set_label("Sin reproducción");
+                t_lbl_ref.set_label(t("control_center.not_playing"));
                 a.set_label("");
                 a.set_visible(false);
                 pi.set_icon_name(Some("media-playback-start-symbolic"));
@@ -2074,7 +2089,7 @@ fn create_tahoe_display_slider_pill(
         .build();
 
     let title = Label::builder()
-        .label("Pantalla")
+        .label(t("control_center.display_title"))
         .css_classes(["cc-glass-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -2147,7 +2162,7 @@ fn create_tahoe_sound_slider_pill() -> (
         .build();
 
     let title = Label::builder()
-        .label("Sonido")
+        .label(t("control_center.sound_title"))
         .css_classes(["cc-glass-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -2172,7 +2187,7 @@ fn create_tahoe_sound_slider_pill() -> (
         .css_classes(["cc-glass-inline-icon-btn"])
         .has_frame(false)
         .valign(Align::Center)
-        .tooltip_text("Silenciar / Reactivar audio")
+        .tooltip_text(t("control_center.sound_mute_tooltip"))
         .build();
     let low_ico = Image::from_icon_name("audio-volume-low-symbolic");
     low_ico.set_pixel_size(16);
@@ -2196,7 +2211,7 @@ fn create_tahoe_sound_slider_pill() -> (
         .width_request(30)
         .height_request(30)
         .valign(Align::Center)
-        .tooltip_text("Salidas de audio y mezclador por aplicación")
+        .tooltip_text(t("control_center.sound_outputs_tooltip"))
         .build();
     let out_ico = Image::from_icon_name("audio-card-symbolic");
     out_ico.set_pixel_size(15);
@@ -2242,7 +2257,7 @@ fn create_airdrop_subview(
     let back_btn = Button::builder()
         .css_classes(["cc-back-btn"])
         .has_frame(false)
-        .tooltip_text("Volver")
+        .tooltip_text(t("control_center.back"))
         .build();
     let back_icon = Image::from_icon_name("go-previous-symbolic");
     back_btn.set_child(Some(&back_icon));
@@ -2253,7 +2268,7 @@ fn create_airdrop_subview(
     });
 
     let title_lbl = Label::builder()
-        .label("AirDrop")
+        .label(t("tray.airdrop_title"))
         .css_classes(["cc-subview-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -2264,9 +2279,7 @@ fn create_airdrop_subview(
     view_box.append(&header);
 
     let desc_lbl = Label::builder()
-        .label(
-            "Comparte archivos vía AirDrop nativo (AWDL/owly) con MacBook, iPhone o iPad cercanos.",
-        )
+        .label(t("tray.airdrop_desc"))
         .css_classes(["cc-airdrop-desc"])
         .wrap(true)
         .xalign(0.0)
@@ -2274,7 +2287,7 @@ fn create_airdrop_subview(
     view_box.append(&desc_lbl);
 
     let status_lbl = Label::builder()
-        .label("Consultando estado del motor AirDrop...")
+        .label(t("tray.airdrop_checking"))
         .css_classes(["cc-item-subtitle"])
         .wrap(true)
         .xalign(0.0)
@@ -2283,11 +2296,11 @@ fn create_airdrop_subview(
 
     // Opciones de visibilidad
     let (row_off, check_off) =
-        create_airdrop_option_row("No recibir", "Desactiva AWDL y mantiene tu Wi-Fi normal");
+        create_airdrop_option_row(t("tray.airdrop_off"), t("tray.airdrop_off_sub"));
     let (row_contacts, check_contacts) =
-        create_airdrop_option_row("Solo contactos", "Requiere Apple ID (inactivo en Linux)");
+        create_airdrop_option_row(t("tray.airdrop_contacts"), t("tray.airdrop_contacts_sub"));
     let (row_everyone, check_everyone) =
-        create_airdrop_option_row("Todos durante 10 min", "Activa awdl0 y recibe en Descargas");
+        create_airdrop_option_row(t("tray.airdrop_everyone"), t("tray.airdrop_everyone_sub"));
 
     view_box.append(&row_off);
     view_box.append(&row_contacts);
@@ -2309,16 +2322,16 @@ fn create_airdrop_subview(
 
     let scan_btn = Button::builder()
         .css_classes(["cc-airdrop-sim-btn"])
-        .label("🔍 Buscar")
+        .label(t("tray.airdrop_scan"))
         .has_frame(false)
-        .tooltip_text("Buscar dispositivos Apple cercanos en awdl0")
+        .tooltip_text(t("control_center.airdrop_scan_tooltip"))
         .build();
 
     let send_btn = Button::builder()
         .css_classes(["cc-airdrop-sim-btn"])
-        .label("📤 Enviar archivo")
+        .label(t("tray.airdrop_send"))
         .has_frame(false)
-        .tooltip_text("Seleccionar un archivo y enviarlo por AirDrop")
+        .tooltip_text(t("control_center.airdrop_send_tooltip"))
         .build();
 
     actions_row.append(&scan_btn);
@@ -2329,7 +2342,7 @@ fn create_airdrop_subview(
     let footer_sep = Separator::new(Orientation::Horizontal);
     let downloads_btn = Button::builder()
         .css_classes(["cc-footer-btn"])
-        .label("Abrir carpeta Descargas...")
+        .label(t("tray.airdrop_open_downloads"))
         .has_frame(false)
         .build();
 
@@ -2400,8 +2413,8 @@ fn create_airdrop_subview(
     let pop_scan = popover.clone();
     scan_btn.connect_clicked(move |btn| {
         btn.set_sensitive(false);
-        btn.set_label("⏳ Buscando...");
-        st_scan.set_label("Buscando MacBook / iPhone cercanos vía AWDL...");
+        btn.set_label(t("tray.airdrop_scanning"));
+        st_scan.set_label(t("tray.airdrop_searching_peers"));
         let btn_c = btn.clone();
         let st_c = st_scan.clone();
         let pb_c = pb_scan.clone();
@@ -2409,12 +2422,15 @@ fn create_airdrop_subview(
         glib::MainContext::default().spawn_local(async move {
             let peers = scan_airdrop_peers_cc_dbus(6).await;
             btn_c.set_sensitive(true);
-            btn_c.set_label("🔍 Buscar");
+            btn_c.set_label(t("tray.airdrop_scan"));
             populate_airdrop_peers_cc(&pb_c, &peers, &pop_peer);
             if peers.is_empty() {
-                st_c.set_label("Sin dispositivos encontrados. Asegúrate de tener 'Todos durante 10 min' activo aquí y en tu Mac.");
+                st_c.set_label(t("tray.airdrop_no_peers"));
             } else {
-                st_c.set_label(&format!("{} dispositivo(s) encontrado(s). Haz clic para enviar.", peers.len()));
+                st_c.set_label(&tf(
+                    "control_center.airdrop_peers_found",
+                    &[("count", &peers.len().to_string())],
+                ));
             }
         });
     });
@@ -2453,7 +2469,7 @@ fn create_airdrop_subview(
             } else {
                 let mode = get_airdrop_mode_dbus().await;
                 sel(&mode);
-                st.set_label("malus-de-link no disponible en D-Bus.");
+                st.set_label(t("tray.airdrop_dbus_unavailable"));
             }
         });
     });
@@ -2486,9 +2502,7 @@ fn create_airdrop_subview(
     let st_every = status_lbl.clone();
     row_everyone.connect_clicked(move |_| {
         sel_every("everyone");
-        st_every.set_label(
-            "Levantando radio AWDL (awdl0)... En Intel AX210 el Wi-Fi se pausa temporalmente.",
-        );
+        st_every.set_label(t("tray.airdrop_starting_radio"));
         let r = ref_every.clone();
         glib::MainContext::default().spawn_local(async move {
             set_airdrop_mode_dbus("everyone").await;
@@ -2515,7 +2529,7 @@ fn format_airdrop_status_cc(v: &serde_json::Value) -> String {
         }
     }
     match radio_state {
-        "starting" => format!("⏳ Iniciando awdl0 en {}...", station),
+        "starting" => tf("tray.airdrop_status_starting", &[("station", station)]),
         "active" => {
             let name = v["device_name"].as_str().unwrap_or("Malus DE");
             let time_part = if rem > 0 {
@@ -2523,21 +2537,21 @@ fn format_airdrop_status_cc(v: &serde_json::Value) -> String {
             } else {
                 String::new()
             };
-            format!("🟢 Activo como '{}' en awdl0{}", name, time_part)
+            tf(
+                "tray.airdrop_status_active",
+                &[("name", name), ("time", &time_part)],
+            )
         }
-        "error" => "❌ Error activando radio AWDL.".to_string(),
+        "error" => t("tray.airdrop_status_error").to_string(),
         _ => {
             if hw_ready {
                 if rmode == "exclusive" {
-                    format!(
-                        "Listo ({} · modo exclusivo: pausa Wi-Fi al activar)",
-                        station
-                    )
+                    tf("tray.airdrop_status_ready_exclusive", &[("station", station)])
                 } else {
-                    format!("Listo ({} · modo compartido)", station)
+                    tf("tray.airdrop_status_ready_shared", &[("station", station)])
                 }
             } else {
-                "⚠️ Motor owly/hardware AWDL no listo.".to_string()
+                t("tray.airdrop_status_not_ready").to_string()
             }
         }
     }
@@ -2557,7 +2571,7 @@ fn populate_airdrop_peers_cc(
     }
     peers_box.set_visible(true);
     let hdr = Label::builder()
-        .label("Dispositivos cercanos (clic para enviar):")
+        .label(t("tray.airdrop_nearby_header"))
         .css_classes(["cc-item-subtitle"])
         .xalign(0.0)
         .build();
@@ -2565,7 +2579,7 @@ fn populate_airdrop_peers_cc(
 
     for (id, name, addr) in peers {
         let subtitle = if addr.is_empty() {
-            "Enviar archivo vía AirDrop".to_string()
+            t("tray.airdrop_send_via").to_string()
         } else {
             format!("AWDL · {}", addr)
         };
@@ -2582,7 +2596,7 @@ fn populate_airdrop_peers_cc(
 
 fn pick_and_send_airdrop_file_cc(target: String) {
     let dialog = gtk4::FileDialog::builder()
-        .title("Enviar archivo por AirDrop")
+        .title(t("tray.airdrop_file_dialog_title"))
         .build();
     dialog.open(
         None::<&gtk4::Window>,
@@ -2734,21 +2748,21 @@ fn update_airdrop_ui_mode(btn: &Button, icon: &Image, sub: &Label, mode: &str) {
             if let Some(icon_box) = icon.parent() {
                 icon_box.add_css_class("cc-icon-circle-active");
             }
-            sub.set_label("Solo contactos");
+            sub.set_label(t("control_center.contacts_only"));
         }
         "everyone" => {
             btn.add_css_class("cc-tile-active");
             if let Some(icon_box) = icon.parent() {
                 icon_box.add_css_class("cc-icon-circle-active");
             }
-            sub.set_label("Todos");
+            sub.set_label(t("control_center.everyone"));
         }
         _ => {
             btn.remove_css_class("cc-tile-active");
             if let Some(icon_box) = icon.parent() {
                 icon_box.remove_css_class("cc-icon-circle-active");
             }
-            sub.set_label("Desactivado");
+            sub.set_label(t("control_center.off"));
         }
     }
 }
@@ -2780,7 +2794,7 @@ fn create_wifi_subview(
     let back_btn = Button::builder()
         .css_classes(["cc-back-btn"])
         .has_frame(false)
-        .tooltip_text("Volver")
+        .tooltip_text(t("control_center.back"))
         .build();
     let back_icon = Image::from_icon_name("go-previous-symbolic");
     back_btn.set_child(Some(&back_icon));
@@ -2791,7 +2805,7 @@ fn create_wifi_subview(
     });
 
     let title_lbl = Label::builder()
-        .label("Wi-Fi")
+        .label(t("tray.wifi"))
         .css_classes(["cc-subview-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -2824,7 +2838,7 @@ fn create_wifi_subview(
     let footer_sep = Separator::new(Orientation::Horizontal);
     let pref_btn = Button::builder()
         .css_classes(["cc-footer-btn"])
-        .label("Preferencias de Wi-Fi...")
+        .label(t("tray.wifi_settings"))
         .has_frame(false)
         .build();
 
@@ -2932,7 +2946,7 @@ fn trigger_wifi_scan(
 
     let spinner = Spinner::builder().spinning(true).build();
     let lbl = Label::builder()
-        .label("Buscando redes Wi-Fi...")
+        .label(t("control_center.wifi_scanning"))
         .css_classes(["cc-empty-label"])
         .build();
     loading_box.append(&spinner);
@@ -2990,7 +3004,7 @@ fn populate_wifi_list(
 
     if !enabled {
         let disabled_lbl = Label::builder()
-            .label("El Wi-Fi está desactivado")
+            .label(t("control_center.wifi_disabled"))
             .css_classes(["cc-empty-label"])
             .halign(Align::Center)
             .margin_top(40)
@@ -3003,7 +3017,7 @@ fn populate_wifi_list(
     // Red conectada actualmente (si existe)
     if let Some(active) = networks.iter().find(|n| n.in_use) {
         let active_header = Label::builder()
-            .label("RED ACTUAL")
+            .label(t("control_center.wifi_section_current"))
             .css_classes(["cc-section-label"])
             .xalign(0.0)
             .margin_start(4)
@@ -3055,7 +3069,7 @@ fn populate_wifi_list(
         .build();
 
     let others_lbl = Label::builder()
-        .label("OTRAS REDES")
+        .label(t("control_center.wifi_section_others"))
         .css_classes(["cc-section-label"])
         .hexpand(true)
         .xalign(0.0)
@@ -3065,7 +3079,7 @@ fn populate_wifi_list(
     let refresh_btn = Button::builder()
         .css_classes(["cc-refresh-btn"])
         .has_frame(false)
-        .tooltip_text("Buscar redes Wi-Fi")
+        .tooltip_text(t("control_center.wifi_refresh_tooltip"))
         .build();
     let ref_icon = Image::from_icon_name("view-refresh-symbolic");
     refresh_btn.set_child(Some(&ref_icon));
@@ -3091,7 +3105,7 @@ fn populate_wifi_list(
     let other_networks: Vec<&WifiApInfo> = networks.iter().filter(|n| !n.in_use).collect();
     if other_networks.is_empty() {
         let empty_lbl = Label::builder()
-            .label("No se detectaron otras redes")
+            .label(t("tray.wifi_no_other_networks"))
             .css_classes(["cc-empty-label"])
             .halign(Align::Center)
             .build();
@@ -3204,7 +3218,7 @@ fn create_bt_subview(
     let back_btn = Button::builder()
         .css_classes(["cc-back-btn"])
         .has_frame(false)
-        .tooltip_text("Volver")
+        .tooltip_text(t("control_center.back"))
         .build();
     let back_icon = Image::from_icon_name("go-previous-symbolic");
     back_btn.set_child(Some(&back_icon));
@@ -3215,7 +3229,7 @@ fn create_bt_subview(
     });
 
     let title_lbl = Label::builder()
-        .label("Bluetooth")
+        .label(t("tray.bluetooth"))
         .css_classes(["cc-subview-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -3253,7 +3267,7 @@ fn create_bt_subview(
         .build();
     pref_btn.set_child(Some(
         &Label::builder()
-            .label("Preferencias de Bluetooth...")
+            .label(t("control_center.bt_settings"))
             .xalign(0.0)
             .halign(Align::Start)
             .hexpand(true)
@@ -3367,7 +3381,7 @@ fn trigger_bt_scan(
 
     let spinner = Spinner::builder().spinning(true).build();
     let lbl = Label::builder()
-        .label("Consultando dispositivos Bluetooth...")
+        .label(t("control_center.bt_scanning"))
         .css_classes(["cc-empty-label"])
         .build();
     loading_box.append(&spinner);
@@ -3426,7 +3440,7 @@ fn populate_bt_list(
 
     if !enabled {
         let disabled_lbl = Label::builder()
-            .label("El Bluetooth está desactivado")
+            .label(t("control_center.bt_disabled"))
             .css_classes(["cc-empty-label"])
             .halign(Align::Center)
             .margin_top(40)
@@ -3443,7 +3457,7 @@ fn populate_bt_list(
         .build();
 
     let dev_lbl = Label::builder()
-        .label("DISPOSITIVOS VINCULADOS")
+        .label(t("control_center.bt_section_paired"))
         .css_classes(["cc-section-label"])
         .hexpand(true)
         .xalign(0.0)
@@ -3453,7 +3467,7 @@ fn populate_bt_list(
     let refresh_btn = Button::builder()
         .css_classes(["cc-refresh-btn"])
         .has_frame(false)
-        .tooltip_text("Actualizar dispositivos")
+        .tooltip_text(t("control_center.bt_refresh_tooltip"))
         .build();
     let ref_icon = Image::from_icon_name("view-refresh-symbolic");
     refresh_btn.set_child(Some(&ref_icon));
@@ -3478,7 +3492,7 @@ fn populate_bt_list(
 
     if devices.is_empty() {
         let empty_lbl = Label::builder()
-            .label("No hay dispositivos vinculados")
+            .label(t("tray.bluetooth_no_devices"))
             .css_classes(["cc-empty-label"])
             .halign(Align::Center)
             .build();
@@ -3649,7 +3663,7 @@ fn create_sound_subview(
     let back_btn = Button::builder()
         .css_classes(["cc-back-btn"])
         .has_frame(false)
-        .tooltip_text("Volver")
+        .tooltip_text(t("control_center.back"))
         .build();
     back_btn.set_child(Some(&Image::from_icon_name("go-previous-symbolic")));
     {
@@ -3660,7 +3674,7 @@ fn create_sound_subview(
     }
 
     let title_lbl = Label::builder()
-        .label("Sonido")
+        .label(t("control_center.sound_title"))
         .css_classes(["cc-subview-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -3669,7 +3683,7 @@ fn create_sound_subview(
     let refresh_btn = Button::builder()
         .css_classes(["cc-refresh-btn"])
         .has_frame(false)
-        .tooltip_text("Actualizar dispositivos y aplicaciones")
+        .tooltip_text(t("control_center.sound_refresh_tooltip"))
         .build();
     refresh_btn.set_child(Some(&Image::from_icon_name("view-refresh-symbolic")));
 
@@ -3703,7 +3717,7 @@ fn create_sound_subview(
         .build();
     pref_btn.set_child(Some(
         &Label::builder()
-            .label("Configuración de Sonido...")
+            .label(t("tray.sound_settings"))
             .xalign(0.0)
             .halign(Align::Start)
             .hexpand(true)
@@ -3871,7 +3885,7 @@ fn populate_sound_subview_content(
     // 1. Salidas de audio PipeWire
     content_box.append(
         &Label::builder()
-            .label("SALIDA")
+            .label(t("control_center.sound_section_output"))
             .css_classes(["cc-section-label"])
             .xalign(0.0)
             .halign(Align::Start)
@@ -4006,7 +4020,7 @@ fn populate_sound_subview_content(
     );
     content_box.append(
         &Label::builder()
-            .label("MEZCLADOR POR APLICACIÓN")
+            .label(t("control_center.sound_section_mixer"))
             .css_classes(["cc-section-label"])
             .xalign(0.0)
             .halign(Align::Start)
@@ -4017,7 +4031,7 @@ fn populate_sound_subview_content(
     if streams.is_empty() {
         content_box.append(
             &Label::builder()
-                .label("No hay aplicaciones reproduciendo audio")
+                .label(t("control_center.sound_no_apps"))
                 .css_classes(["sound-menu-section"])
                 .xalign(0.0)
                 .halign(Align::Start)
@@ -4097,7 +4111,7 @@ pub(crate) fn build_per_app_mixer_row(
 
     let pct_lbl = Label::builder()
         .label(if stream.muted {
-            "Silencio".to_string()
+            t("control_center.sound_muted").to_string()
         } else {
             format!("{}%", stream.volume_pct.round() as i32)
         })
@@ -4139,7 +4153,7 @@ pub(crate) fn build_per_app_mixer_row(
             .css_classes(["sound-menu-vol-btn", "sound-mixer-sub-toggle"])
             .has_frame(false)
             .valign(Align::Center)
-            .tooltip_text("Separar canales (Izquierdo / Derecho)")
+            .tooltip_text(t("control_center.sound_split_channels"))
             .build();
         let ch_ico = Image::builder()
             .icon_name(if channels_unbalanced {
@@ -4177,7 +4191,7 @@ pub(crate) fn build_per_app_mixer_row(
         .css_classes(["sound-menu-vol-btn", "sound-mixer-mute-btn"])
         .has_frame(false)
         .valign(Align::Center)
-        .tooltip_text("Silenciar / Reactivar aplicación")
+        .tooltip_text(t("control_center.sound_mute_app"))
         .build();
     let mute_icon = Image::builder()
         .icon_name(if stream.muted {
@@ -4303,7 +4317,7 @@ pub(crate) fn build_per_app_mixer_row(
             .and_then(|s_idx| devices.iter().find(|d| d.index == Some(s_idx)))
             .or_else(|| devices.iter().find(|d| d.is_default))
             .map(|d| d.description.as_str())
-            .unwrap_or("Salida predeterminada");
+            .unwrap_or_else(|| t("control_center.sound_default_output"));
 
         let route_picker = GtkBox::builder()
             .orientation(Orientation::Vertical)
@@ -4316,7 +4330,7 @@ pub(crate) fn build_per_app_mixer_row(
             .css_classes(["sound-mixer-route-btn"])
             .has_frame(false)
             .halign(Align::Start)
-            .tooltip_text("Elegir salida de audio para esta aplicación")
+            .tooltip_text(t("control_center.sound_choose_output"))
             .build();
         let route_btn_box = GtkBox::builder()
             .orientation(Orientation::Horizontal)
@@ -4479,7 +4493,7 @@ pub(crate) fn build_per_app_mixer_row(
                 "audio-volume-medium-symbolic"
             }));
             pct_c.set_label(&if next_muted {
-                "Silencio".to_string()
+                t("control_center.sound_muted").to_string()
             } else {
                 format!("{}%", s_c.value().round() as i32)
             });
@@ -4499,14 +4513,14 @@ async fn update_wifi_ui_async(btn: &Button, icon: &Image, sub: &Label) {
         if let Some(ssid) = NetworkService::get_active_wifi_ssid().await {
             sub.set_label(&ssid);
         } else {
-            sub.set_label("Activado");
+            sub.set_label(t("control_center.on"));
         }
     } else {
         btn.remove_css_class("cc-tile-active");
         if let Some(icon_box) = icon.parent() {
             icon_box.remove_css_class("cc-icon-circle-active");
         }
-        sub.set_label("Desactivado");
+        sub.set_label(t("control_center.off"));
     }
 }
 
@@ -4520,14 +4534,14 @@ async fn update_bluetooth_ui_async(btn: &Button, icon: &Image, sub: &Label) {
         if let Some(dev_name) = BluetoothService::get_active_device_name().await {
             sub.set_label(&dev_name);
         } else {
-            sub.set_label("Activado");
+            sub.set_label(t("control_center.on"));
         }
     } else {
         btn.remove_css_class("cc-tile-active");
         if let Some(icon_box) = icon.parent() {
             icon_box.remove_css_class("cc-icon-circle-active");
         }
-        sub.set_label("Desactivado");
+        sub.set_label(t("control_center.off"));
     }
 }
 
@@ -4584,7 +4598,7 @@ async fn refresh_volume_ui_async(
     *is_updating.borrow_mut() = false;
 
     if is_muted {
-        pct_lbl.set_label("Silenciado");
+        pct_lbl.set_label(t("control_center.sound_muted_full"));
         icon.set_icon_name(Some("audio-volume-muted-symbolic"));
     } else {
         pct_lbl.set_label(&format!("{}%", vol_val.round() as i32));
@@ -4627,16 +4641,19 @@ async fn refresh_night_shift_ui_async(btn: &Button, lbl: &Label) {
     let enabled = BrightnessService::get_night_shift().await;
     if enabled {
         btn.add_css_class("cc-pill-btn-active");
-        lbl.set_label("🌙 Modo Noche: Activo");
+        lbl.set_label(t("control_center.night_shift_active"));
     } else {
         btn.remove_css_class("cc-pill-btn-active");
-        lbl.set_label("🌙 Modo Noche: Inactivo");
+        lbl.set_label(t("control_center.night_shift_inactive"));
     }
 }
 
 fn format_monitors_summary(cfg: &malus_de_common::config::DisplaysConfig) -> String {
     if cfg.outputs.is_empty() {
-        return format!("Escala global: {:.1}%", cfg.master_scale * 100.0);
+        return tf(
+            "control_center.global_scale",
+            &[("scale", &format!("{:.1}", cfg.master_scale * 100.0))],
+        );
     }
     let mut sorted: Vec<_> = cfg.outputs.iter().collect();
     sorted.sort_by_key(|o| o.x);
@@ -4685,7 +4702,7 @@ fn create_keyboard_card() -> (GtkBox, Rc<dyn Fn()>) {
         .build();
 
     let icon_lbl = Label::builder()
-        .label("⌨️ Teclado")
+        .label(t("control_center.kbd_card_title"))
         .css_classes(["cc-tile-title"])
         .hexpand(true)
         .xalign(0.0)
@@ -4709,11 +4726,11 @@ fn create_keyboard_card() -> (GtkBox, Rc<dyn Fn()>) {
     let btn_latam = Button::builder()
         .css_classes(["cc-pill-btn"])
         .has_frame(false)
-        .tooltip_text("Español (Latinoamérica) — tecla ñ, acentos y símbolos latam")
+        .tooltip_text(t("control_center.kbd_latam_tooltip"))
         .build();
     btn_latam.set_child(Some(
         &Label::builder()
-            .label("🇲🇽 Latam (ñ)")
+            .label(t("control_center.kbd_latam_label"))
             .css_classes(["cc-tile-subtitle"])
             .build(),
     ));
@@ -4721,11 +4738,11 @@ fn create_keyboard_card() -> (GtkBox, Rc<dyn Fn()>) {
     let btn_es = Button::builder()
         .css_classes(["cc-pill-btn"])
         .has_frame(false)
-        .tooltip_text("Español (España / ISO)")
+        .tooltip_text(t("control_center.kbd_es_tooltip"))
         .build();
     btn_es.set_child(Some(
         &Label::builder()
-            .label("🇪🇸 España")
+            .label(t("control_center.kbd_es_label"))
             .css_classes(["cc-tile-subtitle"])
             .build(),
     ));
@@ -4733,11 +4750,11 @@ fn create_keyboard_card() -> (GtkBox, Rc<dyn Fn()>) {
     let btn_us = Button::builder()
         .css_classes(["cc-pill-btn"])
         .has_frame(false)
-        .tooltip_text("Inglés (EE. UU. / ANSI)")
+        .tooltip_text(t("control_center.kbd_us_tooltip"))
         .build();
     btn_us.set_child(Some(
         &Label::builder()
-            .label("🇺🇸 Inglés US")
+            .label(t("control_center.kbd_us_label"))
             .css_classes(["cc-tile-subtitle"])
             .build(),
     ));
@@ -4828,7 +4845,7 @@ fn create_displays_subview(
     let back_btn = Button::builder()
         .css_classes(["cc-back-btn"])
         .has_frame(false)
-        .tooltip_text("Volver al Centro de Control")
+        .tooltip_text(t("control_center.back_to_cc"))
         .build();
     back_btn.set_child(Some(&Image::from_icon_name("go-previous-symbolic")));
     {
@@ -4839,14 +4856,14 @@ fn create_displays_subview(
     }
 
     let title_lbl = Label::builder()
-        .label("Pantalla")
+        .label(t("control_center.display_title"))
         .css_classes(["cc-subview-title"])
         .hexpand(true)
         .xalign(0.0)
         .build();
 
     let count_lbl = Label::builder()
-        .label("1 pantalla")
+        .label(t("control_center.displays_count_one"))
         .css_classes(["cc-display-value"])
         .valign(Align::Center)
         .build();
@@ -4882,7 +4899,7 @@ fn create_displays_subview(
         .build();
     bright_hdr.append(
         &Label::builder()
-            .label("Brillo")
+            .label(t("control_center.brightness_label"))
             .css_classes(["cc-display-label"])
             .hexpand(true)
             .xalign(0.0)
@@ -4971,18 +4988,18 @@ fn create_displays_subview(
 
     let (dark_tile_btn, _) = make_quick_tile(
         "dark-mode-symbolic",
-        "Modo oscuro",
-        "Alternar entre aspecto claro y oscuro",
+        t("control_center.dark_mode_short"),
+        t("control_center.dark_mode_quick_tooltip"),
     );
     let (night_tile_btn, _) = make_quick_tile(
         "night-light-symbolic",
-        "Night Shift",
-        "Activar o desactivar tono cálido nocturno",
+        t("control_center.night_shift_short"),
+        t("control_center.night_shift_tooltip"),
     );
     let (truesize_tile_btn, _) = make_quick_tile(
         "view-dual-symbolic",
-        "TrueSize 1:1",
-        "Enlazar escala física por densidad PPI entre ambos monitores",
+        t("control_center.truesize_short"),
+        t("control_center.truesize_tooltip"),
     );
     quick_row.append(&dark_tile_btn);
     quick_row.append(&night_tile_btn);
@@ -5002,7 +5019,7 @@ fn create_displays_subview(
         .build();
     arrange_hdr.append(
         &Label::builder()
-            .label("DISPOSICIÓN")
+            .label(t("control_center.section_arrangement"))
             .css_classes(["cc-section-label"])
             .hexpand(true)
             .xalign(0.0)
@@ -5012,7 +5029,7 @@ fn create_displays_subview(
     let swap_order_btn = Button::builder()
         .css_classes(["cc-display-inline-btn"])
         .has_frame(false)
-        .tooltip_text("Intercambiar monitor izquierdo y derecho")
+        .tooltip_text(t("control_center.swap_displays_tooltip"))
         .build();
     {
         let r = GtkBox::builder()
@@ -5025,7 +5042,7 @@ fn create_displays_subview(
                 .pixel_size(12)
                 .build(),
         );
-        r.append(&Label::new(Some("Invertir")));
+        r.append(&Label::new(Some(t("control_center.swap_displays"))));
         swap_order_btn.set_child(Some(&r));
     }
     arrange_hdr.append(&swap_order_btn);
@@ -5035,7 +5052,7 @@ fn create_displays_subview(
         let btn = Button::builder()
             .css_classes(["cc-display-chip"])
             .has_frame(false)
-            .tooltip_text("Clic para establecer como pantalla principal")
+            .tooltip_text(t("control_center.monitor_chip_tooltip"))
             .build();
         let vbox = GtkBox::builder()
             .orientation(Orientation::Vertical)
@@ -5095,28 +5112,28 @@ fn create_displays_subview(
         .homogeneous(true)
         .build();
     let align_top_btn = Button::builder()
-        .label("Arriba")
+        .label(t("control_center.align_top"))
         .css_classes(["cc-segmented-btn"])
         .has_frame(false)
-        .tooltip_text("Alinear bordes superiores")
+        .tooltip_text(t("control_center.align_top_tooltip"))
         .build();
     let align_center_btn = Button::builder()
-        .label("Centro")
+        .label(t("control_center.align_center"))
         .css_classes(["cc-segmented-btn"])
         .has_frame(false)
-        .tooltip_text("Centrar verticalmente")
+        .tooltip_text(t("control_center.align_center_tooltip"))
         .build();
     let align_bottom_btn = Button::builder()
-        .label("Abajo")
+        .label(t("control_center.align_bottom"))
         .css_classes(["cc-segmented-btn"])
         .has_frame(false)
-        .tooltip_text("Alinear bordes inferiores")
+        .tooltip_text(t("control_center.align_bottom_tooltip"))
         .build();
     let align_desk_btn = Button::builder()
-        .label("Mesa")
+        .label(t("control_center.align_desk"))
         .css_classes(["cc-segmented-btn"])
         .has_frame(false)
-        .tooltip_text("Alineación física de escritorio")
+        .tooltip_text(t("control_center.align_desk_tooltip"))
         .build();
     align_seg.append(&align_top_btn);
     align_seg.append(&align_center_btn);
@@ -5130,7 +5147,7 @@ fn create_displays_subview(
         .spacing(6)
         .build();
     let offset_lbl = Label::builder()
-        .label("Desplazamiento vertical: 0 px")
+        .label(&tf("control_center.vertical_offset", &[("offset", "0")]))
         .css_classes(["cc-display-value"])
         .hexpand(true)
         .xalign(0.0)
@@ -5139,13 +5156,13 @@ fn create_displays_subview(
         .label("−50")
         .css_classes(["cc-display-inline-btn"])
         .has_frame(false)
-        .tooltip_text("Subir segundo monitor 50 px")
+        .tooltip_text(t("control_center.nudge_up_tooltip"))
         .build();
     let nudge_down_btn = Button::builder()
         .label("+50")
         .css_classes(["cc-display-inline-btn"])
         .has_frame(false)
-        .tooltip_text("Bajar segundo monitor 50 px")
+        .tooltip_text(t("control_center.nudge_down_tooltip"))
         .build();
     fine_row.append(&offset_lbl);
     fine_row.append(&nudge_up_btn);
@@ -5166,14 +5183,14 @@ fn create_displays_subview(
         .build();
     scale_hdr.append(
         &Label::builder()
-            .label("ESCALADO")
+            .label(t("control_center.section_scaling"))
             .css_classes(["cc-section-label"])
             .hexpand(true)
             .xalign(0.0)
             .build(),
     );
     let link_status_lbl = Label::builder()
-        .label("TrueSize 1:1")
+        .label(t("control_center.truesize_short"))
         .css_classes(["cc-display-chip-badge"])
         .build();
     scale_hdr.append(&link_status_lbl);
@@ -5187,16 +5204,16 @@ fn create_displays_subview(
         .homogeneous(true)
         .build();
     let link_p1_btn = Button::builder()
-        .label("Óptimo · 171 / 150%")
+        .label(t("control_center.preset_optimal"))
         .css_classes(["cc-segmented-btn"])
         .has_frame(false)
-        .tooltip_text("Texto nítido 1:1 (171% y 150%)")
+        .tooltip_text(t("control_center.preset_optimal_tooltip"))
         .build();
     let link_p2_btn = Button::builder()
-        .label("Espacio · 152 / 133%")
+        .label(t("control_center.preset_more_space"))
         .css_classes(["cc-segmented-btn"])
         .has_frame(false)
-        .tooltip_text("Más espacio 1:1 (152.5% y 133.3%)")
+        .tooltip_text(t("control_center.preset_more_space_tooltip"))
         .build();
     linked_presets_seg.append(&link_p1_btn);
     linked_presets_seg.append(&link_p2_btn);
@@ -5212,7 +5229,7 @@ fn create_displays_subview(
         .spacing(6)
         .build();
     let mon0_title = Label::builder()
-        .label("Pantalla 1")
+        .label(t("control_center.display_1"))
         .css_classes(["cc-display-label"])
         .hexpand(true)
         .xalign(0.0)
@@ -5274,7 +5291,7 @@ fn create_displays_subview(
         .spacing(6)
         .build();
     let mon1_title = Label::builder()
-        .label("Pantalla 2")
+        .label(t("control_center.display_2"))
         .css_classes(["cc-display-label"])
         .hexpand(true)
         .xalign(0.0)
@@ -5332,7 +5349,7 @@ fn create_displays_subview(
             .build(),
     );
     let open_settings_btn = Button::builder()
-        .label("Configuración de pantallas...")
+        .label(t("tray.display_settings"))
         .css_classes(["cc-footer-btn"])
         .has_frame(false)
         .halign(Align::Fill)
@@ -5410,9 +5427,12 @@ fn create_displays_subview(
             let n_outs = cfg.outputs.len().max(1);
             let has_multi = cfg.outputs.len() > 1;
             count_c.set_label(&if n_outs == 1 {
-                "1 pantalla".to_string()
+                t("control_center.displays_count_one").to_string()
             } else {
-                format!("{n_outs} pantallas")
+                tf(
+                    "control_center.displays_count_many",
+                    &[("count", &n_outs.to_string())],
+                )
             });
 
             // Brillo actual
@@ -5464,10 +5484,10 @@ fn create_displays_subview(
                 l_res.set_label(&format!("{}×{} · {:.0}%", lw, lh, left_o.scale * 100.0));
                 if left_o.primary {
                     l_chip.add_css_class("cc-display-chip-primary");
-                    l_badge.set_label("Principal · Izquierda");
+                    l_badge.set_label(t("control_center.badge_primary_left"));
                 } else {
                     l_chip.remove_css_class("cc-display-chip-primary");
-                    l_badge.set_label("Izquierda");
+                    l_badge.set_label(t("control_center.badge_left"));
                 }
             }
 
@@ -5483,15 +5503,18 @@ fn create_displays_subview(
                 r_res.set_label(&format!("{}×{} · {:.0}%", rw, rh, right_o.scale * 100.0));
                 if right_o.primary {
                     r_chip.add_css_class("cc-display-chip-primary");
-                    r_badge.set_label("Principal · Derecha");
+                    r_badge.set_label(t("control_center.badge_primary_right"));
                 } else {
                     r_chip.remove_css_class("cc-display-chip-primary");
-                    r_badge.set_label("Derecha");
+                    r_badge.set_label(t("control_center.badge_right"));
                 }
 
                 // Desplazamiento vertical y resaltado de alineación activa
                 let dy = right_o.y - sorted.first().map(|(_, o)| o.y).unwrap_or(0);
-                off_lbl.set_label(&format!("Desplazamiento vertical: {dy:+} px"));
+                off_lbl.set_label(&tf(
+                    "control_center.vertical_offset",
+                    &[("offset", &format!("{dy:+}"))],
+                ));
                 let (_, lh) = sorted.first().map(|(_, o)| o.logical_size()).unwrap_or((0, 0));
                 let diff_h = lh - rh;
                 for b in [&a_top, &a_ctr, &a_bot, &a_dsk] {
@@ -5511,16 +5534,16 @@ fn create_displays_subview(
             // Estado TrueSize 1:1
             if cfg.linked_physical_1to1 {
                 ts_btn_c.add_css_class("cc-quick-active");
-                lk_status.set_label("TrueSize 1:1");
+                lk_status.set_label(t("control_center.truesize_short"));
                 lk_status.set_visible(has_multi);
                 main_l_btn_c.add_css_class("cc-pill-btn-active");
-                main_l_lbl_c.set_label("TrueSize 1:1");
+                main_l_lbl_c.set_label(t("control_center.truesize_short"));
             } else {
                 ts_btn_c.remove_css_class("cc-quick-active");
-                lk_status.set_label("Independiente");
+                lk_status.set_label(t("control_center.truesize_independent"));
                 lk_status.set_visible(has_multi);
                 main_l_btn_c.remove_css_class("cc-pill-btn-active");
-                main_l_lbl_c.set_label("Escala libre");
+                main_l_lbl_c.set_label(t("control_center.truesize_free_label"));
             }
 
             let curr_preset = cfg.current_linked_preset();

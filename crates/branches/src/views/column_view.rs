@@ -11,6 +11,7 @@ use gtk4::{
     Align, Box as GtkBox, Button, DrawingArea, EventControllerKey, GestureClick, Image, Label,
     ListBox, ListBoxRow, Orientation, Overlay, PolicyType, Popover, ScrolledWindow,
 };
+use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -587,7 +588,7 @@ impl ColumnViewInner {
         info_header.set_margin_bottom(6);
         info_header.append(
             &Label::builder()
-                .label(if es { "Información" } else { "Information" })
+                .label(t("branches.views.preview_information"))
                 .xalign(0.0)
                 .halign(Align::Start)
                 .hexpand(true)
@@ -595,7 +596,7 @@ impl ColumnViewInner {
                 .build(),
         );
         let show_more_btn = Button::builder()
-            .label(if es { "Mostrar más" } else { "Show More" })
+            .label(t("branches.views.preview_show_more"))
             .has_frame(false)
             .css_classes(["branches-preview-more-link"])
             .build();
@@ -644,26 +645,26 @@ impl ColumnViewInner {
         append_meta_row(
             &meta_box,
             &mut first_row,
-            if es { "Elementos" } else { "Items" },
+            t("branches.views.preview_items"),
             &summary.breakdown,
         );
         append_meta_row(
             &meta_box,
             &mut first_row,
-            if es { "Tamaño total" } else { "Total size" },
+            t("branches.views.preview_total_size"),
             &summary.total_size_str,
         );
         append_meta_row(
             &meta_box,
             &mut first_row,
-            if es { "Tipo" } else { "Kind" },
+            t("branches.views.preview_kind"),
             &summary.kind_label,
         );
         if let Some(created) = summary.earliest_created {
             append_meta_row(
                 &meta_box,
                 &mut first_row,
-                if es { "Creación" } else { "Created" },
+                t("branches.views.preview_created"),
                 &format_modified(created),
             );
         }
@@ -671,7 +672,7 @@ impl ColumnViewInner {
             append_meta_row(
                 &meta_box,
                 &mut first_row,
-                if es { "Modificación" } else { "Modified" },
+                t("branches.views.preview_modified"),
                 &format_modified(modified),
             );
         }
@@ -679,11 +680,7 @@ impl ColumnViewInner {
             append_meta_row(
                 &meta_box,
                 &mut first_row,
-                if es {
-                    "Última apertura"
-                } else {
-                    "Last opened"
-                },
+                t("branches.views.preview_last_opened"),
                 &format_modified(accessed),
             );
         }
@@ -701,14 +698,15 @@ impl ColumnViewInner {
         append_meta_row(
             &extra_meta_box,
             &mut extra_first,
-            if es { "Ubicación" } else { "Where" },
+            t("branches.views.preview_where"),
             &parent_dir_str,
         );
+        let total_bytes_count = summary.total_bytes.to_string();
         append_meta_row(
             &extra_meta_box,
             &mut extra_first,
-            if es { "Tamaño exacto" } else { "Exact size" },
-            &format!("{} bytes", summary.total_bytes),
+            t("branches.views.preview_exact_size"),
+            &tf("branches.views.size_bytes", &[("count", &total_bytes_count)]),
         );
         content_vbox.append(&extra_meta_box);
 
@@ -720,15 +718,9 @@ impl ColumnViewInner {
                 expanded.set(next);
                 extra_c.set_visible(next);
                 btn.set_label(if next {
-                    if es {
-                        "Mostrar menos"
-                    } else {
-                        "Show Less"
-                    }
-                } else if es {
-                    "Mostrar más"
+                    t("branches.views.preview_show_less")
                 } else {
-                    "Show More"
+                    t("branches.views.preview_show_more")
                 });
             });
         }
@@ -739,7 +731,7 @@ impl ColumnViewInner {
         list_header.set_margin_bottom(6);
         list_header.append(
             &Label::builder()
-                .label(if es { "Seleccionados" } else { "Selected" })
+                .label(t("branches.views.preview_selected"))
                 .xalign(0.0)
                 .halign(Align::Start)
                 .hexpand(true)
@@ -803,7 +795,7 @@ impl ColumnViewInner {
             selected_list_box.append(&row);
         }
         if items.len() > MULTI_PREVIEW_MAX_LISTED {
-            let rem = items.len() - MULTI_PREVIEW_MAX_LISTED;
+            let rem = (items.len() - MULTI_PREVIEW_MAX_LISTED).to_string();
             let div = GtkBox::builder()
                 .orientation(Orientation::Horizontal)
                 .css_classes(["branches-preview-meta-divider"])
@@ -811,11 +803,7 @@ impl ColumnViewInner {
                 .build();
             selected_list_box.append(&div);
             let more_lbl = Label::builder()
-                .label(if es {
-                    format!("+ {rem} elementos más")
-                } else {
-                    format!("+ {rem} more items")
-                })
+                .label(tf("branches.views.preview_more_items", &[("count", &rem)]))
                 .halign(Align::Start)
                 .xalign(0.0)
                 .margin_top(6)
@@ -865,11 +853,7 @@ impl ColumnViewInner {
         if all_images {
             let rotate_btn = make_quick_action_button(
                 "object-rotate-left-symbolic",
-                if es {
-                    "Girar a la\nizquierda"
-                } else {
-                    "Rotate\nLeft"
-                },
+                t("branches.views.preview_rotate_left_btn"),
             );
             let paths_rot = all_paths.clone();
             let pb_state = stack_pixbufs.clone();
@@ -910,10 +894,8 @@ impl ColumnViewInner {
             });
             actions_inner.append(&rotate_btn);
 
-            let open_btn = make_quick_action_button(
-                "document-open-symbolic",
-                if es { "Abrir" } else { "Open" },
-            );
+            let open_btn =
+                make_quick_action_button("document-open-symbolic", t("branches.menu.open"));
             let paths_open = file_paths.clone();
             open_btn.connect_clicked(move |_| {
                 for p in &paths_open {
@@ -922,10 +904,8 @@ impl ColumnViewInner {
             });
             actions_inner.append(&open_btn);
         } else {
-            let open_btn = make_quick_action_button(
-                "document-open-symbolic",
-                if es { "Abrir" } else { "Open" },
-            );
+            let open_btn =
+                make_quick_action_button("document-open-symbolic", t("branches.menu.open"));
             let paths_open = file_paths.clone();
             let first_dir = items.iter().find(|it| it.is_dir).map(|it| it.path.clone());
             let on_nav = self.on_navigate.clone();
@@ -942,11 +922,7 @@ impl ColumnViewInner {
 
             let copy_btn = make_quick_action_button(
                 "edit-copy-symbolic",
-                if es {
-                    "Copiar\nrutas"
-                } else {
-                    "Copy\nPaths"
-                },
+                t("branches.views.preview_copy_paths_btn"),
             );
             let joined_c = all_paths_joined.clone();
             copy_btn.connect_clicked(move |_| {
@@ -960,7 +936,7 @@ impl ColumnViewInner {
         // Acción 3: Más...
         let more_btn = make_quick_action_button(
             "view-more-horizontal-symbolic",
-            if es { "Más..." } else { "More..." },
+            t("branches.views.preview_more_btn"),
         );
         let more_pop = Popover::builder()
             .has_arrow(false)
@@ -988,25 +964,11 @@ impl ColumnViewInner {
             b
         };
 
-        let pop_open = add_pop_item(
-            &more_menu,
-            if es {
-                "Abrir seleccionados"
-            } else {
-                "Open Selected"
-            },
-        );
-        let pop_copy = add_pop_item(
-            &more_menu,
-            if es { "Copiar rutas" } else { "Copy Paths" },
-        );
+        let pop_open = add_pop_item(&more_menu, t("branches.views.preview_open_selected"));
+        let pop_copy = add_pop_item(&more_menu, t("branches.views.preview_copy_paths"));
         let pop_term = add_pop_item(
             &more_menu,
-            if es {
-                "Abrir carpeta en Terminal"
-            } else {
-                "Open Folder in Terminal"
-            },
+            t("branches.views.preview_open_folder_terminal"),
         );
         more_pop.set_child(Some(&more_menu));
 
@@ -1067,8 +1029,6 @@ impl ColumnViewInner {
     }
 
     fn create_preview_pane(self: &Rc<Self>, item: &FileItem) -> GtkBox {
-        let es = malus_de_common::is_spanish_locale();
-
         let preview_box = GtkBox::new(Orientation::Vertical, 0);
         preview_box.add_css_class("branches-column-preview");
         preview_box.set_size_request(PREVIEW_PANE_WIDTH, -1);
@@ -1157,7 +1117,7 @@ impl ColumnViewInner {
         info_header.set_margin_bottom(6);
         info_header.append(
             &Label::builder()
-                .label(if es { "Información" } else { "Information" })
+                .label(t("branches.views.preview_information"))
                 .xalign(0.0)
                 .halign(Align::Start)
                 .hexpand(true)
@@ -1165,7 +1125,7 @@ impl ColumnViewInner {
                 .build(),
         );
         let show_more_btn = Button::builder()
-            .label(if es { "Mostrar más" } else { "Show More" })
+            .label(t("branches.views.preview_show_more"))
             .has_frame(false)
             .css_classes(["branches-preview-more-link"])
             .build();
@@ -1223,19 +1183,19 @@ impl ColumnViewInner {
         append_meta_row(
             &meta_box,
             &mut first_row,
-            if es { "Creación" } else { "Created" },
+            t("branches.views.preview_created"),
             &created_str,
         );
         append_meta_row(
             &meta_box,
             &mut first_row,
-            if es { "Modificación" } else { "Modified" },
+            t("branches.views.preview_modified"),
             &item.modified_str,
         );
         append_meta_row(
             &meta_box,
             &mut first_row,
-            if es { "Última apertura" } else { "Last opened" },
+            t("branches.views.preview_last_opened"),
             &accessed_str,
         );
 
@@ -1245,7 +1205,7 @@ impl ColumnViewInner {
                 let dims_lbl = append_meta_row(
                     &meta_box,
                     &mut first_row,
-                    if es { "Dimensiones" } else { "Dimensions" },
+                    t("branches.views.preview_dimensions"),
                     &format_dimensions(w, h),
                 );
                 dims_val_label = Some(dims_lbl);
@@ -1254,7 +1214,7 @@ impl ColumnViewInner {
             append_meta_row(
                 &meta_box,
                 &mut first_row,
-                if es { "Resolución" } else { "Resolution" },
+                t("branches.views.preview_resolution"),
                 &format_dimensions(dpi_x as i32, dpi_y as i32),
             );
         }
@@ -1268,7 +1228,7 @@ impl ColumnViewInner {
         append_meta_row(
             &extra_meta_box,
             &mut extra_first,
-            if es { "Permisos" } else { "Permissions" },
+            t("branches.views.preview_permissions"),
             &perms,
         );
         let parent_dir_str = item
@@ -1279,14 +1239,15 @@ impl ColumnViewInner {
         append_meta_row(
             &extra_meta_box,
             &mut extra_first,
-            if es { "Ubicación" } else { "Where" },
+            t("branches.views.preview_where"),
             &parent_dir_str,
         );
+        let size_count = item.size.to_string();
         append_meta_row(
             &extra_meta_box,
             &mut extra_first,
-            if es { "Tamaño exacto" } else { "Exact size" },
-            &format!("{} bytes", item.size),
+            t("branches.views.preview_exact_size"),
+            &tf("branches.views.size_bytes", &[("count", &size_count)]),
         );
         content_vbox.append(&extra_meta_box);
 
@@ -1298,15 +1259,9 @@ impl ColumnViewInner {
                 expanded.set(next);
                 extra_c.set_visible(next);
                 btn.set_label(if next {
-                    if es {
-                        "Mostrar menos"
-                    } else {
-                        "Show Less"
-                    }
-                } else if es {
-                    "Mostrar más"
+                    t("branches.views.preview_show_less")
                 } else {
-                    "Show More"
+                    t("branches.views.preview_show_more")
                 });
             });
         }
@@ -1340,11 +1295,7 @@ impl ColumnViewInner {
             // Acción 1: Girar a la izquierda (en vivo)
             let rotate_btn = make_quick_action_button(
                 "object-rotate-left-symbolic",
-                if es {
-                    "Girar a la\nizquierda"
-                } else {
-                    "Rotate\nLeft"
-                },
+                t("branches.views.preview_rotate_left_btn"),
             );
             let path_rot = item.path.clone();
             let pb_state = preview_pixbuf_state.clone();
@@ -1387,7 +1338,7 @@ impl ColumnViewInner {
             // Acción 2: Marcado (abre el archivo en su editor/visor)
             let markup_btn = make_quick_action_button(
                 "document-edit-symbolic",
-                if es { "Marcado" } else { "Markup" },
+                t("branches.views.preview_markup_btn"),
             );
             let path_markup = item.path.clone();
             markup_btn.connect_clicked(move |_| {
@@ -1396,10 +1347,8 @@ impl ColumnViewInner {
             actions_inner.append(&markup_btn);
         } else {
             // Acción 1 (no-imagen): Abrir
-            let open_btn = make_quick_action_button(
-                "document-open-symbolic",
-                if es { "Abrir" } else { "Open" },
-            );
+            let open_btn =
+                make_quick_action_button("document-open-symbolic", t("branches.menu.open"));
             let path_open = item.path.clone();
             open_btn.connect_clicked(move |_| {
                 let _ = open_file(&path_open);
@@ -1409,7 +1358,7 @@ impl ColumnViewInner {
             // Acción 2 (no-imagen): Vista rápida
             let ql_btn = make_quick_action_button(
                 "view-reveal-symbolic",
-                if es { "Vista rápida" } else { "Quick Look" },
+                t("branches.menu.quick_look"),
             );
             let path_ql = item.path.to_string_lossy().to_string();
             ql_btn.connect_clicked(move |b| {
@@ -1421,7 +1370,7 @@ impl ColumnViewInner {
         // Acción 3: Más... (popover con acciones reales)
         let more_btn = make_quick_action_button(
             "view-more-horizontal-symbolic",
-            if es { "Más..." } else { "More..." },
+            t("branches.views.preview_more_btn"),
         );
         let more_pop = Popover::builder()
             .has_arrow(false)
@@ -1449,34 +1398,11 @@ impl ColumnViewInner {
             b
         };
 
-        let pop_open = add_pop_item(
-            &more_menu,
-            if es { "Abrir archivo" } else { "Open File" },
-        );
-        let pop_ql = add_pop_item(
-            &more_menu,
-            if es { "Vista rápida" } else { "Quick Look" },
-        );
-        let pop_info = add_pop_item(
-            &more_menu,
-            if es {
-                "Obtener información"
-            } else {
-                "Get Info"
-            },
-        );
-        let pop_term = add_pop_item(
-            &more_menu,
-            if es {
-                "Abrir en Terminal"
-            } else {
-                "Open in Terminal"
-            },
-        );
-        let pop_copy = add_pop_item(
-            &more_menu,
-            if es { "Copiar ruta" } else { "Copy Path" },
-        );
+        let pop_open = add_pop_item(&more_menu, t("branches.quick_look.open_file"));
+        let pop_ql = add_pop_item(&more_menu, t("branches.menu.quick_look"));
+        let pop_info = add_pop_item(&more_menu, t("branches.menu.get_info"));
+        let pop_term = add_pop_item(&more_menu, t("branches.menu.open_in_terminal"));
+        let pop_copy = add_pop_item(&more_menu, t("branches.menu.copy_path"));
         more_pop.set_child(Some(&more_menu));
 
         {
@@ -2181,36 +2107,42 @@ pub(super) struct MultiSelectionSummary {
 }
 
 pub(super) fn summarize_multi_selection(items: &[FileItem], es: bool) -> MultiSelectionSummary {
+    let lang = if es { Language::Es } else { Language::En };
     let count = items.len();
     let dir_count = items.iter().filter(|it| it.is_dir).count();
     let file_count = count.saturating_sub(dir_count);
 
-    let title = if es {
-        format!("{count} elementos")
-    } else {
-        format!("{count} items")
-    };
+    let count_str = count.to_string();
+    let title = tf_for(lang, "branches.views.preview_items_title", &[("count", &count_str)]);
 
-    let breakdown = if es {
-        match (file_count, dir_count) {
-            (f, 0) => format!("{f} {}", if f == 1 { "archivo" } else { "archivos" }),
-            (0, d) => format!("{d} {}", if d == 1 { "carpeta" } else { "carpetas" }),
-            (f, d) => format!(
-                "{f} {}, {d} {}",
-                if f == 1 { "archivo" } else { "archivos" },
-                if d == 1 { "carpeta" } else { "carpetas" }
-            ),
-        }
-    } else {
-        match (file_count, dir_count) {
-            (f, 0) => format!("{f} {}", if f == 1 { "file" } else { "files" }),
-            (0, d) => format!("{d} {}", if d == 1 { "folder" } else { "folders" }),
-            (f, d) => format!(
-                "{f} {}, {d} {}",
-                if f == 1 { "file" } else { "files" },
-                if d == 1 { "folder" } else { "folders" }
-            ),
-        }
+    let file_part = |f: usize| {
+        let s = f.to_string();
+        tf_for(
+            lang,
+            if f == 1 {
+                "branches.views.count_file_one"
+            } else {
+                "branches.views.count_file_many"
+            },
+            &[("count", &s)],
+        )
+    };
+    let dir_part = |d: usize| {
+        let s = d.to_string();
+        tf_for(
+            lang,
+            if d == 1 {
+                "branches.views.count_folder_one"
+            } else {
+                "branches.views.count_folder_many"
+            },
+            &[("count", &s)],
+        )
+    };
+    let breakdown = match (file_count, dir_count) {
+        (f, 0) => file_part(f),
+        (0, d) => dir_part(d),
+        (f, d) => format!("{}, {}", file_part(f), dir_part(d)),
     };
 
     let total_bytes: u64 = items
@@ -2228,10 +2160,8 @@ pub(super) fn summarize_multi_selection(items: &[FileItem], es: bool) -> MultiSe
         !first_kind.is_empty() && items.iter().all(|it| it.kind_str == first_kind);
     let kind_label = if all_same_kind {
         first_kind.to_string()
-    } else if es {
-        "Varios tipos".to_string()
     } else {
-        "Multiple kinds".to_string()
+        t_for(lang, "branches.views.preview_multiple_kinds").to_string()
     };
 
     let subtitle = format_preview_subtitle(&kind_label, &total_size_str);

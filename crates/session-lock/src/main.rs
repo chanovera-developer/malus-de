@@ -16,7 +16,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 use malus_de_common::{
     config::{DisplaysConfig, LockScreenConfig},
-    is_spanish_locale,
+    i18n::{t, tf},
     logging::init_logging,
 };
 use std::cell::{Cell, RefCell};
@@ -79,6 +79,7 @@ impl LockSessionState {
 
 fn main() -> Result<()> {
     init_logging("malus_de_session_lock");
+    let _ = malus_de_common::i18n::init();
     info!("Iniciando Malus DE Session Lock (Lock Screen)...");
 
     let protocol_lock = match lock_protocol::SessionLockGuard::acquire() {
@@ -729,7 +730,7 @@ fn build_lock_window(
 ) {
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("Bloqueo de Sesión")
+        .title(t("session_lock.window_title"))
         .css_classes(["malus-lock-window"])
         .build();
 
@@ -813,7 +814,6 @@ fn build_lock_window(
         });
         root_overlay.add_overlay(&bottom_scrim);
 
-        let es = is_spanish_locale();
         let lock_cfg = LockScreenConfig::load();
         let root_box = GtkBox::builder()
             .orientation(Orientation::Vertical)
@@ -893,11 +893,7 @@ fn build_lock_window(
 
         let is_error = Rc::new(Cell::new(false));
         let password_entry = PasswordEntry::builder()
-            .placeholder_text(if es {
-                "Introduce la contraseña"
-            } else {
-                "Enter password"
-            })
+            .placeholder_text(t("session_lock.password_placeholder"))
             .css_classes(["lock-password-entry"])
             .show_peek_icon(true)
             .valign(Align::Center)
@@ -915,7 +911,7 @@ fn build_lock_window(
             .css_classes(["unlock-btn"])
             .valign(Align::Center)
             .vexpand(false)
-            .tooltip_text(if es { "Desbloquear" } else { "Unlock" })
+            .tooltip_text(t("session_lock.unlock_tooltip"))
             .build();
 
         let entry_shell =
@@ -998,17 +994,17 @@ fn build_lock_window(
 
             power_bar.append(&make_power_btn(
                 "weather-clear-night-symbolic",
-                if es { "Reposo" } else { "Sleep" },
+                t("session_lock.power_sleep"),
                 "suspend",
             ));
             power_bar.append(&make_power_btn(
                 "system-reboot-symbolic",
-                if es { "Reiniciar" } else { "Restart" },
+                t("session_lock.power_restart"),
                 "reboot",
             ));
             power_bar.append(&make_power_btn(
                 "system-shutdown-symbolic",
-                if es { "Apagar" } else { "Shut Down" },
+                t("session_lock.power_shutdown"),
                 "poweroff",
             ));
             root_box.append(&power_bar);
@@ -1185,21 +1181,13 @@ fn build_lock_window(
                     lbl.set_visible(false);
                     return;
                 }
-                let text = match (es, intr.last_failed_local.as_deref()) {
-                    (true, Some(ts)) => format!(
-                        "⚠ {} intento(s) fallido(s) (último: {})",
-                        intr.failed_attempts, ts
+                let count_str = intr.failed_attempts.to_string();
+                let text = match intr.last_failed_local.as_deref() {
+                    Some(ts) => tf(
+                        "session_lock.intrusion_banner_with_time",
+                        &[("count", &count_str), ("time", ts)],
                     ),
-                    (true, None) => {
-                        format!("⚠ {} intento(s) fallido(s)", intr.failed_attempts)
-                    }
-                    (false, Some(ts)) => format!(
-                        "⚠ {} failed attempt(s) (last: {})",
-                        intr.failed_attempts, ts
-                    ),
-                    (false, None) => {
-                        format!("⚠ {} failed attempt(s)", intr.failed_attempts)
-                    }
+                    None => tf("session_lock.intrusion_banner", &[("count", &count_str)]),
                 };
                 lbl.set_text(&text);
                 lbl.set_visible(true);
@@ -1224,11 +1212,10 @@ fn build_lock_window(
                 pwd.set_sensitive(false);
                 btn.set_sensitive(false);
                 err_flag.set(true);
-                err_lbl.set_text(&if es {
-                    format!("Demasiados intentos fallidos. Espera {rem} s")
-                } else {
-                    format!("Too many failed attempts. Wait {rem} s")
-                });
+                err_lbl.set_text(&tf(
+                    "session_lock.cooldown_wait",
+                    &[("seconds", &rem.to_string())],
+                ));
                 err_lbl.set_visible(true);
                 if let Some(bg) = shell.child() {
                     bg.queue_draw();
@@ -1266,11 +1253,10 @@ fn build_lock_window(
                         }
                         return ControlFlow::Break;
                     }
-                    err_lbl_t.set_text(&if es {
-                        format!("Demasiados intentos fallidos. Espera {rem} s")
-                    } else {
-                        format!("Too many failed attempts. Wait {rem} s")
-                    });
+                    err_lbl_t.set_text(&tf(
+                        "session_lock.cooldown_wait",
+                        &[("seconds", &rem.to_string())],
+                    ));
                     ControlFlow::Continue
                 });
             })
@@ -1295,11 +1281,7 @@ fn build_lock_window(
             let password = pwd_clone.text().to_string();
             if password.is_empty() {
                 err_flag_clone.set(true);
-                err_lbl_clone.set_text(if es {
-                    "Introduce tu contraseña"
-                } else {
-                    "Enter your password"
-                });
+                err_lbl_clone.set_text(t("session_lock.empty_password"));
                 err_lbl_clone.set_visible(true);
                 if let Some(bg) = entry_shell_clone.child() {
                     bg.queue_draw();
@@ -1360,7 +1342,6 @@ fn build_lock_window(
                                 intrusion::dispatch_intrusion_alert(
                                     count,
                                     last_ts.as_deref(),
-                                    es,
                                 );
                             });
                         }
@@ -1385,21 +1366,16 @@ fn build_lock_window(
                         err_flag_res.set(true);
                         pwd_res.set_text("");
                         if let Some(ref hint) = hint_text_res {
-                            hint_lbl_res.set_text(&if es {
-                                format!("Pista: {hint}")
-                            } else {
-                                format!("Hint: {hint}")
-                            });
+                            hint_lbl_res.set_text(&tf(
+                                "session_lock.password_hint",
+                                &[("hint", hint)],
+                            ));
                             hint_lbl_res.set_visible(true);
                         }
                         if wait > 0 {
                             cooldown_res();
                         } else {
-                            err_lbl_res.set_text(if es {
-                                "Contraseña incorrecta"
-                            } else {
-                                "Incorrect password"
-                            });
+                            err_lbl_res.set_text(t("session_lock.incorrect_password"));
                             err_lbl_res.set_visible(true);
                             pwd_res.set_sensitive(true);
                             btn_res.set_sensitive(true);
@@ -1413,11 +1389,7 @@ fn build_lock_window(
                     Ok(Err(err)) => {
                         error!("Error interno de PAM al verificar contraseña: {}", err);
                         err_flag_res.set(true);
-                        err_lbl_res.set_text(if es {
-                            "Error de autenticación PAM"
-                        } else {
-                            "PAM authentication error"
-                        });
+                        err_lbl_res.set_text(t("session_lock.pam_auth_error"));
                         err_lbl_res.set_visible(true);
                         pwd_res.set_text("");
                         pwd_res.set_sensitive(true);
@@ -1474,14 +1446,48 @@ fn build_lock_window(
     state.windows.borrow_mut().push(window);
 }
 
+fn format_localized_lock_date(weekday: i32, day: i32, month: i32) -> String {
+    let weekday_key = match weekday {
+        1 => "session_lock.weekday_mon",
+        2 => "session_lock.weekday_tue",
+        3 => "session_lock.weekday_wed",
+        4 => "session_lock.weekday_thu",
+        5 => "session_lock.weekday_fri",
+        6 => "session_lock.weekday_sat",
+        _ => "session_lock.weekday_sun",
+    };
+    let month_key = match month {
+        1 => "session_lock.month_jan",
+        2 => "session_lock.month_feb",
+        3 => "session_lock.month_mar",
+        4 => "session_lock.month_apr",
+        5 => "session_lock.month_may",
+        6 => "session_lock.month_jun",
+        7 => "session_lock.month_jul",
+        8 => "session_lock.month_aug",
+        9 => "session_lock.month_sep",
+        10 => "session_lock.month_oct",
+        11 => "session_lock.month_nov",
+        _ => "session_lock.month_dec",
+    };
+    let day_str = day.to_string();
+    tf(
+        "session_lock.date_format",
+        &[
+            ("weekday", t(weekday_key)),
+            ("day", &day_str),
+            ("month", t(month_key)),
+        ],
+    )
+}
+
 fn update_lock_time(clock: &Label, date: &Label) {
     if let Ok(now) = glib::DateTime::now_local() {
         if let Ok(c) = now.format("%H:%M") {
             clock.set_text(&c);
         }
-        if let Ok(d) = now.format("%A, %-d de %B") {
-            date.set_text(&d);
-        }
+        let d = format_localized_lock_date(now.day_of_week(), now.day_of_month(), now.month());
+        date.set_text(&d);
     }
 }
 

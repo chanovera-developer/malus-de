@@ -3,6 +3,7 @@ use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Image, Label,
     MenuButton, Orientation, Overlay, PolicyType, Popover, Scale, ScrolledWindow,
 };
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -28,10 +29,10 @@ pub enum LowPowerSchedule {
 impl LowPowerSchedule {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Never => "Nunca",
-            Self::Always => "Siempre",
-            Self::BatteryOnly => "Sólo al usar la batería",
-            Self::PowerAdapterOnly => "Sólo con el adaptador de corriente",
+            Self::Never => t("settings_battery.low_power_never"),
+            Self::Always => t("settings_battery.low_power_always"),
+            Self::BatteryOnly => t("settings_battery.low_power_battery_only"),
+            Self::PowerAdapterOnly => t("settings_battery.low_power_ac_only"),
         }
     }
 
@@ -64,9 +65,9 @@ pub enum WakeForNetworkPolicy {
 impl WakeForNetworkPolicy {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Never => "Nunca",
-            Self::PowerAdapterOnly => "Sólo con el adaptador de corriente",
-            Self::Always => "Siempre",
+            Self::Never => t("settings_battery.low_power_never"),
+            Self::PowerAdapterOnly => t("settings_battery.low_power_ac_only"),
+            Self::Always => t("settings_battery.low_power_always"),
         }
     }
 
@@ -228,7 +229,7 @@ pub fn create_battery_pane(
         .build();
     low_power_row.append(
         &Label::builder()
-            .label("Ahorrar batería")
+            .label(t("settings_battery.low_power_mode"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -282,19 +283,19 @@ pub fn create_battery_pane(
         .build();
     cond_row.append(
         &Label::builder()
-            .label("Condición de la batería")
+            .label(t("settings_battery.battery_health"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
     let cond_status_lbl = Label::builder()
-        .label("Normal")
+        .label(t("settings_battery.condition_normal"))
         .css_classes(["card-section-sub"])
         .valign(Align::Center)
         .build();
     let (cond_info_wrap, cond_info_btn) =
-        make_circle_info_button("Detalles de condición de batería");
+        make_circle_info_button(t("settings_battery.battery_health_tooltip"));
     cond_row.append(&cond_status_lbl);
     cond_row.append(&cond_info_wrap);
     info_card.append(&cond_row);
@@ -308,14 +309,14 @@ pub fn create_battery_pane(
         .build();
     charge_row.append(
         &Label::builder()
-            .label("Recarga")
+            .label(t("settings_battery.charging"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
     let (charge_info_wrap, charge_info_btn) =
-        make_circle_info_button("Límite de recarga y recarga optimizada");
+        make_circle_info_button(t("settings_battery.charging_tooltip"));
     charge_row.append(&charge_info_wrap);
     info_card.append(&charge_row);
 
@@ -337,12 +338,12 @@ pub fn create_battery_pane(
         .css_classes(["bat-segmented-track"])
         .build();
     let tab_24h = Button::builder()
-        .label("Últimas 24 horas")
+        .label(t("settings_battery.tab_last_24h"))
         .has_frame(false)
         .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
         .build();
     let tab_10d = Button::builder()
-        .label("Últimos 10 días")
+        .label(t("settings_battery.tab_last_10d"))
         .has_frame(false)
         .css_classes(["bat-seg-tab"])
         .build();
@@ -356,12 +357,12 @@ pub fn create_battery_pane(
         .margin_top(2)
         .build();
     let last_charge_title = Label::builder()
-        .label("Última recarga registrada")
+        .label(t("settings_battery.last_charge_title"))
         .css_classes(["wifi-row-title"])
         .xalign(0.0)
         .build();
     let last_charge_sub = Label::builder()
-        .label("Recopilando muestras locales de batería")
+        .label(t("settings_battery.last_charge_collecting"))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
         .build();
@@ -370,7 +371,7 @@ pub fn create_battery_pane(
     chart_card.append(&last_charge_box);
 
     let level_chart_title = Label::builder()
-        .label("Nivel de batería")
+        .label(t("settings_battery.chart_battery_level"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .margin_top(2)
@@ -383,7 +384,7 @@ pub fn create_battery_pane(
     chart_card.append(&level_canvas);
 
     let screen_chart_title = Label::builder()
-        .label("Uso con pantalla encendida")
+        .label(t("settings_battery.chart_screen_on"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .margin_top(4)
@@ -407,10 +408,10 @@ pub fn create_battery_pane(
         .margin_top(2)
         .build();
 
-    let (options_wrap, options_btn) = make_squircle_button("Opciones...", false, None);
+    let (options_wrap, options_btn) = make_squircle_button(t("settings_battery.options_btn"), false, None);
     footer.append(&options_wrap);
 
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda sobre Batería");
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_battery.help_tooltip"));
     help_btn.set_popover(Some(&build_battery_help_popover()));
     footer.append(&help_wrap);
     pane.append(&footer);
@@ -457,7 +458,7 @@ pub fn create_battery_pane(
             tab_c.set(0);
             t24.add_css_class("bat-seg-tab-active");
             t10.remove_css_class("bat-seg-tab-active");
-            lbl_t.set_label("Nivel de batería");
+            lbl_t.set_label(t("settings_battery.chart_battery_level"));
             lc.queue_draw();
             sc.queue_draw();
         });
@@ -473,7 +474,7 @@ pub fn create_battery_pane(
             tab_c.set(1);
             t10.add_css_class("bat-seg-tab-active");
             t24.remove_css_class("bat-seg-tab-active");
-            lbl_t.set_label("Uso de energía");
+            lbl_t.set_label(t("settings_battery.chart_energy_usage"));
             lc.queue_draw();
             sc.queue_draw();
         });
@@ -740,14 +741,14 @@ fn build_battery_help_popover() -> Popover {
         .build();
     box_inner.append(
         &Label::builder()
-            .label("Batería y Energía")
+            .label(t("settings_battery.help_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     box_inner.append(
         &Label::builder()
-            .label("• Lee carga, salud, ciclos y límite de carga desde sysfs (/sys/class/power_supply) y UPower.\n• Registra historial local cada vez que se consulta la energía y sincroniza «Ahorrar batería» con el perfil de energía de Malus DE / tuned-adm (ver docs/decisiones/0010-bateria-pendiente.md).")
+            .label(t("settings_battery.help_body"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -764,7 +765,7 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Condición de la batería")
+        .title(t("settings_battery.battery_health"))
         .default_width(470)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
@@ -796,14 +797,14 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
         .build();
     r1_text.append(
         &Label::builder()
-            .label("Estado de la batería")
+            .label(t("settings_battery.condition_section_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     r1_text.append(
         &Label::builder()
-            .label("Las baterías recargables, como componentes de consumo, se vuelven menos eficaces conforme pasa el tiempo.")
+            .label(t("settings_battery.condition_section_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -833,14 +834,14 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
         .build();
     r2_text.append(
         &Label::builder()
-            .label("Capacidad máxima")
+            .label(t("settings_battery.max_capacity_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     r2_text.append(
         &Label::builder()
-            .label("Esta es una medición de la capacidad de la batería relativa a cuando era nueva. Una menor capacidad podría disminuir el tiempo de uso entre cada recarga.")
+            .label(t("settings_battery.max_capacity_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -869,24 +870,30 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
         .build();
     extra_box.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     extra_box.append(&detail_kv_row(
-        "Dispositivo sysfs",
-        snap.sysfs_path.as_deref().unwrap_or("No detectado"),
+        t("settings_battery.detail_sysfs_device"),
+        snap.sysfs_path.as_deref().unwrap_or(t("settings_battery.not_detected")),
     ));
     if !snap.manufacturer.is_empty() || !snap.model_name.is_empty() {
         extra_box.append(&detail_kv_row(
-            "Fabricante / Modelo",
+            t("settings_battery.detail_manufacturer_model"),
             &format!("{} {}", snap.manufacturer, snap.model_name)
                 .trim()
                 .to_string(),
         ));
     }
     if let Some(cycles) = snap.cycle_count {
-        extra_box.append(&detail_kv_row("Conteo de ciclos", &cycles.to_string()));
+        extra_box.append(&detail_kv_row(t("settings_battery.detail_cycle_count"), &cycles.to_string()));
     }
     if let (Some(full), Some(design)) = (snap.full_wh, snap.design_wh) {
         extra_box.append(&detail_kv_row(
-            "Capacidad energética",
-            &format!("{full:.1} Wh / {design:.1} Wh diseño"),
+            t("settings_battery.detail_energy_capacity"),
+            &tf(
+                "settings_battery.detail_energy_value",
+                &[
+                    ("full", &format!("{full:.1}")),
+                    ("design", &format!("{design:.1}")),
+                ],
+            ),
         ));
     }
     card.append(&extra_box);
@@ -897,7 +904,7 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .build();
-    let (det_wrap, det_btn) = make_squircle_button("Obtén detalles...", false, None);
+    let (det_wrap, det_btn) = make_squircle_button(t("settings_battery.get_details_btn"), false, None);
     let extra_c = extra_box.clone();
     det_btn.connect_clicked(move |_| {
         extra_c.set_visible(!extra_c.is_visible());
@@ -905,7 +912,7 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
     footer.append(&det_wrap);
     footer.append(&GtkBox::builder().hexpand(true).build());
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Listo", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_battery.done_btn"), true, None);
     let d_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
     footer.append(&ok_wrap);
@@ -928,7 +935,7 @@ fn show_battery_charging_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Recarga")
+        .title(t("settings_battery.charging"))
         .default_width(500)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
@@ -965,14 +972,15 @@ fn show_battery_charging_dialog(
         .build();
     lim_text.append(
         &Label::builder()
-            .label("Límite de recarga")
+            .label(t("settings_battery.charge_limit_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     let lim_sub = Label::builder()
-        .label(&format!(
-            "Tu equipo se recargará hasta el límite del {initial_limit}%."
+        .label(&tf(
+            "settings_battery.charge_limit_desc",
+            &[("pct", &initial_limit.to_string())],
         ))
         .css_classes(["card-section-sub"])
         .wrap(true)
@@ -1007,8 +1015,9 @@ fn show_battery_charging_dialog(
             sc.set_value(snapped as f64);
         }
         sel_lim_c.set(snapped);
-        lim_sub_c.set_label(&format!(
-            "Tu equipo se recargará hasta el límite del {snapped}%."
+        lim_sub_c.set_label(&tf(
+            "settings_battery.charge_limit_desc",
+            &[("pct", &snapped.to_string())],
         ));
     });
 
@@ -1030,14 +1039,14 @@ fn show_battery_charging_dialog(
         .build();
     opt_text.append(
         &Label::builder()
-            .label("Recarga optimizada")
+            .label(t("settings_battery.optimized_charging_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     opt_text.append(
         &Label::builder()
-            .label("Tu equipo aprende tu rutina diaria de recarga para reducir el deterioro de la batería al recargarla a más del 80% hasta que vayas a usarla sin conexión a la corriente.")
+            .label(t("settings_battery.optimized_charging_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1055,9 +1064,9 @@ fn show_battery_charging_dialog(
     // Nota de detalles Linux (oculta salvo "Obtén detalles...")
     let hw_note = Label::builder()
         .label(if snap.charge_limit_writable {
-            "Hardware compatible detectado: al pulsar Listo se aplicará `charge_control_end_threshold` en sysfs mediante pkexec."
+            t("settings_battery.hw_note_writable")
         } else {
-            "Anotación Linux: este kernel/equipo no expone `charge_control_end_threshold` modificable en sysfs; el límite y Recarga optimizada se guardan en battery-settings.toml (ver docs/decisiones/0010-bateria-pendiente.md)."
+            t("settings_battery.hw_note_readonly")
         })
         .css_classes(["card-section-sub"])
         .wrap(true)
@@ -1072,13 +1081,13 @@ fn show_battery_charging_dialog(
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .build();
-    let (det_wrap, det_btn) = make_squircle_button("Obtén detalles...", false, None);
+    let (det_wrap, det_btn) = make_squircle_button(t("settings_battery.get_details_btn"), false, None);
     let note_c = hw_note.clone();
     det_btn.connect_clicked(move |_| note_c.set_visible(!note_c.is_visible()));
     footer.append(&det_wrap);
     footer.append(&GtkBox::builder().hexpand(true).build());
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Listo", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_battery.done_btn"), true, None);
     let d_ok = dialog.clone();
     let cfg_ok = cfg.clone();
     let sysfs_path = snap.sysfs_path.clone();
@@ -1107,7 +1116,7 @@ fn show_battery_charging_dialog(
                 let r = rel_ok.clone();
                 glib::spawn_future_local(async move {
                     if let Ok(Err(err)) = rx.recv().await {
-                        b.set_label(&format!("No se pudo fijar límite de carga: {err}"));
+                        b.set_label(&tf("settings_battery.err_set_charge_limit", &[("err", &err)]));
                         b.set_visible(true);
                     } else {
                         b.set_visible(false);
@@ -1134,7 +1143,7 @@ fn show_battery_options_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Opciones de Batería")
+        .title(t("settings_battery.options_title"))
         .default_width(530)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
@@ -1156,7 +1165,7 @@ fn show_battery_options_dialog(
     let cur = cfg.borrow().clone();
 
     let (dim_row, dim_sw) = build_option_switch(
-        "Atenuar ligeramente la pantalla al usar la batería",
+        t("settings_battery.opt_dim_display"),
         None,
         cur.dim_display_on_battery,
     );
@@ -1164,7 +1173,7 @@ fn show_battery_options_dialog(
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let (sleep_row, sleep_sw) = build_option_switch(
-        "Impedir entrar en reposo automáticamente cuando se apaga la pantalla y se usa el adaptador de corriente",
+        t("settings_battery.opt_prevent_sleep_ac"),
         None,
         cur.prevent_sleep_on_ac_display_off,
     );
@@ -1184,7 +1193,7 @@ fn show_battery_options_dialog(
         .build();
     wake_text.append(
         &Label::builder()
-            .label("Activar la computadora para permitir el acceso a la red")
+            .label(t("settings_battery.opt_wake_network_title"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
@@ -1192,7 +1201,7 @@ fn show_battery_options_dialog(
     );
     wake_text.append(
         &Label::builder()
-            .label("Mientras está en reposo, tu equipo puede recibir tráfico entrante de red —como mensajería y sincronización en segundo plano— para mantener tus apps actualizadas.")
+            .label(t("settings_battery.opt_wake_network_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1214,8 +1223,8 @@ fn show_battery_options_dialog(
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let (hdr_row, hdr_sw) = build_option_switch(
-        "Optimizar transmisión de vídeo al usar la batería",
-        Some("Para mejorar la duración de la batería, tu equipo transmitirá vídeo en rango dinámico estándar (SDR) en lugar de en alto rango dinámico (HDR)."),
+        t("settings_battery.opt_video_streaming_title"),
+        Some(t("settings_battery.opt_video_streaming_desc")),
         cur.optimize_video_streaming_on_battery,
     );
     card.append(&hdr_row);
@@ -1226,7 +1235,7 @@ fn show_battery_options_dialog(
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button("Listo", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_battery.done_btn"), true, None);
     let d_ok = dialog.clone();
     let cfg_ok = cfg.clone();
     ok_btn.connect_clicked(move |_| {
@@ -1451,11 +1460,11 @@ fn draw_battery_level_24h(
         pad_t + gh,
         gw,
         &[
-            (0, "12 am"),
+            (0, t("settings_battery.axis_12am")),
             (1, "3"),
             (2, "6"),
             (3, "9"),
-            (4, "12 pm"),
+            (4, t("settings_battery.axis_12pm")),
             (5, "3"),
             (6, "6"),
             (7, "9"),
@@ -1466,7 +1475,7 @@ fn draw_battery_level_24h(
 }
 
 fn draw_screen_on_24h(cr: &gtk4::cairo::Context, w: f64, h: f64, samples: &[BatteryHistorySample]) {
-    let (pad_l, pad_t, gw, gh) = draw_chart_grid(cr, w, h, &["60 min", "30 min", "0 min"], 8);
+    let (pad_l, pad_t, gw, gh) = draw_chart_grid(cr, w, h, &[t("settings_battery.axis_60m"), t("settings_battery.axis_30m"), t("settings_battery.axis_0m")], 8);
     let now_ts = now_unix_secs();
     let mins_by_hour = aggregate_24h_screen_mins(samples, now_ts);
     let col_w = gw / 24.0;
@@ -1490,11 +1499,11 @@ fn draw_screen_on_24h(cr: &gtk4::cairo::Context, w: f64, h: f64, samples: &[Batt
         pad_t + gh,
         gw,
         &[
-            (0, "12 am"),
+            (0, t("settings_battery.axis_12am")),
             (1, "3"),
             (2, "6"),
             (3, "9"),
-            (4, "12 pm"),
+            (4, t("settings_battery.axis_12pm")),
             (5, "3"),
             (6, "6"),
             (7, "9"),
@@ -1541,7 +1550,7 @@ fn draw_energy_usage_10d(
 
 fn draw_screen_on_10d(cr: &gtk4::cairo::Context, w: f64, h: f64, samples: &[BatteryHistorySample]) {
     let (pad_l, pad_t, gw, gh) =
-        draw_chart_grid(cr, w, h, &["4 h", "3 h", "2 h", "1 h", "0 min"], 10);
+        draw_chart_grid(cr, w, h, &[t("settings_battery.axis_4h"), t("settings_battery.axis_3h"), t("settings_battery.axis_2h"), t("settings_battery.axis_1h"), t("settings_battery.axis_0m")], 10);
     let now_ts = now_unix_secs();
     let days = aggregate_10d_slots(samples, now_ts);
     let col_w = gw / 10.0;
@@ -1601,18 +1610,18 @@ fn format_short_day_month(ts: i64) -> String {
         return String::new();
     };
     let month = match dt.month() {
-        1 => "ene",
-        2 => "feb",
-        3 => "mar",
-        4 => "abr",
-        5 => "may",
-        6 => "jun",
-        7 => "jul",
-        8 => "ago",
-        9 => "sep",
-        10 => "oct",
-        11 => "nov",
-        _ => "dic",
+        1 => t("settings_battery.month_1"),
+        2 => t("settings_battery.month_2"),
+        3 => t("settings_battery.month_3"),
+        4 => t("settings_battery.month_4"),
+        5 => t("settings_battery.month_5"),
+        6 => t("settings_battery.month_6"),
+        7 => t("settings_battery.month_7"),
+        8 => t("settings_battery.month_8"),
+        9 => t("settings_battery.month_9"),
+        10 => t("settings_battery.month_10"),
+        11 => t("settings_battery.month_11"),
+        _ => t("settings_battery.month_12"),
     };
     format!("{} {month}", dt.day_of_month())
 }
@@ -1622,13 +1631,13 @@ fn weekday_initial_es(ts: i64) -> String {
         return "-".to_string();
     };
     match dt.day_of_week() {
-        1 => "L",
-        2 => "M",
-        3 => "X",
-        4 => "J",
-        5 => "V",
-        6 => "S",
-        _ => "D",
+        1 => t("settings_battery.weekday_1"),
+        2 => t("settings_battery.weekday_2"),
+        3 => t("settings_battery.weekday_3"),
+        4 => t("settings_battery.weekday_4"),
+        5 => t("settings_battery.weekday_5"),
+        6 => t("settings_battery.weekday_6"),
+        _ => t("settings_battery.weekday_7"),
     }
     .to_string()
 }
@@ -1637,7 +1646,7 @@ pub(crate) fn format_battery_header_status(snap: &BatteryHardwareSnapshot) -> (S
     if !snap.has_battery {
         return (
             "ac-adapter-symbolic".to_string(),
-            "Corriente alterna (sin batería física)".to_string(),
+            t("settings_battery.header_ac_only").to_string(),
         );
     }
     let rounded = (snap.level_pct / 10).min(10) * 10;
@@ -1650,7 +1659,23 @@ pub(crate) fn format_battery_header_status(snap: &BatteryHardwareSnapshot) -> (S
     } else {
         format!("battery-level-{rounded}-symbolic")
     };
-    (icon, format!("Nivel de batería: {}%", snap.level_pct))
+    (
+        icon,
+        tf(
+            "settings_battery.header_level",
+            &[("pct", &snap.level_pct.to_string())],
+        ),
+    )
+}
+
+fn localized_battery_status(raw: &str) -> &'static str {
+    match raw.to_ascii_lowercase().as_str() {
+        "charging" => t("settings_battery.status_charging"),
+        "discharging" => t("settings_battery.status_discharging"),
+        "full" => t("settings_battery.status_full"),
+        "not charging" => t("settings_battery.status_not_charging"),
+        _ => t("settings_battery.status_unknown"),
+    }
 }
 
 fn format_last_charge_summary(
@@ -1662,20 +1687,29 @@ fn format_last_charge_summary(
             .ok()
             .and_then(|dt| dt.format("%d %b, %I:%M %P").ok())
             .map(|s| s.to_string())
-            .unwrap_or_else(|| "Reciente".to_string());
+            .unwrap_or_else(|| t("settings_battery.recent").to_string());
         (
-            format!("Última recarga al {}%", last_chg.level_pct),
+            tf(
+                "settings_battery.last_charge_pct",
+                &[("pct", &last_chg.level_pct.to_string())],
+            ),
             time_str,
         )
     } else if snap.has_battery {
         (
-            format!("Nivel actual: {}% ({})", snap.level_pct, snap.status),
-            "Muestras históricas acumulándose localmente".to_string(),
+            tf(
+                "settings_battery.current_level_status",
+                &[
+                    ("pct", &snap.level_pct.to_string()),
+                    ("status", localized_battery_status(&snap.status)),
+                ],
+            ),
+            t("settings_battery.samples_accumulating").to_string(),
         )
     } else {
         (
-            "Equipo sin batería física detectada".to_string(),
-            "Alimentación directa por corriente alterna".to_string(),
+            t("settings_battery.no_battery_title").to_string(),
+            t("settings_battery.no_battery_sub").to_string(),
         )
     }
 }
@@ -1701,9 +1735,9 @@ pub(crate) fn compute_battery_max_capacity(full: Option<f64>, design: Option<f64
 
 fn collect_battery_snapshot() -> BatteryHardwareSnapshot {
     let mut snap = BatteryHardwareSnapshot {
-        condition_label: "Normal".to_string(),
+        condition_label: t("settings_battery.condition_normal").to_string(),
         max_capacity_pct: 100,
-        status: "Sin batería".to_string(),
+        status: t("settings_battery.condition_no_battery").to_string(),
         ..Default::default()
     };
 
@@ -1753,9 +1787,9 @@ fn collect_battery_snapshot() -> BatteryHardwareSnapshot {
                 let health_raw = read_sysfs_string(&dir, "health").unwrap_or_else(|| "Good".into());
                 snap.condition_label =
                     if health_raw.eq_ignore_ascii_case("Dead") || snap.max_capacity_pct < 75 {
-                        "Se recomienda revisión".to_string()
+                        t("settings_battery.condition_service_recommended").to_string()
                     } else {
-                        "Normal".to_string()
+                        t("settings_battery.condition_normal").to_string()
                     };
 
                 let lim_path = dir.join("charge_control_end_threshold");
@@ -1783,7 +1817,7 @@ fn collect_battery_snapshot() -> BatteryHardwareSnapshot {
     }
 
     if !snap.has_battery {
-        snap.condition_label = "Sin batería".to_string();
+        snap.condition_label = t("settings_battery.condition_no_battery").to_string();
     }
 
     if let Ok(out) = Command::new("tuned-adm").arg("active").output() {
@@ -1816,14 +1850,14 @@ fn collect_battery_snapshot() -> BatteryHardwareSnapshot {
 
 pub(crate) fn parse_upower_fallback(txt: &str, snap: &mut BatteryHardwareSnapshot) {
     for line in txt.lines() {
-        let t = line.trim();
-        if let Some(rest) = t.strip_prefix("percentage:") {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("percentage:") {
             if let Ok(pct) = rest.trim().trim_end_matches('%').parse::<f64>() {
                 snap.has_battery = true;
                 snap.level_pct = pct.round().clamp(0.0, 100.0) as u8;
-                snap.condition_label = "Normal".to_string();
+                snap.condition_label = t("settings_battery.condition_normal").to_string();
             }
-        } else if let Some(rest) = t.strip_prefix("state:") {
+        } else if let Some(rest) = trimmed.strip_prefix("state:") {
             let s = rest.trim();
             if s == "charging" {
                 snap.status = "Charging".to_string();
@@ -2023,21 +2057,21 @@ fn validate_charge_threshold_sysfs_path(bat_dir: &str) -> Result<std::path::Path
         || p.components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err("Ruta de batería sysfs inválida.".to_string());
+        return Err(t("settings_battery.err_invalid_sysfs_path").to_string());
     }
     let rel = p
         .strip_prefix("/sys/class/power_supply")
-        .map_err(|_| "La ruta de batería debe residir en /sys/class/power_supply.".to_string())?;
+        .map_err(|_| t("settings_battery.err_path_prefix").to_string())?;
     let mut comps = rel.components();
     let Some(std::path::Component::Normal(dev_name)) = comps.next() else {
-        return Err("Dispositivo de batería inválido.".to_string());
+        return Err(t("settings_battery.err_invalid_device").to_string());
     };
     if comps.next().is_some() {
-        return Err("Se esperaba un directorio directo bajo /sys/class/power_supply.".to_string());
+        return Err(t("settings_battery.err_expected_direct_dir").to_string());
     }
     let dev_str = dev_name
         .to_str()
-        .ok_or_else(|| "Nombre de dispositivo de batería inválido.".to_string())?;
+        .ok_or_else(|| t("settings_battery.err_invalid_device_name").to_string())?;
     if dev_str.is_empty()
         || dev_str.starts_with('-')
         || dev_str.starts_with('.')
@@ -2045,7 +2079,7 @@ fn validate_charge_threshold_sysfs_path(bat_dir: &str) -> Result<std::path::Path
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
     {
-        return Err("Caracteres no permitidos en dispositivo de batería.".to_string());
+        return Err(t("settings_battery.err_invalid_device_chars").to_string());
     }
     Ok(std::path::PathBuf::from("/sys/class/power_supply")
         .join(dev_str)
@@ -2057,12 +2091,12 @@ fn write_charge_control_threshold(bat_dir: &str, limit: u8) -> Result<(), String
     use std::process::Stdio;
 
     if limit > 100 {
-        return Err("El límite de carga debe estar entre 0 y 100.".to_string());
+        return Err(t("settings_battery.err_limit_range").to_string());
     }
     let target = validate_charge_threshold_sysfs_path(bat_dir)?;
     if let Ok(canon) = std::fs::canonicalize(&target) {
         if !canon.starts_with("/sys/") {
-            return Err("La ruta canónica de batería está fuera de /sys.".to_string());
+            return Err(t("settings_battery.err_canonical_outside_sys").to_string());
         }
     }
 
@@ -2078,7 +2112,7 @@ fn write_charge_control_threshold(bat_dir: &str, limit: u8) -> Result<(), String
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(format!("{limit}\n").as_bytes())
-            .map_err(|e| format!("No se pudo escribir límite en pkexec tee: {e}"))?;
+            .map_err(|e| tf("settings_battery.err_write_pkexec", &[("err", &e.to_string())]))?;
     }
 
     let out = child
@@ -2089,7 +2123,7 @@ fn write_charge_control_threshold(bat_dir: &str, limit: u8) -> Result<(), String
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(if err.is_empty() {
-            "Operación cancelada o sin soporte de kernel.".to_string()
+            t("settings_battery.err_cancelled_or_unsupported").to_string()
         } else {
             err
         })

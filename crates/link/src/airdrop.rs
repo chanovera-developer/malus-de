@@ -1,3 +1,4 @@
+use malus_de_common::i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -37,9 +38,9 @@ impl AirDropMode {
     #[allow(dead_code)]
     pub fn display_name(&self) -> &'static str {
         match self {
-            AirDropMode::Off => "Desactivado",
-            AirDropMode::ContactsOnly => "Solo contactos",
-            AirDropMode::Everyone => "Todos (10 min)",
+            AirDropMode::Off => t("link.mode_off"),
+            AirDropMode::ContactsOnly => t("link.mode_contacts"),
+            AirDropMode::Everyone => t("link.mode_everyone"),
         }
     }
 }
@@ -164,8 +165,8 @@ impl AirDropEngine {
                     self.radio_state = "off".to_string();
                     self.discovered_peers.clear();
                     notify_airdrop(
-                        "AirDrop desactivado",
-                        "Terminó la ventana de 10 minutos. Wi-Fi restaurado.",
+                        t("link.notif_disabled_title"),
+                        t("link.notif_expired_body"),
                     );
                     return true;
                 }
@@ -234,9 +235,9 @@ impl AirDropEngine {
                 None,
                 Vec::new(),
                 if backend_installed {
-                    vec!["No se pudo consultar owlyd (verifica que owlyd esté instalado en el bus del sistema).".to_string()]
+                    vec![t("link.missing_owlyd").to_string()]
                 } else {
-                    vec!["El binario 'owly' no está instalado en el sistema.".to_string()]
+                    vec![t("link.missing_owly_bin").to_string()]
                 },
             )
         };
@@ -290,8 +291,8 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                 info!("📡 [AirDrop] Desactivado (radio AWDL detenido)");
                 if prev_active {
                     notify_airdrop(
-                        "AirDrop desactivado",
-                        "Radio AWDL detenido y conexión Wi-Fi restaurada.",
+                        t("link.notif_disabled_title"),
+                        t("link.notif_stopped_body"),
                     );
                 }
                 return true;
@@ -300,15 +301,12 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                 st.mode = AirDropMode::ContactsOnly;
                 st.everyone_until = None;
                 st.radio_state = "contacts_unsupported".to_string();
-                st.last_error = Some(
-                    "El modo 'Solo contactos' requiere verificación de Apple ID. Selecciona 'Todos durante 10 min' para recibir archivos desde tu MacBook o iPhone."
-                        .to_string(),
-                );
+                st.last_error = Some(t("link.err_contacts_unsupported").to_string());
                 info!("📡 [AirDrop] Modo 'Solo contactos' seleccionado (radio AWDL inactivo para conservar Wi-Fi)");
                 if prev_active {
                     notify_airdrop(
-                        "AirDrop: Solo contactos",
-                        "Para recibir archivos desde Mac/iPhone en Linux usa 'Todos durante 10 min'. Wi-Fi restaurado.",
+                        t("link.notif_contacts_title"),
+                        t("link.notif_contacts_body"),
                     );
                 }
                 return true;
@@ -319,11 +317,10 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                     st.mode = AirDropMode::Off;
                     st.everyone_until = None;
                     st.radio_state = "error".to_string();
-                    st.last_error =
-                        Some("No se encontró el binario 'owly' en el sistema.".to_string());
+                    st.last_error = Some(t("link.err_owly_not_found").to_string());
                     notify_airdrop(
-                        "Error de AirDrop",
-                        "No se encontró el motor 'owly' instalado.",
+                        t("link.notif_error_title"),
+                        t("link.notif_owly_missing_body"),
                     );
                     return false;
                 }
@@ -333,12 +330,12 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                             .missing
                             .first()
                             .map(|m| m.say.clone())
-                            .unwrap_or_else(|| "Tarjeta Wi-Fi no compatible con AWDL.".to_string());
+                            .unwrap_or_else(|| t("link.err_wifi_no_awdl").to_string());
                         st.mode = AirDropMode::Off;
                         st.everyone_until = None;
                         st.radio_state = "error".to_string();
                         st.last_error = Some(reason.clone());
-                        notify_airdrop("AirDrop no disponible", &reason);
+                        notify_airdrop(t("link.notif_unavailable_title"), &reason);
                         return false;
                     }
                 }
@@ -377,7 +374,7 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
     {
         Ok(child) => child,
         Err(err) => {
-            let msg = format!("No se pudo iniciar 'owly radio up': {}", err);
+            let msg = tf("link.err_start_radio", &[("error", &err.to_string())]);
             warn!("⚠️ [AirDrop] {}", msg);
             let mut st = engine.lock().unwrap();
             if st.generation == generation {
@@ -386,7 +383,7 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                 st.radio_state = "error".to_string();
                 st.last_error = Some(msg.clone());
             }
-            notify_airdrop("Error iniciando AirDrop", &msg);
+            notify_airdrop(t("link.notif_start_error_title"), &msg);
             return false;
         }
     };
@@ -415,7 +412,7 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                 st.everyone_until = None;
                 st.radio_state = "error".to_string();
                 st.last_error = Some(err_msg.clone());
-                notify_airdrop("No se pudo activar AirDrop", &err_msg);
+                notify_airdrop(t("link.notif_activate_failed_title"), &err_msg);
             }
             return;
         }
@@ -438,7 +435,7 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
         let mut recv_child = match recv_cmd.spawn() {
             Ok(c) => c,
             Err(err) => {
-                let msg = format!("No se pudo iniciar 'owly receive': {}", err);
+                let msg = tf("link.err_start_receive", &[("error", &err.to_string())]);
                 warn!("⚠️ [AirDrop] {}", msg);
                 let mut st = engine_sup.lock().unwrap();
                 if st.generation == generation {
@@ -447,7 +444,7 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                     st.everyone_until = None;
                     st.radio_state = "error".to_string();
                     st.last_error = Some(msg.clone());
-                    notify_airdrop("Error en receptor AirDrop", &msg);
+                    notify_airdrop(t("link.notif_receive_error_title"), &msg);
                 }
                 return;
             }
@@ -468,7 +465,7 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
         }
 
         let mode_hint = if radio_mode.as_deref() == Some("exclusive") {
-            " (modo exclusivo: Wi-Fi pausado temporalmente)"
+            t("link.mode_hint_exclusive")
         } else {
             ""
         };
@@ -477,12 +474,14 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
             device_name, downloads_dir, mode_hint
         );
         notify_airdrop(
-            "AirDrop activo (10 min)",
-            &format!(
-                "Visible como '{}' para MacBook/iPhone{}.\nGuardando en {}",
-                device_name,
-                mode_hint,
-                downloads_dir.display()
+            t("link.notif_active_title"),
+            &tf(
+                "link.notif_active_body",
+                &[
+                    ("name", &device_name),
+                    ("hint", mode_hint),
+                    ("dir", &downloads_dir.display().to_string()),
+                ],
             ),
         );
 
@@ -557,8 +556,8 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                         st.radio_state = "off".to_string();
                         st.discovered_peers.clear();
                         notify_airdrop(
-                            "AirDrop finalizado",
-                            "El radio AWDL se cerró y tu Wi-Fi fue restaurado.",
+                            t("link.notif_finished_title"),
+                            t("link.notif_finished_body"),
                         );
                         false
                     } else {
@@ -594,7 +593,7 @@ pub fn scan_airdrop_peers(
     seconds: u32,
 ) -> Result<Vec<AirDropPeer>, String> {
     let Some(owly_bin) = find_owly_binary() else {
-        return Err("El binario 'owly' no está instalado.".to_string());
+        return Err(t("link.err_owly_not_installed").to_string());
     };
 
     let (device_name, radio_ready) = {
@@ -605,10 +604,7 @@ pub fn scan_airdrop_peers(
     };
 
     if !radio_ready {
-        return Err(
-            "Activa AirDrop en modo 'Todos durante 10 min' primero para levantar la interfaz awdl0."
-                .to_string(),
-        );
+        return Err(t("link.err_activate_everyone_first").to_string());
     }
 
     let browse_secs = seconds.clamp(3, 25);
@@ -626,7 +622,7 @@ pub fn scan_airdrop_peers(
             &browse_secs.to_string(),
         ])
         .output()
-        .map_err(|e| format!("Error ejecutando 'owly browse': {}", e))?;
+        .map_err(|e| tf("link.err_browse_exec", &[("error", &e.to_string())]))?;
 
     let stdout = String::from_utf8_lossy(&browse_out.stdout);
     let stderr = String::from_utf8_lossy(&browse_out.stderr);
@@ -668,7 +664,7 @@ pub fn send_airdrop_file(
 ) -> Result<String, String> {
     let file_path = Path::new(path);
     if !file_path.exists() {
-        return Err(format!("El archivo no existe: {}", path));
+        return Err(tf("link.err_file_missing", &[("path", path)]));
     }
     let file_name = file_path
         .file_name()
@@ -687,7 +683,7 @@ pub fn send_airdrop_url(
     url: &str,
 ) -> Result<String, String> {
     if url.trim().is_empty() {
-        return Err("La URL está vacía.".to_string());
+        return Err(t("link.err_empty_url").to_string());
     }
     send_airdrop_payload(engine, target, url, |cmd| {
         cmd.args(["--url", url]);
@@ -704,7 +700,7 @@ where
     F: FnOnce(&mut Command),
 {
     let Some(owly_bin) = find_owly_binary() else {
-        return Err("El binario 'owly' no está instalado.".to_string());
+        return Err(t("link.err_owly_not_installed").to_string());
     };
 
     let (device_name, need_temp_radio) = {
@@ -721,8 +717,8 @@ where
             label
         );
         notify_airdrop(
-            "AirDrop: iniciando envío",
-            &format!("Activando radio AWDL temporal para enviar '{}'...", label),
+            t("link.notif_sending_start_title"),
+            &tf("link.notif_sending_start_body", &[("label", label)]),
         );
         let mut child = Command::new(&owly_bin)
             .args(["radio", "up", "--for", "120"])
@@ -730,15 +726,15 @@ where
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("No se pudo iniciar 'owly radio up': {}", e))?;
+            .map_err(|e| tf("link.err_start_radio", &[("error", &e.to_string())]))?;
 
         let deadline = Instant::now() + Duration::from_secs(18);
         while Instant::now() < deadline {
             if let Ok(Some(status)) = child.try_wait() {
                 let err_txt = read_child_stderr(&mut child);
-                return Err(format!(
-                    "El radio AWDL se detuvo antes de estar listo ({}): {}",
-                    status, err_txt
+                return Err(tf(
+                    "link.err_radio_stopped_early",
+                    &[("status", &status.to_string()), ("detail", &err_txt)],
                 ));
             }
             if awdl0_has_link_local() {
@@ -748,22 +744,19 @@ where
         }
         if !awdl0_has_link_local() {
             terminate_child_gracefully(&mut child, Duration::from_secs(2));
-            return Err("Tiempo de espera agotado levantando la interfaz awdl0.".to_string());
+            return Err(t("link.err_awdl0_timeout").to_string());
         }
         temp_radio = Some(child);
     } else {
-        notify_airdrop(
-            "AirDrop: enviando",
-            &format!(
-                "Enviando '{}'{}...",
-                label,
-                if target.trim().is_empty() || target == "auto" {
-                    String::new()
-                } else {
-                    format!(" a {}", target)
-                }
-            ),
-        );
+        let body = if target.trim().is_empty() || target == "auto" {
+            tf("link.notif_sending_body", &[("label", label)])
+        } else {
+            tf(
+                "link.notif_sending_to_body",
+                &[("label", label), ("target", target)],
+            )
+        };
+        notify_airdrop(t("link.notif_sending_title"), &body);
     }
 
     let mut cmd = Command::new(&owly_bin);
@@ -784,12 +777,12 @@ where
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
             let msg = if stdout.is_empty() {
-                format!("'{}' enviado correctamente por AirDrop.", label)
+                tf("link.send_success_default", &[("label", label)])
             } else {
                 stdout
             };
             info!("✅ [AirDrop] {}", msg);
-            notify_airdrop("AirDrop enviado", &msg);
+            notify_airdrop(t("link.notif_sent_title"), &msg);
             Ok(msg)
         }
         Ok(out) => {
@@ -800,16 +793,16 @@ where
             } else if !stdout.is_empty() {
                 stdout
             } else {
-                format!("owly send terminó con código {}", out.status)
+                tf("link.err_send_exit", &[("status", &out.status.to_string())])
             };
             warn!("⚠️ [AirDrop] Error enviando '{}': {}", label, detail);
-            notify_airdrop("Error al enviar por AirDrop", &detail);
+            notify_airdrop(t("link.notif_send_error_title"), &detail);
             Err(detail)
         }
         Err(err) => {
-            let detail = format!("Error ejecutando 'owly send': {}", err);
+            let detail = tf("link.err_send_exec", &[("error", &err.to_string())]);
             warn!("⚠️ [AirDrop] {}", detail);
-            notify_airdrop("Error al enviar por AirDrop", &detail);
+            notify_airdrop(t("link.notif_send_error_title"), &detail);
             Err(detail)
         }
     }
@@ -825,13 +818,13 @@ fn wait_for_awdl0_ready(
         {
             let mut st = engine.lock().unwrap();
             if st.generation != generation {
-                return Err("Activación cancelada.".to_string());
+                return Err(t("link.err_activation_cancelled").to_string());
             }
             if let Some(ref mut child) = st.radio_child {
                 if let Ok(Some(status)) = child.try_wait() {
                     let err_txt = read_child_stderr(child);
                     return Err(if err_txt.is_empty() {
-                        format!("owly radio up terminó prematuramente ({})", status)
+                        tf("link.err_radio_premature", &[("status", &status.to_string())])
                     } else {
                         err_txt
                     });
@@ -844,7 +837,7 @@ fn wait_for_awdl0_ready(
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Err("La interfaz awdl0 no obtuvo dirección IPv6 link-local a tiempo.".to_string())
+    Err(t("link.err_awdl0_link_local").to_string())
 }
 
 fn read_child_stderr(child: &mut Child) -> String {
@@ -918,8 +911,11 @@ fn record_received_item(
     if should_notify {
         info!("✅ [AirDrop] Archivo recibido: {}", clean);
         notify_airdrop(
-            "AirDrop recibido",
-            &format!("'{}' guardado en {}", clean, downloads_dir.display()),
+            t("link.notif_received_title"),
+            &tf(
+                "link.notif_received_body",
+                &[("file", clean), ("dir", &downloads_dir.display().to_string())],
+            ),
         );
     }
 }
@@ -1133,16 +1129,16 @@ pub fn parse_owly_browse_output(stdout: &str) -> Vec<AirDropPeer> {
                 line.to_string()
             };
             let (clean_name, parsed_model) = split_name_and_model(&without_addr);
-            let final_name = if clean_name.is_empty() {
+            let (final_name, is_fallback_device) = if clean_name.is_empty() {
                 if !address.is_empty() {
-                    format!("Dispositivo Apple ({})", address)
+                    (tf("link.apple_device_addr", &[("addr", &address)]), true)
                 } else {
-                    line.to_string()
+                    (line.to_string(), false)
                 }
             } else {
-                clean_name
+                (clean_name, false)
             };
-            let id = if !without_addr.is_empty() && !final_name.starts_with("Dispositivo Apple") {
+            let id = if !without_addr.is_empty() && !is_fallback_device {
                 final_name.clone()
             } else if !address.is_empty() {
                 address.clone()
@@ -1175,7 +1171,7 @@ pub fn parse_owly_radio_peers_output(stdout: &str) -> Vec<AirDropPeer> {
             if seen.insert(mac.to_lowercase()) {
                 peers.push(AirDropPeer {
                     id: mac.clone(),
-                    name: format!("Dispositivo Apple ({})", mac),
+                    name: tf("link.apple_device_addr", &[("addr", &mac)]),
                     model: "AWDL".to_string(),
                     address: mac,
                     via_discover: false,

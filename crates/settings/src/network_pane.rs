@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label, MenuButton,
     Orientation, Overlay, PolicyType, Popover, ScrolledWindow, StringList,
@@ -238,8 +239,8 @@ pub fn create_network_panes(
             17,
             WIFI_BADGE_SQUIRCLE_RADIUS,
         ),
-        "Wi-Fi",
-        "Conectado",
+        t("settings_network.wifi_title"),
+        t("settings_network.status_connected"),
         ServiceDotState::Connected,
     );
     let open_wifi_c = open_wifi.clone();
@@ -261,8 +262,8 @@ pub fn create_network_panes(
             FIREWALL_BADGE_TOP,
             FIREWALL_BADGE_BOT,
         ),
-        "Firewall",
-        "Activo",
+        t("settings_network.firewall_title"),
+        t("settings_network.status_active"),
         ServiceDotState::Connected,
     );
     let open_fw_c = open_firewall.clone();
@@ -273,7 +274,7 @@ pub fn create_network_panes(
 
     // Sección "Otros servicios"
     let other_title = Label::builder()
-        .label("Otros servicios")
+        .label(t("settings_network.other_services"))
         .css_classes(["wifi-section-title"])
         .xalign(0.0)
         .margin_top(6)
@@ -298,13 +299,13 @@ pub fn create_network_panes(
         .build();
 
     let (more_pill_wrap, more_menu_btn) =
-        build_squircle_chevron_menu_button("view-more-symbolic", "Acciones de servicios de red");
+        build_squircle_chevron_menu_button("view-more-symbolic", t("settings_network.service_actions_tooltip"));
     bottom_actions.append(&more_pill_wrap);
 
-    let (net_help_wrap, net_help_btn) = make_help_circle_button("Ayuda sobre Red");
+    let (net_help_wrap, net_help_btn) = make_help_circle_button(t("settings_network.help_tooltip"));
     let net_help_pop = build_help_popover(
-        "Red y Servicios",
-        "Administra Wi-Fi, Ethernet, puentes de red, Firewalld y el orden de métricas de ruta.\n\nNota de adaptación: las ubicaciones de red y algunos tipos de servicio virtuales se guardan localmente mientras se amplía su integración automática (ver docs/decisiones/0008-red-pendiente.md).",
+        t("settings_network.help_title"),
+        t("settings_network.help_body"),
     );
     net_help_btn.set_popover(Some(&net_help_pop));
     bottom_actions.append(&net_help_wrap);
@@ -362,12 +363,12 @@ pub fn create_network_panes(
         .hexpand(true)
         .build();
     let fw_hero_title = Label::builder()
-        .label("Firewall")
+        .label(t("settings_network.firewall_title"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .build();
     let fw_hero_desc = Label::builder()
-        .label("El firewall está activado y configurado para evitar que aplicaciones, programas y servicios no autorizados acepten conexiones entrantes.")
+        .label(t("settings_network.fw_hero_active_desc"))
         .css_classes(["card-section-sub"])
         .wrap(true)
         .xalign(0.0)
@@ -401,7 +402,7 @@ pub fn create_network_panes(
         .css_classes(["net-warn-icon"])
         .build();
     let fw_warn_lbl = Label::builder()
-        .label("Comprobando el estado del firewall del sistema...")
+        .label(t("settings_network.fw_checking_status"))
         .css_classes(["card-section-sub"])
         .wrap(true)
         .xalign(0.0)
@@ -424,13 +425,13 @@ pub fn create_network_panes(
         .margin_top(2)
         .build();
 
-    let (fw_opt_wrap, fw_opt_btn) = make_squircle_button("Opciones...", false, None);
+    let (fw_opt_wrap, fw_opt_btn) = make_squircle_button(t("settings_network.fw_options_button"), false, None);
     fw_actions.append(&fw_opt_wrap);
 
-    let (fw_help_wrap, fw_help_btn) = make_help_circle_button("Ayuda sobre el Firewall");
+    let (fw_help_wrap, fw_help_btn) = make_help_circle_button(t("settings_network.fw_help_tooltip"));
     let fw_help_pop = build_help_popover(
-        "Firewall en Malus DE",
-        "Controla firewalld y el bloqueo ICMP (modo encubierto).\n\nNota: en Linux firewalld opera por servicios, puertos y zonas; las preferencias de firma de software integrado/descargado se conservan como anotación de diseño para una futura integración con eBPF/OpenSnitch (docs/decisiones/0008-red-pendiente.md).",
+        t("settings_network.fw_help_title"),
+        t("settings_network.fw_help_body"),
     );
     fw_help_btn.set_popover(Some(&fw_help_pop));
     fw_actions.append(&fw_help_wrap);
@@ -496,7 +497,7 @@ pub fn create_network_panes(
 
                     if !snapshot.nm_available {
                         net_ban_d.set_label(
-                            "NetworkManager (nmcli) no disponible o inaccesible en este entorno.",
+                            t("settings_network.nm_unavailable"),
                         );
                         net_ban_d.set_visible(true);
                     } else {
@@ -507,11 +508,11 @@ pub fn create_network_panes(
                     wifi_sub_d.set_label(&snapshot.wifi_status);
 
                     let (fw_dot, fw_text) = if !snapshot.firewall.firewalld_available {
-                        (ServiceDotState::Unavailable, "No disponible".to_string())
+                        (ServiceDotState::Unavailable, t("settings_network.status_unavailable").to_string())
                     } else if snapshot.firewall.active {
-                        (ServiceDotState::Connected, "Activo".to_string())
+                        (ServiceDotState::Connected, t("settings_network.status_active").to_string())
                     } else {
-                        (ServiceDotState::Disconnected, "Inactivo".to_string())
+                        (ServiceDotState::Disconnected, t("settings_network.status_inactive").to_string())
                     };
                     apply_dot_style(&fw_dot_d, fw_dot);
                     fw_sub_d.set_label(&fw_text);
@@ -540,48 +541,49 @@ pub fn create_network_panes(
 
                     if !snapshot.firewall.firewalld_available {
                         fw_desc_d.set_label(
-                            "firewalld no está disponible o accesible desde este entorno.",
+                            t("settings_network.fw_hero_unavailable_desc"),
                         );
                         fw_warn_ico_d.set_icon_name(Some("dialog-information-symbolic"));
                         fw_warn_ico_d.remove_css_class("net-warn-icon");
                         fw_warn_lbl_d.set_label(
-                            "Instala o habilita firewalld para gestionar reglas de acceso entrante desde Ajustes.",
+                            t("settings_network.fw_unavailable_hint"),
                         );
                         fw_ban_d.set_visible(false);
                     } else if snapshot.firewall.active {
                         fw_desc_d.set_label(
-                            "El firewall está activado y configurado para evitar que aplicaciones, programas y servicios no autorizados acepten conexiones entrantes.",
+                            t("settings_network.fw_hero_active_desc"),
                         );
                         if snapshot.firewall.block_all_incoming {
                             fw_warn_ico_d.set_icon_name(Some("dialog-warning-symbolic"));
                             fw_warn_ico_d.add_css_class("net-warn-icon");
                             fw_warn_lbl_d.set_label(
-                                "El firewall bloquea todos los servicios compartidos, como compartir archivos, compartir pantalla y compartir contenido multimedia. Para permitir los servicios compartidos, haz clic en Opciones y desactiva Bloquear todas las conexiones entrantes.",
+                                t("settings_network.fw_block_all_warning"),
                             );
                         } else {
                             fw_warn_ico_d.set_icon_name(Some("dialog-information-symbolic"));
                             fw_warn_ico_d.remove_css_class("net-warn-icon");
-                            let stealth_note = if snapshot.firewall.stealth_mode {
-                                " · Modo encubierto activo (ICMP bloqueado)"
+                            let summary_key = if snapshot.firewall.stealth_mode {
+                                "settings_network.fw_zone_summary_stealth"
                             } else {
-                                ""
+                                "settings_network.fw_zone_summary"
                             };
-                            fw_warn_lbl_d.set_label(&format!(
-                                "Zona activa: «{}» · {} servicios y {} puertos permitidos{}.",
-                                snapshot.firewall.active_zone,
-                                snapshot.firewall.open_services.len(),
-                                snapshot.firewall.open_ports.len(),
-                                stealth_note
+                            fw_warn_lbl_d.set_label(&tf(
+                                summary_key,
+                                &[
+                                    ("zone", &snapshot.firewall.active_zone),
+                                    ("services", &snapshot.firewall.open_services.len().to_string()),
+                                    ("ports", &snapshot.firewall.open_ports.len().to_string()),
+                                ],
                             ));
                         }
                     } else {
                         fw_desc_d.set_label(
-                            "El firewall está desactivado. Las aplicaciones y servicios pueden aceptar conexiones entrantes libremente.",
+                            t("settings_network.fw_hero_inactive_desc"),
                         );
                         fw_warn_ico_d.set_icon_name(Some("dialog-warning-symbolic"));
                         fw_warn_ico_d.add_css_class("net-warn-icon");
                         fw_warn_lbl_d.set_label(
-                            "Activa el interruptor superior para habilitar firewalld y proteger las conexiones entrantes.",
+                            t("settings_network.fw_inactive_hint"),
                         );
                     }
                 }
@@ -610,9 +612,9 @@ pub fn create_network_panes(
             }
             sw.set_sensitive(false);
             ban_c.set_label(if enabled {
-                "Activando firewall del sistema..."
+                t("settings_network.fw_enabling")
             } else {
-                "Desactivando firewall del sistema..."
+                t("settings_network.fw_disabling")
             });
             ban_c.set_visible(true);
 
@@ -630,7 +632,7 @@ pub fn create_network_panes(
                 match rx.recv().await {
                     Ok(Ok(())) => ban_done.set_visible(false),
                     Ok(Err(err)) => {
-                        ban_done.set_label(&format!("No se pudo cambiar el Firewall: {err}"));
+                        ban_done.set_label(&tf("settings_network.fw_toggle_failed", &[("err", &err)]));
                         ban_done.set_visible(true);
                         sync_done.set(true);
                         sw_done.set_active(!enabled);
@@ -777,14 +779,14 @@ fn populate_other_services_card(
             .build();
         text_col.append(
             &Label::builder()
-                .label("Sin otros servicios de red activos")
+                .label(t("settings_network.no_other_services_title"))
                 .css_classes(["wifi-row-title"])
                 .xalign(0.0)
                 .build(),
         );
         text_col.append(
             &Label::builder()
-                .label("Las interfaces Ethernet, puente o USB aparecerán aquí o desde “••• ⌄ → Añadir servicio...”.")
+                .label(t("settings_network.no_other_services_sub"))
                 .css_classes(["card-section-sub"])
                 .wrap(true)
                 .xalign(0.0)
@@ -844,9 +846,9 @@ fn build_network_actions_popover(
         .margin_end(4)
         .build();
 
-    let (add_wrap, add_btn) = make_popover_menu_row(None, "Añadir servicio...");
-    let (order_wrap, order_btn) = make_popover_menu_row(None, "Establecer orden de servicios...");
-    let (loc_wrap, loc_btn) = make_popover_menu_row(None, "Ubicaciones...");
+    let (add_wrap, add_btn) = make_popover_menu_row(None, t("settings_network.menu_add_service"));
+    let (order_wrap, order_btn) = make_popover_menu_row(None, t("settings_network.menu_set_service_order"));
+    let (loc_wrap, loc_btn) = make_popover_menu_row(None, t("settings_network.menu_locations"));
 
     let pop1 = popover.clone();
     let win1 = parent_window.clone();
@@ -960,31 +962,31 @@ fn show_service_details_dialog(
         .spacing(8)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    card.append(&detail_kv_row("Servicio", &svc.display_name));
+    card.append(&detail_kv_row(t("settings_network.field_service"), &svc.display_name));
     card.append(&detail_kv_row(
-        "Interfaz",
+        t("settings_network.field_interface"),
         if svc.device.is_empty() {
-            "Virtual / Sin asignar"
+            t("settings_network.interface_virtual_unassigned")
         } else {
             &svc.device
         },
     ));
-    card.append(&detail_kv_row("Tipo", &svc.dev_type));
-    card.append(&detail_kv_row("Estado", &svc.status_label));
+    card.append(&detail_kv_row(t("settings_network.field_type"), &svc.dev_type));
+    card.append(&detail_kv_row(t("settings_network.field_state"), &svc.status_label));
     if !svc.hwaddr.is_empty() {
-        card.append(&detail_kv_row("Dirección MAC", &svc.hwaddr));
+        card.append(&detail_kv_row(t("settings_network.field_mac_address"), &svc.hwaddr));
     }
     if !svc.ipv4.is_empty() {
-        card.append(&detail_kv_row("IPv4", &svc.ipv4.join(", ")));
+        card.append(&detail_kv_row(t("settings_network.field_ipv4"), &svc.ipv4.join(", ")));
     }
     if !svc.gateway.is_empty() {
-        card.append(&detail_kv_row("Router", &svc.gateway));
+        card.append(&detail_kv_row(t("settings_network.field_router"), &svc.gateway));
     }
     if !svc.dns.is_empty() {
-        card.append(&detail_kv_row("DNS", &svc.dns.join(", ")));
+        card.append(&detail_kv_row(t("settings_network.field_dns"), &svc.dns.join(", ")));
     }
     if let Some(metric) = svc.route_metric {
-        card.append(&detail_kv_row("Métrica de ruta", &metric.to_string()));
+        card.append(&detail_kv_row(t("settings_network.field_route_metric"), &metric.to_string()));
     }
     vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -997,9 +999,9 @@ fn show_service_details_dialog(
         let is_connected = svc.dot == ServiceDotState::Connected;
         let (toggle_wrap, toggle_btn) = make_squircle_button(
             if is_connected {
-                "Desactivar"
+                t("settings_network.deactivate_button")
             } else {
-                "Conectar"
+                t("settings_network.connect_button")
             },
             false,
             None,
@@ -1023,7 +1025,7 @@ fn show_service_details_dialog(
                 match rx.recv().await {
                     Ok(Ok(())) => b.set_visible(false),
                     Ok(Err(err)) => {
-                        b.set_label(&format!("Error de servicio de red: {err}"));
+                        b.set_label(&tf("settings_network.service_error", &[("err", &err)]));
                         b.set_visible(true);
                     }
                     Err(_) => {}
@@ -1035,7 +1037,7 @@ fn show_service_details_dialog(
     }
 
     footer.append(&GtkBox::builder().hexpand(true).build());
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     let d_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_ok));
     footer.append(&ok_wrap);
@@ -1055,7 +1057,7 @@ fn show_add_service_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Añadir servicio")
+        .title(t("settings_network.add_service_title"))
         .default_width(390)
         .build();
     attach_scrim_lifecycle(&dialog, parent);
@@ -1075,18 +1077,18 @@ fn show_add_service_dialog(
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
 
-    let types = StringList::new(&["Puente (Bridge)", "Ethernet (802-3-ethernet)", "VLAN"]);
+    let types = StringList::new(&[t("settings_network.service_type_bridge"), t("settings_network.service_type_ethernet"), t("settings_network.service_type_vlan")]);
     let type_dd = DropDown::builder().model(&types).selected(0).build();
     let name_entry = Entry::builder()
-        .placeholder_text("Nombre del servicio (ej. Puente Thunderbolt)")
+        .placeholder_text(t("settings_network.service_name_placeholder"))
         .build();
     let if_entry = Entry::builder()
-        .placeholder_text("Interfaz (ej. br0 o eth0, opcional)")
+        .placeholder_text(t("settings_network.service_iface_placeholder"))
         .build();
 
     card.append(
         &Label::builder()
-            .label("Interfaz")
+            .label(t("settings_network.field_interface"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -1096,7 +1098,7 @@ fn show_add_service_dialog(
     card.append(&if_entry);
     card.append(
         &Label::builder()
-            .label("Nota: Thunderbolt Networking se detecta vía kernel/USB4; aquí se crean perfiles NetworkManager equivalentes.")
+            .label(t("settings_network.add_service_note"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1110,8 +1112,8 @@ fn show_add_service_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button("Crear", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.create_button"), true, None);
     footer.append(&cancel_wrap);
     footer.append(&ok_wrap);
 
@@ -1151,7 +1153,7 @@ fn show_add_service_dialog(
             match rx.recv().await {
                 Ok(Ok(())) => b.set_visible(false),
                 Ok(Err(err)) => {
-                    b.set_label(&format!("No se pudo crear el servicio: {err}"));
+                    b.set_label(&tf("settings_network.create_service_failed", &[("err", &err)]));
                     b.set_visible(true);
                 }
                 Err(_) => {}
@@ -1176,7 +1178,7 @@ fn show_service_order_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Establecer orden de servicios")
+        .title(t("settings_network.service_order_title"))
         .default_width(420)
         .build();
     attach_scrim_lifecycle(&dialog, parent);
@@ -1192,7 +1194,7 @@ fn show_service_order_dialog(
 
     vbox.append(
         &Label::builder()
-            .label("NetworkManager prioriza la puerta de enlace según la métrica de ruta IPv4 (menor valor = mayor prioridad).")
+            .label(t("settings_network.service_order_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1218,7 +1220,7 @@ fn show_service_order_dialog(
             if items.is_empty() {
                 box_c.append(
                     &Label::builder()
-                        .label("No hay servicios adicionales con perfil para reordenar.")
+                        .label(t("settings_network.service_order_empty"))
                         .css_classes(["card-section-sub", "wifi-pref-row"])
                         .xalign(0.0)
                         .build(),
@@ -1284,8 +1286,8 @@ fn show_service_order_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.ok_short"), true, None);
     footer.append(&cancel_wrap);
     footer.append(&ok_wrap);
 
@@ -1326,7 +1328,7 @@ fn show_service_order_dialog(
         let r = rel_ok.clone();
         glib::spawn_future_local(async move {
             if let Ok(Err(err)) = rx.recv().await {
-                b.set_label(&format!("No se pudo actualizar el orden: {err}"));
+                b.set_label(&tf("settings_network.update_order_failed", &[("err", &err)]));
                 b.set_visible(true);
             }
             r();
@@ -1345,7 +1347,7 @@ fn show_locations_dialog(parent: &ApplicationWindow) {
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Ubicaciones de red")
+        .title(t("settings_network.locations_title"))
         .default_width(380)
         .build();
     attach_scrim_lifecycle(&dialog, parent);
@@ -1382,7 +1384,7 @@ fn show_locations_dialog(parent: &ApplicationWindow) {
 
     card.append(
         &Label::builder()
-            .label("Ubicación activa")
+            .label(t("settings_network.active_location"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -1391,7 +1393,7 @@ fn show_locations_dialog(parent: &ApplicationWindow) {
     // TODO(malus-red): Enlazar ubicaciones con snapshots reales de perfiles/DNS/proxy en NetworkManager.
     card.append(
         &Label::builder()
-            .label("Anotación de diseño: el perfil de ubicación se guarda localmente; la conmutación automática de DNS/proxy por ubicación queda documentada en docs/decisiones/0008-red-pendiente.md.")
+            .label(t("settings_network.locations_note"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1404,8 +1406,8 @@ fn show_locations_dialog(parent: &ApplicationWindow) {
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.ok_short"), true, None);
     footer.append(&cancel_wrap);
     footer.append(&ok_wrap);
 
@@ -1445,7 +1447,7 @@ fn show_firewall_options_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Opciones de Firewall")
+        .title(t("settings_network.fw_options_title"))
         .default_width(540)
         .build();
     attach_scrim_lifecycle(&dialog, parent);
@@ -1466,8 +1468,8 @@ fn show_firewall_options_dialog(
 
     // 1. "Bloquear todas las conexiones entrantes"
     let (block_row, block_sw) = build_option_switch_row(
-        "Bloquear todas las conexiones entrantes",
-        Some("Bloquear todas las conexiones entrantes excepto aquellas necesarias para los servicios de Internet básicos, como DHCP e IPsec."),
+        t("settings_network.fw_block_all_title"),
+        Some(t("settings_network.fw_block_all_sub")),
         snap.block_all_incoming,
     );
     outer_card.append(&block_row);
@@ -1506,13 +1508,13 @@ fn show_firewall_options_dialog(
         .icon_name("list-add-symbolic")
         .has_frame(false)
         .css_classes(["fw-apps-tool-btn"])
-        .tooltip_text("Añadir servicio o binario")
+        .tooltip_text(t("settings_network.fw_add_rule_tooltip"))
         .build();
     let remove_rule_btn = Button::builder()
         .icon_name("list-remove-symbolic")
         .has_frame(false)
         .css_classes(["fw-apps-tool-btn"])
-        .tooltip_text("Eliminar regla seleccionada")
+        .tooltip_text(t("settings_network.fw_remove_rule_tooltip"))
         .sensitive(false)
         .build();
     toolbar.append(&add_rule_btn);
@@ -1543,7 +1545,7 @@ fn show_firewall_options_dialog(
             if rules.is_empty() {
                 list_c.append(
                     &Label::builder()
-                        .label("No hay servicios o aplicaciones configuradas.")
+                        .label(t("settings_network.fw_rules_empty"))
                         .css_classes(["card-section-sub", "wifi-pref-row"])
                         .xalign(0.0)
                         .build(),
@@ -1584,7 +1586,7 @@ fn show_firewall_options_dialog(
                     .build();
                 if rule.is_custom_binary {
                     name_lbl.set_tooltip_text(Some(
-                        "Regla por binario: mapeada a servicio firewalld cuando existe; filtrado directo por binario requiere eBPF/OpenSnitch.",
+                        t("settings_network.fw_binary_rule_tooltip"),
                     ));
                 }
 
@@ -1655,30 +1657,30 @@ fn show_firewall_options_dialog(
     // TODO(malus-red): Linux/firewalld no implementa firma criptográfica de binarios Mach-O; estas dos opciones
     // persisten como configuración de diseño en firewall-settings.toml para futura capa eBPF/OpenSnitch.
     let (builtin_row, builtin_sw) = build_option_switch_row(
-        "Permitir automáticamente que el software integrado reciba conexiones entrantes",
+        t("settings_network.fw_allow_builtin_title"),
         None,
         prefs.borrow().allow_builtin_signed,
     );
     builtin_row.set_tooltip_text(Some(
-        "Anotación Linux: firewalld filtra por puerto/servicio. Esta preferencia queda lista para futuro motor eBPF por ejecutable (ver docs/decisiones/0008-red-pendiente.md).",
+        t("settings_network.fw_allow_builtin_tooltip"),
     ));
     outer_card.append(&builtin_row);
     outer_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let (signed_row, signed_sw) = build_option_switch_row(
-        "Permitir automáticamente que el software firmado descargado reciba conexiones entrantes",
-        Some("Permite que el software firmado por una entidad de certificación válida proporcione servicios ofrecidos a través de la red."),
+        t("settings_network.fw_allow_downloaded_title"),
+        Some(t("settings_network.fw_allow_downloaded_sub")),
         prefs.borrow().allow_downloaded_signed,
     );
     signed_row.set_tooltip_text(Some(
-        "Anotación Linux: sin verificación de firma de app en sockets entrantes; preferencia guardada para futura capa eBPF/OpenSnitch.",
+        t("settings_network.fw_allow_downloaded_tooltip"),
     ));
     outer_card.append(&signed_row);
     outer_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let (stealth_row, stealth_sw) = build_option_switch_row(
-        "Activar modo encubierto",
-        Some("Permite no responder o no aceptar los intentos de acceder a esta computadora desde la red por parte de aplicaciones de prueba que usan ICMP (por ejemplo, Ping)."),
+        t("settings_network.fw_stealth_title"),
+        Some(t("settings_network.fw_stealth_sub")),
         snap.stealth_mode,
     );
     outer_card.append(&stealth_row);
@@ -1691,8 +1693,8 @@ fn show_firewall_options_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button("Cancelar", false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.ok_short"), true, None);
     actions.append(&cancel_wrap);
     actions.append(&ok_wrap);
     vbox.append(&actions);
@@ -1734,7 +1736,7 @@ fn show_firewall_options_dialog(
         let old_snap = snap_init.clone();
         crate::close_attached_modal(&d_ok);
 
-        ban_ok.set_label("Aplicando opciones de Firewall...");
+        ban_ok.set_label(t("settings_network.fw_applying_options"));
         ban_ok.set_visible(true);
 
         let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
@@ -1750,7 +1752,7 @@ fn show_firewall_options_dialog(
             match rx.recv().await {
                 Ok(Ok(())) => b.set_visible(false),
                 Ok(Err(err)) => {
-                    b.set_label(&format!("No se pudieron aplicar las opciones: {err}"));
+                    b.set_label(&tf("settings_network.fw_apply_failed", &[("err", &err)]));
                     b.set_visible(true);
                 }
                 Err(_) => b.set_visible(false),
@@ -1822,8 +1824,8 @@ fn build_rule_action_dropdown_button<F: Fn(FirewallAppAction) + 'static>(
     });
     let text = Label::builder()
         .label(match action {
-            FirewallAppAction::Allow => "Permitir las conexiones entrantes",
-            FirewallAppAction::Block => "Bloquear las conexiones entrantes",
+            FirewallAppAction::Allow => t("settings_network.fw_rule_allow"),
+            FirewallAppAction::Block => t("settings_network.fw_rule_block"),
         })
         .css_classes(["card-section-sub"])
         .build();
@@ -1858,11 +1860,11 @@ fn build_rule_action_dropdown_button<F: Fn(FirewallAppAction) + 'static>(
     let on_select = Rc::new(on_select);
     let (allow_wrap, allow_btn) = make_popover_menu_row(
         (action == FirewallAppAction::Allow).then_some("✓"),
-        "Permitir las conexiones entrantes",
+        t("settings_network.fw_rule_allow"),
     );
     let (block_wrap, block_btn) = make_popover_menu_row(
         (action == FirewallAppAction::Block).then_some("✓"),
-        "Bloquear las conexiones entrantes",
+        t("settings_network.fw_rule_block"),
     );
 
     let pop1 = pop.clone();
@@ -1895,7 +1897,7 @@ fn show_add_firewall_rule_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Añadir regla de Firewall")
+        .title(t("settings_network.fw_add_rule_title"))
         .default_width(360)
         .build();
 
@@ -1910,14 +1912,14 @@ fn show_add_firewall_rule_dialog(
 
     vbox.append(
         &Label::builder()
-            .label("Nombre del servicio (ej. ssh, samba, ipp, 8080/tcp) o binario:")
+            .label(t("settings_network.fw_add_rule_prompt"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .build(),
     );
     let entry = Entry::builder()
-        .placeholder_text("ssh / samba / 8080/tcp / python3")
+        .placeholder_text(t("settings_network.fw_add_rule_placeholder"))
         .build();
     vbox.append(&entry);
 
@@ -1926,8 +1928,8 @@ fn show_add_firewall_rule_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (c_wrap, c_btn) = make_squircle_button("Cancelar", false, None);
-    let (a_wrap, a_btn) = make_squircle_button("Añadir", true, None);
+    let (c_wrap, c_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (a_wrap, a_btn) = make_squircle_button(t("common.add"), true, None);
     footer.append(&c_wrap);
     footer.append(&a_wrap);
 
@@ -1976,7 +1978,7 @@ fn run_nmcli(args: &[&str]) -> Result<String, String> {
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(if err.is_empty() {
-            format!("nmcli salió con código {}", out.status)
+            tf("settings_network.err_nmcli_exit", &[("status", &out.status.to_string())])
         } else {
             err
         })
@@ -1993,7 +1995,7 @@ fn run_firewall_cmd(args: &[&str]) -> Result<String, String> {
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(if err.is_empty() {
-            format!("firewall-cmd salió con código {}", out.status)
+            tf("settings_network.err_firewall_cmd_exit", &[("status", &out.status.to_string())])
         } else {
             err
         })
@@ -2011,7 +2013,7 @@ fn set_firewalld_enabled(enable: bool) -> Result<(), String> {
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(if err.is_empty() {
-            "Operación cancelada o sin permisos.".to_string()
+            t("settings_network.err_cancelled_or_denied").to_string()
         } else {
             err
         })
@@ -2059,7 +2061,7 @@ fn apply_firewall_options_batch(
     };
 
     if !is_valid_firewall_name(&target_zone) {
-        return Err(format!("Zona de firewall inválida: {target_zone}"));
+        return Err(tf("settings_network.err_invalid_zone", &[("zone", &target_zone)]));
     }
 
     if block_all != old_snap.block_all_incoming {
@@ -2090,12 +2092,12 @@ fn apply_firewall_options_batch(
     for to_add in desired_allowed.difference(&old_allowed) {
         if is_port_spec(to_add) {
             if !is_valid_firewall_port_spec(to_add) {
-                return Err(format!("Especificación de puerto inválida: {to_add}"));
+                return Err(tf("settings_network.err_invalid_port", &[("port", to_add)]));
             }
             ops.push(format!("add-port:{target_zone}:{to_add}"));
         } else {
             if !is_valid_firewall_name(to_add) {
-                return Err(format!("Nombre de servicio inválido: {to_add}"));
+                return Err(tf("settings_network.err_invalid_service", &[("service", to_add)]));
             }
             ops.push(format!("add-service:{target_zone}:{to_add}"));
         }
@@ -2103,12 +2105,12 @@ fn apply_firewall_options_batch(
     for to_rem in old_allowed.difference(&desired_allowed) {
         if is_port_spec(to_rem) {
             if !is_valid_firewall_port_spec(to_rem) {
-                return Err(format!("Especificación de puerto inválida: {to_rem}"));
+                return Err(tf("settings_network.err_invalid_port", &[("port", to_rem)]));
             }
             ops.push(format!("remove-port:{target_zone}:{to_rem}"));
         } else {
             if !is_valid_firewall_name(to_rem) {
-                return Err(format!("Nombre de servicio inválido: {to_rem}"));
+                return Err(tf("settings_network.err_invalid_service", &[("service", to_rem)]));
             }
             ops.push(format!("remove-service:{target_zone}:{to_rem}"));
         }
@@ -2169,7 +2171,7 @@ firewall-cmd --reload
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(if err.is_empty() {
-            "Operación cancelada o sin permisos.".to_string()
+            t("settings_network.err_cancelled_or_denied").to_string()
         } else {
             err
         })
@@ -2206,7 +2208,7 @@ fn collect_network_snapshot() -> NetworkOverviewSnapshot {
         let radio_on = radio.trim().eq_ignore_ascii_case("enabled");
         if !radio_on {
             snap.wifi_dot = ServiceDotState::Disconnected;
-            snap.wifi_status = "Desactivado".to_string();
+            snap.wifi_status = t("settings_network.status_off").to_string();
         } else if let Ok(dev_raw) =
             run_nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])
         {
@@ -2217,20 +2219,20 @@ fn collect_network_snapshot() -> NetworkOverviewSnapshot {
                     found_wifi = true;
                     if parts[2].starts_with("connected") {
                         snap.wifi_dot = ServiceDotState::Connected;
-                        snap.wifi_status = "Conectado".to_string();
+                        snap.wifi_status = t("settings_network.status_connected").to_string();
                     } else if parts[2].contains("connecting") {
                         snap.wifi_dot = ServiceDotState::Pending;
-                        snap.wifi_status = "Conectando...".to_string();
+                        snap.wifi_status = t("settings_network.status_connecting").to_string();
                     } else {
                         snap.wifi_dot = ServiceDotState::Disconnected;
-                        snap.wifi_status = "Sin conexión".to_string();
+                        snap.wifi_status = t("settings_network.status_not_connected").to_string();
                     }
                     break;
                 }
             }
             if !found_wifi {
                 snap.wifi_dot = ServiceDotState::Disconnected;
-                snap.wifi_status = "Sin conexión".to_string();
+                snap.wifi_status = t("settings_network.status_not_connected").to_string();
             }
         }
     }
@@ -2393,11 +2395,11 @@ pub(crate) fn parse_other_network_services(
         }
 
         let (dot, status_label) = if state.starts_with("connected") {
-            (ServiceDotState::Connected, "Conectado".to_string())
+            (ServiceDotState::Connected, t("settings_network.status_connected").to_string())
         } else if state.contains("connecting") {
-            (ServiceDotState::Pending, "Conectando...".to_string())
+            (ServiceDotState::Pending, t("settings_network.status_connecting").to_string())
         } else {
-            (ServiceDotState::Disconnected, "Sin conexión".to_string())
+            (ServiceDotState::Disconnected, t("settings_network.status_not_connected").to_string())
         };
 
         let (display_name, icon_name) = friendly_service_label_and_icon(dev, dev_type, conn);
@@ -2451,7 +2453,7 @@ pub(crate) fn parse_other_network_services(
             connection_name: name.clone(),
             state_raw: "disconnected".to_string(),
             dot: ServiceDotState::Disconnected,
-            status_label: "Sin conexión".to_string(),
+            status_label: t("settings_network.status_not_connected").to_string(),
             icon_name,
             hwaddr: String::new(),
             ipv4: Vec::new(),
@@ -2482,7 +2484,7 @@ fn friendly_service_label_and_icon(dev: &str, dev_type: &str, conn: &str) -> (St
     let lower_all = format!("{} {} {}", dev, dev_type, conn).to_lowercase();
     if lower_all.contains("thunderbolt") || lower_all.contains("tbt") {
         let title = if conn.is_empty() {
-            "Puente Thunderbolt".to_string()
+            t("settings_network.service_thunderbolt_bridge").to_string()
         } else {
             conn.to_string()
         };
@@ -2491,21 +2493,21 @@ fn friendly_service_label_and_icon(dev: &str, dev_type: &str, conn: &str) -> (St
         let title = if !conn.is_empty() {
             conn.to_string()
         } else {
-            format!("Puente ({dev})")
+            tf("settings_network.service_bridge_dev", &[("dev", dev)])
         };
         (title, "network-workgroup-symbolic".to_string())
     } else if dev_type == "ethernet" || dev_type == "802-3-ethernet" {
         let title = if !conn.is_empty() {
             conn.to_string()
         } else if !dev.is_empty() {
-            format!("Ethernet ({dev})")
+            tf("settings_network.service_ethernet_dev", &[("dev", dev)])
         } else {
-            "Ethernet".to_string()
+            t("settings_network.service_ethernet").to_string()
         };
         (title, "network-wired-symbolic".to_string())
     } else if dev_type == "gsm" || dev_type == "cdma" {
         (
-            "Red móvil".to_string(),
+            t("settings_network.service_cellular").to_string(),
             "network-cellular-symbolic".to_string(),
         )
     } else {

@@ -8,6 +8,7 @@ use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, Label, MenuButton, Orientation,
     Popover, ProgressBar, Separator, Window,
 };
+use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -70,11 +71,7 @@ impl JobUiController {
             .popover(&popover)
             .valign(Align::Center)
             .visible(false)
-            .tooltip_text(if malus_de_common::is_spanish_locale() {
-                "Operaciones en curso"
-            } else {
-                "Active file operations"
-            })
+            .tooltip_text(t("branches.jobs.active_operations_tooltip"))
             .css_classes(["branches-tool-btn", "branches-jobs-pill-btn"])
             .build();
 
@@ -154,7 +151,7 @@ impl JobUiController {
             .icon_name("window-close-symbolic")
             .has_frame(false)
             .valign(Align::Center)
-            .tooltip_text(if es { "Cancelar" } else { "Cancel" })
+            .tooltip_text(t("branches.dialogs.cancel"))
             .css_classes(["flat", "circular", "branches-job-cancel-btn"])
             .build();
         cancel_btn.connect_clicked(move |_| {
@@ -170,7 +167,7 @@ impl JobUiController {
         progress_bar.pulse();
 
         let detail_label = Label::builder()
-            .label(if es { "Preparando…" } else { "Preparing…" })
+            .label(t("branches.jobs.preparing"))
             .halign(Align::Start)
             .ellipsize(gtk4::pango::EllipsizeMode::Middle)
             .css_classes(["dim-label", "branches-job-detail"])
@@ -332,23 +329,18 @@ fn show_conflict_dialog(
     prompt: ConflictPrompt,
     reply: mpsc::SyncSender<ConflictDecision>,
 ) {
-    let es = malus_de_common::is_spanish_locale();
     let name = prompt
         .target
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "archivo".to_string());
+        .unwrap_or_else(|| t("branches.jobs.default_file_name").to_string());
 
     let dialog = Window::builder()
         .transient_for(parent)
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title(if es {
-            "Conflicto de archivo"
-        } else {
-            "File Conflict"
-        })
+        .title(t("branches.dialogs.conflict_title"))
         .default_width(400)
         .build();
 
@@ -358,42 +350,21 @@ fn show_conflict_dialog(
     vbox.set_margin_start(18);
     vbox.set_margin_end(18);
 
-    let msg = if es {
-        if prompt.is_dir {
-            format!(
-                "Ya existe una carpeta llamada «{}» en el destino. ¿Qué deseas hacer?",
-                name
-            )
-        } else {
-            format!(
-                "Ya existe un archivo llamado «{}» en el destino. ¿Qué deseas hacer?",
-                name
-            )
-        }
-    } else if prompt.is_dir {
-        format!(
-            "A folder named \"{}\" already exists at the destination. What would you like to do?",
-            name
-        )
+    let msg = if prompt.is_dir {
+        tf("branches.dialogs.conflict_folder_msg", &[("name", &name)])
     } else {
-        format!(
-            "A file named \"{}\" already exists at the destination. What would you like to do?",
-            name
-        )
+        tf("branches.dialogs.conflict_file_msg", &[("name", &name)])
     };
 
     let lbl = Label::builder().label(&msg).wrap(true).xalign(0.0).build();
     vbox.append(&lbl);
 
-    let src_info = format!(
-        "{}: {}",
-        if es { "Origen" } else { "Source" },
-        prompt.source.to_string_lossy()
-    );
-    let dst_info = format!(
-        "{}: {}",
-        if es { "Destino" } else { "Destination" },
-        prompt.target.to_string_lossy()
+    let src_path = prompt.source.to_string_lossy().to_string();
+    let dst_path = prompt.target.to_string_lossy().to_string();
+    let src_info = tf("branches.dialogs.conflict_source", &[("path", &src_path)]);
+    let dst_info = tf(
+        "branches.dialogs.conflict_destination",
+        &[("path", &dst_path)],
     );
 
     let src_lbl = Label::builder()
@@ -412,17 +383,17 @@ fn show_conflict_dialog(
         .build();
     vbox.append(&sub);
 
-    let apply_all = CheckButton::with_label(if es { "Aplicar a todo" } else { "Apply to all" });
+    let apply_all = CheckButton::with_label(t("branches.dialogs.conflict_apply_all"));
     vbox.append(&apply_all);
     vbox.append(&Separator::new(Orientation::Horizontal));
 
     let btn_box = GtkBox::new(Orientation::Horizontal, 8);
     btn_box.set_halign(Align::End);
 
-    let skip_btn = Button::with_label(if es { "Saltar" } else { "Skip" });
-    let both_btn = Button::with_label(if es { "Mantener ambos" } else { "Keep Both" });
+    let skip_btn = Button::with_label(t("branches.dialogs.conflict_skip"));
+    let both_btn = Button::with_label(t("branches.dialogs.conflict_keep_both"));
     let replace_btn = Button::builder()
-        .label(if es { "Reemplazar" } else { "Replace" })
+        .label(t("branches.dialogs.conflict_replace"))
         .css_classes(["destructive-action"])
         .build();
 

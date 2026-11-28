@@ -6,6 +6,7 @@ use gtk4::{
 };
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use malus_de_common::config::{DesktopIconsConfig, DisplaysConfig};
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -29,6 +30,22 @@ pub const ACCENT_COLORS: [(&str, (f64, f64, f64)); 9] = [
     ("Verde", (0.38, 0.73, 0.28)),
     ("Grafito", (0.55, 0.55, 0.58)),
 ];
+
+const ACCENT_COLOR_KEYS: [&str; 9] = [
+    "settings_appearance.color_multicolor",
+    "settings_appearance.color_blue",
+    "settings_appearance.color_purple",
+    "settings_appearance.color_pink",
+    "settings_appearance.color_red",
+    "settings_appearance.color_orange",
+    "settings_appearance.color_yellow",
+    "settings_appearance.color_green",
+    "settings_appearance.color_graphite",
+];
+
+fn accent_color_label(idx: usize) -> &'static str {
+    t(ACCENT_COLOR_KEYS[idx.min(ACCENT_COLOR_KEYS.len() - 1)])
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppearancePreferences {
@@ -108,8 +125,8 @@ pub fn is_appearance_subpanel(id: &str) -> bool {
 
 pub fn appearance_subpanel_title(id: &str) -> Option<&'static str> {
     match id {
-        "appearance" => Some("Aspecto"),
-        "appearance-themes" => Some("Temas"),
+        "appearance" => Some(t("settings_appearance.title")),
+        "appearance-themes" => Some(t("settings_appearance.themes_title")),
         _ => None,
     }
 }
@@ -205,7 +222,7 @@ fn build_appearance_main_pane(
         .build();
     mode_row.append(
         &Label::builder()
-            .label("Aspecto")
+            .label(t("settings_appearance.mode_label"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .valign(Align::Start)
@@ -234,7 +251,11 @@ fn build_appearance_main_pane(
     }));
 
     let mut thumb_areas: Vec<(DrawingArea, Label)> = Vec::new();
-    for (idx, title) in [(0usize, "Claro"), (1, "Obscuro"), (2, "Automático")] {
+    for (idx, title) in [
+        (0usize, t("settings_appearance.mode_light")),
+        (1, t("settings_appearance.mode_dark")),
+        (2, t("settings_appearance.mode_auto")),
+    ] {
         let col = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .spacing(4)
@@ -322,7 +343,7 @@ fn build_appearance_main_pane(
         .build();
     glass_row.append(
         &Label::builder()
-            .label("Liquid Glass")
+            .label(t("settings_appearance.liquid_glass_label"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .valign(Align::Start)
@@ -339,9 +360,7 @@ fn build_appearance_main_pane(
     let glass_preview = DrawingArea::new();
     glass_preview.set_content_width(246);
     glass_preview.set_content_height(160);
-    glass_preview.set_tooltip_text(Some(
-        "Desplaza la rueda sobre la reseña para probar Liquid Glass sobre texto e imagen",
-    ));
+    glass_preview.set_tooltip_text(Some(t("settings_appearance.liquid_glass_tooltip")));
     let glass_reduce = Rc::new(Cell::new(prefs.borrow().reduce_transparency));
     let glass_op = Rc::new(Cell::new(if glass_reduce.get() {
         0.95
@@ -441,8 +460,8 @@ fn build_appearance_main_pane(
         let op_c = glass_op.clone();
         let red_c = glass_reduce.clone();
         top_card.append(&apple_switch_row(
-            "Reducir transparencia",
-            Some("Muestra menús, Dock y barras laterales con fondos sólidos y desactiva el desenfoque."),
+            t("settings_appearance.reduce_transparency"),
+            Some(t("settings_appearance.reduce_transparency_desc")),
             prefs.borrow().reduce_transparency,
             move |active| {
                 prefs_c.borrow_mut().reduce_transparency = active;
@@ -467,7 +486,7 @@ fn build_appearance_main_pane(
     // ------------------------------------------------------------------------
     pane.append(
         &Label::builder()
-            .label("Tema")
+            .label(t("settings_appearance.section_theme"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -482,7 +501,7 @@ fn build_appearance_main_pane(
         .build();
     color_row.append(
         &Label::builder()
-            .label("Color")
+            .label(t("settings_appearance.color_label"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .valign(Align::Start)
@@ -502,7 +521,7 @@ fn build_appearance_main_pane(
         .build();
     let active_accent = Rc::new(Cell::new(prefs.borrow().accent_color_idx.min(8)));
     let accent_caption = Label::builder()
-        .label(ACCENT_COLORS[active_accent.get()].0)
+        .label(accent_color_label(active_accent.get()))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
         .build();
@@ -528,11 +547,11 @@ fn build_appearance_main_pane(
     color_card.append(&color_row);
     color_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    let hl_names: Vec<&str> = std::iter::once("Automático")
-        .chain(ACCENT_COLORS.iter().skip(1).map(|(n, _)| *n))
+    let hl_names: Vec<&str> = std::iter::once(t("settings_appearance.option_auto"))
+        .chain(ACCENT_COLOR_KEYS.iter().skip(1).map(|k| t(k)))
         .collect();
     color_card.append(&build_color_dot_selector_row(
-        "Color de resaltado del texto",
+        t("settings_appearance.highlight_color_label"),
         &hl_names,
         prefs.borrow().highlight_color_idx,
         |idx| {
@@ -561,7 +580,7 @@ fn build_appearance_main_pane(
         .build();
     icon_row.append(
         &Label::builder()
-            .label("Estilo de íconos y widgets")
+            .label(t("settings_appearance.icon_widget_style_label"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
@@ -580,10 +599,10 @@ fn build_appearance_main_pane(
     let active_icon_style = Rc::new(Cell::new(prefs.borrow().icon_widget_style_idx.min(3)));
     let mut icon_style_areas: Vec<(DrawingArea, Label)> = Vec::new();
     for (idx, name) in [
-        (0usize, "Predeterminado"),
-        (1, "Obscuro"),
-        (2, "Transparente"),
-        (3, "Teñido"),
+        (0usize, t("settings_appearance.icon_style_default")),
+        (1, t("settings_appearance.icon_style_dark")),
+        (2, t("settings_appearance.icon_style_clear")),
+        (3, t("settings_appearance.icon_style_tinted")),
     ] {
         let col = GtkBox::builder()
             .orientation(Orientation::Vertical)
@@ -652,7 +671,7 @@ fn build_appearance_main_pane(
         let ic_all = icon_style_areas_rc.clone();
         click.connect_released(move |_, _, _, _| {
             acc_c.set(idx);
-            cap_c.set_label(ACCENT_COLORS[idx].0);
+            cap_c.set_label(accent_color_label(idx));
             p_c.borrow_mut().accent_color_idx = idx;
             p_c.borrow().save();
             crate::apply_accent_color_css(idx);
@@ -675,8 +694,13 @@ fn build_appearance_main_pane(
     icon_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     icon_card.append(&build_color_dot_selector_row(
-        "Color de carpetas",
-        &["Automático", "Azul clásico", "Color de énfasis", "Grafito"],
+        t("settings_appearance.folder_color_label"),
+        &[
+            t("settings_appearance.option_auto"),
+            t("settings_appearance.folder_color_classic_blue"),
+            t("settings_appearance.folder_color_accent"),
+            t("settings_appearance.color_graphite"),
+        ],
         prefs.borrow().folder_color_idx,
         |idx| {
             malus_de_common::config::resolve_folder_tint_rgb(
@@ -715,14 +739,14 @@ fn build_appearance_main_pane(
         .build();
     themes_text.append(
         &Label::builder()
-            .label("Temas")
+            .label(t("settings_appearance.themes_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     themes_text.append(
         &Label::builder()
-            .label("Tema de aplicaciones, tema y estilo del puntero y superficie de escritorio")
+            .label(t("settings_appearance.themes_nav_subtitle"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -757,7 +781,7 @@ fn build_appearance_main_pane(
     // ------------------------------------------------------------------------
     pane.append(
         &Label::builder()
-            .label("Ventanas")
+            .label(t("settings_appearance.section_windows"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -766,8 +790,12 @@ fn build_appearance_main_pane(
 
     let win_card1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     win_card1.append(&build_simple_selector_row(
-        "Íconos de la barra lateral",
-        &["Pequeños", "Medianos", "Grandes"],
+        t("settings_appearance.sidebar_icon_size"),
+        &[
+            t("settings_appearance.size_small"),
+            t("settings_appearance.size_medium"),
+            t("settings_appearance.size_large"),
+        ],
         prefs.borrow().sidebar_icon_size_idx,
         {
             let p = prefs.clone();
@@ -787,7 +815,7 @@ fn build_appearance_main_pane(
         .build();
     tint_row.append(
         &Label::builder()
-            .label("Teñir el fondo del sidebar con el color del tema")
+            .label(t("settings_appearance.tint_sidebar"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
@@ -820,7 +848,7 @@ fn build_appearance_main_pane(
         .build();
     right_btns_row.append(
         &Label::builder()
-            .label("Mostrar los botones del lado derecho")
+            .label(t("settings_appearance.window_buttons_right"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
@@ -854,16 +882,16 @@ fn build_appearance_main_pane(
     let corner_sync = Rc::new(Cell::new(false));
     let displays_cfg = DisplaysConfig::load();
     let (screen_radius_row, screen_radius_slider, screen_radius_lbl) = make_corner_radius_row(
-        "Curvatura de esquinas del escritorio",
-        "Radio squircle en las esquinas de los escritorios y pantallas",
+        t("settings_appearance.screen_corner_radius"),
+        t("settings_appearance.screen_corner_radius_sub"),
         displays_cfg.screen_corner_radius,
         24.0,
         corner_sync.clone(),
         |cfg, px| cfg.screen_corner_radius = px,
     );
     let (window_radius_row, window_radius_slider, window_radius_lbl) = make_corner_radius_row(
-        "Curvatura de esquinas de ventanas",
-        "Radio squircle en las esquinas de las ventanas",
+        t("settings_appearance.window_corner_radius"),
+        t("settings_appearance.window_corner_radius_sub"),
         displays_cfg.window_corner_radius,
         32.0,
         corner_sync.clone(),
@@ -883,14 +911,14 @@ fn build_appearance_main_pane(
         .build();
     sb_box.append(
         &Label::builder()
-            .label("Mostrar barras de desplazamiento")
+            .label(t("settings_appearance.show_scrollbars"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
-    let rb_sb0 = CheckButton::with_label("Automáticamente según el mouse o trackpad");
-    let rb_sb1 = CheckButton::with_label("Durante el desplazamiento");
-    let rb_sb2 = CheckButton::with_label("Siempre");
+    let rb_sb0 = CheckButton::with_label(t("settings_appearance.scrollbars_auto"));
+    let rb_sb1 = CheckButton::with_label(t("settings_appearance.scrollbars_scrolling"));
+    let rb_sb2 = CheckButton::with_label(t("settings_appearance.scrollbars_always"));
     rb_sb1.set_group(Some(&rb_sb0));
     rb_sb2.set_group(Some(&rb_sb0));
     match prefs.borrow().show_scrollbars_idx {
@@ -923,14 +951,14 @@ fn build_appearance_main_pane(
         .build();
     sc_box.append(
         &Label::builder()
-            .label("Hacer clic en la barra de desplazamiento para")
+            .label(t("settings_appearance.scrollbar_click"))
             .css_classes(["wifi-row-title"])
             .wrap(true)
             .xalign(0.0)
             .build(),
     );
-    let rb_sc0 = CheckButton::with_label("Ir a la página siguiente");
-    let rb_sc1 = CheckButton::with_label("Ir a donde se hizo clic");
+    let rb_sc0 = CheckButton::with_label(t("settings_appearance.scrollbar_click_next_page"));
+    let rb_sc1 = CheckButton::with_label(t("settings_appearance.scrollbar_click_spot"));
     rb_sc1.set_group(Some(&rb_sc0));
     if prefs.borrow().scrollbar_click_idx == 1 {
         rb_sc1.set_active(true);
@@ -960,10 +988,10 @@ fn build_appearance_main_pane(
         .margin_top(2)
         .build();
     let (a11y_wrap, a11y_btn) =
-        make_squircle_button("Más en la configuración de Accesibilidad...", false, None);
+        make_squircle_button(t("settings_appearance.more_accessibility_btn"), false, None);
     let nav_a11y = navigate.clone();
     a11y_btn.connect_clicked(move |_| nav_a11y("a11y-display"));
-    let (help_wrap, _) = make_help_circle_button("Ayuda sobre Aspecto");
+    let (help_wrap, _) = make_help_circle_button(t("settings_appearance.help_tooltip"));
     footer.append(&a11y_wrap);
     footer.append(&help_wrap);
     pane.append(&footer);
@@ -1104,7 +1132,7 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     // ------------------------------------------------------------------------
     pane.append(
         &Label::builder()
-            .label("Tema de aplicaciones")
+            .label(t("settings_appearance.section_app_theme"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -1191,7 +1219,7 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     // ------------------------------------------------------------------------
     pane.append(
         &Label::builder()
-            .label("Tema y estilo del puntero")
+            .label(t("settings_appearance.section_pointer_theme"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1286,7 +1314,7 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
         .build();
     size_row.append(
         &Label::builder()
-            .label("Tamaño del puntero")
+            .label(t("settings_appearance.pointer_size_label"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1299,9 +1327,9 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
         .build();
     let size_btns: Rc<RefCell<Vec<(u32, Button)>>> = Rc::new(RefCell::new(Vec::new()));
     for (sz, txt) in [
-        (24u32, "Estándar (24 px)"),
-        (32, "Mediano (32 px)"),
-        (48, "Grande (48 px)"),
+        (24u32, t("settings_appearance.pointer_size_standard")),
+        (32, t("settings_appearance.pointer_size_medium")),
+        (48, t("settings_appearance.pointer_size_large")),
     ] {
         let b = Button::builder()
             .label(txt)
@@ -1320,7 +1348,7 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     // ------------------------------------------------------------------------
     pane.append(
         &Label::builder()
-            .label("Superficie de escritorio")
+            .label(t("settings_appearance.section_desktop_surface"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1331,8 +1359,8 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     let desk_card = GtkBox::builder().orientation(Orientation::Vertical).build();
 
     desk_card.append(&apple_switch_row(
-        "Mostrar archivos en el escritorio",
-        Some("Muestra los archivos, carpetas y accesos directos de ~/Escritorio."),
+        t("settings_appearance.show_desktop_files"),
+        Some(t("settings_appearance.show_desktop_files_sub")),
         desk_cfg.show_icons,
         |active| {
             let mut cfg = DesktopIconsConfig::load();
@@ -1343,8 +1371,8 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     desk_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     desk_card.append(&apple_switch_row(
-        "Usar Pilas en el escritorio",
-        Some("Agrupa automáticamente los elementos del escritorio por tipo de archivo."),
+        t("settings_appearance.use_desktop_stacks"),
+        Some(t("settings_appearance.use_desktop_stacks_sub")),
         desk_cfg.use_stacks,
         |active| {
             let mut cfg = DesktopIconsConfig::load();
@@ -1355,8 +1383,8 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     desk_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     desk_card.append(&apple_switch_row(
-        "Imantar íconos a la cuadrícula",
-        Some("Alinea suavemente los elementos soltados en la cuadrícula del escritorio."),
+        t("settings_appearance.snap_to_grid"),
+        Some(t("settings_appearance.snap_to_grid_sub")),
         desk_cfg.snap_to_grid,
         |active| {
             let mut cfg = DesktopIconsConfig::load();
@@ -1367,8 +1395,11 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     desk_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     desk_card.append(&build_simple_selector_row(
-        "Alineación de la cuadrícula",
-        &["Columna derecha (Estilo macOS)", "Columna izquierda"],
+        t("settings_appearance.grid_alignment"),
+        &[
+            t("settings_appearance.grid_align_right"),
+            t("settings_appearance.grid_align_left"),
+        ],
         if desk_cfg.align_left { 1 } else { 0 },
         |idx| {
             let mut cfg = DesktopIconsConfig::load();
@@ -1384,9 +1415,9 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
         .css_classes(["wifi-pref-row"])
         .build();
     let icon_sz_lbl = Label::builder()
-        .label(&format!(
-            "Tamaño de íconos del escritorio ({} px)",
-            desk_cfg.clamped_icon_size()
+        .label(&tf(
+            "settings_appearance.desktop_icon_size",
+            &[("px", &desk_cfg.clamped_icon_size().to_string())],
         ))
         .css_classes(["wifi-row-title"])
         .wrap(true)
@@ -1416,7 +1447,10 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
         let lbl_c = icon_sz_lbl.clone();
         icon_sz_slider.connect_value_changed(move |sc| {
             let val = sc.value().round() as u32;
-            lbl_c.set_label(&format!("Tamaño de íconos del escritorio ({val} px)"));
+            lbl_c.set_label(&tf(
+                "settings_appearance.desktop_icon_size",
+                &[("px", &val.to_string())],
+            ));
             let mut cfg = DesktopIconsConfig::load();
             cfg.icon_size = val;
             let _ = cfg.save();
@@ -1439,20 +1473,21 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
         .build();
     wp_col.append(
         &Label::builder()
-            .label("Fondo de pantalla del escritorio")
+            .label(t("settings_appearance.desktop_wallpaper"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     wp_col.append(
         &Label::builder()
-            .label("Personaliza el fondo con colecciones dinámicas, paisajes o imágenes propias.")
+            .label(t("settings_appearance.desktop_wallpaper_sub"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .build(),
     );
-    let (wp_btn_wrap, wp_btn) = make_squircle_button("Fondo de pantalla...", false, None);
+    let (wp_btn_wrap, wp_btn) =
+        make_squircle_button(t("settings_appearance.wallpaper_btn"), false, None);
     let nav_wp = navigate.clone();
     wp_btn.connect_clicked(move |_| nav_wp("wallpaper"));
     wp_row.append(&wp_col);
@@ -1471,7 +1506,11 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
         Rc::new(move || {
             let cur_gtk = crate::get_current_gtk_theme();
             for (id, lbl, area) in gtk_c.borrow().iter() {
-                lbl.set_label(if id == &cur_gtk { "✓ Activo" } else { "" });
+                lbl.set_label(if id == &cur_gtk {
+                    t("settings_appearance.active_tag")
+                } else {
+                    ""
+                });
                 area.queue_draw();
             }
 
@@ -1479,7 +1518,11 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
             *st_t.borrow_mut() = cur_theme.clone();
             st_s.set(cur_size);
             for (id, lbl, area, _) in cur_c.borrow().iter() {
-                lbl.set_label(if id == &cur_theme { "✓ Activo" } else { "" });
+                lbl.set_label(if id == &cur_theme {
+                    t("settings_appearance.active_tag")
+                } else {
+                    ""
+                });
                 area.queue_draw();
             }
             for (sz, btn) in sz_c.borrow().iter() {
@@ -1810,7 +1853,7 @@ fn draw_liquid_glass_article_content(
     );
     cr.set_font_size(14.5);
     cr.move_to(14.0, hero_h + 21.5);
-    let _ = cr.show_text("Bienvenido a Malus DE");
+    let _ = cr.show_text(t("settings_appearance.preview_title"));
 
     cr.set_source_rgba(0.36, 0.39, 0.45, 0.92);
     cr.select_font_face(
@@ -1820,14 +1863,14 @@ fn draw_liquid_glass_article_content(
     );
     cr.set_font_size(9.8);
     cr.move_to(14.0, hero_h + 38.5);
-    let _ = cr.show_text("Reseña · Entorno Wayland nativo en Rust");
+    let _ = cr.show_text(t("settings_appearance.preview_subtitle"));
 
     cr.set_source_rgba(0.15, 0.17, 0.21, 0.92);
     cr.set_font_size(10.4);
     let review_lines_1 = [
-        "Un escritorio artesanal en Rust con",
-        "compositor DRM propio, geometría",
-        "squircle y motor WGPU Liquid Glass.",
+        t("settings_appearance.preview_p1_line1"),
+        t("settings_appearance.preview_p1_line2"),
+        t("settings_appearance.preview_p1_line3"),
     ];
     for (i, line) in review_lines_1.iter().enumerate() {
         cr.move_to(14.0, hero_h + 57.5 + (i as f64) * 14.5);
@@ -1835,9 +1878,9 @@ fn draw_liquid_glass_article_content(
     }
 
     let review_lines_2 = [
-        "Su barra superior unificada, menú",
-        "global y dock flotante ofrecen gran",
-        "fluidez, nitidez y control visual.",
+        t("settings_appearance.preview_p2_line1"),
+        t("settings_appearance.preview_p2_line2"),
+        t("settings_appearance.preview_p2_line3"),
     ];
     for (i, line) in review_lines_2.iter().enumerate() {
         cr.move_to(14.0, hero_h + 109.0 + (i as f64) * 14.5);
@@ -2088,7 +2131,7 @@ fn draw_liquid_glass_preview(
                 );
                 cr.set_font_size(10.5);
                 cr.move_to(px + 25.0, 25.5);
-                let _ = cr.show_text("Buscar");
+                let _ = cr.show_text(t("settings_appearance.preview_search"));
             }
         }
         let _ = cr.restore();
@@ -2511,6 +2554,7 @@ mod tests {
 
     #[test]
     fn recognizes_appearance_and_themes_subpanels() {
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         assert!(is_appearance_subpanel("appearance"));
         assert!(is_appearance_subpanel("appearance-themes"));
         assert!(!is_appearance_subpanel("wifi"));

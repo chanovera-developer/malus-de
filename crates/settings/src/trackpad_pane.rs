@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::t;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, DropDown, Label,
     Orientation, Popover, Scale, Stack, StackTransitionType, StringList, Window,
@@ -16,48 +17,51 @@ use crate::wifi_pane::{
 };
 
 pub const TRACKPAD_PANEL_ID: &str = "trackpad";
-pub const TRACKPAD_PANEL_TITLE: &str = "Trackpad";
 
 /// Mapeo de los 10 pasos del deslizador «Velocidad del cursor» (0..=9) a velocidad libinput (-1.0..=1.0).
 const CURSOR_SPEEDS: [f64; 10] = [-0.75, -0.55, -0.35, -0.18, 0.0, 0.16, 0.34, 0.52, 0.70, 0.88];
 
 const LOOKUP_OPTIONS: &[&str] = &[
-    "Desactivado",
-    "Hacer clic fuerte con 1 dedo",
-    "Presionar con 3 dedos",
+    "settings_trackpad.opt_off",
+    "settings_trackpad.lookup_force_1",
+    "settings_trackpad.lookup_tap_3",
 ];
 
 const SECONDARY_CLICK_OPTIONS: &[&str] = &[
-    "Desactivado",
-    "Hacer clic con 2 dedos",
-    "Hacer clic en esquina inferior derecha",
-    "Hacer clic en esquina inferior izquierda",
+    "settings_trackpad.opt_off",
+    "settings_trackpad.sec_click_2_fingers",
+    "settings_trackpad.sec_click_bottom_right",
+    "settings_trackpad.sec_click_bottom_left",
 ];
 
 const SWIPE_PAGES_OPTIONS: &[&str] = &[
-    "Desactivado",
-    "Ir a la izquierda o la derecha con 2 dedos",
-    "Deslizar con 3 dedos",
-    "Deslizar con 2 o 3 dedos",
+    "settings_trackpad.opt_off",
+    "settings_trackpad.swipe_pages_2",
+    "settings_trackpad.swipe_pages_3",
+    "settings_trackpad.swipe_pages_2_or_3",
 ];
 
 const SWIPE_SPACES_OPTIONS: &[&str] = &[
-    "Desactivado",
-    "Ir a la izquierda o la derecha con 3 dedos",
-    "Ir a la izquierda o la derecha con 4 dedos",
+    "settings_trackpad.opt_off",
+    "settings_trackpad.swipe_spaces_3",
+    "settings_trackpad.swipe_spaces_4",
 ];
 
 const MISSION_CONTROL_OPTIONS: &[&str] = &[
-    "Desactivado",
-    "Ir hacia arriba con 3 dedos",
-    "Ir hacia arriba con 4 dedos",
+    "settings_trackpad.opt_off",
+    "settings_trackpad.mission_up_3",
+    "settings_trackpad.mission_up_4",
 ];
 
 const APP_EXPOSE_OPTIONS: &[&str] = &[
-    "Desactivado",
-    "Ir hacia abajo con 3 dedos",
-    "Ir hacia abajo con 4 dedos",
+    "settings_trackpad.opt_off",
+    "settings_trackpad.expose_down_3",
+    "settings_trackpad.expose_down_4",
 ];
+
+fn translate_opts(keys: &[&str]) -> Vec<&'static str> {
+    keys.iter().map(|k| t(k)).collect()
+}
 
 fn speed_to_slider_idx(speed: f64) -> f64 {
     CURSOR_SPEEDS
@@ -525,7 +529,7 @@ fn make_dropdown_row(
 
 fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
     let dialog = Window::builder()
-        .title("Configurar trackpad Bluetooth")
+        .title(t("settings_trackpad.bt_modal_title"))
         .transient_for(parent)
         .modal(true)
         .default_width(430)
@@ -542,7 +546,7 @@ fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
         .build();
 
     let title = Label::builder()
-        .label("Configurar trackpad Bluetooth")
+        .label(t("settings_trackpad.bt_modal_title"))
         .halign(Align::Start)
         .css_classes(["title-3"])
         .build();
@@ -550,7 +554,7 @@ fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
 
     let desc = Label::builder()
         .label(
-            "Enciende tu trackpad inalámbrico en modo de emparejamiento y selecciónalo en los ajustes de Bluetooth de Malus DE.",
+            t("settings_trackpad.bt_modal_desc"),
         )
         .halign(Align::Start)
         .wrap(true)
@@ -569,7 +573,7 @@ fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
         .build();
 
     let status_lbl = Label::builder()
-        .label("Buscando dispositivos Bluetooth conocidos…")
+        .label(t("settings_trackpad.bt_searching"))
         .halign(Align::Start)
         .wrap(true)
         .xalign(0.0)
@@ -587,9 +591,9 @@ fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
         .margin_top(4)
         .build();
 
-    let (close_wrap, close_btn) = make_squircle_button("Cancelar", false, None);
+    let (close_wrap, close_btn) = make_squircle_button(t("settings_trackpad.cancel_btn"), false, None);
     let open_bt_btn = Button::builder()
-        .label("Abrir Bluetooth…")
+        .label(t("settings_trackpad.open_bluetooth_btn"))
         .css_classes(["suggested-action"])
         .build();
     btn_row.append(&close_wrap);
@@ -617,11 +621,11 @@ fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
         };
         if devices.is_empty() {
             status_c.set_label(
-                "No se encontraron dispositivos Bluetooth emparejados aún. Abre Bluetooth para emparejar un trackpad.",
+                t("settings_trackpad.bt_none_found"),
             );
             return;
         }
-        status_c.set_label("Dispositivos Bluetooth conocidos:");
+        status_c.set_label(t("settings_trackpad.bt_known_devices"));
         for dev in devices.into_iter().take(5) {
             let item = Label::builder()
                 .label(&format!("• {dev}"))
@@ -665,17 +669,17 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
 
     let tab_point_btn = Button::builder()
-        .label("Señalamiento y clic")
+        .label(t("settings_trackpad.tab_point_click"))
         .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
         .hexpand(true)
         .build();
     let tab_scroll_btn = Button::builder()
-        .label("Desplazamiento y zoom")
+        .label(t("settings_trackpad.tab_scroll_zoom"))
         .css_classes(["bat-seg-tab"])
         .hexpand(true)
         .build();
     let tab_gestures_btn = Button::builder()
-        .label("Más gestos")
+        .label(t("settings_trackpad.tab_more_gestures"))
         .css_classes(["bat-seg-tab"])
         .hexpand(true)
         .build();
@@ -704,7 +708,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Velocidad del cursor (EN VIVO -> libinput accel speed + GSettings)
     let speed_row = make_card_row();
-    speed_row.append(&make_title_col("Velocidad del cursor", None, false));
+    speed_row.append(&make_title_col(t("settings_trackpad.tracking_speed"), None, false));
     let speed_ctrl = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
@@ -736,7 +740,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
     speed_marks.append(
         &Label::builder()
-            .label("Lenta")
+            .label(t("settings_trackpad.slow"))
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["card-section-sub"])
@@ -744,7 +748,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     );
     speed_marks.append(
         &Label::builder()
-            .label("Rápida")
+            .label(t("settings_trackpad.fast"))
             .halign(Align::End)
             .css_classes(["card-section-sub"])
             .build(),
@@ -757,7 +761,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Clic (Ligero / Medio / Firme) — Force Touch hardware -> por implementar
     let click_row = make_card_row();
-    click_row.append(&make_title_col("Clic", None, true));
+    click_row.append(&make_title_col(t("settings_trackpad.click_title"), None, true));
     let click_ctrl = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
@@ -789,7 +793,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
     click_marks.append(
         &Label::builder()
-            .label("Ligero")
+            .label(t("settings_trackpad.click_light"))
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["card-section-sub"])
@@ -797,7 +801,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     );
     click_marks.append(
         &Label::builder()
-            .label("Medio")
+            .label(t("settings_trackpad.click_medium"))
             .halign(Align::Center)
             .hexpand(true)
             .css_classes(["card-section-sub"])
@@ -805,7 +809,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     );
     click_marks.append(
         &Label::builder()
-            .label("Firme")
+            .label(t("settings_trackpad.click_firm"))
             .halign(Align::End)
             .hexpand(true)
             .css_classes(["card-section-sub"])
@@ -819,7 +823,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Clic silencioso — por implementar
     let (silent_row, silent_sw) = make_switch_row(
-        "Clic silencioso",
+        t("settings_trackpad.silent_click"),
         None,
         tp_prefs.borrow().silent_click,
         true,
@@ -829,9 +833,9 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Clic fuerte y vibración — por implementar
     let (force_row, force_sw) = make_switch_row(
-        "Clic fuerte y vibración",
+        t("settings_trackpad.force_click_title"),
         Some(
-            "Haz clic y luego presiona con fuerza para usar Vista Rápida, Consultar y los controles multimedia de velocidad variable.",
+            t("settings_trackpad.force_click_sub"),
         ),
         tp_prefs.borrow().force_click_haptic,
         true,
@@ -840,9 +844,10 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     point_card_box.append(&make_row_divider());
 
     // Consultar y detectores de datos — por implementar
+    let lookup_opts = translate_opts(LOOKUP_OPTIONS);
     let (lookup_row, lookup_dd) = make_dropdown_row(
-        "Consultar y detectores de datos",
-        LOOKUP_OPTIONS,
+        t("settings_trackpad.lookup_title"),
+        &lookup_opts,
         tp_prefs.borrow().lookup_data_detectors_idx as u32,
         true,
     );
@@ -850,9 +855,10 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     point_card_box.append(&make_row_divider());
 
     // Clic secundario (EN VIVO -> libinput ClickMethod + GSettings)
+    let sec_click_opts = translate_opts(SECONDARY_CLICK_OPTIONS);
     let (sec_click_row, sec_click_dd) = make_dropdown_row(
-        "Clic secundario",
-        SECONDARY_CLICK_OPTIONS,
+        t("settings_trackpad.secondary_click_title"),
+        &sec_click_opts,
         secondary_click_to_idx(&input_cfg.borrow().trackpad_secondary_click),
         false,
     );
@@ -861,8 +867,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Presionar para hacer clic (EN VIVO -> libinput tap-to-click + GSettings)
     let (tap_row, tap_sw) = make_switch_row(
-        "Presionar para hacer clic",
-        Some("Presionar con 1 dedo"),
+        t("settings_trackpad.tap_to_click_title"),
+        Some(t("settings_trackpad.tap_to_click_sub")),
         input_cfg.borrow().trackpad_tap_to_click,
         false,
     );
@@ -871,8 +877,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Desactivar al escribir (EN VIVO -> libinput DWT + GSettings)
     let (dwt_row, dwt_sw) = make_switch_row(
-        "Desactivar al escribir",
-        Some("Ignora toques accidentales de la palma mientras escribes"),
+        t("settings_trackpad.dwt_title"),
+        Some(t("settings_trackpad.dwt_sub")),
         input_cfg.borrow().trackpad_disable_while_typing,
         false,
     );
@@ -892,8 +898,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Desplazamiento natural (EN VIVO -> libinput natural scroll + GSettings)
     let (nat_scroll_row, nat_scroll_sw) = make_switch_row(
-        "Desplazamiento natural",
-        Some("El contenido sigue el movimiento del dedo"),
+        t("settings_trackpad.natural_scroll_title"),
+        Some(t("settings_trackpad.natural_scroll_sub")),
         input_cfg.borrow().natural_scrolling,
         false,
     );
@@ -902,8 +908,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Aumentar o reducir el zoom (EN VIVO -> compositor GesturePinch 2 dedos)
     let (pinch_zoom_row, pinch_zoom_sw) = make_switch_row(
-        "Aumentar o reducir el zoom",
-        Some("Separar o juntar 2 dedos"),
+        t("settings_trackpad.pinch_zoom_title"),
+        Some(t("settings_trackpad.pinch_zoom_sub")),
         input_cfg.borrow().trackpad_pinch_zoom,
         false,
     );
@@ -912,8 +918,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Zoom inteligente — por implementar
     let (smart_zoom_row, smart_zoom_sw) = make_switch_row(
-        "Zoom inteligente",
-        Some("Presionar dos veces con 2 dedos"),
+        t("settings_trackpad.smart_zoom_title"),
+        Some(t("settings_trackpad.smart_zoom_sub")),
         tp_prefs.borrow().smart_zoom,
         true,
     );
@@ -922,8 +928,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Girar (EN VIVO -> compositor GesturePinch rotación con 2 dedos)
     let (rotate_row, rotate_sw) = make_switch_row(
-        "Girar",
-        Some("Girar con 2 dedos"),
+        t("settings_trackpad.rotate_title"),
+        Some(t("settings_trackpad.rotate_sub")),
         input_cfg.borrow().trackpad_rotate_gesture,
         false,
     );
@@ -942,9 +948,10 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
 
     // Cambiar de página — por implementar
+    let swipe_pages_opts = translate_opts(SWIPE_PAGES_OPTIONS);
     let (pages_row, pages_dd) = make_dropdown_row(
-        "Cambiar de página",
-        SWIPE_PAGES_OPTIONS,
+        t("settings_trackpad.swipe_pages_title"),
+        &swipe_pages_opts,
         tp_prefs.borrow().swipe_pages_idx as u32,
         true,
     );
@@ -952,9 +959,10 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     gestures_card_box.append(&make_row_divider());
 
     // Cambiar de espacio (EN VIVO -> compositor swipe horizontal 3/4 dedos)
+    let swipe_spaces_opts = translate_opts(SWIPE_SPACES_OPTIONS);
     let (spaces_row, spaces_dd) = make_dropdown_row(
-        "Cambiar de espacio",
-        SWIPE_SPACES_OPTIONS,
+        t("settings_trackpad.swipe_spaces_title"),
+        &swipe_spaces_opts,
         fingers_to_dropdown_idx(input_cfg.borrow().trackpad_swipe_spaces_fingers),
         false,
     );
@@ -962,9 +970,10 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     gestures_card_box.append(&make_row_divider());
 
     // Mission Control (EN VIVO -> compositor swipe arriba 3/4 dedos)
+    let mission_control_opts = translate_opts(MISSION_CONTROL_OPTIONS);
     let (mc_row, mc_dd) = make_dropdown_row(
-        "Mission Control",
-        MISSION_CONTROL_OPTIONS,
+        t("settings_trackpad.mission_control_title"),
+        &mission_control_opts,
         fingers_to_dropdown_idx(input_cfg.borrow().trackpad_mission_control_fingers),
         false,
     );
@@ -972,9 +981,10 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     gestures_card_box.append(&make_row_divider());
 
     // Exposé (EN VIVO -> compositor swipe abajo 3/4 dedos)
+    let app_expose_opts = translate_opts(APP_EXPOSE_OPTIONS);
     let (expose_row, expose_dd) = make_dropdown_row(
-        "Exposé",
-        APP_EXPOSE_OPTIONS,
+        t("settings_trackpad.expose_title"),
+        &app_expose_opts,
         fingers_to_dropdown_idx(input_cfg.borrow().trackpad_app_expose_fingers),
         false,
     );
@@ -983,8 +993,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Centro de notificaciones — por implementar
     let (notif_row, notif_sw) = make_switch_row(
-        "Centro de notificaciones",
-        Some("Ir a la izquierda desde el borde derecho con 2 dedos"),
+        t("settings_trackpad.notif_center_title"),
+        Some(t("settings_trackpad.notif_center_sub")),
         tp_prefs.borrow().notification_center_gesture,
         true,
     );
@@ -993,8 +1003,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Apps (EN VIVO -> compositor 4 dedos pellizco hacia adentro -> Canopy/Apps)
     let (apps_row, apps_sw) = make_switch_row(
-        "Apps",
-        Some("Juntar el pulgar con 3 dedos"),
+        t("settings_trackpad.apps_title"),
+        Some(t("settings_trackpad.apps_sub")),
         input_cfg.borrow().trackpad_apps_gesture,
         false,
     );
@@ -1003,8 +1013,8 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     // Mostrar escritorio (EN VIVO -> compositor 4 dedos pellizco hacia afuera -> toggle_show_desktop)
     let (desktop_row, desktop_sw) = make_switch_row(
-        "Mostrar escritorio",
-        Some("Separar el pulgar y 3 dedos"),
+        t("settings_trackpad.show_desktop_title"),
+        Some(t("settings_trackpad.show_desktop_sub")),
         input_cfg.borrow().show_desktop_gesture,
         false,
     );
@@ -1025,12 +1035,12 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
 
     let (bt_wrap, bt_btn) =
-        make_squircle_button("Configurar trackpad Bluetooth...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Trackpad");
+        make_squircle_button(t("settings_trackpad.setup_bt_btn"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_trackpad.help_tooltip"));
     let help_pop = Popover::builder().has_arrow(true).build();
     let help_lbl = Label::builder()
         .label(
-            "Ajusta la velocidad del cursor, el clic secundario, el desplazamiento natural y los gestos multitáctiles del trackpad.\n\nLos cambios compatibles con libinput y el compositor de Malus DE se aplican en tiempo real.",
+            t("settings_trackpad.help_body"),
         )
         .wrap(true)
         .max_width_chars(38)

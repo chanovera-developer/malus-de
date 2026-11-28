@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Image, Label, Orientation,
     PolicyType, Popover, ScrolledWindow, Stack, StringList, Window,
@@ -65,15 +66,15 @@ pub fn is_privacy_subpanel(id: &str) -> bool {
 pub fn privacy_subpanel_title(id: &str) -> Option<&'static str> {
     match id {
         PRIVACY_PANEL_ID => Some(PRIVACY_PANEL_TITLE),
-        PRIVACY_LOCATION_SUBPANEL_ID => Some("Localización"),
-        PRIVACY_FULL_DISK_SUBPANEL_ID => Some("Acceso completo al disco"),
-        PRIVACY_FILES_SUBPANEL_ID => Some("Archivos y carpetas"),
-        PRIVACY_BLUETOOTH_SUBPANEL_ID => Some("Bluetooth"),
-        PRIVACY_CAMERA_SUBPANEL_ID => Some("Cámara"),
-        PRIVACY_MICROPHONE_SUBPANEL_ID => Some("Micrófono"),
-        PRIVACY_LOCAL_NETWORK_SUBPANEL_ID => Some("Red local"),
-        PRIVACY_ANALYTICS_SUBPANEL_ID => Some("Análisis y mejoras"),
-        PRIVACY_FILEVAULT_SUBPANEL_ID => Some("FileVault"),
+        PRIVACY_LOCATION_SUBPANEL_ID => Some(t("settings_privacy.location")),
+        PRIVACY_FULL_DISK_SUBPANEL_ID => Some(t("settings_privacy.full_disk_access")),
+        PRIVACY_FILES_SUBPANEL_ID => Some(t("settings_privacy.files_and_folders")),
+        PRIVACY_BLUETOOTH_SUBPANEL_ID => Some(t("settings_privacy.bluetooth")),
+        PRIVACY_CAMERA_SUBPANEL_ID => Some(t("settings_privacy.camera")),
+        PRIVACY_MICROPHONE_SUBPANEL_ID => Some(t("settings_privacy.microphone")),
+        PRIVACY_LOCAL_NETWORK_SUBPANEL_ID => Some(t("settings_privacy.local_network")),
+        PRIVACY_ANALYTICS_SUBPANEL_ID => Some(t("settings_privacy.analytics")),
+        PRIVACY_FILEVAULT_SUBPANEL_ID => Some(t("settings_privacy.filevault")),
         _ => None,
     }
 }
@@ -553,9 +554,9 @@ fn make_nav_row(
 
 fn format_app_count_sub(count: usize) -> String {
     match count {
-        0 => "Ninguna".to_string(),
-        1 => "1 app".to_string(),
-        n => format!("{n} apps"),
+        0 => t("settings_privacy.apps_none").to_string(),
+        1 => t("settings_privacy.apps_one").to_string(),
+        n => tf("settings_privacy.apps_many", &[("n", &n.to_string())]),
     }
 }
 
@@ -585,7 +586,7 @@ fn show_advanced_modal(
 
     root.append(
         &Label::builder()
-            .label("Opciones avanzadas de privacidad y seguridad")
+            .label(t("settings_privacy.advanced_modal_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -629,7 +630,7 @@ fn show_advanced_modal(
     };
 
     let (hide_row, hide_sw) = make_sw_row(
-        "Ocultar identidad del usuario en la barra superior",
+        t("settings_privacy.advanced_hide_identity"),
         false,
         read_gsetting_bool("org.gnome.desktop.privacy", "hide-identity", false),
     );
@@ -639,7 +640,7 @@ fn show_advanced_modal(
     });
 
     let (clean_row, clean_sw) = make_sw_row(
-        "Eliminar archivos temporales y papelera antiguos automáticamente",
+        t("settings_privacy.advanced_auto_clean"),
         false,
         read_gsetting_bool("org.gnome.desktop.privacy", "remove-old-temp-files", false),
     );
@@ -650,7 +651,7 @@ fn show_advanced_modal(
     });
 
     let (admin_row, admin_sw) = make_sw_row(
-        "Requerir contraseña de administrador para ajustes del sistema",
+        t("settings_privacy.advanced_require_admin"),
         true,
         cfg.borrow().require_admin_for_system_prefs,
     );
@@ -676,7 +677,7 @@ fn show_advanced_modal(
         .spacing(8)
         .margin_top(6)
         .build();
-    let (fw_wrap, fw_btn) = make_squircle_button("Abrir Firewall...", false, None);
+    let (fw_wrap, fw_btn) = make_squircle_button(t("settings_privacy.advanced_open_firewall"), false, None);
     let spacer = GtkBox::builder().hexpand(true).build();
     let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
     actions.append(&fw_wrap);
@@ -763,8 +764,8 @@ pub fn create_privacy_pane_loader(
                         "drive-harddisk-symbolic",
                         GRAY_TOP,
                         GRAY_BOT,
-                        "Acceso completo al disco",
-                        "Controla qué aplicaciones Flatpak tienen acceso completo al sistema de archivos del equipo (filesystem=host).",
+                        t("settings_privacy.full_disk_access"),
+                        t("settings_privacy.full_disk_desc"),
                         FlatpakPermKind::FullDisk,
                         None,
                         &flatpaks,
@@ -783,8 +784,8 @@ pub fn create_privacy_pane_loader(
                         "folder-symbolic",
                         CYAN_TOP,
                         CYAN_BOT,
-                        "Archivos y carpetas",
-                        "Administra qué aplicaciones Flatpak pueden acceder a tu carpeta personal (filesystem=home).",
+                        t("settings_privacy.files_and_folders"),
+                        t("settings_privacy.files_desc"),
                         FlatpakPermKind::HomeFiles,
                         None,
                         &flatpaks,
@@ -803,8 +804,8 @@ pub fn create_privacy_pane_loader(
                         "bluetooth-active-symbolic",
                         BLUE_TOP,
                         BLUE_BOT,
-                        "Bluetooth",
-                        "Controla qué aplicaciones Flatpak tienen permiso para comunicarse con dispositivos Bluetooth.",
+                        t("settings_privacy.bluetooth"),
+                        t("settings_privacy.bluetooth_desc"),
                         FlatpakPermKind::Bluetooth,
                         None,
                         &flatpaks,
@@ -823,11 +824,11 @@ pub fn create_privacy_pane_loader(
                         "camera-web-symbolic",
                         GRAY_TOP,
                         GRAY_BOT,
-                        "Cámara",
-                        "Controla el acceso global a la cámara del sistema y los permisos por aplicación Flatpak.",
+                        t("settings_privacy.camera"),
+                        t("settings_privacy.camera_desc"),
                         FlatpakPermKind::Camera,
                         Some((
-                            "Permitir acceso a la cámara",
+                            t("settings_privacy.camera_allow_global"),
                             "org.gnome.desktop.privacy",
                             "disable-camera",
                         )),
@@ -847,11 +848,11 @@ pub fn create_privacy_pane_loader(
                         "audio-input-microphone-symbolic",
                         GRAY_TOP,
                         GRAY_BOT,
-                        "Micrófono",
-                        "Controla el acceso global al micrófono y el permiso de audio (PulseAudio/PipeWire) para aplicaciones Flatpak.",
+                        t("settings_privacy.microphone"),
+                        t("settings_privacy.microphone_desc"),
                         FlatpakPermKind::Microphone,
                         Some((
-                            "Permitir acceso al micrófono",
+                            t("settings_privacy.microphone_allow_global"),
                             "org.gnome.desktop.privacy",
                             "disable-microphone",
                         )),
@@ -874,8 +875,8 @@ pub fn create_privacy_pane_loader(
                         "network-workgroup-symbolic",
                         BLUE_TOP,
                         BLUE_BOT,
-                        "Red local",
-                        "Controla qué aplicaciones Flatpak tienen acceso a la red del equipo (share=network).",
+                        t("settings_privacy.local_network"),
+                        t("settings_privacy.local_network_desc"),
                         FlatpakPermKind::Network,
                         None,
                         &flatpaks,
@@ -930,8 +931,8 @@ fn build_privacy_main_pane(
         "security-high-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Privacidad",
-        "Controla qué apps pueden acceder a tus datos, ubicación, cámara y micrófono, y administra la protección de seguridad.",
+        t("settings_privacy.banner_title"),
+        t("settings_privacy.banner_subtitle"),
     );
     pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -947,9 +948,9 @@ fn build_privacy_main_pane(
         "find-location-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Localización",
+        t("settings_privacy.location"),
         None,
-        Some("Desactivado"),
+        Some(t("settings_privacy.status_off")),
         false,
         Some(Rc::new(move || nav_loc(PRIVACY_LOCATION_SUBPANEL_ID))),
     );
@@ -969,8 +970,8 @@ fn build_privacy_main_pane(
         "drive-harddisk-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Acceso completo al disco",
-        Some("Ninguna"),
+        t("settings_privacy.full_disk_access"),
+        Some(t("settings_privacy.apps_none")),
         None,
         false,
         Some(Rc::new(move || nav_fd(PRIVACY_FULL_DISK_SUBPANEL_ID))),
@@ -979,8 +980,8 @@ fn build_privacy_main_pane(
         "dialog-password-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Acceso de navegadores a llaves de acceso",
-        Some("Ninguna"),
+        t("settings_privacy.passkeys_access"),
+        Some(t("settings_privacy.apps_none")),
         None,
         true,
         None,
@@ -990,8 +991,8 @@ fn build_privacy_main_pane(
         "folder-symbolic",
         CYAN_TOP,
         CYAN_BOT,
-        "Archivos y carpetas",
-        Some("Ninguna"),
+        t("settings_privacy.files_and_folders"),
+        Some(t("settings_privacy.apps_none")),
         None,
         false,
         Some(Rc::new(move || nav_files(PRIVACY_FILES_SUBPANEL_ID))),
@@ -1000,8 +1001,8 @@ fn build_privacy_main_pane(
         "x-office-calendar-symbolic",
         RED_TOP,
         RED_BOT,
-        "Calendarios",
-        Some("Ninguna"),
+        t("settings_privacy.calendars"),
+        Some(t("settings_privacy.apps_none")),
         None,
         true,
         None,
@@ -1010,8 +1011,8 @@ fn build_privacy_main_pane(
         "go-home-symbolic",
         ORANGE_TOP,
         ORANGE_BOT,
-        "Casa",
-        Some("Ninguna"),
+        t("settings_privacy.homekit"),
+        Some(t("settings_privacy.apps_none")),
         None,
         true,
         None,
@@ -1020,8 +1021,8 @@ fn build_privacy_main_pane(
         "avatar-default-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Contactos",
-        Some("Ninguna"),
+        t("settings_privacy.contacts"),
+        Some(t("settings_privacy.apps_none")),
         None,
         true,
         None,
@@ -1030,8 +1031,8 @@ fn build_privacy_main_pane(
         "audio-x-generic-symbolic",
         PINK_TOP,
         PINK_BOT,
-        "Contenidos y Apple Music",
-        Some("Ninguna"),
+        t("settings_privacy.media_apple_music"),
+        Some(t("settings_privacy.apps_none")),
         None,
         true,
         None,
@@ -1040,8 +1041,8 @@ fn build_privacy_main_pane(
         "image-x-generic-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Fotos",
-        Some("Ninguna"),
+        t("settings_privacy.photos"),
+        Some(t("settings_privacy.apps_none")),
         None,
         true,
         None,
@@ -1050,8 +1051,8 @@ fn build_privacy_main_pane(
         "view-list-symbolic",
         ORANGE_TOP,
         ORANGE_BOT,
-        "Recordatorios",
-        Some("Ninguna"),
+        t("settings_privacy.reminders"),
+        Some(t("settings_privacy.apps_none")),
         None,
         true,
         None,
@@ -1088,7 +1089,7 @@ fn build_privacy_main_pane(
         "application-x-executable-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Administración de apps",
+        t("settings_privacy.app_management"),
         None,
         Some("0"),
         true,
@@ -1098,7 +1099,7 @@ fn build_privacy_main_pane(
         "emblem-system-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Automatización",
+        t("settings_privacy.automation"),
         None,
         Some("0"),
         true,
@@ -1109,7 +1110,7 @@ fn build_privacy_main_pane(
         "bluetooth-active-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Bluetooth",
+        t("settings_privacy.bluetooth"),
         None,
         Some("0"),
         false,
@@ -1120,7 +1121,7 @@ fn build_privacy_main_pane(
         "camera-web-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Cámara",
+        t("settings_privacy.camera"),
         None,
         Some("0"),
         false,
@@ -1130,7 +1131,7 @@ fn build_privacy_main_pane(
         "emblem-favorite-symbolic",
         GREEN_TOP,
         GREEN_BOT,
-        "Condición y actividad física",
+        t("settings_privacy.fitness"),
         None,
         Some("0"),
         true,
@@ -1140,7 +1141,7 @@ fn build_privacy_main_pane(
         "computer-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Control de dispositivos y acceso a los datos",
+        t("settings_privacy.device_control"),
         None,
         Some("0"),
         true,
@@ -1150,7 +1151,7 @@ fn build_privacy_main_pane(
         "weather-clear-night-symbolic",
         INDIGO_TOP,
         INDIGO_BOT,
-        "Enfoque",
+        t("settings_privacy.focus"),
         None,
         Some("0"),
         true,
@@ -1160,7 +1161,7 @@ fn build_privacy_main_pane(
         "preferences-desktop-remote-desktop-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Escritorio remoto",
+        t("settings_privacy.remote_desktop"),
         None,
         Some("0"),
         true,
@@ -1170,7 +1171,7 @@ fn build_privacy_main_pane(
         "media-record-symbolic",
         RED_TOP,
         RED_BOT,
-        "Grabación de audio del sistema y pantalla",
+        t("settings_privacy.screen_audio_recording"),
         None,
         Some("0"),
         true,
@@ -1180,7 +1181,7 @@ fn build_privacy_main_pane(
         "utilities-terminal-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Herramientas para desarrolladores",
+        t("settings_privacy.developer_tools"),
         None,
         Some("0"),
         true,
@@ -1191,7 +1192,7 @@ fn build_privacy_main_pane(
         "audio-input-microphone-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Micrófono",
+        t("settings_privacy.microphone"),
         None,
         Some("0"),
         false,
@@ -1201,7 +1202,7 @@ fn build_privacy_main_pane(
         "input-keyboard-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Monitorización de entrada",
+        t("settings_privacy.input_monitoring"),
         None,
         Some("0"),
         true,
@@ -1211,7 +1212,7 @@ fn build_privacy_main_pane(
         "microphone-sensitivity-high-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Reconocimiento de voz",
+        t("settings_privacy.speech_recognition"),
         None,
         Some("0"),
         true,
@@ -1222,7 +1223,7 @@ fn build_privacy_main_pane(
         "network-workgroup-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Red local",
+        t("settings_privacy.local_network"),
         None,
         Some("0"),
         false,
@@ -1264,12 +1265,12 @@ fn build_privacy_main_pane(
         "dialog-warning-symbolic",
         CYAN_TOP,
         CYAN_BOT,
-        "Advertencia de contenido íntimo",
+        t("settings_privacy.sensitive_content_warning"),
         None,
         Some(if cfg.borrow().sensitive_content_warning {
-            "Sí"
+            t("settings_privacy.status_yes")
         } else {
-            "No"
+            t("settings_privacy.status_no")
         }),
         true,
         None,
@@ -1291,7 +1292,7 @@ fn build_privacy_main_pane(
         "action-unavailable-symbolic",
         RED_TOP,
         RED_BOT,
-        "Contactos bloqueados",
+        t("settings_privacy.blocked_contacts"),
         None,
         None,
         true,
@@ -1315,7 +1316,7 @@ fn build_privacy_main_pane(
         "utilities-system-monitor-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Análisis y mejoras",
+        t("settings_privacy.analytics"),
         None,
         None,
         false,
@@ -1325,7 +1326,7 @@ fn build_privacy_main_pane(
         "emblem-shared-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Publicidad de Apple",
+        t("settings_privacy.apple_advertising"),
         None,
         None,
         true,
@@ -1350,12 +1351,12 @@ fn build_privacy_main_pane(
         "starred-symbolic",
         PURPLE_TOP,
         PURPLE_BOT,
-        "Reporte de Apple Intelligence",
+        t("settings_privacy.intelligence_report"),
         None,
         Some(if cfg.borrow().intelligence_report {
-            "Activado"
+            t("settings_privacy.status_on")
         } else {
-            "Desactivado"
+            t("settings_privacy.status_off")
         }),
         true,
         None,
@@ -1368,7 +1369,7 @@ fn build_privacy_main_pane(
     // ========================================================
     pane.append(
         &Label::builder()
-            .label("Seguridad")
+            .label(t("settings_privacy.section_security"))
             .css_classes(["wifi-section-heading"])
             .xalign(0.0)
             .margin_top(4)
@@ -1393,16 +1394,16 @@ fn build_privacy_main_pane(
         .build();
     allow_left.append(
         &Label::builder()
-            .label("Permitir apps de")
+            .label(t("settings_privacy.allow_apps_from"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     allow_left.append(&make_pending_badge());
     let allow_model = StringList::new(&[
-        "App Store",
-        "App Store y desarrolladores conocidos",
-        "Cualquier fuente",
+        t("settings_privacy.allow_apps_store"),
+        t("settings_privacy.allow_apps_store_identified"),
+        t("settings_privacy.allow_apps_anywhere"),
     ]);
     let allow_dd = DropDown::builder()
         .model(&allow_model)
@@ -1425,9 +1426,9 @@ fn build_privacy_main_pane(
         "drive-harddisk-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "FileVault",
+        t("settings_privacy.filevault"),
         None,
-        Some("Desactivado"),
+        Some(t("settings_privacy.status_off")),
         false,
         Some(Rc::new(move || nav_fv(PRIVACY_FILEVAULT_SUBPANEL_ID))),
     );
@@ -1454,13 +1455,13 @@ fn build_privacy_main_pane(
     ));
     acc_row.append(
         &Label::builder()
-            .label("Accesorios")
+            .label(t("settings_privacy.accessories"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
             .build(),
     );
-    let acc_model = StringList::new(&["Preguntar", "Siempre bloquear nuevos USB", "Permitir siempre"]);
+    let acc_model = StringList::new(&[t("settings_privacy.accessories_ask"), t("settings_privacy.accessories_block_always"), t("settings_privacy.accessories_allow_always")]);
     let acc_dd = DropDown::builder()
         .model(&acc_model)
         .selected(read_usb_accessories_index())
@@ -1480,7 +1481,7 @@ fn build_privacy_main_pane(
         "software-update-available-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Mejoras de seguridad en segundo plano",
+        t("settings_privacy.bg_security_improvements"),
         None,
         None,
         true,
@@ -1501,12 +1502,12 @@ fn build_privacy_main_pane(
         "security-high-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Modo hermético",
+        t("settings_privacy.lockdown_mode"),
         None,
         Some(if cfg.borrow().lockdown_mode {
-            "Activado"
+            t("settings_privacy.status_on")
         } else {
-            "Desactivado"
+            t("settings_privacy.status_off")
         }),
         true,
         None,
@@ -1519,9 +1520,7 @@ fn build_privacy_main_pane(
     pane.append(
         &Label::builder()
             .label(
-                "Tu equipo puede reducir su exposición a amenazas digitales al aplicar límites \
-                 de seguridad a las apps y las funciones. Esta opción está pensada para personas \
-                 en situaciones de alto riesgo, como periodistas, activistas y figuras públicas.",
+                t("settings_privacy.lockdown_footnote"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -1540,8 +1539,8 @@ fn build_privacy_main_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (adv_wrap, adv_btn) = make_squircle_button("Avanzado...", false, None);
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Privacidad y seguridad");
+    let (adv_wrap, adv_btn) = make_squircle_button(t("settings_privacy.advanced_btn"), false, None);
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_privacy.help_tooltip"));
 
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
     let help_box = GtkBox::builder()
@@ -1555,7 +1554,7 @@ fn build_privacy_main_pane(
         .build();
     help_box.append(
         &Label::builder()
-            .label("Privacidad y seguridad")
+            .label(t("settings_privacy.title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
@@ -1563,10 +1562,7 @@ fn build_privacy_main_pane(
     help_box.append(
         &Label::builder()
             .label(
-                "Localización, Cámara, Micrófono, Análisis y mejoras, Accesorios USB y Avanzado \
-                 se sincronizan con GSettings y permisos de Flatpak; FileVault detecta en vivo \
-                 los volúmenes cifrados con LUKS. Las funciones exclusivas de macOS sin equivalente \
-                 directo en Linux aparecen marcadas como «por implementar».",
+                t("settings_privacy.help_body"),
             )
             .css_classes(["card-section-sub"])
             .wrap(true)
@@ -1628,7 +1624,7 @@ fn build_privacy_main_pane(
 
             if let Some(ref lbl) = loc_val_lbl {
                 let loc_on = read_gsetting_bool("org.gnome.system.location", "enabled", false);
-                lbl.set_label(if loc_on { "Activado" } else { "Desactivado" });
+                lbl.set_label(if loc_on { t("settings_privacy.status_on") } else { t("settings_privacy.status_off") });
             }
             if let Some(ref lbl) = full_disk_sub_lbl {
                 lbl.set_label(&format_app_count_sub(full_disk_n));
@@ -1641,14 +1637,14 @@ fn build_privacy_main_pane(
             }
             if let Some(ref lbl) = cam_val_lbl {
                 if read_gsetting_bool("org.gnome.desktop.privacy", "disable-camera", false) {
-                    lbl.set_label("Desactivada");
+                    lbl.set_label(t("settings_privacy.status_off_fem"));
                 } else {
                     lbl.set_label(&cam_n.to_string());
                 }
             }
             if let Some(ref lbl) = mic_val_lbl {
                 if read_gsetting_bool("org.gnome.desktop.privacy", "disable-microphone", false) {
-                    lbl.set_label("Desactivado");
+                    lbl.set_label(t("settings_privacy.status_off"));
                 } else {
                     lbl.set_label(&mic_n.to_string());
                 }
@@ -1658,7 +1654,7 @@ fn build_privacy_main_pane(
             }
             if let Some(ref lbl) = fv_val_lbl {
                 let active = !luks_c.borrow().is_empty();
-                lbl.set_label(if active { "Activado" } else { "Desactivado" });
+                lbl.set_label(if active { t("settings_privacy.status_on") } else { t("settings_privacy.status_off") });
             }
 
             sync_c.set(true);
@@ -1679,8 +1675,8 @@ fn build_location_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         "find-location-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Localización",
-        "Permite que el sistema y las aplicaciones determinen tu ubicación aproximada o exacta mediante GeoClue.",
+        t("settings_privacy.location"),
+        t("settings_privacy.location_desc"),
     );
     pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -1696,7 +1692,7 @@ fn build_location_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     enable_row.append(
         &Label::builder()
-            .label("Servicios de localización")
+            .label(t("settings_privacy.location_services"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
@@ -1715,13 +1711,13 @@ fn build_location_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     acc_row.append(
         &Label::builder()
-            .label("Precisión máxima")
+            .label(t("settings_privacy.location_max_accuracy"))
             .css_classes(["wifi-row-title"])
             .hexpand(true)
             .xalign(0.0)
             .build(),
     );
-    let levels = ["Exacta", "Calle", "Vecindario", "Ciudad", "País"];
+    let levels = [t("settings_privacy.accuracy_exact"), t("settings_privacy.accuracy_street"), t("settings_privacy.accuracy_neighborhood"), t("settings_privacy.accuracy_city"), t("settings_privacy.accuracy_country")];
     let level_keys = ["exact", "street", "neighborhood", "city", "country"];
     let acc_model = StringList::new(&levels);
     let acc_dd = DropDown::builder()
@@ -1832,7 +1828,7 @@ fn build_flatpak_perm_pane(
 
     pane.append(
         &Label::builder()
-            .label("Aplicaciones Flatpak")
+            .label(t("settings_privacy.flatpak_section_heading"))
             .css_classes(["wifi-section-heading"])
             .xalign(0.0)
             .margin_top(2)
@@ -1865,7 +1861,7 @@ fn build_flatpak_perm_pane(
                 .build();
             empty.append(
                 &Label::builder()
-                    .label("No se detectaron aplicaciones Flatpak instaladas.")
+                    .label(t("settings_privacy.flatpak_empty"))
                     .css_classes(["card-section-sub"])
                     .xalign(0.0)
                     .build(),
@@ -1932,8 +1928,8 @@ fn build_analytics_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         "utilities-system-monitor-symbolic",
         BLUE_TOP,
         BLUE_BOT,
-        "Análisis y mejoras",
-        "Controla el envío de informes de diagnóstico, estadísticas de software e historial local de actividad.",
+        t("settings_privacy.analytics"),
+        t("settings_privacy.analytics_desc"),
     );
     pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -1944,33 +1940,33 @@ fn build_analytics_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
 
     let items: [(&str, &str, &str); 6] = [
         (
-            "Enviar informes de problemas técnicos",
-            "Permite enviar diagnósticos automáticos cuando ocurre un fallo.",
+            t("settings_privacy.analytics_report_problems_title"),
+            t("settings_privacy.analytics_report_problems_sub"),
             "report-technical-problems",
         ),
         (
-            "Enviar estadísticas de uso de software",
-            "Comparte métricas anónimas de uso de aplicaciones instaladas.",
+            t("settings_privacy.analytics_usage_stats_title"),
+            t("settings_privacy.analytics_usage_stats_sub"),
             "send-software-usage-stats",
         ),
         (
-            "Recordar historial de uso de apps",
-            "Registra qué aplicaciones usas con más frecuencia para ordenar resultados.",
+            t("settings_privacy.analytics_app_usage_title"),
+            t("settings_privacy.analytics_app_usage_sub"),
             "remember-app-usage",
         ),
         (
-            "Recordar archivos recientes",
-            "Muestra documentos y archivos abiertos recientemente en las apps y diálogos.",
+            t("settings_privacy.analytics_recent_files_title"),
+            t("settings_privacy.analytics_recent_files_sub"),
             "remember-recent-files",
         ),
         (
-            "Eliminar archivos temporales antiguos automáticamente",
-            "Limpia archivos temporales expirados en segundo plano.",
+            t("settings_privacy.analytics_temp_files_title"),
+            t("settings_privacy.analytics_temp_files_sub"),
             "remove-old-temp-files",
         ),
         (
-            "Vaciar papelera antigua automáticamente",
-            "Elimina elementos que llevan demasiado tiempo en la papelera.",
+            t("settings_privacy.analytics_old_trash_title"),
+            t("settings_privacy.analytics_old_trash_sub"),
             "remove-old-trash-files",
         ),
     ];
@@ -2046,8 +2042,8 @@ fn build_filevault_pane(
         "drive-harddisk-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "FileVault (Cifrado de disco LUKS)",
-        "Protege los datos almacenados en tu disco mediante cifrado completo de volumen LUKS / dm-crypt.",
+        t("settings_privacy.filevault_banner_title"),
+        t("settings_privacy.filevault_banner_desc"),
     );
     pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
@@ -2071,7 +2067,7 @@ fn build_filevault_pane(
             .build();
         summary_row.append(
             &Label::builder()
-                .label("Estado del cifrado de disco")
+                .label(t("settings_privacy.filevault_status_row"))
                 .css_classes(["wifi-row-title"])
                 .hexpand(true)
                 .xalign(0.0)
@@ -2080,9 +2076,9 @@ fn build_filevault_pane(
         summary_row.append(
             &Label::builder()
                 .label(if vols.is_empty() {
-                    "Desactivado"
+                    t("settings_privacy.status_off")
                 } else {
-                    "Activado (LUKS)"
+                    t("settings_privacy.filevault_status_on")
                 })
                 .css_classes(["card-section-sub"])
                 .build(),
@@ -2097,7 +2093,7 @@ fn build_filevault_pane(
                 .build();
             note.append(
                 &Label::builder()
-                    .label("No se detectaron volúmenes activos cifrados con LUKS (dm-crypt) en este equipo.")
+                    .label(t("settings_privacy.filevault_empty"))
                     .css_classes(["card-section-sub"])
                     .wrap(true)
                     .xalign(0.0)
@@ -2126,7 +2122,10 @@ fn build_filevault_pane(
                 );
                 col.append(
                     &Label::builder()
-                        .label(&format!("Punto de montaje: {} · Tamaño: {}", v.mountpoint, v.size))
+                        .label(&tf(
+                            "settings_privacy.filevault_vol_details",
+                            &[("mountpoint", &v.mountpoint), ("size", &v.size)],
+                        ))
                         .css_classes(["card-section-sub"])
                         .xalign(0.0)
                         .build(),
@@ -2134,7 +2133,7 @@ fn build_filevault_pane(
                 row.append(&col);
                 row.append(
                     &Label::builder()
-                        .label("Cifrado")
+                        .label(t("settings_privacy.filevault_encrypted"))
                         .css_classes(["card-section-sub"])
                         .valign(Align::Center)
                         .build(),

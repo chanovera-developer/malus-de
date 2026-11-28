@@ -64,6 +64,7 @@ pub fn start_clipboard_manager(socket_name: &str) -> Option<ClipboardManagerProc
 
 fn main() -> anyhow::Result<()> {
     init_logging("malus_de_compositor");
+    let _ = malus_de_common::i18n::init();
     info!("Iniciando Malus DE Compositor (Smithay Wayland)...");
 
     // Limpiar sockets huérfanos de sesiones Wayland previas antes de inicializar backends

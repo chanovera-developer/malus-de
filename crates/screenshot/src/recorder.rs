@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use gtk4::prelude::*;
 use gtk4::{Align, ApplicationWindow, Box as GtkBox, Label, Orientation};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use malus_de_common::i18n::t;
 use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, IpcMessage};
 use std::cell::Cell;
 use std::fs;
@@ -28,7 +29,7 @@ pub fn run_countdown(seconds: u32) -> Result<()> {
         .context("No se encontró monitor")?;
 
     let window = ApplicationWindow::builder()
-        .title("Cuenta regresiva de captura")
+        .title(t("screenshot.countdown_window_title"))
         .decorated(false)
         .css_classes(["malus-screenshot-selector"])
         .build();
@@ -99,7 +100,10 @@ pub fn start_screen_recording(
         .context("Reloj del sistema antes de UNIX_EPOCH")?
         .as_secs();
 
-    let destination = destination_dir.join(format!("Grabación de pantalla-{timestamp}.mp4"));
+    let destination = destination_dir.join(format!(
+        "{}-{timestamp}.mp4",
+        t("screenshot.filename_recording_prefix")
+    ));
 
     let crop_tuple = rect.map(|r| {
         (
@@ -159,10 +163,6 @@ pub fn recordings_directory() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let spanish = std::env::var_os("LC_ALL")
-        .or_else(|| std::env::var_os("LC_MESSAGES"))
-        .or_else(|| std::env::var_os("LANG"))
-        .is_some_and(|locale| locale.to_string_lossy().to_lowercase().starts_with("es"));
 
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -171,13 +171,9 @@ pub fn recordings_directory() -> PathBuf {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| read_xdg_dir(&config_dir.join("user-dirs.dirs"), "XDG_VIDEOS_DIR", &home))
-        .unwrap_or_else(|| home.join(if spanish { "Vídeos" } else { "Videos" }));
+        .unwrap_or_else(|| home.join(t("screenshot.dir_videos")));
 
-    videos_dir.join(if spanish {
-        "Grabaciones de pantalla"
-    } else {
-        "Screen Recordings"
-    })
+    videos_dir.join(t("screenshot.dir_recordings"))
 }
 
 fn read_xdg_dir(path: &Path, key: &str, home: &Path) -> Option<PathBuf> {

@@ -4,6 +4,7 @@ use gtk4::{
     Popover, PositionType, Scale, ScrolledWindow,
 };
 use malus_de_common::config::SoundConfig;
+use malus_de_common::i18n::t;
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Read};
@@ -20,7 +21,6 @@ use crate::wifi_pane::{
 };
 
 pub const SOUND_PANEL_ID: &str = "sound";
-pub const SOUND_PANEL_TITLE: &str = "Sonido";
 
 const ALERT_SOUNDS: [(&str, &str); 9] = [
     ("Boop", "bell.oga"),
@@ -34,7 +34,9 @@ const ALERT_SOUNDS: [(&str, &str); 9] = [
     ("Sosumi", "alarm-clock-elapsed.oga"),
 ];
 
-const DEFAULT_EFFECTS_DEVICE_LABEL: &str = "Dispositivo de salida de sonido elegido";
+fn default_effects_device_label() -> &'static str {
+    t("settings_sound.selected_output_device")
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioDeviceInfo {
@@ -79,16 +81,16 @@ pub struct AppAudioStreamInfo {
 
 pub fn format_channel_label(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "front-left" | "left" => "Izquierdo".to_string(),
-        "front-right" | "right" => "Derecho".to_string(),
-        "front-center" | "center" => "Centro".to_string(),
-        "mono" => "Mono".to_string(),
-        "lfe" | "subwoofer" => "Subwoofer".to_string(),
-        "rear-left" => "Trasero izq.".to_string(),
-        "rear-right" => "Trasero der.".to_string(),
-        "rear-center" => "Trasero centro".to_string(),
-        "side-left" => "Lateral izq.".to_string(),
-        "side-right" => "Lateral der.".to_string(),
+        "front-left" | "left" => t("settings_sound.channel_left").to_string(),
+        "front-right" | "right" => t("settings_sound.channel_right").to_string(),
+        "front-center" | "center" => t("settings_sound.channel_center").to_string(),
+        "mono" => t("settings_sound.channel_mono").to_string(),
+        "lfe" | "subwoofer" => t("settings_sound.channel_subwoofer").to_string(),
+        "rear-left" => t("settings_sound.channel_rear_left").to_string(),
+        "rear-right" => t("settings_sound.channel_rear_right").to_string(),
+        "rear-center" => t("settings_sound.channel_rear_center").to_string(),
+        "side-left" => t("settings_sound.channel_side_left").to_string(),
+        "side-right" => t("settings_sound.channel_side_right").to_string(),
         other => other.replace('-', " "),
     }
 }
@@ -267,7 +269,7 @@ pub fn infer_audio_device_type(
         || combined.contains("dummy")
         || combined.contains("virtual")
     {
-        "Virtual".to_string()
+        t("settings_sound.device_type_virtual").to_string()
     } else if combined.contains("pci")
         || combined.contains("internal")
         || combined.contains("analog")
@@ -276,9 +278,9 @@ pub fn infer_audio_device_type(
         || combined.contains("mic")
         || combined.contains("hda")
     {
-        "Integrado".to_string()
+        t("settings_sound.device_type_builtin").to_string()
     } else {
-        "Audio".to_string()
+        t("settings_sound.device_type_audio").to_string()
     }
 }
 
@@ -848,7 +850,7 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         .unwrap_or_default();
 
     if outputs.is_empty() {
-        if let Some(fb) = query_wpctl_fallback("@DEFAULT_AUDIO_SINK@", "Altavoces integrados") {
+        if let Some(fb) = query_wpctl_fallback("@DEFAULT_AUDIO_SINK@", t("settings_sound.builtin_speakers")) {
             outputs.push(fb);
         }
     }
@@ -865,7 +867,7 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         .unwrap_or_default();
 
     if inputs.is_empty() {
-        if let Some(fb) = query_wpctl_fallback("@DEFAULT_AUDIO_SOURCE@", "Micrófono integrado") {
+        if let Some(fb) = query_wpctl_fallback("@DEFAULT_AUDIO_SOURCE@", t("settings_sound.builtin_microphone")) {
             inputs.push(fb);
         }
     }
@@ -1106,7 +1108,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     // =========================================================================
     pane.append(
         &Label::builder()
-            .label("Efectos de sonido")
+            .label(t("settings_sound.section_sound_effects"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_start(2)
@@ -1123,7 +1125,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     alert_row.append(
         &Label::builder()
-            .label("Sonido de alerta")
+            .label(t("settings_sound.alert_sound"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1142,7 +1144,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .css_classes(["sound-play-btn"])
         .has_frame(false)
         .valign(Align::Center)
-        .tooltip_text("Escuchar sonido de alerta")
+        .tooltip_text(t("settings_sound.play_alert_tooltip"))
         .build();
     play_btn.set_child(Some(
         &Image::builder()
@@ -1173,7 +1175,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     effects_dev_row.append(
         &Label::builder()
-            .label("Reproducir efectos a través de")
+            .label(t("settings_sound.play_effects_through"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1181,7 +1183,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             .build(),
     );
     let effects_dev_lbl = Label::builder()
-        .label(DEFAULT_EFFECTS_DEVICE_LABEL)
+        .label(default_effects_device_label())
         .css_classes(["wifi-row-title"])
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .max_width_chars(34)
@@ -1210,7 +1212,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     alert_vol_row.append(
         &Label::builder()
-            .label("Volumen de alerta")
+            .label(t("settings_sound.alert_volume"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1256,7 +1258,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
 
     // 1.4 Reproducir sonido durante el arranque (conectado a scripts/malus-session)
     effects_card.append(&make_sound_switch_row(
-        "Reproducir sonido durante el arranque",
+        t("settings_sound.play_startup_sound"),
         cfg.borrow().play_startup_sound,
         {
             let c = cfg.clone();
@@ -1270,7 +1272,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
 
     // 1.5 Reproducir los sonidos de la interfaz de usuario (Por implementar)
     effects_card.append(&make_sound_pending_switch_row(
-        "Reproducir los sonidos de la interfaz de usuario",
+        t("settings_sound.play_ui_sound_effects"),
         cfg.borrow().play_ui_sound_effects,
         {
             let c = cfg.clone();
@@ -1284,7 +1286,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
 
     // 1.6 Emitir sonido al cambiar el volumen (conectado a compositor y top-bar)
     effects_card.append(&make_sound_switch_row(
-        "Emitir sonido al cambiar el volumen",
+        t("settings_sound.volume_change_feedback"),
         cfg.borrow().volume_change_feedback,
         {
             let c = cfg.clone();
@@ -1305,7 +1307,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     // =========================================================================
     pane.append(
         &Label::builder()
-            .label("Entrada y salida")
+            .label(t("settings_sound.section_output_input"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1322,13 +1324,13 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .css_classes(["bat-segmented-track"])
         .build();
     let btn_output_tab = Button::builder()
-        .label("Salida")
+        .label(t("settings_sound.tab_output"))
         .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
         .has_frame(false)
         .hexpand(true)
         .build();
     let btn_input_tab = Button::builder()
-        .label("Entrada")
+        .label(t("settings_sound.tab_input"))
         .css_classes(["bat-seg-tab"])
         .has_frame(false)
         .hexpand(true)
@@ -1346,7 +1348,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     table_hdr.append(
         &Label::builder()
-            .label("Nombre")
+            .label(t("settings_sound.col_name"))
             .css_classes(["sound-table-header-lbl"])
             .xalign(0.0)
             .hexpand(true)
@@ -1354,7 +1356,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     );
     table_hdr.append(
         &Label::builder()
-            .label("Tipo")
+            .label(t("settings_sound.col_type"))
             .css_classes(["sound-table-header-lbl"])
             .xalign(0.0)
             .width_request(140)
@@ -1384,7 +1386,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     out_vol_row.append(
         &Label::builder()
-            .label("Volumen de salida")
+            .label(t("settings_sound.output_volume"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1425,7 +1427,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     out_vol_right.append(&out_slider_row);
 
     let out_mute_check = CheckButton::builder()
-        .label("Silencio")
+        .label(t("settings_sound.mute"))
         .css_classes(["sound-mute-check"])
         .halign(Align::End)
         .build();
@@ -1442,7 +1444,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     balance_row.append(
         &Label::builder()
-            .label("Balance")
+            .label(t("settings_sound.balance"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1468,7 +1470,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     balance_labels.append(
         &Label::builder()
-            .label("Izquierda")
+            .label(t("settings_sound.balance_left"))
             .css_classes(["sound-balance-caption"])
             .xalign(0.0)
             .hexpand(true)
@@ -1476,7 +1478,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     );
     balance_labels.append(
         &Label::builder()
-            .label("Derecha")
+            .label(t("settings_sound.balance_right"))
             .css_classes(["sound-balance-caption"])
             .xalign(1.0)
             .build(),
@@ -1498,14 +1500,14 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     profile_row.append(
         &Label::builder()
-            .label("Perfil de audio")
+            .label(t("settings_sound.audio_profile"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
     let profile_val_lbl = Label::builder()
-        .label("Estéreo analógico")
+        .label(t("settings_sound.profile_analog_stereo"))
         .css_classes(["wifi-inline-dropdown-val"])
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .max_width_chars(30)
@@ -1539,7 +1541,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     in_vol_row.append(
         &Label::builder()
-            .label("Volumen de entrada")
+            .label(t("settings_sound.input_volume"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1580,7 +1582,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     in_vol_right.append(&in_slider_row);
 
     let in_mute_check = CheckButton::builder()
-        .label("Silencio")
+        .label(t("settings_sound.mute"))
         .css_classes(["sound-mute-check"])
         .halign(Align::End)
         .build();
@@ -1597,7 +1599,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     level_row.append(
         &Label::builder()
-            .label("Nivel de entrada")
+            .label(t("settings_sound.input_level"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1634,7 +1636,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     mixer_header_row.append(
         &Label::builder()
-            .label("Mezclador por aplicación")
+            .label(t("settings_sound.section_app_mixer"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1643,7 +1645,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     let mixer_refresh_btn = Button::builder()
         .css_classes(["sound-mixer-refresh-btn"])
         .has_frame(false)
-        .tooltip_text("Actualizar aplicaciones con audio activo")
+        .tooltip_text(t("settings_sound.mixer_refresh_tooltip"))
         .build();
     mixer_refresh_btn.set_child(Some(
         &Image::builder()
@@ -1663,14 +1665,14 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, help_btn) = make_help_circle_button("Ayuda de Sonido");
+    let (help_wrap, help_btn) = make_help_circle_button(t("settings_sound.help_tooltip"));
     let help_pop = Popover::builder()
         .has_arrow(true)
         .autohide(true)
         .css_classes(["wifi-menu-popover"])
         .child(
             &Label::builder()
-                .label("Administra los efectos de alerta y los dispositivos de entrada y salida de audio gestionados por PipeWire y WirePlumber.")
+                .label(t("settings_sound.help_body"))
                 .wrap(true)
                 .max_width_chars(38)
                 .xalign(0.0)
@@ -1962,18 +1964,18 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             }
             let selected_eff = cfg_c.borrow().effects_device.clone();
             let selected_eff_label = if selected_eff.is_empty() {
-                DEFAULT_EFFECTS_DEVICE_LABEL.to_string()
+                default_effects_device_label().to_string()
             } else {
                 snap.outputs
                     .iter()
                     .find(|d| d.name == selected_eff)
                     .map(|d| d.description.clone())
-                    .unwrap_or_else(|| DEFAULT_EFFECTS_DEVICE_LABEL.to_string())
+                    .unwrap_or_else(|| default_effects_device_label().to_string())
             };
             eff_lbl_c.set_label(&selected_eff_label);
 
             let mut eff_choices: Vec<(String, String)> =
-                vec![(DEFAULT_EFFECTS_DEVICE_LABEL.to_string(), String::new())];
+                vec![(default_effects_device_label().to_string(), String::new())];
             for dev in &snap.outputs {
                 eff_choices.push((dev.description.clone(), dev.name.clone()));
             }
@@ -2003,8 +2005,8 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             };
             if devs.is_empty() {
                 let empty_msg = match tab {
-                    IoTab::Output => "No se encontraron dispositivos de salida de audio.",
-                    IoTab::Input => "No se encontraron dispositivos de entrada de audio.",
+                    IoTab::Output => t("settings_sound.no_output_devices"),
+                    IoTab::Input => t("settings_sound.no_input_devices"),
                 };
                 list_box_c.append(
                     &Label::builder()
@@ -2155,7 +2157,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                     .build();
                 empty_row.append(
                     &Label::builder()
-                        .label("No hay aplicaciones reproduciendo audio en este momento.")
+                        .label(t("settings_sound.mixer_empty"))
                         .css_classes(["card-section-sub"])
                         .xalign(0.0)
                         .hexpand(true)
@@ -2221,7 +2223,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                         .css_classes(["sound-play-btn"])
                         .has_frame(false)
                         .valign(Align::Center)
-                        .tooltip_text("Silenciar / Reactivar aplicación")
+                        .tooltip_text(t("settings_sound.mixer_mute_tooltip"))
                         .build();
                     let mute_ico = Image::builder()
                         .icon_name(if stream.muted {
@@ -2241,7 +2243,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
 
                     let pct_lbl = Label::builder()
                         .label(if stream.muted {
-                            "Silencio".to_string()
+                            t("settings_sound.mute").to_string()
                         } else {
                             format!("{}%", stream.volume_pct.round() as i32)
                         })
@@ -2281,7 +2283,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             .css_classes(["sound-mixer-refresh-btn"])
                             .has_frame(false)
                             .valign(Align::Center)
-                            .tooltip_text("Separar canales (Izquierdo / Derecho)")
+                            .tooltip_text(t("settings_sound.mixer_split_channels_tooltip"))
                             .build();
                         let ch_ico = Image::builder()
                             .icon_name(if channels_unbalanced {
@@ -2409,7 +2411,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             .build();
                         route_row.append(
                             &Label::builder()
-                                .label("Salida")
+                                .label(t("settings_sound.tab_output"))
                                 .css_classes(["card-section-sub"])
                                 .xalign(0.0)
                                 .hexpand(true)
@@ -2420,7 +2422,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             .and_then(|s_idx| snap.outputs.iter().find(|d| d.index == Some(s_idx)))
                             .or_else(|| snap.outputs.iter().find(|d| d.is_default))
                             .map(|d| d.description.as_str())
-                            .unwrap_or("Predeterminada");
+                            .unwrap_or(t("settings_sound.default_output"));
                         let route_val_lbl = Label::builder()
                             .label(current_out_label)
                             .css_classes(["wifi-inline-dropdown-val"])
@@ -2526,7 +2528,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                                 "audio-volume-medium-symbolic"
                             }));
                             pct_c.set_label(&if next {
-                                "Silencio".to_string()
+                                t("settings_sound.mute").to_string()
                             } else {
                                 format!("{}%", sl_c.value().round() as i32)
                             });

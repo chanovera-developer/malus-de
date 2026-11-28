@@ -3,6 +3,7 @@ pub mod gallery_view;
 pub mod icon_view;
 pub mod list_view;
 
+use malus_de_common::i18n::{t, tf};
 use std::path::PathBuf;
 
 pub type NavigateCallback = std::rc::Rc<dyn Fn(PathBuf)>;
@@ -645,7 +646,6 @@ pub(super) fn show_background_context_menu(
     let Some(state) = crate::app_window::background_menu_state_for_widget(anchor) else {
         return;
     };
-    let es = malus_de_common::is_spanish_locale();
 
     let popover = gtk4::Popover::builder()
         .has_arrow(false)
@@ -664,15 +664,9 @@ pub(super) fn show_background_context_menu(
 
     // 1. Mostrar / Ocultar criterios de búsqueda
     let search_lbl = if state.search_criteria_visible {
-        if es {
-            "Ocultar criterios de búsqueda"
-        } else {
-            "Hide Search Criteria"
-        }
-    } else if es {
-        "Mostrar criterios de búsqueda"
+        t("branches.menu.hide_search_criteria")
     } else {
-        "Show Search Criteria"
+        t("branches.menu.show_search_criteria")
     };
     let btn_search = make_context_menu_button(search_lbl);
     {
@@ -694,20 +688,15 @@ pub(super) fn show_background_context_menu(
     main_box.append(&sep);
 
     // 2. Visualización >
-    let view_trigger = make_context_menu_icon_button(
-        if es { "Visualización" } else { "View" },
-        None,
-        true,
-    );
+    let view_trigger = make_context_menu_icon_button(t("branches.menu.view"), None, true);
     let view_sub = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-    for (id, lbl_es, lbl_en) in [
-        ("icons", "Como íconos", "as Icons"),
-        ("list", "Como lista", "as List"),
-        ("columns", "Como columnas", "as Columns"),
-        ("gallery", "Como galería", "as Gallery"),
+    for (id, key) in [
+        ("icons", "branches.menu.view_as_icons"),
+        ("list", "branches.menu.view_as_list"),
+        ("columns", "branches.menu.view_as_columns"),
+        ("gallery", "branches.menu.view_as_gallery"),
     ] {
-        let lbl = if es { lbl_es } else { lbl_en };
-        let item_btn = make_check_menu_button(lbl, state.view_mode == id, false);
+        let item_btn = make_check_menu_button(t(key), state.view_mode == id, false);
         let pop = popover.downgrade();
         let aw = anchor_widget.downgrade();
         item_btn.connect_clicked(move |_| {
@@ -724,7 +713,7 @@ pub(super) fn show_background_context_menu(
     attach_cascading_submenu(&popover, &main_box, &view_trigger, &view_sub, &all_submenus);
 
     // 3. Usar grupos
-    let groups_base = if es { "Usar grupos" } else { "Use Groups" };
+    let groups_base = t("branches.menu.use_groups");
     let groups_lbl = if state.use_groups {
         format!("✓ {groups_base}")
     } else {
@@ -746,40 +735,31 @@ pub(super) fn show_background_context_menu(
     main_box.append(&btn_groups);
 
     // 4. Ordenar por >
-    let sort_trigger = make_context_menu_icon_button(
-        if es { "Ordenar por" } else { "Sort By" },
-        None,
-        true,
-    );
+    let sort_trigger = make_context_menu_icon_button(t("branches.menu.sort_by"), None, true);
     let sort_sub = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-    for (sort_variant, lbl_es, lbl_en) in [
-        (crate::state::SortBy::Name, "Nombre", "Name"),
-        (crate::state::SortBy::Kind, "Clase", "Kind"),
+    for (sort_variant, key) in [
+        (crate::state::SortBy::Name, "branches.menu.sort_name"),
+        (crate::state::SortBy::Kind, "branches.menu.sort_kind"),
         (
             crate::state::SortBy::DateLastOpened,
-            "Fecha de última apertura",
-            "Date Last Opened",
+            "branches.menu.sort_date_last_opened",
         ),
         (
             crate::state::SortBy::DateAdded,
-            "Fecha en que se agregó",
-            "Date Added",
+            "branches.menu.sort_date_added",
         ),
         (
             crate::state::SortBy::DateModified,
-            "Fecha de modificación",
-            "Date Modified",
+            "branches.menu.sort_date_modified",
         ),
         (
             crate::state::SortBy::DateCreated,
-            "Fecha de creación",
-            "Date Created",
+            "branches.menu.sort_date_created",
         ),
-        (crate::state::SortBy::Size, "Tamaño", "Size"),
-        (crate::state::SortBy::Tags, "Etiquetas", "Tags"),
+        (crate::state::SortBy::Size, "branches.menu.sort_size"),
+        (crate::state::SortBy::Tags, "branches.menu.sort_tags"),
     ] {
-        let lbl = if es { lbl_es } else { lbl_en };
-        let item_btn = make_check_menu_button(lbl, state.sort_by == sort_variant, false);
+        let item_btn = make_check_menu_button(t(key), state.sort_by == sort_variant, false);
         let id = sort_variant.as_str();
         let pop = popover.downgrade();
         let aw = anchor_widget.downgrade();
@@ -798,7 +778,7 @@ pub(super) fn show_background_context_menu(
 
     // 4b. Alinear (en Vista de íconos)
     if state.view_mode == "icons" {
-        let btn_align = make_context_menu_button(if es { "Alinear" } else { "Clean Up" });
+        let btn_align = make_context_menu_button(t("branches.menu.clean_up"));
         let pop = popover.downgrade();
         let aw = anchor_widget.downgrade();
         btn_align.connect_clicked(move |_| {
@@ -813,11 +793,7 @@ pub(super) fn show_background_context_menu(
     }
 
     // 5. Mostrar opciones de visualización
-    let btn_options = make_context_menu_button(if es {
-        "Mostrar opciones de visualización"
-    } else {
-        "Show View Options"
-    });
+    let btn_options = make_context_menu_button(t("branches.menu.show_view_options"));
     {
         let pop = popover.downgrade();
         let aw = anchor_widget.downgrade();
@@ -1123,11 +1099,7 @@ pub(super) fn show_item_context_menu(
 
     if is_inside_trash(path) {
         vbox.append(&make_context_action_button(
-            if es {
-                "Restaurar a ubicación original"
-            } else {
-                "Put Back"
-            },
+            t("branches.menu.put_back"),
             None,
             &popover,
             &anchor_widget,
@@ -1135,11 +1107,7 @@ pub(super) fn show_item_context_menu(
             &target_str,
         ));
         vbox.append(&make_context_action_button(
-            if es {
-                "Obtener información"
-            } else {
-                "Get Info"
-            },
+            t("branches.menu.get_info"),
             None,
             &popover,
             &anchor_widget,
@@ -1147,11 +1115,7 @@ pub(super) fn show_item_context_menu(
             &target_str,
         ));
         vbox.append(&make_context_action_button(
-            if es {
-                "Eliminar inmediatamente…"
-            } else {
-                "Delete Immediately…"
-            },
+            t("branches.menu.delete_immediately"),
             None,
             &popover,
             &anchor_widget,
@@ -1165,15 +1129,9 @@ pub(super) fn show_item_context_menu(
 
     // 1. Abrir
     let open_label = if desktop_app.is_some() {
-        if es {
-            "Abrir aplicación"
-        } else {
-            "Open Application"
-        }
-    } else if es {
-        "Abrir"
+        t("branches.menu.open_application")
     } else {
-        "Open"
+        t("branches.menu.open")
     };
     let open_btn = make_context_menu_button(open_label);
     {
@@ -1202,11 +1160,7 @@ pub(super) fn show_item_context_menu(
 
     if is_dir {
         vbox.append(&make_context_action_button(
-            if es {
-                "Abrir en una pestaña nueva"
-            } else {
-                "Open in New Tab"
-            },
+            t("branches.menu.open_in_new_tab"),
             None,
             &popover,
             &anchor_widget,
@@ -1215,11 +1169,7 @@ pub(super) fn show_item_context_menu(
         ));
     } else {
         // 2. Abrir con >
-        let open_with_btn = make_context_menu_icon_button(
-            if es { "Abrir con" } else { "Open With" },
-            None,
-            true,
-        );
+        let open_with_btn = make_context_menu_icon_button(t("branches.menu.open_with"), None, true);
         let ow_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
 
         let gfile = gio::File::for_path(path);
@@ -1236,11 +1186,7 @@ pub(super) fn show_item_context_menu(
         let apps = gio::AppInfo::all_for_type(&mime_type);
         if apps.is_empty() {
             let none_lbl = gtk4::Label::builder()
-                .label(if es {
-                    "Sin aplicaciones compatibles"
-                } else {
-                    "No Compatible Applications"
-                })
+                .label(t("branches.menu.no_compatible_apps"))
                 .margin_start(8)
                 .margin_end(8)
                 .margin_top(4)
@@ -1265,15 +1211,11 @@ pub(super) fn show_item_context_menu(
         attach_cascading_submenu(&popover, &vbox, &open_with_btn, &ow_box, &all_submenus);
     }
 
-    // 3. Transferir al basurero
+    // 3. Mover a la Papelera
     if path != std::path::Path::new("/") && path.parent().is_some() {
         vbox.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
         vbox.append(&make_context_action_button(
-            if es {
-                "Transferir al basurero"
-            } else {
-                "Move to Trash"
-            },
+            t("branches.menu.move_to_trash"),
             Some("user-trash-symbolic"),
             &popover,
             &anchor_widget,
@@ -1286,11 +1228,7 @@ pub(super) fn show_item_context_menu(
 
     // 4. Obtener información
     vbox.append(&make_context_action_button(
-        if es {
-            "Obtener información"
-        } else {
-            "Get Info"
-        },
+        t("branches.menu.get_info"),
         None,
         &popover,
         &anchor_widget,
@@ -1300,7 +1238,7 @@ pub(super) fn show_item_context_menu(
 
     // 5. Renombrar
     if path.parent().is_some() {
-        let rename_btn = make_context_menu_button(if es { "Renombrar" } else { "Rename" });
+        let rename_btn = make_context_menu_button(t("branches.menu.rename"));
         let aw = anchor_widget.clone();
         let p_rename = path.to_path_buf();
         let pop = popover.downgrade();
@@ -1330,11 +1268,7 @@ pub(super) fn show_item_context_menu(
 
     if path != std::path::Path::new("/") && path.parent().is_some() {
         // 6. Comprimir “<Nombre>”
-        let compress_label = if es {
-            format!("Comprimir “{}”", item_name)
-        } else {
-            format!("Compress “{}”", item_name)
-        };
+        let compress_label = tf("branches.menu.compress_quoted", &[("name", &item_name)]);
         vbox.append(&make_context_action_button(
             &compress_label,
             None,
@@ -1346,11 +1280,7 @@ pub(super) fn show_item_context_menu(
 
         if crate::jobs::is_supported_archive(path) {
             vbox.append(&make_context_action_button(
-                if es {
-                    "Extraer aquí"
-                } else {
-                    "Extract Here"
-                },
+                t("branches.menu.extract_here"),
                 None,
                 &popover,
                 &anchor_widget,
@@ -1361,7 +1291,7 @@ pub(super) fn show_item_context_menu(
 
         // 7. Duplicar
         vbox.append(&make_context_action_button(
-            if es { "Duplicar" } else { "Duplicate" },
+            t("branches.menu.duplicate"),
             None,
             &popover,
             &anchor_widget,
@@ -1371,11 +1301,7 @@ pub(super) fn show_item_context_menu(
 
         // 8. Crear alias
         vbox.append(&make_context_action_button(
-            if es {
-                "Crear alias"
-            } else {
-                "Make Alias"
-            },
+            t("branches.menu.make_alias"),
             None,
             &popover,
             &anchor_widget,
@@ -1386,11 +1312,7 @@ pub(super) fn show_item_context_menu(
 
     // 9. Vista rápida
     vbox.append(&make_context_action_button(
-        if es {
-            "Vista rápida"
-        } else {
-            "Quick Look"
-        },
+        t("branches.menu.quick_look"),
         None,
         &popover,
         &anchor_widget,
@@ -1401,7 +1323,7 @@ pub(super) fn show_item_context_menu(
     // 10. Copiar
     if path != std::path::Path::new("/") {
         vbox.append(&make_context_action_button(
-            if es { "Copiar" } else { "Copy" },
+            t("branches.menu.copy"),
             None,
             &popover,
             &anchor_widget,
@@ -1410,14 +1332,10 @@ pub(super) fn show_item_context_menu(
         ));
     }
 
-    // 11. Compartir...
+    // 11. Compartir…
     vbox.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     let share_btn = make_context_menu_icon_button(
-        if es {
-            "Compartir..."
-        } else {
-            "Share..."
-        },
+        t("branches.menu.share_ellipsis"),
         Some("emblem-shared-symbolic"),
         false,
     );
@@ -1435,7 +1353,7 @@ pub(super) fn show_item_context_menu(
     }
     vbox.append(&share_btn);
 
-    // 12. Puntos de color + Etiquetas...
+    // 12. Puntos de color + Etiquetas…
     if path != std::path::Path::new("/") && path.parent().is_some() {
         vbox.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
         let tag_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
@@ -1447,7 +1365,7 @@ pub(super) fn show_item_context_menu(
                 .child(&dot_area)
                 .has_frame(false)
                 .valign(gtk4::Align::Center)
-                .tooltip_text(if es { def.label_es } else { def.label_en })
+                .tooltip_text(def.label())
                 .css_classes(["flat", "branches-context-tag-dot-btn"])
                 .build();
             let aw = anchor_widget.downgrade();
@@ -1470,11 +1388,7 @@ pub(super) fn show_item_context_menu(
         vbox.append(&tag_row);
 
         let tags_btn = make_context_menu_icon_button(
-            if es {
-                "Etiquetas..."
-            } else {
-                "Tags..."
-            },
+            t("branches.menu.tags_ellipsis"),
             Some("tag-symbolic"),
             false,
         );
@@ -1488,7 +1402,7 @@ pub(super) fn show_item_context_menu(
                 let hbox = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
                 hbox.append(&crate::sidebar::create_cairo_tag_dot(def.id, 12));
                 let lbl = gtk4::Label::builder()
-                    .label(if es { def.label_es } else { def.label_en })
+                    .label(def.label())
                     .halign(gtk4::Align::Start)
                     .xalign(0.0)
                     .hexpand(true)
@@ -1554,11 +1468,7 @@ pub(super) fn show_item_context_menu(
         }
         tags_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
         tags_box.append(&make_context_action_button(
-            if es {
-                "Quitar etiquetas"
-            } else {
-                "Clear Tags"
-            },
+            t("branches.menu.clear_tags"),
             None,
             &popover,
             &anchor_widget,
@@ -1572,22 +1482,14 @@ pub(super) fn show_item_context_menu(
     // 13. Menú de acciones rápidas >
     vbox.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     let quick_actions_btn = make_context_menu_icon_button(
-        if es {
-            "Menú de acciones rápidas"
-        } else {
-            "Quick Actions"
-        },
+        t("branches.menu.quick_actions"),
         Some("emblem-system-symbolic"),
         true,
     );
     let qa_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
 
     if is_dir || path.extension().and_then(|e| e.to_str()) != Some("desktop") {
-        let term_btn = make_context_menu_button(if es {
-            "Abrir en Terminal"
-        } else {
-            "Open in Terminal"
-        });
+        let term_btn = make_context_menu_button(t("branches.menu.open_in_terminal"));
         let p_term = path.to_path_buf();
         let pop_main = popover.downgrade();
         term_btn.connect_clicked(move |_| {
@@ -1601,11 +1503,8 @@ pub(super) fn show_item_context_menu(
 
     if let (Some(parent), Some(nav)) = (path.parent(), on_navigate) {
         if !is_dir {
-            let enclosing_btn = make_context_menu_button(if es {
-                "Mostrar en la carpeta contenedora"
-            } else {
-                "Show in Enclosing Folder"
-            });
+            let enclosing_btn =
+                make_context_menu_button(t("branches.menu.show_in_enclosing_folder"));
             let parent_path = parent.to_path_buf();
             let nav_cb = nav.clone();
             let pop_main = popover.downgrade();
@@ -1622,7 +1521,7 @@ pub(super) fn show_item_context_menu(
     if path != std::path::Path::new("/") {
         if path.parent().is_some() {
             qa_box.append(&make_context_action_button(
-                if es { "Cortar" } else { "Cut" },
+                t("branches.menu.cut"),
                 None,
                 &popover,
                 &anchor_widget,
@@ -1632,11 +1531,7 @@ pub(super) fn show_item_context_menu(
         }
         if is_dir && can_create_in_folder(path) && crate::operations::has_clipboard_files() {
             qa_box.append(&make_context_action_button(
-                if es {
-                    "Pegar en carpeta"
-                } else {
-                    "Paste into Folder"
-                },
+                t("branches.menu.paste_into_folder"),
                 None,
                 &popover,
                 &anchor_widget,
@@ -1645,11 +1540,7 @@ pub(super) fn show_item_context_menu(
             ));
         }
 
-        let copy_path_btn = make_context_menu_button(if es {
-            "Copiar ruta"
-        } else {
-            "Copy Path"
-        });
+        let copy_path_btn = make_context_menu_button(t("branches.menu.copy_path"));
         let p_copy = path.to_path_buf();
         let pop_main = popover.downgrade();
         copy_path_btn.connect_clicked(move |_| {
@@ -1666,15 +1557,9 @@ pub(super) fn show_item_context_menu(
             .map(|conn| crate::db::is_bookmark(&conn, path))
             .unwrap_or(false);
         let bm_btn = make_context_menu_button(if already_bookmarked {
-            if es {
-                "Quitar de marcadores"
-            } else {
-                "Remove Bookmark"
-            }
-        } else if es {
-            "Añadir a marcadores"
+            t("branches.menu.remove_from_bookmarks")
         } else {
-            "Add to Bookmarks"
+            t("branches.menu.add_to_bookmarks")
         });
         let p_bm = path.to_path_buf();
         let pop_main = popover.downgrade();
@@ -1700,15 +1585,9 @@ pub(super) fn show_item_context_menu(
         let dock_cfg = malus_de_common::config::DockConfig::load_or_create_default();
         let currently_pinned = is_dock_app_pinned(&dock_cfg, &app_cfg);
         let dock_btn = make_context_menu_button(if currently_pinned {
-            if es {
-                "Quitar del Dock"
-            } else {
-                "Remove from Dock"
-            }
-        } else if es {
-            "Agregar al Dock"
+            t("branches.menu.remove_from_dock")
         } else {
-            "Add to Dock"
+            t("branches.menu.add_to_dock")
         });
         let pop_main = popover.downgrade();
         dock_btn.connect_clicked(move |_| {
@@ -1723,11 +1602,7 @@ pub(super) fn show_item_context_menu(
     if path != std::path::Path::new("/") && path.parent().is_some() {
         qa_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
         qa_box.append(&make_context_action_button(
-            if es {
-                "Eliminar inmediatamente…"
-            } else {
-                "Delete Immediately…"
-            },
+            t("branches.menu.delete_immediately"),
             None,
             &popover,
             &anchor_widget,
@@ -1741,11 +1616,7 @@ pub(super) fn show_item_context_menu(
 
     // 14. Establecer como imagen del escritorio (para imágenes)
     if !is_dir && is_desktop_picture_candidate(path) {
-        let wp_btn = make_context_menu_button(if es {
-            "Establecer como imagen del escritorio"
-        } else {
-            "Set Desktop Picture"
-        });
+        let wp_btn = make_context_menu_button(t("branches.menu.set_desktop_picture"));
         let p_wp = path.to_path_buf();
         let pop = popover.downgrade();
         wp_btn.connect_clicked(move |_| {
@@ -2253,7 +2124,12 @@ pub(crate) fn apply_item_gicon_or_tinted_folder(
     pixel_size: i32,
 ) {
     if item.is_dir
-        && malus_de_common::folder_icon::apply_tinted_folder_icon(img, &item.gicon, pixel_size)
+        && malus_de_common::folder_icon::apply_tinted_folder_icon_for_path(
+            img,
+            &item.path,
+            &item.gicon,
+            pixel_size,
+        )
     {
         return;
     }

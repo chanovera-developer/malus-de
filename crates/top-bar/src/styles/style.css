@@ -19,6 +19,23 @@ window.malus-topbar decoration {
     min-height: 36px;
     padding-left: 10px;
     padding-right: 12px;
+    opacity: 1.0;
+    transform: translateY(0px);
+    transition: opacity 230ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
+                transform 240ms cubic-bezier(0.22, 1.0, 0.36, 1.0);
+}
+
+.topbar-content.topbar-lang-transition-out {
+    opacity: 0.0;
+    transform: translateY(-6px);
+    transition: opacity 175ms cubic-bezier(0.4, 0.0, 1.0, 1.0),
+                transform 175ms cubic-bezier(0.4, 0.0, 1.0, 1.0);
+}
+
+.topbar-content.topbar-lang-transition-in {
+    opacity: 0.0;
+    transform: translateY(-6px);
+    transition: none;
 }
 
 /* Contenedor menubutton: transparente, sin bordes, sin sombras ni márgenes duplicados */

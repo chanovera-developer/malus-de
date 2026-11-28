@@ -287,6 +287,17 @@ pub fn reload_all_open_windows() {
     }
 }
 
+pub fn redraw_all_open_windows() {
+    let active: Vec<Rc<BranchesWindow>> = OPEN_BRANCHES_WINDOWS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|w| w.strong_count() > 0);
+        list.iter().filter_map(Weak::upgrade).collect()
+    });
+    for w in active {
+        w.redraw_all_panes();
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct BackgroundMenuState {
     pub view_mode: &'static str,
@@ -705,7 +716,7 @@ impl BranchesWindow {
         tag_popover.set_parent(&tag_btn);
         let tag_box = GtkBox::new(Orientation::Vertical, 1);
         for def in crate::db::TAG_CATALOG.iter() {
-            let label = if es_menu { def.label_es } else { def.label_en };
+            let label = def.label();
             let btn = make_action_menu_btn(
                 label,
                 "win.toggle_tag",
@@ -1366,6 +1377,20 @@ impl BranchesWindow {
         for pane in panes {
             pane.reload();
         }
+        self.redraw_all_panes();
+    }
+
+    pub fn redraw_all_panes(&self) {
+        let panes: Vec<Rc<FolderPane>> = self
+            .tabs
+            .borrow()
+            .iter()
+            .flat_map(|t| [t.primary_pane.clone(), t.secondary_pane.clone()])
+            .collect();
+        for pane in panes {
+            pane.queue_draw_frame();
+        }
+        self.window.queue_draw();
     }
 
     fn folder_display_title(path: &PathBuf) -> String {

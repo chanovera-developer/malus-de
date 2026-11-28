@@ -1,5 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::{Button, Image};
+use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::process::Command;
 use std::rc::Rc;
@@ -31,9 +32,9 @@ impl PowerMode {
 
     pub fn label(&self) -> &'static str {
         match self {
-            PowerMode::Performance => "Rendimiento",
-            PowerMode::Balanced => "Equilibrado",
-            PowerMode::PowerSaver => "Ahorro",
+            PowerMode::Performance => t("top_bar.power_performance"),
+            PowerMode::Balanced => t("top_bar.power_balanced"),
+            PowerMode::PowerSaver => t("top_bar.power_saver"),
         }
     }
 
@@ -71,10 +72,7 @@ fn apply_mode_visual(btn: &Button, state: &Cell<PowerMode>, mode: PowerMode) {
     state.set(mode);
     let icon = Image::from_icon_name(mode.icon_name());
     btn.set_child(Some(&icon));
-    btn.set_tooltip_text(Some(&format!(
-        "Perfil de rendimiento: {} (Clic para alternar)",
-        mode.label()
-    )));
+    btn.set_tooltip_text(Some(&tf("top_bar.power_tooltip", &[("mode", mode.label())])));
 }
 
 pub fn create_power_profile_widget() -> Button {
@@ -82,7 +80,10 @@ pub fn create_power_profile_widget() -> Button {
 
     let btn = Button::builder()
         .css_classes(["power-profile-pill", "topbar-btn"])
-        .tooltip_text("Perfil de rendimiento: Equilibrado (Clic para alternar)")
+        .tooltip_text(tf(
+            "top_bar.power_tooltip",
+            &[("mode", PowerMode::Balanced.label())],
+        ))
         .has_frame(false)
         .build();
     btn.set_visible(malus_de_common::config::MenuBarConfig::load().power_profile);

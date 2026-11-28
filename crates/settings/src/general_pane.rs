@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Entry, Image, Label,
     Orientation, Overlay, PolicyType, ScrolledWindow, Stack,
@@ -201,21 +202,21 @@ pub fn is_general_subpanel(id: &str) -> bool {
 
 pub fn general_subpanel_title(id: &str) -> Option<&'static str> {
     match id {
-        "about" => Some("General"),
-        "general-info" => Some("Información"),
-        "general-update" => Some("Actualización de software"),
-        "general-storage" => Some("Almacenamiento"),
-        "general-warranty" => Some("AppleCare y garantía"),
-        "general-airdrop" => Some("AirDrop y continuidad"),
-        "general-autofill" => Some("Autorrelleno y contraseñas"),
-        "general-sharing" => Some("Compartir"),
-        "general-startup-disk" => Some("Disco de arranque"),
-        "general-login-items" => Some("Elementos de inicio"),
-        "general-datetime" => Some("Fecha y hora"),
-        "general-locale" => Some("Idioma y región"),
-        "general-timemachine" => Some("Time Machine"),
-        "general-mdm" => Some("Admón. de dispositivos"),
-        "general-reset" => Some("Transferir o restablecer"),
+        "about" => Some(t("settings_general.title")),
+        "general-info" => Some(t("settings_general.subpanel_info")),
+        "general-update" => Some(t("settings_general.subpanel_update")),
+        "general-storage" => Some(t("settings_general.subpanel_storage")),
+        "general-warranty" => Some(t("settings_general.subpanel_warranty")),
+        "general-airdrop" => Some(t("settings_general.subpanel_airdrop")),
+        "general-autofill" => Some(t("settings_general.subpanel_autofill")),
+        "general-sharing" => Some(t("settings_general.subpanel_sharing")),
+        "general-startup-disk" => Some(t("settings_general.subpanel_startup_disk")),
+        "general-login-items" => Some(t("settings_general.subpanel_login_items")),
+        "general-datetime" => Some(t("settings_general.subpanel_datetime")),
+        "general-locale" => Some(t("settings_general.subpanel_locale")),
+        "general-timemachine" => Some(t("settings_general.subpanel_timemachine")),
+        "general-mdm" => Some(t("settings_general.subpanel_mdm")),
+        "general-reset" => Some(t("settings_general.subpanel_reset")),
         _ => None,
     }
 }
@@ -269,9 +270,9 @@ pub fn create_general_pane_loader(
                         "emblem-favorite-symbolic",
                         RED_TOP,
                         RED_BOT,
-                        "Garantía y soporte del equipo",
-                        "Consulta el estado de cobertura de hardware, diagnóstico de componentes OEM y soporte técnico.",
-                        "En Linux no existe un servicio unificado de garantía AppleCare. Futura integración prevista con metadatos SMBIOS/DMI y fwupd.",
+                        t("settings_general.warranty_title"),
+                        t("settings_general.warranty_desc"),
+                        t("settings_general.warranty_note"),
                     ),
                     None,
                 )),
@@ -302,9 +303,9 @@ pub fn create_general_pane_loader(
                         "document-open-recent-symbolic",
                         GREEN_TOP,
                         GREEN_BOT,
-                        "Time Machine (Copias de seguridad)",
-                        "Realiza respaldos incrementales automáticos de tus archivos personales y configuraciones del sistema.",
-                        "Pendiente de enlazar con instantáneas Btrfs / BorgBackup / rsync en Malus DE.",
+                        t("settings_general.timemachine_title"),
+                        t("settings_general.timemachine_desc"),
+                        t("settings_general.timemachine_note"),
                     ),
                     None,
                 )),
@@ -313,9 +314,9 @@ pub fn create_general_pane_loader(
                         "security-high-symbolic",
                         GRAY_TOP,
                         GRAY_BOT,
-                        "Administración de dispositivos (MDM)",
-                        "Perfiles de configuración empresarial, certificados corporativos y políticas de seguridad gestionadas.",
-                        "Pendiente de adaptación mediante políticas FreeIPA / Ansible / Fleet en entornos Linux.",
+                        t("settings_general.mdm_title"),
+                        t("settings_general.mdm_desc"),
+                        t("settings_general.mdm_note"),
                     ),
                     None,
                 )),
@@ -341,7 +342,7 @@ pub fn create_general_pane_loader(
 
 pub(crate) fn make_pending_badge() -> Label {
     Label::builder()
-        .label("por implementar")
+        .label(t("settings_general.pending_badge"))
         .css_classes(["gen-pending-badge"])
         .valign(Align::Center)
         .build()
@@ -432,14 +433,14 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     hero_box.append(&hero_badge);
     hero_box.append(
         &Label::builder()
-            .label("General")
+            .label(t("settings_general.title"))
             .css_classes(["gen-hero-title"])
             .halign(Align::Center)
             .build(),
     );
     hero_box.append(
         &Label::builder()
-            .label("Administra tu configuración y tus preferencias generales para el equipo, como las actualizaciones de software, el idioma del dispositivo, AirDrop y más.")
+            .label(t("settings_general.hub_desc"))
             .css_classes(["card-section-sub"])
             .justify(gtk4::Justification::Center)
             .wrap(true)
@@ -465,7 +466,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             GRAY_TOP,
             GRAY_BOT,
         ),
-        "Información",
+        t("settings_general.subpanel_info"),
         false,
         "general-info",
         navigate,
@@ -480,7 +481,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             GRAY_TOP,
             GRAY_BOT,
         ),
-        "Actualización de software",
+        t("settings_general.subpanel_update"),
         false,
         "general-update",
         navigate,
@@ -495,7 +496,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             GRAY_TOP,
             GRAY_BOT,
         ),
-        "Almacenamiento",
+        t("settings_general.subpanel_storage"),
         false,
         "general-storage",
         navigate,
@@ -513,7 +514,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             RED_TOP,
             RED_BOT,
         ),
-        "AppleCare y garantía",
+        t("settings_general.subpanel_warranty"),
         true,
         "general-warranty",
         navigate,
@@ -529,7 +530,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             15,
             WIFI_BADGE_SQUIRCLE_RADIUS,
         ),
-        "AirDrop y continuidad",
+        t("settings_general.subpanel_airdrop"),
         true,
         "general-airdrop",
         navigate,
@@ -550,7 +551,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             "dialog-password-symbolic",
             GRAY_TOP,
             GRAY_BOT,
-            "Autorrelleno y contraseñas",
+            t("settings_general.subpanel_autofill"),
             false,
             "general-autofill",
         ),
@@ -558,7 +559,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             "folder-publicshare-symbolic",
             GRAY_TOP,
             GRAY_BOT,
-            "Compartir",
+            t("settings_general.subpanel_sharing"),
             false,
             "general-sharing",
         ),
@@ -566,7 +567,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             "drive-harddisk-symbolic",
             GRAY_TOP,
             GRAY_BOT,
-            "Disco de arranque",
+            t("settings_general.subpanel_startup_disk"),
             false,
             "general-startup-disk",
         ),
@@ -574,7 +575,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             "view-list-symbolic",
             GRAY_TOP,
             GRAY_BOT,
-            "Elementos de inicio y extensiones",
+            t("settings_general.subpanel_login_items_hub"),
             false,
             "general-login-items",
         ),
@@ -582,7 +583,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             "x-office-calendar-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Fecha y hora",
+            t("settings_general.subpanel_datetime"),
             false,
             "general-datetime",
         ),
@@ -590,7 +591,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             "preferences-desktop-locale-symbolic",
             (0.259, 0.565, 0.976),
             (0.235, 0.518, 0.949),
-            "Idioma y región",
+            t("settings_general.subpanel_locale"),
             false,
             "general-locale",
         ),
@@ -598,7 +599,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             "document-open-recent-symbolic",
             TEAL_TOP,
             TEAL_BOT,
-            "Time Machine",
+            t("settings_general.subpanel_timemachine"),
             true,
             "general-timemachine",
         ),
@@ -628,7 +629,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             GRAY_TOP,
             GRAY_BOT,
         ),
-        "Admón. de dispositivos",
+        t("settings_general.subpanel_mdm"),
         true,
         "general-mdm",
         navigate,
@@ -646,7 +647,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             GRAY_TOP,
             GRAY_BOT,
         ),
-        "Transferir o restablecer",
+        t("settings_general.subpanel_reset"),
         false,
         "general-reset",
         navigate,
@@ -682,7 +683,7 @@ fn build_info_subpane(
             .build(),
     );
     let model_lbl = Label::builder()
-        .label("Equipo Malus Linux")
+        .label(t("settings_general.default_device_name"))
         .css_classes(["gen-device-hero-title"])
         .halign(Align::Center)
         .build();
@@ -696,10 +697,10 @@ fn build_info_subpane(
     pane.append(&hero);
 
     let hw_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let (r_name, val_name) = info_kv_row("Nombre", "—");
-    let (r_chip, val_chip) = info_kv_row("Chip", "—");
-    let (r_mem, val_mem) = info_kv_row("Memoria", "—");
-    let (r_ser, val_ser) = info_kv_row("Número de serie", "—");
+    let (r_name, val_name) = info_kv_row(t("settings_general.info_name"), "—");
+    let (r_chip, val_chip) = info_kv_row(t("settings_general.info_chip"), "—");
+    let (r_mem, val_mem) = info_kv_row(t("settings_general.info_memory"), "—");
+    let (r_ser, val_ser) = info_kv_row(t("settings_general.info_serial"), "—");
 
     let cov_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -708,14 +709,14 @@ fn build_info_subpane(
         .build();
     cov_row.append(
         &Label::builder()
-            .label("Cobertura de garantía")
+            .label(t("settings_general.info_warranty"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
     cov_row.append(&make_pending_badge());
-    let (cov_btn_wrap, cov_btn) = make_squircle_button("Detalles...", false, None);
+    let (cov_btn_wrap, cov_btn) = make_squircle_button(t("settings_general.info_details_btn"), false, None);
     let nav_cov = navigate.clone();
     cov_btn.connect_clicked(move |_| nav_cov("general-warranty"));
     cov_row.append(&cov_btn_wrap);
@@ -734,7 +735,7 @@ fn build_info_subpane(
     // Sección Sistema Operativo
     pane.append(
         &Label::builder()
-            .label("Sistema")
+            .label(t("settings_general.info_section_system"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -749,13 +750,13 @@ fn build_info_subpane(
     let os_badge =
         make_squircle_badge(30, "emblem-system-symbolic", 16, WIFI_BADGE_SQUIRCLE_RADIUS);
     let os_name_lbl = Label::builder()
-        .label("Malus DE · Fedora Linux")
+        .label(t("settings_general.info_os_fallback"))
         .css_classes(["wifi-row-title"])
         .xalign(0.0)
         .hexpand(true)
         .build();
     let os_ver_lbl = Label::builder()
-        .label("Versión 1.1")
+        .label(t("settings_general.info_version_placeholder"))
         .css_classes(["card-section-sub"])
         .build();
     os_row1.append(&os_badge);
@@ -776,14 +777,14 @@ fn build_info_subpane(
         .build();
     os_r2_text.append(
         &Label::builder()
-            .label("Binarios ELF x86_64 y contenedores Flatpak")
+            .label(t("settings_general.info_elf_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     os_r2_text.append(
         &Label::builder()
-            .label("Ejecución nativa bajo Wayland (Smithay DRM/KMS) con soporte XWayland.")
+            .label(t("settings_general.info_elf_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -796,7 +797,7 @@ fn build_info_subpane(
     // Sección Pantallas
     pane.append(
         &Label::builder()
-            .label("Pantallas")
+            .label(t("settings_general.info_section_displays"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -811,7 +812,7 @@ fn build_info_subpane(
         .css_classes(["wifi-pref-row"])
         .build();
     let (disp_btn_wrap, disp_btn) =
-        make_squircle_button("Configuración de Pantallas...", false, None);
+        make_squircle_button(t("settings_general.info_display_settings_btn"), false, None);
     let nav_disp = navigate.clone();
     disp_btn.connect_clicked(move |_| nav_disp("displays"));
     disp_footer.append(&disp_btn_wrap);
@@ -821,7 +822,7 @@ fn build_info_subpane(
     // Sección Almacenamiento
     pane.append(
         &Label::builder()
-            .label("Almacenamiento")
+            .label(t("settings_general.subpanel_storage"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -840,7 +841,7 @@ fn build_info_subpane(
             .build(),
     );
     let stor_dev_lbl = Label::builder()
-        .label("Volumen raíz (/)")
+        .label(t("settings_general.info_root_volume"))
         .css_classes(["wifi-row-title"])
         .xalign(0.0)
         .hexpand(true)
@@ -859,7 +860,7 @@ fn build_info_subpane(
         .css_classes(["wifi-pref-row"])
         .build();
     let (stor_btn_wrap, stor_btn) =
-        make_squircle_button("Configuración de almacenamiento...", false, None);
+        make_squircle_button(t("settings_general.info_storage_settings_btn"), false, None);
     let nav_stor = navigate.clone();
     stor_btn.connect_clicked(move |_| nav_stor("general-storage"));
     stor_footer.append(&stor_btn_wrap);
@@ -874,7 +875,7 @@ fn build_info_subpane(
         .margin_top(8)
         .margin_bottom(8)
         .build();
-    let (rep_wrap, rep_btn) = make_squircle_button("Reporte del sistema...", false, None);
+    let (rep_wrap, rep_btn) = make_squircle_button(t("settings_general.info_system_report_btn"), false, None);
     rep_wrap.set_halign(Align::Center);
     let win_rep = parent_window.clone();
     let snap_rep = sys_snap.clone();
@@ -884,7 +885,7 @@ fn build_info_subpane(
     bottom_box.append(&rep_wrap);
     bottom_box.append(
         &Label::builder()
-            .label("Contrato de licencia de software · Malus Desktop Environment (Linux/Wayland)")
+            .label(t("settings_general.info_license_footer"))
             .css_classes(["card-section-sub"])
             .halign(Align::Center)
             .build(),
@@ -914,12 +915,14 @@ fn build_info_subpane(
             mem_val.set_label(&s.memory_gb);
             s_val.set_label(&s.serial_or_machine_id);
             os_n.set_label(&s.os_pretty_name);
-            os_v.set_label(&format!("Kernel {}", s.kernel_version));
+            os_v.set_label(&tf("settings_general.info_kernel_fmt", &[("ver", &s.kernel_version)]));
             sd_lbl.set_label(&s.root_device);
-            sc_lbl.set_label(&format!(
-                "{} disponible(s) de {}",
-                format_bytes_gb(s.root_avail_bytes),
-                format_bytes_gb(s.root_total_bytes)
+            sc_lbl.set_label(&tf(
+                "settings_general.info_avail_of_fmt",
+                &[
+                    ("avail", &format_bytes_gb(s.root_avail_bytes)),
+                    ("total", &format_bytes_gb(s.root_total_bytes)),
+                ],
             ));
 
             while let Some(c) = d_box.first_child() {
@@ -992,7 +995,7 @@ fn show_system_report_dialog(parent: &ApplicationWindow, snap: &SystemInfoSnapsh
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Reporte del sistema")
+        .title(t("settings_general.report_dialog_title"))
         .default_width(460)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
@@ -1010,17 +1013,17 @@ fn show_system_report_dialog(parent: &ApplicationWindow, snap: &SystemInfoSnapsh
         .spacing(8)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    card.append(&detail_kv_row("Equipo", &snap.product_name));
-    card.append(&detail_kv_row("Hostname", &snap.hostname));
-    card.append(&detail_kv_row("Procesador", &snap.cpu_model));
-    card.append(&detail_kv_row("Memoria RAM", &snap.memory_gb));
-    card.append(&detail_kv_row("Sistema Operativo", &snap.os_pretty_name));
-    card.append(&detail_kv_row("Kernel Linux", &snap.kernel_version));
-    card.append(&detail_kv_row("Volumen raíz", &snap.root_device));
-    card.append(&detail_kv_row("Zona horaria", &snap.timezone));
+    card.append(&detail_kv_row(t("settings_general.report_computer"), &snap.product_name));
+    card.append(&detail_kv_row(t("settings_general.report_hostname"), &snap.hostname));
+    card.append(&detail_kv_row(t("settings_general.report_processor"), &snap.cpu_model));
+    card.append(&detail_kv_row(t("settings_general.report_ram"), &snap.memory_gb));
+    card.append(&detail_kv_row(t("settings_general.report_os"), &snap.os_pretty_name));
+    card.append(&detail_kv_row(t("settings_general.report_kernel"), &snap.kernel_version));
+    card.append(&detail_kv_row(t("settings_general.report_root_vol"), &snap.root_device));
+    card.append(&detail_kv_row(t("settings_general.report_timezone"), &snap.timezone));
     vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Listo", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_general.done_btn"), true, None);
     ok_wrap.set_halign(Align::End);
     let d_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
@@ -1062,15 +1065,17 @@ fn build_software_update_subpane(
         .valign(Align::Center)
         .build();
     let status_lbl = Label::builder()
-        .label("Tu sistema está actualizado.")
+        .label(t("settings_general.update_up_to_date"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .build();
     let ver_lbl = Label::builder()
-        .label(&format!(
-            "{} · Kernel {}",
-            sys_snap.borrow().os_pretty_name,
-            sys_snap.borrow().kernel_version
+        .label(&tf(
+            "settings_general.update_os_kernel_fmt",
+            &[
+                ("os", &sys_snap.borrow().os_pretty_name),
+                ("kernel", &sys_snap.borrow().kernel_version),
+            ],
         ))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
@@ -1078,7 +1083,7 @@ fn build_software_update_subpane(
     text_col.append(&status_lbl);
     text_col.append(&ver_lbl);
 
-    let (check_wrap, check_btn) = make_squircle_button("Buscar actualizaciones", false, None);
+    let (check_wrap, check_btn) = make_squircle_button(t("settings_general.update_check_btn"), false, None);
     top_row.append(&badge);
     top_row.append(&text_col);
     top_row.append(&check_wrap);
@@ -1094,7 +1099,7 @@ fn build_software_update_subpane(
         .build();
     auto_row.append(
         &Label::builder()
-            .label("Actualizaciones automáticas")
+            .label(t("settings_general.update_auto_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1102,9 +1107,9 @@ fn build_software_update_subpane(
     );
     let auto_state_lbl = Label::builder()
         .label(if prefs.borrow().auto_updates_enabled {
-            "Activadas"
+            t("settings_general.update_enabled")
         } else {
-            "Desactivadas"
+            t("settings_general.update_disabled")
         })
         .css_classes(["card-section-sub"])
         .build();
@@ -1128,7 +1133,7 @@ fn build_software_update_subpane(
 
     pane.append(
         &Label::builder()
-            .label("El uso de este software está sujeto a las licencias de código abierto incluidas con los paquetes de la distribución.")
+            .label(t("settings_general.update_license_note"))
             .css_classes(["card-section-sub"])
             .justify(gtk4::Justification::Center)
             .wrap(true)
@@ -1142,7 +1147,7 @@ fn build_software_update_subpane(
         .halign(Align::End)
         .build();
     let (help_wrap, _) =
-        make_help_circle_button("Comprueba actualizaciones mediante dnf check-update");
+        make_help_circle_button(t("settings_general.update_help_tooltip"));
     help_row.append(&help_wrap);
     pane.append(&help_row);
 
@@ -1151,7 +1156,7 @@ fn build_software_update_subpane(
         let btn_c = check_btn.clone();
         check_btn.connect_clicked(move |_| {
             btn_c.set_sensitive(false);
-            st_c.set_label("Buscando actualizaciones en repositorios (dnf)...");
+            st_c.set_label(t("settings_general.update_checking"));
             let (tx, rx) = async_channel::bounded::<String>(1);
             std::thread::spawn(move || {
                 let msg = match Command::new("dnf")
@@ -1163,9 +1168,12 @@ fn build_software_update_subpane(
                             .lines()
                             .filter(|l| !l.trim().is_empty())
                             .count();
-                        format!("Hay {count} paquetes con actualización en caché.")
+                        tf(
+                            "settings_general.update_available_count",
+                            &[("count", &count.to_string())],
+                        )
                     }
-                    _ => "Tu sistema está actualizado.".to_string(),
+                    _ => t("settings_general.update_up_to_date").to_string(),
                 };
                 let _ = tx.send_blocking(msg);
             });
@@ -1190,7 +1198,7 @@ fn build_software_update_subpane(
                 .destroy_with_parent(true)
                 .modal(true)
                 .resizable(false)
-                .title("Actualizaciones automáticas")
+                .title(t("settings_general.update_auto_title"))
                 .default_width(400)
                 .build();
             crate::attach_modal_scrim(&dlg, &win_c);
@@ -1210,7 +1218,7 @@ fn build_software_update_subpane(
                 .build();
             row.append(
                 &Label::builder()
-                    .label("Buscar y descargar actualizaciones automáticamente")
+                    .label(t("settings_general.update_auto_dialog_row"))
                     .css_classes(["wifi-row-title"])
                     .wrap(true)
                     .xalign(0.0)
@@ -1226,7 +1234,7 @@ fn build_software_update_subpane(
             card.append(&row);
             vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-            let (ok_w, ok_b) = make_squircle_button("Listo", true, None);
+            let (ok_w, ok_b) = make_squircle_button(t("settings_general.done_btn"), true, None);
             ok_w.set_halign(Align::End);
             let d_ok = dlg.clone();
             let p_ok = prefs_c.clone();
@@ -1235,7 +1243,7 @@ fn build_software_update_subpane(
                 let active = sw.is_active();
                 p_ok.borrow_mut().auto_updates_enabled = active;
                 p_ok.borrow().save();
-                lbl_ok.set_label(if active { "Activadas" } else { "Desactivadas" });
+                lbl_ok.set_label(if active { t("settings_general.update_enabled") } else { t("settings_general.update_disabled") });
                 crate::close_attached_modal(&d_ok);
             });
             vbox.append(&ok_w);
@@ -1249,9 +1257,9 @@ fn build_software_update_subpane(
         let snap_c = sys_snap.clone();
         Rc::new(move || {
             let s = snap_c.borrow();
-            ver_c.set_label(&format!(
-                "{} · Kernel {}",
-                s.os_pretty_name, s.kernel_version
+            ver_c.set_label(&tf(
+                "settings_general.update_os_kernel_fmt",
+                &[("os", &s.os_pretty_name), ("kernel", &s.kernel_version)],
             ));
         })
     };
@@ -1279,13 +1287,13 @@ fn build_storage_subpane(
         .spacing(12)
         .build();
     let dev_title = Label::builder()
-        .label("Volumen raíz (/)")
+        .label(t("settings_general.info_root_volume"))
         .css_classes(["card-section-title"])
         .xalign(0.0)
         .hexpand(true)
         .build();
     let usage_lbl = Label::builder()
-        .label("Calculando uso...")
+        .label(t("settings_general.storage_calculating_usage"))
         .css_classes(["card-section-sub"])
         .build();
     hdr_row.append(&dev_title);
@@ -1308,10 +1316,10 @@ fn build_storage_subpane(
         .spacing(14)
         .build();
     for (cls, txt) in [
-        ("net-dot-red", "Usuarios y home"),
-        ("net-dot-amber", "Aplicaciones"),
-        ("net-dot-gray", "Datos del sistema"),
-        ("net-dot-green", "Sistema Linux"),
+        ("net-dot-red", t("settings_general.storage_legend_users")),
+        ("net-dot-amber", t("settings_general.storage_legend_apps")),
+        ("net-dot-gray", t("settings_general.storage_legend_sysdata")),
+        ("net-dot-green", t("settings_general.storage_legend_linux")),
     ] {
         let item = GtkBox::builder()
             .orientation(Orientation::Horizontal)
@@ -1332,7 +1340,7 @@ fn build_storage_subpane(
     // Recomendaciones
     pane.append(
         &Label::builder()
-            .label("Recomendaciones")
+            .label(t("settings_general.storage_recommendations"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1360,14 +1368,14 @@ fn build_storage_subpane(
         .build();
     tr_text.append(
         &Label::builder()
-            .label("Vaciar basurero automáticamente")
+            .label(t("settings_general.storage_auto_trash_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     tr_text.append(
         &Label::builder()
-            .label("Puedes ahorrar espacio permitiendo que se eliminen automáticamente los elementos que llevan más de 30 días en el basurero.")
+            .label(t("settings_general.storage_auto_trash_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1375,9 +1383,9 @@ fn build_storage_subpane(
     );
     let (tr_btn_wrap, tr_btn) = make_squircle_button(
         if prefs.borrow().auto_empty_trash_30d {
-            "Activado"
+            t("settings_general.storage_activated")
         } else {
-            "Activar..."
+            t("settings_general.storage_activate_btn")
         },
         false,
         None,
@@ -1388,7 +1396,7 @@ fn build_storage_subpane(
             let next = !p_c.borrow().auto_empty_trash_30d;
             p_c.borrow_mut().auto_empty_trash_30d = next;
             p_c.borrow().save();
-            b.set_label(if next { "Activado" } else { "Activar..." });
+            b.set_label(if next { t("settings_general.storage_activated") } else { t("settings_general.storage_activate_btn") });
         });
     }
     trash_rec.append(&tr_text);
@@ -1397,8 +1405,8 @@ fn build_storage_subpane(
     rec_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     for (ico, title, sub) in [
-        ("video-x-generic-symbolic", "Optimizar el almacenamiento", "Elimina automáticamente cachés multimedia y paquetes huérfanos ya utilizados."),
-        ("weather-overcast-symbolic", "Guardar en la nube", "Sincroniza archivos y fotos con almacenamiento remoto manteniendo copias locales recientes."),
+        ("video-x-generic-symbolic", t("settings_general.storage_optimize_title"), t("settings_general.storage_optimize_desc")),
+        ("weather-overcast-symbolic", t("settings_general.storage_cloud_title"), t("settings_general.storage_cloud_desc")),
     ] {
         let r = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).css_classes(["wifi-pref-row"]).build();
         r.append(&make_squircle_colored_badge(28, ico, 15, WIFI_BADGE_SQUIRCLE_RADIUS, GRAY_TOP, GRAY_BOT));
@@ -1420,26 +1428,26 @@ fn build_storage_subpane(
         "system-software-install-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Aplicaciones",
+        t("settings_general.storage_legend_apps"),
     );
-    let (r_trash, l_trash) = storage_cat_row("user-trash-symbolic", GRAY_TOP, GRAY_BOT, "Basurero");
+    let (r_trash, l_trash) = storage_cat_row("user-trash-symbolic", GRAY_TOP, GRAY_BOT, t("settings_general.storage_cat_trash"));
     let (r_docs, l_docs) = storage_cat_row(
         "folder-documents-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Documentos",
+        t("settings_general.storage_cat_docs"),
     );
     let (r_phot, l_phot) = storage_cat_row(
         "folder-pictures-symbolic",
         ORANGE_TOP,
         ORANGE_BOT,
-        "Fotos e Imágenes",
+        t("settings_general.storage_cat_photos"),
     );
     let (r_down, l_down) = storage_cat_row(
         "folder-download-symbolic",
         (0.259, 0.565, 0.976),
         (0.235, 0.518, 0.949),
-        "Descargas",
+        t("settings_general.storage_cat_downloads"),
     );
     for (idx, r) in [r_apps, r_trash, r_docs, r_phot, r_down]
         .into_iter()
@@ -1458,19 +1466,19 @@ fn build_storage_subpane(
         "system-users-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Otros usuarios y compartido",
+        t("settings_general.storage_cat_other_users"),
     );
     let (r_os, l_os) = storage_cat_row(
         "computer-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Sistema Linux / Malus DE",
+        t("settings_general.storage_cat_os"),
     );
     let (r_dat, l_dat) = storage_cat_row(
         "view-more-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Datos del sistema",
+        t("settings_general.storage_legend_sysdata"),
     );
     sys_card.append(&r_usr);
     sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
@@ -1506,10 +1514,12 @@ fn build_storage_subpane(
             glib::spawn_future_local(async move {
                 if let Ok(s) = rx.recv().await {
                     dev_d.set_label(&s.root_device);
-                    usg_d.set_label(&format!(
-                        "{} de {} en uso",
-                        format_bytes_gb(s.root_used_bytes),
-                        format_bytes_gb(s.root_total_bytes)
+                    usg_d.set_label(&tf(
+                        "settings_general.storage_used_of_fmt",
+                        &[
+                            ("used", &format_bytes_gb(s.root_used_bytes)),
+                            ("total", &format_bytes_gb(s.root_total_bytes)),
+                        ],
                     ));
                     la.set_label(&format_bytes_human(s.apps_bytes));
                     lt.set_label(&format_bytes_human(s.trash_bytes));
@@ -1556,7 +1566,7 @@ fn storage_cat_row(
             .build(),
     );
     let size_lbl = Label::builder()
-        .label("Calculando...")
+        .label(t("settings_general.storage_calculating"))
         .css_classes(["card-section-sub"])
         .build();
     r.append(&size_lbl);
@@ -1658,7 +1668,7 @@ fn build_airdrop_subpane(
         .build();
     hdr.append(
         &Label::builder()
-            .label("AirDrop")
+            .label(t("settings_general.airdrop_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -1679,21 +1689,21 @@ fn build_airdrop_subpane(
         .build();
     ad_col.append(
         &Label::builder()
-            .label("AirDrop")
+            .label(t("settings_general.airdrop_section"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     ad_col.append(
         &Label::builder()
-            .label("AirDrop te permite compartir instantáneamente con personas que están cerca. Puedes ser visible para recibir elementos de todos o sólo de tus contactos.")
+            .label(t("settings_general.airdrop_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .build(),
     );
     let ad_btn = make_simple_selector(
-        &["Recepción desactivada", "Sólo contactos", "Todos"],
+        &[t("settings_general.airdrop_opt_off"), t("settings_general.airdrop_opt_contacts"), t("settings_general.airdrop_opt_everyone")],
         prefs.borrow().airdrop_mode,
         {
             let p = prefs.clone();
@@ -1720,20 +1730,20 @@ fn build_airdrop_subpane(
         .build();
     kn_col.append(
         &Label::builder()
-            .label("Contactos de AirDrop conocidos")
+            .label(t("settings_general.airdrop_known_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     kn_col.append(
         &Label::builder()
-            .label("Las personas con las que hayas compartido un código de un solo uso podrán encontrarte durante 30 días.")
+            .label(t("settings_general.airdrop_known_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .build(),
     );
-    let (adm_wrap, _) = make_squircle_button("Administrar...", false, None);
+    let (adm_wrap, _) = make_squircle_button(t("settings_general.airdrop_manage_btn"), false, None);
     r_known.append(&kn_col);
     r_known.append(&adm_wrap);
     c1.append(&r_known);
@@ -1747,7 +1757,7 @@ fn build_airdrop_subpane(
         .build();
     hdr2.append(
         &Label::builder()
-            .label("Continuidad")
+            .label(t("settings_general.continuity_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -1756,7 +1766,7 @@ fn build_airdrop_subpane(
     pane.append(&hdr2);
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&pref_switch_row(
-        "Permitir Handoff entre este equipo y tus dispositivos móviles (Malus Link)",
+        t("settings_general.continuity_handoff"),
         None,
         prefs.borrow().handoff_enabled,
         {
@@ -1777,7 +1787,7 @@ fn build_airdrop_subpane(
         .build();
     hdr3.append(
         &Label::builder()
-            .label("Widgets y duplicación del teléfono")
+            .label(t("settings_general.widgets_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -1786,7 +1796,7 @@ fn build_airdrop_subpane(
     pane.append(&hdr3);
     let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c3.append(&pref_switch_row(
-        "Widgets del teléfono",
+        t("settings_general.widgets_phone"),
         None,
         prefs.borrow().iphone_widgets_enabled,
         {
@@ -1807,7 +1817,7 @@ fn build_airdrop_subpane(
         .build();
     hdr4.append(
         &Label::builder()
-            .label("AirPlay")
+            .label(t("settings_general.airplay_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -1816,8 +1826,8 @@ fn build_airdrop_subpane(
     pane.append(&hdr4);
     let c4 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c4.append(&pref_switch_row(
-        "Receptor de AirPlay",
-        Some("Permite a los dispositivos cercanos enviar contenido de vídeo y audio a este equipo mediante AirPlay (UxPlay / PipeWire)."),
+        t("settings_general.airplay_receiver_title"),
+        Some(t("settings_general.airplay_receiver_desc")),
         prefs.borrow().airplay_receiver_enabled,
         {
             let p = prefs.clone();
@@ -1840,14 +1850,14 @@ fn build_airdrop_subpane(
         .build();
     ap_col.append(
         &Label::builder()
-            .label("Permitir AirPlay para")
+            .label(t("settings_general.airplay_allow_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     ap_col.append(
         &Label::builder()
-            .label("Controla quién puede ver y transmitir por AirPlay a esta computadora.")
+            .label(t("settings_general.airplay_allow_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1855,7 +1865,7 @@ fn build_airdrop_subpane(
     );
     r_ap_who.append(&ap_col);
     r_ap_who.append(&make_simple_selector(
-        &["Usuario actual", "Cualquiera en la misma red", "Todos"],
+        &[t("settings_general.airplay_opt_current_user"), t("settings_general.airplay_opt_same_net"), t("settings_general.airdrop_opt_everyone")],
         prefs.borrow().airplay_access_mode,
         {
             let p = prefs.clone();
@@ -1905,14 +1915,14 @@ fn build_autofill_subpane(
         .build();
     b_txt.append(
         &Label::builder()
-            .label("Todas tus contraseñas en un solo lugar")
+            .label(t("settings_general.autofill_banner_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     b_txt.append(
         &Label::builder()
-            .label("Las contraseñas, llaves de acceso y códigos de verificación se almacenan en el llavero Secret Service del sistema.")
+            .label(t("settings_general.autofill_banner_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1921,7 +1931,7 @@ fn build_autofill_subpane(
     b_top.append(&b_txt);
     b_top.append(&make_pending_badge());
     banner.append(&b_top);
-    let (open_pw_wrap, open_pw_btn) = make_squircle_button("Abrir Contraseñas", false, None);
+    let (open_pw_wrap, open_pw_btn) = make_squircle_button(t("settings_general.autofill_open_pw_btn"), false, None);
     open_pw_wrap.set_halign(Align::End);
     open_pw_btn.connect_clicked(|_| {
         let _ = Command::new("seahorse")
@@ -1933,8 +1943,8 @@ fn build_autofill_subpane(
 
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&pref_switch_row(
-        "Autorrellenar contraseñas y llaves de acceso",
-        Some("Recibe sugerencias automáticas de contraseñas, llaves de acceso y códigos al iniciar sesión en apps y sitios web."),
+        t("settings_general.autofill_toggle_title"),
+        Some(t("settings_general.autofill_toggle_desc")),
         prefs.borrow().autofill_passwords,
         {
             let p = prefs.clone();
@@ -1948,7 +1958,7 @@ fn build_autofill_subpane(
 
     pane.append(
         &Label::builder()
-            .label("Autorrellenar con:")
+            .label(t("settings_general.autofill_from_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1956,8 +1966,8 @@ fn build_autofill_subpane(
     );
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&pref_switch_row(
-        "Contraseñas (Llavero Secret Service)",
-        Some("Llaves de acceso, contraseñas y códigos"),
+        t("settings_general.autofill_keyring_title"),
+        Some(t("settings_general.autofill_keyring_desc")),
         prefs.borrow().autofill_keyring_provider,
         {
             let p = prefs.clone();
@@ -1971,7 +1981,7 @@ fn build_autofill_subpane(
 
     pane.append(
         &Label::builder()
-            .label("Códigos de verificación")
+            .label(t("settings_general.autofill_codes_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -1979,8 +1989,8 @@ fn build_autofill_subpane(
     );
     let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c3.append(&pref_switch_row(
-        "Borrar después de usar",
-        Some("Elimina automáticamente los códigos de verificación temporales después de que se utilicen."),
+        t("settings_general.autofill_delete_codes_title"),
+        Some(t("settings_general.autofill_delete_codes_desc")),
         prefs.borrow().delete_verification_codes,
         {
             let p = prefs.clone();
@@ -2007,7 +2017,7 @@ fn build_sharing_subpane(
 
     pane.append(
         &Label::builder()
-            .label("Contenido")
+            .label(t("settings_general.sharing_section_content"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -2017,7 +2027,7 @@ fn build_sharing_subpane(
         "folder-publicshare-symbolic",
         (0.259, 0.565, 0.976),
         (0.235, 0.518, 0.949),
-        "Compartir archivos (Samba)",
+        t("settings_general.sharing_files"),
         sys_snap.borrow().smb_active,
         true,
         None,
@@ -2027,7 +2037,7 @@ fn build_sharing_subpane(
         "folder-music-symbolic",
         ORANGE_TOP,
         ORANGE_BOT,
-        "Compartir contenido multimedia",
+        t("settings_general.sharing_media"),
         false,
         true,
         None,
@@ -2037,7 +2047,7 @@ fn build_sharing_subpane(
         "video-display-symbolic",
         PURPLE_TOP,
         PURPLE_BOT,
-        "Compartir pantalla (PipeWire / RDP)",
+        t("settings_general.sharing_screen"),
         false,
         true,
         None,
@@ -2047,7 +2057,7 @@ fn build_sharing_subpane(
         "emblem-Downloads",
         GRAY_TOP,
         GRAY_BOT,
-        "Contenido en caché",
+        t("settings_general.sharing_cache"),
         false,
         true,
         None,
@@ -2056,7 +2066,7 @@ fn build_sharing_subpane(
 
     pane.append(
         &Label::builder()
-            .label("Accesorios e Internet")
+            .label(t("settings_general.sharing_section_accessories"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -2067,7 +2077,7 @@ fn build_sharing_subpane(
         "bluetooth-active-symbolic",
         (0.259, 0.565, 0.976),
         (0.235, 0.518, 0.949),
-        "Compartir Bluetooth (OBEX)",
+        t("settings_general.sharing_bluetooth"),
         false,
         true,
         None,
@@ -2077,7 +2087,7 @@ fn build_sharing_subpane(
         "printer-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Compartir impresora (CUPS)",
+        t("settings_general.sharing_printer"),
         sys_snap.borrow().cups_active,
         false,
         Some("cups"),
@@ -2087,7 +2097,7 @@ fn build_sharing_subpane(
         "network-workgroup-symbolic",
         (0.259, 0.565, 0.976),
         (0.235, 0.518, 0.949),
-        "Compartir Internet (Hotspot)",
+        t("settings_general.sharing_internet"),
         false,
         true,
         None,
@@ -2096,7 +2106,7 @@ fn build_sharing_subpane(
 
     pane.append(
         &Label::builder()
-            .label("Avanzado")
+            .label(t("settings_general.sharing_section_advanced"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -2107,7 +2117,7 @@ fn build_sharing_subpane(
         "preferences-system-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Administración remota",
+        t("settings_general.sharing_remote_mgmt"),
         false,
         true,
         None,
@@ -2117,7 +2127,7 @@ fn build_sharing_subpane(
         "utilities-terminal-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Sesión remota (SSH / sshd)",
+        t("settings_general.sharing_remote_login"),
         sys_snap.borrow().sshd_active,
         false,
         Some("sshd"),
@@ -2127,7 +2137,7 @@ fn build_sharing_subpane(
         "applications-engineering-symbolic",
         GRAY_TOP,
         GRAY_BOT,
-        "Scripts de apps remotas",
+        t("settings_general.sharing_remote_scripts"),
         false,
         true,
         None,
@@ -2143,7 +2153,7 @@ fn build_sharing_subpane(
         .build();
     r_host1.append(
         &Label::builder()
-            .label("Nombre del host local")
+            .label(t("settings_general.sharing_hostname_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -2164,14 +2174,14 @@ fn build_sharing_subpane(
         .build();
     r_host2.append(
         &Label::builder()
-            .label("Las computadoras de tu red local pueden acceder a tu computadora en esta dirección.")
+            .label(t("settings_general.sharing_hostname_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
-    let (edit_host_wrap, edit_host_btn) = make_squircle_button("Editar...", false, None);
+    let (edit_host_wrap, edit_host_btn) = make_squircle_button(t("settings_general.sharing_edit_btn"), false, None);
     r_host2.append(&edit_host_wrap);
     host_card.append(&r_host2);
     pane.append(&wrap_squircle_card(&host_card, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -2186,7 +2196,7 @@ fn build_sharing_subpane(
                 .destroy_with_parent(true)
                 .modal(true)
                 .resizable(false)
-                .title("Editar nombre del host local")
+                .title(t("settings_general.sharing_edit_dialog_title"))
                 .default_width(380)
                 .build();
             crate::attach_modal_scrim(&dlg, &win_c);
@@ -2201,7 +2211,7 @@ fn build_sharing_subpane(
             let entry = Entry::builder().text(&snap_c.borrow().hostname).build();
             vbox.append(
                 &Label::builder()
-                    .label("Nombre del equipo (hostnamectl):")
+                    .label(t("settings_general.sharing_edit_dialog_label"))
                     .css_classes(["card-section-sub"])
                     .xalign(0.0)
                     .build(),
@@ -2212,8 +2222,8 @@ fn build_sharing_subpane(
                 .spacing(8)
                 .halign(Align::End)
                 .build();
-            let (cw, cb) = make_squircle_button("Cancelar", false, None);
-            let (ow, ob) = make_squircle_button("OK", true, None);
+            let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
+            let (ow, ob) = make_squircle_button(t("settings_general.ok_btn"), true, None);
             actions.append(&cw);
             actions.append(&ow);
             let d1 = dlg.clone();
@@ -2291,11 +2301,11 @@ fn sharing_service_row(
             .build(),
     );
     let sub_txt = if active {
-        "Activo"
+        t("settings_general.sharing_status_active")
     } else if pending {
-        "Este servicio no está configurado por ahora."
+        t("settings_general.sharing_status_unconfigured")
     } else {
-        "Desactivado"
+        t("settings_general.sharing_status_inactive")
     };
     col.append(
         &Label::builder()
@@ -2358,7 +2368,7 @@ fn build_startup_disk_subpane(
         .build();
     card.append(
         &Label::builder()
-            .label("Selecciona el sistema que quieres utilizar para arrancar la computadora")
+            .label(t("settings_general.startup_prompt"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -2399,16 +2409,18 @@ fn build_startup_disk_subpane(
         .spacing(12)
         .build();
     let sel_lbl = Label::builder()
-        .label(&format!(
-            "Seleccionaste {} en el volumen “{}”.",
-            sys_snap.borrow().os_pretty_name,
-            sys_snap.borrow().root_device
+        .label(&tf(
+            "settings_general.startup_selected_fmt",
+            &[
+                ("os", &sys_snap.borrow().os_pretty_name),
+                ("device", &sys_snap.borrow().root_device),
+            ],
         ))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
         .hexpand(true)
         .build();
-    let (reb_wrap, reb_btn) = make_squircle_button("Reiniciar...", false, None);
+    let (reb_wrap, reb_btn) = make_squircle_button(t("settings_general.startup_restart_btn"), false, None);
     let win_c = parent_window.clone();
     reb_btn.connect_clicked(move |_| {
         let dlg = gtk4::Window::builder()
@@ -2416,7 +2428,7 @@ fn build_startup_disk_subpane(
             .destroy_with_parent(true)
             .modal(true)
             .resizable(false)
-            .title("Reiniciar equipo")
+            .title(t("settings_general.startup_dialog_title"))
             .default_width(360)
             .build();
         crate::attach_modal_scrim(&dlg, &win_c);
@@ -2430,7 +2442,7 @@ fn build_startup_disk_subpane(
             .build();
         vb.append(
             &Label::builder()
-                .label("¿Quieres reiniciar el equipo ahora?")
+                .label(t("settings_general.startup_dialog_prompt"))
                 .css_classes(["card-section-title"])
                 .xalign(0.0)
                 .build(),
@@ -2440,8 +2452,8 @@ fn build_startup_disk_subpane(
             .spacing(8)
             .halign(Align::End)
             .build();
-        let (cw, cb) = make_squircle_button("Cancelar", false, None);
-        let (rw, rb) = make_squircle_button("Reiniciar", true, None);
+        let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
+        let (rw, rb) = make_squircle_button(t("settings_general.startup_dialog_confirm"), true, None);
         act.append(&cw);
         act.append(&rw);
         let d1 = dlg.clone();
@@ -2470,9 +2482,9 @@ fn build_startup_disk_subpane(
             let s = snap_c.borrow();
             dl.set_label(&s.root_device);
             ol.set_label(&s.os_pretty_name);
-            sl.set_label(&format!(
-                "Seleccionaste {} en el volumen “{}”.",
-                s.os_pretty_name, s.root_device
+            sl.set_label(&tf(
+                "settings_general.startup_selected_fmt",
+                &[("os", &s.os_pretty_name), ("device", &s.root_device)],
             ));
         })
     };
@@ -2488,12 +2500,12 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
 
     pane.append(
         &Label::builder()
-            .label("Abrir al iniciar sesión")
+            .label(t("settings_general.login_open_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
     );
-    pane.append(&Label::builder().label("Estos elementos se abrirán automáticamente al iniciar la sesión (~/.config/autostart).").css_classes(["card-section-sub"]).xalign(0.0).build());
+    pane.append(&Label::builder().label(t("settings_general.login_open_desc")).css_classes(["card-section-sub"]).xalign(0.0).build());
 
     let table_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let th = GtkBox::builder()
@@ -2503,7 +2515,7 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .build();
     th.append(
         &Label::builder()
-            .label("Elemento")
+            .label(t("settings_general.login_col_item"))
             .css_classes(["card-section-sub"])
             .xalign(0.0)
             .hexpand(true)
@@ -2511,7 +2523,7 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
     );
     th.append(
         &Label::builder()
-            .label("Clase")
+            .label(t("settings_general.login_col_kind"))
             .css_classes(["card-section-sub"])
             .width_request(110)
             .xalign(0.0)
@@ -2561,7 +2573,7 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .build();
     ext_hdr.append(
         &Label::builder()
-            .label("Extensiones")
+            .label(t("settings_general.ext_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .build(),
@@ -2570,7 +2582,7 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
     pane.append(&ext_hdr);
     pane.append(
         &Label::builder()
-            .label("Las extensiones agregan más funcionalidades al sistema y a las apps, y algunas pueden ejecutarse en segundo plano.")
+            .label(t("settings_general.ext_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -2584,12 +2596,12 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .css_classes(["bat-segmented-track"])
         .build();
     let tab_by_app = Button::builder()
-        .label("Por app")
+        .label(t("settings_general.ext_tab_by_app"))
         .has_frame(false)
         .css_classes(["bat-seg-tab", "bat-seg-tab-active"])
         .build();
     let tab_by_cat = Button::builder()
-        .label("Por categoría")
+        .label(t("settings_general.ext_tab_by_cat"))
         .has_frame(false)
         .css_classes(["bat-seg-tab"])
         .build();
@@ -2643,7 +2655,7 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
             if items.is_empty() {
                 list_c.append(
                     &Label::builder()
-                        .label("No hay elementos de inicio configurados.")
+                        .label(t("settings_general.login_empty"))
                         .css_classes(["card-section-sub", "wifi-pref-row"])
                         .xalign(0.0)
                         .build(),
@@ -2723,7 +2735,7 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
                 .destroy_with_parent(true)
                 .modal(true)
                 .resizable(false)
-                .title("Añadir elemento de inicio")
+                .title(t("settings_general.login_add_dialog_title"))
                 .default_width(380)
                 .build();
             crate::attach_modal_scrim(&dlg, &win_c);
@@ -2736,10 +2748,10 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
                 .margin_end(20)
                 .build();
             let name_e = Entry::builder()
-                .placeholder_text("Nombre de la aplicación")
+                .placeholder_text(t("settings_general.login_add_name_placeholder"))
                 .build();
             let exec_e = Entry::builder()
-                .placeholder_text("Comando (ej. flatpak run ... o binario)")
+                .placeholder_text(t("settings_general.login_add_cmd_placeholder"))
                 .build();
             vb.append(&name_e);
             vb.append(&exec_e);
@@ -2748,8 +2760,8 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
                 .spacing(8)
                 .halign(Align::End)
                 .build();
-            let (cw, cb) = make_squircle_button("Cancelar", false, None);
-            let (aw, ab) = make_squircle_button("Añadir", true, None);
+            let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
+            let (aw, ab) = make_squircle_button(t("settings_general.add_btn"), true, None);
             act.append(&cw);
             act.append(&aw);
             let d1 = dlg.clone();
@@ -2784,43 +2796,43 @@ fn populate_extensions_list(card: &GtkBox, by_category: bool) {
                 "system-run-symbolic",
                 PURPLE_TOP,
                 PURPLE_BOT,
-                "Atajos",
-                "Compartir",
+                t("settings_general.ext_app_shortcuts"),
+                t("settings_general.subpanel_sharing"),
             ),
             (
                 "accessories-dictionary-symbolic",
                 PURPLE_TOP,
                 PURPLE_BOT,
-                "Diario",
-                "Compartir",
+                t("settings_general.ext_app_journal"),
+                t("settings_general.subpanel_sharing"),
             ),
             (
                 "applications-graphics-symbolic",
                 TEAL_TOP,
                 TEAL_BOT,
-                "Freeform",
-                "Compartir",
+                t("settings_general.ext_app_freeform"),
+                t("settings_general.subpanel_sharing"),
             ),
             (
                 "accessories-text-editor-symbolic",
                 ORANGE_TOP,
                 ORANGE_BOT,
-                "Notas y Libros",
-                "Compartir",
+                t("settings_general.ext_app_notes_books"),
+                t("settings_general.subpanel_sharing"),
             ),
             (
                 "view-list-symbolic",
                 GRAY_TOP,
                 GRAY_BOT,
-                "Recordatorios",
-                "Compartir",
+                t("settings_general.ext_app_reminders"),
+                t("settings_general.subpanel_sharing"),
             ),
             (
                 "emblem-system-symbolic",
                 GRAY_TOP,
                 GRAY_BOT,
-                "Servicios del sistema",
-                "Acortar, Convertir imagen, Crear PDF, Girar a la izquierda, Marcado",
+                t("settings_general.ext_app_sys_services"),
+                t("settings_general.ext_sub_sys_services"),
             ),
         ]
     } else {
@@ -2829,43 +2841,43 @@ fn populate_extensions_list(card: &GtkBox, by_category: bool) {
                 "applications-graphics-symbolic",
                 GRAY_TOP,
                 GRAY_BOT,
-                "Acciones",
-                "Marcado",
+                t("settings_general.ext_cat_actions"),
+                t("settings_general.ext_sub_markup"),
             ),
             (
                 "system-search-symbolic",
                 GRAY_TOP,
                 GRAY_BOT,
-                "Indexador de Canopy",
-                "PDFImporter, AudioMetadataImporter",
+                t("settings_general.ext_cat_canopy"),
+                t("settings_general.ext_sub_canopy"),
             ),
             (
                 "emblem-shared-symbolic",
                 GRAY_TOP,
                 GRAY_BOT,
-                "Compartir",
-                "Agregar a Fotos, AirDrop, Atajos, Correo",
+                t("settings_general.subpanel_sharing"),
+                t("settings_general.ext_sub_cat_share"),
             ),
             (
                 "camera-photo-symbolic",
                 GRAY_TOP,
                 GRAY_BOT,
-                "Edición de fotos",
-                "Marcado",
+                t("settings_general.ext_cat_photos"),
+                t("settings_general.ext_sub_markup"),
             ),
             (
                 "drive-harddisk-symbolic",
                 GRAY_TOP,
                 GRAY_BOT,
-                "Extensiones del sistema de archivos",
-                "ftp, exfat, msdos, btrfs",
+                t("settings_general.ext_cat_fs"),
+                t("settings_general.ext_sub_fs"),
             ),
             (
                 "folder-symbolic",
                 GRAY_TOP,
                 GRAY_BOT,
-                "Branches (Finder)",
-                "Crear PDF, Girar imagen, Comprimir archivo",
+                t("settings_general.ext_cat_branches"),
+                t("settings_general.ext_sub_branches"),
             ),
         ]
     };
@@ -2924,7 +2936,7 @@ fn build_datetime_subpane(
 
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&pref_switch_row(
-        "Establecer fecha y hora automáticamente",
+        t("settings_general.datetime_auto"),
         None,
         sys_snap.borrow().ntp_active,
         move |enable| {
@@ -2944,7 +2956,7 @@ fn build_datetime_subpane(
         .build();
     r_src.append(
         &Label::builder()
-            .label("Fuente")
+            .label(t("settings_general.datetime_source"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -2956,21 +2968,21 @@ fn build_datetime_subpane(
             .css_classes(["card-section-sub"])
             .build(),
     );
-    let (set_ntp_w, _) = make_squircle_button("Establecer...", false, None);
+    let (set_ntp_w, _) = make_squircle_button(t("settings_general.datetime_set_btn"), false, None);
     r_src.append(&set_ntp_w);
     c1.append(&r_src);
     pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (r_now, now_val_lbl) = info_kv_row(
-        "Fecha y hora",
+        t("settings_general.subpanel_datetime"),
         &format_current_datetime(prefs.borrow().clock_24h),
     );
     c2.append(&r_now);
     c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     let now_lbl_c = now_val_lbl.clone();
     c2.append(&pref_switch_row(
-        "Reloj de 24 horas",
+        t("settings_general.datetime_24h"),
         None,
         prefs.borrow().clock_24h,
         {
@@ -2988,7 +3000,7 @@ fn build_datetime_subpane(
 
     let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c3.append(&pref_switch_row(
-        "Establecer la zona horaria automáticamente según tu ubicación actual",
+        t("settings_general.datetime_auto_tz"),
         None,
         prefs.borrow().auto_timezone,
         {
@@ -3000,9 +3012,9 @@ fn build_datetime_subpane(
         },
     ));
     c3.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    let (r_tz, tz_val_lbl) = info_kv_row("Zona horaria", &sys_snap.borrow().timezone);
+    let (r_tz, tz_val_lbl) = info_kv_row(t("settings_general.report_timezone"), &sys_snap.borrow().timezone);
     let (r_city, city_val_lbl) = info_kv_row(
-        "Ciudad de la zona horaria",
+        t("settings_general.datetime_tz_city"),
         &friendly_timezone_city(&sys_snap.borrow().timezone),
     );
     c3.append(&r_tz);
@@ -3036,11 +3048,90 @@ fn build_locale_subpane(
 ) -> (ScrolledWindow, Rc<dyn Fn()>) {
     let (scrolled, pane) = make_scrolled_pane();
 
+    // Tarjeta funcional: Idioma de Malus DE (selector real conectado a i18n + IPC)
     pane.append(
         &Label::builder()
-            .label("Idiomas preferidos")
+            .label(t("settings_general.malus_lang_section"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
+            .build(),
+    );
+    let malus_lang_card = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let cur_pref = malus_de_common::i18n::current_preference();
+    let cur_lang_idx = match cur_pref {
+        malus_de_common::i18n::LanguagePreference::System => 0,
+        malus_de_common::i18n::LanguagePreference::Es => 1,
+        malus_de_common::i18n::LanguagePreference::En => 2,
+    };
+    let lang_options = [
+        t("common.system_default"),
+        t("common.language_spanish"),
+        t("common.language_english"),
+    ];
+    let active_notice_lbl = Label::builder()
+        .label(&tf(
+            "common.language_active_notice",
+            &[("lang", malus_de_common::i18n::current_language().native_name())],
+        ))
+        .css_classes(["card-section-sub"])
+        .xalign(0.0)
+        .wrap(true)
+        .build();
+    let notice_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(4)
+        .css_classes(["wifi-pref-row"])
+        .build();
+    notice_box.append(&active_notice_lbl);
+    notice_box.append(
+        &Label::builder()
+            .label(t("settings_general.malus_lang_notice"))
+            .css_classes(["card-section-sub"])
+            .xalign(0.0)
+            .wrap(true)
+            .build(),
+    );
+    let notice_lbl_cb = active_notice_lbl.clone();
+    malus_lang_card.append(&selector_row(
+        t("settings_general.malus_lang_row"),
+        &lang_options,
+        cur_lang_idx,
+        move |idx| {
+            let new_pref = match idx {
+                1 => malus_de_common::i18n::LanguagePreference::Es,
+                2 => malus_de_common::i18n::LanguagePreference::En,
+                _ => malus_de_common::i18n::LanguagePreference::System,
+            };
+            if new_pref == malus_de_common::i18n::current_preference() {
+                return;
+            }
+            if let Ok(resolved) = malus_de_common::i18n::set_language_preference(new_pref) {
+                notice_lbl_cb.set_label(&tf(
+                    "common.language_active_notice",
+                    &[("lang", resolved.native_name())],
+                ));
+                crate::restart_settings_for_language_change(Some("general-locale"));
+                let _ = malus_de_common::ipc::IpcClient::send_command(
+                    malus_de_common::ipc::IpcMessage::LanguageChanged {
+                        language: new_pref.as_code().to_string(),
+                    },
+                );
+            }
+        },
+    ));
+    malus_lang_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    malus_lang_card.append(&notice_box);
+    pane.append(&wrap_squircle_card(
+        &malus_lang_card,
+        WIFI_CARD_SQUIRCLE_RADIUS,
+    ));
+
+    pane.append(
+        &Label::builder()
+            .label(t("settings_general.locale_preferred_section"))
+            .css_classes(["wifi-section-title"])
+            .xalign(0.0)
+            .margin_top(6)
             .build(),
     );
     let lang_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -3095,19 +3186,19 @@ fn build_locale_subpane(
     };
 
     let regions = [
-        "México",
-        "España",
-        "Colombia",
-        "Argentina",
-        "Chile",
-        "Perú",
-        "Estados Unidos",
+        t("settings_general.region_mx"),
+        t("settings_general.region_es"),
+        t("settings_general.region_co"),
+        t("settings_general.region_ar"),
+        t("settings_general.region_cl"),
+        t("settings_general.region_pe"),
+        t("settings_general.region_us"),
     ];
     let cur_reg_idx = regions
         .iter()
         .position(|r| *r == prefs.borrow().region)
         .unwrap_or(0);
-    reg_card.append(&selector_row("Región", &regions, cur_reg_idx, {
+    reg_card.append(&selector_row(t("settings_general.locale_region"), &regions, cur_reg_idx, {
         let p = prefs.clone();
         let up = update_preview.clone();
         move |idx| {
@@ -3118,8 +3209,8 @@ fn build_locale_subpane(
     }));
     reg_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    let cals = ["Gregoriano", "ISO 8601"];
-    reg_card.append(&selector_row("Calendario", &cals, 0, {
+    let cals = [t("settings_general.cal_gregorian"), t("settings_general.cal_iso8601")];
+    reg_card.append(&selector_row(t("settings_general.locale_calendar"), &cals, 0, {
         let p = prefs.clone();
         move |idx| {
             p.borrow_mut().calendar = cals[idx].to_string();
@@ -3136,14 +3227,14 @@ fn build_locale_subpane(
         .build();
     temp_row.append(
         &Label::builder()
-            .label("Temperatura")
+            .label(t("settings_general.locale_temperature"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
-    let rb_c = CheckButton::with_label("Celsius (°C)");
-    let rb_f = CheckButton::with_label("Fahrenheit (°F)");
+    let rb_c = CheckButton::with_label(t("settings_general.temp_celsius"));
+    let rb_f = CheckButton::with_label(t("settings_general.temp_fahrenheit"));
     rb_f.set_group(Some(&rb_c));
     if prefs.borrow().celsius {
         rb_c.set_active(true);
@@ -3181,15 +3272,15 @@ fn build_locale_subpane(
         .build();
     meas_row.append(
         &Label::builder()
-            .label("Sistema de medición")
+            .label(t("settings_general.locale_measurement"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .build(),
     );
-    let rb_m = CheckButton::with_label("Métrico");
-    let rb_u = CheckButton::with_label("Estadounidense");
-    let rb_i = CheckButton::with_label("Imperial");
+    let rb_m = CheckButton::with_label(t("settings_general.meas_metric"));
+    let rb_u = CheckButton::with_label(t("settings_general.meas_us"));
+    let rb_i = CheckButton::with_label(t("settings_general.meas_uk"));
     rb_u.set_group(Some(&rb_m));
     rb_i.set_group(Some(&rb_m));
     match prefs.borrow().measurement_system {
@@ -3204,8 +3295,8 @@ fn build_locale_subpane(
     reg_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     reg_card.append(&selector_row(
-        "Primer día de la semana",
-        &["Domingo", "Lunes", "Sábado"],
+        t("settings_general.locale_first_weekday"),
+        &[t("settings_general.weekday_sunday"), t("settings_general.weekday_monday"), t("settings_general.weekday_saturday")],
         prefs.borrow().first_weekday,
         {
             let p = prefs.clone();
@@ -3218,7 +3309,7 @@ fn build_locale_subpane(
     reg_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     reg_card.append(&selector_row(
-        "Formato de fecha",
+        t("settings_general.locale_date_format"),
         &["19/08/26", "2026-08-19", "08/19/26"],
         prefs.borrow().date_format_idx,
         {
@@ -3234,7 +3325,7 @@ fn build_locale_subpane(
     reg_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     reg_card.append(&selector_row(
-        "Formato numérico",
+        t("settings_general.locale_number_format"),
         &["1,234,567.89", "1.234.567,89", "1 234 567,89"],
         prefs.borrow().number_format_idx,
         {
@@ -3250,8 +3341,8 @@ fn build_locale_subpane(
     reg_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     reg_card.append(&selector_row(
-        "Orden de las listas",
-        &["Español", "Universal (Unicode)"],
+        t("settings_general.locale_list_sort"),
+        &[t("settings_general.list_sort_es"), t("settings_general.list_sort_unicode")],
         prefs.borrow().list_sort_idx,
         {
             let p = prefs.clone();
@@ -3266,8 +3357,8 @@ fn build_locale_subpane(
     // Tratamiento y Texto en vivo
     let term_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let tr_row = selector_row(
-        "Tratamiento",
-        &["Masculino", "Femenino", "Neutro"],
+        t("settings_general.locale_address_term"),
+        &[t("settings_general.term_masculine"), t("settings_general.term_feminine"), t("settings_general.term_neutral")],
         prefs.borrow().address_term_idx,
         {
             let p = prefs.clone();
@@ -3281,8 +3372,8 @@ fn build_locale_subpane(
     term_card.append(&tr_row);
     term_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     term_card.append(&pref_switch_row(
-        "Compartir con todas las apps",
-        Some("Las apps pueden usar el tratamiento que elijas para personalizar la forma en la que se dirigen a ti."),
+        t("settings_general.locale_share_term_title"),
+        Some(t("settings_general.locale_share_term_desc")),
         prefs.borrow().share_address_term,
         {
             let p = prefs.clone();
@@ -3296,8 +3387,8 @@ fn build_locale_subpane(
 
     let ocr_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let ocr_row = pref_switch_row(
-        "Texto en vivo",
-        Some("Selecciona texto en las imágenes para copiarlo o realizar acciones."),
+        t("settings_general.locale_live_text_title"),
+        Some(t("settings_general.locale_live_text_desc")),
         prefs.borrow().live_text_ocr,
         {
             let p = prefs.clone();
@@ -3351,7 +3442,7 @@ fn build_locale_subpane(
                 .destroy_with_parent(true)
                 .modal(true)
                 .resizable(false)
-                .title("Añadir idioma preferido")
+                .title(t("settings_general.locale_add_dialog_title"))
                 .default_width(340)
                 .build();
             crate::attach_modal_scrim(&dlg, &win_c);
@@ -3364,7 +3455,7 @@ fn build_locale_subpane(
                 .margin_end(20)
                 .build();
             let entry = Entry::builder()
-                .placeholder_text("Ej. English (US) o Français")
+                .placeholder_text(t("settings_general.locale_add_placeholder"))
                 .build();
             vb.append(&entry);
             let act = GtkBox::builder()
@@ -3372,8 +3463,8 @@ fn build_locale_subpane(
                 .spacing(8)
                 .halign(Align::End)
                 .build();
-            let (cw, cb) = make_squircle_button("Cancelar", false, None);
-            let (aw, ab) = make_squircle_button("Añadir", true, None);
+            let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
+            let (aw, ab) = make_squircle_button(t("settings_general.add_btn"), true, None);
             act.append(&cw);
             act.append(&aw);
             let d1 = dlg.clone();
@@ -3504,20 +3595,20 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
         .build();
     c1.append(
         &Label::builder()
-            .label("Restablecer preferencias de Malus DE")
+            .label(t("settings_general.reset_card_title"))
             .css_classes(["card-section-title"])
             .xalign(0.0)
             .build(),
     );
     c1.append(
         &Label::builder()
-            .label("Restaura los ajustes de apariencia, dock, pantallas y paneles de ~/.config/malus-de a sus valores predeterminados sin borrar tus archivos personales.")
+            .label(t("settings_general.reset_card_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .build(),
     );
-    let (rst_wrap, rst_btn) = make_squircle_button("Restablecer ajustes...", false, None);
+    let (rst_wrap, rst_btn) = make_squircle_button(t("settings_general.reset_card_btn"), false, None);
     let win_c = parent_window.clone();
     rst_btn.connect_clicked(move |_| {
         let dlg = gtk4::Window::builder()
@@ -3525,7 +3616,7 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
             .destroy_with_parent(true)
             .modal(true)
             .resizable(false)
-            .title("Restablecer ajustes de Malus DE")
+            .title(t("settings_general.reset_dialog_title"))
             .default_width(380)
             .build();
         crate::attach_modal_scrim(&dlg, &win_c);
@@ -3539,7 +3630,7 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
             .build();
         vb.append(
             &Label::builder()
-                .label("¿Restaurar las preferencias de General a sus valores por defecto?")
+                .label(t("settings_general.reset_dialog_prompt"))
                 .css_classes(["card-section-title"])
                 .wrap(true)
                 .xalign(0.0)
@@ -3550,8 +3641,8 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
             .spacing(8)
             .halign(Align::End)
             .build();
-        let (cw, cb) = make_squircle_button("Cancelar", false, None);
-        let (ow, ob) = make_squircle_button("Restablecer", true, None);
+        let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
+        let (ow, ob) = make_squircle_button(t("settings_general.reset_btn"), true, None);
         act.append(&cw);
         act.append(&ow);
         let d1 = dlg.clone();
@@ -3581,14 +3672,14 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
         .build();
     c2.append(
         &Label::builder()
-            .label("Asistente de Migración y Borrado total")
+            .label(t("settings_general.reset_migration_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
     );
     c2.append(
         &Label::builder()
-            .label("Transferencia guiada de cuentas de usuario y borrado criptográfico LUKS.")
+            .label(t("settings_general.reset_migration_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -3793,8 +3884,8 @@ fn collect_system_info_fast() -> SystemInfoSnapshot {
     };
 
     let cpu_raw = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-    let cpu_model =
-        parse_proc_cpu_model(&cpu_raw).unwrap_or_else(|| "Procesador x86_64".to_string());
+    let cpu_model = parse_proc_cpu_model(&cpu_raw)
+        .unwrap_or_else(|| t("settings_general.cpu_fallback").to_string());
 
     let mem_raw = fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let memory_gb = parse_proc_mem_total_gb(&mem_raw).unwrap_or_else(|| "—".to_string());
@@ -3818,13 +3909,13 @@ fn collect_system_info_fast() -> SystemInfoSnapshot {
     let disp_cfg = malus_de_common::config::DisplaysConfig::load();
     for out in disp_cfg.outputs {
         displays.push((
-            format!("Pantalla {}", out.name),
+            tf("settings_general.display_named_fmt", &[("name", &out.name)]),
             format!("{} × {}", out.width, out.height),
         ));
     }
     if displays.is_empty() {
         displays.push((
-            "Pantalla principal Wayland".to_string(),
+            t("settings_general.display_wayland_main").to_string(),
             "1920 × 1080".to_string(),
         ));
     }
@@ -3887,7 +3978,7 @@ fn query_root_filesystem_usage() -> (String, u64, u64, u64) {
         }
     }
     (
-        "Volumen raíz (/)".to_string(),
+        t("settings_general.info_root_volume").to_string(),
         250_000_000_000,
         45_000_000_000,
         205_000_000_000,
@@ -3900,7 +3991,7 @@ pub(crate) fn parse_df_bytes_output(raw: &str) -> Option<(String, u64, u64, u64)
     if cols.len() < 4 {
         return None;
     }
-    let dev = cols[0].split('/').next_back().unwrap_or("Raíz").to_string();
+    let dev = cols[0].split('/').next_back().unwrap_or(t("settings_general.root_fallback_short")).to_string();
     let total = cols[1].parse::<u64>().ok()?;
     let used = cols[2].parse::<u64>().ok()?;
     let avail = cols[3].parse::<u64>().ok()?;
@@ -3912,11 +4003,11 @@ fn populate_storage_breakdown(snap: &mut SystemInfoSnapshot) {
     let home_p = Path::new(&home);
     snap.trash_bytes = dir_size_quick(&home_p.join(".local/share/Trash"));
     snap.docs_bytes =
-        dir_size_quick(&home_p.join("Documentos")).max(dir_size_quick(&home_p.join("Documents")));
+        dir_size_quick(&home_p.join(t("settings_general.storage_cat_docs"))).max(dir_size_quick(&home_p.join("Documents")));
     snap.photos_bytes =
         dir_size_quick(&home_p.join("Imágenes")).max(dir_size_quick(&home_p.join("Pictures")));
     snap.downloads_bytes =
-        dir_size_quick(&home_p.join("Descargas")).max(dir_size_quick(&home_p.join("Downloads")));
+        dir_size_quick(&home_p.join(t("settings_general.storage_cat_downloads"))).max(dir_size_quick(&home_p.join("Downloads")));
     let cache_bytes = dir_size_quick(&home_p.join(".cache"));
     let flatpak_bytes = dir_size_quick(&home_p.join(".local/share/flatpak"));
 
@@ -4046,9 +4137,15 @@ pub(crate) fn format_regional_preview(prefs: &GeneralPreferences) -> String {
         _ => ("$12,345.67", "4,567.89"),
     };
     let temp_sample = if prefs.celsius { "22 °C" } else { "72 °F" };
-    format!(
-        "jueves, 19 de noviembre de 2026 · {}\n{date_sample}, 9:21 pm   {money_sample}   {num_sample}   {temp_sample}",
-        prefs.region
+    tf(
+        "settings_general.regional_preview_fmt",
+        &[
+            ("region", &prefs.region),
+            ("date", date_sample),
+            ("money", money_sample),
+            ("number", num_sample),
+            ("temp", temp_sample),
+        ],
     )
 }
 
@@ -4103,7 +4200,7 @@ pub(crate) fn parse_autostart_desktop(path: &Path, raw: &str) -> Option<Autostar
         file_path: path.to_path_buf(),
         name,
         exec,
-        kind_label: "Aplicación".to_string(),
+        kind_label: t("settings_general.login_kind_app").to_string(),
     })
 }
 
@@ -4158,6 +4255,7 @@ mod tests {
 
     #[test]
     fn parses_autostart_desktop_and_formats_regional_preview() {
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         let desktop =
             "[Desktop Entry]\nType=Application\nName=Nextcloud\nExec=nextcloud --background\n";
         let entry = parse_autostart_desktop(Path::new("/tmp/nextcloud.desktop"), desktop).unwrap();

@@ -1,6 +1,7 @@
 use glib::ControlFlow;
 use gtk4::prelude::*;
 use gtk4::{GestureClick, Label};
+use malus_de_common::i18n::{current_language, t, t_for, tf_for, Language};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
@@ -72,7 +73,7 @@ pub fn create_clock_widget() -> Label {
     }
 
     let clock_label = builder
-        .tooltip_text("Abrir Centro de Notificaciones")
+        .tooltip_text(t("clock.tooltip"))
         .build();
     let click = GestureClick::new();
     click.set_button(1);
@@ -113,29 +114,140 @@ pub fn refresh_clock_now() {
     }
 }
 
+fn localized_weekday_short(day_of_week: i32, lang: Language) -> &'static str {
+    match day_of_week {
+        1 => t_for(lang, "clock.day_mon"),
+        2 => t_for(lang, "clock.day_tue"),
+        3 => t_for(lang, "clock.day_wed"),
+        4 => t_for(lang, "clock.day_thu"),
+        5 => t_for(lang, "clock.day_fri"),
+        6 => t_for(lang, "clock.day_sat"),
+        _ => t_for(lang, "clock.day_sun"),
+    }
+}
+
+fn localized_month_short(month: i32, lang: Language) -> &'static str {
+    match month {
+        1 => t_for(lang, "clock.month_jan"),
+        2 => t_for(lang, "clock.month_feb"),
+        3 => t_for(lang, "clock.month_mar"),
+        4 => t_for(lang, "clock.month_apr"),
+        5 => t_for(lang, "clock.month_may"),
+        6 => t_for(lang, "clock.month_jun"),
+        7 => t_for(lang, "clock.month_jul"),
+        8 => t_for(lang, "clock.month_aug"),
+        9 => t_for(lang, "clock.month_sep"),
+        10 => t_for(lang, "clock.month_oct"),
+        11 => t_for(lang, "clock.month_nov"),
+        _ => t_for(lang, "clock.month_dec"),
+    }
+}
+
+pub fn format_clock_datetime(
+    now: &glib::DateTime,
+    cfg: &malus_de_common::config::MenuBarConfig,
+    blink_on: bool,
+    lang: Language,
+) -> String {
+    let mut date_parts = Vec::new();
+    if cfg.clock_show_day_of_week {
+        date_parts.push(localized_weekday_short(now.day_of_week(), lang).to_string());
+    }
+    if cfg.clock_show_date != 2 {
+        let day_str = now.day_of_month().to_string();
+        let month_str = localized_month_short(now.month(), lang);
+        date_parts.push(tf_for(
+            lang,
+            "clock.date_format",
+            &[("day", &day_str), ("month", month_str)],
+        ));
+    }
+
+    let sep = if cfg.clock_flash_separators && !blink_on {
+        " "
+    } else {
+        ":"
+    };
+    let hour = now.hour();
+    let minute = now.minute();
+    let second = now.second();
+
+    let mut time_part = if cfg.clock_24h {
+        format!("{hour:02}{sep}{minute:02}")
+    } else {
+        let hour12 = match hour % 12 {
+            0 => 12,
+            h => h,
+        };
+        format!("{hour12}{sep}{minute:02}")
+    };
+    if cfg.clock_show_seconds {
+        time_part.push_str(&format!("{sep}{second:02}"));
+    }
+    if !cfg.clock_24h && cfg.clock_show_am_pm {
+        let am_pm = if hour < 12 {
+            t_for(lang, "clock.am")
+        } else {
+            t_for(lang, "clock.pm")
+        };
+        time_part.push(' ');
+        time_part.push_str(am_pm);
+    }
+
+    if date_parts.is_empty() {
+        time_part
+    } else {
+        format!("{}  {time_part}", date_parts.join(" "))
+    }
+}
+
 fn update_clock(label: &Label) {
     let cfg = cached_menubar_config();
     let blink_on = BLINK_STATE.with(|b| b.get());
-    let fmt = cfg.clock_strftime_format(blink_on);
     if let Ok(now) = glib::DateTime::now_local() {
-        if let Ok(formatted) = now.format(&fmt) {
-            let text = formatted.as_str();
-            let changed = LAST_CLOCK_TEXT.with(|last| {
-                let mut l = last.borrow_mut();
-                if l.as_str() != text {
-                    l.clear();
-                    l.push_str(text);
-                    true
-                } else {
-                    false
-                }
-            });
-            if changed {
-                label.set_text(text);
+        let formatted = format_clock_datetime(&now, &cfg, blink_on, current_language());
+        let text = formatted.as_str();
+        let changed = LAST_CLOCK_TEXT.with(|last| {
+            let mut l = last.borrow_mut();
+            if l.as_str() != text {
+                l.clear();
+                l.push_str(text);
+                true
+            } else {
+                false
             }
+        });
+        if changed {
+            label.set_text(text);
         }
     }
 }
 
 #[allow(dead_code)]
 fn _keep_control_flow(_: ControlFlow) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_clock_localized_in_es_and_en() {
+        let dt = glib::DateTime::from_utc(2026, 11, 27, 17, 5, 9.0).expect("valid datetime");
+        let mut cfg = malus_de_common::config::MenuBarConfig::default();
+        cfg.clock_show_day_of_week = true;
+        cfg.clock_show_date = 0;
+        cfg.clock_24h = false;
+        cfg.clock_show_am_pm = true;
+        cfg.clock_show_seconds = false;
+        cfg.clock_flash_separators = false;
+
+        assert_eq!(
+            format_clock_datetime(&dt, &cfg, true, Language::Es),
+            "vie 27 nov  5:05 p. m."
+        );
+        assert_eq!(
+            format_clock_datetime(&dt, &cfg, true, Language::En),
+            "Fri Nov 27  5:05 PM"
+        );
+    }
+}

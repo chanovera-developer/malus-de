@@ -4,6 +4,7 @@ use gtk4::{
     MenuButton, Orientation, PolicyType, Popover, ScrolledWindow,
 };
 use malus_de_common::config::MenuBarConfig;
+use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
@@ -14,33 +15,39 @@ use crate::wifi_pane::{
     make_squircle_colored_badge, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
 };
 
-const RECENT_OPTIONS: [(u32, &str); 7] = [
-    (0, "Ninguno"),
-    (5, "5"),
-    (10, "10"),
-    (15, "15"),
-    (20, "20"),
-    (30, "30"),
-    (50, "50"),
+const RECENT_OPTIONS: [(u32, Option<&str>); 7] = [
+    (0, Some("settings_menubar.recent_none")),
+    (5, None),
+    (10, None),
+    (15, None),
+    (20, None),
+    (30, None),
+    (50, None),
 ];
 
-const AUTO_HIDE_OPTIONS: [&str; 4] = [
-    "Sólo en pantalla completa",
-    "Siempre",
-    "Sólo en el escritorio",
-    "Nunca",
+const AUTO_HIDE_OPTION_KEYS: [&str; 4] = [
+    "settings_menubar.auto_hide_fullscreen",
+    "settings_menubar.auto_hide_always",
+    "settings_menubar.auto_hide_desktop",
+    "settings_menubar.auto_hide_never",
 ];
 
-const VISIBILITY_MODE_OPTIONS: [&str; 2] =
-    ["Mostrar siempre", "Mostrar cuando se haya activado"];
-
-const FOCUS_MODE_OPTIONS: [&str; 3] = [
-    "Mostrar siempre",
-    "Mostrar cuando se haya activado",
-    "No mostrar",
+const VISIBILITY_MODE_OPTION_KEYS: [&str; 2] = [
+    "settings_menubar.vis_always",
+    "settings_menubar.vis_when_active",
 ];
 
-const USER_SWITCH_MODE_OPTIONS: [&str; 3] = ["Nombre completo", "Nombre de la cuenta", "Ícono"];
+const FOCUS_MODE_OPTION_KEYS: [&str; 3] = [
+    "settings_menubar.vis_always",
+    "settings_menubar.vis_when_active",
+    "settings_menubar.vis_dont_show",
+];
+
+const USER_SWITCH_MODE_OPTION_KEYS: [&str; 3] = [
+    "settings_menubar.user_full_name",
+    "settings_menubar.user_account_name",
+    "settings_menubar.user_icon",
+];
 
 #[derive(Clone)]
 struct MenuBarControlSpec {
@@ -60,7 +67,7 @@ enum ControlRowExtra {
     ClockOptions,
     BatteryOptions,
     ModeSelector {
-        options: &'static [&'static str],
+        option_keys: &'static [&'static str],
         get_mode: fn(&MenuBarConfig) -> usize,
         set_mode: fn(&mut MenuBarConfig, usize),
         dim_when_unchecked: bool,
@@ -70,7 +77,7 @@ enum ControlRowExtra {
 fn control_specs() -> Vec<MenuBarControlSpec> {
     vec![
         MenuBarControlSpec {
-            label: "Reloj",
+            label: t("settings_menubar.ctrl_clock"),
             icon_name: "preferences-system-time-symbolic",
             top_rgb: (0.64, 0.65, 0.68),
             bot_rgb: (0.48, 0.49, 0.52),
@@ -80,7 +87,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::ClockOptions,
         },
         MenuBarControlSpec {
-            label: "Canopy",
+            label: t("settings_menubar.ctrl_canopy"),
             icon_name: "system-search-symbolic",
             top_rgb: (0.20, 0.56, 0.99),
             bot_rgb: (0.04, 0.42, 0.92),
@@ -90,7 +97,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Wi-Fi",
+            label: t("settings_menubar.ctrl_wifi"),
             icon_name: "network-wireless-symbolic",
             top_rgb: (0.16, 0.56, 0.99),
             bot_rgb: (0.03, 0.44, 0.94),
@@ -100,7 +107,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Bluetooth",
+            label: t("settings_menubar.ctrl_bluetooth"),
             icon_name: "bluetooth-active-symbolic",
             top_rgb: (0.15, 0.52, 0.98),
             bot_rgb: (0.04, 0.39, 0.88),
@@ -110,7 +117,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Batería",
+            label: t("settings_menubar.ctrl_battery"),
             icon_name: "battery-level-100-symbolic",
             top_rgb: (0.31, 0.82, 0.41),
             bot_rgb: (0.18, 0.69, 0.29),
@@ -120,7 +127,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::BatteryOptions,
         },
         MenuBarControlSpec {
-            label: "AirDrop",
+            label: t("settings_menubar.ctrl_airdrop"),
             icon_name: "emblem-shared-symbolic",
             top_rgb: (0.35, 0.72, 0.99),
             bot_rgb: (0.17, 0.56, 0.95),
@@ -130,7 +137,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Enfoque",
+            label: t("settings_menubar.ctrl_focus"),
             icon_name: "weather-clear-night-symbolic",
             top_rgb: (0.43, 0.41, 0.94),
             bot_rgb: (0.32, 0.30, 0.82),
@@ -138,14 +145,14 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             get_checked: |c| c.focus,
             set_checked: |c, v| c.focus = v,
             extra: ControlRowExtra::ModeSelector {
-                options: &FOCUS_MODE_OPTIONS,
+                option_keys: &FOCUS_MODE_OPTION_KEYS,
                 get_mode: |c| c.focus_mode as usize,
                 set_mode: |c, v| c.focus_mode = v as u8,
                 dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
-            label: "Duplicar pantalla",
+            label: t("settings_menubar.ctrl_screen_mirroring"),
             icon_name: "video-display-symbolic",
             top_rgb: (0.28, 0.74, 0.98),
             bot_rgb: (0.11, 0.55, 0.90),
@@ -153,14 +160,14 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             get_checked: |c| c.screen_mirroring,
             set_checked: |c, v| c.screen_mirroring = v,
             extra: ControlRowExtra::ModeSelector {
-                options: &VISIBILITY_MODE_OPTIONS,
+                option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.screen_mirroring_mode as usize,
                 set_mode: |c, v| c.screen_mirroring_mode = v as u8,
                 dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
-            label: "Pantalla",
+            label: t("settings_menubar.ctrl_display"),
             icon_name: "display-brightness-symbolic",
             top_rgb: (0.20, 0.56, 0.99),
             bot_rgb: (0.04, 0.43, 0.91),
@@ -168,14 +175,14 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             get_checked: |c| c.display,
             set_checked: |c, v| c.display = v,
             extra: ControlRowExtra::ModeSelector {
-                options: &VISIBILITY_MODE_OPTIONS,
+                option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.display_mode as usize,
                 set_mode: |c, v| c.display_mode = v as u8,
                 dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
-            label: "Sonido",
+            label: t("settings_menubar.ctrl_sound"),
             icon_name: "audio-volume-high-symbolic",
             top_rgb: (0.98, 0.30, 0.35),
             bot_rgb: (0.86, 0.16, 0.22),
@@ -183,14 +190,14 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             get_checked: |c| c.sound,
             set_checked: |c, v| c.sound = v,
             extra: ControlRowExtra::ModeSelector {
-                options: &VISIBILITY_MODE_OPTIONS,
+                option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.sound_mode as usize,
                 set_mode: |c, v| c.sound_mode = v as u8,
                 dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
-            label: "Ahora suena",
+            label: t("settings_menubar.ctrl_now_playing"),
             icon_name: "multimedia-player-symbolic",
             top_rgb: (0.98, 0.26, 0.44),
             bot_rgb: (0.86, 0.14, 0.32),
@@ -198,14 +205,14 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             get_checked: |c| c.now_playing,
             set_checked: |c, v| c.now_playing = v,
             extra: ControlRowExtra::ModeSelector {
-                options: &VISIBILITY_MODE_OPTIONS,
+                option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.now_playing_mode as usize,
                 set_mode: |c, v| c.now_playing_mode = v as u8,
                 dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
-            label: "Cambio rápido de usuario",
+            label: t("settings_menubar.ctrl_fast_user_switching"),
             icon_name: "avatar-default-symbolic",
             top_rgb: (0.64, 0.65, 0.68),
             bot_rgb: (0.48, 0.49, 0.52),
@@ -213,14 +220,14 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             get_checked: |c| c.fast_user_switching,
             set_checked: |c, v| c.fast_user_switching = v,
             extra: ControlRowExtra::ModeSelector {
-                options: &USER_SWITCH_MODE_OPTIONS,
+                option_keys: &USER_SWITCH_MODE_OPTION_KEYS,
                 get_mode: |c| c.fast_user_switching_mode as usize,
                 set_mode: |c, v| c.fast_user_switching_mode = v as u8,
                 dim_when_unchecked: true,
             },
         },
         MenuBarControlSpec {
-            label: "Entrada de texto",
+            label: t("settings_menubar.ctrl_input_source"),
             icon_name: "input-keyboard-symbolic",
             top_rgb: (0.64, 0.65, 0.68),
             bot_rgb: (0.48, 0.49, 0.52),
@@ -230,7 +237,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Time Machine",
+            label: t("settings_menubar.ctrl_time_machine"),
             icon_name: "document-open-recent-symbolic",
             top_rgb: (0.24, 0.78, 0.72),
             bot_rgb: (0.12, 0.62, 0.57),
@@ -240,7 +247,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Brillo del teclado",
+            label: t("settings_menubar.ctrl_keyboard_brightness"),
             icon_name: "keyboard-brightness-symbolic",
             top_rgb: (0.64, 0.65, 0.68),
             bot_rgb: (0.48, 0.49, 0.52),
@@ -250,7 +257,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Temporizador",
+            label: t("settings_menubar.ctrl_timer"),
             icon_name: "alarm-symbolic",
             top_rgb: (0.98, 0.62, 0.16),
             bot_rgb: (0.89, 0.47, 0.05),
@@ -258,14 +265,14 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             get_checked: |c| c.timer,
             set_checked: |c, v| c.timer = v,
             extra: ControlRowExtra::ModeSelector {
-                options: &VISIBILITY_MODE_OPTIONS,
+                option_keys: &VISIBILITY_MODE_OPTION_KEYS,
                 get_mode: |c| c.timer_mode as usize,
                 set_mode: |c, v| c.timer_mode = v as u8,
                 dim_when_unchecked: false,
             },
         },
         MenuBarControlSpec {
-            label: "Clima",
+            label: t("settings_menubar.ctrl_weather"),
             icon_name: "weather-few-clouds-symbolic",
             top_rgb: (0.31, 0.71, 0.99),
             bot_rgb: (0.16, 0.53, 0.94),
@@ -275,7 +282,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Perfil de rendimiento",
+            label: t("settings_menubar.ctrl_power_profile"),
             icon_name: "power-profile-balanced-symbolic",
             top_rgb: (0.28, 0.76, 0.52),
             bot_rgb: (0.16, 0.62, 0.39),
@@ -285,7 +292,7 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {
-            label: "Ordenamiento de ventanas",
+            label: t("settings_menubar.ctrl_window_tiling"),
             icon_name: "view-grid-symbolic",
             top_rgb: (0.36, 0.52, 0.96),
             bot_rgb: (0.22, 0.37, 0.85),
@@ -332,7 +339,7 @@ pub fn create_menubar_pane(
     let top_card = GtkBox::builder().orientation(Orientation::Vertical).build();
 
     let (bg_row, bg_sw) = build_switch_row(
-        "Mostrar fondo de la barra de menús",
+        t("settings_menubar.show_background"),
         cfg.borrow().show_background,
         {
             let cfg_c = cfg.clone();
@@ -348,9 +355,10 @@ pub fn create_menubar_pane(
         },
     );
 
+    let auto_hide_labels: Vec<&str> = AUTO_HIDE_OPTION_KEYS.iter().map(|k| t(k)).collect();
     let (auto_hide_row, set_auto_hide_idx) = build_dropdown_row(
-        "Ocultar y mostrar la barra de menús automáticamente",
-        &AUTO_HIDE_OPTIONS,
+        t("settings_menubar.auto_hide_label"),
+        &auto_hide_labels,
         cfg.borrow().auto_hide_mode as usize,
         {
             let cfg_c = cfg.clone();
@@ -385,10 +393,14 @@ pub fn create_menubar_pane(
     top_card.append(&bg_row);
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    let recent_labels: Vec<&str> = RECENT_OPTIONS.iter().map(|(_, lbl)| *lbl).collect();
+    let recent_owned: Vec<String> = RECENT_OPTIONS
+        .iter()
+        .map(|(n, key)| key.map(|k| t(k).to_string()).unwrap_or_else(|| n.to_string()))
+        .collect();
+    let recent_labels: Vec<&str> = recent_owned.iter().map(String::as_str).collect();
     let initial_recent_idx = recent_idx_for_count(cfg.borrow().recent_items_count);
     let (recent_row, set_recent_idx) = build_dropdown_row(
-        "Documentos, apps y servidores recientes",
+        t("settings_menubar.recent_items_label"),
         &recent_labels,
         initial_recent_idx,
         {
@@ -416,7 +428,7 @@ pub fn create_menubar_pane(
     // ------------------------------------------------------------------------
     let gallery_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (gallery_row, gallery_sw) = build_switch_row(
-        "Mostrar sugerencias en la galería de controles",
+        t("settings_menubar.show_gallery_suggestions"),
         cfg.borrow().show_gallery_suggestions,
         {
             let cfg_c = cfg.clone();
@@ -442,7 +454,7 @@ pub fn create_menubar_pane(
     // ------------------------------------------------------------------------
     pane.append(
         &Label::builder()
-            .label("Controles de la barra de menús")
+            .label(t("settings_menubar.section_controls"))
             .css_classes(["wifi-section-title"])
             .xalign(0.0)
             .margin_top(6)
@@ -463,13 +475,14 @@ pub fn create_menubar_pane(
         .build();
     banner_left.append(
         &Label::builder()
-            .label("Los controles del sistema y de las apps se pueden configurar para que aparezcan tanto en el centro de control como en la barra de menús.")
+            .label(t("settings_menubar.banner_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
             .build(),
     );
-    let (add_btn_wrap, add_btn) = make_squircle_button("Agregar controles...", false, None);
+    let (add_btn_wrap, add_btn) =
+        make_squircle_button(t("settings_menubar.btn_add_controls"), false, None);
     add_btn_wrap.set_halign(Align::Start);
     banner_left.append(&add_btn_wrap);
 
@@ -513,10 +526,8 @@ pub fn create_menubar_pane(
         .margin_top(2)
         .build();
     let (reset_wrap, reset_btn) =
-        make_squircle_button("Restablecer el centro de control...", false, None);
-    let (help_wrap, _) = make_help_circle_button(
-        "Elige qué controles aparecen en la barra de menús y cuándo mostrar módulos como Enfoque, Sonido o Ahora suena.",
-    );
+        make_squircle_button(t("settings_menubar.btn_reset_cc"), false, None);
+    let (help_wrap, _) = make_help_circle_button(t("settings_menubar.help_tooltip"));
     footer.append(&reset_wrap);
     footer.append(&help_wrap);
     pane.append(&footer);
@@ -782,7 +793,8 @@ fn build_control_row(
         match spec.extra {
             ControlRowExtra::None => {}
             ControlRowExtra::BatteryOptions => {
-                let (opt_wrap, opt_btn) = make_squircle_button("Opciones de batería...", false, None);
+                let (opt_wrap, opt_btn) =
+                    make_squircle_button(t("settings_menubar.btn_battery_options"), false, None);
                 let pw = parent_window.clone();
                 let cc = cfg.clone();
                 let nav_c = navigate.clone();
@@ -792,12 +804,13 @@ fn build_control_row(
                 row.append(&opt_wrap);
             }
             ControlRowExtra::ModeSelector {
-                options,
+                option_keys,
                 get_mode,
                 set_mode,
                 dim_when_unchecked,
             } => {
-                let (btn, set_idx) = build_compact_dropdown(options, get_mode(&cfg.borrow()), {
+                let options: Vec<&str> = option_keys.iter().map(|k| t(k)).collect();
+                let (btn, set_idx) = build_compact_dropdown(&options, get_mode(&cfg.borrow()), {
                     let cfg_m = cfg.clone();
                     let sync_m = syncing.clone();
                     move |idx| {
@@ -875,7 +888,8 @@ fn build_control_row(
                 .build(),
         );
 
-        let (opt_wrap, opt_btn) = make_squircle_button("Opciones de reloj...", false, None);
+        let (opt_wrap, opt_btn) =
+            make_squircle_button(t("settings_menubar.btn_clock_options"), false, None);
         let pw = parent_window.clone();
         let cc = cfg.clone();
         opt_btn.connect_clicked(move |_| {
@@ -981,7 +995,7 @@ fn open_clock_options_dialog(parent: &ApplicationWindow, cfg: &Rc<RefCell<MenuBa
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Opciones de reloj")
+        .title(t("settings_menubar.dlg_clock_title"))
         .default_width(430)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
@@ -998,8 +1012,12 @@ fn open_clock_options_dialog(parent: &ApplicationWindow, cfg: &Rc<RefCell<MenuBa
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
 
     let (date_row, _) = build_dropdown_row(
-        "Mostrar fecha",
-        &["Al haber espacio", "Siempre", "Nunca"],
+        t("settings_menubar.clock_show_date"),
+        &[
+            t("settings_menubar.clock_date_when_space"),
+            t("settings_menubar.clock_date_always"),
+            t("settings_menubar.clock_date_never"),
+        ],
         cfg.borrow().clock_show_date as usize,
         {
             let cc = cfg.clone();
@@ -1014,27 +1032,27 @@ fn open_clock_options_dialog(parent: &ApplicationWindow, cfg: &Rc<RefCell<MenuBa
 
     let switches: [(&str, fn(&MenuBarConfig) -> bool, fn(&mut MenuBarConfig, bool)); 5] = [
         (
-            "Mostrar el día de la semana",
+            t("settings_menubar.clock_show_dow"),
             |c| c.clock_show_day_of_week,
             |c, v| c.clock_show_day_of_week = v,
         ),
         (
-            "Usar un reloj de 24 horas",
+            t("settings_menubar.clock_24h"),
             |c| c.clock_24h,
             |c, v| c.clock_24h = v,
         ),
         (
-            "Mostrar AM/PM",
+            t("settings_menubar.clock_am_pm"),
             |c| c.clock_show_am_pm,
             |c, v| c.clock_show_am_pm = v,
         ),
         (
-            "Mostrar fecha y hora con segundos",
+            t("settings_menubar.clock_seconds"),
             |c| c.clock_show_seconds,
             |c, v| c.clock_show_seconds = v,
         ),
         (
-            "Parpadear los separadores de hora",
+            t("settings_menubar.clock_flash_sep"),
             |c| c.clock_flash_separators,
             |c, v| c.clock_flash_separators = v,
         ),
@@ -1054,7 +1072,7 @@ fn open_clock_options_dialog(parent: &ApplicationWindow, cfg: &Rc<RefCell<MenuBa
 
     vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     ok_wrap.set_halign(Align::End);
     let dlg_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_c));
@@ -1074,7 +1092,7 @@ fn open_battery_options_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Opciones de batería")
+        .title(t("settings_menubar.dlg_battery_title"))
         .default_width(420)
         .build();
     crate::attach_modal_scrim(&dialog, parent);
@@ -1090,7 +1108,7 @@ fn open_battery_options_dialog(
 
     let card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (pct_row, _) = build_switch_row(
-        "Mostrar porcentaje en la barra de menús",
+        t("settings_menubar.battery_show_pct"),
         cfg.borrow().battery_show_percentage,
         {
             let cc = cfg.clone();
@@ -1104,7 +1122,7 @@ fn open_battery_options_dialog(
     card.append(&pct_row);
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     let (cc_row, _) = build_switch_row(
-        "Mostrar en el centro de control",
+        t("settings_menubar.battery_show_cc"),
         cfg.borrow().battery_show_in_control_center,
         {
             let cc = cfg.clone();
@@ -1123,14 +1141,14 @@ fn open_battery_options_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (go_wrap, go_btn) = make_squircle_button("Ir a Batería...", false, None);
+    let (go_wrap, go_btn) = make_squircle_button(t("settings_menubar.btn_go_battery"), false, None);
     let dlg_nav = dialog.clone();
     let nav_c = navigate.clone();
     go_btn.connect_clicked(move |_| {
         crate::close_attached_modal(&dlg_nav);
         nav_c("battery");
     });
-    let (ok_wrap, ok_btn) = make_squircle_button("Aceptar", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     let dlg_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));
     btn_row.append(&go_wrap);
@@ -1151,7 +1169,7 @@ fn open_add_controls_dialog(
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
-        .title("Agregar controles")
+        .title(t("settings_menubar.dlg_add_controls_title"))
         .default_width(450)
         .default_height(480)
         .build();
@@ -1168,7 +1186,7 @@ fn open_add_controls_dialog(
 
     vbox.append(
         &Label::builder()
-            .label("Selecciona los controles que deseas mostrar rápidamente en la barra de menús.")
+            .label(t("settings_menubar.dlg_add_controls_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -1234,7 +1252,7 @@ fn open_add_controls_dialog(
     scroll.set_child(Some(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)));
     vbox.append(&scroll);
 
-    let (ok_wrap, ok_btn) = make_squircle_button("Listo", true, None);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_menubar.btn_done"), true, None);
     ok_wrap.set_halign(Align::End);
     let dlg_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));
@@ -1250,6 +1268,7 @@ mod tests {
 
     #[test]
     fn control_specs_match_menubar_layout_order() {
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         let specs = control_specs();
         let labels: Vec<&str> = specs.iter().map(|s| s.label).collect();
         assert_eq!(

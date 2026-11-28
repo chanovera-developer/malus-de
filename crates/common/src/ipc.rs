@@ -245,6 +245,8 @@ pub enum IpcMessage {
     SetControlCenterGlassRegions {
         regions: Vec<GlassRegion>,
     },
+    /// Notificación de cambio de idioma activo del entorno (`"system"`, `"es"`, `"en"`)
+    LanguageChanged { language: String },
 }
 
 /// Obtiene la ruta canónica del socket IPC Unix de Malus DE.

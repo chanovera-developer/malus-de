@@ -6,6 +6,7 @@ use gtk4::{
 };
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use malus_de_common::i18n::{t, t_for, tf, Language};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,15 +23,6 @@ const TAG_DOT_COLORS: [(f64, f64, f64); 7] = [
     (0.75, 0.35, 0.95), // Púrpura
     (0.56, 0.56, 0.58), // Gris
 ];
-
-fn is_spanish_locale() -> bool {
-    std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_lowercase()
-        .starts_with("es")
-}
 
 /// Determina si la ventana activa pertenece a la aplicación Branches.
 pub fn is_branches_app(app_id: Option<&str>, title: Option<&str>) -> bool {
@@ -52,44 +44,30 @@ pub fn is_branches_app(app_id: Option<&str>, title: Option<&str>) -> bool {
 }
 
 /// Títulos de las categorías de la barra de menús de Branches (Finder1..Finder7).
-pub fn branches_category_titles(es: bool) -> &'static [&'static str] {
-    if es {
-        &[
-            "Archivo",
-            "Edición",
-            "Visualización",
-            "Ir",
-            "Ventana",
-            "Ayuda",
-        ]
-    } else {
-        &["File", "Edit", "View", "Go", "Window", "Help"]
-    }
+pub fn branches_category_titles(es: bool) -> [&'static str; 6] {
+    let lang = if es { Language::Es } else { Language::En };
+    [
+        t_for(lang, "branches_menu.cat_file"),
+        t_for(lang, "branches_menu.cat_edit"),
+        t_for(lang, "branches_menu.cat_view"),
+        t_for(lang, "branches_menu.cat_go"),
+        t_for(lang, "branches_menu.cat_window"),
+        t_for(lang, "branches_menu.cat_help"),
+    ]
 }
 
 /// Etiquetas esperadas en el menú de aplicación «Branches» (Finder1.png).
 pub fn branches_app_menu_labels(es: bool) -> [&'static str; 7] {
-    if es {
-        [
-            "Acerca de Branches",
-            "Configuración...",
-            "Vaciar basurero...",
-            "Servicios",
-            "Ocultar Branches",
-            "Ocultar otros",
-            "Mostrar todo",
-        ]
-    } else {
-        [
-            "About Branches",
-            "Settings...",
-            "Empty Trash...",
-            "Services",
-            "Hide Branches",
-            "Hide Others",
-            "Show All",
-        ]
-    }
+    let lang = if es { Language::Es } else { Language::En };
+    [
+        t_for(lang, "branches_menu.app_about"),
+        t_for(lang, "branches_menu.app_settings"),
+        t_for(lang, "branches_menu.app_empty_trash"),
+        t_for(lang, "branches_menu.app_services"),
+        t_for(lang, "branches_menu.app_hide"),
+        t_for(lang, "branches_menu.app_hide_others"),
+        t_for(lang, "branches_menu.app_show_all"),
+    ]
 }
 
 fn create_divider() -> Separator {
@@ -395,24 +373,12 @@ fn trash_base_dir() -> PathBuf {
 }
 
 fn show_about_branches_dialog() {
-    let es = is_spanish_locale();
-    let comments = if es {
-        "Explorador de archivos nativo de Malus DE, diseñado con estética Liquid Glass y flujo de trabajo estilo macOS."
-    } else {
-        "Native file manager for Malus DE, crafted with Liquid Glass aesthetics and macOS-style workflow."
-    };
-    let dev = if es {
-        "Equipo Malus DE"
-    } else {
-        "Malus DE Team"
-    };
-
     let about = adw::AboutDialog::builder()
         .application_name("Branches")
         .application_icon("system-file-manager")
         .version("0.1.0-alpha")
-        .developer_name(dev)
-        .comments(comments)
+        .developer_name(t("branches_menu.about_developer"))
+        .comments(t("branches_menu.about_comments"))
         .website("https://github.com/cristian/malus-de")
         .issue_url("https://github.com/cristian/malus-de/issues")
         .license_type(gtk4::License::Gpl30)
@@ -435,15 +401,10 @@ fn show_branches_settings_dialog() {
         return;
     }
 
-    let es = is_spanish_locale();
     let cfg = malus_de_common::config::BranchesConfig::load();
 
     let win = Window::builder()
-        .title(if es {
-            "Configuración de Branches"
-        } else {
-            "Branches Settings"
-        })
+        .title(t("branches_menu.settings_title"))
         .default_width(360)
         .resizable(false)
         .build();
@@ -498,7 +459,7 @@ fn show_branches_settings_dialog() {
 
     add_slider(
         &vbox,
-        if es { "Tamaño de los íconos" } else { "Icon Size" },
+        t("branches_menu.settings_icon_size"),
         malus_de_common::config::BranchesConfig::MIN_ICON_SIZE as f64,
         malus_de_common::config::BranchesConfig::MAX_ICON_SIZE as f64,
         4.0,
@@ -512,11 +473,7 @@ fn show_branches_settings_dialog() {
 
     add_slider(
         &vbox,
-        if es {
-            "Espacio en la cuadrícula"
-        } else {
-            "Grid Spacing"
-        },
+        t("branches_menu.settings_grid_spacing"),
         malus_de_common::config::BranchesConfig::MIN_GRID_SPACING as f64,
         malus_de_common::config::BranchesConfig::MAX_GRID_SPACING as f64,
         2.0,
@@ -530,7 +487,7 @@ fn show_branches_settings_dialog() {
 
     add_slider(
         &vbox,
-        if es { "Tamaño de lista" } else { "List Icon Size" },
+        t("branches_menu.settings_list_icon_size"),
         malus_de_common::config::BranchesConfig::MIN_LIST_ICON_SIZE as f64,
         malus_de_common::config::BranchesConfig::MAX_LIST_ICON_SIZE as f64,
         2.0,
@@ -545,11 +502,7 @@ fn show_branches_settings_dialog() {
     let hidden_row = GtkBox::new(Orientation::Horizontal, 8);
     hidden_row.append(
         &Label::builder()
-            .label(if es {
-                "Mostrar archivos ocultos"
-            } else {
-                "Show Hidden Files"
-            })
+            .label(t("branches_menu.settings_show_hidden"))
             .halign(Align::Start)
             .hexpand(true)
             .build(),
@@ -581,7 +534,6 @@ fn show_branches_settings_dialog() {
 }
 
 fn confirm_and_empty_trash() {
-    let es = is_spanish_locale();
     let base = trash_base_dir();
     let files_dir = base.join("files");
     let count = std::fs::read_dir(&files_dir)
@@ -593,30 +545,16 @@ fn confirm_and_empty_trash() {
         return;
     }
 
-    let heading = if es {
-        "¿Seguro que quieres eliminar permanentemente los elementos del basurero?"
-    } else {
-        "Are you sure you want to permanently erase the items in the Trash?"
-    };
-    let body = if es {
-        format!("No podrás deshacer esta acción ({count} elemento(s) en el basurero).")
-    } else {
-        format!("You can't undo this action ({count} item(s) in the Trash).")
-    };
+    let count_str = count.to_string();
+    let heading = t("branches_menu.empty_trash_heading");
+    let body = tf("branches_menu.empty_trash_body", &[("count", &count_str)]);
 
     let dialog = adw::AlertDialog::builder()
         .heading(heading)
         .body(&body)
         .build();
-    dialog.add_response("cancel", if es { "Cancelar" } else { "Cancel" });
-    dialog.add_response(
-        "empty",
-        if es {
-            "Vaciar basurero"
-        } else {
-            "Empty Trash"
-        },
-    );
+    dialog.add_response("cancel", t("branches_menu.empty_trash_cancel"));
+    dialog.add_response("empty", t("branches_menu.empty_trash_confirm"));
     dialog.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("empty"));
     dialog.set_close_response("cancel");
@@ -663,8 +601,7 @@ pub fn populate_branches_app_menu(
     content_box: &GtkBox,
     tracked_submenus: &Rc<RefCell<Vec<Popover>>>,
 ) {
-    let es = is_spanish_locale();
-    let labels = branches_app_menu_labels(es);
+    let labels = branches_app_menu_labels(malus_de_common::is_spanish_locale());
     content_box.set_width_request(254);
 
     // 1. Acerca de Branches
@@ -732,11 +669,7 @@ pub fn populate_branches_app_menu(
         .build();
     let no_services_btn = create_menu_item(
         None,
-        if es {
-            "No se pueden aplicar servicios"
-        } else {
-            "No Services Apply"
-        },
+        t("branches_menu.no_services_apply"),
         None,
         false,
         false,
@@ -745,11 +678,7 @@ pub fn populate_branches_app_menu(
     services_box.append(&create_divider());
     let services_settings_btn = create_menu_item(
         None,
-        if es {
-            "Configuración de Servicios..."
-        } else {
-            "Services Settings..."
-        },
+        t("branches_menu.services_settings"),
         None,
         false,
         true,
@@ -880,30 +809,25 @@ fn create_tag_dots_row() -> GtkBox {
 /// Construye las 6 categorías de menú de Branches en la barra superior (`Finder2.png`..`Finder7.png`):
 /// Archivo, Edición, Visualización, Ir, Ventana y Ayuda.
 pub fn render_branches_category_menus(menus_container: &GtkBox) {
-    let es = is_spanish_locale();
-    let titles = branches_category_titles(es);
+    let titles = branches_category_titles(malus_de_common::is_spanish_locale());
 
-    menus_container.append(&build_file_menu(titles[0], es));
-    menus_container.append(&build_edit_menu(titles[1], es));
-    menus_container.append(&build_view_menu(titles[2], es));
-    menus_container.append(&build_go_menu(titles[3], es));
-    menus_container.append(&build_window_menu(titles[4], es));
-    menus_container.append(&build_help_menu(titles[5], es));
+    menus_container.append(&build_file_menu(titles[0]));
+    menus_container.append(&build_edit_menu(titles[1]));
+    menus_container.append(&build_view_menu(titles[2]));
+    menus_container.append(&build_go_menu(titles[3]));
+    menus_container.append(&build_window_menu(titles[4]));
+    menus_container.append(&build_help_menu(titles[5]));
 }
 
 // =========================================================================
 // 1. Archivo (Finder2.png)
 // =========================================================================
-fn build_file_menu(title: &str, es: bool) -> MenuButton {
+fn build_file_menu(title: &str) -> MenuButton {
     let (menu_btn, popover, menu_box) = create_category_menu_button(title, 286);
 
     let new_win = create_menu_item(
         None,
-        if es {
-            "Nueva ventana de Branches"
-        } else {
-            "New Branches Window"
-        },
+        t("branches_menu.file_new_window"),
         Some("⌘N"),
         false,
         true,
@@ -919,18 +843,14 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es { "Nueva carpeta" } else { "New Folder" },
+        t("branches_menu.file_new_folder"),
         Some("⇧⌘N"),
         false,
         true,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Nueva carpeta con la selección"
-        } else {
-            "New Folder with Selection"
-        },
+        t("branches_menu.file_new_folder_selection"),
         Some("⌃⌘N"),
         false,
         false,
@@ -938,11 +858,7 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     let smart_folder = create_menu_item(
         None,
-        if es {
-            "Nueva carpeta inteligente"
-        } else {
-            "New Smart Folder"
-        },
+        t("branches_menu.file_new_smart_folder"),
         None,
         false,
         true,
@@ -958,21 +874,21 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es { "Nueva pestaña" } else { "New Tab" },
+        t("branches_menu.file_new_tab"),
         Some("⌘T"),
         false,
         true,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Abrir" } else { "Open" },
+        t("branches_menu.file_open"),
         Some("⌘O"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Abrir con" } else { "Open With" },
+        t("branches_menu.file_open_with"),
         None,
         true,
         false,
@@ -980,11 +896,7 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     let close_win = create_menu_item(
         None,
-        if es {
-            "Cerrar ventana"
-        } else {
-            "Close Window"
-        },
+        t("branches_menu.file_close_window"),
         Some("⌘W"),
         false,
         true,
@@ -1004,46 +916,42 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Obtener información"
-        } else {
-            "Get Info"
-        },
+        t("branches_menu.file_get_info"),
         Some("⌘I"),
         false,
         true,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Renombrar" } else { "Rename" },
+        t("branches_menu.file_rename"),
         None,
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Comprimir" } else { "Compress" },
+        t("branches_menu.file_compress"),
         None,
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Duplicar" } else { "Duplicate" },
+        t("branches_menu.file_duplicate"),
         Some("⌘D"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Crear alias" } else { "Make Alias" },
+        t("branches_menu.file_make_alias"),
         Some("⌃⌘A"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Vista rápida" } else { "Quick Look" },
+        t("branches_menu.file_quick_look"),
         Some("⌘Y"),
         false,
         false,
@@ -1053,18 +961,14 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         Some("document-send-symbolic"),
-        if es { "Compartir..." } else { "Share..." },
+        t("branches_menu.file_share"),
         None,
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         Some("system-users-symbolic"),
-        if es {
-            "Administrar archivo compartido..."
-        } else {
-            "Manage Shared File..."
-        },
+        t("branches_menu.file_manage_shared"),
         None,
         false,
         false,
@@ -1074,22 +978,14 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar original"
-        } else {
-            "Show Original"
-        },
+        t("branches_menu.file_show_original"),
         Some("⌘R"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Agregar al Dock"
-        } else {
-            "Add to Dock"
-        },
+        t("branches_menu.file_add_to_dock"),
         Some("⌃⇧⌘T"),
         false,
         false,
@@ -1099,18 +995,14 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         Some("user-trash-symbolic"),
-        if es {
-            "Transferir al basurero"
-        } else {
-            "Move to Trash"
-        },
+        t("branches_menu.file_move_to_trash"),
         Some("⌘⌫"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         Some("media-eject-symbolic"),
-        if es { "Expulsar" } else { "Eject" },
+        t("branches_menu.file_eject"),
         Some("⌘E"),
         false,
         false,
@@ -1121,7 +1013,7 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
     menu_box.append(&create_tag_dots_row());
     menu_box.append(&create_menu_item(
         Some("tag-symbolic"),
-        if es { "Etiquetas..." } else { "Tags..." },
+        t("branches_menu.file_tags"),
         None,
         false,
         false,
@@ -1131,7 +1023,7 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         Some("document-print-symbolic"),
-        if es { "Imprimir" } else { "Print" },
+        t("branches_menu.file_print"),
         Some("⌘P"),
         false,
         false,
@@ -1144,13 +1036,13 @@ fn build_file_menu(title: &str, es: bool) -> MenuButton {
 // =========================================================================
 // 2. Edición (Finder3.png)
 // =========================================================================
-fn build_edit_menu(title: &str, es: bool) -> MenuButton {
+fn build_edit_menu(title: &str) -> MenuButton {
     let (menu_btn, popover, menu_box) = create_category_menu_button(title, 266);
     let submenus: Rc<RefCell<Vec<Popover>>> = Rc::new(RefCell::new(Vec::new()));
 
     let undo_btn = create_menu_item(
         None,
-        if es { "Deshacer" } else { "Undo" },
+        t("branches_menu.edit_undo"),
         Some("⌘Z"),
         false,
         true,
@@ -1160,7 +1052,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es { "Rehacer" } else { "Redo" },
+        t("branches_menu.edit_redo"),
         Some("⇧⌘Z"),
         false,
         false,
@@ -1170,21 +1062,21 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es { "Cortar" } else { "Cut" },
+        t("branches_menu.edit_cut"),
         Some("⌘X"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Copiar" } else { "Copy" },
+        t("branches_menu.edit_copy"),
         Some("⌘C"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Pegar" } else { "Paste" },
+        t("branches_menu.edit_paste"),
         Some("⌘V"),
         false,
         false,
@@ -1192,11 +1084,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     let select_all_btn = create_menu_item(
         None,
-        if es {
-            "Seleccionar todo"
-        } else {
-            "Select All"
-        },
+        t("branches_menu.edit_select_all"),
         Some("⌘A"),
         false,
         true,
@@ -1208,11 +1096,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     let clip_btn = create_menu_item(
         None,
-        if es {
-            "Mostrar portapapeles"
-        } else {
-            "Show Clipboard"
-        },
+        t("branches_menu.edit_show_clipboard"),
         None,
         false,
         true,
@@ -1233,7 +1117,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     let find_btn = create_menu_item(
         Some("system-search-symbolic"),
-        if es { "Buscar" } else { "Find" },
+        t("branches_menu.edit_find"),
         Some("⌘F"),
         false,
         true,
@@ -1254,11 +1138,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     let writing_btn = create_menu_item(
         None,
-        if es {
-            "Herramientas de escritura"
-        } else {
-            "Writing Tools"
-        },
+        t("branches_menu.edit_writing_tools"),
         None,
         true,
         true,
@@ -1272,11 +1152,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
         .build();
     writing_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar herramientas de escritura"
-        } else {
-            "Show Writing Tools"
-        },
+        t("branches_menu.edit_show_writing_tools"),
         None,
         false,
         false,
@@ -1288,7 +1164,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     let autofill_btn = create_menu_item(
         Some("input-keyboard-symbolic"),
-        if es { "Autorrelleno" } else { "AutoFill" },
+        t("branches_menu.edit_autofill"),
         None,
         true,
         true,
@@ -1302,14 +1178,14 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
         .build();
     autofill_box.append(&create_menu_item(
         None,
-        if es { "Contactos..." } else { "Contacts..." },
+        t("branches_menu.edit_contacts"),
         None,
         false,
         false,
     ));
     autofill_box.append(&create_menu_item(
         None,
-        if es { "Contraseñas..." } else { "Passwords..." },
+        t("branches_menu.edit_passwords"),
         None,
         false,
         false,
@@ -1319,11 +1195,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     let dictation_btn = create_trailing_glyph_menu_item(
         Some("audio-input-microphone-symbolic"),
-        if es {
-            "Iniciar dictado..."
-        } else {
-            "Start Dictation..."
-        },
+        t("branches_menu.edit_start_dictation"),
         "🎙",
         true,
     );
@@ -1332,11 +1204,7 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 
     let emoji_btn = create_trailing_glyph_menu_item(
         Some("face-smile-symbolic"),
-        if es {
-            "Emojis y símbolos"
-        } else {
-            "Emoji & Symbols"
-        },
+        t("branches_menu.edit_emoji_symbols"),
         "🌐",
         true,
     );
@@ -1359,35 +1227,17 @@ fn build_edit_menu(title: &str, es: bool) -> MenuButton {
 // =========================================================================
 // 3. Visualización (Finder4.png)
 // =========================================================================
-fn build_view_menu(title: &str, es: bool) -> MenuButton {
+fn build_view_menu(title: &str) -> MenuButton {
     let (menu_btn, popover, menu_box) = create_category_menu_button(title, 294);
     let submenus: Rc<RefCell<Vec<Popover>>> = Rc::new(RefCell::new(Vec::new()));
 
-    for (checked, icon, label_es, label_en, shortcut) in [
-        (false, "view-grid-symbolic", "Como íconos", "as Icons", "⌘1"),
-        (true, "view-list-symbolic", "Como lista", "as List", "⌘2"),
-        (
-            false,
-            "view-dual-symbolic",
-            "Como columnas",
-            "as Columns",
-            "⌘3",
-        ),
-        (
-            false,
-            "view-paged-symbolic",
-            "Como galería",
-            "as Gallery",
-            "⌘4",
-        ),
+    for (checked, icon, key, shortcut) in [
+        (false, "view-grid-symbolic", "branches_menu.view_as_icons", "⌘1"),
+        (true, "view-list-symbolic", "branches_menu.view_as_list", "⌘2"),
+        (false, "view-dual-symbolic", "branches_menu.view_as_columns", "⌘3"),
+        (false, "view-paged-symbolic", "branches_menu.view_as_gallery", "⌘4"),
     ] {
-        let btn = create_check_menu_item(
-            checked,
-            Some(icon),
-            if es { label_es } else { label_en },
-            Some(shortcut),
-            true,
-        );
+        let btn = create_check_menu_item(checked, Some(icon), t(key), Some(shortcut), true);
         close_submenus_on_hover(&btn, &submenus);
         menu_box.append(&btn);
     }
@@ -1396,7 +1246,7 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     let stack_btn = create_menu_item(
         None,
-        if es { "Apilar" } else { "Use Stacks" },
+        t("branches_menu.view_use_stacks"),
         Some("⌃⌘0"),
         false,
         true,
@@ -1406,7 +1256,7 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     let sort_btn = create_menu_item(
         None,
-        if es { "Ordenar por" } else { "Sort By" },
+        t("branches_menu.view_sort_by"),
         None,
         true,
         true,
@@ -1418,30 +1268,24 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
         .margin_top(2)
         .margin_bottom(2)
         .build();
-    for (es_lbl, en_lbl) in [
-        ("Ninguno", "None"),
-        ("Nombre", "Name"),
-        ("Tipo", "Kind"),
-        ("Fecha de apertura", "Date Last Opened"),
-        ("Fecha de creación", "Date Created"),
-        ("Fecha de modificación", "Date Modified"),
-        ("Tamaño", "Size"),
-        ("Etiquetas", "Tags"),
+    for key in [
+        "branches_menu.sort_none",
+        "branches_menu.sort_name",
+        "branches_menu.sort_kind",
+        "branches_menu.sort_date_opened",
+        "branches_menu.sort_date_created",
+        "branches_menu.sort_date_modified",
+        "branches_menu.sort_size",
+        "branches_menu.sort_tags",
     ] {
-        sort_box.append(&create_menu_item(
-            None,
-            if es { es_lbl } else { en_lbl },
-            None,
-            false,
-            true,
-        ));
+        sort_box.append(&create_menu_item(None, t(key), None, false, true));
     }
     menu_box.append(&sort_btn);
     attach_cascading_submenu(&popover, &menu_box, &sort_btn, &sort_box, &submenus);
 
     let clean_up_btn = create_menu_item(
         None,
-        if es { "Alinear" } else { "Clean Up" },
+        t("branches_menu.view_clean_up"),
         None,
         false,
         true,
@@ -1451,7 +1295,7 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     let clean_up_by_btn = create_menu_item(
         None,
-        if es { "Alinear por" } else { "Clean Up By" },
+        t("branches_menu.view_clean_up_by"),
         None,
         true,
         true,
@@ -1463,21 +1307,15 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
         .margin_top(2)
         .margin_bottom(2)
         .build();
-    for (es_lbl, en_lbl) in [
-        ("Nombre", "Name"),
-        ("Tipo", "Kind"),
-        ("Fecha de modificación", "Date Modified"),
-        ("Fecha de creación", "Date Created"),
-        ("Tamaño", "Size"),
-        ("Etiquetas", "Tags"),
+    for key in [
+        "branches_menu.sort_name",
+        "branches_menu.sort_kind",
+        "branches_menu.sort_date_modified",
+        "branches_menu.sort_date_created",
+        "branches_menu.sort_size",
+        "branches_menu.sort_tags",
     ] {
-        clean_by_box.append(&create_menu_item(
-            None,
-            if es { es_lbl } else { en_lbl },
-            None,
-            false,
-            true,
-        ));
+        clean_by_box.append(&create_menu_item(None, t(key), None, false, true));
     }
     menu_box.append(&clean_up_by_btn);
     attach_cascading_submenu(
@@ -1492,22 +1330,14 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar barra de pestañas"
-        } else {
-            "Show Tab Bar"
-        },
+        t("branches_menu.view_show_tab_bar"),
         Some("⇧⌘T"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar todas las pestañas"
-        } else {
-            "Show All Tabs"
-        },
+        t("branches_menu.view_show_all_tabs"),
         Some("⇧⌘¿"),
         false,
         false,
@@ -1517,22 +1347,14 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Ocultar barra lateral"
-        } else {
-            "Hide Sidebar"
-        },
+        t("branches_menu.view_hide_sidebar"),
         Some("⌃⌘S"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar vista previa"
-        } else {
-            "Show Preview"
-        },
+        t("branches_menu.view_show_preview"),
         Some("⇧⌘P"),
         false,
         false,
@@ -1542,33 +1364,21 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Ocultar barra de herramientas"
-        } else {
-            "Hide Toolbar"
-        },
+        t("branches_menu.view_hide_toolbar"),
         Some("⌥⌘T"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar barra de ruta"
-        } else {
-            "Show Path Bar"
-        },
+        t("branches_menu.view_show_path_bar"),
         Some("⌥⌘P"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar barra de estado"
-        } else {
-            "Show Status Bar"
-        },
+        t("branches_menu.view_show_status_bar"),
         Some("⌘'"),
         false,
         false,
@@ -1578,11 +1388,7 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Personalizar barra de herramientas..."
-        } else {
-            "Customize Toolbar..."
-        },
+        t("branches_menu.view_customize_toolbar"),
         None,
         false,
         false,
@@ -1592,11 +1398,7 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     let view_opts_btn = create_menu_item(
         None,
-        if es {
-            "Mostrar opciones de visualización"
-        } else {
-            "Show View Options"
-        },
+        t("branches_menu.view_show_view_options"),
         Some("⌘J"),
         false,
         true,
@@ -1613,11 +1415,7 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar opciones de vista previa"
-        } else {
-            "Show Preview Options"
-        },
+        t("branches_menu.view_show_preview_options"),
         None,
         false,
         false,
@@ -1627,11 +1425,7 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Ver en pantalla completa"
-        } else {
-            "Enter Full Screen"
-        },
+        t("branches_menu.view_enter_full_screen"),
         Some("🌐F"),
         false,
         false,
@@ -1644,7 +1438,7 @@ fn build_view_menu(title: &str, es: bool) -> MenuButton {
 // =========================================================================
 // 4. Ir (Finder5.png)
 // =========================================================================
-fn build_go_menu(title: &str, es: bool) -> MenuButton {
+fn build_go_menu(title: &str) -> MenuButton {
     let (menu_btn, popover, menu_box) = create_category_menu_button(title, 286);
     let submenus: Rc<RefCell<Vec<Popover>>> = Rc::new(RefCell::new(Vec::new()));
 
@@ -1658,14 +1452,14 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es { "Atrás" } else { "Back" },
+        t("branches_menu.go_back"),
         Some("⌘{"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Adelante" } else { "Forward" },
+        t("branches_menu.go_forward"),
         Some("⌘}"),
         false,
         false,
@@ -1673,11 +1467,7 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
 
     let enclosing_btn = create_menu_item(
         None,
-        if es {
-            "Seleccionar disco de arranque"
-        } else {
-            "Enclosing Folder"
-        },
+        t("branches_menu.go_enclosing_folder"),
         Some("⇧⌘▲"),
         false,
         true,
@@ -1694,101 +1484,83 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_divider());
 
-    let places: Vec<(&str, &str, &str, &str, String)> = vec![
+    let places: Vec<(&str, &str, &str, String)> = vec![
         (
             "document-open-recent-symbolic",
-            "Recientes",
-            "Recents",
+            "branches_menu.go_recents",
             "⇧⌘F",
             home.to_string_lossy().to_string(),
         ),
         (
             "folder-documents-symbolic",
-            "Documentos",
-            "Documents",
+            "branches_menu.go_documents",
             "⇧⌘O",
             docs_path.to_string_lossy().to_string(),
         ),
         (
             "user-desktop-symbolic",
-            "Escritorio",
-            "Desktop",
+            "branches_menu.go_desktop",
             "⇧⌘D",
             desktop_path.to_string_lossy().to_string(),
         ),
         (
             "folder-download-symbolic",
-            "Descargas",
-            "Downloads",
+            "branches_menu.go_downloads",
             "⌥⌘L",
             downloads_path.to_string_lossy().to_string(),
         ),
         (
             "user-home-symbolic",
-            "Inicio",
-            "Home",
+            "branches_menu.go_home",
             "⇧⌘H",
             home.to_string_lossy().to_string(),
         ),
         (
             "computer-symbolic",
-            "Computadora",
-            "Computer",
+            "branches_menu.go_computer",
             "⇧⌘C",
             "/".to_string(),
         ),
         (
             "network-wireless-symbolic",
-            "AirDrop",
-            "AirDrop",
+            "branches_menu.go_airdrop",
             "⇧⌘R",
             home.to_string_lossy().to_string(),
         ),
         (
             "network-workgroup-symbolic",
-            "Red",
-            "Network",
+            "branches_menu.go_network",
             "⇧⌘K",
             "/mnt".to_string(),
         ),
         (
             "weather-overcast-symbolic",
-            "Nube",
-            "Cloud Drive",
+            "branches_menu.go_cloud_drive",
             "⇧⌘I",
             home.to_string_lossy().to_string(),
         ),
         (
             "system-users-symbolic",
-            "Compartido",
-            "Shared",
+            "branches_menu.go_shared",
             "⇧⌘S",
             public_path.to_string_lossy().to_string(),
         ),
         (
             "apple-appstore-symbolic",
-            "Aplicaciones",
-            "Applications",
+            "branches_menu.go_applications",
             "⇧⌘A",
             "applications://".to_string(),
         ),
         (
             "applications-utilities-symbolic",
-            "Utilidades",
-            "Utilities",
+            "branches_menu.go_utilities",
             "⇧⌘U",
             "applications://".to_string(),
         ),
     ];
 
-    for (icon, label_es, label_en, shortcut, target) in places {
-        let btn = create_menu_item(
-            Some(icon),
-            if es { label_es } else { label_en },
-            Some(shortcut),
-            false,
-            true,
-        );
+    for (icon, key, shortcut, target) in places {
+        let btn = create_menu_item(Some(icon), t(key), Some(shortcut), false, true);
         close_submenus_on_hover(&btn, &submenus);
         let pop = popover.clone();
         btn.connect_clicked(move |_| {
@@ -1802,11 +1574,7 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
 
     let recent_folders_btn = create_menu_item(
         None,
-        if es {
-            "Carpetas recientes"
-        } else {
-            "Recent Folders"
-        },
+        t("branches_menu.go_recent_folders"),
         None,
         true,
         true,
@@ -1828,20 +1596,20 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
     );
 
     for (icon, lbl, path) in [
-        ("user-home-symbolic", if es { "Inicio" } else { "Home" }, home),
+        ("user-home-symbolic", t("branches_menu.go_home"), home),
         (
             "folder-documents-symbolic",
-            if es { "Documentos" } else { "Documents" },
+            t("branches_menu.go_documents"),
             docs_path,
         ),
         (
             "folder-download-symbolic",
-            if es { "Descargas" } else { "Downloads" },
+            t("branches_menu.go_downloads"),
             downloads_path,
         ),
         (
             "user-desktop-symbolic",
-            if es { "Escritorio" } else { "Desktop" },
+            t("branches_menu.go_desktop"),
             desktop_path,
         ),
     ] {
@@ -1858,7 +1626,7 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
     recent_box.append(&create_divider());
     recent_box.append(&create_menu_item(
         None,
-        if es { "Borrar menú" } else { "Clear Menu" },
+        t("branches_menu.go_clear_menu"),
         None,
         false,
         false,
@@ -1868,11 +1636,7 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
 
     let go_folder_btn = create_menu_item(
         None,
-        if es {
-            "Ir a la carpeta..."
-        } else {
-            "Go to Folder..."
-        },
+        t("branches_menu.go_to_folder"),
         Some("⇧⌘G"),
         false,
         true,
@@ -1882,11 +1646,7 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
 
     let connect_srv_btn = create_menu_item(
         None,
-        if es {
-            "Conectarse al servidor..."
-        } else {
-            "Connect to Server..."
-        },
+        t("branches_menu.go_connect_server"),
         Some("⌘K"),
         false,
         true,
@@ -1901,13 +1661,13 @@ fn build_go_menu(title: &str, es: bool) -> MenuButton {
 // =========================================================================
 // 5. Ventana (Finder6.png)
 // =========================================================================
-fn build_window_menu(title: &str, es: bool) -> MenuButton {
+fn build_window_menu(title: &str) -> MenuButton {
     let (menu_btn, popover, menu_box) = create_category_menu_button(title, 286);
     let submenus: Rc<RefCell<Vec<Popover>>> = Rc::new(RefCell::new(Vec::new()));
 
     let min_btn = create_menu_item(
         None,
-        if es { "Minimizar" } else { "Minimize" },
+        t("branches_menu.win_minimize"),
         Some("⌘M"),
         false,
         true,
@@ -1926,21 +1686,21 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es { "Maximizar" } else { "Zoom" },
+        t("branches_menu.win_zoom"),
         None,
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Rellenar" } else { "Fill" },
+        t("branches_menu.win_fill"),
         Some("⌃🌐F"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es { "Centrar" } else { "Center" },
+        t("branches_menu.win_center"),
         Some("⌃🌐C"),
         false,
         false,
@@ -1950,11 +1710,7 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 
     let move_resize_btn = create_menu_item(
         Some("sidebar-show-right-symbolic"),
-        if es {
-            "Desplazar y redimensionar"
-        } else {
-            "Move & Resize"
-        },
+        t("branches_menu.win_move_resize"),
         None,
         true,
         true,
@@ -1974,13 +1730,13 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
         &move_resize_box,
         &submenus,
     );
-    for (es_lbl, en_lbl) in [
-        ("Izquierda", "Left"),
-        ("Derecha", "Right"),
-        ("Arriba", "Top"),
-        ("Abajo", "Bottom"),
+    for key in [
+        "branches_menu.win_left",
+        "branches_menu.win_right",
+        "branches_menu.win_top",
+        "branches_menu.win_bottom",
     ] {
-        let item = create_menu_item(None, if es { es_lbl } else { en_lbl }, None, false, true);
+        let item = create_menu_item(None, t(key), None, false, true);
         let sub_c = move_sub.clone();
         let pop_c = popover.clone();
         item.connect_clicked(move |_| {
@@ -1994,11 +1750,7 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         Some("view-dual-symbolic"),
-        if es {
-            "Ventana en pantalla completa"
-        } else {
-            "Full Screen Tile"
-        },
+        t("branches_menu.win_fullscreen_tile"),
         None,
         true,
         false,
@@ -2008,11 +1760,7 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 
     let bring_front_btn = create_menu_item(
         None,
-        if es {
-            "Traer todo al frente"
-        } else {
-            "Bring All to Front"
-        },
+        t("branches_menu.win_bring_all_front"),
         None,
         false,
         true,
@@ -2033,11 +1781,7 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 
     let cycle_btn = create_menu_item(
         None,
-        if es {
-            "Recorrer ventanas"
-        } else {
-            "Cycle Through Windows"
-        },
+        t("branches_menu.win_cycle_windows"),
         Some("⌘<"),
         false,
         true,
@@ -2047,11 +1791,7 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Quitar ventana del conjunto"
-        } else {
-            "Remove Window from Set"
-        },
+        t("branches_menu.win_remove_from_set"),
         None,
         false,
         false,
@@ -2061,44 +1801,28 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar pestaña anterior"
-        } else {
-            "Show Previous Tab"
-        },
+        t("branches_menu.win_prev_tab"),
         Some("⌃⇧⇥"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar pestaña siguiente"
-        } else {
-            "Show Next Tab"
-        },
+        t("branches_menu.win_next_tab"),
         Some("⌃⇥"),
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mover pestaña a una ventana nueva"
-        } else {
-            "Move Tab to New Window"
-        },
+        t("branches_menu.win_move_tab_new_win"),
         None,
         false,
         false,
     ));
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Unir todas las ventanas"
-        } else {
-            "Merge All Windows"
-        },
+        t("branches_menu.win_merge_all_windows"),
         None,
         false,
         false,
@@ -2108,11 +1832,7 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 
     menu_box.append(&create_menu_item(
         None,
-        if es {
-            "Mostrar ventana de progreso"
-        } else {
-            "Show Progress Window"
-        },
+        t("branches_menu.win_show_progress"),
         None,
         false,
         false,
@@ -2125,11 +1845,11 @@ fn build_window_menu(title: &str, es: bool) -> MenuButton {
 // =========================================================================
 // 6. Ayuda (Finder7.png)
 // =========================================================================
-fn build_help_menu(title: &str, es: bool) -> MenuButton {
+fn build_help_menu(title: &str) -> MenuButton {
     let (menu_btn, popover, menu_box) = create_category_menu_button(title, 286);
 
     let search_entry = SearchEntry::builder()
-        .placeholder_text(if es { "Buscar" } else { "Search" })
+        .placeholder_text(t("branches_menu.help_search_placeholder"))
         .css_classes(["help-menu-search"])
         .hexpand(true)
         .margin_top(2)
@@ -2151,11 +1871,7 @@ fn build_help_menu(title: &str, es: bool) -> MenuButton {
 
     let manual_btn = create_menu_item(
         Some("help-contents-symbolic"),
-        if es {
-            "Manual de uso de Malus DE"
-        } else {
-            "Malus DE User Guide"
-        },
+        t("branches_menu.help_user_guide"),
         Some("⌘?"),
         false,
         true,
@@ -2171,11 +1887,7 @@ fn build_help_menu(title: &str, es: bool) -> MenuButton {
 
     let tips_btn = create_menu_item(
         Some("weather-clear-symbolic"),
-        if es {
-            "Consejos para Malus DE"
-        } else {
-            "Tips for Malus DE"
-        },
+        t("branches_menu.help_tips"),
         None,
         false,
         true,

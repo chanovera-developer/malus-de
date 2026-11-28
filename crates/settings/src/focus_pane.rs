@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use malus_de_common::i18n::{t, tf};
 use gtk4::{
     Align, Box as GtkBox, Button, Entry, Image, Label, MenuButton, Orientation, PolicyType,
     Popover, ScrolledWindow, Stack,
@@ -19,7 +20,6 @@ use crate::wifi_pane::{
 pub const FOCUS_PANEL_ID: &str = "focus";
 pub const FOCUS_DETAIL_SUBPANEL_ID: &str = "focus-detail";
 pub const FOCUS_STATUS_SUBPANEL_ID: &str = "focus-status";
-pub const FOCUS_PANEL_TITLE: &str = "Enfoque";
 
 const COLOR_PRESETS: [(&str, &str, (f64, f64, f64), (f64, f64, f64)); 6] = [
     ("indigo", "Índigo", (0.37, 0.36, 0.90), (0.29, 0.27, 0.78)),
@@ -31,11 +31,11 @@ const COLOR_PRESETS: [(&str, &str, (f64, f64, f64), (f64, f64, f64)); 6] = [
 ];
 
 const QUICK_PRESETS: [(&str, &str, &str); 5] = [
-    ("Trabajo", "applications-office-symbolic", "blue"),
-    ("Personal", "avatar-default-symbolic", "purple"),
-    ("Sueño", "weather-clear-night-symbolic", "teal"),
-    ("Lectura", "accessories-dictionary-symbolic", "orange"),
-    ("Juegos", "input-gaming-symbolic", "green"),
+    ("settings_focus.preset_work", "applications-office-symbolic", "blue"),
+    ("settings_focus.preset_personal", "avatar-default-symbolic", "purple"),
+    ("settings_focus.preset_sleep", "weather-clear-night-symbolic", "teal"),
+    ("settings_focus.preset_reading", "accessories-dictionary-symbolic", "orange"),
+    ("settings_focus.preset_gaming", "input-gaming-symbolic", "green"),
 ];
 
 pub fn is_focus_subpanel(id: &str) -> bool {
@@ -83,15 +83,15 @@ pub fn create_focus_pane_loader(
         let cfg_t = cfg.clone();
         let sel_t = selected_mode_id.clone();
         Rc::new(move |id: &str| match id {
-            FOCUS_PANEL_ID => Some(FOCUS_PANEL_TITLE.to_string()),
-            FOCUS_STATUS_SUBPANEL_ID => Some("Estado de enfoque".to_string()),
+            FOCUS_PANEL_ID => Some(t("settings_focus.panel_title").to_string()),
+            FOCUS_STATUS_SUBPANEL_ID => Some(t("settings_focus.status_title").to_string()),
             FOCUS_DETAIL_SUBPANEL_ID => {
                 let target_id = sel_t.borrow().clone();
                 let title = cfg_t
                     .borrow()
                     .mode_by_id(&target_id)
                     .map(|m| m.name.clone())
-                    .unwrap_or_else(|| FOCUS_PANEL_TITLE.to_string());
+                    .unwrap_or_else(|| t("settings_focus.panel_title").to_string());
                 Some(title)
             }
             _ => None,
@@ -172,7 +172,7 @@ fn build_focus_main_pane(
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (add_wrap, add_btn) = make_squircle_button("Agregar enfoque...", false, None);
+    let (add_wrap, add_btn) = make_squircle_button(t("settings_focus.add_focus_btn"), false, None);
     let add_popover = Popover::builder()
         .has_arrow(false)
         .autohide(true)
@@ -206,7 +206,7 @@ fn build_focus_main_pane(
         .build();
     share_title_row.append(
         &Label::builder()
-            .label("Compartir entre dispositivos")
+            .label(t("settings_focus.share_across_devices"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -215,7 +215,7 @@ fn build_focus_main_pane(
     share_col.append(&share_title_row);
     share_col.append(
         &Label::builder()
-            .label("El modo de enfoque se comparte entre todos tus dispositivos, por lo que activarlo en uno lo activará en todos.")
+            .label(t("settings_focus.share_across_devices_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -254,7 +254,7 @@ fn build_focus_main_pane(
         .build();
     status_title_row.append(
         &Label::builder()
-            .label("Estado de enfoque")
+            .label(t("settings_focus.status_title"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -263,7 +263,7 @@ fn build_focus_main_pane(
     status_col.append(&status_title_row);
     status_col.append(
         &Label::builder()
-            .label("Cuando autorizas a una app, esta puede compartir que silenciaste las notificaciones cuando usas un enfoque.")
+            .label(t("settings_focus.status_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)
@@ -272,9 +272,9 @@ fn build_focus_main_pane(
     status_inner.append(&status_col);
     let status_val_lbl = Label::builder()
         .label(if cfg.borrow().share_focus_status {
-            "Activado"
+            t("settings_focus.state_on")
         } else {
-            "Desactivado"
+            t("settings_focus.state_off")
         })
         .css_classes(["card-section-sub"])
         .valign(Align::Center)
@@ -309,7 +309,7 @@ fn build_focus_main_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, _) = make_help_circle_button("Ayuda sobre Enfoque");
+    let (help_wrap, _) = make_help_circle_button(t("settings_focus.help_tooltip"));
     footer.append(&help_wrap);
     pane.append(&footer);
 
@@ -328,9 +328,9 @@ fn build_focus_main_pane(
             let conf = cfg_r.borrow().clone();
             share_sw_r.set_active(conf.share_across_devices);
             status_lbl_r.set_label(if conf.share_focus_status {
-                "Activado"
+                t("settings_focus.state_on")
             } else {
-                "Desactivado"
+                t("settings_focus.state_off")
             });
 
             let active_now_id = conf.active_mode_now().map(|m| m.id.clone());
@@ -370,7 +370,10 @@ fn build_focus_main_pane(
                 if mode.schedule.enabled {
                     text_col.append(
                         &Label::builder()
-                            .label(&format!("Horario: {}", mode.schedule.summary_label()))
+                            .label(&tf(
+                                "settings_focus.schedule_prefix",
+                                &[("schedule", &mode.schedule.summary_label())],
+                            ))
                             .css_classes(["card-section-sub"])
                             .xalign(0.0)
                             .build(),
@@ -381,7 +384,7 @@ fn build_focus_main_pane(
                 if active_now_id.as_deref() == Some(mode.id.as_str()) {
                     row.append(
                         &Label::builder()
-                            .label("Activado")
+                            .label(t("settings_focus.state_on"))
                             .css_classes(["card-section-sub"])
                             .valign(Align::Center)
                             .build(),
@@ -425,7 +428,7 @@ fn build_focus_main_pane(
             .build();
         pop_box.append(
             &Label::builder()
-                .label("Nuevo enfoque")
+                .label(t("settings_focus.new_focus"))
                 .css_classes(["wifi-section-title"])
                 .xalign(0.0)
                 .margin_start(6)
@@ -434,14 +437,14 @@ fn build_focus_main_pane(
         );
 
         let name_entry = Entry::builder()
-            .placeholder_text("Nombre personalizado...")
+            .placeholder_text(t("settings_focus.custom_name_placeholder"))
             .hexpand(true)
             .margin_start(4)
             .margin_end(4)
             .build();
         pop_box.append(&name_entry);
 
-        let (create_wrap, create_btn) = make_squircle_button("Crear enfoque", true, None);
+        let (create_wrap, create_btn) = make_squircle_button(t("settings_focus.create_focus_btn"), true, None);
         create_wrap.set_halign(Align::End);
         create_wrap.set_margin_end(4);
         create_wrap.set_margin_top(2);
@@ -475,7 +478,7 @@ fn build_focus_main_pane(
         pop_box.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
         pop_box.append(
             &Label::builder()
-                .label("Sugerencias")
+                .label(t("settings_focus.suggestions"))
                 .css_classes(["card-section-sub"])
                 .xalign(0.0)
                 .margin_start(6)
@@ -483,7 +486,8 @@ fn build_focus_main_pane(
                 .build(),
         );
 
-        for &(preset_name, preset_icon, preset_color) in &QUICK_PRESETS {
+        for &(preset_key, preset_icon, preset_color) in &QUICK_PRESETS {
+            let preset_name = t(preset_key);
             let (item_wrap, item_btn) = make_popover_action_row(preset_name, false, None);
             let cfg_c = cfg.clone();
             let sel_c = selected_mode_id.clone();
@@ -585,11 +589,11 @@ fn build_focus_detail_pane(
                 .build(),
         );
         let subtitle_text = if mode.id == "do-not-disturb" {
-            "Silencia las alertas y notificaciones mientras este enfoque esté activo."
+            t("settings_focus.subtitle_dnd")
         } else if mode.id == "reduce-interruptions" {
-            "Permite solo las notificaciones urgentes y las apps que autorices."
+            t("settings_focus.subtitle_reduce_interruptions")
         } else {
-            "Silencia notificaciones no permitidas mientras este enfoque esté activo."
+            t("settings_focus.subtitle_custom")
         };
         hdr_col.append(
             &Label::builder()
@@ -622,7 +626,7 @@ fn build_focus_detail_pane(
         // 2. Sección "Permitir notificaciones"
         pane_c.append(
             &Label::builder()
-                .label("Permitir notificaciones")
+                .label(t("settings_focus.section_allow_notifications"))
                 .css_classes(["wifi-section-title"])
                 .xalign(0.0)
                 .margin_top(4)
@@ -638,7 +642,7 @@ fn build_focus_detail_pane(
             .build();
         people_row.append(
             &Label::builder()
-                .label("Personas permitidas")
+                .label(t("settings_focus.allowed_people"))
                 .css_classes(["wifi-row-title"])
                 .xalign(0.0)
                 .hexpand(true)
@@ -648,7 +652,7 @@ fn build_focus_detail_pane(
         people_row.append(&make_pending_badge());
         people_row.append(
             &Label::builder()
-                .label("Ninguna")
+                .label(t("settings_focus.none_allowed"))
                 .css_classes(["card-section-sub"])
                 .valign(Align::Center)
                 .build(),
@@ -669,14 +673,14 @@ fn build_focus_detail_pane(
             .build();
         apps_hdr_col.append(
             &Label::builder()
-                .label("Apps permitidas")
+                .label(t("settings_focus.allowed_apps"))
                 .css_classes(["wifi-row-title"])
                 .xalign(0.0)
                 .build(),
         );
         apps_hdr_col.append(
             &Label::builder()
-                .label("Las notificaciones de estas apps se mostrarán aunque el enfoque esté activado.")
+                .label(t("settings_focus.allowed_apps_desc"))
                 .css_classes(["card-section-sub"])
                 .wrap(true)
                 .xalign(0.0)
@@ -706,7 +710,7 @@ fn build_focus_detail_pane(
                         .build();
                     empty.append(
                         &Label::builder()
-                            .label("Ninguna app permitida todavía.")
+                            .label(t("settings_focus.no_allowed_apps"))
                             .css_classes(["card-section-sub"])
                             .xalign(0.0)
                             .build(),
@@ -733,7 +737,7 @@ fn build_focus_detail_pane(
                     );
                     let rm_btn = Button::builder()
                         .icon_name("window-close-symbolic")
-                        .tooltip_text("Quitar app")
+                        .tooltip_text(t("settings_focus.remove_app_tooltip"))
                         .has_frame(false)
                         .css_classes(["flat"])
                         .valign(Align::Center)
@@ -762,7 +766,7 @@ fn build_focus_detail_pane(
             })
         };
 
-        let (add_app_wrap, add_app_btn) = make_squircle_button("Agregar app...", false, None);
+        let (add_app_wrap, add_app_btn) = make_squircle_button(t("settings_focus.add_app_btn"), false, None);
         let apps_pop = Popover::builder()
             .has_arrow(false)
             .autohide(true)
@@ -833,7 +837,7 @@ fn build_focus_detail_pane(
                 if added_count == 0 {
                     list.append(
                         &Label::builder()
-                            .label("Todas las apps ya están permitidas")
+                            .label(t("settings_focus.all_apps_allowed"))
                             .css_classes(["card-section-sub"])
                             .margin_top(6)
                             .margin_bottom(6)
@@ -856,7 +860,7 @@ fn build_focus_detail_pane(
         // 3. Sección "Opciones"
         pane_c.append(
             &Label::builder()
-                .label("Opciones")
+                .label(t("settings_focus.section_options"))
                 .css_classes(["wifi-section-title"])
                 .xalign(0.0)
                 .margin_top(4)
@@ -866,8 +870,8 @@ fn build_focus_detail_pane(
 
         // 3a. Permitir notificaciones urgentes (REAL)
         opts_card.append(&make_focus_switch_row(
-            "Permitir notificaciones urgentes",
-            Some("Las notificaciones marcadas como críticas se mostrarán inmediatamente."),
+            t("settings_focus.allow_urgent"),
+            Some(t("settings_focus.allow_urgent_desc")),
             mode.allow_urgent,
             false,
             {
@@ -886,8 +890,8 @@ fn build_focus_detail_pane(
 
         // 3b. Silenciar globos de notificación en el Dock (REAL)
         opts_card.append(&make_focus_switch_row(
-            "Ocultar globos de notificación en el Dock",
-            Some("Evita incrementar el contador rojo en los íconos de apps silenciadas."),
+            t("settings_focus.hide_dock_badges"),
+            Some(t("settings_focus.hide_dock_badges_desc")),
             mode.silence_badges,
             false,
             {
@@ -906,7 +910,7 @@ fn build_focus_detail_pane(
 
         // 3c. Atenuar pantalla bloqueada (Por implementar)
         opts_card.append(&make_focus_switch_row(
-            "Atenuar pantalla bloqueada",
+            t("settings_focus.dim_lock_screen"),
             None,
             mode.dim_lock_screen,
             true,
@@ -927,7 +931,7 @@ fn build_focus_detail_pane(
         // 4. Sección "Establecer horario" (REAL)
         pane_c.append(
             &Label::builder()
-                .label("Establecer horario")
+                .label(t("settings_focus.section_schedule"))
                 .css_classes(["wifi-section-title"])
                 .xalign(0.0)
                 .margin_top(4)
@@ -935,8 +939,8 @@ fn build_focus_detail_pane(
         );
         let sched_card = GtkBox::builder().orientation(Orientation::Vertical).build();
         sched_card.append(&make_focus_switch_row(
-            "Activar según horario",
-            Some("Activa automáticamente este enfoque dentro de la franja horaria indicada."),
+            t("settings_focus.enable_schedule"),
+            Some(t("settings_focus.enable_schedule_desc")),
             mode.schedule.enabled,
             false,
             {
@@ -963,7 +967,7 @@ fn build_focus_detail_pane(
             .build();
         times_row.append(
             &Label::builder()
-                .label("Desde")
+                .label(t("settings_focus.schedule_from"))
                 .css_classes(["wifi-row-title"])
                 .valign(Align::Center)
                 .build(),
@@ -996,7 +1000,7 @@ fn build_focus_detail_pane(
 
         times_row.append(
             &Label::builder()
-                .label("Hasta")
+                .label(t("settings_focus.schedule_to"))
                 .css_classes(["wifi-row-title"])
                 .margin_start(16)
                 .valign(Align::Center)
@@ -1048,7 +1052,7 @@ fn build_focus_detail_pane(
             .build();
         filter_title.append(
             &Label::builder()
-                .label("Filtros de enfoque")
+                .label(t("settings_focus.focus_filters"))
                 .css_classes(["wifi-row-title"])
                 .xalign(0.0)
                 .build(),
@@ -1057,7 +1061,7 @@ fn build_focus_detail_pane(
         filter_col.append(&filter_title);
         filter_col.append(
             &Label::builder()
-                .label("Personaliza cómo se comportan tus apps y el sistema al activar este enfoque.")
+                .label(t("settings_focus.focus_filters_desc"))
                 .css_classes(["card-section-sub"])
                 .wrap(true)
                 .xalign(0.0)
@@ -1074,7 +1078,7 @@ fn build_focus_detail_pane(
                 .halign(Align::End)
                 .margin_top(4)
                 .build();
-            let (del_wrap, del_btn) = make_squircle_button("Eliminar enfoque", false, None);
+            let (del_wrap, del_btn) = make_squircle_button(t("settings_focus.delete_focus_btn"), false, None);
             let c_del = cfg_c.clone();
             let id_del = mode.id.clone();
             let nav_del = nav_c.clone();
@@ -1129,7 +1133,7 @@ fn build_focus_status_pane(cfg: &Rc<RefCell<FocusConfig>>) -> (ScrolledWindow, R
         .build();
     title_row.append(
         &Label::builder()
-            .label("Compartir estado de enfoque")
+            .label(t("settings_focus.share_focus_status"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .build(),
@@ -1138,7 +1142,7 @@ fn build_focus_status_pane(cfg: &Rc<RefCell<FocusConfig>>) -> (ScrolledWindow, R
     col.append(&title_row);
     col.append(
         &Label::builder()
-            .label("Permite a las apps autorizadas mostrar a otras personas que tienes las notificaciones silenciadas.")
+            .label(t("settings_focus.share_focus_status_desc"))
             .css_classes(["card-section-sub"])
             .wrap(true)
             .xalign(0.0)

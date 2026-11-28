@@ -8,6 +8,7 @@ pub mod config;
 pub mod crash;
 #[cfg(feature = "gtk-ui")]
 pub mod folder_icon;
+pub mod i18n;
 #[cfg(feature = "gtk-ui")]
 pub mod icon_selection;
 pub mod ipc;
@@ -23,14 +24,9 @@ pub mod theme;
 pub mod video_thumb;
 pub mod wayland;
 
-/// Detecta si el locale activo del sistema corresponde a idioma español (`es_*`).
+/// Detecta si el idioma activo de Malus DE corresponde a español (`es`).
 pub fn is_spanish_locale() -> bool {
-    std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_lowercase()
-        .starts_with("es")
+    i18n::current_language() == i18n::Language::Es
 }
 
 fn drag_anchor_candidate_paths() -> Vec<std::path::PathBuf> {

@@ -1,5 +1,6 @@
 use gio::prelude::*;
 use gtk4::gdk::prelude::DisplayExt;
+use malus_de_common::i18n::{t, tf};
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -227,7 +228,7 @@ pub fn is_path_cut(path: &Path) -> bool {
 pub fn trash_item(path: &Path) -> Result<(), String> {
     let file = gio::File::for_path(path);
     file.trash(gio::Cancellable::NONE)
-        .map_err(|e| format!("Error al mover a papelera: {}", e))
+        .map_err(|e| tf("branches.jobs.err_trash", &[("error", &e.to_string())]))
 }
 
 /// Directorio base FreeDesktop de la Papelera (`$XDG_DATA_HOME/Trash` o `~/.local/share/Trash`).
@@ -321,16 +322,19 @@ pub fn parse_trash_info_in(trash_base: &Path, trash_item_path: &Path) -> Option<
 }
 
 pub fn restore_from_trash_in(trash_base: &Path, trash_item_path: &Path) -> Result<PathBuf, String> {
-    let info = parse_trash_info_in(trash_base, trash_item_path).ok_or_else(|| {
-        "No se encontró metadato .trashinfo para restaurar el elemento".to_string()
-    })?;
+    let info = parse_trash_info_in(trash_base, trash_item_path)
+        .ok_or_else(|| t("branches.jobs.err_trashinfo_missing").to_string())?;
     let mut target = info.original_path;
     let parent = target
         .parent()
-        .ok_or_else(|| "Ruta original inválida".to_string())?;
+        .ok_or_else(|| t("branches.jobs.err_invalid_original_path").to_string())?;
     if !parent.exists() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("No se pudo crear carpeta destino: {}", e))?;
+        fs::create_dir_all(parent).map_err(|e| {
+            tf(
+                "branches.jobs.err_create_dest_dir",
+                &[("error", &e.to_string())],
+            )
+        })?;
     }
     if target.exists() || target.symlink_metadata().is_ok() {
         target = unique_destination_for_copy(&target, parent)?;
@@ -346,7 +350,12 @@ pub fn restore_from_trash_in(trash_base: &Path, trash_item_path: &Path) -> Resul
             None,
         )
         .or_else(|_| fs::rename(trash_item_path, &target))
-        .map_err(|e| format!("Error al restaurar desde Papelera: {}", e))?;
+        .map_err(|e| {
+            tf(
+                "branches.jobs.err_restore_trash",
+                &[("error", &e.to_string())],
+            )
+        })?;
 
     if let Some(name) = trash_item_path.file_name().map(|n| n.to_string_lossy()) {
         let info_path = trash_base.join("info").join(format!("{}.trashinfo", name));
@@ -389,12 +398,26 @@ pub fn empty_trash() -> Result<usize, String> {
 
 /// Eliminar permanentemente (sin pasar por la papelera, limpiando también `.trashinfo` si existe)
 pub fn delete_permanent(path: &Path) -> Result<(), String> {
-    let meta = fs::symlink_metadata(path)
-        .map_err(|e| format!("No se pudo inspeccionar elemento a eliminar: {}", e))?;
+    let meta = fs::symlink_metadata(path).map_err(|e| {
+        tf(
+            "branches.jobs.err_inspect_delete",
+            &[("error", &e.to_string())],
+        )
+    })?;
     if meta.is_dir() && !meta.file_type().is_symlink() {
-        fs::remove_dir_all(path).map_err(|e| format!("Error al eliminar carpeta: {}", e))?;
+        fs::remove_dir_all(path).map_err(|e| {
+            tf(
+                "branches.jobs.err_delete_folder",
+                &[("error", &e.to_string())],
+            )
+        })?;
     } else {
-        fs::remove_file(path).map_err(|e| format!("Error al eliminar archivo: {}", e))?;
+        fs::remove_file(path).map_err(|e| {
+            tf(
+                "branches.jobs.err_delete_file",
+                &[("error", &e.to_string())],
+            )
+        })?;
     }
     if is_in_trash_dir(path) {
         if let Some(name) = path.file_name().map(|n| n.to_string_lossy()) {
@@ -411,7 +434,7 @@ pub fn delete_permanent(path: &Path) -> Result<(), String> {
 pub fn unique_destination_for_copy(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
     let file_name = src
         .file_name()
-        .ok_or_else(|| "Nombre de archivo inválido".to_string())?;
+        .ok_or_else(|| t("branches.jobs.err_invalid_filename").to_string())?;
     let is_dir = src
         .symlink_metadata()
         .map(|m| m.is_dir())
@@ -430,10 +453,11 @@ pub fn unique_destination_for_copy(src: &Path, dest_folder: &Path) -> Result<Pat
         )
     };
 
+    let copy_word = t("branches.jobs.copy_suffix");
     let mut counter = 2usize;
-    let mut dest = dest_folder.join(format!("{} copia{}", stem, ext));
+    let mut dest = dest_folder.join(format!("{} {}{}", stem, copy_word, ext));
     while dest.exists() || dest.symlink_metadata().is_ok() {
-        dest = dest_folder.join(format!("{} copia {}{}", stem, counter, ext));
+        dest = dest_folder.join(format!("{} {} {}{}", stem, copy_word, counter, ext));
         counter += 1;
     }
     Ok(dest)
@@ -443,7 +467,7 @@ pub fn unique_destination_for_copy(src: &Path, dest_folder: &Path) -> Result<Pat
 pub fn next_duplicate_path(path: &Path) -> Result<PathBuf, String> {
     let parent = path
         .parent()
-        .ok_or_else(|| "No se encontró directorio padre".to_string())?;
+        .ok_or_else(|| t("branches.jobs.err_no_parent_dir").to_string())?;
     unique_destination_for_copy(path, parent)
 }
 
@@ -455,7 +479,12 @@ pub fn duplicate_item(path: &Path) -> Result<PathBuf, String> {
     if path.is_dir() {
         copy_dir_recursive(path, &candidate)?;
     } else {
-        fs::copy(path, &candidate).map_err(|e| format!("Error al duplicar archivo: {}", e))?;
+        fs::copy(path, &candidate).map_err(|e| {
+            tf(
+                "branches.jobs.err_duplicate_file",
+                &[("error", &e.to_string())],
+            )
+        })?;
     }
 
     Ok(candidate)
@@ -465,7 +494,7 @@ pub fn duplicate_item(path: &Path) -> Result<PathBuf, String> {
 fn unique_destination_in_folder(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
     let file_name = src
         .file_name()
-        .ok_or_else(|| "Nombre de archivo inválido".to_string())?;
+        .ok_or_else(|| t("branches.jobs.err_invalid_filename").to_string())?;
 
     let dest = dest_folder.join(file_name);
     if !dest.exists() && dest.symlink_metadata().is_err() {
@@ -477,14 +506,15 @@ fn unique_destination_in_folder(src: &Path, dest_folder: &Path) -> Result<PathBu
 /// Copiar archivo o carpeta a una carpeta destino
 pub fn copy_into(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
     if src == dest_folder || (src.is_dir() && dest_folder.starts_with(src)) {
-        return Err("No se puede copiar una carpeta dentro de sí misma.".to_string());
+        return Err(t("branches.jobs.err_copy_into_self").to_string());
     }
     let dest = unique_destination_in_folder(src, dest_folder)?;
 
     if src.is_dir() {
         copy_dir_recursive(src, &dest)?;
     } else {
-        fs::copy(src, &dest).map_err(|e| format!("Error al copiar: {}", e))?;
+        fs::copy(src, &dest)
+            .map_err(|e| tf("branches.jobs.err_copy", &[("error", &e.to_string())]))?;
     }
 
     Ok(dest)
@@ -496,7 +526,7 @@ pub fn move_into(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
         || src.parent() == Some(dest_folder)
         || (src.is_dir() && dest_folder.starts_with(src))
     {
-        return Err("No se puede mover aquí.".to_string());
+        return Err(t("branches.jobs.err_cannot_move_here").to_string());
     }
     let dest = unique_destination_in_folder(src, dest_folder)?;
     let is_dir = src
@@ -514,7 +544,7 @@ pub fn move_into(src: &Path, dest_folder: &Path) -> Result<PathBuf, String> {
             None,
         )
         .or_else(|_| fs::rename(src, &dest))
-        .map_err(|e| format!("Error al mover: {}", e))?;
+        .map_err(|e| tf("branches.jobs.err_move", &[("error", &e.to_string())]))?;
 
     if let Ok(mut conn) = crate::db::open_db() {
         let _ = crate::db::rename_item_metadata(&mut conn, src, &dest, is_dir);
@@ -529,7 +559,7 @@ pub fn paste_payload_into(
     dest_folder: &Path,
 ) -> Result<Vec<PathBuf>, String> {
     if !dest_folder.is_dir() {
-        return Err("La carpeta de destino no es válida.".to_string());
+        return Err(t("branches.jobs.err_invalid_dest_folder").to_string());
     }
 
     let mut pasted = Vec::new();
@@ -580,15 +610,15 @@ pub fn validate_rename_target(
 ) -> Result<Option<PathBuf>, String> {
     let trimmed = raw_new_name.trim();
     if trimmed.is_empty() {
-        return Err("El nombre no puede estar vacío.".to_string());
+        return Err(t("branches.dialogs.err_rename_empty").to_string());
     }
     if trimmed == "." || trimmed == ".." || trimmed.contains('/') || trimmed.contains('\0') {
-        return Err("El nombre contiene caracteres no válidos.".to_string());
+        return Err(t("branches.dialogs.err_rename_invalid_chars").to_string());
     }
 
     let parent = old_path
         .parent()
-        .ok_or_else(|| "No se encontró el directorio padre.".to_string())?;
+        .ok_or_else(|| t("branches.jobs.err_no_parent_dir").to_string())?;
     let current_name = old_path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -599,7 +629,7 @@ pub fn validate_rename_target(
 
     let dest = parent.join(trimmed);
     if dest.symlink_metadata().is_ok() {
-        return Err(format!("Ya existe «{}» en esta carpeta.", trimmed));
+        return Err(tf("branches.dialogs.err_rename_exists", &[("name", trimmed)]));
     }
 
     Ok(Some(dest))
@@ -616,7 +646,12 @@ pub fn rename_item(old_path: &Path, raw_new_name: &str) -> Result<PathBuf, Strin
         .map(|m| m.is_dir())
         .unwrap_or_else(|_| old_path.is_dir());
 
-    fs::rename(old_path, &dest).map_err(|e| format!("No se pudo renombrar: {}", e))?;
+    fs::rename(old_path, &dest).map_err(|e| {
+        tf(
+            "branches.dialogs.err_rename_failed",
+            &[("error", &e.to_string())],
+        )
+    })?;
 
     if let Ok(mut conn) = crate::db::open_db() {
         let _ = crate::db::rename_item_metadata(&mut conn, old_path, &dest, is_dir);
@@ -650,7 +685,12 @@ pub fn unique_target_path(folder: &Path, stem: &str, ext: Option<&str>) -> PathB
 /// Crea una carpeta nueva con nombre único dentro de `folder`.
 pub fn create_new_folder(folder: &Path, base_name: &str) -> Result<PathBuf, String> {
     let target = unique_target_path(folder, base_name, None);
-    fs::create_dir(&target).map_err(|e| format!("No se pudo crear la carpeta: {}", e))?;
+    fs::create_dir(&target).map_err(|e| {
+        tf(
+            "branches.jobs.err_create_folder",
+            &[("error", &e.to_string())],
+        )
+    })?;
     Ok(target)
 }
 
@@ -662,7 +702,12 @@ pub fn create_new_text_document(folder: &Path, base_stem: &str) -> Result<PathBu
         .write(true)
         .create_new(true)
         .open(&target)
-        .map_err(|e| format!("No se pudo crear el documento de texto: {}", e))?;
+        .map_err(|e| {
+            tf(
+                "branches.jobs.err_create_text_doc",
+                &[("error", &e.to_string())],
+            )
+        })?;
     Ok(target)
 }
 
@@ -779,8 +824,14 @@ pub fn drop_files_into_folder(files: &[gio::File], dest_dir: &Path) -> bool {
 
 /// Copia recursiva de directorios
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|e| format!("Error al crear carpeta destino: {}", e))?;
-    let entries = fs::read_dir(src).map_err(|e| format!("Error al leer directorio: {}", e))?;
+    fs::create_dir_all(dst).map_err(|e| {
+        tf(
+            "branches.jobs.err_create_dest_dir",
+            &[("error", &e.to_string())],
+        )
+    })?;
+    let entries = fs::read_dir(src)
+        .map_err(|e| tf("branches.jobs.err_read_dir", &[("error", &e.to_string())]))?;
 
     for entry in entries.flatten() {
         let entry_path = entry.path();
@@ -788,8 +839,15 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         if entry_path.is_dir() {
             copy_dir_recursive(&entry_path, &target_path)?;
         } else {
-            fs::copy(&entry_path, &target_path)
-                .map_err(|e| format!("Error al copiar fichero {}: {}", entry_path.display(), e))?;
+            fs::copy(&entry_path, &target_path).map_err(|e| {
+                tf(
+                    "branches.jobs.err_copy_file_path",
+                    &[
+                        ("path", &entry_path.display().to_string()),
+                        ("error", &e.to_string()),
+                    ],
+                )
+            })?;
         }
     }
     Ok(())
@@ -914,7 +972,7 @@ mod tests {
         fs::write(&src_file, "contenido").unwrap();
         fs::write(sub_dir.join("interno.txt"), "dentro").unwrap();
 
-        // Copiar archivo a la misma carpeta genera sufijo copia
+        // Copiar archivo a la misma carpeta genera sufijo copia localizado
         let copied_same = paste_payload_into(
             &ClipboardPayload {
                 action: ClipboardAction::Copy,
@@ -923,9 +981,25 @@ mod tests {
             &src_dir,
         )
         .unwrap();
-        assert_eq!(copied_same, vec![src_dir.join("informe copia.txt")]);
+        let copy_suffix = malus_de_common::i18n::t("branches.jobs.copy_suffix");
+        let expected_copy = src_dir.join(format!("informe {copy_suffix}.txt"));
+        assert_eq!(copied_same, vec![expected_copy.clone()]);
         assert!(src_dir.join("informe.txt").is_file());
-        assert!(src_dir.join("informe copia.txt").is_file());
+        assert!(expected_copy.is_file());
+        assert_eq!(
+            malus_de_common::i18n::t_for(
+                malus_de_common::i18n::Language::Es,
+                "branches.jobs.copy_suffix"
+            ),
+            "copia"
+        );
+        assert_eq!(
+            malus_de_common::i18n::t_for(
+                malus_de_common::i18n::Language::En,
+                "branches.jobs.copy_suffix"
+            ),
+            "copy"
+        );
 
         // Copiar carpeta sobre subcarpeta hija no entra en recursión infinita
         let self_copy = paste_payload_into(

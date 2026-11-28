@@ -9,6 +9,7 @@ use malus_de_common::config::{
     normalize_wallpaper_hex_color, parse_wallpaper_hex_color, DEFAULT_WALLPAPER_FILENAME,
     WallpaperConfig, WallpaperFitMode, WallpaperMode,
 };
+use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
@@ -21,59 +22,64 @@ use crate::general_pane::make_pending_badge;
 use crate::squircle_path;
 use crate::wifi_pane::{make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS};
 
-const FIT_MODE_LABELS: [&str; 4] = ["Llenar pantalla", "Ajustar", "Estirar", "Centrar"];
+const FIT_MODE_KEYS: [&str; 4] = [
+    "settings_wallpaper.fit_fill",
+    "settings_wallpaper.fit_fit",
+    "settings_wallpaper.fit_stretch",
+    "settings_wallpaper.fit_center",
+];
 const WP_THUMB_SQUIRCLE_RADIUS: f64 = WIFI_CARD_SQUIRCLE_RADIUS;
 // Radio concéntrico con la tarjeta contenedora (WIFI_CARD_SQUIRCLE_RADIUS=19.0 menos ~11px de padding)
 const WP_HERO_SQUIRCLE_RADIUS: f64 = 8.0;
 
 const CURATED_SOLID_COLORS: [(&str, &str); 21] = [
-    ("Negro", "#000000"),
-    ("Lavanda pizarra", "#6C6EA0"),
-    ("Azul océano", "#4DA6C2"),
-    ("Rosa terracota", "#C86B6C"),
-    ("Azul cobalto", "#445BD1"),
-    ("Melocotón claro", "#ECD3C3"),
-    ("Arena cálida", "#E8D5BD"),
-    ("Ocre dorado", "#CFA85D"),
-    ("Grafito", "#3A3A3C"),
-    ("Gris niebla", "#8E8E93"),
-    ("Azul medianoche", "#1C2B4D"),
-    ("Verde salvia", "#6A8D73"),
-    ("Verde bosque", "#2E5A44"),
-    ("Ciruela", "#5B3256"),
-    ("Borgoña", "#7A283B"),
-    ("Terracota", "#B85C38"),
-    ("Naranja coral", "#E07A5F"),
-    ("Amarillo miel", "#D9A441"),
-    ("Turquesa profundo", "#1D6F72"),
-    ("Azul cielo", "#6CA6CD"),
-    ("Blanco perlado", "#EDEBE6"),
+    ("settings_wallpaper.color_black", "#000000"),
+    ("settings_wallpaper.color_slate_lavender", "#6C6EA0"),
+    ("settings_wallpaper.color_ocean_blue", "#4DA6C2"),
+    ("settings_wallpaper.color_terracotta_pink", "#C86B6C"),
+    ("settings_wallpaper.color_cobalt_blue", "#445BD1"),
+    ("settings_wallpaper.color_light_peach", "#ECD3C3"),
+    ("settings_wallpaper.color_warm_sand", "#E8D5BD"),
+    ("settings_wallpaper.color_golden_ochre", "#CFA85D"),
+    ("settings_wallpaper.color_graphite", "#3A3A3C"),
+    ("settings_wallpaper.color_mist_gray", "#8E8E93"),
+    ("settings_wallpaper.color_midnight_blue", "#1C2B4D"),
+    ("settings_wallpaper.color_sage_green", "#6A8D73"),
+    ("settings_wallpaper.color_forest_green", "#2E5A44"),
+    ("settings_wallpaper.color_plum", "#5B3256"),
+    ("settings_wallpaper.color_burgundy", "#7A283B"),
+    ("settings_wallpaper.color_terracotta", "#B85C38"),
+    ("settings_wallpaper.color_coral_orange", "#E07A5F"),
+    ("settings_wallpaper.color_honey_yellow", "#D9A441"),
+    ("settings_wallpaper.color_deep_teal", "#1D6F72"),
+    ("settings_wallpaper.color_sky_blue", "#6CA6CD"),
+    ("settings_wallpaper.color_pearl_white", "#EDEBE6"),
 ];
 
 const PENDING_AERIAL_SECTIONS: [(&str, &str); 6] = [
     (
-        "Paisaje",
-        "Colección de vistas aéreas de paisajes pendiente de contenido local.",
+        "settings_wallpaper.aerial_landscape_title",
+        "settings_wallpaper.aerial_landscape_desc",
     ),
     (
-        "Urbano",
-        "Colección de vistas aéreas urbanas pendiente de contenido local.",
+        "settings_wallpaper.aerial_cityscape_title",
+        "settings_wallpaper.aerial_cityscape_desc",
     ),
     (
-        "Subacuático",
-        "Colección de vistas aéreas submarinas pendiente de contenido local.",
+        "settings_wallpaper.aerial_underwater_title",
+        "settings_wallpaper.aerial_underwater_desc",
     ),
     (
-        "Tierra",
-        "Colección de vistas orbitales de la Tierra pendiente de contenido local.",
+        "settings_wallpaper.aerial_earth_title",
+        "settings_wallpaper.aerial_earth_desc",
     ),
     (
-        "Mac",
-        "Colección clásica Mac en color pendiente de contenido local.",
+        "settings_wallpaper.aerial_mac_title",
+        "settings_wallpaper.aerial_mac_desc",
     ),
     (
-        "Vistas aéreas aleatorias",
-        "Rotación aleatoria de vistas aéreas pendiente de contenido local.",
+        "settings_wallpaper.aerial_shuffle_title",
+        "settings_wallpaper.aerial_shuffle_desc",
     ),
 ];
 
@@ -92,7 +98,7 @@ struct WallpaperItem {
 
 pub fn build_wallpaper_file_filter() -> FileFilter {
     let filter = FileFilter::new();
-    filter.set_name(Some("Archivos de imagen (*.jpg, *.png, *.webp, *.svg)"));
+    filter.set_name(Some(t("settings_wallpaper.file_filter_images")));
     for mime in ["image/jpeg", "image/png", "image/webp", "image/svg+xml"] {
         filter.add_mime_type(mime);
     }
@@ -131,7 +137,7 @@ fn friendly_stem_title(stem: &str) -> String {
         }
     }
     if words.is_empty() {
-        "Fondo".to_string()
+        t("settings_wallpaper.fallback_wallpaper_title").to_string()
     } else {
         words.join(" ")
     }
@@ -272,7 +278,7 @@ fn save_and_apply_wallpaper_config(cfg: &WallpaperConfig) {
 
 fn discover_dynamic_wallpapers() -> Vec<WallpaperItem> {
     let mut items = vec![WallpaperItem {
-        title: "Degradado Aurora".to_string(),
+        title: t("settings_wallpaper.aurora_gradient").to_string(),
         kind: WallpaperKind::AuroraGradient,
     }];
 
@@ -344,7 +350,10 @@ fn discover_user_photos(cfg: &WallpaperConfig) -> Vec<WallpaperItem> {
     for raw in &cfg.custom_photos {
         let p = PathBuf::from(raw);
         if p.is_file() && seen.insert(p.clone()) {
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Foto");
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_else(|| t("settings_wallpaper.fallback_photo_title"));
             items.push(WallpaperItem {
                 title: friendly_stem_title(stem),
                 kind: WallpaperKind::StaticImage(p),
@@ -379,7 +388,10 @@ fn discover_user_photos(cfg: &WallpaperConfig) -> Vec<WallpaperItem> {
             files.sort();
             for p in files {
                 if seen.insert(p.clone()) {
-                    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Foto");
+                    let stem = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_else(|| t("settings_wallpaper.fallback_photo_title"));
                     items.push(WallpaperItem {
                         title: friendly_stem_title(stem),
                         kind: WallpaperKind::StaticImage(p),
@@ -399,7 +411,7 @@ fn discover_system_images() -> Vec<WallpaperItem> {
     if let Some(default_wp) = default_bundled_wallpaper_path() {
         seen.insert(default_wp.clone());
         items.push(WallpaperItem {
-            title: "Playa de Pacasmayo".to_string(),
+            title: t("settings_wallpaper.default_pacasmayo").to_string(),
             kind: WallpaperKind::StaticImage(default_wp),
         });
     }
@@ -430,16 +442,19 @@ fn discover_system_images() -> Vec<WallpaperItem> {
                 if !seen.insert(p.clone()) {
                     continue;
                 }
-                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Fondo");
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_else(|| t("settings_wallpaper.fallback_wallpaper_title"));
                 let clean = stem
                     .trim_end_matches("_light")
                     .trim_end_matches("_dark")
                     .trim_end_matches("-l")
                     .trim_end_matches("-d");
                 let suffix = if stem.ends_with("_dark") || stem.ends_with("-d") {
-                    " (Obscuro)"
+                    t("settings_wallpaper.suffix_dark")
                 } else if stem.ends_with("_light") || stem.ends_with("-l") {
-                    " (Claro)"
+                    t("settings_wallpaper.suffix_light")
                 } else {
                     ""
                 };
@@ -764,9 +779,9 @@ fn draw_dynamic_badge_icon(cr: &gtk4::cairo::Context, w: f64, h: f64) {
 
 fn update_show_all_label(btn: &Button, expanded: bool, count: usize) {
     let label = if expanded {
-        "Mostrar menos".to_string()
+        t("settings_wallpaper.show_less").to_string()
     } else {
-        format!("Mostrar todo ({})", count)
+        tf("settings_wallpaper.show_all", &[("count", &count.to_string())])
     };
     btn.set_label(&label);
 }
@@ -1168,34 +1183,34 @@ fn active_wallpaper_display_title(cfg: &WallpaperConfig) -> String {
         }
     }
     match cfg.mode {
-        WallpaperMode::Gradient => "Degradado Aurora".to_string(),
+        WallpaperMode::Gradient => t("settings_wallpaper.aurora_gradient").to_string(),
         WallpaperMode::SolidColor => {
             let norm = normalize_wallpaper_hex_color(&cfg.color_hex)
                 .unwrap_or_else(|| cfg.color_hex.clone());
             let named = CURATED_SOLID_COLORS
                 .iter()
                 .find(|(_, hex)| hex.eq_ignore_ascii_case(&norm))
-                .map(|(name, _)| (*name).to_string());
-            named.unwrap_or_else(|| format!("Color sólido ({})", norm))
+                .map(|(key, _)| t(key).to_string());
+            named.unwrap_or_else(|| tf("settings_wallpaper.solid_color_hex", &[("hex", &norm)]))
         }
         WallpaperMode::DynamicPair => cfg
             .light_image_path
             .as_deref()
             .and_then(|p| Path::new(p).file_stem()?.to_str())
             .map(|s| friendly_stem_title(s.trim_end_matches("_light").trim_end_matches("-l")))
-            .unwrap_or_else(|| "Fondo dinámico".to_string()),
+            .unwrap_or_else(|| t("settings_wallpaper.dynamic_wallpaper_fallback").to_string()),
         WallpaperMode::Image => cfg
             .image_path
             .as_deref()
             .and_then(|p| Path::new(p).file_stem()?.to_str())
             .map(|s| {
                 if s.contains("pexels-jbarbozameca-41027443") {
-                    "Playa de Pacasmayo".to_string()
+                    t("settings_wallpaper.default_pacasmayo").to_string()
                 } else {
                     friendly_stem_title(s)
                 }
             })
-            .unwrap_or_else(|| "Playa de Pacasmayo".to_string()),
+            .unwrap_or_else(|| t("settings_wallpaper.default_pacasmayo").to_string()),
     }
 }
 
@@ -1366,7 +1381,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         .build();
 
     let hero_title_lbl = Label::builder()
-        .label("Playa de Pacasmayo")
+        .label(t("settings_wallpaper.default_pacasmayo"))
         .css_classes(["wp-hero-title"])
         .xalign(0.0)
         .hexpand(true)
@@ -1375,7 +1390,8 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         .build();
     hero_title_row.append(&hero_title_lbl);
 
-    let fit_model = StringList::new(&FIT_MODE_LABELS);
+    let fit_labels: Vec<&str> = FIT_MODE_KEYS.iter().map(|k| t(k)).collect();
+    let fit_model = StringList::new(&fit_labels);
     let fit_dropdown = DropDown::builder()
         .model(&fit_model)
         .selected(cfg_state.borrow().fit_mode.as_index() as u32)
@@ -1393,7 +1409,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         .build();
     spaces_row.append(
         &Label::builder()
-            .label("Mostrar en todos los Spaces")
+            .label(t("settings_wallpaper.show_on_all_spaces"))
             .css_classes(["wifi-row-title"])
             .xalign(0.0)
             .hexpand(true)
@@ -1417,13 +1433,20 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         .halign(Align::End)
         .build();
 
-    for btn_title in ["Protector de pantalla...", "Aspecto del reloj..."] {
+    for btn_title in [
+        t("settings_wallpaper.btn_screensaver"),
+        t("settings_wallpaper.btn_clock_appearance"),
+    ] {
         let holder = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(6)
             .valign(Align::Center)
             .build();
-        let (wrapped, btn) = make_squircle_button(btn_title, false, Some("Por implementar"));
+        let (wrapped, btn) = make_squircle_button(
+            btn_title,
+            false,
+            Some(t("settings_wallpaper.pending_tooltip")),
+        );
         btn.set_sensitive(false);
         holder.append(&wrapped);
         holder.append(&make_pending_badge());
@@ -1443,7 +1466,10 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     let dyn_items = Rc::new(RefCell::new(discover_dynamic_wallpapers()));
     let dyn_expanded = Rc::new(Cell::new(false));
     let dyn_show_btn = Button::builder()
-        .label(&format!("Mostrar todo ({})", dyn_items.borrow().len()))
+        .label(&tf(
+            "settings_wallpaper.show_all",
+            &[("count", &dyn_items.borrow().len().to_string())],
+        ))
         .css_classes(["wp-show-all-btn"])
         .has_frame(false)
         .valign(Align::Center)
@@ -1451,7 +1477,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     dyn_show_btn.set_visible(dyn_items.borrow().len() > 5);
 
     pane.append(&build_section_header(
-        "Fondos de pantalla dinámicos",
+        t("settings_wallpaper.section_dynamic"),
         Some(&dyn_show_btn),
     ));
 
@@ -1464,14 +1490,20 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     let user_photos = Rc::new(RefCell::new(discover_user_photos(&cfg_state.borrow())));
     let photos_expanded = Rc::new(Cell::new(false));
     let photos_show_btn = Button::builder()
-        .label(&format!("Mostrar todo ({})", user_photos.borrow().len()))
+        .label(&tf(
+            "settings_wallpaper.show_all",
+            &[("count", &user_photos.borrow().len().to_string())],
+        ))
         .css_classes(["wp-show-all-btn"])
         .has_frame(false)
         .valign(Align::Center)
         .build();
     photos_show_btn.set_visible(user_photos.borrow().len() > 4);
 
-    pane.append(&build_section_header("Tus fotos", Some(&photos_show_btn)));
+    pane.append(&build_section_header(
+        t("settings_wallpaper.section_your_photos"),
+        Some(&photos_show_btn),
+    ));
 
     let photos_carousel = Rc::new(CarouselSection::new(5, 2));
     pane.append(&photos_carousel.root);
@@ -1564,7 +1596,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     );
     add_photo_inner.append(
         &Label::builder()
-            .label("Agregar foto...")
+            .label(t("settings_wallpaper.add_photo"))
             .css_classes(["wp-tile-label"])
             .valign(Align::Center)
             .build(),
@@ -1576,9 +1608,9 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     // ========================================================================
     // 4-9. Colecciones de vistas aéreas / Mac sin contenido local ("por implementar")
     // ========================================================================
-    for (sec_title, sec_desc) in PENDING_AERIAL_SECTIONS {
+    for (sec_title_key, sec_desc_key) in PENDING_AERIAL_SECTIONS {
         let badge = make_pending_badge();
-        pane.append(&build_section_header(sec_title, Some(&badge)));
+        pane.append(&build_section_header(t(sec_title_key), Some(&badge)));
         let pending_box = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(10)
@@ -1594,7 +1626,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         );
         pending_box.append(
             &Label::builder()
-                .label(sec_desc)
+                .label(t(sec_desc_key))
                 .css_classes(["card-section-sub"])
                 .xalign(0.0)
                 .hexpand(true)
@@ -1614,14 +1646,20 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     let image_items = Rc::new(RefCell::new(discover_system_images()));
     let images_expanded = Rc::new(Cell::new(false));
     let images_show_btn = Button::builder()
-        .label(&format!("Mostrar todo ({})", image_items.borrow().len()))
+        .label(&tf(
+            "settings_wallpaper.show_all",
+            &[("count", &image_items.borrow().len().to_string())],
+        ))
         .css_classes(["wp-show-all-btn"])
         .has_frame(false)
         .valign(Align::Center)
         .build();
     images_show_btn.set_visible(image_items.borrow().len() > 5);
 
-    pane.append(&build_section_header("Imágenes", Some(&images_show_btn)));
+    pane.append(&build_section_header(
+        t("settings_wallpaper.section_pictures"),
+        Some(&images_show_btn),
+    ));
 
     let images_carousel = Rc::new(CarouselSection::new(5, 2));
     pane.append(&images_carousel.root);
@@ -1631,13 +1669,19 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     // ========================================================================
     let colors_expanded = Rc::new(Cell::new(false));
     let colors_show_btn = Button::builder()
-        .label(&format!("Mostrar todo ({})", CURATED_SOLID_COLORS.len()))
+        .label(&tf(
+            "settings_wallpaper.show_all",
+            &[("count", &CURATED_SOLID_COLORS.len().to_string())],
+        ))
         .css_classes(["wp-show-all-btn"])
         .has_frame(false)
         .valign(Align::Center)
         .build();
 
-    pane.append(&build_section_header("Colores", Some(&colors_show_btn)));
+    pane.append(&build_section_header(
+        t("settings_wallpaper.section_colors"),
+        Some(&colors_show_btn),
+    ));
 
     let colors_carousel = Rc::new(CarouselSection::new(12, 6));
     pane.append(&colors_carousel.root);
@@ -1704,9 +1748,9 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                         CURATED_SOLID_COLORS
                             .iter()
                             .find(|(_, h)| h.eq_ignore_ascii_case(&norm))
-                            .map(|(n, _)| (*n).to_string())
+                            .map(|(k, _)| t(k).to_string())
                     })
-                    .unwrap_or_else(|| format!("Color sólido ({})", norm));
+                    .unwrap_or_else(|| tf("settings_wallpaper.solid_color_hex", &[("hex", &norm)]));
                 cfg.active_title = Some(resolved_title);
                 if add_custom
                     && !CURATED_SOLID_COLORS
@@ -1829,7 +1873,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
             let rotate_btn = Button::builder()
                 .css_classes(["wp-color-circle-btn"])
                 .has_frame(false)
-                .tooltip_text("Elegir siguiente color")
+                .tooltip_text(t("settings_wallpaper.tooltip_next_color"))
                 .valign(Align::Center)
                 .child(
                     &Image::builder()
@@ -1850,8 +1894,8 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                         Some(i) => (i + 1) % CURATED_SOLID_COLORS.len(),
                         None => 0,
                     };
-                    let (name, hex) = CURATED_SOLID_COLORS[next_idx];
-                    apply_r(hex, Some(name), false);
+                    let (key, hex) = CURATED_SOLID_COLORS[next_idx];
+                    apply_r(hex, Some(t(key)), false);
                 });
             }
             col_widgets.push(rotate_btn.upcast());
@@ -1860,7 +1904,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
             let add_color_btn = Button::builder()
                 .css_classes(["wp-color-circle-btn"])
                 .has_frame(false)
-                .tooltip_text("Elegir color personalizado...")
+                .tooltip_text(t("settings_wallpaper.tooltip_custom_color"))
                 .valign(Align::Center)
                 .child(
                     &Image::builder()
@@ -1875,7 +1919,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                 let apply_d = apply_col.clone();
                 add_color_btn.connect_clicked(move |_| {
                     let dialog = ColorDialog::builder()
-                        .title("Elegir color de fondo")
+                        .title(t("settings_wallpaper.dlg_color_title"))
                         .modal(true)
                         .with_alpha(false)
                         .build();
@@ -1915,11 +1959,11 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                 .iter()
                 .filter_map(|hex| {
                     normalize_wallpaper_hex_color(hex)
-                        .map(|h| (format!("Color ({})", h), h))
+                        .map(|h| (tf("settings_wallpaper.custom_color_hex", &[("hex", &h)]), h))
                 })
                 .collect();
-            for (name, hex) in CURATED_SOLID_COLORS {
-                swatches.push((name.to_string(), hex.to_string()));
+            for (key, hex) in CURATED_SOLID_COLORS {
+                swatches.push((t(key).to_string(), hex.to_string()));
             }
 
             let expanded = exp_c.get();
@@ -2049,8 +2093,8 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
             filters.append(&filter);
 
             let chooser = FileDialog::builder()
-                .title("Seleccionar fondo de pantalla")
-                .accept_label("Establecer Fondo")
+                .title(t("settings_wallpaper.dlg_choose_wallpaper_title"))
+                .accept_label(t("settings_wallpaper.dlg_choose_wallpaper_accept"))
                 .modal(true)
                 .filters(&filters)
                 .default_filter(&filter)
@@ -2071,7 +2115,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                             let stem = path
                                 .file_stem()
                                 .and_then(|s| s.to_str())
-                                .unwrap_or("Foto");
+                                .unwrap_or_else(|| t("settings_wallpaper.fallback_photo_title"));
                             {
                                 let mut cfg = cfg_sub.borrow_mut();
                                 cfg.custom_photos.retain(|p| p != &path_str);
@@ -2217,6 +2261,7 @@ mod tests {
 
     #[test]
     fn formats_friendly_wallpaper_titles() {
+        malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
         assert_eq!(friendly_stem_title("golden_gate-sunset"), "Golden Gate Sunset");
 
         let mut cfg = WallpaperConfig::default();

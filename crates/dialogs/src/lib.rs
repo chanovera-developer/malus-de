@@ -6,6 +6,7 @@ use gtk4::{
     EventControllerKey, Expander, FileDialog, GestureClick, Label, Orientation, PolicyType,
     ScrolledWindow, TextView, Window, WrapMode,
 };
+use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
 use malus_de_common::mac_switch::MacSwitch;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -209,15 +210,6 @@ pub enum PowerDialogKind {
     Restart,
 }
 
-fn is_spanish_locale() -> bool {
-    std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LC_MESSAGES"))
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_lowercase()
-        .starts_with("es")
-}
-
 fn reopen_windows_pref_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     Some(home.join(".config/malus-de/session-reopen.conf"))
@@ -253,76 +245,49 @@ pub fn power_dialog_copy(
     remaining_secs: u32,
     spanish: bool,
 ) -> (&'static str, String, &'static str, &'static str, &'static str) {
-    if spanish {
-        let secs_word = if remaining_secs == 1 {
-            "segundo"
-        } else {
-            "segundos"
-        };
-        match kind {
-            PowerDialogKind::Shutdown => (
-                "¿Quieres apagar la computadora?",
-                format!(
-                    "Si no haces nada, la computadora se apagará automáticamente dentro de {remaining_secs} {secs_word}."
-                ),
-                "Volver a abrir ventanas al iniciar la sesión",
-                "Cancelar",
-                "Apagar",
-            ),
-            PowerDialogKind::Logout => (
-                "¿Quieres salir de todas las aplicaciones y cerrar la sesión?",
-                format!(
-                    "Si no haces nada, la sesión se cerrará automáticamente dentro de {remaining_secs} {secs_word}."
-                ),
-                "Volver a abrir ventanas al iniciar la sesión",
-                "Cancelar",
-                "Cerrar sesión",
-            ),
-            PowerDialogKind::Restart => (
-                "¿Quieres reiniciar la computadora?",
-                format!(
-                    "Si no haces nada, la computadora se reiniciará automáticamente dentro de {remaining_secs} {secs_word}."
-                ),
-                "Volver a abrir ventanas al iniciar la sesión",
-                "Cancelar",
-                "Reiniciar",
-            ),
-        }
+    let lang = if spanish { Language::Es } else { Language::En };
+    let unit = if remaining_secs == 1 {
+        t_for(lang, "dialogs.unit_second")
     } else {
-        let secs_word = if remaining_secs == 1 {
-            "second"
-        } else {
-            "seconds"
-        };
-        match kind {
-            PowerDialogKind::Shutdown => (
-                "Are you sure you want to shut down your computer now?",
-                format!(
-                    "If you do nothing, the computer will shut down automatically in {remaining_secs} {secs_word}."
-                ),
-                "Reopen windows when logging back in",
-                "Cancel",
-                "Shut Down",
+        t_for(lang, "dialogs.unit_seconds")
+    };
+    let secs_str = remaining_secs.to_string();
+    let reopen = t_for(lang, "dialogs.power_reopen_windows");
+    let cancel = t_for(lang, "common.cancel");
+    match kind {
+        PowerDialogKind::Shutdown => (
+            t_for(lang, "dialogs.power_shutdown_heading"),
+            tf_for(
+                lang,
+                "dialogs.power_shutdown_body",
+                &[("secs", &secs_str), ("unit", unit)],
             ),
-            PowerDialogKind::Logout => (
-                "Are you sure you want to quit all applications and log out now?",
-                format!(
-                    "If you do nothing, you will be logged out automatically in {remaining_secs} {secs_word}."
-                ),
-                "Reopen windows when logging back in",
-                "Cancel",
-                "Log Out",
+            reopen,
+            cancel,
+            t_for(lang, "dialogs.power_confirm_shutdown"),
+        ),
+        PowerDialogKind::Logout => (
+            t_for(lang, "dialogs.power_logout_heading"),
+            tf_for(
+                lang,
+                "dialogs.power_logout_body",
+                &[("secs", &secs_str), ("unit", unit)],
             ),
-            PowerDialogKind::Restart => (
-                "Are you sure you want to restart your computer now?",
-                format!(
-                    "If you do nothing, the computer will restart automatically in {remaining_secs} {secs_word}."
-                ),
-                "Reopen windows when logging back in",
-                "Cancel",
-                "Restart",
+            reopen,
+            cancel,
+            t_for(lang, "dialogs.power_confirm_logout"),
+        ),
+        PowerDialogKind::Restart => (
+            t_for(lang, "dialogs.power_restart_heading"),
+            tf_for(
+                lang,
+                "dialogs.power_restart_body",
+                &[("secs", &secs_str), ("unit", unit)],
             ),
-        }
+            reopen,
+            cancel,
+            t_for(lang, "dialogs.power_confirm_restart"),
+        ),
     }
 }
 
@@ -487,7 +452,7 @@ pub fn show_confirmation(
 
     let dialog = ApplicationWindow::builder()
         .application(app)
-        .title("Confirmación de acción del sistema")
+        .title(t("dialogs.system_action_title"))
         .css_classes(["malus-confirmation-window"])
         .modal(true)
         .decorated(false)
@@ -521,7 +486,7 @@ pub fn show_confirmation(
         .spacing(8)
         .halign(gtk4::Align::End)
         .build();
-    let cancel_button = Button::with_label("Cancelar");
+    let cancel_button = Button::with_label(t("common.cancel"));
     cancel_button.add_css_class("malus-confirmation-cancel");
     let confirm_button = Button::with_label(confirm_label);
     confirm_button.add_css_class("destructive-action");
@@ -589,14 +554,14 @@ pub fn show_power_dialog(
         }
     });
 
-    let spanish = is_spanish_locale();
+    let spanish = malus_de_common::is_spanish_locale();
     let dark = malus_de_common::config::is_dark_mode_active();
     let (heading_text, initial_body, reopen_text, cancel_text, confirm_text) =
         power_dialog_copy(kind, POWER_DIALOG_COUNTDOWN_SECS, spanish);
 
     let dialog = ApplicationWindow::builder()
         .application(app)
-        .title("Confirmación de acción del sistema")
+        .title(t("dialogs.system_action_title"))
         .css_classes(["malus-confirmation-window", "malus-power-window"])
         .modal(true)
         .decorated(false)
@@ -832,13 +797,14 @@ pub fn show_crash_report_dialog(
 ) {
     ensure_dialog_css_loaded();
 
-    let component =
-        extract_report_field(&report_text, "Componente:").unwrap_or_else(|| "Malus DE".to_string());
+    let component = extract_report_field(&report_text, "Componente:")
+        .or_else(|| extract_report_field(&report_text, "Component:"))
+        .unwrap_or_else(|| "Malus DE".to_string());
     let summary = extract_report_summary(&report_text);
 
     let dialog = ApplicationWindow::builder()
         .application(app)
-        .title("Informe de error — Malus DE")
+        .title(t("crash_reporter.window_title"))
         .css_classes(["malus-confirmation-window", "malus-crash-window"])
         .decorated(false)
         .resizable(false)
@@ -851,14 +817,14 @@ pub fn show_crash_report_dialog(
         .build();
 
     let heading = Label::builder()
-        .label(format!("{component} se cerró inesperadamente"))
+        .label(tf("crash_reporter.heading", &[("component", &component)]))
         .xalign(0.0)
         .wrap(true)
         .css_classes(["malus-confirmation-heading"])
         .build();
 
     let body = Label::builder()
-        .label("¿Quieres enviar el informe de error para ayudar a solucionar este problema?")
+        .label(t("crash_reporter.body"))
         .xalign(0.0)
         .wrap(true)
         .css_classes(["malus-confirmation-body"])
@@ -885,14 +851,14 @@ pub fn show_crash_report_dialog(
         .orientation(Orientation::Vertical)
         .spacing(8)
         .build();
-    let save_btn = Button::with_label("Guardar .txt...");
+    let save_btn = Button::with_label(t("crash_reporter.save_txt"));
     save_btn.add_css_class("malus-confirmation-cancel");
     save_btn.set_halign(gtk4::Align::Start);
     details_box.append(&scroll);
     details_box.append(&save_btn);
 
     let details_expander = Expander::builder()
-        .label("Ver detalles")
+        .label(t("crash_reporter.view_details"))
         .expanded(false)
         .css_classes(["malus-crash-expander"])
         .child(&details_box)
@@ -911,10 +877,10 @@ pub fn show_crash_report_dialog(
         .halign(gtk4::Align::End)
         .build();
 
-    let close_btn = Button::with_label("Cerrar");
+    let close_btn = Button::with_label(t("common.close"));
     close_btn.add_css_class("malus-confirmation-cancel");
 
-    let send_btn = Button::with_label("Enviar reporte");
+    let send_btn = Button::with_label(t("crash_reporter.send_report"));
     send_btn.add_css_class("malus-crash-primary");
 
     buttons.append(&close_btn);
@@ -940,7 +906,7 @@ pub fn show_crash_report_dialog(
     let status_for_save = status_label.clone();
     save_btn.connect_clicked(move |_| {
         let chooser = FileDialog::builder()
-            .title("Guardar informe de error (.txt)")
+            .title(t("crash_reporter.save_dialog_title"))
             .initial_name(&default_name)
             .build();
         if let Some(folder) = default_export_folder() {
@@ -953,10 +919,14 @@ pub fn show_crash_report_dialog(
                 if let Some(dest_path) = file.path() {
                     status_done.set_visible(true);
                     match std::fs::write(&dest_path, text_to_write.as_bytes()) {
-                        Ok(()) => {
-                            status_done.set_text(&format!("✓ Guardado en {}", dest_path.display()))
-                        }
-                        Err(err) => status_done.set_text(&format!("No se pudo guardar: {err}")),
+                        Ok(()) => status_done.set_text(&tf(
+                            "crash_reporter.saved_to",
+                            &[("path", &dest_path.display().to_string())],
+                        )),
+                        Err(err) => status_done.set_text(&tf(
+                            "crash_reporter.save_failed",
+                            &[("err", &err.to_string())],
+                        )),
                     }
                 }
             }
@@ -972,9 +942,9 @@ pub fn show_crash_report_dialog(
     let expander_on_error = details_expander;
     send_btn.connect_clicked(move |_| {
         send_btn_self.set_sensitive(false);
-        send_btn_self.set_label("Enviando...");
+        send_btn_self.set_label(t("crash_reporter.sending_button"));
         status_for_send.set_visible(true);
-        status_for_send.set_text("Enviando reporte...");
+        status_for_send.set_text(t("crash_reporter.sending_status"));
 
         let endpoint = malus_de_common::crash::crash_report_endpoint();
         let component_bg = component_for_send.clone();
@@ -1000,26 +970,27 @@ pub fn show_crash_report_dialog(
         glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
             match rx.try_recv() {
                 Ok(Ok(ok_msg)) => {
-                    btn_ui.set_label("Enviado ✓");
+                    btn_ui.set_label(t("crash_reporter.sent_button"));
                     btn_ui.set_sensitive(false);
                     status_ui.set_text(&format!("✓ {ok_msg}"));
                     glib::ControlFlow::Break
                 }
                 Ok(Err(err_msg)) => {
-                    btn_ui.set_label("Reintentar");
+                    btn_ui.set_label(t("crash_reporter.retry_button"));
                     btn_ui.set_sensitive(true);
                     exp_ui.set_expanded(true);
-                    status_ui.set_text(&format!(
-                        "No se pudo enviar ({err_msg}). Puedes guardar el .txt abajo."
+                    status_ui.set_text(&tf(
+                        "crash_reporter.send_failed_detail",
+                        &[("err", &err_msg)],
                     ));
                     glib::ControlFlow::Break
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    btn_ui.set_label("Reintentar");
+                    btn_ui.set_label(t("crash_reporter.retry_button"));
                     btn_ui.set_sensitive(true);
                     exp_ui.set_expanded(true);
-                    status_ui.set_text("Error al enviar. Puedes guardar el .txt abajo.");
+                    status_ui.set_text(t("crash_reporter.send_failed_generic"));
                     glib::ControlFlow::Break
                 }
             }
@@ -1067,7 +1038,7 @@ fn extract_report_field(report: &str, prefix: &str) -> Option<String> {
 fn extract_report_summary(report: &str) -> String {
     let mut after_marker = false;
     for line in report.lines() {
-        if line.contains("--- MENSAJE DEL ERROR ---") {
+        if line.contains("--- MENSAJE DEL ERROR ---") || line.contains("--- ERROR MESSAGE ---") {
             after_marker = true;
             continue;
         }
@@ -1079,8 +1050,10 @@ fn extract_report_summary(report: &str) -> String {
         }
     }
     extract_report_field(report, "Ubicación:")
+        .or_else(|| extract_report_field(report, "Location:"))
         .or_else(|| extract_report_field(report, "Señal / Código:"))
-        .unwrap_or_else(|| "Cierre inesperado".to_string())
+        .or_else(|| extract_report_field(report, "Signal / Code:"))
+        .unwrap_or_else(|| t("crash_reporter.unexpected_quit").to_string())
 }
 
 #[cfg(test)]
