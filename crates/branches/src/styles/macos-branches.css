@@ -1805,6 +1805,10 @@ window.branches-info-window {
     border-bottom: 1px solid alpha(@borders, 0.28);
 }
 
+.branches-info-titlebar windowcontrols.start {
+    margin-left: 0;
+}
+
 .branches-info-window-title {
     font-size: 13px;
     font-weight: 700;
@@ -2061,4 +2065,3 @@ button.branches-info-glyph-btn.active {
 .branches-info-perm-grid {
     margin-top: 2px;
 }
-

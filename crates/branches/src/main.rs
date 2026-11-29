@@ -669,6 +669,7 @@ mod tests {
     fn test_branches_get_info_macos_design_and_folder_customization() {
         let css = include_str!("styles/macos-branches.css");
         assert!(css.contains(".branches-info-titlebar"));
+        assert!(css.contains(".branches-info-titlebar windowcontrols.start"));
         assert!(css.contains(".branches-info-tags-box"));
         assert!(css.contains("button.branches-info-section-btn"));
         assert!(css.contains(".branches-info-preview-image"));
@@ -676,6 +677,11 @@ mod tests {
         assert!(css.contains("button.branches-info-glyph-btn.active"));
 
         let info_src = include_str!("info_window.rs");
+        assert!(!info_src.contains(".transient_for("));
+        assert!(info_src.contains(".resizable(true)"));
+        assert!(info_src.contains("let app = parent.application();"));
+        assert_eq!(info_src.matches(".max_content_width(INFO_WINDOW_WIDTH)").count(), 2);
+        assert_eq!(info_src.matches(".min_content_width(INFO_WINDOW_WIDTH)").count(), 2);
         assert!(info_src.contains("branches.info.section_general"));
         assert!(info_src.contains("branches.info.section_more_info"));
         assert!(info_src.contains("branches.info.section_name_extension"));

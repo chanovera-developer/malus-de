@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const INFO_WINDOW_WIDTH: i32 = 316;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DirStats {
     pub total_bytes: u64,
@@ -484,17 +486,15 @@ pub fn show_get_info_window(
     path: PathBuf,
     on_tags_changed: Rc<dyn Fn()>,
 ) {
-    show_get_info_impl(Some(parent), None, path, on_tags_changed);
+    let app = parent.application();
+    show_get_info_impl(app.as_ref(), path, on_tags_changed);
 }
 
 pub fn show_get_info_standalone(app: &gtk4::Application, path: PathBuf) {
-    show_get_info_impl(None, Some(app), path, Rc::new(|| {}));
+    show_get_info_impl(Some(app), path, Rc::new(|| {}));
 }
 
-fn show_applications_info_window(
-    parent: Option<&ApplicationWindow>,
-    app: Option<&gtk4::Application>,
-) {
+fn show_applications_info_window(app: Option<&gtk4::Application>) {
     let title_name = t("branches.sidebar.applications");
     let items = crate::fs_backend::load_applications_items("");
     let total_bytes: u64 = items.iter().map(|i| i.size).sum();
@@ -502,14 +502,12 @@ fn show_applications_info_window(
     let win_title = tf("branches.info.window_title", &[("name", title_name)]);
 
     let mut builder = Window::builder()
-        .default_width(316)
+        .default_width(INFO_WINDOW_WIDTH)
         .default_height(340)
         .title(&win_title)
         .decorated(true)
+        .resizable(true)
         .css_classes(["branches-info-window"]);
-    if let Some(p) = parent {
-        builder = builder.transient_for(p).destroy_with_parent(true);
-    }
     if let Some(a) = app {
         builder = builder.application(a);
     }
@@ -591,6 +589,9 @@ fn show_applications_info_window(
     let scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
+        .min_content_width(INFO_WINDOW_WIDTH)
+        .max_content_width(INFO_WINDOW_WIDTH)
+        .propagate_natural_width(true)
         .vexpand(true)
         .child(&outer)
         .build();
@@ -600,13 +601,12 @@ fn show_applications_info_window(
 }
 
 fn show_get_info_impl(
-    parent: Option<&ApplicationWindow>,
     app: Option<&gtk4::Application>,
     initial_path: PathBuf,
     on_changed: Rc<dyn Fn()>,
 ) {
     if initial_path == Path::new("@applications") {
-        show_applications_info_window(parent, app);
+        show_applications_info_window(app);
         return;
     }
     let Some(item) = FileItem::from_path(&initial_path) else {
@@ -619,14 +619,12 @@ fn show_get_info_impl(
     let default_height = if item.is_dir { 720 } else { 630 };
 
     let mut builder = Window::builder()
-        .default_width(316)
+        .default_width(INFO_WINDOW_WIDTH)
         .default_height(default_height)
         .title(&win_title)
         .decorated(true)
+        .resizable(true)
         .css_classes(["branches-info-window"]);
-    if let Some(p) = parent {
-        builder = builder.transient_for(p).destroy_with_parent(true);
-    }
     if let Some(a) = app {
         builder = builder.application(a);
     }
@@ -1732,6 +1730,9 @@ fn show_get_info_impl(
     let scrolled = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
+        .min_content_width(INFO_WINDOW_WIDTH)
+        .max_content_width(INFO_WINDOW_WIDTH)
+        .propagate_natural_width(true)
         .vexpand(true)
         .child(&outer)
         .build();
