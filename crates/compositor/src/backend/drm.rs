@@ -6492,6 +6492,25 @@ pub fn run_drm() -> Result<()> {
                                 }
                             } else {
                                 // 2. Renderizar superficies de cada ventana con sus sombras proyectadas, desenfoque de fondo y esquinas squircle
+                                // La previsualización del menú Snap va bajo las ventanas; la de arrastre
+                                // se conserva junto a la ventana que se está moviendo.
+                                if !is_pointer_grabbed {
+                                    if let Some(preview) = snap_layouts_preview {
+                                        let mut blur_guard =
+                                            blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                        crate::blur::render_snap_preview_overlay(
+                                            &mut frame,
+                                            blur_guard.as_deref_mut(),
+                                            &projection,
+                                            out_surface.size,
+                                            preview,
+                                            output_geo.loc,
+                                            scale,
+                                            win_phys_r,
+                                        );
+                                    }
+                                }
+
                                 for (
                                     idx,
                                     (
@@ -7181,24 +7200,6 @@ pub fn run_drm() -> Result<()> {
                                             }
                                         }
                                     }
-                                }
-                            }
-
-                            // Previsualización de destino al pasar el cursor por las plantillas de Snap Layouts
-                            if !is_pointer_grabbed {
-                                if let Some(preview) = snap_layouts_preview {
-                                    let mut blur_guard =
-                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok());
-                                    crate::blur::render_snap_preview_overlay(
-                                        &mut frame,
-                                        blur_guard.as_deref_mut(),
-                                        &projection,
-                                        out_surface.size,
-                                        preview,
-                                        output_geo.loc,
-                                        scale,
-                                        win_phys_r,
-                                    );
                                 }
                             }
 

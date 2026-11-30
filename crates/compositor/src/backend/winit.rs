@@ -2097,6 +2097,23 @@ pub fn run_winit() -> Result<()> {
                         }
                         let mut snap_preview_drawn = false;
 
+                        // Dibujar la previsualización del menú Snap detrás de las ventanas.
+                        // La vista previa por arrastre se dibuja después, justo antes de la ventana movida.
+                        if !is_pointer_grabbed {
+                            if let Some(preview) = snap_layouts_preview {
+                                crate::blur::render_snap_preview_overlay(
+                                    &mut frame,
+                                    blur_pipeline.as_mut(),
+                                    &projection,
+                                    size,
+                                    preview,
+                                    output_geo.loc,
+                                    1.0,
+                                    win_phys_r,
+                                );
+                            }
+                        }
+
                         // 2. Renderizar superficies de cada ventana con sus sombras proyectadas, desenfoque de fondo y esquinas squircle
                         for (
                             idx,
@@ -2650,22 +2667,6 @@ pub fn run_winit() -> Result<()> {
                                         frame.clear_tex_program_override();
                                     }
                                 }
-                            }
-                        }
-
-                        // Previsualización de destino al pasar el cursor por las plantillas de Snap Layouts
-                        if !is_pointer_grabbed {
-                            if let Some(preview) = snap_layouts_preview {
-                                crate::blur::render_snap_preview_overlay(
-                                    &mut frame,
-                                    blur_pipeline.as_mut(),
-                                    &projection,
-                                    size,
-                                    preview,
-                                    output_geo.loc,
-                                    1.0,
-                                    win_phys_r,
-                                );
                             }
                         }
 
