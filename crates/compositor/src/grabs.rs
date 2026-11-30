@@ -223,9 +223,15 @@ impl PointerGrab<MalusState> for ResizeSurfaceGrab {
                 toplevel.send_configure();
                 if toplevel.parent().is_none() {
                     if let Some(surf) = self.window.wl_surface() {
-                        let win_loc = data.space.element_location(&self.window).unwrap_or_default();
+                        let win_loc = data
+                            .space
+                            .element_location(&self.window)
+                            .unwrap_or_default();
                         let win_geo = self.window.geometry();
-                        if win_geo.size.w >= 200 && win_geo.size.h >= 200 {
+                        if win_geo.size.w >= 200
+                            && win_geo.size.h >= 200
+                            && !data.has_other_window_for_same_app(&surf)
+                        {
                             if let Some(id) = crate::state::app_id_for_surface(&surf) {
                                 data.save_app_window_geometry(
                                     &id,
@@ -692,7 +698,9 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
                 data.toggle_expose(crate::expose::ExposeMode::Global);
             } else if let Some(surf) = self.window.wl_surface() {
                 if !self.is_snapped && win_geo.size.w > 150 && win_geo.size.h > 150 {
-                    if self.window.toplevel().is_none_or(|t| t.parent().is_none()) {
+                    if self.window.toplevel().is_none_or(|t| t.parent().is_none())
+                        && !data.has_other_window_for_same_app(&surf)
+                    {
                         if let Some(id) = crate::state::app_id_for_surface(&surf) {
                             data.save_app_window_geometry(
                                 &id,

@@ -2176,6 +2176,26 @@ impl MalusState {
         self.saved_app_window_positions.get(&clean_id).copied()
     }
 
+    /// Indica si ya existe otra ventana mapeada de la misma aplicación.
+    ///
+    /// La geometría persistida representa únicamente a la ventana principal.
+    /// Las ventanas secundarias (por ejemplo, "Obtener información") deben
+    /// abrirse con su tamaño natural y no heredar ni sobrescribir el tamaño
+    /// guardado de la ventana principal.
+    pub(crate) fn has_other_window_for_same_app(&self, surface: &WlSurface) -> bool {
+        let Some(app_id) = app_id_for_surface(surface) else {
+            return false;
+        };
+        self.space.elements().any(|window| {
+            window
+                .wl_surface()
+                .as_deref()
+                .filter(|other| *other != surface)
+                .and_then(app_id_for_surface)
+                .is_some_and(|other_id| other_id == app_id)
+        })
+    }
+
     pub fn get_or_assign_window_id(&mut self, surface: &WlSurface) -> u64 {
         if let Some(&id) = self.window_ids.get(surface) {
             id
@@ -8404,7 +8424,11 @@ impl XdgShellHandler for MalusState {
 
         // Si tenemos un tamaño y/o posición recordados para esta aplicación, aplicarlos acotados al área útil;
         // si es la primera vez que se abre, se centra en pantalla y elige su tamaño natural sin exceder `bounds`.
-        let (initial_size, saved_pos) = if surface.parent().is_none() {
+        // Las ventanas secundarias de una app ya abierta (p. ej. "Obtener información") no heredan
+        // la geometría de la ventana principal: usan su tamaño natural.
+        let (initial_size, saved_pos) = if surface.parent().is_none()
+            && !self.has_other_window_for_same_app(surface.wl_surface())
+        {
             let app_id = app_id_for_surface(surface.wl_surface());
             let size = app_id
                 .as_deref()
@@ -8848,8 +8872,9 @@ impl XdgShellHandler for MalusState {
             .find(|w| w.toplevel() == Some(&surface) || w.wl_surface().as_deref() == Some(surf))
             .cloned();
 
-        // Guardar el tamaño final no maximizado/no tiled de la aplicación
-        if surface.parent().is_none() {
+        // Guardar el tamaño final no maximizado/no tiled de la aplicación.
+        // Las ventanas secundarias no sobrescriben la geometría de la principal.
+        if surface.parent().is_none() && !self.has_other_window_for_same_app(surf) {
             if let Some(id) = app_id_for_surface(surf) {
                 let states = &surface.current_state().states;
                 let is_snapped = states.contains(XdgState::Maximized)
@@ -9135,7 +9160,9 @@ impl XdgShellHandler for MalusState {
                                 .is_some_and(|other_id| other_id == id)
                     });
                 let is_browser_ssd_popup = pending_or_current_ssd && has_other_same_browser_window;
-                if !is_browser_ssd_popup {
+                // Solo la ventana principal de la app restaura la geometría guardada.
+                let is_secondary_window = self.has_other_window_for_same_app(surface.wl_surface());
+                if !is_browser_ssd_popup && !is_secondary_window {
                     if let Some(saved) = self.get_saved_window_size(&id) {
                         let win_opt = self.window_for_surface(surface.wl_surface());
                         let cur_geo = win_opt.as_ref().map(|w| w.geometry());
