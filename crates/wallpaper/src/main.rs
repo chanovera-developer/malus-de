@@ -4819,7 +4819,6 @@ fn popup_desktop_menu_safely(popover: &Popover, pointing_rect: gtk4::gdk::Rectan
 fn attach_desktop_cascading_submenu(
     parent_overlay: &Overlay,
     parent_popover: &Popover,
-    menu_vbox: &GtkBox,
     trigger_btn: &Button,
     submenu_content: &GtkBox,
     all_submenus: &Rc<RefCell<Vec<glib::WeakRef<Popover>>>>,
@@ -4839,17 +4838,18 @@ fn attach_desktop_cascading_submenu(
     sub_pop.set_vexpand(false);
     sub_pop.set_valign(Align::Start);
     sub_pop.set_child(Some(submenu_content));
-    sub_pop.set_parent(menu_vbox);
+    sub_pop.set_parent(parent_overlay);
     register_wallpaper_popover(&sub_pop);
 
     all_submenus.borrow_mut().push(sub_pop.downgrade());
 
     let sub_w = sub_pop.downgrade();
     let btn_w = trigger_btn.downgrade();
-    let vbox_w = menu_vbox.downgrade();
+    let overlay_w = parent_overlay.downgrade();
     let subs = all_submenus.clone();
     trigger_btn.connect_clicked(move |_| {
-        let (Some(sp), Some(b), Some(vb)) = (sub_w.upgrade(), btn_w.upgrade(), vbox_w.upgrade())
+        let (Some(sp), Some(b), Some(overlay)) =
+            (sub_w.upgrade(), btn_w.upgrade(), overlay_w.upgrade())
         else {
             return;
         };
@@ -4860,7 +4860,7 @@ fn attach_desktop_cascading_submenu(
                 }
             }
         }
-        if let Some(bounds) = b.compute_bounds(&vb) {
+        if let Some(bounds) = b.compute_bounds(&overlay) {
             let rect = gtk4::gdk::Rectangle::new(
                 bounds.x().round() as i32,
                 bounds.y().round() as i32,
@@ -5270,7 +5270,6 @@ impl DesktopIconContextMenu {
         attach_desktop_cascading_submenu(
             parent_overlay,
             &popover,
-            &menu,
             &open_with_button,
             &open_with_list_box,
             &all_submenus,
@@ -5336,7 +5335,6 @@ impl DesktopIconContextMenu {
         attach_desktop_cascading_submenu(
             parent_overlay,
             &popover,
-            &menu,
             &tags_button,
             &tags_page,
             &all_submenus,
@@ -5509,7 +5507,6 @@ impl DesktopIconContextMenu {
         attach_desktop_cascading_submenu(
             parent_overlay,
             &popover,
-            &menu,
             &qa_button,
             &qa_page,
             &all_submenus,
@@ -7338,7 +7335,6 @@ fn populate_wallpaper_role(
         attach_desktop_cascading_submenu(
             &overlay,
             &bg_popover,
-            &bg_menu,
             &organize_by_btn,
             &organize_box,
             &bg_submenus,
@@ -7379,7 +7375,6 @@ fn populate_wallpaper_role(
         attach_desktop_cascading_submenu(
             &overlay,
             &bg_popover,
-            &bg_menu,
             &align_by_btn,
             &align_by_box,
             &bg_submenus,
@@ -7391,7 +7386,6 @@ fn populate_wallpaper_role(
         attach_desktop_cascading_submenu(
             &overlay,
             &bg_popover,
-            &bg_menu,
             &view_opts_btn,
             &view_options_box,
             &bg_submenus,

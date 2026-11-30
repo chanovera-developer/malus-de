@@ -317,7 +317,7 @@ fn popdown_popover_lifo(popover: &gtk4::Popover) {
         unsafe { popover.data::<std::rc::Rc<std::cell::RefCell<Vec<glib::WeakRef<gtk4::Popover>>>>>("cascading_submenus") }
     {
         let subs = unsafe { subs_ptr.as_ref() }.clone();
-        for sub_w in subs.borrow().iter() {
+        for sub_w in subs.borrow().iter().rev() {
             if let Some(sp) = sub_w.upgrade() {
                 if sp.is_visible() {
                     sp.popdown();
@@ -332,7 +332,6 @@ fn popdown_popover_lifo(popover: &gtk4::Popover) {
 
 fn attach_cascading_submenu(
     parent_popover: &gtk4::Popover,
-    menu_vbox: &gtk4::Box,
     trigger_btn: &gtk4::Button,
     submenu_content: &gtk4::Box,
     all_submenus: &std::rc::Rc<std::cell::RefCell<Vec<glib::WeakRef<gtk4::Popover>>>>,
@@ -356,19 +355,21 @@ fn attach_cascading_submenu(
     sub_pop.set_vexpand(false);
     sub_pop.set_valign(gtk4::Align::Start);
     sub_pop.set_child(Some(submenu_content));
-    sub_pop.set_parent(menu_vbox);
+    sub_pop.set_parent(trigger_btn);
 
     all_submenus.borrow_mut().push(sub_pop.downgrade());
 
     let sub_w = sub_pop.downgrade();
     let btn_w = trigger_btn.downgrade();
-    let vbox_w = menu_vbox.downgrade();
     let subs = all_submenus.clone();
     trigger_btn.connect_clicked(move |_| {
-        let (Some(sp), Some(b), Some(vb)) = (sub_w.upgrade(), btn_w.upgrade(), vbox_w.upgrade())
-        else {
+        let (Some(sp), Some(btn)) = (sub_w.upgrade(), btn_w.upgrade()) else {
             return;
         };
+        if sp.is_visible() {
+            sp.popdown();
+            return;
+        }
         for other_w in subs.borrow().iter() {
             if let Some(other) = other_w.upgrade() {
                 if other != sp && other.is_visible() {
@@ -376,18 +377,13 @@ fn attach_cascading_submenu(
                 }
             }
         }
-        if let Some(bounds) = b.compute_bounds(&vb) {
-            let rect = gdk::Rectangle::new(
-                bounds.x().round() as i32,
-                bounds.y().round() as i32,
-                bounds.width().round().max(1.0) as i32,
-                bounds.height().round().max(1.0) as i32,
-            );
-            sp.set_pointing_to(Some(&rect));
-        }
-        if !sp.is_visible() {
-            sp.popup();
-        }
+        sp.set_pointing_to(Some(&gdk::Rectangle::new(
+            0,
+            0,
+            btn.width().max(1),
+            btn.height().max(1),
+        )));
+        sp.popup();
     });
 
     let sub_cleanup = sub_pop.downgrade();
@@ -710,7 +706,7 @@ pub(super) fn show_background_context_menu(
         view_sub.append(&item_btn);
     }
     main_box.append(&view_trigger);
-    attach_cascading_submenu(&popover, &main_box, &view_trigger, &view_sub, &all_submenus);
+    attach_cascading_submenu(&popover, &view_trigger, &view_sub, &all_submenus);
 
     // 3. Usar grupos
     let groups_base = t("branches.menu.use_groups");
@@ -774,7 +770,7 @@ pub(super) fn show_background_context_menu(
         sort_sub.append(&item_btn);
     }
     main_box.append(&sort_trigger);
-    attach_cascading_submenu(&popover, &main_box, &sort_trigger, &sort_sub, &all_submenus);
+    attach_cascading_submenu(&popover, &sort_trigger, &sort_sub, &all_submenus);
 
     // 4b. Alinear (en Vista de íconos)
     if state.view_mode == "icons" {
@@ -1208,7 +1204,7 @@ pub(super) fn show_item_context_menu(
             }
         }
         vbox.append(&open_with_btn);
-        attach_cascading_submenu(&popover, &vbox, &open_with_btn, &ow_box, &all_submenus);
+        attach_cascading_submenu(&popover, &open_with_btn, &ow_box, &all_submenus);
     }
 
     // 3. Mover a la Papelera
@@ -1476,7 +1472,7 @@ pub(super) fn show_item_context_menu(
             &target_str,
         ));
         vbox.append(&tags_btn);
-        attach_cascading_submenu(&popover, &vbox, &tags_btn, &tags_box, &all_submenus);
+        attach_cascading_submenu(&popover, &tags_btn, &tags_box, &all_submenus);
     }
 
     // 13. Menú de acciones rápidas >
@@ -1612,7 +1608,7 @@ pub(super) fn show_item_context_menu(
     }
 
     vbox.append(&quick_actions_btn);
-    attach_cascading_submenu(&popover, &vbox, &quick_actions_btn, &qa_box, &all_submenus);
+    attach_cascading_submenu(&popover, &quick_actions_btn, &qa_box, &all_submenus);
 
     // 14. Establecer como imagen del escritorio (para imágenes)
     if !is_dir && is_desktop_picture_candidate(path) {

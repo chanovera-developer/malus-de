@@ -601,6 +601,10 @@ mod tests {
         assert!(views_src.contains("win.copy_item"));
         assert!(views_src.contains("win.cut_item"));
         assert!(views_src.contains("win.paste_into"));
+        assert!(views_src.contains("for sub_w in subs.borrow().iter().rev()"));
+        assert!(views_src.contains("sub_pop.set_parent(trigger_btn)"));
+        assert!(views_src.contains("btn.width().max(1)"));
+        assert!(views_src.contains("btn.height().max(1)"));
 
         let sidebar_src = include_str!("sidebar.rs");
         assert!(sidebar_src.contains("branches.menu.open_in_new_tab"));
