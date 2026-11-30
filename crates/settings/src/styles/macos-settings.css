@@ -1213,10 +1213,11 @@ switch.macos-switch image {
 }
 
 .settings-modal-sheet {
-    background-color: @view_bg_color;
-    border-radius: 20px;
-    border: 1px solid alpha(@window_fg_color, 0.12);
-    box-shadow: 0 22px 58px rgba(0, 0, 0, 0.28), 0 4px 16px rgba(0, 0, 0, 0.12);
+    background-color: transparent;
+}
+
+.settings-modal-surface {
+    color: @view_bg_color;
 }
 
 .settings-modal-header {

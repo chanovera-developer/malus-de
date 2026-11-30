@@ -52,6 +52,7 @@ const SIDEBAR_SEARCH_MAX_HEIGHT: i32 = 36;
 const SIDEBAR_SEARCH_HEIGHT: i32 = 34;
 // Con superelipse n=4.2, r=17 px iguala la profundidad visual de esquina (~2.6 px) de `border-radius: 9px`.
 const SIDEBAR_SEARCH_SQUIRCLE_RADIUS: f64 = 17.0;
+const SETTINGS_MODAL_SQUIRCLE_RADIUS: f64 = 32.0;
 const SQUIRCLE_EXPONENT: f64 = 4.2;
 const SQUIRCLE_SEGMENTS: usize = 20;
 
@@ -1751,6 +1752,51 @@ fn resolve_settings_application_window(parent: &impl IsA<gtk4::Window>) -> Optio
     None
 }
 
+#[allow(deprecated)]
+fn draw_settings_modal_surface(
+    area: &DrawingArea,
+    cr: &gtk4::cairo::Context,
+    width: i32,
+    height: i32,
+) {
+    let width = width as f64;
+    let height = height as f64;
+    if width <= 2.0 || height <= 2.0 {
+        return;
+    }
+
+    let style = area.style_context();
+    let surface = style.color();
+    let border = style
+        .lookup_color("window_fg_color")
+        .unwrap_or_else(|| style.color());
+
+    let _ = cr.save();
+    cr.translate(0.5, 0.5);
+    squircle_path(
+        cr,
+        width - 1.0,
+        height - 1.0,
+        SETTINGS_MODAL_SQUIRCLE_RADIUS,
+    );
+    cr.set_source_rgba(
+        surface.red() as f64,
+        surface.green() as f64,
+        surface.blue() as f64,
+        surface.alpha() as f64,
+    );
+    let _ = cr.fill_preserve();
+    cr.set_source_rgba(
+        border.red() as f64,
+        border.green() as f64,
+        border.blue() as f64,
+        0.12 * border.alpha() as f64,
+    );
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+    let _ = cr.restore();
+}
+
 /// Cierra un modal anclado retirando su hoja y la capa de atenuación inmediatamente.
 pub(crate) fn close_attached_modal(dialog: &gtk4::Window) {
     let cleanup = SETTINGS_MODAL_STACK.with(|stack| {
@@ -1799,10 +1845,8 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
     };
     let max_h = (parent.height().max(520) - 84).max(280);
 
-    // Contenedor de la tarjeta modal estilo macOS Tahoe (superficie sólida opaca)
-    let sheet_card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
+    // Surface and content are separate so the modal background can use a true squircle path.
+    let sheet_card = gtk4::Overlay::builder()
         .css_classes(["settings-modal-sheet"])
         .width_request(target_w)
         .halign(Align::Center)
@@ -1810,6 +1854,21 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
         .hexpand(false)
         .vexpand(false)
         .build();
+    let sheet_surface = DrawingArea::new();
+    sheet_surface.add_css_class("settings-modal-surface");
+    sheet_surface.set_hexpand(true);
+    sheet_surface.set_vexpand(true);
+    sheet_surface.set_draw_func(draw_settings_modal_surface);
+    sheet_card.set_child(Some(&sheet_surface));
+
+    let sheet_content = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(0)
+        .hexpand(true)
+        .vexpand(false)
+        .build();
+    sheet_card.add_overlay(&sheet_content);
+    sheet_card.set_measure_overlay(&sheet_content, true);
 
     if dialog.is_decorated() {
         if let Some(title) = dialog.title() {
@@ -1828,8 +1887,9 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
                     .ellipsize(gtk4::pango::EllipsizeMode::End)
                     .build();
                 header.append(&title_lbl);
-                sheet_card.append(&header);
-                sheet_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+                sheet_content.append(&header);
+                sheet_content
+                    .append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
             }
         }
     }
@@ -1844,7 +1904,7 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
         .vexpand(false)
         .child(&content)
         .build();
-    sheet_card.append(&scroll);
+    sheet_content.append(&scroll);
 
     // Envolver la capa completa (velo oscuro + hoja centrada) en un `WindowHandle`:
     // - Absorbe clics sobre la ventana trasera (desactivada visual y funcionalmente).
