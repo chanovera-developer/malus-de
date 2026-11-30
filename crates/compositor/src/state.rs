@@ -738,6 +738,23 @@ pub fn adjacent_window_location(
     Point::from((vis_x - win_geo.loc.x, vis_y - win_geo.loc.y))
 }
 
+/// Convierte un rectángulo objetivo en coordenadas globales al espacio del padre
+/// directo de un popup, descontando el origen del root y el desplazamiento acumulado
+/// de los popups intermedios (necesario para submenús anidados).
+pub fn popup_target_in_parent_space(
+    target: Rectangle<i32, Logical>,
+    root_origin: Point<i32, Logical>,
+    popup_offset: Point<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    Rectangle::new(
+        Point::from((
+            target.loc.x - root_origin.x - popup_offset.x,
+            target.loc.y - root_origin.y - popup_offset.y,
+        )),
+        target.size,
+    )
+}
+
 /// Si existe una posición visible recordada (`saved_visible_loc = space_loc + win_geo.loc`),
 /// la acota dentro del área útil `usable` (respetando la Top Bar y barra SSD); si es la primera vez
 /// que se abre la aplicación (`None`), la centra en pantalla con `centered_window_location`.
@@ -3780,37 +3797,82 @@ impl MalusState {
         }
     }
 
+    /// Busca la geometría de una `LayerSurface` (posición relativa a su output).
+    fn layer_surface_geometry(
+        &self,
+        surface: &WlSurface,
+    ) -> Option<(Output, Rectangle<i32, Logical>)> {
+        self.space.outputs().find_map(|output| {
+            let layer_map = layer_map_for_output(output);
+            let layer = layer_map
+                .layers()
+                .find(|layer| layer.wl_surface() == surface)?;
+            let geometry = layer_map.layer_geometry(layer)?;
+            Some((output.clone(), geometry))
+        })
+    }
+
     /// Ajusta la geometría de un popup de ventana para que no se salga de los monitores,
     /// respetando el `constraint_adjustment` (flip/slide/resize) pedido por el cliente
     /// en su `xdg_positioner`.
+    ///
+    /// También cubre los popups cuyo root es una `LayerSurface` (escritorio, dock, Top Bar…),
+    /// que antes quedaban sin acotar y podían aparecer fuera de la pantalla o bajo la Top Bar.
     fn unconstrain_popup(&self, popup: &PopupSurface) {
         let kind = PopupKind::Xdg(popup.clone());
         let Ok(root) = find_popup_root_surface(&kind) else {
             return;
         };
-        let Some(window) = self.window_for_surface(&root) else {
-            return;
-        };
-        let Some(window_loc) = self.space.element_location(&window) else {
+
+        // `target` debe expresarse en el sistema de coordenadas del padre directo del popup.
+        let (target, root_origin) = if let Some(window) = self.window_for_surface(&root) {
+            let Some(window_loc) = self.space.element_location(&window) else {
+                return;
+            };
+            let mut outputs = self.space.outputs_for_element(&window);
+            if outputs.is_empty() {
+                outputs = self.space.outputs().cloned().collect();
+            }
+            let Some(outputs_geo) = outputs
+                .iter()
+                .filter_map(|output| self.space.output_geometry(output))
+                .reduce(|acc, geo| acc.merge(geo))
+            else {
+                return;
+            };
+            (outputs_geo, window_loc)
+        } else if let Some((output, layer_geo)) = self.layer_surface_geometry(&root) {
+            // Para layer surfaces usamos la zona útil del output (excluye Top Bar y dock)
+            // en lugar de la pantalla completa, para que el menú siempre quede visible.
+            let output_geo = self.space.output_geometry(&output).unwrap_or_default();
+            let layer_map = smithay::desktop::layer_map_for_output(&output);
+            let mut usable = self.usable_zone_from_layer_map(&output, &layer_map);
+            // La zona útil añade `dock_blur_headroom` por debajo del dock para que el
+            // desenfoque de las ventanas no se corte. Un popup de una capa inferior
+            // (escritorio) quedaría oculto tras el dock, así que lo recortamos al
+            // área que realmente no está cubierta por capas con zona exclusiva.
+            let zone = layer_map.non_exclusive_zone();
+            let zone_global = Rectangle::new(
+                Point::from((
+                    output_geo.loc.x + zone.loc.x,
+                    output_geo.loc.y + zone.loc.y,
+                )),
+                zone.size,
+            );
+            if let Some(clipped) = usable.intersection(zone_global) {
+                usable = clipped;
+            }
+            let origin = Point::from((
+                output_geo.loc.x + layer_geo.loc.x,
+                output_geo.loc.y + layer_geo.loc.y,
+            ));
+            (usable, origin)
+        } else {
             return;
         };
 
-        let mut outputs = self.space.outputs_for_element(&window);
-        if outputs.is_empty() {
-            outputs = self.space.outputs().cloned().collect();
-        }
-        let Some(outputs_geo) = outputs
-            .iter()
-            .filter_map(|output| self.space.output_geometry(output))
-            .reduce(|acc, geo| acc.merge(geo))
-        else {
-            return;
-        };
-
-        // El objetivo debe expresarse relativo a la geometría del padre directo del popup.
-        let mut target = outputs_geo;
-        target.loc -= window_loc;
-        target.loc -= get_popup_toplevel_coords(&kind);
+        let target =
+            popup_target_in_parent_space(target, root_origin, get_popup_toplevel_coords(&kind));
 
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
@@ -9406,6 +9468,13 @@ impl WlrLayerShellHandler for MalusState {
         tracing::info!(
             "✨ [LayerShell] Nuevo Popup para Layer Surface recibido; registrando en PopupManager"
         );
+        // El protocolo wlr-layer-shell exige que estos popups se creen con
+        // `xdg_surface.get_popup` y padre `NULL`, y que después se asigne la layer
+        // surface con `zwlr_layer_surface.get_popup`. Por eso, cuando
+        // `XdgShellHandler::new_popup` se ejecutó todavía no había root surface y no
+        // pudo acotar la geometría ni enviar el configure. Es aquí, con el padre ya
+        // asignado, donde hay que acotarlo para que no se salga del escritorio.
+        self.unconstrain_popup(&popup);
         if self.popups.find_popup(popup.wl_surface()).is_none() {
             if let Err(err) = self.popups.track_popup(PopupKind::Xdg(popup.clone())) {
                 tracing::warn!(
@@ -10933,6 +11002,40 @@ mod tests {
         assert_eq!(
             super::adjacent_window_location(usable, win_with_shadow, 0, Point::from((100, 100))),
             Point::from((124, 108))
+        );
+    }
+
+    #[test]
+    fn popup_target_is_expressed_in_the_direct_parent_space() {
+        use smithay::utils::{Logical, Point, Rectangle};
+        let usable = Rectangle::<i32, Logical>::new((0, 36).into(), (1920, 1008).into());
+
+        // Popup directo de una layer surface a pantalla completa en el origen.
+        assert_eq!(
+            super::popup_target_in_parent_space(usable, Point::from((0, 0)), Point::from((0, 0))),
+            Rectangle::new((0, 36).into(), (1920, 1008).into())
+        );
+
+        // Layer surface en un monitor secundario con origen global (1920, 0).
+        let usable_secondary =
+            Rectangle::<i32, Logical>::new((1920, 36).into(), (1920, 1008).into());
+        assert_eq!(
+            super::popup_target_in_parent_space(
+                usable_secondary,
+                Point::from((1920, 0)),
+                Point::from((0, 0)),
+            ),
+            Rectangle::new((0, 36).into(), (1920, 1008).into())
+        );
+
+        // Submenú anidado: se descuenta el desplazamiento del popup padre.
+        assert_eq!(
+            super::popup_target_in_parent_space(
+                usable,
+                Point::from((0, 0)),
+                Point::from((300, 40))
+            ),
+            Rectangle::new((-300, -4).into(), (1920, 1008).into())
         );
     }
 
