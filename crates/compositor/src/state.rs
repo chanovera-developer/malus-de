@@ -499,6 +499,9 @@ pub struct MalusState {
     pub pending_drm_hotplug: bool,
     pub saved_app_window_sizes: HashMap<String, Size<i32, Logical>>,
     pub saved_app_window_positions: HashMap<String, Point<i32, Logical>>,
+    /// Punto de anclaje (posición del puntero al invocarla) para ventanas secundarias
+    /// que deben abrirse junto al elemento que las originó, como "Obtener información".
+    pub secondary_window_anchors: HashMap<WlSurface, Point<i32, Logical>>,
     pub toplevel_return_layer_focus: HashMap<WlSurface, WlSurface>,
     pub dock_blur_headroom: i32,
     pub pending_screenshot_requests:
@@ -706,6 +709,35 @@ pub fn centered_window_location(
     Point::from((x, y))
 }
 
+/// Coloca una ventana secundaria junto a `anchor` (normalmente la posición del puntero
+/// en el momento de invocarla), prefiriendo el lado derecho y evitando tapar el punto
+/// de anclaje. La ventana se acota al área útil `usable`.
+pub fn adjacent_window_location(
+    usable: Rectangle<i32, Logical>,
+    win_geo: Rectangle<i32, Logical>,
+    ssd_top: i32,
+    anchor: Point<i32, Logical>,
+) -> Point<i32, Logical> {
+    const GAP: i32 = 16;
+    let ssd = ssd_top.max(0);
+
+    // Preferir el lado derecho; si no cabe, colocar a la izquierda del anclaje.
+    let mut vis_x = anchor.x + GAP;
+    if vis_x + win_geo.size.w > usable.loc.x + usable.size.w {
+        vis_x = anchor.x - GAP - win_geo.size.w;
+    }
+    let min_x = usable.loc.x;
+    let max_x = (usable.loc.x + usable.size.w - win_geo.size.w).max(min_x);
+    vis_x = vis_x.clamp(min_x, max_x);
+
+    // Alinear la parte superior con el anclaje y acotar verticalmente.
+    let min_y = usable.loc.y + ssd;
+    let max_y = (usable.loc.y + usable.size.h - win_geo.size.h).max(min_y);
+    let vis_y = anchor.y.clamp(min_y, max_y);
+
+    Point::from((vis_x - win_geo.loc.x, vis_y - win_geo.loc.y))
+}
+
 /// Si existe una posición visible recordada (`saved_visible_loc = space_loc + win_geo.loc`),
 /// la acota dentro del área útil `usable` (respetando la Top Bar y barra SSD); si es la primera vez
 /// que se abre la aplicación (`None`), la centra en pantalla con `centered_window_location`.
@@ -869,12 +901,19 @@ pub fn is_quicklook_identifier(lower: &str) -> bool {
         || lower == "malus-de-preview"
 }
 
+/// Identifica la ventana "Obtener información" de Branches lanzada como proceso
+/// independiente (`branches --info`). Debe abrirse junto al elemento invocado.
+pub fn is_get_info_identifier(lower: &str) -> bool {
+    lower.contains("branches.info")
+}
+
 /// Determina si una aplicación debe persistir y restaurar su tamaño/posición en `window_sizes.json`.
 /// Las ventanas transitorias Quick Look / Preview se dimensionan dinámicamente según el archivo
-/// previsualizado y siempre deben abrirse centradas con su tamaño natural.
+/// previsualizado y siempre deben abrirse centradas con su tamaño natural. Las ventanas de
+/// "Obtener información" también usan su tamaño natural y se colocan junto al elemento invocado.
 pub fn should_persist_window_geometry(app_id: &str) -> bool {
     let lower = app_id.trim().to_ascii_lowercase();
-    !is_quicklook_identifier(&lower)
+    !is_quicklook_identifier(&lower) && !is_get_info_identifier(&lower)
 }
 
 /// Identifica si una ventana corresponde a una tarjeta translúcida completa (p. ej. Quick Look).
@@ -2022,6 +2061,7 @@ impl MalusState {
             pending_drm_hotplug: false,
             saved_app_window_sizes,
             saved_app_window_positions,
+            secondary_window_anchors: HashMap::new(),
             toplevel_return_layer_focus: HashMap::new(),
             dock_blur_headroom,
             pending_screenshot_requests: std::collections::VecDeque::new(),
@@ -2194,6 +2234,29 @@ impl MalusState {
                 .and_then(app_id_for_surface)
                 .is_some_and(|other_id| other_id == app_id)
         })
+    }
+
+    /// Devuelve (y memoriza) el punto de anclaje de una ventana secundaria: la posición
+    /// actual del puntero. Así ventanas como "Obtener información" se abren junto al
+    /// elemento que las invocó en lugar de centrarse o heredar la posición de la principal.
+    ///
+    /// Se calcula de forma perezosa porque en `new_toplevel` el cliente todavía no ha
+    /// enviado su `app_id`; en el primer commit ya está disponible.
+    fn secondary_window_anchor(&mut self, surface: &WlSurface) -> Option<Point<i32, Logical>> {
+        if let Some(anchor) = self.secondary_window_anchors.get(surface).copied() {
+            return Some(anchor);
+        }
+        let app_id = app_id_for_surface(surface);
+        let is_info = app_id.as_deref().is_some_and(is_get_info_identifier);
+        if !is_info && !self.has_other_window_for_same_app(surface) {
+            return None;
+        }
+        let pointer = self.seat.get_pointer()?;
+        let loc = pointer.current_location();
+        let anchor = Point::<i32, Logical>::from((loc.x.round() as i32, loc.y.round() as i32));
+        self.secondary_window_anchors
+            .insert(surface.clone(), anchor);
+        Some(anchor)
     }
 
     pub fn get_or_assign_window_id(&mut self, surface: &WlSurface) -> u64 {
@@ -5668,7 +5731,10 @@ fn is_window_tileable(state: &MalusState, window: &smithay::desktop::Window) -> 
     }
     if let Some(id) = app_id_for_surface(surf.as_ref()) {
         let lower = id.to_lowercase();
-        if is_quicklook_identifier(&lower) || lower.contains("malus-de-dialogs") {
+        if is_quicklook_identifier(&lower)
+            || is_get_info_identifier(&lower)
+            || lower.contains("malus-de-dialogs")
+        {
             return false;
         }
     }
@@ -8031,7 +8097,11 @@ impl CompositorHandler for MalusState {
                         {
                             self.initially_placed_windows.insert(surface.clone());
                         } else {
-                            let saved_pos = if toplevel.parent().is_none() {
+                            // Las ventanas secundarias se colocan junto al puntero que las invocó.
+                            let anchor = self.secondary_window_anchor(surface);
+                            let saved_pos = if anchor.is_some() {
+                                anchor
+                            } else if toplevel.parent().is_none() {
                                 app_id_for_surface(surface)
                                     .and_then(|id| self.get_saved_window_position(&id))
                             } else {
@@ -8074,21 +8144,23 @@ impl CompositorHandler for MalusState {
                                         s.size = Some(clamped);
                                     });
                                     toplevel.send_configure();
-                                    let provisional_loc = clamped_or_centered_window_location(
-                                        usable,
-                                        geometry,
-                                        ssd_top,
-                                        saved_pos,
-                                    );
+                                    let provisional_loc = if let Some(anchor) = anchor {
+                                        adjacent_window_location(usable, geometry, ssd_top, anchor)
+                                    } else {
+                                        clamped_or_centered_window_location(
+                                            usable, geometry, ssd_top, saved_pos,
+                                        )
+                                    };
                                     self.space
                                         .map_element(window.clone(), provisional_loc, true);
                                 } else {
-                                    let target_loc = clamped_or_centered_window_location(
-                                        usable,
-                                        geometry,
-                                        ssd_top,
-                                        saved_pos,
-                                    );
+                                    let target_loc = if let Some(anchor) = anchor {
+                                        adjacent_window_location(usable, geometry, ssd_top, anchor)
+                                    } else {
+                                        clamped_or_centered_window_location(
+                                            usable, geometry, ssd_top, saved_pos,
+                                        )
+                                    };
                                     self.space.map_element(window.clone(), target_loc, true);
                                     self.initially_placed_windows.insert(surface.clone());
                                 }
@@ -8425,10 +8497,10 @@ impl XdgShellHandler for MalusState {
         // Si tenemos un tamaño y/o posición recordados para esta aplicación, aplicarlos acotados al área útil;
         // si es la primera vez que se abre, se centra en pantalla y elige su tamaño natural sin exceder `bounds`.
         // Las ventanas secundarias de una app ya abierta (p. ej. "Obtener información") no heredan
-        // la geometría de la ventana principal: usan su tamaño natural.
-        let (initial_size, saved_pos) = if surface.parent().is_none()
-            && !self.has_other_window_for_same_app(surface.wl_surface())
-        {
+        // la geometría de la ventana principal: usan su tamaño natural y se abren junto al puntero.
+        let is_secondary_toplevel =
+            surface.parent().is_none() && self.has_other_window_for_same_app(surface.wl_surface());
+        let (initial_size, saved_pos) = if surface.parent().is_none() && !is_secondary_toplevel {
             let app_id = app_id_for_surface(surface.wl_surface());
             let size = app_id
                 .as_deref()
@@ -8442,7 +8514,14 @@ impl XdgShellHandler for MalusState {
             (None, None)
         };
 
-        let spawn_usable = saved_pos
+        let anchor = if surface.parent().is_none() {
+            self.secondary_window_anchor(surface.wl_surface())
+        } else {
+            None
+        };
+
+        let spawn_usable = anchor
+            .or(saved_pos)
             .and_then(|pt| {
                 self.space.outputs().find_map(|o| {
                     let g = self.space.output_geometry(o)?;
@@ -8451,12 +8530,13 @@ impl XdgShellHandler for MalusState {
             })
             .unwrap_or(usable_zone);
 
-        let spawn_loc = clamped_or_centered_window_location(
-            spawn_usable,
-            Rectangle::from_size(initial_size.unwrap_or_else(|| Size::from((400, 300)))),
-            0,
-            saved_pos,
-        );
+        let spawn_rect =
+            Rectangle::from_size(initial_size.unwrap_or_else(|| Size::from((400, 300))));
+        let spawn_loc = if let Some(anchor) = anchor {
+            adjacent_window_location(spawn_usable, spawn_rect, 0, anchor)
+        } else {
+            clamped_or_centered_window_location(spawn_usable, spawn_rect, 0, saved_pos)
+        };
 
         surface.with_pending_state(|state| {
             state.states.set(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Activated);
@@ -8865,6 +8945,7 @@ impl XdgShellHandler for MalusState {
         self.centered_transient_windows.remove(surf);
         self.initially_placed_windows.remove(surf);
         self.clamped_oversized_windows.remove(surf);
+        self.secondary_window_anchors.remove(surf);
 
         let window = self
             .space
@@ -9639,6 +9720,9 @@ mod tests {
             "dev.malus.branches.quicklook"
         ));
         assert!(!super::should_persist_window_geometry("dev.malus.Preview"));
+        assert!(!super::should_persist_window_geometry(
+            "dev.malus.Branches.Info"
+        ));
         assert!(super::should_persist_window_geometry("dev.malus.Branches"));
         assert!(super::should_persist_window_geometry("org.gnome.Ptyxis"));
     }
@@ -10817,6 +10901,38 @@ mod tests {
                 Some(Point::from((5000, -40))),
             ),
             Point::from((100 + 1600 - 800 - 24, 36 - 24))
+        );
+    }
+
+    #[test]
+    fn adjacent_window_location_places_secondary_windows_beside_the_pointer() {
+        use smithay::utils::{Logical, Point, Rectangle};
+        let usable = Rectangle::<i32, Logical>::new((0, 36).into(), (1920, 1008).into());
+        let win = Rectangle::from_size((316, 720).into());
+
+        // Cabe a la derecha del puntero.
+        assert_eq!(
+            super::adjacent_window_location(usable, win, 0, Point::from((100, 100))),
+            Point::from((116, 100))
+        );
+
+        // Cerca del borde derecho: se coloca a la izquierda.
+        assert_eq!(
+            super::adjacent_window_location(usable, win, 0, Point::from((1800, 100))),
+            Point::from((1468, 100))
+        );
+
+        // Cerca del borde inferior: se acota verticalmente.
+        assert_eq!(
+            super::adjacent_window_location(usable, win, 0, Point::from((100, 1000))),
+            Point::from((116, 324))
+        );
+
+        // Compensa el offset de las sombras CSD (`win_geo.loc`).
+        let win_with_shadow = Rectangle::new((-8, -8).into(), (316, 720).into());
+        assert_eq!(
+            super::adjacent_window_location(usable, win_with_shadow, 0, Point::from((100, 100))),
+            Point::from((124, 108))
         );
     }
 
