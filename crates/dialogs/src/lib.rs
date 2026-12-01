@@ -561,7 +561,7 @@ pub fn show_power_dialog(
 
     let dialog = ApplicationWindow::builder()
         .application(app)
-        .title(t("dialogs.system_action_title"))
+        .title(confirm_text)
         .css_classes(["malus-confirmation-window", "malus-power-window"])
         .modal(true)
         .decorated(false)

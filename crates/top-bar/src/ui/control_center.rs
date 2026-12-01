@@ -1,9 +1,9 @@
 use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, DropTarget, EventControllerKey, GestureClick, Grid, Image, Label,
-    Orientation, Overlay, PolicyType, Scale, ScrolledWindow, Separator, Spinner, Stack,
-    StackTransitionType, ToggleButton, Window,
+    Align, Box as GtkBox, Button, DrawingArea, DropTarget, EventControllerKey, GestureClick, Grid,
+    Image, Label, Orientation, Overlay, Picture, PolicyType, Scale, ScrolledWindow, Separator,
+    Spinner, Stack, StackTransitionType, ToggleButton, Window,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::config::{ControlCenterConfig, ControlWidgetKind};
@@ -21,8 +21,10 @@ use crate::services::bluetooth::{BluetoothService, BtDeviceInfo};
 use crate::services::brightness::BrightnessService;
 use crate::services::network::{NetworkService, WifiApInfo};
 use crate::ui::cc_dnd::{
-    apply_squircle_glass_button, apply_squircle_glass_fill_button, attach_drag_source,
-    unpin_widget_from_tray, wrap_squircle_glass_container, DragPayload,
+    active_drag_payload, apply_capsule_glass_fill_button, apply_squircle_glass_button,
+    apply_squircle_glass_fill_button, attach_drag_source_with_preview, draw_morph_glass_surface,
+    unpin_widget_from_tray, wrap_squircle_glass_container,
+    wrap_squircle_glass_container_conditional, DragPayload,
 };
 use crate::ui::control_center_editor::{
     create_control_center_editor_window, ControlCenterEditorHandle,
@@ -90,6 +92,11 @@ pub fn toggle_control_center() {
             rt.toggle_btn.set_active(next);
         }
     });
+}
+
+/// Indica si el Centro de Control se encuentra actualmente en modo «Editar controles».
+pub fn is_edit_mode_active() -> bool {
+    CC_RUNTIME.with(|cell| cell.borrow().as_ref().is_some_and(|rt| rt.edit_mode.get()))
 }
 
 /// Cierra el Centro de Control cuando el usuario enfoca otra aplicación (salvo si está en modo edición o arrastrando).
@@ -188,9 +195,23 @@ pub fn create_control_center_widget() -> ToggleButton {
     toggle_btn
 }
 
-const CC_TILE_SQUIRCLE_RADIUS: f64 = 32.0;
+/// Tamaño base (ancho = alto) de una celda 1×1 del Centro de Control (estilo macOS Tahoe).
+const CC_CELL_SIZE: i32 = 64;
+/// Separación uniforme entre columnas y filas del Centro de Control.
+const CC_GRID_SPACING: i32 = 12;
+/// Ancho de los módulos de 2 columnas (`2 × 64 + 12 = 140 px`).
+const CC_PILL_WIDTH: i32 = CC_CELL_SIZE * 2 + CC_GRID_SPACING;
+/// Ancho total de los módulos de 4 columnas y la cuadrícula (`4 × 64 + 3 × 12 = 292 px`).
+const CC_FULL_WIDTH: i32 = CC_CELL_SIZE * 4 + CC_GRID_SPACING * 3;
+
+const CC_TILE_SQUIRCLE_RADIUS: f64 = 44.0;
 const CC_SUBVIEW_SQUIRCLE_RADIUS: f64 = 32.0;
-const CC_EDIT_BTN_SQUIRCLE_RADIUS: f64 = 13.0;
+const CC_EDIT_BTN_SQUIRCLE_RADIUS: f64 = 16.0;
+
+/// Separación del Centro de Control por debajo de la barra de menús.
+const CC_TOP_MARGIN: i32 = 10;
+/// Separación del Centro de Control respecto al borde derecho de la pantalla.
+const CC_RIGHT_MARGIN: i32 = 10;
 
 /// Desactiva el cambio accidental por rueda de ratón o scroll de trackpad en un `GtkScale`,
 /// dejando que el desplazamiento fluya normalmente hacia cualquier `ScrolledWindow` padre.
@@ -209,14 +230,19 @@ fn sync_cc_top_margin(cc_window: &Window) {
     if !gtk4_layer_shell::is_supported() {
         return;
     }
+    // El compositor ya coloca las layer surfaces por debajo de la zona exclusiva
+    // de la Top Bar cuando ésta la reserva. Por eso, en los modos con reserva
+    // (0 y 3) el margen superior es sólo `CC_TOP_MARGIN`; sumar el alto de la
+    // barra lo contaba dos veces y dejaba el Centro de Control demasiado abajo.
+    // En los modos de auto-ocultación (1 y 2) la barra tiene zona exclusiva 0,
+    // así que ahí sí hay que sumar su alto para no pegarse a la pantalla.
     let auto_hide = malus_de_common::config::MenuBarConfig::load().auto_hide_mode;
-    // Alinear el borde superior del Centro de Control exactamente con los popovers de Wi-Fi/Bluetooth/Sonido (y ≈ 36 px).
-    let top_margin = if auto_hide == 1 || auto_hide == 2 {
-        36
+    let bar_offset = if matches!(auto_hide, 1 | 2) {
+        malus_de_common::config::TOP_BAR_HEIGHT
     } else {
         0
     };
-    cc_window.set_margin(Edge::Top, top_margin);
+    cc_window.set_margin(Edge::Top, bar_offset + CC_TOP_MARGIN);
 }
 
 fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Application>) {
@@ -240,16 +266,17 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         cc_window.set_anchor(Edge::Top, true);
         cc_window.set_anchor(Edge::Right, true);
         sync_cc_top_margin(&cc_window);
-        cc_window.set_margin(Edge::Right, 10);
+        cc_window.set_margin(Edge::Right, CC_RIGHT_MARGIN);
         cc_window.set_keyboard_mode(KeyboardMode::OnDemand);
     }
 
     let stack = Stack::builder()
-        .transition_type(StackTransitionType::SlideLeftRight)
-        .transition_duration(200)
-        .interpolate_size(true)
+        .transition_type(StackTransitionType::None)
+        .interpolate_size(false)
         .vhomogeneous(false)
         .hhomogeneous(false)
+        .halign(Align::End)
+        .valign(Align::Start)
         .css_classes(["cc-floating-stack"])
         .build();
 
@@ -263,7 +290,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         Rc::new(RefCell::new(None));
 
     // ==========================================
-    // Construcción de los 11 controles visibles (todos con bordes squircle n=4.2)
+    // Construcción de los 11 controles visibles (1×1 totalmente redondos; resto squircle igual que 2×2)
     // ==========================================
     let (wifi_inner, wifi_power_btn, wifi_nav_btn, wifi_icon, wifi_sub) =
         create_tahoe_connectivity_pill(
@@ -297,7 +324,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         t("control_center.stage_manager_tooltip"),
     );
 
-    let (mirror_btn, _, _) = create_tahoe_circle_control(
+    let (mirror_btn, mirror_icon, _) = create_tahoe_circle_control(
         "video-display-symbolic",
         t("control_center.screen_mirroring_tooltip"),
     );
@@ -312,7 +339,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         t("control_center.desktop_finder_tooltip"),
     );
 
-    let (focus_btn, focus_icon_circle, focus_icon, focus_title, focus_sub) =
+    let (focus_btn, focus_row, focus_icon_circle, focus_icon, focus_title, focus_sub) =
         create_tahoe_focus_pill();
 
     let current_disp_cfg = malus_de_common::config::DisplaysConfig::load();
@@ -370,9 +397,9 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     let grid = Grid::builder()
         .column_homogeneous(true)
-        .column_spacing(10)
-        .row_spacing(10)
-        .width_request(310)
+        .column_spacing(CC_GRID_SPACING)
+        .row_spacing(CC_GRID_SPACING)
+        .width_request(CC_FULL_WIDTH)
         .halign(Align::Center)
         .build();
 
@@ -389,6 +416,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         .hexpand(false)
         .vexpand(false)
         .has_frame(false)
+        .focus_on_click(false)
         .child(&edit_controls_lbl)
         .build();
     apply_squircle_glass_button(&edit_controls_btn, CC_EDIT_BTN_SQUIRCLE_RADIUS, 5, 14);
@@ -398,40 +426,70 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     stack.add_named(&main_box, Some("main"));
 
     // ==========================================
-    // Subvistas envueltas en tarjeta semitransparente squircle
+    // Subvistas envueltas en tarjeta semitransparente squircle (con soporte morph)
     // ==========================================
-    let wrap_subview = |inner: &GtkBox| -> Overlay {
+    let hide_subview_bg = Rc::new(Cell::new(false));
+    let subview_bgs: Rc<RefCell<Vec<DrawingArea>>> = Rc::new(RefCell::new(Vec::new()));
+    let close_subview_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let make_on_back = || -> Rc<dyn Fn()> {
+        let slot = close_subview_slot.clone();
+        Rc::new(move || {
+            if let Some(ref f) = *slot.borrow() {
+                f();
+            }
+        })
+    };
+
+    let wrap_subview = |inner: &GtkBox| -> (Overlay, GtkBox) {
         let card = GtkBox::builder()
             .orientation(Orientation::Vertical)
-            .css_classes(["cc-subview-glass-card"])
+            .css_classes(["cc-subview-glass-card", "cc-subview-morph-target"])
             .width_request(318)
             .build();
         card.append(inner);
-        wrap_squircle_glass_container(&card, CC_SUBVIEW_SQUIRCLE_RADIUS)
+        let (overlay, bg) = wrap_squircle_glass_container_conditional(
+            &card,
+            CC_SUBVIEW_SQUIRCLE_RADIUS,
+            hide_subview_bg.clone(),
+        );
+        subview_bgs.borrow_mut().push(bg);
+        (overlay, card)
     };
 
-    let (wifi_subview, refresh_wifi) =
-        create_wifi_subview(&stack, &cc_window, &wifi_power_btn, &wifi_icon, &wifi_sub);
-    let wifi_card = wrap_subview(&wifi_subview);
+    let (wifi_subview, refresh_wifi) = create_wifi_subview(
+        &stack,
+        make_on_back(),
+        &cc_window,
+        &wifi_power_btn,
+        &wifi_icon,
+        &wifi_sub,
+    );
+    let (wifi_card, wifi_card_inner) = wrap_subview(&wifi_subview);
     stack.add_named(&wifi_card, Some("wifi"));
 
-    let (bt_subview, refresh_bt) =
-        create_bt_subview(&stack, &cc_window, &bt_power_btn, &bt_icon, &bt_sub);
-    let bt_card = wrap_subview(&bt_subview);
+    let (bt_subview, refresh_bt) = create_bt_subview(
+        &stack,
+        make_on_back(),
+        &cc_window,
+        &bt_power_btn,
+        &bt_icon,
+        &bt_sub,
+    );
+    let (bt_card, bt_card_inner) = wrap_subview(&bt_subview);
     stack.add_named(&bt_card, Some("bluetooth"));
 
     let (airdrop_subview, refresh_airdrop) = create_airdrop_subview(
-        &stack,
+        make_on_back(),
         &cc_window,
         &airdrop_power_btn,
         &airdrop_icon,
         &airdrop_sub,
     );
-    let airdrop_card = wrap_subview(&airdrop_subview);
+    let (airdrop_card, airdrop_card_inner) = wrap_subview(&airdrop_subview);
     stack.add_named(&airdrop_card, Some("airdrop"));
 
     let (displays_subview, refresh_displays_subview) = create_displays_subview(
-        &stack,
+        make_on_back(),
         &cc_window,
         &brightness_scale,
         &disp_pct,
@@ -444,18 +502,19 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         &scale_row_val,
         &is_updating_master_scale,
     );
-    let displays_card = wrap_subview(&displays_subview);
+    let (displays_card, displays_card_inner) = wrap_subview(&displays_subview);
     stack.add_named(&displays_card, Some("displays"));
 
     let (sound_subview, refresh_sound_subview) = create_sound_subview(
         &stack,
+        make_on_back(),
         &cc_window,
         &volume_scale,
         &sound_pct,
         &vol_icon,
         &is_updating_volume,
     );
-    let sound_card = wrap_subview(&sound_subview);
+    let (sound_card, sound_card_inner) = wrap_subview(&sound_subview);
     stack.add_named(&sound_card, Some("sound"));
 
     // 9. Estado visual del tile de Enfoque (compartido con la subvista selector de perfiles)
@@ -490,72 +549,177 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     };
 
     let (focus_subview, refresh_focus_subview) =
-        create_focus_subview(&stack, &cc_window, &update_focus_ui);
-    let focus_card = wrap_subview(&focus_subview);
+        create_focus_subview(make_on_back(), &cc_window, &update_focus_ui);
+    let (focus_card, focus_card_inner) = wrap_subview(&focus_subview);
     stack.add_named(&focus_card, Some("focus"));
 
-    cc_window.set_child(Some(&stack));
+    // ==========================================
+    // Capa de animación morph (widget ↔ subvista, 60 fps + blur GPU sincronizado)
+    // ==========================================
+    let morph_backdrop_pic = Picture::builder()
+        .css_classes(["cc-morph-backdrop"])
+        .can_target(false)
+        .can_shrink(true)
+        .content_fit(gtk4::ContentFit::Fill)
+        .halign(Align::End)
+        .valign(Align::Start)
+        .margin_end(8)
+        .visible(false)
+        .build();
+
+    let morph_glass_state: Rc<RefCell<Option<(MorphRect, f64, f64)>>> =
+        Rc::new(RefCell::new(None));
+    let active_morph_glass: Rc<RefCell<Option<(MorphRect, f32, bool)>>> =
+        Rc::new(RefCell::new(None));
+
+    let morph_glass_area = DrawingArea::builder()
+        .can_target(false)
+        .hexpand(true)
+        .vexpand(true)
+        .visible(false)
+        .build();
+    {
+        let mgs = morph_glass_state.clone();
+        morph_glass_area.set_draw_func(move |_, cr, _, _| {
+            if let Some((rect, radius, exponent)) = *mgs.borrow() {
+                draw_morph_glass_surface(cr, rect.x, rect.y, rect.w, rect.h, radius, exponent);
+            }
+        });
+    }
+
+    let morph_widget_pic = Picture::builder()
+        .css_classes(["cc-morph-widget"])
+        .can_target(false)
+        .can_shrink(true)
+        .content_fit(gtk4::ContentFit::Fill)
+        .halign(Align::Start)
+        .valign(Align::Start)
+        .visible(false)
+        .build();
+
+    let morph_subview_pic = Picture::builder()
+        .css_classes(["cc-morph-subview"])
+        .can_target(false)
+        .can_shrink(true)
+        .content_fit(gtk4::ContentFit::Fill)
+        .halign(Align::Start)
+        .valign(Align::Start)
+        .visible(false)
+        .build();
+
+    let morph_underlay = Overlay::builder()
+        .can_target(false)
+        .halign(Align::Fill)
+        .valign(Align::Fill)
+        .build();
+    morph_underlay.set_child(Some(&morph_backdrop_pic));
+    morph_underlay.add_overlay(&morph_glass_area);
+
+    let root_overlay = Overlay::builder()
+        .halign(Align::Fill)
+        .valign(Align::Fill)
+        .build();
+    root_overlay.set_child(Some(&morph_underlay));
+    root_overlay.add_overlay(&stack);
+    root_overlay.set_measure_overlay(&stack, true);
+    root_overlay.add_overlay(&morph_widget_pic);
+    root_overlay.add_overlay(&morph_subview_pic);
+
+    cc_window.set_child(Some(&root_overlay));
+
+    let morph_provider = gtk4::CssProvider::new();
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &morph_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 2,
+        );
+    }
 
     // ==========================================
     // Sincronización de regiones GPU Liquid Glass (refracción por cápsula)
     // ==========================================
     let last_sent_glass: Rc<RefCell<Option<Vec<GlassRegion>>>> = Rc::new(RefCell::new(None));
-    let transition_ticker_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let sync_glass: Rc<dyn Fn()> = {
+    let subview_cards: Rc<HashMap<&'static str, gtk4::Widget>> = Rc::new(HashMap::from([
+        ("wifi", wifi_card.clone().upcast()),
+        ("bluetooth", bt_card.clone().upcast()),
+        ("airdrop", airdrop_card.clone().upcast()),
+        ("displays", displays_card.clone().upcast()),
+        ("sound", sound_card.clone().upcast()),
+        ("focus", focus_card.clone().upcast()),
+    ]));
+    let subview_inners: Rc<HashMap<&'static str, gtk4::Widget>> = Rc::new(HashMap::from([
+        ("wifi", wifi_card_inner.clone().upcast()),
+        ("bluetooth", bt_card_inner.clone().upcast()),
+        ("airdrop", airdrop_card_inner.clone().upcast()),
+        ("displays", displays_card_inner.clone().upcast()),
+        ("sound", sound_card_inner.clone().upcast()),
+        ("focus", focus_card_inner.clone().upcast()),
+    ]));
+
+    let send_glass_now: Rc<dyn Fn()> = {
         let win_c = cc_window.clone();
         let stack_c = stack.clone();
         let targets_c = glass_targets.clone();
         let last_sent_c = last_sent_glass.clone();
-        let ticker_c = transition_ticker_active.clone();
-        let subview_cards: HashMap<&'static str, gtk4::Widget> = HashMap::from([
-            ("wifi", wifi_card.clone().upcast()),
-            ("bluetooth", bt_card.clone().upcast()),
-            ("airdrop", airdrop_card.clone().upcast()),
-            ("displays", displays_card.clone().upcast()),
-            ("sound", sound_card.clone().upcast()),
-            ("focus", focus_card.clone().upcast()),
-        ]);
+        let subview_cards_c = subview_cards.clone();
+        let active_morph_c = active_morph_glass.clone();
 
-        let compute_and_send = Rc::new(move || {
+        Rc::new(move || {
             let mut regions = Vec::new();
             if win_c.is_visible() {
                 let win_w = win_c.width();
                 let win_h = win_c.height();
-                let page = stack_c.visible_child_name();
-                if page.as_deref() == Some("main") {
-                    for (w, radius, is_capsule) in targets_c.borrow().iter() {
-                        if !w.is_visible() || !w.is_mapped() {
-                            continue;
-                        }
-                        if let Some(bounds) = w.compute_bounds(&win_c) {
-                            if let Some(region) = clip_glass_region_to_window(
-                                bounds.x(),
-                                bounds.y(),
-                                bounds.width(),
-                                bounds.height(),
-                                win_w,
-                                win_h,
-                                *radius,
-                                *is_capsule,
-                            ) {
-                                regions.push(region);
+                if let Some((mr, r, is_cap)) = *active_morph_c.borrow() {
+                    if let Some(region) = clip_glass_region_to_window(
+                        mr.x as f32,
+                        mr.y as f32,
+                        mr.w as f32,
+                        mr.h as f32,
+                        win_w,
+                        win_h,
+                        r,
+                        is_cap,
+                    ) {
+                        regions.push(region);
+                    }
+                } else {
+                    let page = stack_c.visible_child_name();
+                    if page.as_deref() == Some("main") {
+                        for (w, radius, is_capsule) in targets_c.borrow().iter() {
+                            if !w.is_visible() || !w.is_mapped() {
+                                continue;
+                            }
+                            if let Some(bounds) = w.compute_bounds(&win_c) {
+                                if let Some(region) = clip_glass_region_to_window(
+                                    bounds.x(),
+                                    bounds.y(),
+                                    bounds.width(),
+                                    bounds.height(),
+                                    win_w,
+                                    win_h,
+                                    *radius,
+                                    *is_capsule,
+                                ) {
+                                    regions.push(region);
+                                }
                             }
                         }
-                    }
-                } else if let Some(name) = page.as_deref() {
-                    if let Some(card) = subview_cards.get(name) {
-                        if let Some(bounds) = card.compute_bounds(&win_c) {
-                            if let Some(region) = clip_glass_region_to_window(
-                                bounds.x(),
-                                bounds.y(),
-                                bounds.width(),
-                                bounds.height(),
-                                win_w,
-                                win_h,
-                                CC_SUBVIEW_SQUIRCLE_RADIUS as f32,
-                                false,
-                            ) {
-                                regions.push(region);
+                    } else if let Some(name) = page.as_deref() {
+                        if let Some(card) = subview_cards_c.get(name) {
+                            if let Some(bounds) = card.compute_bounds(&win_c) {
+                                if let Some(region) = clip_glass_region_to_window(
+                                    bounds.x(),
+                                    bounds.y(),
+                                    bounds.width(),
+                                    bounds.height(),
+                                    win_w,
+                                    win_h,
+                                    CC_SUBVIEW_SQUIRCLE_RADIUS as f32,
+                                    false,
+                                ) {
+                                    regions.push(region);
+                                }
                             }
                         }
                     }
@@ -571,11 +735,11 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             }
             *last_sent_c.borrow_mut() = Some(regions.clone());
             let _ = IpcClient::send_command(IpcMessage::SetControlCenterGlassRegions { regions });
-        });
+        })
+    };
 
-        let send_now = compute_and_send;
-        let stack_sched = stack.clone();
-        let win_sched = cc_window.clone();
+    let sync_glass: Rc<dyn Fn()> = {
+        let send_now = send_glass_now.clone();
         Rc::new(move || {
             let s1 = send_now.clone();
             glib::idle_add_local_once(move || s1());
@@ -585,34 +749,614 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                     s();
                 });
             }
+        })
+    };
 
-            // Durante la transición SlideLeftRight / interpolate_size (200 ms), seguir el movimiento
-            // fotograma a fotograma y enviar la geometría definitiva al detenerse la transición.
-            if stack_sched.is_transition_running() && !ticker_c.get() {
-                ticker_c.set(true);
-                let s_tick = send_now.clone();
-                let st_tick = stack_sched.clone();
-                let w_tick = win_sched.clone();
-                let flag_tick = ticker_c.clone();
-                glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-                    s_tick();
-                    if w_tick.is_visible() && st_tick.is_transition_running() {
-                        glib::ControlFlow::Continue
-                    } else {
-                        flag_tick.set(false);
-                        let s_post1 = s_tick.clone();
-                        glib::idle_add_local_once(move || s_post1());
-                        let s_post2 = s_tick.clone();
-                        glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(50),
-                            move || s_post2(),
-                        );
-                        glib::ControlFlow::Break
-                    }
-                });
+    // Estado persistido de la subvista abierta (origen y captura de la rejilla) para poder
+    // contraer suavemente la subvista de vuelta al widget que la abrió.
+    struct MorphSession {
+        subview_name: &'static str,
+        src_rect_in_main: MorphRect,
+        src_is_circle: bool,
+        main_win_w: f64,
+        main_win_h: f64,
+        main_snapshot: Option<(gdk::Paintable, i32, i32)>,
+        widget_snapshot: Option<(gdk::Paintable, i32, i32)>,
+    }
+
+    let morph_session: Rc<RefCell<Option<MorphSession>>> = Rc::new(RefCell::new(None));
+    let morph_gen = Rc::new(Cell::new(0u64));
+
+    let origin_widgets: Rc<HashMap<ControlWidgetKind, (gtk4::Widget, gtk4::Widget, bool)>> =
+        Rc::new(HashMap::from([
+            (
+                ControlWidgetKind::Wifi,
+                (
+                    wifi_surface.clone().upcast(),
+                    wifi_inner.clone().upcast(),
+                    false,
+                ),
+            ),
+            (
+                ControlWidgetKind::Bluetooth,
+                (bt_surface.clone().upcast(), bt_inner.clone().upcast(), false),
+            ),
+            (
+                ControlWidgetKind::AirDrop,
+                (
+                    airdrop_surface.clone().upcast(),
+                    airdrop_inner.clone().upcast(),
+                    false,
+                ),
+            ),
+            (
+                ControlWidgetKind::ScreenMirroring,
+                (
+                    mirror_btn.clone().upcast(),
+                    mirror_icon.clone().upcast(),
+                    true,
+                ),
+            ),
+            (
+                ControlWidgetKind::Focus,
+                (focus_btn.clone().upcast(), focus_row.clone().upcast(), false),
+            ),
+            (
+                ControlWidgetKind::Sound,
+                (
+                    sound_surface.clone().upcast(),
+                    sound_inner.clone().upcast(),
+                    false,
+                ),
+            ),
+        ]));
+
+    let redraw_subview_bgs: Rc<dyn Fn()> = {
+        let bgs = subview_bgs.clone();
+        Rc::new(move || {
+            for bg in bgs.borrow().iter() {
+                bg.queue_draw();
             }
         })
     };
+
+    let cancel_morph: Rc<dyn Fn()> = {
+        let gen = morph_gen.clone();
+        let hide_bg = hide_subview_bg.clone();
+        let redraw_bgs = redraw_subview_bgs.clone();
+        let mgs = morph_glass_state.clone();
+        let amg = active_morph_glass.clone();
+        let mga = morph_glass_area.clone();
+        let mbp = morph_backdrop_pic.clone();
+        let mwp = morph_widget_pic.clone();
+        let msp = morph_subview_pic.clone();
+        let mp = morph_provider.clone();
+        let ro = root_overlay.clone();
+        let st = stack.clone();
+        let sess = morph_session.clone();
+        Rc::new(move || {
+            gen.set(gen.get().wrapping_add(1));
+            hide_bg.set(false);
+            redraw_bgs();
+            *mgs.borrow_mut() = None;
+            *amg.borrow_mut() = None;
+            *sess.borrow_mut() = None;
+            mga.set_visible(false);
+            mbp.set_visible(false);
+            mbp.set_paintable(gdk::Paintable::NONE);
+            mwp.set_visible(false);
+            mwp.set_paintable(gdk::Paintable::NONE);
+            msp.set_visible(false);
+            msp.set_paintable(gdk::Paintable::NONE);
+            mp.load_from_string("");
+            ro.set_size_request(-1, -1);
+            st.set_opacity(1.0);
+        })
+    };
+
+    let open_subview: Rc<dyn Fn(&'static str, ControlWidgetKind)> = {
+        let win_c = cc_window.clone();
+        let stack_c = stack.clone();
+        let main_box_c = main_box.clone();
+        let ro_c = root_overlay.clone();
+        let origins_c = origin_widgets.clone();
+        let cards_c = subview_cards.clone();
+        let hide_bg_c = hide_subview_bg.clone();
+        let redraw_bgs_c = redraw_subview_bgs.clone();
+        let mgs_c = morph_glass_state.clone();
+        let amg_c = active_morph_glass.clone();
+        let mga_c = morph_glass_area.clone();
+        let mbp_c = morph_backdrop_pic.clone();
+        let mwp_c = morph_widget_pic.clone();
+        let msp_c = morph_subview_pic.clone();
+        let mp_c = morph_provider.clone();
+        let sess_c = morph_session.clone();
+        let gen_c = morph_gen.clone();
+        let send_now_c = send_glass_now.clone();
+        let sync_c = sync_glass.clone();
+
+        Rc::new(move |subview_name: &'static str, kind: ControlWidgetKind| {
+            let Some((glass_w, content_w, is_circle)) = origins_c.get(&kind) else {
+                stack_c.set_visible_child_name(subview_name);
+                sync_c();
+                return;
+            };
+            let Some(sub_card) = cards_c.get(subview_name).cloned() else {
+                stack_c.set_visible_child_name(subview_name);
+                sync_c();
+                return;
+            };
+            let Some(src_bounds) = glass_w.compute_bounds(&win_c) else {
+                stack_c.set_visible_child_name(subview_name);
+                sync_c();
+                return;
+            };
+
+            let main_win_w = win_c.width().max(CC_FULL_WIDTH + 16) as f64;
+            let main_win_h = win_c.height().max(240) as f64;
+            let src_in_main = MorphRect {
+                x: src_bounds.x() as f64,
+                y: src_bounds.y() as f64,
+                w: src_bounds.width() as f64,
+                h: src_bounds.height() as f64,
+            };
+
+            // Capturar instantáneas GPU de la rejilla principal y del contenido del widget origen
+            let main_snap = {
+                let mw = main_box_c.width();
+                let mh = main_box_c.height();
+                if mw > 8 && mh > 8 {
+                    Some((
+                        gtk4::WidgetPaintable::new(Some(&main_box_c)).current_image(),
+                        mw,
+                        mh,
+                    ))
+                } else {
+                    None
+                }
+            };
+            let widget_snap = {
+                let cw = content_w.width();
+                let ch = content_w.height();
+                if cw > 4 && ch > 4 {
+                    Some((
+                        gtk4::WidgetPaintable::new(Some(content_w)).current_image(),
+                        cw,
+                        ch,
+                    ))
+                } else {
+                    None
+                }
+            };
+
+            // Medir tamaño destino estimado de la subvista (se refina en vivo en cuanto GTK4 la mapea)
+            let sub_w = sub_card.measure(Orientation::Horizontal, -1).1.max(318) as f64;
+            let sub_h = sub_card
+                .measure(Orientation::Vertical, sub_w as i32)
+                .1
+                .max(200) as f64;
+            let sub_win_w = sub_w + 16.0;
+            let sub_win_h = sub_h + 8.0;
+
+            let canvas_w = main_win_w.max(sub_win_w);
+            let canvas_h = main_win_h.max(sub_win_h);
+
+            let src_rect = morph_shift_for_right_anchor(src_in_main, main_win_w, canvas_w);
+            let dst_rect_cell = Rc::new(Cell::new(MorphRect {
+                x: canvas_w - 8.0 - sub_w,
+                y: 0.0,
+                w: sub_w,
+                h: sub_h,
+            }));
+
+            *sess_c.borrow_mut() = Some(MorphSession {
+                subview_name,
+                src_rect_in_main: src_in_main,
+                src_is_circle: *is_circle,
+                main_win_w,
+                main_win_h,
+                main_snapshot: main_snap.clone(),
+                widget_snapshot: widget_snap.clone(),
+            });
+
+            let my_gen = gen_c.get().wrapping_add(1);
+            gen_c.set(my_gen);
+
+            // Configurar lienzo común para evitar recortes durante la expansión
+            ro_c.set_size_request(canvas_w.ceil() as i32, canvas_h.ceil() as i32);
+            hide_bg_c.set(true);
+            redraw_bgs_c();
+            msp_c.set_visible(false);
+            msp_c.set_paintable(gdk::Paintable::NONE);
+
+            if let Some((ref paint, mw, mh)) = main_snap {
+                mbp_c.set_paintable(Some(paint));
+                mbp_c.set_size_request(mw, mh);
+                mbp_c.set_visible(true);
+            } else {
+                mbp_c.set_visible(false);
+            }
+            let (widget_cw, widget_ch) = if let Some((ref paint, cw, ch)) = widget_snap {
+                mwp_c.set_paintable(Some(paint));
+                mwp_c.set_size_request(cw, ch);
+                mwp_c.set_visible(true);
+                (cw as f64, ch as f64)
+            } else {
+                mwp_c.set_visible(false);
+                (src_rect.w, src_rect.h)
+            };
+
+            let init_frame = compute_morph_frame(
+                src_rect,
+                dst_rect_cell.get(),
+                CC_TILE_SQUIRCLE_RADIUS,
+                CC_SUBVIEW_SQUIRCLE_RADIUS,
+                *is_circle,
+                0.0,
+                true,
+            );
+            *mgs_c.borrow_mut() = Some((init_frame.rect, init_frame.radius, init_frame.exponent));
+            *amg_c.borrow_mut() = Some((
+                init_frame.rect,
+                init_frame.radius as f32,
+                init_frame.is_capsule_blur,
+            ));
+            mga_c.set_visible(true);
+            mga_c.queue_draw();
+
+            let (cx0, cy0) = init_frame.rect.center();
+            mp_c.load_from_string(&format!(
+                ".cc-morph-backdrop {{ opacity: {:.3}; transform: scale({:.4}); }}\n\
+                 .cc-morph-widget {{ opacity: {:.3}; transform: translate({:.2}px, {:.2}px); }}\n\
+                 .cc-subview-morph-target {{ opacity: {:.3}; transform: translate({:.2}px, {:.2}px) scale({:.4}); }}",
+                init_frame.backdrop_alpha,
+                init_frame.backdrop_scale,
+                init_frame.widget_alpha,
+                cx0 - widget_cw * 0.5,
+                cy0 - widget_ch * 0.5,
+                init_frame.subview_alpha,
+                init_frame.subview_dx,
+                init_frame.subview_dy,
+                init_frame.subview_scale,
+            ));
+
+            stack_c.set_opacity(1.0);
+            stack_c.set_visible_child_name(subview_name);
+            send_now_c();
+
+            let started_at = std::time::Instant::now();
+            let duration = std::time::Duration::from_millis(260);
+            let is_circle_v = *is_circle;
+
+            let win_t = win_c.clone();
+            let ro_t = ro_c.clone();
+            let sub_card_t = sub_card.clone();
+            let dst_cell_t = dst_rect_cell.clone();
+            let hide_bg_t = hide_bg_c.clone();
+            let redraw_bgs_t = redraw_bgs_c.clone();
+            let mgs_t = mgs_c.clone();
+            let amg_t = amg_c.clone();
+            let mga_t = mga_c.clone();
+            let mbp_t = mbp_c.clone();
+            let mwp_t = mwp_c.clone();
+            let mp_t = mp_c.clone();
+            let gen_t = gen_c.clone();
+            let send_t = send_now_c.clone();
+            let sync_t = sync_c.clone();
+
+            glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                if gen_t.get() != my_gen || !win_t.is_visible() {
+                    return glib::ControlFlow::Break;
+                }
+
+                // Refinar destino con las medidas reales de la subvista ya mapeada
+                if let Some(real_b) = sub_card_t.compute_bounds(&win_t) {
+                    if real_b.width() > 32.0 && real_b.height() > 32.0 {
+                        dst_cell_t.set(MorphRect {
+                            x: real_b.x() as f64,
+                            y: real_b.y() as f64,
+                            w: real_b.width() as f64,
+                            h: real_b.height() as f64,
+                        });
+                    }
+                }
+
+                let t = (started_at.elapsed().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+                let frame = compute_morph_frame(
+                    src_rect,
+                    dst_cell_t.get(),
+                    CC_TILE_SQUIRCLE_RADIUS,
+                    CC_SUBVIEW_SQUIRCLE_RADIUS,
+                    is_circle_v,
+                    t,
+                    true,
+                );
+
+                if t >= 1.0 {
+                    hide_bg_t.set(false);
+                    redraw_bgs_t();
+                    *mgs_t.borrow_mut() = None;
+                    *amg_t.borrow_mut() = None;
+                    mga_t.set_visible(false);
+                    mbp_t.set_visible(false);
+                    mwp_t.set_visible(false);
+                    mp_t.load_from_string("");
+                    ro_t.set_size_request(-1, -1);
+                    sync_t();
+                    return glib::ControlFlow::Break;
+                }
+
+                *mgs_t.borrow_mut() = Some((frame.rect, frame.radius, frame.exponent));
+                *amg_t.borrow_mut() =
+                    Some((frame.rect, frame.radius as f32, frame.is_capsule_blur));
+                mga_t.queue_draw();
+
+                let (cx, cy) = frame.rect.center();
+                let w_scale = 1.0 + 0.08 * (1.0 - frame.widget_alpha);
+                mp_t.load_from_string(&format!(
+                    ".cc-morph-backdrop {{ opacity: {:.3}; transform: scale({:.4}); }}\n\
+                     .cc-morph-widget {{ opacity: {:.3}; transform: translate({:.2}px, {:.2}px) scale({:.4}); }}\n\
+                     .cc-subview-morph-target {{ opacity: {:.3}; transform: translate({:.2}px, {:.2}px) scale({:.4}); }}",
+                    frame.backdrop_alpha,
+                    frame.backdrop_scale,
+                    frame.widget_alpha,
+                    cx - widget_cw * 0.5,
+                    cy - widget_ch * 0.5,
+                    w_scale,
+                    frame.subview_alpha,
+                    frame.subview_dx,
+                    frame.subview_dy,
+                    frame.subview_scale,
+                ));
+                send_t();
+                glib::ControlFlow::Continue
+            });
+        })
+    };
+
+    let close_subview: Rc<dyn Fn()> = {
+        let win_c = cc_window.clone();
+        let stack_c = stack.clone();
+        let ro_c = root_overlay.clone();
+        let cards_c = subview_cards.clone();
+        let inners_c = subview_inners.clone();
+        let hide_bg_c = hide_subview_bg.clone();
+        let redraw_bgs_c = redraw_subview_bgs.clone();
+        let mgs_c = morph_glass_state.clone();
+        let amg_c = active_morph_glass.clone();
+        let mga_c = morph_glass_area.clone();
+        let mbp_c = morph_backdrop_pic.clone();
+        let mwp_c = morph_widget_pic.clone();
+        let msp_c = morph_subview_pic.clone();
+        let mp_c = morph_provider.clone();
+        let sess_c = morph_session.clone();
+        let gen_c = morph_gen.clone();
+        let cancel_c = cancel_morph.clone();
+        let send_now_c = send_glass_now.clone();
+        let sync_c = sync_glass.clone();
+
+        Rc::new(move || {
+            let sess_opt = sess_c.borrow_mut().take();
+            let Some(sess) = sess_opt else {
+                cancel_c();
+                stack_c.set_visible_child_name("main");
+                sync_c();
+                return;
+            };
+
+            let cur_win_w = win_c.width().max(334) as f64;
+            let cur_win_h = win_c.height().max(200) as f64;
+
+            // Si estábamos a mitad de una apertura, partir desde el rectángulo interpolado actual
+            let current_morph_rect = mgs_c.borrow().map(|(r, _, _)| r);
+            let sub_bounds = current_morph_rect.or_else(|| {
+                cards_c
+                    .get(sess.subview_name)
+                    .and_then(|card| card.compute_bounds(&win_c))
+                    .map(|b| MorphRect {
+                        x: b.x() as f64,
+                        y: b.y() as f64,
+                        w: b.width() as f64,
+                        h: b.height() as f64,
+                    })
+            });
+
+            let Some(raw_dst_rect) = sub_bounds else {
+                cancel_c();
+                stack_c.set_visible_child_name("main");
+                sync_c();
+                return;
+            };
+
+            // Capturar instantánea del contenido de la subvista (sin fondo cristal) antes de ocultarla
+            let sub_snap = inners_c.get(sess.subview_name).and_then(|inner| {
+                let sw = inner.width();
+                let sh = inner.height();
+                if sw > 8 && sh > 8 {
+                    Some((
+                        gtk4::WidgetPaintable::new(Some(inner)).current_image(),
+                        sw,
+                        sh,
+                    ))
+                } else {
+                    None
+                }
+            });
+
+            let canvas_w = sess.main_win_w.max(cur_win_w);
+            let canvas_h = sess.main_win_h.max(cur_win_h);
+
+            let dst_rect = morph_shift_for_right_anchor(raw_dst_rect, cur_win_w, canvas_w);
+            let src_rect =
+                morph_shift_for_right_anchor(sess.src_rect_in_main, sess.main_win_w, canvas_w);
+
+            let my_gen = gen_c.get().wrapping_add(1);
+            gen_c.set(my_gen);
+
+            ro_c.set_size_request(canvas_w.ceil() as i32, canvas_h.ceil() as i32);
+            hide_bg_c.set(true);
+            redraw_bgs_c();
+            stack_c.set_opacity(0.0);
+
+            if let Some((ref paint, mw, mh)) = sess.main_snapshot {
+                mbp_c.set_paintable(Some(paint));
+                mbp_c.set_size_request(mw, mh);
+                mbp_c.set_visible(true);
+            } else {
+                mbp_c.set_visible(false);
+            }
+            let (widget_cw, widget_ch) = if let Some((ref paint, cw, ch)) = sess.widget_snapshot {
+                mwp_c.set_paintable(Some(paint));
+                mwp_c.set_size_request(cw, ch);
+                mwp_c.set_visible(true);
+                (cw as f64, ch as f64)
+            } else {
+                mwp_c.set_visible(false);
+                (src_rect.w, src_rect.h)
+            };
+            let has_sub_snap = if let Some((ref paint, sw, sh)) = sub_snap {
+                msp_c.set_paintable(Some(paint));
+                msp_c.set_size_request(sw, sh);
+                msp_c.set_visible(true);
+                true
+            } else {
+                msp_c.set_visible(false);
+                false
+            };
+
+            let init_frame = compute_morph_frame(
+                src_rect,
+                dst_rect,
+                CC_TILE_SQUIRCLE_RADIUS,
+                CC_SUBVIEW_SQUIRCLE_RADIUS,
+                sess.src_is_circle,
+                0.0,
+                false,
+            );
+            *mgs_c.borrow_mut() = Some((init_frame.rect, init_frame.radius, init_frame.exponent));
+            *amg_c.borrow_mut() = Some((
+                init_frame.rect,
+                init_frame.radius as f32,
+                init_frame.is_capsule_blur,
+            ));
+            mga_c.set_visible(true);
+            mga_c.queue_draw();
+
+            let (cx0, cy0) = init_frame.rect.center();
+            let sub_css_0 = if has_sub_snap {
+                format!(
+                    ".cc-morph-subview {{ opacity: {:.3}; transform: translate({:.2}px, {:.2}px) scale({:.4}); }}",
+                    init_frame.subview_alpha,
+                    dst_rect.x + init_frame.subview_dx,
+                    dst_rect.y + init_frame.subview_dy,
+                    init_frame.subview_scale,
+                )
+            } else {
+                String::new()
+            };
+            mp_c.load_from_string(&format!(
+                ".cc-morph-backdrop {{ opacity: {:.3}; transform: scale({:.4}); }}\n\
+                 .cc-morph-widget {{ opacity: {:.3}; transform: translate({:.2}px, {:.2}px); }}\n\
+                 {sub_css_0}",
+                init_frame.backdrop_alpha,
+                init_frame.backdrop_scale,
+                init_frame.widget_alpha,
+                cx0 - widget_cw * 0.5,
+                cy0 - widget_ch * 0.5,
+            ));
+            send_now_c();
+
+            let started_at = std::time::Instant::now();
+            let duration = std::time::Duration::from_millis(240);
+            let is_circle_v = sess.src_is_circle;
+
+            let win_t = win_c.clone();
+            let stack_t = stack_c.clone();
+            let ro_t = ro_c.clone();
+            let hide_bg_t = hide_bg_c.clone();
+            let redraw_bgs_t = redraw_bgs_c.clone();
+            let mgs_t = mgs_c.clone();
+            let amg_t = amg_c.clone();
+            let mga_t = mga_c.clone();
+            let mbp_t = mbp_c.clone();
+            let mwp_t = mwp_c.clone();
+            let msp_t = msp_c.clone();
+            let mp_t = mp_c.clone();
+            let gen_t = gen_c.clone();
+            let send_t = send_now_c.clone();
+            let sync_t = sync_c.clone();
+
+            glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                if gen_t.get() != my_gen || !win_t.is_visible() {
+                    return glib::ControlFlow::Break;
+                }
+
+                let t = (started_at.elapsed().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+                let frame = compute_morph_frame(
+                    src_rect,
+                    dst_rect,
+                    CC_TILE_SQUIRCLE_RADIUS,
+                    CC_SUBVIEW_SQUIRCLE_RADIUS,
+                    is_circle_v,
+                    t,
+                    false,
+                );
+
+                if t >= 1.0 {
+                    hide_bg_t.set(false);
+                    redraw_bgs_t();
+                    *mgs_t.borrow_mut() = None;
+                    *amg_t.borrow_mut() = None;
+                    mga_t.set_visible(false);
+                    mbp_t.set_visible(false);
+                    mbp_t.set_paintable(gdk::Paintable::NONE);
+                    mwp_t.set_visible(false);
+                    mwp_t.set_paintable(gdk::Paintable::NONE);
+                    msp_t.set_visible(false);
+                    msp_t.set_paintable(gdk::Paintable::NONE);
+                    mp_t.load_from_string("");
+                    stack_t.set_visible_child_name("main");
+                    stack_t.set_opacity(1.0);
+                    ro_t.set_size_request(-1, -1);
+                    sync_t();
+                    return glib::ControlFlow::Break;
+                }
+
+                *mgs_t.borrow_mut() = Some((frame.rect, frame.radius, frame.exponent));
+                *amg_t.borrow_mut() =
+                    Some((frame.rect, frame.radius as f32, frame.is_capsule_blur));
+                mga_t.queue_draw();
+
+                let (cx, cy) = frame.rect.center();
+                let w_scale = 1.0 + 0.08 * (1.0 - frame.widget_alpha);
+                let sub_css = if has_sub_snap {
+                    format!(
+                        ".cc-morph-subview {{ opacity: {:.3}; transform: translate({:.2}px, {:.2}px) scale({:.4}); }}",
+                        frame.subview_alpha,
+                        dst_rect.x + frame.subview_dx,
+                        dst_rect.y + frame.subview_dy,
+                        frame.subview_scale,
+                    )
+                } else {
+                    String::new()
+                };
+                mp_t.load_from_string(&format!(
+                    ".cc-morph-backdrop {{ opacity: {:.3}; transform: scale({:.4}); }}\n\
+                     .cc-morph-widget {{ opacity: {:.3}; transform: translate({:.2}px, {:.2}px) scale({:.4}); }}\n\
+                     {sub_css}",
+                    frame.backdrop_alpha,
+                    frame.backdrop_scale,
+                    frame.widget_alpha,
+                    cx - widget_cw * 0.5,
+                    cy - widget_ch * 0.5,
+                    w_scale,
+                ));
+                send_t();
+                glib::ControlFlow::Continue
+            });
+        })
+    };
+    *close_subview_slot.borrow_mut() = Some(close_subview.clone());
 
     // ==========================================
     // Envolver cada uno de los 11 widgets con Overlay (badge "−" en edición + DnD)
@@ -622,83 +1366,133 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         glass_widget: gtk4::Widget,
         remove_btn: Button,
         radius: f32,
+        is_capsule: bool,
     }
 
     let rebuild_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let mut tile_map: HashMap<ControlWidgetKind, TileEntry> = HashMap::new();
 
     let tile_r = CC_TILE_SQUIRCLE_RADIUS as f32;
-    let all_specs: Vec<(ControlWidgetKind, gtk4::Widget, gtk4::Widget, f32)> = vec![
+    let all_specs: Vec<(ControlWidgetKind, gtk4::Widget, gtk4::Widget, f32, bool)> = vec![
         (
             ControlWidgetKind::Wifi,
             wifi_surface.clone().upcast(),
             wifi_surface.clone().upcast(),
             tile_r,
+            false,
         ),
         (
             ControlWidgetKind::Bluetooth,
             bt_surface.clone().upcast(),
             bt_surface.clone().upcast(),
             tile_r,
+            false,
         ),
         (
             ControlWidgetKind::AirDrop,
             airdrop_surface.clone().upcast(),
             airdrop_surface.clone().upcast(),
             tile_r,
+            false,
         ),
         (
             ControlWidgetKind::NowPlaying,
             media_surface.clone().upcast(),
             media_surface.clone().upcast(),
             tile_r,
+            false,
         ),
         (
             ControlWidgetKind::StageManager,
             stage_btn.clone().upcast(),
             stage_btn.clone().upcast(),
             tile_r,
+            true,
         ),
         (
             ControlWidgetKind::ScreenMirroring,
             mirror_btn.clone().upcast(),
             mirror_btn.clone().upcast(),
             tile_r,
+            true,
         ),
         (
             ControlWidgetKind::DarkMode,
             dark_btn.clone().upcast(),
             dark_btn.clone().upcast(),
             tile_r,
+            true,
         ),
         (
             ControlWidgetKind::DesktopFinder,
             desktop_btn.clone().upcast(),
             desktop_btn.clone().upcast(),
             tile_r,
+            true,
         ),
         (
             ControlWidgetKind::Focus,
             focus_btn.clone().upcast(),
             focus_btn.clone().upcast(),
             tile_r,
+            false,
         ),
         (
             ControlWidgetKind::Display,
             display_surface.clone().upcast(),
             display_header.clone().upcast(),
             tile_r,
+            false,
         ),
         (
             ControlWidgetKind::Sound,
             sound_surface.clone().upcast(),
             sound_header.clone().upcast(),
             tile_r,
+            false,
         ),
     ];
 
-    for (kind, glass_widget, drag_handle, radius) in all_specs {
+    struct DragPreviewState {
+        original_cfg: Option<ControlCenterConfig>,
+        last_target: Option<(u8, u8)>,
+        preview_cfg: Option<ControlCenterConfig>,
+        committed: bool,
+        locked_total_rows: Option<u8>,
+    }
+
+    let drag_preview = Rc::new(RefCell::new(DragPreviewState {
+        original_cfg: None,
+        last_target: None,
+        preview_cfg: None,
+        committed: false,
+        locked_total_rows: None,
+    }));
+    let empty_slots: Rc<RefCell<Vec<GtkBox>>> = Rc::new(RefCell::new(Vec::new()));
+    let drag_placeholder: Rc<RefCell<Option<GtkBox>>> = Rc::new(RefCell::new(None));
+    let current_cell_size = Rc::new(Cell::new(CC_CELL_SIZE));
+    let current_total_rows = Rc::new(Cell::new(8u8));
+
+    // Proveedor CSS ligero y compartido para animar suavemente (FLIP 60fps) los desplazamientos
+    // e intercambios de controles dentro de la cuadrícula sin alterar el layout del `GtkGrid`.
+    let anim_provider = gtk4::CssProvider::new();
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &anim_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 1,
+        );
+    }
+    let active_tile_anims: Rc<RefCell<HashMap<ControlWidgetKind, TileSlideAnim>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let anim_ticker_running = Rc::new(Cell::new(false));
+    let apply_layout_slot: Rc<
+        RefCell<Option<Rc<dyn Fn(&ControlCenterConfig, Option<ControlWidgetKind>)>>>,
+    > = Rc::new(RefCell::new(None));
+
+    for (kind, glass_widget, drag_handle, radius, is_capsule) in all_specs {
         let overlay = Overlay::new();
+        overlay.add_css_class(&format!("cc-tile-anim-{}", kind.id()));
         overlay.set_child(Some(&glass_widget));
 
         let remove_btn = Button::builder()
@@ -712,13 +1506,13 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             .build();
         overlay.add_overlay(&remove_btn);
 
-        // Quitar control al pulsar el botón "−"
+        // Quitar control al pulsar el botón "−" (conservando los huecos de la rejilla durante edición)
         {
             let rb_slot = rebuild_slot.clone();
             let ed_c = editor_handle.clone();
             remove_btn.connect_clicked(move |_| {
                 let mut cfg = ControlCenterConfig::load();
-                if cfg.remove_widget(kind) {
+                if cfg.remove_widget_preserve_layout(kind) {
                     let _ = cfg.save();
                     if let Some(ref f) = *rb_slot.borrow() {
                         f();
@@ -730,84 +1524,79 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             });
         }
 
-        // DragSource bidireccional (arrastrar al tray o reordenar dentro del Centro de Control)
+        // DragSource bidireccional: el widget flotante se captura al 100% de opacidad y en la
+        // rejilla se muestra únicamente el hueco exacto del espacio a ocupar (1×1, 2×1, 2×2 o 4×1).
         {
-            let drag_flag_b = is_dragging.clone();
-            let drag_flag_e = is_dragging.clone();
-            let on_begin: Rc<dyn Fn()> = Rc::new(move || {
-                drag_flag_b.set(true);
-                crate::ui::status_tray::set_tray_drag_highlight(true);
-            });
-            let on_end: Rc<dyn Fn()> = Rc::new(move || {
-                drag_flag_e.set(false);
-                crate::ui::status_tray::set_tray_drag_highlight(false);
-            });
-            attach_drag_source(
-                &drag_handle,
-                DragPayload::FromControlCenter(kind),
-                Some(on_begin),
-                Some(on_end),
-            );
-        }
+            let make_begin = || -> Rc<dyn Fn()> {
+                let drag_flag_b = is_dragging.clone();
+                let preview_b = drag_preview.clone();
+                let rows_b = current_total_rows.clone();
+                let apply_slot_b = apply_layout_slot.clone();
+                Rc::new(move || {
+                    drag_flag_b.set(true);
+                    let orig = ControlCenterConfig::load();
+                    {
+                        let mut st = preview_b.borrow_mut();
+                        st.original_cfg = Some(orig.clone());
+                        st.last_target = None;
+                        st.preview_cfg = None;
+                        st.committed = false;
+                        st.locked_total_rows = Some(rows_b.get());
+                    }
+                    crate::ui::status_tray::set_tray_drag_highlight(true);
+                    if let Some(ref apply_fn) = *apply_slot_b.borrow() {
+                        apply_fn(&orig, Some(kind));
+                    }
+                })
+            };
+            let make_end = || -> Rc<dyn Fn()> {
+                let drag_flag_e = is_dragging.clone();
+                let preview_e = drag_preview.clone();
+                let rb_e = rebuild_slot.clone();
+                Rc::new(move || {
+                    drag_flag_e.set(false);
+                    crate::ui::status_tray::set_tray_drag_highlight(false);
+                    let was_committed = {
+                        let mut st = preview_e.borrow_mut();
+                        let c = st.committed;
+                        st.original_cfg = None;
+                        st.last_target = None;
+                        st.preview_cfg = None;
+                        st.committed = false;
+                        st.locked_total_rows = None;
+                        c
+                    };
+                    if !was_committed {
+                        if let Some(ref f) = *rb_e.borrow() {
+                            f();
+                        }
+                    }
+                })
+            };
 
-        // DropTarget sobre cada celda para reordenar o recibir widgets desde la bandeja
-        {
-            let drop_target = DropTarget::new(
-                glib::Type::STRING,
-                gdk::DragAction::COPY | gdk::DragAction::MOVE,
+            attach_drag_source_with_preview(
+                &drag_handle,
+                &glass_widget,
+                DragPayload::FromControlCenter(kind),
+                None,
+                Some(make_begin()),
+                Some(make_end()),
             );
-            let gw_enter = glass_widget.clone();
-            drop_target.connect_enter(move |_, _, _| {
-                gw_enter.add_css_class("cc-drop-hover");
-                gdk::DragAction::MOVE
-            });
-            let gw_leave = glass_widget.clone();
-            drop_target.connect_leave(move |_| {
-                gw_leave.remove_css_class("cc-drop-hover");
-            });
-            let gw_drop = glass_widget.clone();
-            let coords_c = cell_coords.clone();
-            let rb_slot = rebuild_slot.clone();
-            let ed_c = editor_handle.clone();
-            drop_target.connect_drop(move |_, value, _, _| {
-                gw_drop.remove_css_class("cc-drop-hover");
-                let Ok(raw) = value.get::<String>() else {
-                    return false;
-                };
-                let Some(payload) = DragPayload::decode(&raw) else {
-                    return false;
-                };
-                let target_pos = coords_c.borrow().get(&kind).copied().unwrap_or((0, 0));
-                let dropped_kind = payload.kind();
-                let mut cfg = ControlCenterConfig::load();
-                match payload {
-                    DragPayload::FromControlCenter(src_kind) => {
-                        if src_kind == kind {
-                            return true;
-                        }
-                        cfg.place_widget_at(src_kind, target_pos.0, target_pos.1);
-                    }
-                    DragPayload::FromTray(src_kind) => {
-                        unpin_widget_from_tray(src_kind);
-                        if !cfg.contains(src_kind) {
-                            cfg.place_widget_at(src_kind, target_pos.0, target_pos.1);
-                        }
-                    }
-                }
-                let _ = cfg.save();
-                if let Some(ref f) = *rb_slot.borrow() {
-                    f();
-                }
-                if let Some(ref ed) = *ed_c.borrow() {
-                    ed.refresh();
-                }
-                info!(
-                    "🎛 [ControlCenter] Soltado {:?} sobre ({}, {})",
-                    dropped_kind, target_pos.0, target_pos.1
+
+            // Para Pantalla y Sonido, en modo edición permitir arrastrar desde toda la tarjeta
+            // (los sliders ya están deshabilitados durante edición), manteniendo el arrastre desde
+            // la cabecera en modo normal.
+            if drag_handle != glass_widget {
+                let edit_allow = edit_mode.clone();
+                attach_drag_source_with_preview(
+                    &glass_widget,
+                    &glass_widget,
+                    DragPayload::FromControlCenter(kind),
+                    Some(Rc::new(move || edit_allow.get())),
+                    Some(make_begin()),
+                    Some(make_end()),
                 );
-                true
-            });
-            overlay.add_controller(drop_target);
+            }
         }
 
         tile_map.insert(
@@ -817,13 +1606,459 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 glass_widget,
                 remove_btn,
                 radius,
+                is_capsule,
             },
         );
     }
 
     let tile_map = Rc::new(tile_map);
 
-    // DropTarget global sobre todo el Centro de Control (para soltar iconos desde la bandeja en cualquier hueco)
+    // Helper que aplica una disposición `ControlCenterConfig` al `GtkGrid` IN-PLACE mediante
+    // `GridLayoutChild::set_column/set_row` sin desanclar ningún widget activo durante un arrastre,
+    // animando suavemente (FLIP) los controles que intercambian o ceden su posición.
+    let apply_grid_layout: Rc<dyn Fn(&ControlCenterConfig, Option<ControlWidgetKind>)> = {
+        let grid_c = grid.clone();
+        let tiles_c = tile_map.clone();
+        let coords_c = cell_coords.clone();
+        let targets_c = glass_targets.clone();
+        let slots_c = empty_slots.clone();
+        let placeholder_c = drag_placeholder.clone();
+        let edit_c = edit_mode.clone();
+        let edit_btn_c = edit_controls_btn.clone();
+        let br_scale_c = brightness_scale.clone();
+        let vol_scale_c = volume_scale.clone();
+        let cell_c = current_cell_size.clone();
+        let rows_c = current_total_rows.clone();
+        let preview_c = drag_preview.clone();
+        let anims_c = active_tile_anims.clone();
+        let anim_prov_c = anim_provider.clone();
+        let anim_tick_c = anim_ticker_running.clone();
+        let sync_c = sync_glass.clone();
+
+        Rc::new(move |cfg: &ControlCenterConfig, dragging_kind: Option<ControlWidgetKind>| {
+            let editing = edit_c.get();
+            let prev_coords = coords_c.borrow().clone();
+            coords_c.borrow_mut().clear();
+            targets_c.borrow_mut().clear();
+
+            br_scale_c.set_sensitive(!editing);
+            vol_scale_c.set_sensitive(!editing);
+
+            // Limpiar los huecos vacíos anteriores y el marcador de destino previo (no tienen DragSource).
+            for slot in slots_c.borrow_mut().drain(..) {
+                if slot.parent().as_ref() == Some(grid_c.upcast_ref::<gtk4::Widget>()) {
+                    grid_c.remove(&slot);
+                }
+            }
+            if let Some(prev_ph) = placeholder_c.borrow_mut().take() {
+                if prev_ph.parent().as_ref() == Some(grid_c.upcast_ref::<gtk4::Widget>()) {
+                    grid_c.remove(&prev_ph);
+                }
+            }
+
+            // Quitar del Grid cualquier control que ya no pertenezca a `cfg`
+            // (nunca desanclamos el control activamente arrastrado para no cortar el DnD).
+            for (&kind, tile) in tiles_c.iter() {
+                let in_cfg = cfg.contains(kind);
+                let is_attached =
+                    tile.overlay.parent().as_ref() == Some(grid_c.upcast_ref::<gtk4::Widget>());
+                if !in_cfg && is_attached && Some(kind) != dragging_kind {
+                    grid_c.remove(&tile.overlay);
+                }
+                if Some(kind) == dragging_kind {
+                    // Ocultar el widget original en su celda para mostrar solo el hueco destino
+                    // con su tamaño exacto (1×1, 2×1, 2×2 o 4×1), sin duplicar vista previa.
+                    tile.overlay.set_opacity(0.0);
+                } else {
+                    tile.overlay.set_opacity(1.0);
+                }
+            }
+
+            let grid_layout = grid_c
+                .layout_manager()
+                .and_then(|lm| lm.downcast::<gtk4::GridLayout>().ok());
+
+            let mut dragged_entry_bounds: Option<(u8, u8, u8, u8)> = None;
+
+            for entry in &cfg.widgets {
+                if let Some(tile) = tiles_c.get(&entry.kind) {
+                    let is_dragged_tile = Some(entry.kind) == dragging_kind;
+                    tile.remove_btn.set_visible(editing && !is_dragged_tile);
+                    if editing {
+                        tile.glass_widget.add_css_class("cc-tile-editing");
+                    } else {
+                        tile.glass_widget.remove_css_class("cc-tile-editing");
+                    }
+                    let is_attached = tile.overlay.parent().as_ref()
+                        == Some(grid_c.upcast_ref::<gtk4::Widget>());
+                    if is_attached {
+                        if let Some(ref gl) = grid_layout {
+                            if let Ok(lc) = gl
+                                .layout_child(&tile.overlay)
+                                .downcast::<gtk4::GridLayoutChild>()
+                            {
+                                lc.set_column(entry.col as i32);
+                                lc.set_row(entry.row as i32);
+                                lc.set_column_span(entry.col_span as i32);
+                                lc.set_row_span(entry.row_span as i32);
+                            }
+                        }
+                    } else {
+                        grid_c.attach(
+                            &tile.overlay,
+                            entry.col as i32,
+                            entry.row as i32,
+                            entry.col_span as i32,
+                            entry.row_span as i32,
+                        );
+                    }
+                    coords_c
+                        .borrow_mut()
+                        .insert(entry.kind, (entry.col, entry.row));
+                    if is_dragged_tile {
+                        dragged_entry_bounds =
+                            Some((entry.col, entry.row, entry.col_span, entry.row_span));
+                    } else {
+                        targets_c.borrow_mut().push((
+                            tile.glass_widget.clone(),
+                            tile.radius,
+                            tile.is_capsule,
+                        ));
+                    }
+                }
+            }
+
+            // Mantener los controles 1×1 exactamente cuadrados al ancho real de columna
+            // (sin re-medición durante arrastre para evitar saltos de tamaño en vivo).
+            let cell = if dragging_kind.is_some() {
+                cell_c.get()
+            } else {
+                for entry in &cfg.widgets {
+                    if entry.col_span == 1 && entry.row_span == 1 {
+                        if let Some(tile) = tiles_c.get(&entry.kind) {
+                            tile.overlay.set_width_request(-1);
+                            tile.overlay.set_height_request(-1);
+                        }
+                    }
+                }
+                let cols = ControlCenterConfig::GRID_COLS as i32;
+                let col_spacing = grid_c.column_spacing() as i32;
+                let natural_width = grid_c.measure(Orientation::Horizontal, -1).1;
+                let computed = ((natural_width - col_spacing * (cols - 1)) / cols).max(CC_CELL_SIZE);
+                cell_c.set(computed);
+                computed
+            };
+            for entry in &cfg.widgets {
+                if entry.col_span == 1 && entry.row_span == 1 {
+                    if let Some(tile) = tiles_c.get(&entry.kind) {
+                        tile.overlay.set_halign(Align::Center);
+                        tile.overlay.set_valign(Align::Center);
+                        tile.overlay.set_width_request(cell);
+                        tile.overlay.set_height_request(cell);
+                    }
+                }
+            }
+
+            // Mostrar únicamente el espacio que ocupará el widget arrastrado (simple 1×1,
+            // doble 2×1, cuádruple 2×2 o ancho 4×1) en la celda destino.
+            if let Some((col, row, col_span, row_span)) = dragged_entry_bounds {
+                let (ph_w, ph_h) =
+                    drag_target_span_size(col_span, row_span, cell, CC_GRID_SPACING);
+                let ph_is_circle = col_span == 1 && row_span == 1;
+                let ph = GtkBox::builder()
+                    .css_classes(if ph_is_circle {
+                        vec!["cc-drag-target-slot", "cc-drag-target-capsule"]
+                    } else {
+                        vec!["cc-drag-target-slot"]
+                    })
+                    .width_request(ph_w)
+                    .height_request(ph_h)
+                    .halign(Align::Fill)
+                    .valign(Align::Fill)
+                    .can_target(false)
+                    .build();
+                grid_c.attach(&ph, col as i32, row as i32, col_span as i32, row_span as i32);
+                targets_c.borrow_mut().push((
+                    ph.clone().upcast::<gtk4::Widget>(),
+                    CC_TILE_SQUIRCLE_RADIUS as f32,
+                    ph_is_circle,
+                ));
+                *placeholder_c.borrow_mut() = Some(ph);
+            }
+
+            // Animación FLIP (220 ms cubic ease-out) para todos los widgets que cambiaron de celda
+            // al intercambiarse o apartarse durante el arrastre.
+            let stride = (cell + CC_GRID_SPACING) as f64;
+            let now = std::time::Instant::now();
+            let mut started_anim = false;
+            {
+                let mut anims = anims_c.borrow_mut();
+                if let Some(dk) = dragging_kind {
+                    anims.remove(&dk);
+                }
+                for entry in &cfg.widgets {
+                    if Some(entry.kind) == dragging_kind {
+                        continue;
+                    }
+                    if let Some(&(old_col, old_row)) = prev_coords.get(&entry.kind) {
+                        if (old_col, old_row) != (entry.col, entry.row) {
+                            let (cur_dx, cur_dy) = anims
+                                .get(&entry.kind)
+                                .and_then(|a| tile_slide_anim_offset(a, now))
+                                .unwrap_or((0.0, 0.0));
+                            let start_dx = (old_col as f64 - entry.col as f64) * stride + cur_dx;
+                            let start_dy = (old_row as f64 - entry.row as f64) * stride + cur_dy;
+                            anims.insert(
+                                entry.kind,
+                                TileSlideAnim {
+                                    start_dx,
+                                    start_dy,
+                                    started_at: now,
+                                    duration: std::time::Duration::from_millis(220),
+                                },
+                            );
+                            started_anim = true;
+                        }
+                    }
+                }
+                if started_anim {
+                    let css = build_tile_anims_css(&anims, now);
+                    anim_prov_c.load_from_string(&css);
+                }
+            }
+            if started_anim && !anim_tick_c.get() {
+                anim_tick_c.set(true);
+                let anims_t = anims_c.clone();
+                let prov_t = anim_prov_c.clone();
+                let tick_flag = anim_tick_c.clone();
+                let sync_t = sync_c.clone();
+                glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                    let t_now = std::time::Instant::now();
+                    let (css, done) = {
+                        let mut anims = anims_t.borrow_mut();
+                        anims.retain(|_, a| tile_slide_anim_offset(a, t_now).is_some());
+                        if anims.is_empty() {
+                            (String::new(), true)
+                        } else {
+                            (build_tile_anims_css(&anims, t_now), false)
+                        }
+                    };
+                    prov_t.load_from_string(&css);
+                    sync_t();
+                    if done {
+                        tick_flag.set(false);
+                        glib::ControlFlow::Break
+                    } else {
+                        glib::ControlFlow::Continue
+                    }
+                });
+            }
+
+            if editing {
+                edit_btn_c.set_visible(false);
+                let min_rows = preview_c
+                    .borrow()
+                    .locked_total_rows
+                    .unwrap_or(8)
+                    .max(8);
+                let total_rows = cfg.max_row_end().saturating_add(1).max(min_rows);
+                rows_c.set(total_rows);
+                let mut slots_guard = slots_c.borrow_mut();
+                for target_row in 0..total_rows {
+                    for c in 0..ControlCenterConfig::GRID_COLS {
+                        if cfg.is_cell_occupied(c, target_row) {
+                            continue;
+                        }
+                        let slot = GtkBox::builder()
+                            .css_classes(["cc-edit-empty-slot"])
+                            .width_request(cell)
+                            .height_request(cell)
+                            .halign(Align::Center)
+                            .valign(Align::Center)
+                            .build();
+                        grid_c.attach(&slot, c as i32, target_row as i32, 1, 1);
+                        targets_c.borrow_mut().push((
+                            slot.clone().upcast::<gtk4::Widget>(),
+                            CC_TILE_SQUIRCLE_RADIUS as f32,
+                            true,
+                        ));
+                        slots_guard.push(slot);
+                    }
+                }
+            } else {
+                rows_c.set(cfg.max_row_end().max(1));
+                edit_btn_c.set_visible(true);
+                targets_c.borrow_mut().push((
+                    edit_btn_c.clone().upcast::<gtk4::Widget>(),
+                    CC_EDIT_BTN_SQUIRCLE_RADIUS as f32,
+                    false,
+                ));
+            }
+
+            sync_c();
+        })
+    };
+    *apply_layout_slot.borrow_mut() = Some(apply_grid_layout.clone());
+
+    // Función de reconstrucción del Grid (carga configuración persistida y aplica layout)
+    let rebuild_grid: Rc<dyn Fn()> = {
+        let edit_c = edit_mode.clone();
+        let apply_c = apply_grid_layout.clone();
+
+        Rc::new(move || {
+            let mb_cfg = malus_de_common::config::MenuBarConfig::load();
+            let mut cfg = ControlCenterConfig::load();
+            let editing = edit_c.get();
+            let synced = if editing {
+                cfg.sync_with_menubar_preserve_layout(&mb_cfg)
+            } else {
+                cfg.sync_with_menubar(&mb_cfg)
+            };
+            if synced {
+                let _ = cfg.save();
+            }
+            apply_c(&cfg, None);
+        })
+    };
+    *rebuild_slot.borrow_mut() = Some(rebuild_grid.clone());
+
+    // DropTarget único y persistente sobre el `Grid` para reordenar en vivo (los widgets se mueven
+    // en tiempo real al pasar el cursor por encima de cada celda sin desanclar el DragSource).
+    {
+        let grid_drop = DropTarget::new(
+            glib::Type::STRING,
+            gdk::DragAction::COPY | gdk::DragAction::MOVE,
+        );
+
+        let update_live_preview: Rc<dyn Fn(f64, f64) -> gdk::DragAction> = {
+            let preview_m = drag_preview.clone();
+            let apply_m = apply_grid_layout.clone();
+            let cell_m = current_cell_size.clone();
+            let rows_m = current_total_rows.clone();
+            Rc::new(move |x: f64, y: f64| {
+                let Some(payload) = active_drag_payload() else {
+                    return gdk::DragAction::MOVE;
+                };
+                let (col, row) = grid_cell_from_point(
+                    x,
+                    y,
+                    cell_m.get(),
+                    CC_GRID_SPACING,
+                    rows_m.get(),
+                );
+                let next_cfg_opt = {
+                    let mut st = preview_m.borrow_mut();
+                    if st.last_target == Some((col, row)) {
+                        return gdk::DragAction::MOVE;
+                    }
+                    let base = st
+                        .original_cfg
+                        .get_or_insert_with(ControlCenterConfig::load)
+                        .clone();
+                    if st.locked_total_rows.is_none() {
+                        st.locked_total_rows = Some(rows_m.get());
+                    }
+                    let mut candidate = base;
+                    candidate.place_widget_at(payload.kind(), col, row);
+                    st.last_target = Some((col, row));
+                    st.preview_cfg = Some(candidate.clone());
+                    Some(candidate)
+                };
+                if let Some(next_cfg) = next_cfg_opt {
+                    apply_m(&next_cfg, Some(payload.kind()));
+                }
+                gdk::DragAction::MOVE
+            })
+        };
+
+        {
+            let upd_enter = update_live_preview.clone();
+            grid_drop.connect_enter(move |_, x, y| upd_enter(x, y));
+        }
+        {
+            let upd_motion = update_live_preview.clone();
+            grid_drop.connect_motion(move |_, x, y| upd_motion(x, y));
+        }
+        {
+            let preview_l = drag_preview.clone();
+            let apply_l = apply_grid_layout.clone();
+            grid_drop.connect_leave(move |_| {
+                let restore = {
+                    let mut st = preview_l.borrow_mut();
+                    if st.committed {
+                        return;
+                    }
+                    st.last_target = None;
+                    st.preview_cfg = None;
+                    st.original_cfg.clone()
+                };
+                if let Some(orig) = restore {
+                    let dragging = active_drag_payload().map(|p| p.kind());
+                    apply_l(&orig, dragging);
+                }
+            });
+        }
+        {
+            let preview_d = drag_preview.clone();
+            let rb_d = rebuild_slot.clone();
+            let ed_d = editor_handle.clone();
+            let cell_d = current_cell_size.clone();
+            let rows_d = current_total_rows.clone();
+            grid_drop.connect_drop(move |_, value, x, y| {
+                let payload = value
+                    .get::<String>()
+                    .ok()
+                    .and_then(|raw| DragPayload::decode(&raw))
+                    .or_else(active_drag_payload);
+                let Some(payload) = payload else {
+                    return false;
+                };
+                let (col, row) = grid_cell_from_point(
+                    x,
+                    y,
+                    cell_d.get(),
+                    CC_GRID_SPACING,
+                    rows_d.get(),
+                );
+                let dropped_kind = payload.kind();
+                let mut cfg = {
+                    let mut st = preview_d.borrow_mut();
+                    st.committed = true;
+                    st.last_target = None;
+                    let res = st
+                        .preview_cfg
+                        .take()
+                        .or_else(|| st.original_cfg.clone())
+                        .unwrap_or_else(ControlCenterConfig::load);
+                    st.original_cfg = None;
+                    st.locked_total_rows = None;
+                    res
+                };
+                if matches!(payload, DragPayload::FromTray(_)) {
+                    unpin_widget_from_tray(dropped_kind);
+                }
+                if !cfg.contains(dropped_kind) {
+                    cfg.place_widget_at(dropped_kind, col, row);
+                }
+                let _ = cfg.save();
+                if let Some(ref f) = *rb_d.borrow() {
+                    f();
+                }
+                if let Some(ref ed) = *ed_d.borrow() {
+                    ed.refresh();
+                }
+                info!(
+                    "🎛 [ControlCenter] Soltado {:?} en ({}, {})",
+                    dropped_kind, col, row
+                );
+                true
+            });
+        }
+
+        grid.add_controller(grid_drop);
+    }
+
+    // DropTarget global sobre el contenedor exterior (respaldo si se suelta fuera del Grid)
     {
         let root_drop = DropTarget::new(
             glib::Type::STRING,
@@ -831,6 +2066,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         );
         let rb_slot = rebuild_slot.clone();
         let ed_c = editor_handle.clone();
+        let preview_r = drag_preview.clone();
         root_drop.connect_drop(move |_, value, _, _| {
             let Ok(raw) = value.get::<String>() else {
                 return false;
@@ -838,6 +2074,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             let Some(payload) = DragPayload::decode(&raw) else {
                 return false;
             };
+            preview_r.borrow_mut().committed = true;
             let mut cfg = ControlCenterConfig::load();
             match payload {
                 DragPayload::FromTray(kind) => {
@@ -862,142 +2099,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         main_box.add_controller(root_drop);
     }
 
-    // Función de reconstrucción del Grid (normal y modo edición)
-    let rebuild_grid: Rc<dyn Fn()> = {
-        let grid_c = grid.clone();
-        let tiles_c = tile_map.clone();
-        let coords_c = cell_coords.clone();
-        let targets_c = glass_targets.clone();
-        let edit_c = edit_mode.clone();
-        let edit_btn_c = edit_controls_btn.clone();
-        let br_scale_c = brightness_scale.clone();
-        let vol_scale_c = volume_scale.clone();
-        let sync_c = sync_glass.clone();
-        let rb_self = rebuild_slot.clone();
-        let ed_c = editor_handle.clone();
-
-        Rc::new(move || {
-            let mb_cfg = malus_de_common::config::MenuBarConfig::load();
-            let mut cfg = ControlCenterConfig::load();
-            if cfg.sync_with_menubar(&mb_cfg) {
-                let _ = cfg.save();
-            }
-            let editing = edit_c.get();
-
-            while let Some(child) = grid_c.first_child() {
-                grid_c.remove(&child);
-            }
-            coords_c.borrow_mut().clear();
-            targets_c.borrow_mut().clear();
-
-            // En modo edición deshabilitamos sliders para facilitar el arrastre
-            br_scale_c.set_sensitive(!editing);
-            vol_scale_c.set_sensitive(!editing);
-
-            for entry in &cfg.widgets {
-                if let Some(tile) = tiles_c.get(&entry.kind) {
-                    tile.remove_btn.set_visible(editing);
-                    if editing {
-                        tile.glass_widget.add_css_class("cc-tile-editing");
-                    } else {
-                        tile.glass_widget.remove_css_class("cc-tile-editing");
-                    }
-                    grid_c.attach(
-                        &tile.overlay,
-                        entry.col as i32,
-                        entry.row as i32,
-                        entry.col_span as i32,
-                        entry.row_span as i32,
-                    );
-                    coords_c
-                        .borrow_mut()
-                        .insert(entry.kind, (entry.col, entry.row));
-                    // Todos los controles del Centro de Control usan bordes squircle (is_capsule = false)
-                    targets_c.borrow_mut().push((
-                        tile.glass_widget.clone(),
-                        tile.radius,
-                        false,
-                    ));
-                }
-            }
-
-            if editing {
-                edit_btn_c.set_visible(false);
-                // 2 filas × 4 columnas de huecos circulares vacíos (como en captura de Edición)
-                let base_row = cfg.max_row_end();
-                for r in 0..2 {
-                    for c in 0..4 {
-                        let target_row = base_row + r;
-                        let slot = GtkBox::builder()
-                            .css_classes(["cc-edit-empty-slot"])
-                            .width_request(70)
-                            .height_request(70)
-                            .halign(Align::Center)
-                            .valign(Align::Center)
-                            .build();
-
-                        let slot_drop = DropTarget::new(
-                            glib::Type::STRING,
-                            gdk::DragAction::COPY | gdk::DragAction::MOVE,
-                        );
-                        let s_enter = slot.clone();
-                        slot_drop.connect_enter(move |_, _, _| {
-                            s_enter.add_css_class("cc-edit-empty-slot-hover");
-                            gdk::DragAction::MOVE
-                        });
-                        let s_leave = slot.clone();
-                        slot_drop.connect_leave(move |_| {
-                            s_leave.remove_css_class("cc-edit-empty-slot-hover");
-                        });
-                        let s_drop = slot.clone();
-                        let rb_inner = rb_self.clone();
-                        let ed_inner = ed_c.clone();
-                        slot_drop.connect_drop(move |_, value, _, _| {
-                            s_drop.remove_css_class("cc-edit-empty-slot-hover");
-                            let Ok(raw) = value.get::<String>() else {
-                                return false;
-                            };
-                            let Some(payload) = DragPayload::decode(&raw) else {
-                                return false;
-                            };
-                            let mut cc_cfg = ControlCenterConfig::load();
-                            let dropped_kind = payload.kind();
-                            if matches!(payload, DragPayload::FromTray(_)) {
-                                unpin_widget_from_tray(dropped_kind);
-                            }
-                            cc_cfg.place_widget_at(dropped_kind, c, target_row);
-                            let _ = cc_cfg.save();
-                            if let Some(ref f) = *rb_inner.borrow() {
-                                f();
-                            }
-                            if let Some(ref ed) = *ed_inner.borrow() {
-                                ed.refresh();
-                            }
-                            true
-                        });
-                        slot.add_controller(slot_drop);
-                        grid_c.attach(&slot, c as i32, target_row as i32, 1, 1);
-                        targets_c.borrow_mut().push((
-                            slot.upcast::<gtk4::Widget>(),
-                            CC_TILE_SQUIRCLE_RADIUS as f32,
-                            false,
-                        ));
-                    }
-                }
-            } else {
-                edit_btn_c.set_visible(true);
-                targets_c.borrow_mut().push((
-                    edit_btn_c.clone().upcast::<gtk4::Widget>(),
-                    CC_EDIT_BTN_SQUIRCLE_RADIUS as f32,
-                    false,
-                ));
-            }
-
-            sync_c();
-        })
-    };
-    *rebuild_slot.borrow_mut() = Some(rebuild_grid.clone());
-
     // Activar / desactivar Modo Edición (abre o cierra «Editar controles» y el botón [+] en el tray)
     let set_edit_mode: Rc<dyn Fn(bool)> = {
         let edit_c = edit_mode.clone();
@@ -1005,10 +2106,20 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         let ed_c = editor_handle.clone();
         let stack_c = stack.clone();
         let app_c = app.cloned();
+        let cancel_m = cancel_morph.clone();
         let edit_mode_self: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>> = Rc::new(RefCell::new(None));
         let self_holder = edit_mode_self.clone();
         let f: Rc<dyn Fn(bool)> = Rc::new(move |active: bool| {
             edit_c.set(active);
+            if !active {
+                // Al salir del modo edición, compactar únicamente filas horizontales
+                // completamente vacías, preservando la posición exacta del resto de controles.
+                let mut cc_cfg = ControlCenterConfig::load();
+                if cc_cfg.compact_empty_rows() {
+                    let _ = cc_cfg.save();
+                }
+            }
+            cancel_m();
             stack_c.set_visible_child_name("main");
             crate::ui::status_tray::set_tray_edit_mode(active);
             rb_c();
@@ -1064,15 +2175,15 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             });
         });
 
-        let st = stack.clone();
+        let open_s = open_subview.clone();
         let rf = refresh_wifi.clone();
         let em = edit_mode.clone();
         wifi_nav_btn.connect_clicked(move |_| {
             if em.get() {
                 return;
             }
-            st.set_visible_child_name("wifi");
             rf();
+            open_s("wifi", ControlWidgetKind::Wifi);
         });
     }
 
@@ -1096,39 +2207,39 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             });
         });
 
-        let st = stack.clone();
+        let open_s = open_subview.clone();
         let rf = refresh_bt.clone();
         let em = edit_mode.clone();
         bt_nav_btn.connect_clicked(move |_| {
             if em.get() {
                 return;
             }
-            st.set_visible_child_name("bluetooth");
             rf();
+            open_s("bluetooth", ControlWidgetKind::Bluetooth);
         });
     }
 
     // 3. AirDrop (abre subvista AirDrop)
     {
-        let st1 = stack.clone();
+        let open1 = open_subview.clone();
         let rf1 = refresh_airdrop.clone();
         let em1 = edit_mode.clone();
         airdrop_power_btn.connect_clicked(move |_| {
             if em1.get() {
                 return;
             }
-            st1.set_visible_child_name("airdrop");
             rf1();
+            open1("airdrop", ControlWidgetKind::AirDrop);
         });
-        let st2 = stack.clone();
+        let open2 = open_subview.clone();
         let rf2 = refresh_airdrop.clone();
         let em2 = edit_mode.clone();
         airdrop_nav_btn.connect_clicked(move |_| {
             if em2.get() {
                 return;
             }
-            st2.set_visible_child_name("airdrop");
             rf2();
+            open2("airdrop", ControlWidgetKind::AirDrop);
         });
     }
 
@@ -1165,7 +2276,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     // 6. Duplicar pantalla / Disposición de monitores
     {
-        let st = stack.clone();
+        let open_s = open_subview.clone();
         let rf = refresh_displays_subview.clone();
         let em = edit_mode.clone();
         mirror_btn.connect_clicked(move |_| {
@@ -1173,7 +2284,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 return;
             }
             rf();
-            st.set_visible_child_name("displays");
+            open_s("displays", ControlWidgetKind::ScreenMirroring);
         });
     }
 
@@ -1242,7 +2353,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     // 9. No molestar / Enfoque (clic abre selector de perfiles; clic derecho alterna rápido No molestar)
     {
-        let st = stack.clone();
+        let open_s = open_subview.clone();
         let rf = refresh_focus_subview.clone();
         let em = edit_mode.clone();
         focus_btn.connect_clicked(move |_| {
@@ -1250,7 +2361,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 return;
             }
             rf();
-            st.set_visible_child_name("focus");
+            open_s("focus", ControlWidgetKind::Focus);
         });
     }
     {
@@ -1293,7 +2404,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     // 11. Sonido (slider de volumen + silenciar + botón de salida)
     {
-        let st = stack.clone();
+        let open_s = open_subview.clone();
         let rf = refresh_sound_subview.clone();
         let em = edit_mode.clone();
         sound_output_btn.connect_clicked(move |_| {
@@ -1301,7 +2412,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 return;
             }
             rf();
-            st.set_visible_child_name("sound");
+            open_s("sound", ControlWidgetKind::Sound);
         });
 
         let v_sc = volume_scale.clone();
@@ -1392,13 +2503,14 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     {
         let key_ctrl = EventControllerKey::new();
         let st_k = stack.clone();
+        let close_k = close_subview.clone();
         let em_k = edit_mode.clone();
         let set_ed_k = set_edit_mode.clone();
         let tgl_k = toggle_btn.clone();
         key_ctrl.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape {
                 if st_k.visible_child_name().as_deref() != Some("main") {
-                    st_k.set_visible_child_name("main");
+                    close_k();
                 } else if em_k.get() {
                     set_ed_k(false);
                 } else {
@@ -1411,7 +2523,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         cc_window.add_controller(key_ctrl);
     }
 
-    // Actualizar regiones GPU al cambiar de página, durante/al finalizar la transición del Stack o al ocultarse
+    // Actualizar regiones GPU al cambiar de página o al ocultarse
     {
         let sg = sync_glass.clone();
         stack.connect_visible_child_name_notify(move |_| {
@@ -1419,15 +2531,11 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         });
     }
     {
-        let sg = sync_glass.clone();
-        stack.connect_transition_running_notify(move |_| {
-            sg();
-        });
-    }
-    {
         let tgl_h = toggle_btn.clone();
         let last_h = last_sent_glass;
+        let cancel_h = cancel_morph.clone();
         cc_window.connect_hide(move |_| {
+            cancel_h();
             if tgl_h.is_active() {
                 tgl_h.set_active(false);
             }
@@ -1441,6 +2549,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     // Refresco completo al abrir el Centro de Control
     let refresh_all: Rc<dyn Fn()> = {
         let st_r = stack.clone();
+        let cancel_r = cancel_morph.clone();
         let rb_r = rebuild_grid.clone();
         let sync_t = sync_theme_fn.clone();
         let uf_r = update_focus_ui.clone();
@@ -1465,6 +2574,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         let brl = is_updating_brightness.clone();
 
         Rc::new(move || {
+            cancel_r();
             st_r.set_visible_child_name("main");
             rb_r();
             sync_t(malus_de_common::config::is_dark_mode_active());
@@ -1574,9 +2684,9 @@ fn create_tahoe_connectivity_pill(
     let pill = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .css_classes(["cc-glass-pill"])
-        .spacing(10)
-        .width_request(150)
-        .height_request(70)
+        .spacing(8)
+        .width_request(CC_PILL_WIDTH)
+        .height_request(CC_CELL_SIZE)
         .valign(Align::Fill)
         .halign(Align::Fill)
         .build();
@@ -1584,8 +2694,8 @@ fn create_tahoe_connectivity_pill(
     let power_btn = Button::builder()
         .css_classes(["cc-tahoe-icon-circle"])
         .has_frame(false)
-        .width_request(44)
-        .height_request(44)
+        .width_request(38)
+        .height_request(38)
         .valign(Align::Center)
         .halign(Align::Start)
         .tooltip_text(title)
@@ -1593,7 +2703,7 @@ fn create_tahoe_connectivity_pill(
 
     let icon = Image::builder()
         .icon_name(icon_name)
-        .pixel_size(18)
+        .pixel_size(17)
         .halign(Align::Center)
         .valign(Align::Center)
         .build();
@@ -1617,6 +2727,8 @@ fn create_tahoe_connectivity_pill(
         .label(title)
         .css_classes(["cc-glass-title"])
         .xalign(0.0)
+        .width_chars(4)
+        .max_width_chars(8)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
 
@@ -1625,9 +2737,11 @@ fn create_tahoe_connectivity_pill(
         .css_classes(["cc-glass-subtitle"])
         .xalign(0.0)
         .wrap(wrap_subtitle)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
         .lines(2)
+        .width_chars(4)
+        .max_width_chars(9)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .max_width_chars(12)
         .build();
 
     text_box.append(&title_lbl);
@@ -1640,13 +2754,14 @@ fn create_tahoe_connectivity_pill(
     (pill, power_btn, nav_btn, icon, sub_lbl)
 }
 
-/// Control cuadrado squircle 1×1 con glifo simbólico uniforme del sistema (`18px` de `*/symbolic/`).
+/// Control circular 1×1 con glifo simbólico uniforme del sistema (`20px` de `*/symbolic/`).
 fn create_tahoe_circle_control(icon_name: &str, tooltip: &str) -> (Button, Image, Rc<Cell<bool>>) {
     let btn = Button::builder()
         .css_classes(["cc-glass-circle"])
         .has_frame(false)
-        .width_request(70)
-        .height_request(70)
+        .focus_on_click(false)
+        .width_request(CC_CELL_SIZE)
+        .height_request(CC_CELL_SIZE)
         .halign(Align::Fill)
         .valign(Align::Fill)
         .tooltip_text(tooltip)
@@ -1654,23 +2769,24 @@ fn create_tahoe_circle_control(icon_name: &str, tooltip: &str) -> (Button, Image
 
     let icon = Image::builder()
         .icon_name(icon_name)
-        .pixel_size(18)
+        .pixel_size(20)
         .halign(Align::Center)
         .valign(Align::Center)
         .build();
     btn.set_child(Some(&icon));
-    apply_squircle_glass_fill_button(&btn, CC_TILE_SQUIRCLE_RADIUS, 0, 0);
+    apply_capsule_glass_fill_button(&btn, 0, 0);
 
     (btn, icon, Rc::new(Cell::new(false)))
 }
 
-/// Tarjeta squircle 2×1 de No molestar / Enfoque con glifo simbólico uniforme (`18px`).
-fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
+/// Tarjeta squircle 2×1 de No molestar / Enfoque con glifo simbólico uniforme (`17px`).
+fn create_tahoe_focus_pill() -> (Button, GtkBox, GtkBox, Image, Label, Label) {
     let btn = Button::builder()
         .css_classes(["cc-glass-pill", "cc-glass-focus-pill"])
         .has_frame(false)
-        .width_request(150)
-        .height_request(70)
+        .focus_on_click(false)
+        .width_request(CC_PILL_WIDTH)
+        .height_request(CC_CELL_SIZE)
         .valign(Align::Fill)
         .halign(Align::Fill)
         .tooltip_text(t("control_center.focus_tooltip"))
@@ -1678,7 +2794,7 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
 
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(10)
+        .spacing(7)
         .halign(Align::Fill)
         .valign(Align::Center)
         .hexpand(true)
@@ -1686,15 +2802,15 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
 
     let icon_circle = GtkBox::builder()
         .css_classes(["cc-tahoe-icon-circle", "cc-focus-circle"])
-        .width_request(44)
-        .height_request(44)
+        .width_request(38)
+        .height_request(38)
         .halign(Align::Center)
         .valign(Align::Center)
         .build();
 
     let icon = Image::builder()
         .icon_name("weather-clear-night-symbolic")
-        .pixel_size(18)
+        .pixel_size(17)
         .halign(Align::Center)
         .valign(Align::Center)
         .hexpand(true)
@@ -1713,6 +2829,11 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
         .label(t("control_center.focus_title"))
         .css_classes(["cc-glass-title"])
         .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .lines(2)
+        .width_chars(4)
+        .max_width_chars(7)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
 
@@ -1720,6 +2841,8 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
         .label(t("control_center.off"))
         .css_classes(["cc-glass-subtitle"])
         .xalign(0.0)
+        .width_chars(4)
+        .max_width_chars(8)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
 
@@ -1728,7 +2851,7 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
 
     let chevron = Image::builder()
         .icon_name("go-next-symbolic")
-        .pixel_size(14)
+        .pixel_size(11)
         .css_classes(["cc-focus-chevron"])
         .valign(Align::Center)
         .build();
@@ -1737,13 +2860,13 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, Image, Label, Label) {
     row.append(&text_box);
     row.append(&chevron);
     btn.set_child(Some(&row));
-    apply_squircle_glass_fill_button(&btn, CC_TILE_SQUIRCLE_RADIUS, 10, 12);
+    apply_squircle_glass_fill_button(&btn, CC_TILE_SQUIRCLE_RADIUS, 7, 10);
 
-    (btn, icon_circle, icon, title_lbl, sub_lbl)
+    (btn, row, icon_circle, icon, title_lbl, sub_lbl)
 }
 
 fn create_focus_subview(
-    stack: &Stack,
+    on_back: Rc<dyn Fn()>,
     popover: &Window,
     update_focus_ui: &Rc<dyn Fn()>,
 ) -> (GtkBox, Rc<dyn Fn()>) {
@@ -1766,9 +2889,8 @@ fn create_focus_subview(
         .build();
     back_btn.set_child(Some(&Image::from_icon_name("go-previous-symbolic")));
     {
-        let stack_back = stack.clone();
         back_btn.connect_clicked(move |_| {
-            stack_back.set_visible_child_name("main");
+            on_back();
         });
     }
 
@@ -1917,21 +3039,21 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .css_classes(["cc-glass-media-card"])
-        .width_request(150)
-        .height_request(150)
-        .spacing(8)
+        .width_request(CC_PILL_WIDTH)
+        .height_request(CC_PILL_WIDTH)
+        .spacing(4)
         .build();
 
     let art_box = GtkBox::builder()
         .css_classes(["cc-glass-media-art"])
-        .width_request(48)
-        .height_request(48)
+        .width_request(40)
+        .height_request(40)
         .halign(Align::Start)
         .valign(Align::Start)
         .build();
     let art_icon = Image::builder()
         .icon_name("audio-x-generic-symbolic")
-        .pixel_size(22)
+        .pixel_size(19)
         .halign(Align::Center)
         .valign(Align::Center)
         .hexpand(true)
@@ -1951,16 +3073,18 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
         .label(t("control_center.not_playing"))
         .css_classes(["cc-glass-media-title"])
         .xalign(0.0)
+        .width_chars(6)
+        .max_width_chars(13)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .max_width_chars(16)
         .build();
 
     let artist_lbl = Label::builder()
         .label("")
         .css_classes(["cc-glass-subtitle"])
         .xalign(0.0)
+        .width_chars(6)
+        .max_width_chars(13)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .max_width_chars(16)
         .visible(false)
         .build();
 
@@ -1973,34 +3097,37 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
         .halign(Align::Fill)
         .valign(Align::End)
         .homogeneous(true)
-        .spacing(4)
+        .spacing(2)
         .build();
 
     let prev_btn = Button::builder()
         .css_classes(["cc-glass-media-btn"])
         .has_frame(false)
+        .focus_on_click(false)
         .tooltip_text(t("control_center.prev_track"))
         .build();
     let prev_ico = Image::from_icon_name("media-skip-backward-symbolic");
-    prev_ico.set_pixel_size(18);
+    prev_ico.set_pixel_size(24);
     prev_btn.set_child(Some(&prev_ico));
 
     let play_btn = Button::builder()
         .css_classes(["cc-glass-media-btn", "cc-glass-media-play"])
         .has_frame(false)
+        .focus_on_click(false)
         .tooltip_text(t("control_center.play_pause"))
         .build();
     let play_icon = Image::from_icon_name("media-playback-start-symbolic");
-    play_icon.set_pixel_size(22);
+    play_icon.set_pixel_size(28);
     play_btn.set_child(Some(&play_icon));
 
     let next_btn = Button::builder()
         .css_classes(["cc-glass-media-btn"])
         .has_frame(false)
+        .focus_on_click(false)
         .tooltip_text(t("control_center.next_track"))
         .build();
     let next_ico = Image::from_icon_name("media-skip-forward-symbolic");
-    next_ico.set_pixel_size(18);
+    next_ico.set_pixel_size(24);
     next_btn.set_child(Some(&next_ico));
 
     controls_box.append(&prev_btn);
@@ -2077,8 +3204,8 @@ fn create_tahoe_display_slider_pill(
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .css_classes(["cc-glass-slider-pill"])
-        .width_request(310)
-        .height_request(62)
+        .width_request(CC_FULL_WIDTH)
+        .height_request(CC_CELL_SIZE)
         .spacing(3)
         .valign(Align::Center)
         .build();
@@ -2150,8 +3277,8 @@ fn create_tahoe_sound_slider_pill() -> (
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .css_classes(["cc-glass-slider-pill"])
-        .width_request(310)
-        .height_request(62)
+        .width_request(CC_FULL_WIDTH)
+        .height_request(CC_CELL_SIZE)
         .spacing(3)
         .valign(Align::Center)
         .build();
@@ -2235,7 +3362,7 @@ fn create_tahoe_sound_slider_pill() -> (
 // ==========================================
 
 fn create_airdrop_subview(
-    stack: &Stack,
+    on_back: Rc<dyn Fn()>,
     popover: &Window,
     main_ad_btn: &Button,
     main_ad_icon: &Image,
@@ -2262,9 +3389,8 @@ fn create_airdrop_subview(
     let back_icon = Image::from_icon_name("go-previous-symbolic");
     back_btn.set_child(Some(&back_icon));
 
-    let stack_back = stack.clone();
     back_btn.connect_clicked(move |_| {
-        stack_back.set_visible_child_name("main");
+        on_back();
     });
 
     let title_lbl = Label::builder()
@@ -2773,6 +3899,7 @@ fn update_airdrop_ui_mode(btn: &Button, icon: &Image, sub: &Label, mode: &str) {
 
 fn create_wifi_subview(
     stack: &Stack,
+    on_back: Rc<dyn Fn()>,
     popover: &Window,
     main_wifi_btn: &Button,
     main_wifi_icon: &Image,
@@ -2799,9 +3926,8 @@ fn create_wifi_subview(
     let back_icon = Image::from_icon_name("go-previous-symbolic");
     back_btn.set_child(Some(&back_icon));
 
-    let stack_back = stack.clone();
     back_btn.connect_clicked(move |_| {
-        stack_back.set_visible_child_name("main");
+        on_back();
     });
 
     let title_lbl = Label::builder()
@@ -3197,6 +4323,7 @@ fn populate_wifi_list(
 
 fn create_bt_subview(
     stack: &Stack,
+    on_back: Rc<dyn Fn()>,
     popover: &Window,
     main_bt_btn: &Button,
     main_bt_icon: &Image,
@@ -3223,9 +4350,8 @@ fn create_bt_subview(
     let back_icon = Image::from_icon_name("go-previous-symbolic");
     back_btn.set_child(Some(&back_icon));
 
-    let stack_back = stack.clone();
     back_btn.connect_clicked(move |_| {
-        stack_back.set_visible_child_name("main");
+        on_back();
     });
 
     let title_lbl = Label::builder()
@@ -3642,6 +4768,7 @@ fn get_wifi_signal_icon(signal: u8) -> &'static str {
 
 fn create_sound_subview(
     stack: &Stack,
+    on_back: Rc<dyn Fn()>,
     popover: &Window,
     main_vol_scale: &Scale,
     main_vol_pct: &Label,
@@ -3667,9 +4794,8 @@ fn create_sound_subview(
         .build();
     back_btn.set_child(Some(&Image::from_icon_name("go-previous-symbolic")));
     {
-        let st = stack.clone();
         back_btn.connect_clicked(move |_| {
-            st.set_visible_child_name("main");
+            on_back();
         });
     }
 
@@ -4816,7 +5942,7 @@ fn create_keyboard_card() -> (GtkBox, Rc<dyn Fn()>) {
 
 #[allow(clippy::too_many_arguments)]
 fn create_displays_subview(
-    stack: &Stack,
+    on_back: Rc<dyn Fn()>,
     popover: &Window,
     main_brightness_scale: &Scale,
     main_disp_pct: &Label,
@@ -4849,9 +5975,8 @@ fn create_displays_subview(
         .build();
     back_btn.set_child(Some(&Image::from_icon_name("go-previous-symbolic")));
     {
-        let stack_back = stack.clone();
         back_btn.connect_clicked(move |_| {
-            stack_back.set_visible_child_name("main");
+            on_back();
         });
     }
 
@@ -5920,9 +7045,286 @@ fn glass_regions_equal(a: &[GlassRegion], b: &[GlassRegion]) -> bool {
         })
 }
 
+#[derive(Debug, Clone, Copy)]
+struct TileSlideAnim {
+    start_dx: f64,
+    start_dy: f64,
+    started_at: std::time::Instant,
+    duration: std::time::Duration,
+}
+
+/// Calcula el desplazamiento `(dx, dy)` actual de una animación FLIP (cubic ease-out)
+/// o devuelve `None` cuando la transición ya concluyó.
+fn tile_slide_anim_offset(anim: &TileSlideAnim, now: std::time::Instant) -> Option<(f64, f64)> {
+    let total = anim.duration.as_secs_f64();
+    if total <= 0.0 {
+        return None;
+    }
+    let t = (now.saturating_duration_since(anim.started_at).as_secs_f64() / total).clamp(0.0, 1.0);
+    if t >= 1.0 {
+        return None;
+    }
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let rem = 1.0 - ease;
+    Some((anim.start_dx * rem, anim.start_dy * rem))
+}
+
+fn build_tile_anims_css(
+    anims: &HashMap<ControlWidgetKind, TileSlideAnim>,
+    now: std::time::Instant,
+) -> String {
+    let mut css = String::new();
+    for (&kind, anim) in anims {
+        if let Some((dx, dy)) = tile_slide_anim_offset(anim, now) {
+            use std::fmt::Write as _;
+            let _ = writeln!(
+                css,
+                ".cc-tile-anim-{} {{ transform: translate({:.2}px, {:.2}px); }}",
+                kind.id(),
+                dx,
+                dy
+            );
+        }
+    }
+    css
+}
+
+/// Calcula el tamaño en píxeles `(width, height)` del hueco destino de un control según su `col_span × row_span`.
+fn drag_target_span_size(col_span: u8, row_span: u8, cell: i32, spacing: i32) -> (i32, i32) {
+    let cs = col_span.max(1) as i32;
+    let rs = row_span.max(1) as i32;
+    let w = cs * cell + (cs - 1) * spacing;
+    let h = rs * cell + (rs - 1) * spacing;
+    (w, h)
+}
+
+/// Convierte coordenadas locales `(x, y)` dentro del `Grid` del Centro de Control
+/// en la celda `(col, row)` correspondiente, acotada al tamaño actual de la rejilla.
+fn grid_cell_from_point(x: f64, y: f64, cell: i32, spacing: i32, total_rows: u8) -> (u8, u8) {
+    let stride = (cell.max(1) + spacing.max(0)) as f64;
+    let max_col = ControlCenterConfig::GRID_COLS.saturating_sub(1) as i32;
+    let max_row = total_rows.saturating_sub(1) as i32;
+    let col = (x.max(0.0) / stride).floor() as i32;
+    let row = (y.max(0.0) / stride).floor() as i32;
+    (col.clamp(0, max_col) as u8, row.clamp(0, max_row) as u8)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct MorphRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+impl MorphRect {
+    fn lerp(self, dst: Self, t: f64) -> Self {
+        Self {
+            x: self.x + (dst.x - self.x) * t,
+            y: self.y + (dst.y - self.y) * t,
+            w: self.w + (dst.w - self.w) * t,
+            h: self.h + (dst.h - self.h) * t,
+        }
+    }
+
+    fn center(self) -> (f64, f64) {
+        (self.x + self.w * 0.5, self.y + self.h * 0.5)
+    }
+}
+
+fn morph_ease_out_cubic(t: f64) -> f64 {
+    let u = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - u).powi(3)
+}
+
+/// Mapea un rectángulo medido en una ventana anclada al borde superior derecho (`old_win_w`)
+/// al sistema de coordenadas de un lienzo común (`canvas_w`) sin desplazar su posición en pantalla.
+fn morph_shift_for_right_anchor(rect: MorphRect, old_win_w: f64, canvas_w: f64) -> MorphRect {
+    MorphRect {
+        x: rect.x + (canvas_w - old_win_w),
+        ..rect
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MorphVisualFrame {
+    rect: MorphRect,
+    radius: f64,
+    exponent: f64,
+    is_capsule_blur: bool,
+    backdrop_alpha: f64,
+    backdrop_scale: f64,
+    widget_alpha: f64,
+    subview_alpha: f64,
+    subview_dx: f64,
+    subview_dy: f64,
+    subview_scale: f64,
+}
+
+/// Calcula la geometría y opacidades del fotograma `t ∈ [0.0, 1.0]` durante la animación *morph*
+/// de expansión (`opening = true`) o contracción inversa (`opening = false`) entre un widget y su subvista.
+fn compute_morph_frame(
+    src_rect: MorphRect,
+    dst_rect: MorphRect,
+    src_radius: f64,
+    dst_radius: f64,
+    src_is_circle: bool,
+    t: f64,
+    opening: bool,
+) -> MorphVisualFrame {
+    let u = t.clamp(0.0, 1.0);
+    let ease = morph_ease_out_cubic(u);
+    let p = if opening { ease } else { 1.0 - ease };
+    let rect = src_rect.lerp(dst_rect, p);
+    let eff_src_r = if src_is_circle {
+        (src_rect.w * 0.5).min(src_rect.h * 0.5)
+    } else {
+        src_radius.min(src_rect.w * 0.5).min(src_rect.h * 0.5)
+    };
+    let radius = eff_src_r + (dst_radius - eff_src_r) * p;
+    let src_exp = if src_is_circle { 2.0 } else { 4.2 };
+    let exponent = src_exp + (4.2 - src_exp) * p;
+    let is_capsule_blur = src_is_circle && p < 0.25;
+
+    let (backdrop_alpha, backdrop_scale, widget_alpha, subview_alpha) = if opening {
+        let bd = (1.0 - (u / 0.42).min(1.0)).powi(2);
+        let bd_sc = 1.0 - 0.04 * (u / 0.45).min(1.0);
+        let wa = (1.0 - (u / 0.34).min(1.0)).powi(2);
+        let sa = ((u - 0.20) / 0.72).clamp(0.0, 1.0);
+        (bd, bd_sc, wa, sa)
+    } else {
+        let bd = ((u - 0.28) / 0.72).clamp(0.0, 1.0);
+        let bd_sc = 0.96 + 0.04 * bd;
+        let wa = ((u - 0.46) / 0.54).clamp(0.0, 1.0);
+        let sa = (1.0 - (u / 0.36).min(1.0)).powi(2);
+        (bd, bd_sc, wa, sa)
+    };
+
+    let (cur_cx, cur_cy) = rect.center();
+    let (dst_cx, dst_cy) = dst_rect.center();
+    let subview_dx = (cur_cx - dst_cx) * 0.35;
+    let subview_dy = (cur_cy - dst_cy) * 0.35;
+    let subview_scale = 0.92 + 0.08 * p;
+
+    MorphVisualFrame {
+        rect,
+        radius,
+        exponent,
+        is_capsule_blur,
+        backdrop_alpha,
+        backdrop_scale,
+        widget_alpha,
+        subview_alpha,
+        subview_dx,
+        subview_dy,
+        subview_scale,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn morph_right_anchor_compensation_preserves_screen_position() {
+        // Ventana principal (308 px) expandida a lienzo común (334 px) anclada al borde derecho
+        let src = MorphRect {
+            x: 8.0,
+            y: 380.0,
+            w: 292.0,
+            h: 64.0,
+        };
+        let shifted = morph_shift_for_right_anchor(src, 308.0, 334.0);
+        assert!((shifted.x - 34.0).abs() < 0.01);
+        assert!((shifted.y - 380.0).abs() < 0.01);
+        // Distancia al borde derecho idéntica en ambos anchos (308 - 300 == 334 - 326 == 8 px)
+        assert!(((308.0 - (src.x + src.w)) - (334.0 - (shifted.x + shifted.w))).abs() < 0.01);
+    }
+
+    #[test]
+    fn morph_frame_interpolates_circle_to_squircle_open_and_close_smoothly() {
+        let src = MorphRect {
+            x: 262.0,
+            y: 152.0,
+            w: 64.0,
+            h: 64.0,
+        };
+        let dst = MorphRect {
+            x: 8.0,
+            y: 0.0,
+            w: 318.0,
+            h: 360.0,
+        };
+
+        let open_start = compute_morph_frame(src, dst, 44.0, 32.0, true, 0.0, true);
+        assert_eq!(open_start.rect, src);
+        assert!((open_start.exponent - 2.0).abs() < 0.001);
+        assert!(open_start.is_capsule_blur);
+        assert!((open_start.widget_alpha - 1.0).abs() < 0.001);
+        assert!((open_start.subview_alpha - 0.0).abs() < 0.001);
+
+        let open_end = compute_morph_frame(src, dst, 44.0, 32.0, true, 1.0, true);
+        assert_eq!(open_end.rect, dst);
+        assert!((open_end.exponent - 4.2).abs() < 0.001);
+        assert!(!open_end.is_capsule_blur);
+        assert!((open_end.widget_alpha - 0.0).abs() < 0.001);
+        assert!((open_end.subview_alpha - 1.0).abs() < 0.001);
+        assert!((open_end.subview_dx).abs() < 0.001);
+        assert!((open_end.subview_dy).abs() < 0.001);
+
+        let close_start = compute_morph_frame(src, dst, 44.0, 32.0, true, 0.0, false);
+        assert_eq!(close_start.rect, dst);
+        assert!((close_start.subview_alpha - 1.0).abs() < 0.001);
+        assert!((close_start.widget_alpha - 0.0).abs() < 0.001);
+
+        let close_end = compute_morph_frame(src, dst, 44.0, 32.0, true, 1.0, false);
+        assert_eq!(close_end.rect, src);
+        assert!((close_end.exponent - 2.0).abs() < 0.001);
+        assert!((close_end.widget_alpha - 1.0).abs() < 0.001);
+        assert!((close_end.backdrop_alpha - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn drag_target_span_size_matches_single_double_quad_and_full_footprints() {
+        assert_eq!(drag_target_span_size(1, 1, 64, 12), (64, 64));
+        assert_eq!(drag_target_span_size(2, 1, 64, 12), (140, 64));
+        assert_eq!(drag_target_span_size(2, 2, 64, 12), (140, 140));
+        assert_eq!(drag_target_span_size(4, 1, 64, 12), (292, 64));
+    }
+
+    #[test]
+    fn tile_slide_anim_eases_out_smoothly_and_finishes() {
+        let start = std::time::Instant::now();
+        let anim = TileSlideAnim {
+            start_dx: 76.0,
+            start_dy: -76.0,
+            started_at: start,
+            duration: std::time::Duration::from_millis(220),
+        };
+        let (dx0, dy0) = tile_slide_anim_offset(&anim, start).expect("activo en t=0");
+        assert!((dx0 - 76.0).abs() < 0.01);
+        assert!((dy0 + 76.0).abs() < 0.01);
+
+        let mid = start + std::time::Duration::from_millis(110);
+        let (dxm, dym) = tile_slide_anim_offset(&anim, mid).expect("activo en t=0.5");
+        assert!(dxm > 0.0 && dxm < 20.0, "ease-out cúbico debe estar cerca del destino: {dxm}");
+        assert!(dym < 0.0 && dym > -20.0);
+
+        let end = start + std::time::Duration::from_millis(220);
+        assert!(tile_slide_anim_offset(&anim, end).is_none());
+    }
+
+    #[test]
+    fn grid_cell_from_point_maps_coordinates_and_clamps_bounds() {
+        // cell = 64, spacing = 12 -> stride = 76
+        assert_eq!(grid_cell_from_point(10.0, 10.0, 64, 12, 8), (0, 0));
+        assert_eq!(grid_cell_from_point(80.0, 10.0, 64, 12, 8), (1, 0));
+        assert_eq!(grid_cell_from_point(160.0, 80.0, 64, 12, 8), (2, 1));
+        assert_eq!(grid_cell_from_point(240.0, 470.0, 64, 12, 8), (3, 6));
+        // Bordes negativos y fuera de rango se acotan con seguridad
+        assert_eq!(grid_cell_from_point(-20.0, -5.0, 64, 12, 8), (0, 0));
+        assert_eq!(grid_cell_from_point(999.0, 999.0, 64, 12, 8), (3, 7));
+    }
 
     #[test]
     fn clips_sliding_glass_regions_to_window_and_deduplicates_cleanly() {

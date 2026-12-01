@@ -2832,15 +2832,27 @@ pub fn run_drm() -> Result<()> {
                                     }
                                 }
 
-                                // Escape cancela/descarta un modal (permite Hoyo Negro); Enter/Espacio confirma acción (sin Hoyo Negro).
+                                // Escape y Ctrl+W/Ctrl+Q cierran/cancelan (Hoyo Negro); Enter/Espacio en modales confirman acción (sin Hoyo Negro).
                                 if is_esc && !has_super && !has_alt && !has_ctrl {
                                     state.record_escape_cancel_hint();
+                                } else if has_ctrl
+                                    && !has_super
+                                    && !has_alt
+                                    && matches!(
+                                        sym.raw(),
+                                        keysyms::KEY_w
+                                            | keysyms::KEY_W
+                                            | keysyms::KEY_q
+                                            | keysyms::KEY_Q
+                                    )
+                                {
+                                    state.record_keyboard_close_hint_for_active_window();
                                 } else if (is_return || sym == keysyms::KEY_space.into())
                                     && !has_super
                                     && !has_alt
                                     && !has_ctrl
                                 {
-                                    state.clear_close_hint_for_active_window();
+                                    state.record_action_confirm_key_hint();
                                 }
                             } else {
                                 state.media_keys.handle_key_release(key);
@@ -7049,11 +7061,12 @@ pub fn run_drm() -> Result<()> {
                                             for (phys_rect, radius, is_capsule) in cc_refract_items
                                             {
                                                 if let Some(shadow) = shadow_pipeline.as_ref() {
-                                                    shadow.render_menu_shadow_alpha(
+                                                    shadow.render_menu_shadow_alpha_with_exponent(
                                                         gl,
                                                         &projection,
                                                         phys_rect,
                                                         radius,
+                                                        if is_capsule { 2.0 } else { 4.2 },
                                                         scale,
                                                         0.85,
                                                     );

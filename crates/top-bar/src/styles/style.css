@@ -943,7 +943,9 @@ scale.horizontal slider {
 .cc-tile-nav-btn {
     background: transparent;
     border: none;
-    padding: 0 4px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0 2px;
     border-radius: 6px;
     transition: background-color 120ms ease;
 }
@@ -1784,16 +1786,46 @@ window.cc-editor-window decoration {
     background-color: transparent;
     border: none;
     box-shadow: none;
-    padding: 10px 14px 10px 12px;
+    padding: 7px 10px 7px 10px;
 }
 
-button.cc-glass-focus-pill {
+button.cc-glass-focus-pill,
+button.cc-glass-focus-pill.flat,
+button.cc-glass-focus-pill:hover,
+button.cc-glass-focus-pill.flat:hover,
+button.cc-glass-focus-pill:active,
+button.cc-glass-focus-pill.flat:active,
+button.cc-glass-focus-pill:checked,
+button.cc-glass-focus-pill:focus,
+button.cc-glass-focus-pill:focus-visible,
+button.cc-glass-focus-pill.cc-tile-active,
+button.cc-glass-focus-pill.cc-tile-editing,
+button.cc-glass-focus-pill.cc-drop-hover,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill.flat,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill:hover,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill.flat:hover,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill:active,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill.flat:active,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill:focus,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill:focus-visible,
+window.cc-floating-window.light-mode button.cc-glass-focus-pill.cc-tile-active {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 24px;
+    box-shadow: none;
+    outline: none;
+    outline-width: 0;
     padding: 0;
+    min-width: 0;
+    min-height: 0;
 }
 
 .cc-tahoe-icon-circle {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 38px;
+    min-height: 38px;
     padding: 0;
     border-radius: 9999px;
     background-color: rgba(255, 255, 255, 0.14);
@@ -1850,14 +1882,14 @@ window.cc-floating-window.light-mode .cc-focus-chevron {
 }
 
 .cc-glass-title {
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 700;
     color: #f4f4f5;
     text-shadow: none;
 }
 
 .cc-glass-subtitle {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 500;
     color: rgba(244, 244, 245, 0.68);
     text-shadow: none;
@@ -1871,18 +1903,54 @@ window.cc-floating-window.light-mode .cc-glass-subtitle {
     color: rgba(29, 29, 31, 0.62);
 }
 
-button.cc-glass-circle {
+button.cc-glass-circle,
+button.cc-glass-circle.flat,
+button.cc-glass-circle:hover,
+button.cc-glass-circle.flat:hover,
+button.cc-glass-circle:active,
+button.cc-glass-circle.flat:active,
+button.cc-glass-circle:checked,
+button.cc-glass-circle:focus,
+button.cc-glass-circle:focus-visible,
+button.cc-glass-circle.cc-glass-circle-active,
+button.cc-glass-circle.cc-tile-active,
+button.cc-glass-circle.cc-tile-editing,
+button.cc-glass-circle.cc-drop-hover {
     background: transparent;
     background-color: transparent;
+    background-image: none;
     border: none;
+    border-radius: 9999px;
     box-shadow: none;
-    min-width: 70px;
-    min-height: 70px;
+    outline: none;
+    outline-width: 0;
+    min-width: 64px;
+    min-height: 64px;
     padding: 0;
     color: #f4f4f5;
 }
 
-window.cc-floating-window.light-mode button.cc-glass-circle {
+window.cc-floating-window.light-mode button.cc-glass-circle,
+window.cc-floating-window.light-mode button.cc-glass-circle.flat,
+window.cc-floating-window.light-mode button.cc-glass-circle:hover,
+window.cc-floating-window.light-mode button.cc-glass-circle.flat:hover,
+window.cc-floating-window.light-mode button.cc-glass-circle:active,
+window.cc-floating-window.light-mode button.cc-glass-circle.flat:active,
+window.cc-floating-window.light-mode button.cc-glass-circle:checked,
+window.cc-floating-window.light-mode button.cc-glass-circle:focus,
+window.cc-floating-window.light-mode button.cc-glass-circle:focus-visible,
+window.cc-floating-window.light-mode button.cc-glass-circle.cc-glass-circle-active,
+window.cc-floating-window.light-mode button.cc-glass-circle.cc-tile-active,
+window.cc-floating-window.light-mode button.cc-glass-circle.cc-tile-editing,
+window.cc-floating-window.light-mode button.cc-glass-circle.cc-drop-hover {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 9999px;
+    box-shadow: none;
+    outline: none;
+    outline-width: 0;
     color: #1d1d1f;
 }
 
@@ -1891,7 +1959,7 @@ window.cc-floating-window.light-mode button.cc-glass-circle {
     background: transparent;
     border: none;
     box-shadow: none;
-    padding: 13px 14px 12px 14px;
+    padding: 11px 10px 9px 10px;
 }
 
 .cc-glass-media-art {
@@ -1908,7 +1976,7 @@ window.cc-floating-window.light-mode .cc-glass-media-art {
 }
 
 .cc-glass-media-title {
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
     color: #f4f4f5;
     text-shadow: none;
@@ -1923,9 +1991,14 @@ window.cc-floating-window.light-mode .cc-glass-media-title {
     border: none;
     border-radius: 9999px;
     min-width: 34px;
-    min-height: 30px;
-    padding: 2px;
+    min-height: 34px;
+    padding: 3px;
     color: rgba(244, 244, 245, 0.85);
+}
+
+.cc-glass-media-play {
+    min-width: 36px;
+    min-height: 36px;
 }
 
 .cc-glass-media-btn:hover {
@@ -1946,7 +2019,7 @@ window.cc-floating-window.light-mode .cc-glass-media-btn:hover {
     background: transparent;
     border: none;
     box-shadow: none;
-    padding: 7px 12px;
+    padding: 7px 14px;
 }
 
 .cc-glass-slider-icon {
@@ -2044,11 +2117,22 @@ window.cc-floating-window.light-mode scale.cc-tahoe-slider slider {
 }
 
 /* Botón compacto "Editar controles" ajustado al texto con fondo squircle Cairo (n=4.2) */
-window.cc-floating-window button.cc-glass-edit-pill {
+window.cc-floating-window button.cc-glass-edit-pill,
+window.cc-floating-window button.cc-glass-edit-pill.flat,
+window.cc-floating-window button.cc-glass-edit-pill:hover,
+window.cc-floating-window button.cc-glass-edit-pill.flat:hover,
+window.cc-floating-window button.cc-glass-edit-pill:active,
+window.cc-floating-window button.cc-glass-edit-pill.flat:active,
+window.cc-floating-window button.cc-glass-edit-pill:focus,
+window.cc-floating-window button.cc-glass-edit-pill:focus-visible {
     background: transparent;
     background-color: transparent;
+    background-image: none;
     border: none;
+    border-radius: 16px;
     box-shadow: none;
+    outline: none;
+    outline-width: 0;
     min-width: 0;
     min-height: 0;
     padding: 0;
@@ -2454,18 +2538,44 @@ button.cc-edit-remove-badge:hover {
     background-color: alpha(@accent_bg_color, 0.22);
 }
 
-.cc-edit-empty-slot {
-    min-width: 70px;
-    min-height: 70px;
-    border-radius: 26px;
-    background-color: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    transition: background-color 120ms ease, border-color 120ms ease;
+/* Hueco destino del tamaño exacto (1×1, 2×1, 2×2 o 4×1) del widget que se arrastra */
+.cc-drag-target-slot {
+    min-width: 0;
+    min-height: 0;
+    border: none;
+    border-radius: 24px;
+    background-color: rgba(255, 255, 255, 0.20);
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.36);
 }
 
-.cc-edit-empty-slot-hover {
-    background-color: alpha(@accent_bg_color, 0.30);
-    border-color: @accent_bg_color;
+.cc-drag-target-slot.cc-drag-target-capsule {
+    border-radius: 9999px;
+}
+
+window.cc-floating-window.light-mode .cc-drag-target-slot {
+    background-color: rgba(0, 0, 0, 0.10);
+    box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.20);
+}
+
+.cc-edit-empty-slot {
+    min-width: 0;
+    min-height: 0;
+    border: none;
+    border-radius: 9999px;
+    background-color: rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+    transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+window.cc-floating-window.light-mode .cc-edit-empty-slot {
+    background-color: rgba(0, 0, 0, 0.08);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07);
+}
+
+.cc-edit-empty-slot-hover,
+window.cc-floating-window.light-mode .cc-edit-empty-slot-hover {
+    background-color: alpha(@accent_bg_color, 0.28);
+    box-shadow: inset 0 0 0 1.5px @accent_bg_color;
 }
 
 /* Ranura compacta [+] en la bandeja del sistema durante edición / arrastre */
@@ -2630,16 +2740,16 @@ button.cc-editor-preview-tile:hover {
 }
 
 button.cc-editor-preview-circle {
-    border-radius: 18px;
+    border-radius: 9999px;
     padding: 0;
 }
 
 button.cc-editor-preview-pill {
-    border-radius: 18px;
+    border-radius: 24px;
 }
 
 button.cc-editor-preview-media {
-    border-radius: 18px;
+    border-radius: 24px;
     padding: 12px;
 }
 

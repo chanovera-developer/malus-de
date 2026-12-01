@@ -404,12 +404,15 @@ impl ShakeCursorState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlackHoleCloseReason {
-    /// Botón cerrar SSD o atajo/acción del compositor (`Alt+F4`, `Super+W`, `Super+Q`, Exposé).
+    /// Botón cerrar SSD o atajo/acción del compositor (`Alt+F4`, `Super+W`, `Super+Q`, `Ctrl+W`, `Ctrl+Q`, Exposé).
     CompositorClose,
     /// Clic directo en la zona del botón cerrar de una ventana CSD.
     CsdCloseClick,
     /// Cancelación sin acción confirmada (botón «Cancelar» de un diálogo/modal o tecla `Escape`).
     CancelAction,
+    /// Botón o tecla de acción/confirmación (Aceptar, Guardar, Abrir, Aplicar, etc.) que ejecuta
+    /// una acción al cerrar el modal/ventana → omitir el efecto Hoyo Negro.
+    ActionConfirmSuppress,
 }
 
 impl BlackHoleCloseReason {
@@ -417,6 +420,7 @@ impl BlackHoleCloseReason {
         match self {
             Self::CompositorClose => Duration::from_millis(2_500),
             Self::CsdCloseClick | Self::CancelAction => Duration::from_millis(1_500),
+            Self::ActionConfirmSuppress => Duration::from_millis(1_200),
         }
     }
 }
@@ -648,10 +652,11 @@ fn is_root_window_surface(window: &smithay::desktop::Window, surface: &WlSurface
 }
 
 fn is_system_action_confirmation_surface(surface: &WlSurface) -> bool {
+    let (app_id, title) = toplevel_info(surface);
     matches!(
-        toplevel_info(surface).1.as_deref(),
+        title.as_deref(),
         Some("Confirmación de acción del sistema" | "System Action Confirmation")
-    )
+    ) || is_power_or_session_modal(app_id.as_deref(), title.as_deref())
 }
 
 /// Normaliza el identificador de aplicación para consistencia en la persistencia
@@ -1016,12 +1021,16 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
         if let Some(ref title) = title {
             let lower = title.trim().to_lowercase();
             if lower == "ajustes del sistema"
+                || lower == "system settings"
                 || lower == "confirmación de acción del sistema"
                 || lower == "system action confirmation"
                 || lower == "branches"
             {
                 return true;
             }
+        }
+        if is_power_or_session_modal(app_id.as_deref(), title.as_deref()) {
+            return true;
         }
         false
     };
@@ -1090,9 +1099,11 @@ impl WindowRenderFlags {
             })
             || title_lower.as_deref().is_some_and(|lower| {
                 lower == "ajustes del sistema"
+                    || lower == "system settings"
                     || lower == "confirmación de acción del sistema"
                     || lower == "system action confirmation"
-            });
+            })
+            || is_power_or_session_modal(app_id.as_deref(), title.as_deref());
 
         let popup_effects_enabled = !is_browser
             && app_id.as_deref().map_or(true, |id| {
@@ -3328,6 +3339,50 @@ impl MalusState {
         );
     }
 
+    /// Determina si una ventana corresponde a un diálogo/modal donde los botones de acción
+    /// (Aceptar, Guardar, Abrir, Aplicar, etc.) o `Enter`/`Espacio` confirman una operación
+    /// y deben cerrarla sin efecto Hoyo Negro.
+    fn is_dialog_or_modal_window(window: &smithay::desktop::Window) -> bool {
+        if window.toplevel().is_some_and(|t| t.parent().is_some()) {
+            return true;
+        }
+        let app_id = window
+            .wl_surface()
+            .and_then(|s| app_id_for_surface(&s))
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if app_id.contains("xdg-desktop-portal")
+            || app_id.contains("filechooser")
+            || app_id.contains("polkit")
+            || app_id.contains("malus.dialogs")
+            || app_id.contains("malus.branches.share")
+        {
+            return true;
+        }
+        let is_terminal = app_id.contains("ptyxis")
+            || app_id.contains("terminal")
+            || app_id.contains("alacritty")
+            || app_id.contains("kitty")
+            || app_id.contains("foot")
+            || app_id.contains("wezterm")
+            || app_id.contains("konsole")
+            || app_id.contains("ghostty");
+        if is_terminal {
+            return false;
+        }
+        let geo = window.geometry();
+        geo.size.w > 0 && geo.size.h > 0 && geo.size.w <= 680 && geo.size.h <= 460
+    }
+
+    /// Registra que el usuario pulsó `Ctrl+W` / `Ctrl+Q` sobre la ventana activa para cerrarla,
+    /// sobrescribiendo cualquier supresión previa de botón de acción.
+    pub fn record_keyboard_close_hint_for_active_window(&mut self) {
+        if let Some(win) = self.get_active_window() {
+            self.record_close_button_hint(&win);
+        }
+    }
+
     /// Registra que el usuario pulsó `Escape` sobre la ventana activa para cancelar/descartar
     /// un diálogo o ventana sin ejecutar acción.
     pub fn record_escape_cancel_hint(&mut self) {
@@ -3357,11 +3412,35 @@ impl MalusState {
         }
     }
 
-    /// Limpia cualquier hint de cierre previo en la ventana activa (por ejemplo al pulsar `Enter`
-    /// para aceptar/confirmar un modal).
-    pub fn clear_close_hint_for_active_window(&mut self) {
+    /// Si la ventana activa es un modal/diálogo, registra que `Enter`/`Espacio` confirma una acción
+    /// (suprimiendo el efecto Hoyo Negro al cerrarse); en ventanas normales (p. ej. terminal con `exit`)
+    /// solo limpia hints previos para permitir el cierre normal con Hoyo Negro.
+    pub fn record_action_confirm_key_hint(&mut self) {
         if let Some(win) = self.get_active_window() {
-            if let Some(surf) = win.wl_surface() {
+            let Some(surf) = win.wl_surface() else {
+                return;
+            };
+            if Self::is_dialog_or_modal_window(&win) {
+                let origin = self
+                    .space
+                    .element_location(&win)
+                    .map(|loc| {
+                        let geo = win.geometry();
+                        Point::from((
+                            loc.x as f64 + geo.size.w as f64 * 0.5,
+                            loc.y as f64 + geo.size.h as f64 * 0.5,
+                        ))
+                    })
+                    .unwrap_or_else(|| Point::from((0.0, 0.0)));
+                self.close_button_hints.insert(
+                    surf.into_owned(),
+                    (
+                        origin,
+                        Instant::now(),
+                        BlackHoleCloseReason::ActionConfirmSuppress,
+                    ),
+                );
+            } else {
                 self.close_button_hints.remove(surf.as_ref());
             }
         }
@@ -3399,7 +3478,8 @@ impl MalusState {
     }
 
     /// Clasifica un clic sobre una ventana para determinar si corresponde al botón cerrar / cancelar
-    /// (habilitando el efecto Hoyo Negro) o a una acción de confirmación/contenido (sin efecto).
+    /// (habilitando el efecto Hoyo Negro en ese punto), a un botón de acción dentro de un modal
+    /// (suprimiendo el Hoyo Negro) o a contenido normal de una ventana principal (`None`).
     pub fn classify_window_click_close_reason(
         rel_x: f64,
         rel_y: f64,
@@ -3426,6 +3506,9 @@ impl MalusState {
             {
                 return Some(BlackHoleCloseReason::CancelAction);
             }
+            // Cualquier otro clic dentro del modal (botón Aceptar/Guardar/Abrir/Eliminar/Aplicar
+            // o botón de acción en el cuerpo) suprime el efecto Hoyo Negro si ese clic cierra el modal.
+            return Some(BlackHoleCloseReason::ActionConfirmSuppress);
         }
         None
     }
@@ -3443,8 +3526,7 @@ impl MalusState {
         };
         let geo = window.geometry();
         let uses_ssd = window_uses_ssd(window);
-        let is_dialog = window.toplevel().is_some_and(|t| t.parent().is_some())
-            || (geo.size.w <= 680 && geo.size.h <= 460);
+        let is_dialog = Self::is_dialog_or_modal_window(window);
         let rel_x = click_pt.x - win_loc.x as f64;
         let rel_y = click_pt.y - win_loc.y as f64;
 
@@ -3460,7 +3542,6 @@ impl MalusState {
             self.close_button_hints
                 .insert(surf.into_owned(), (click_pt, Instant::now(), reason));
         } else {
-            // Clic en Aceptar / Guardar / Aplicar o contenido: invalidar cualquier hint previo.
             self.close_button_hints.remove(surf.as_ref());
         }
     }
@@ -9063,11 +9144,23 @@ impl XdgShellHandler for MalusState {
         }
 
         let hint_entry = self.close_button_hints.remove(surf);
-        let skip_black_hole = !self.desktop_dock_cfg.black_hole_close_effect
-            || should_skip_black_hole_for_app_id(app_id_for_surface(surf).as_deref());
+        let (surf_app_id, surf_title) = toplevel_info(surf);
+        let fresh_hint = hint_entry.and_then(|(hint_pt, hint_at, reason)| {
+            if hint_at.elapsed() <= reason.max_hint_age() {
+                Some((hint_pt, reason))
+            } else {
+                None
+            }
+        });
+        let play_black_hole = self.desktop_dock_cfg.black_hole_close_effect
+            && should_play_black_hole_for_close(
+                surf_app_id.as_deref(),
+                surf_title.as_deref(),
+                fresh_hint.map(|(_, r)| r),
+            );
         if let Some(ref win) = window {
             let geo = win.geometry();
-            if !skip_black_hole
+            if play_black_hole
                 && !self.expose.active
                 && !self.minimized_windows.contains_key(surf)
                 && geo.size.w >= 80
@@ -9084,97 +9177,101 @@ impl XdgShellHandler for MalusState {
                             .and_then(|k| k.current_focus())
                             .as_ref()
                             == Some(surf);
-                    let valid_close_origin =
-                        hint_entry.and_then(|(hint_pt, hint_at, reason)| {
-                            if hint_at.elapsed() <= reason.max_hint_age() {
-                                Some((hint_pt, reason))
-                            } else {
-                                None
-                            }
-                        });
 
-                    if let Some((origin_logical, reason)) = valid_close_origin {
-                        if reason == BlackHoleCloseReason::CsdCloseClick && !uses_ssd {
-                            let rel_x = origin_logical.x - loc.x as f64;
-                            let rel_y = origin_logical.y - loc.y as f64;
-                            let is_dialog = win.toplevel().is_some_and(|t| t.parent().is_some())
-                                || (geo.size.w <= 680 && geo.size.h <= 460);
-                            if let Some(is_right) = Self::is_in_csd_close_zone_for(
-                                rel_x,
-                                rel_y,
-                                geo.size.w as f64,
-                                is_dialog,
-                                self.ssd.buttons_right,
-                            ) {
-                                if let Some(app_id) = app_id_for_surface(surf) {
-                                    let key = app_id.trim().to_ascii_lowercase();
-                                    if !key.is_empty() {
-                                        let dx = if is_right {
-                                            (geo.size.w as f64 - rel_x).clamp(4.0, 72.0)
-                                        } else {
-                                            rel_x.clamp(4.0, 72.0)
-                                        };
-                                        let dy = rel_y.clamp(4.0, 56.0);
-                                        self.learned_close_button_offsets
-                                            .insert((key, is_right), (dx, dy));
+                    let fallback_origin = self.close_button_center_logical(
+                        win,
+                        loc,
+                        uses_ssd,
+                        is_fullscreen,
+                        self.ssd.buttons_right,
+                    );
+                    let (origin_logical, origin_source) = match fresh_hint {
+                        Some((hint_pt, BlackHoleCloseReason::CompositorClose)) => {
+                            (hint_pt, "compositor-close")
+                        }
+                        Some((hint_pt, BlackHoleCloseReason::CsdCloseClick)) => {
+                            if !uses_ssd {
+                                let rel_x = hint_pt.x - loc.x as f64;
+                                let rel_y = hint_pt.y - loc.y as f64;
+                                let is_dialog = Self::is_dialog_or_modal_window(win);
+                                if let Some(is_right) = Self::is_in_csd_close_zone_for(
+                                    rel_x,
+                                    rel_y,
+                                    geo.size.w as f64,
+                                    is_dialog,
+                                    self.ssd.buttons_right,
+                                ) {
+                                    if let Some(app_id) = surf_app_id.as_deref() {
+                                        let key = app_id.trim().to_ascii_lowercase();
+                                        if !key.is_empty() {
+                                            let dx = if is_right {
+                                                (geo.size.w as f64 - rel_x).clamp(4.0, 72.0)
+                                            } else {
+                                                rel_x.clamp(4.0, 72.0)
+                                            };
+                                            let dy = rel_y.clamp(4.0, 56.0);
+                                            self.learned_close_button_offsets
+                                                .insert((key, is_right), (dx, dy));
+                                        }
                                     }
                                 }
                             }
+                            (hint_pt, "csd-close-click")
                         }
+                        Some((hint_pt, BlackHoleCloseReason::CancelAction)) => (hint_pt, "cancel"),
+                        _ => (fallback_origin, "default-close"),
+                    };
 
-                        let origin_source = match reason {
-                            BlackHoleCloseReason::CompositorClose => "compositor-close",
-                            BlackHoleCloseReason::CsdCloseClick => "csd-close-click",
-                            BlackHoleCloseReason::CancelAction => "cancel",
-                        };
-
-                        let cached_layers = self
-                            .cached_close_snapshots
-                            .remove(surf)
-                            .map(|(layers, _)| layers)
-                            .or_else(|| {
-                                self.renderer_context_id.clone().map(|ctx_id| {
-                                    crate::black_hole::capture_surface_tree_snapshot(surf, ctx_id)
-                                })
+                    let cached_layers = self
+                        .cached_close_snapshots
+                        .remove(surf)
+                        .map(|(layers, _)| layers)
+                        .or_else(|| {
+                            self.renderer_context_id.clone().map(|ctx_id| {
+                                crate::black_hole::capture_surface_tree_snapshot(surf, ctx_id)
                             })
-                            .unwrap_or_default();
+                        })
+                        .unwrap_or_default();
 
-                        tracing::info!(
-                            "🕳️ [BlackHole] Encolando cierre de '{}' ({}x{}, origin=({:.1},{:.1}) [{}], loc=({},{}), cached_layers={})",
-                            window_title_for_ssd(win),
-                            geo.size.w,
-                            geo.size.h,
-                            origin_logical.x,
-                            origin_logical.y,
-                            origin_source,
-                            loc.x,
-                            loc.y,
-                            cached_layers.len()
-                        );
+                    tracing::info!(
+                        "🕳️ [BlackHole] Encolando cierre de '{}' ({}x{}, origin=({:.1},{:.1}) [{}], loc=({},{}), cached_layers={})",
+                        window_title_for_ssd(win),
+                        geo.size.w,
+                        geo.size.h,
+                        origin_logical.x,
+                        origin_logical.y,
+                        origin_source,
+                        loc.x,
+                        loc.y,
+                        cached_layers.len()
+                    );
 
-                        self.pending_black_holes
-                            .push(crate::black_hole::PendingBlackHoleClose {
-                                surface: surf.clone(),
-                                geometry: geo,
-                                location: loc,
-                                origin_logical,
-                                uses_ssd,
-                                is_fullscreen,
-                                is_active,
-                                is_firefox: is_firefox_window(win),
-                                is_translucent: is_translucent_window(win),
-                                custom_corner_radius: None,
-                                blur_insets: (0, 0, 0, 0),
-                                title: window_title_for_ssd(win),
-                                cached_layers,
-                            });
-                    } else {
-                        tracing::debug!(
-                            "🕳️ [BlackHole] Omitiendo efecto al cerrar '{}' (cierre por acción/aceptar sin botón cerrar/cancelar)",
-                            window_title_for_ssd(win)
-                        );
-                    }
+                    self.pending_black_holes
+                        .push(crate::black_hole::PendingBlackHoleClose {
+                            surface: surf.clone(),
+                            geometry: geo,
+                            location: loc,
+                            origin_logical,
+                            uses_ssd,
+                            is_fullscreen,
+                            is_active,
+                            is_firefox: is_firefox_window(win),
+                            is_translucent: is_translucent_window(win),
+                            custom_corner_radius: None,
+                            blur_insets: (0, 0, 0, 0),
+                            title: window_title_for_ssd(win),
+                            cached_layers,
+                        });
                 }
+            } else if self.desktop_dock_cfg.black_hole_close_effect
+                && !self.expose.active
+                && !self.minimized_windows.contains_key(surf)
+            {
+                tracing::debug!(
+                    "🕳️ [BlackHole] Omitiendo efecto al cerrar '{}' (razón={:?})",
+                    window_title_for_ssd(win),
+                    fresh_hint.map(|(_, r)| r)
+                );
             }
         }
         self.cached_close_snapshots.remove(surf);
@@ -9775,6 +9872,81 @@ fn should_skip_black_hole_for_app_id(app_id: Option<&str>) -> bool {
         || lower.starts_with("org.malus.de.screenshot-ui")
         || lower == "dev.malus.preview"
         || lower == "malus-de-preview"
+}
+
+/// Excluye los modales de sesión/energía (Cerrar sesión, Apagar, Reiniciar) del efecto Hoyo Negro.
+fn is_power_or_session_modal(app_id: Option<&str>, title: Option<&str>) -> bool {
+    let norm_title = title.unwrap_or("").trim().to_ascii_lowercase();
+    if matches!(
+        norm_title.as_str(),
+        "apagar"
+            | "apagar el equipo"
+            | "reiniciar"
+            | "reiniciar el equipo"
+            | "cerrar sesión"
+            | "cerrar sesion"
+            | "salir de la sesión"
+            | "salir de la sesion"
+            | "shut down"
+            | "shutdown"
+            | "power off"
+            | "restart"
+            | "reboot"
+            | "log out"
+            | "logout"
+            | "end session"
+    ) {
+        return true;
+    }
+
+    let app_lower = app_id.unwrap_or("").trim().to_ascii_lowercase();
+    let is_malus_power_owner = app_lower == "org.malus_de.topbar"
+        || app_lower == "dev.malus.topbar"
+        || app_lower == "dev.malus.dialogs"
+        || app_lower.contains("gnome-session");
+    if is_malus_power_owner
+        && matches!(
+            norm_title.as_str(),
+            "confirmación de acción del sistema"
+                | "confirmacion de accion del sistema"
+                | "system action confirmation"
+        )
+    {
+        return true;
+    }
+    false
+}
+
+/// Decide si debe reproducirse el efecto Hoyo Negro al cerrarse una ventana:
+/// - Nunca en utilidades excluidas (QuickLook, Preview, Screenshot UI).
+/// - Nunca cuando se ejecutó un botón/tecla de acción (`ActionConfirmSuppress`).
+/// - En los modales de Cerrar sesión / Apagar / Reiniciar: SÍ al cancelar/cerrar, NO al confirmar o al vencer la cuenta regresiva.
+/// - En cualquier otra ventana o modal: SÍ por defecto.
+fn should_play_black_hole_for_close(
+    app_id: Option<&str>,
+    title: Option<&str>,
+    fresh_reason: Option<BlackHoleCloseReason>,
+) -> bool {
+    if should_skip_black_hole_for_app_id(app_id) {
+        return false;
+    }
+    if matches!(
+        fresh_reason,
+        Some(BlackHoleCloseReason::ActionConfirmSuppress)
+    ) {
+        return false;
+    }
+    if is_power_or_session_modal(app_id, title) {
+        return matches!(
+            fresh_reason,
+            Some(
+                BlackHoleCloseReason::CancelAction
+                    | BlackHoleCloseReason::CompositorClose
+                    | BlackHoleCloseReason::CsdCloseClick
+            )
+        );
+    }
+    true
 }
 
 #[cfg(test)]
@@ -11636,7 +11808,7 @@ mod tests {
             ),
             Some(BlackHoleCloseReason::CsdCloseClick)
         );
-        // Clic dentro del cuerpo de una ventana normal -> sin hoyo negro
+        // Clic dentro del cuerpo de una ventana normal -> None (NO suprime cierre por defecto)
         assert_eq!(
             MalusState::classify_window_click_close_reason(
                 450.0, 320.0, 900.0, 650.0, false, false, false
@@ -11645,26 +11817,26 @@ mod tests {
         );
 
         // Modal/diálogo de 420x220 con botones a la izquierda:
-        // - Pie izquierdo ("Cancelar") -> CancelAction
+        // - Pie izquierdo ("Cancelar") -> CancelAction (sí usa hoyo negro)
         assert_eq!(
             MalusState::classify_window_click_close_reason(
                 110.0, 185.0, 420.0, 220.0, false, true, false
             ),
             Some(BlackHoleCloseReason::CancelAction)
         );
-        // - Pie derecho ("Aceptar" / "Guardar") -> None (sin hoyo negro)
+        // - Pie derecho ("Aceptar" / "Guardar") -> ActionConfirmSuppress (sin hoyo negro)
         assert_eq!(
             MalusState::classify_window_click_close_reason(
                 320.0, 185.0, 420.0, 220.0, false, true, false
             ),
-            None
+            Some(BlackHoleCloseReason::ActionConfirmSuppress)
         );
-        // - Esquina superior derecha de diálogo (botón "Abrir"/"Guardar" en HeaderBar con semáforo izq.) -> None
+        // - Esquina superior derecha de diálogo (botón "Abrir"/"Guardar" en HeaderBar) -> ActionConfirmSuppress
         assert_eq!(
             MalusState::classify_window_click_close_reason(
                 390.0, 24.0, 420.0, 220.0, false, true, false
             ),
-            None
+            Some(BlackHoleCloseReason::ActionConfirmSuppress)
         );
         // - Esquina superior izquierda de diálogo ("Cancelar" o semáforo cerrar) -> CsdCloseClick
         assert_eq!(
@@ -11673,5 +11845,68 @@ mod tests {
             ),
             Some(BlackHoleCloseReason::CsdCloseClick)
         );
+    }
+
+    #[test]
+    fn power_and_session_modals_use_black_hole_on_cancel_but_not_on_confirm_or_timeout() {
+        use super::{should_play_black_hole_for_close, BlackHoleCloseReason};
+
+        for title in [
+            "Cerrar sesión",
+            "Apagar",
+            "Reiniciar",
+            "Shut Down",
+            "Restart",
+            "Log Out",
+            "Confirmación de acción del sistema",
+        ] {
+            // Al cancelar (botón Cancelar / Escape) o cerrar -> SÍ usa hoyo negro
+            assert!(
+                should_play_black_hole_for_close(
+                    Some("org.malus_de.TopBar"),
+                    Some(title),
+                    Some(BlackHoleCloseReason::CancelAction),
+                ),
+                "debe reproducir hoyo negro al cancelar '{title}'"
+            );
+            assert!(
+                should_play_black_hole_for_close(
+                    Some("org.malus_de.TopBar"),
+                    Some(title),
+                    Some(BlackHoleCloseReason::CompositorClose),
+                ),
+                "debe reproducir hoyo negro al cerrar '{title}'"
+            );
+            // Al confirmar (botón Apagar/Reiniciar/Cerrar sesión) o al terminar la cuenta regresiva -> NO usa hoyo negro
+            assert!(
+                !should_play_black_hole_for_close(
+                    Some("org.malus_de.TopBar"),
+                    Some(title),
+                    Some(BlackHoleCloseReason::ActionConfirmSuppress),
+                ),
+                "no debe reproducir hoyo negro al confirmar '{title}'"
+            );
+            assert!(
+                !should_play_black_hole_for_close(Some("org.malus_de.TopBar"), Some(title), None),
+                "no debe reproducir hoyo negro en cierre automático de '{title}'"
+            );
+        }
+
+        // Ventanas y modales normales: SÍ por defecto, NO si se ejecutó acción
+        assert!(should_play_black_hole_for_close(
+            Some("dev.malus.Branches"),
+            Some("Nueva carpeta"),
+            None,
+        ));
+        assert!(!should_play_black_hole_for_close(
+            Some("dev.malus.Branches"),
+            Some("Nueva carpeta"),
+            Some(BlackHoleCloseReason::ActionConfirmSuppress),
+        ));
+        assert!(should_play_black_hole_for_close(
+            Some("brave-browser"),
+            Some("How to restart Linux - Brave"),
+            None,
+        ));
     }
 }
