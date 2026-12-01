@@ -7651,8 +7651,9 @@ impl MalusState {
         let zone = layer_map.non_exclusive_zone();
 
         // En Malus DE, la Top Bar solo existe en la pantalla primaria.
-        // Reserva al menos 36 px salvo que la Top Bar esté mapeada con `exclusive_zone = 0`
-        // (modo de ocultación automática) para permitir que las ventanas lleguen al borde superior.
+        // Reserva al menos su alto (igual al de la barra de macOS) salvo que la
+        // Top Bar esté mapeada con `exclusive_zone = 0` (modo de ocultación
+        // automática) para permitir que las ventanas lleguen al borde superior.
         let is_primary = self.is_primary_output(output);
         let top_bar_auto_hide = layer_map
             .layers()
@@ -7669,7 +7670,7 @@ impl MalusState {
                 })
             });
         let top_bar_min_height = if is_primary && !top_bar_auto_hide {
-            36
+            malus_de_common::config::TOP_BAR_HEIGHT
         } else {
             0
         };
@@ -10179,9 +10180,10 @@ mod tests {
         state.space.map_output(&output, (0, 0));
 
         let usable = state.usable_zone_for_output(&output);
+        let expected_top = malus_de_common::config::TOP_BAR_HEIGHT;
         assert!(
-            usable.loc.y >= 36,
-            "La zona utilizable debe comenzar debajo de la Top Bar (esperado >= 36, actual = {})",
+            usable.loc.y >= expected_top,
+            "La zona utilizable debe comenzar debajo de la Top Bar (esperado >= {expected_top}, actual = {})",
             usable.loc.y
         );
     }

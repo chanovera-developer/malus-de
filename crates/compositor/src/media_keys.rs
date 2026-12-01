@@ -53,7 +53,7 @@ pub fn compute_osd_logical_rect(
     let local_usable_x = usable_zone.loc.x - output_geo.loc.x;
     let local_usable_y = usable_zone.loc.y - output_geo.loc.y;
     let x = (local_usable_x + usable_zone.size.w - OSD_WIDTH - 48).max(local_usable_x + 12);
-    let y = local_usable_y.max(36) + 12;
+    let y = local_usable_y.max(malus_de_common::config::TOP_BAR_HEIGHT) + 12;
     Rectangle::new(Point::from((x, y)), Size::from((OSD_WIDTH, OSD_HEIGHT)))
 }
 
@@ -1467,14 +1467,15 @@ mod tests {
     #[test]
     fn osd_pill_is_top_right_below_menubar_with_stadium_capsule_shape() {
         let output_geo = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1080)));
-        let usable_zone = Rectangle::new(Point::from((0, 36)), Size::from((1920, 1044)));
+        let top = malus_de_common::config::TOP_BAR_HEIGHT;
+        let usable_zone = Rectangle::new(Point::from((0, top)), Size::from((1920, 1080 - top)));
         let rect = compute_osd_logical_rect(output_geo, usable_zone);
 
         assert_eq!(rect.size, Size::from((264, 56)));
         assert!((OSD_CORNER_RADIUS - (OSD_HEIGHT as f64 * 0.5)).abs() < 1e-6);
         assert_eq!(OSD_SEGMENTS, 16);
-        // Esquina superior derecha debajo del Top Bar (x = 1920 - 264 - 48 = 1608, y = 36 + 12 = 48)
-        assert_eq!(rect.loc, Point::from((1608, 48)));
+        // Esquina superior derecha debajo del Top Bar (x = 1920 - 264 - 48 = 1608, y = 24 + 12 = 36)
+        assert_eq!(rect.loc, Point::from((1608, top + 12)));
     }
 
     #[test]

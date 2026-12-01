@@ -9,16 +9,16 @@ window.malus-topbar decoration {
     box-shadow: none;
     margin: 0;
     padding: 0;
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 500;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
     -gtk-icon-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .topbar-content {
-    min-height: 36px;
-    padding-left: 10px;
-    padding-right: 12px;
+    min-height: 24px;
+    padding-left: 8px;
+    padding-right: 10px;
     opacity: 1.0;
     transform: translateY(0px);
     transition: opacity 230ms cubic-bezier(0.22, 1.0, 0.36, 1.0),
@@ -80,15 +80,15 @@ label.clock-label {
     background: transparent;
     background-color: transparent;
     border: none;
-    border-radius: 13px;
-    padding: 3px 10px;
+    border-radius: 12px;
+    padding: 3px 9px;
     color: #ffffff;
     box-shadow: none;
     outline: none;
     transition: background-color 100ms ease;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
     -gtk-icon-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-    min-height: 26px;
+    min-height: 18px;
 }
 
 button.control-center-toggle image,
@@ -101,7 +101,7 @@ menubutton.topbar-btn>button:hover,
 menubutton>button:hover,
 label.clock-label:hover {
     background-color: rgba(255, 255, 255, 0.08);
-    border-radius: 13px;
+    border-radius: 12px;
     box-shadow: none;
 }
 
@@ -112,13 +112,13 @@ menubutton.topbar-btn>button:checked,
 menubutton>button:active,
 menubutton>button:checked {
     background-color: rgba(255, 255, 255, 0.02);
-    border-radius: 13px;
+    border-radius: 12px;
     box-shadow: none;
 }
 
 .menu-logo-btn>button {
-    padding: 3px 8px;
-    border-radius: 13px;
+    padding: 3px 7px;
+    border-radius: 12px;
 }
 
 .topbar-content>box>image,
@@ -1736,7 +1736,7 @@ button.topbar-btn.recording-stop-pill {
     border: 1px solid rgba(239, 68, 68, 0.45);
     border-radius: 999px;
     padding: 2px 10px 2px 6px;
-    min-height: 24px;
+    min-height: 18px;
 }
 
 button.topbar-btn.recording-stop-pill:hover {

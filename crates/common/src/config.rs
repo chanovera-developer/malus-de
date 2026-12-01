@@ -5,6 +5,13 @@ use std::time::{Duration, Instant};
 #[cfg(not(test))]
 use std::time::SystemTime;
 
+/// Alto lógico de la barra de menús en píxeles.
+///
+/// La barra de menús de macOS mide 24 pt; usar el mismo valor mantiene las
+/// proporciones de la interfaz idénticas a las de referencia. Lo consumen la
+/// propia Top Bar y el compositor (zona utilizable, OSD de teclas multimedia).
+pub const TOP_BAR_HEIGHT: i32 = 24;
+
 /// Configuración global de Malus DE
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MalusConfig {

@@ -262,15 +262,16 @@ fn load_css() {
 }
 
 fn build_ui(app: &Application) {
+    let bar_height = malus_de_common::config::TOP_BAR_HEIGHT;
     let window = ApplicationWindow::builder()
         .application(app)
         .title(malus_de_common::i18n::t("top_bar.window_title"))
-        .default_height(36)
+        .default_height(bar_height)
         .css_classes(["malus-topbar"])
         .build();
 
-    window.set_size_request(-1, 36);
-    window.set_default_size(-1, 36);
+    window.set_size_request(-1, bar_height);
+    window.set_default_size(-1, bar_height);
 
     window.set_decorated(false);
 
@@ -605,7 +606,7 @@ fn build_ui(app: &Application) {
                 if w > 1 {
                     if let Some(surface) = win_c.surface() {
                         let h = if should_show {
-                            win_c.height().max(36)
+                            win_c.height().max(malus_de_common::config::TOP_BAR_HEIGHT)
                         } else {
                             2
                         };
