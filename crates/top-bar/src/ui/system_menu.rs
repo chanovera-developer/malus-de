@@ -79,6 +79,52 @@ fn resolve_display_first_name() -> String {
     t("apple_menu.default_user").to_string()
 }
 
+/// Convierte un color `#rrggbb` en sus componentes RGB (blanco si no es válido).
+fn hex_to_rgb(hex: &str) -> (u8, u8, u8) {
+    let h = hex.trim().trim_start_matches('#');
+    let parse = |s: &str| u8::from_str_radix(s, 16).unwrap_or(255);
+    if h.len() >= 6 {
+        (parse(&h[0..2]), parse(&h[2..4]), parse(&h[4..6]))
+    } else {
+        (255, 255, 255)
+    }
+}
+
+/// Tiñe el logotipo usando su canal alfa como máscara.
+///
+/// Teñir el mapa de bits ya rasterizado (en vez de reemplazar texto en el SVG)
+/// funciona con cualquier forma de declarar el color: atributos `fill`, reglas
+/// CSS como `.cls-1{fill:#ffffff}`, `currentColor`, etc., y conserva los bordes
+/// suavizados del icono. El resultado es monocromo, como el resto de iconos
+/// simbólicos de la barra.
+fn tint_logo_pixbuf(
+    pixbuf: &gtk4::gdk_pixbuf::Pixbuf,
+    rgb: (u8, u8, u8),
+) -> gtk4::gdk_pixbuf::Pixbuf {
+    use gtk4::gdk_pixbuf::{Colorspace, Pixbuf};
+
+    let (width, height) = (pixbuf.width(), pixbuf.height());
+    let channels = pixbuf.n_channels() as usize;
+    let rowstride = pixbuf.rowstride() as usize;
+    let src = pixbuf.read_pixel_bytes();
+    let src = src.as_ref();
+
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let s = y * rowstride + x * channels;
+            let alpha = if channels >= 4 { src[s + 3] } else { 255 };
+            let d = (y * width as usize + x) * 4;
+            out[d] = rgb.0;
+            out[d + 1] = rgb.1;
+            out[d + 2] = rgb.2;
+            out[d + 3] = alpha;
+        }
+    }
+
+    Pixbuf::from_mut_slice(out, Colorspace::Rgb, true, 8, width, height, width * 4)
+}
+
 pub fn refresh_system_menu_logo() {
     let show_bg = malus_de_common::config::MenuBarConfig::load().show_background;
     let dark = malus_de_common::config::is_dark_mode_active();
@@ -94,14 +140,11 @@ pub fn refresh_system_menu_logo() {
                 .and_then(|p| std::fs::read_to_string(p).ok())
         })
         .unwrap_or_else(|| MENU_LOGO_SVG.to_string());
-        let tinted_svg = raw_svg
-            .replace("fill=\"#ffffff\"", &format!("fill=\"{hex_fg}\""))
-            .replace("fill=\"#FFFFFF\"", &format!("fill=\"{hex_fg}\""))
-            .replace("fill=\"currentColor\"", &format!("fill=\"{hex_fg}\""));
         if let Ok(loader) = gtk4::gdk_pixbuf::PixbufLoader::with_type("svg") {
             let _ = loader.set_size(16, 16);
-            if loader.write(tinted_svg.as_bytes()).is_ok() && loader.close().is_ok() {
+            if loader.write(raw_svg.as_bytes()).is_ok() && loader.close().is_ok() {
                 if let Some(pb) = loader.pixbuf() {
+                    let pb = tint_logo_pixbuf(&pb, hex_to_rgb(hex_fg));
                     let texture = gtk4::gdk::Texture::for_pixbuf(&pb);
                     img.set_paintable(Some(&texture));
                 }
@@ -899,5 +942,39 @@ mod tests {
             Some("Cristian")
         );
         assert_eq!(capitalize_first("cristian"), "Cristian");
+    }
+
+    #[test]
+    fn hex_to_rgb_accepts_hash_and_bare_values() {
+        assert_eq!(hex_to_rgb("#1d1d1f"), (0x1d, 0x1d, 0x1f));
+        assert_eq!(hex_to_rgb("#FFFFFF"), (255, 255, 255));
+        assert_eq!(hex_to_rgb("no-es-un-color"), (255, 255, 255));
+    }
+
+    #[test]
+    fn tint_recolors_fills_declared_through_a_css_class() {
+        // El SVG del usuario suele declarar el blanco en una regla CSS
+        // (`.cls-1{fill:#ffffff}`), que el reemplazo textual antiguo no cubría.
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8">
+            <style>.cls-1{fill:#ffffff}</style>
+            <rect class="cls-1" x="2" y="2" width="4" height="4"/>
+        </svg>"#;
+        let loader = gtk4::gdk_pixbuf::PixbufLoader::with_type("svg").expect("cargador svg");
+        loader.write(svg.as_bytes()).expect("escribir svg");
+        loader.close().expect("cerrar svg");
+        let pixbuf = loader.pixbuf().expect("pixbuf");
+        assert_eq!((pixbuf.width(), pixbuf.height()), (8, 8));
+
+        let tinted = tint_logo_pixbuf(&pixbuf, (0x1d, 0x1d, 0x1f));
+        assert!(tinted.has_alpha());
+        let bytes = tinted.read_pixel_bytes();
+        let pixels = bytes.as_ref();
+        let stride = tinted.rowstride() as usize;
+
+        // Esquina exterior: sigue transparente.
+        assert_eq!(pixels[3], 0);
+        // Centro del cuadrado: toma el color pedido, conservando la opacidad.
+        let center = 4 * stride + 4 * 4;
+        assert_eq!(&pixels[center..center + 4], [0x1d, 0x1d, 0x1f, 0xff]);
     }
 }
