@@ -397,6 +397,46 @@ fn build_ui(app: &Application) {
                         title.as_deref(),
                         window_id,
                     );
+                    if ui::branches_menu::is_branches_app(app_id.as_deref(), title.as_deref()) {
+                        ui::branches_menu::request_live_branches_state_sync();
+                    }
+                }
+                malus_de_common::ipc::IpcMessage::BranchesMenuStateChanged {
+                    view_mode,
+                    sort_by,
+                    use_groups,
+                    sidebar_visible,
+                    path_bar_visible,
+                    status_bar_visible,
+                    tab_bar_visible,
+                    toolbar_visible,
+                    can_go_back,
+                    can_go_forward,
+                    has_selection,
+                    has_clipboard,
+                    can_undo,
+                    tab_count,
+                    is_fullscreen,
+                } => {
+                    ui::branches_menu::update_live_branches_state(
+                        ui::branches_menu::BranchesLiveState {
+                            view_mode,
+                            sort_by,
+                            use_groups,
+                            sidebar_visible,
+                            path_bar_visible,
+                            status_bar_visible,
+                            tab_bar_visible,
+                            toolbar_visible,
+                            can_go_back,
+                            can_go_forward,
+                            has_selection,
+                            has_clipboard,
+                            can_undo,
+                            tab_count,
+                            is_fullscreen,
+                        },
+                    );
                 }
                 malus_de_common::ipc::IpcMessage::ThemeChanged { is_dark, .. } => {
                     adw::StyleManager::default().set_color_scheme(if is_dark {
@@ -682,6 +722,7 @@ fn build_ui(app: &Application) {
 
     window.set_child(Some(&revealer));
     window.present();
+    attach_topbar_menu_scrub(&window, &root_box);
     sync_bar_vis();
     if entering_from_lang {
         let win_enter = window.clone();
@@ -710,6 +751,173 @@ fn build_ui(app: &Application) {
             sync_init();
         });
     }
+}
+
+fn collect_topbar_menu_buttons(widget: &gtk4::Widget, out: &mut Vec<gtk4::MenuButton>) {
+    if !widget.is_visible() {
+        return;
+    }
+    if let Some(mb) = widget.downcast_ref::<gtk4::MenuButton>() {
+        if mb.is_sensitive() && mb.popover().is_some() {
+            out.push(mb.clone());
+        }
+        return;
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        collect_topbar_menu_buttons(&c, out);
+        child = c.next_sibling();
+    }
+}
+
+fn find_open_topbar_menu_button(buttons: &[gtk4::MenuButton]) -> Option<gtk4::MenuButton> {
+    buttons
+        .iter()
+        .find(|mb| mb.is_active() || mb.popover().is_some_and(|p| p.is_visible()))
+        .cloned()
+}
+
+fn hit_test_topbar_slot_index(
+    slots: &[(f64, f64)],
+    bar_height: f64,
+    x: f64,
+    y: f64,
+) -> Option<usize> {
+    if y < -1.0 || y > bar_height + 1.0 {
+        return None;
+    }
+    slots
+        .iter()
+        .position(|&(x0, x1)| x >= x0 && x <= x1)
+}
+
+fn find_hovered_topbar_menu_button(
+    window: &ApplicationWindow,
+    buttons: &[gtk4::MenuButton],
+    x: f64,
+    y: f64,
+) -> Option<gtk4::MenuButton> {
+    let bar_h = (window.height() as f64).max(malus_de_common::config::TOP_BAR_HEIGHT as f64);
+    let mut slots = Vec::with_capacity(buttons.len());
+    for btn in buttons {
+        if let Some(bounds) = btn.compute_bounds(window) {
+            let x0 = bounds.x() as f64;
+            let x1 = (bounds.x() + bounds.width()) as f64;
+            slots.push((x0, x1));
+        } else {
+            slots.push((f64::INFINITY, f64::NEG_INFINITY));
+        }
+    }
+    hit_test_topbar_slot_index(&slots, bar_h, x, y).map(|idx| buttons[idx].clone())
+}
+
+/// Habilita el comportamiento estilo macOS de barrido por la barra de menús:
+/// cuando algún menú de la Top Bar está abierto, mover el puntero sobre otro
+/// `MenuButton` cierra el menú actual y abre el siguiente sin requerir otro clic.
+fn attach_topbar_menu_scrub(window: &ApplicationWindow, root_box: &GtkBox) {
+    let pending_target: std::rc::Rc<std::cell::RefCell<Option<glib::WeakRef<gtk4::MenuButton>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let switch_scheduled = std::rc::Rc::new(std::cell::Cell::new(false));
+
+    let handle_motion: std::rc::Rc<dyn Fn(f64, f64)> = {
+        let win_w = window.downgrade();
+        let root_w = root_box.downgrade();
+        let pending_c = pending_target.clone();
+        let scheduled_c = switch_scheduled.clone();
+        std::rc::Rc::new(move |x: f64, y: f64| {
+            let (Some(win), Some(root)) = (win_w.upgrade(), root_w.upgrade()) else {
+                return;
+            };
+            let mut buttons = Vec::new();
+            collect_topbar_menu_buttons(root.upcast_ref(), &mut buttons);
+            let active_btn = find_open_topbar_menu_button(&buttons);
+            if active_btn.is_none() && !scheduled_c.get() {
+                return;
+            }
+            let Some(target_btn) = find_hovered_topbar_menu_button(&win, &buttons, x, y) else {
+                return;
+            };
+            if active_btn.as_ref() == Some(&target_btn) {
+                pending_c.borrow_mut().take();
+                return;
+            }
+
+            *pending_c.borrow_mut() = Some(target_btn.downgrade());
+            if let Some(active) = active_btn {
+                active.popdown();
+            }
+            if !scheduled_c.get() {
+                scheduled_c.set(true);
+                let pending_idle = pending_c.clone();
+                let scheduled_idle = scheduled_c.clone();
+                glib::idle_add_local_once(move || {
+                    scheduled_idle.set(false);
+                    if let Some(target_w) = pending_idle.borrow_mut().take() {
+                        if let Some(tb) = target_w.upgrade() {
+                            if tb.is_visible()
+                                && tb.is_sensitive()
+                                && !tb.is_active()
+                                && tb.popover().is_some_and(|p| !p.is_visible())
+                            {
+                                tb.popup();
+                            }
+                        }
+                    }
+                });
+            }
+        })
+    };
+
+    // 1. Enganche a nivel GdkSurface (antes del grab modal de GtkPopover::autohide)
+    let surface_hooked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let hook_surface = {
+        let hooked_c = surface_hooked.clone();
+        let motion_c = handle_motion.clone();
+        move |win: &ApplicationWindow| {
+            if hooked_c.get() {
+                return;
+            }
+            if let Some(surface) = win.surface() {
+                hooked_c.set(true);
+                let motion_ev = motion_c.clone();
+                surface.connect_event(move |_, event| {
+                    if matches!(
+                        event.event_type(),
+                        gtk4::gdk::EventType::MotionNotify | gtk4::gdk::EventType::EnterNotify
+                    ) {
+                        if let Some((x, y)) = event.position() {
+                            motion_ev(x, y);
+                        }
+                    }
+                    false
+                });
+            }
+        }
+    };
+    hook_surface(window);
+    {
+        let hook_realize = hook_surface;
+        window.connect_realize(move |win| {
+            hook_realize(win);
+        });
+    }
+
+    // 2. Respaldo en fase Capture sobre la ventana principal
+    let scrub_motion = gtk4::EventControllerMotion::new();
+    scrub_motion.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    {
+        let motion_c = handle_motion.clone();
+        scrub_motion.connect_enter(move |_, x, y| {
+            motion_c(x, y);
+        });
+    }
+    {
+        let motion_c = handle_motion;
+        scrub_motion.connect_motion(move |_, x, y| {
+            motion_c(x, y);
+        });
+    }
+    window.add_controller(scrub_motion);
 }
 
 fn has_open_topbar_menu(widget: &gtk4::Widget) -> bool {
@@ -831,7 +1039,7 @@ fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_topbar_glass_css, format_app_name};
+    use super::{build_topbar_glass_css, format_app_name, hit_test_topbar_slot_index};
 
     #[test]
     fn topbar_background_removes_shadows_and_uses_theme_foreground_color() {
@@ -856,5 +1064,18 @@ mod tests {
             format_app_name(Some("dev.malus.Branches.Info"), Some("Foto.png")),
             "Branches"
         );
+    }
+
+    #[test]
+    fn hit_test_topbar_slot_index_supports_fitts_top_edge_and_rejects_outside_bar() {
+        let slots = [(8.0, 38.0), (44.0, 112.0), (118.0, 178.0), (184.0, 248.0)];
+        // Borde superior absoluto (y = 0) y centro de barra deben detectar el menú correspondiente
+        assert_eq!(hit_test_topbar_slot_index(&slots, 28.0, 20.0, 0.0), Some(0));
+        assert_eq!(hit_test_topbar_slot_index(&slots, 28.0, 80.0, 14.0), Some(1));
+        assert_eq!(hit_test_topbar_slot_index(&slots, 28.0, 150.0, 28.0), Some(2));
+        // Hueco entre botones no activa ningún menú
+        assert_eq!(hit_test_topbar_slot_index(&slots, 28.0, 115.0, 14.0), None);
+        // Puntero debajo de la barra superior (sobre un popover abierto) no cambia de menú
+        assert_eq!(hit_test_topbar_slot_index(&slots, 28.0, 150.0, 42.0), None);
     }
 }

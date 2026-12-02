@@ -463,6 +463,10 @@ pub struct MalusState {
     pub active_popups: Vec<PopupSurface>,
     /// Grab explícito (`xdg_popup.grab`) activo de un popup de ventana de aplicación.
     pub popup_grab: Option<PopupGrab<MalusState>>,
+    /// Superficies layer-shell pertenecientes a `malus-top-bar` (cacheadas para consulta O(1) sin bloquear `LayerMap`).
+    pub topbar_layer_surfaces: Vec<WlSurface>,
+    /// Ventana regular que permanece visual y lógicamente activa mientras se interactúa con menús de la barra superior.
+    pub topbar_preserved_window: Option<WlSurface>,
     pub window_restore_geometries: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     pub centered_transient_windows: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     /// Ventanas normales ya posicionadas en el centro del área útil tras su primer `commit` válido.
@@ -516,7 +520,7 @@ pub struct MalusState {
     pub theme_transition_started_at: Option<Instant>,
     pub pending_workspace_switch: Option<crate::workspace_transition::PendingWorkspaceSwitch>,
     pub workspace_transition: Option<crate::workspace_transition::WorkspaceTransitionState>,
-    pub spotlight: crate::spotlight_visual::SpotlightState,
+    pub canopy: crate::canopy_visual::CanopyState,
     pub dnd_icon: Option<WlSurface>,
     pub dnd_icon_offset: Point<i32, Logical>,
     pub dnd_drop_hold: Option<(WlSurface, Point<f64, Logical>, Instant)>,
@@ -2058,6 +2062,8 @@ impl MalusState {
             popups: PopupManager::default(),
             active_popups: Vec::new(),
             popup_grab: None,
+            topbar_layer_surfaces: Vec::new(),
+            topbar_preserved_window: None,
             window_restore_geometries: HashMap::new(),
             centered_transient_windows: HashMap::new(),
             initially_placed_windows: HashSet::new(),
@@ -2098,7 +2104,7 @@ impl MalusState {
             theme_transition_started_at: None,
             pending_workspace_switch: None,
             workspace_transition: None,
-            spotlight: crate::spotlight_visual::SpotlightState::new(),
+            canopy: crate::canopy_visual::CanopyState::new(),
             dnd_icon: None,
             dnd_icon_offset: Point::from((0, 0)),
             dnd_drop_hold: None,
@@ -2337,44 +2343,44 @@ impl MalusState {
         }
     }
 
-    pub fn update_spotlight_drag_dock_hover(
+    pub fn update_canopy_drag_dock_hover(
         &mut self,
         point: smithay::utils::Point<f64, smithay::utils::Logical>,
     ) {
-        if !self.spotlight.is_dragging_app() {
-            if self.spotlight.clear_dock_gap_preview() {
+        if !self.canopy.is_dragging_app() {
+            if self.canopy.clear_dock_gap_preview() {
                 self.ipc_broadcaster
                     .broadcast(&IpcMessage::PreviewDockDropGap { dock_x: None });
             }
             return;
         }
 
-        let Some(output_geo) = self.spotlight_output_geometry() else {
+        let Some(output_geo) = self.canopy_output_geometry() else {
             return;
         };
         let dock_geo = self.dock_surface_geometry().map(|(geo, _)| geo);
         let gap_x = self
-            .spotlight
+            .canopy
             .compute_dock_hover_gap(output_geo, point, dock_geo);
 
-        if self.spotlight.set_dock_gap_preview(gap_x) {
+        if self.canopy.set_dock_gap_preview(gap_x) {
             self.ipc_broadcaster
                 .broadcast(&IpcMessage::PreviewDockDropGap { dock_x: gap_x });
         }
     }
 
-    pub fn handle_spotlight_pointer_release(
+    pub fn handle_canopy_pointer_release(
         &self,
         spot_output_geo: Rectangle<i32, Logical>,
-        outcome: crate::spotlight_visual::SpotlightPointerReleaseOutcome,
+        outcome: crate::canopy_visual::CanopyPointerReleaseOutcome,
     ) {
         match outcome {
-            crate::spotlight_visual::SpotlightPointerReleaseOutcome::PinToDock {
+            crate::canopy_visual::CanopyPointerReleaseOutcome::PinToDock {
                 app,
                 insert_at_dock_x,
             } => {
                 tracing::info!(
-                    "📌 Aplicación arrastrada desde Spotlight al Dock: '{}' (dock_x={:?})",
+                    "📌 Aplicación arrastrada desde Canopy al Dock: '{}' (dock_x={:?})",
                     app.name,
                     insert_at_dock_x
                 );
@@ -2386,7 +2392,7 @@ impl MalusState {
                     insert_at_dock_x,
                 });
             }
-            crate::spotlight_visual::SpotlightPointerReleaseOutcome::CreateDesktopShortcut {
+            crate::canopy_visual::CanopyPointerReleaseOutcome::CreateDesktopShortcut {
                 app,
                 drop_loc,
             } => {
@@ -2401,7 +2407,7 @@ impl MalusState {
                     return;
                 }
                 tracing::info!(
-                    "🔗 Acceso directo creado en escritorio desde Spotlight: '{}' ({:.1}, {:.1})",
+                    "🔗 Acceso directo creado en escritorio desde Canopy: '{}' ({:.1}, {:.1})",
                     app.name,
                     local_x,
                     local_y
@@ -2413,7 +2419,7 @@ impl MalusState {
                         drop_y: local_y,
                     });
             }
-            crate::spotlight_visual::SpotlightPointerReleaseOutcome::Consumed => {}
+            crate::canopy_visual::CanopyPointerReleaseOutcome::Consumed => {}
         }
     }
 
@@ -2778,7 +2784,7 @@ impl MalusState {
         matches!(
             msg,
             IpcMessage::StopScreenRecording
-                | IpcMessage::HideSpotlight
+                | IpcMessage::HideCanopy
                 | IpcMessage::HideAppSwitcher
                 | IpcMessage::ReloadDisplaysConfig
                 | IpcMessage::ReloadDisplayBrightness
@@ -2927,7 +2933,7 @@ impl MalusState {
                     );
                     let resolved = malus_de_common::i18n::reload_from_disk();
                     tracing::info!("🌐 Idioma activo del compositor actualizado a {:?}", resolved);
-                    self.spotlight.reload_for_language_change();
+                    self.canopy.reload_for_language_change();
                     let osd_output = self.preferred_osd_output_name();
                     let osd_title = malus_de_common::i18n::t("compositor.osd.language");
                     let osd_subtitle = format!("{} · {}", osd_title, resolved.native_name());
@@ -2944,6 +2950,13 @@ impl MalusState {
                     self.expose.bump_revision();
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::LanguageChanged { language });
+                }
+                IpcMessage::BranchesMenuAction { action, arg } => {
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::BranchesMenuAction { action, arg });
+                }
+                msg @ IpcMessage::BranchesMenuStateChanged { .. } => {
+                    self.ipc_broadcaster.broadcast(&msg);
                 }
                 IpcMessage::AnimateRestore { window_id } => {
                     tracing::info!(
@@ -3003,9 +3016,9 @@ impl MalusState {
                         self.space.unmap_elem(&window);
                     }
                 }
-                IpcMessage::ToggleSpotlight => {
-                    tracing::info!("📥 IPC ToggleSpotlight recibido");
-                    self.toggle_spotlight();
+                IpcMessage::ToggleCanopy => {
+                    tracing::info!("📥 IPC ToggleCanopy recibido");
+                    self.toggle_canopy();
                 }
                 IpcMessage::SwitchWorkspace { index } => {
                     tracing::info!("📥 IPC SwitchWorkspace recibido: {}", index);
@@ -3020,13 +3033,17 @@ impl MalusState {
                         self.expose.apply_filter(query);
                     }
                 }
-                IpcMessage::HideSpotlight => {
-                    self.spotlight.close();
-                    self.ipc_broadcaster.broadcast(&IpcMessage::HideSpotlight);
+                IpcMessage::HideCanopy => {
+                    self.canopy.close();
+                    self.ipc_broadcaster.broadcast(&IpcMessage::HideCanopy);
                 }
                 IpcMessage::HideActiveWindow => {
                     tracing::info!("📥 IPC HideActiveWindow recibido");
                     self.minimize_active_window();
+                }
+                IpcMessage::HideApp { app_id } => {
+                    tracing::info!("📥 IPC HideApp recibido para app_id='{}'", app_id);
+                    self.minimize_app_windows(&app_id);
                 }
                 IpcMessage::HideOtherWindows => {
                     tracing::info!("📥 IPC HideOtherWindows recibido");
@@ -3136,23 +3153,23 @@ impl MalusState {
                         .get_pointer()
                         .map(|p| p.current_location())
                         .unwrap_or_default();
-                    self.spotlight.start_dock_icon_drag(name, icon, loc);
+                    self.canopy.start_dock_icon_drag(name, icon, loc);
                 }
                 IpcMessage::EndDockIconDrag { poof } => {
                     let loc = self.seat.get_pointer().map(|p| p.current_location());
-                    self.spotlight.end_dock_icon_drag(poof, loc);
+                    self.canopy.end_dock_icon_drag(poof, loc);
                 }
                 _ => {}
             }
         }
     }
 
-    /// Alterna Spotlight vinculándolo exclusivamente al monitor donde fue invocado
+    /// Alterna Canopy vinculándolo exclusivamente al monitor donde fue invocado
     /// (el monitor bajo el cursor, o el de la ventana activa, o el primer monitor conectado).
-    pub fn toggle_spotlight(&mut self) {
+    pub fn toggle_canopy(&mut self) {
         self.snap_layouts.close();
-        if self.spotlight.is_open() {
-            self.spotlight.close();
+        if self.canopy.is_open() {
+            self.canopy.close();
             return;
         }
         let pointer_loc = self.seat.get_pointer().map(|p| p.current_location());
@@ -3175,13 +3192,13 @@ impl MalusState {
             })
             .or_else(|| self.space.outputs().next().map(|o| o.name()));
 
-        tracing::info!("🔍 Abriendo Spotlight en pantalla: {:?}", output_name);
-        self.spotlight.open_on_output(output_name);
+        tracing::info!("🔍 Abriendo Canopy en pantalla: {:?}", output_name);
+        self.canopy.open_on_output(output_name);
     }
 
-    /// Devuelve la geometría lógica del monitor en el que Spotlight está abierto actualmente.
-    pub fn spotlight_output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
-        if let Some(target_name) = self.spotlight.active_output_name() {
+    /// Devuelve la geometría lógica del monitor en el que Canopy está abierto actualmente.
+    pub fn canopy_output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
+        if let Some(target_name) = self.canopy.active_output_name() {
             if let Some(out) = self.space.outputs().find(|o| o.name() == target_name) {
                 if let Some(geo) = self.space.output_geometry(out) {
                     return Some(geo);
@@ -3231,8 +3248,10 @@ impl MalusState {
 
     pub fn get_active_window(&self) -> Option<smithay::desktop::Window> {
         if let Some(kb) = self.seat.get_keyboard() {
-            if let Some(focus_surf) = kb.current_focus() {
-                if let Some(win) = self.window_for_surface(&focus_surf) {
+            if let Some(active_surf) =
+                self.effective_active_window_surface(kb.current_focus().as_ref())
+            {
+                if let Some(win) = self.window_for_surface(&active_surf) {
                     return Some(win);
                 }
             }
@@ -3565,6 +3584,37 @@ impl MalusState {
         }
     }
 
+    pub fn minimize_app_windows(&mut self, app_id: &str) {
+        let needle = app_id.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return;
+        }
+        let toplevels_to_hide: Vec<ToplevelSurface> = self
+            .space
+            .elements()
+            .filter_map(|win| {
+                let surf = win.wl_surface()?;
+                let (win_app_id, win_title) = toplevel_info(surf.as_ref());
+                let matches = win_app_id
+                    .as_deref()
+                    .map(|id| id.trim().to_ascii_lowercase())
+                    .is_some_and(|id| id == needle || id.contains(&needle))
+                    || win_title
+                        .as_deref()
+                        .map(|t| t.trim().to_ascii_lowercase())
+                        .is_some_and(|t| t == needle);
+                if matches {
+                    win.toplevel().cloned()
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for toplevel in toplevels_to_hide {
+            self.minimize_toplevel(&toplevel);
+        }
+    }
+
     pub fn minimize_other_windows(&mut self) {
         let Some(active) = self.get_active_window() else {
             return;
@@ -3659,10 +3709,104 @@ impl MalusState {
         }
     }
 
+    /// Indica si `surface` pertenece a `malus-top-bar` o a un popup enraizado en `malus-top-bar`.
+    /// Usa la caché `topbar_layer_surfaces` para evitar bloquear `LayerMap` desde el pase de render.
+    pub fn is_topbar_or_topbar_popup(&self, surface: &WlSurface) -> bool {
+        if self.topbar_layer_surfaces.iter().any(|s| s == surface) {
+            return true;
+        }
+        if let Some(popup) = self.popups.find_popup(surface) {
+            if let Ok(root) = find_popup_root_surface(&popup) {
+                return self.topbar_layer_surfaces.iter().any(|s| s == &root);
+            }
+        }
+        false
+    }
+
+    fn has_live_topbar_popups(&self) -> bool {
+        self.active_popups.iter().any(|popup| {
+            let kind = PopupKind::Xdg(popup.clone());
+            popup.alive()
+                && find_popup_root_surface(&kind).is_ok_and(|root| {
+                    self.topbar_layer_surfaces.iter().any(|s| s == &root)
+                })
+        })
+    }
+
+    fn space_window_surface_for(&self, surface: &WlSurface) -> Option<WlSurface> {
+        if let Some(win) = self
+            .space
+            .elements()
+            .find(|w| w.wl_surface().as_deref() == Some(surface))
+        {
+            return win.wl_surface().map(|s| s.into_owned());
+        }
+        if let Some(popup) = self.popups.find_popup(surface) {
+            if let Ok(root) = find_popup_root_surface(&popup) {
+                if let Some(win) = self
+                    .space
+                    .elements()
+                    .find(|w| w.wl_surface().as_deref() == Some(&root))
+                {
+                    return win.wl_surface().map(|s| s.into_owned());
+                }
+            }
+        }
+        None
+    }
+
+    fn update_topbar_preserved_window(&mut self, focused: Option<&WlSurface>) {
+        if let Some(surf) = focused {
+            if let Some(win_surf) = self.space_window_surface_for(surf) {
+                self.topbar_preserved_window = Some(win_surf);
+                return;
+            }
+            if self.is_topbar_or_topbar_popup(surf) {
+                // Conservar la ventana activa mientras el usuario navega los menús de la Top Bar.
+                if let Some(ref preserved) = self.topbar_preserved_window {
+                    let still_mapped = preserved.alive()
+                        && self
+                            .space
+                            .elements()
+                            .any(|w| w.wl_surface().as_deref() == Some(preserved));
+                    if !still_mapped {
+                        self.topbar_preserved_window = None;
+                    }
+                }
+                return;
+            }
+        }
+        self.topbar_preserved_window = None;
+    }
+
+    /// Resuelve la superficie de la ventana regular que debe considerarse activa
+    /// para `focused` (incluyendo popups hijos y conservación durante menús de `malus-top-bar`).
+    pub fn effective_active_window_surface(&self, focused: Option<&WlSurface>) -> Option<WlSurface> {
+        let surf = focused?;
+        if let Some(win_surf) = self.space_window_surface_for(surf) {
+            return Some(win_surf);
+        }
+        if self.is_topbar_or_topbar_popup(surf) {
+            if let Some(ref preserved) = self.topbar_preserved_window {
+                if preserved.alive()
+                    && self
+                        .space
+                        .elements()
+                        .any(|w| w.wl_surface().as_deref() == Some(preserved))
+                {
+                    return Some(preserved.clone());
+                }
+            }
+        }
+        None
+    }
+
     /// Sincroniza inmediatamente el estado `Activated` de todas las ventanas en `Space`.
     pub fn sync_window_activation(&mut self, focused: Option<&WlSurface>) {
+        let active_surface = self.effective_active_window_surface(focused);
         for win in self.space.elements() {
-            let is_focused = focused
+            let is_focused = active_surface
+                .as_ref()
                 .map(|s| win.wl_surface().as_deref() == Some(s))
                 .unwrap_or(false);
             // Nota: `Window::set_activated` (así como `Space::raise_element(_, true)` y
@@ -3680,7 +3824,7 @@ impl MalusState {
     }
 
     /// Determina si una ventana debe renderizarse visualmente como activa (barra SSD y sombra),
-    /// basándose en el foco real de teclado (incluyendo popups hijos de esa ventana).
+    /// basándose en el foco real de teclado (incluyendo popups hijos y menús de la barra superior).
     pub fn is_window_visually_active(
         &self,
         window: &smithay::desktop::Window,
@@ -3689,18 +3833,9 @@ impl MalusState {
         let Some(main_surface) = window.wl_surface() else {
             return false;
         };
-        let Some(focused) = kb_focus else {
-            return false;
-        };
-        if focused == main_surface.as_ref() {
-            return true;
-        }
-        if let Some(popup) = self.popups.find_popup(focused) {
-            if let Ok(root) = find_popup_root_surface(&popup) {
-                return &root == main_surface.as_ref();
-            }
-        }
-        false
+        self.effective_active_window_surface(kb_focus)
+            .as_ref()
+            == Some(main_surface.as_ref())
     }
 
     /// Cambia el foco de teclado y garantiza la actualización de `Activated` incluso cuando `focus` es `None`
@@ -3835,6 +3970,7 @@ impl MalusState {
         }
         // Garantizar siempre la sincronización de `Activated` incluso si `kb.set_focus`
         // no disparó `SeatHandler::focus_changed` (foco `None` o igual al foco previo).
+        self.update_topbar_preserved_window(focus.as_ref());
         self.sync_window_activation(focus.as_ref());
     }
 
@@ -3843,6 +3979,34 @@ impl MalusState {
         self.popup_grab
             .as_ref()
             .is_some_and(|grab| !grab.has_ended())
+    }
+
+    /// Si todos los popups de `malus-top-bar` se cerraron y el foco quedó en la barra superior,
+    /// devuelve inmediatamente el foco de teclado a la ventana activa conservada.
+    pub fn restore_focus_from_topbar_if_idle(&mut self) {
+        if self.has_live_topbar_popups() {
+            return;
+        }
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let focused_on_topbar = keyboard
+            .current_focus()
+            .as_ref()
+            .is_some_and(|s| self.is_topbar_or_topbar_popup(s));
+        if !focused_on_topbar {
+            return;
+        }
+        if let Some(preserved) = self.topbar_preserved_window.clone().filter(|s| {
+            s.alive()
+                && self
+                    .space
+                    .elements()
+                    .any(|w| w.wl_surface().as_deref() == Some(s))
+        }) {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            self.set_keyboard_focus_with_sync(Some(preserved), serial);
+        }
     }
 
     /// Libera el grab de popup cuando el cliente ya destruyó todos sus popups
@@ -3864,7 +4028,25 @@ impl MalusState {
             {
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 keyboard.unset_grab(self);
-                keyboard.set_focus(self, grab.current_grab().filter(|s| s.alive()), serial);
+                let mut next_focus = grab.current_grab().filter(|s| s.alive());
+                if next_focus
+                    .as_ref()
+                    .is_some_and(|s| self.is_topbar_or_topbar_popup(s))
+                    && !self.has_live_topbar_popups()
+                {
+                    if let Some(preserved) = self.topbar_preserved_window.clone().filter(|s| {
+                        s.alive()
+                            && self
+                                .space
+                                .elements()
+                                .any(|w| w.wl_surface().as_deref() == Some(s))
+                    }) {
+                        next_focus = Some(preserved);
+                    }
+                }
+                keyboard.set_focus(self, next_focus.clone(), serial);
+                self.update_topbar_preserved_window(next_focus.as_ref());
+                self.sync_window_activation(next_focus.as_ref());
             }
         }
         if let Some(pointer) = self.seat.get_pointer() {
@@ -3878,18 +4060,19 @@ impl MalusState {
         }
     }
 
-    /// Busca la geometría de una `LayerSurface` (posición relativa a su output).
+    /// Busca la geometría y el namespace de una `LayerSurface` (posición relativa a su output).
     fn layer_surface_geometry(
         &self,
         surface: &WlSurface,
-    ) -> Option<(Output, Rectangle<i32, Logical>)> {
+    ) -> Option<(Output, Rectangle<i32, Logical>, bool)> {
         self.space.outputs().find_map(|output| {
             let layer_map = layer_map_for_output(output);
             let layer = layer_map
                 .layers()
                 .find(|layer| layer.wl_surface() == surface)?;
             let geometry = layer_map.layer_geometry(layer)?;
-            Some((output.clone(), geometry))
+            let is_dock = layer.namespace() == "malus-dock";
+            Some((output.clone(), geometry, is_dock))
         })
     }
 
@@ -3922,32 +4105,51 @@ impl MalusState {
                 return;
             };
             (outputs_geo, window_loc)
-        } else if let Some((output, layer_geo)) = self.layer_surface_geometry(&root) {
+        } else if let Some((output, layer_geo, is_dock)) = self.layer_surface_geometry(&root) {
             // Para layer surfaces usamos la zona útil del output (excluye Top Bar y dock)
             // en lugar de la pantalla completa, para que el menú siempre quede visible.
             let output_geo = self.space.output_geometry(&output).unwrap_or_default();
             let layer_map = smithay::desktop::layer_map_for_output(&output);
             let mut usable = self.usable_zone_from_layer_map(&output, &layer_map);
-            // La zona útil añade `dock_blur_headroom` por debajo del dock para que el
-            // desenfoque de las ventanas no se corte. Un popup de una capa inferior
-            // (escritorio) quedaría oculto tras el dock, así que lo recortamos al
-            // área que realmente no está cubierta por capas con zona exclusiva.
-            let zone = layer_map.non_exclusive_zone();
-            let zone_global = Rectangle::new(
-                Point::from((
-                    output_geo.loc.x + zone.loc.x,
-                    output_geo.loc.y + zone.loc.y,
-                )),
-                zone.size,
-            );
-            if let Some(clipped) = usable.intersection(zone_global) {
-                usable = clipped;
-            }
+            let constraint_zone = if is_dock {
+                // Los popups del propio Dock tienen un margen transparente de sombra y cola
+                // (`POPOVER_SHADOW_GUTTER` + inset de cola) que se solapa intencionadamente
+                // sobre el área exclusiva del Dock para que la punta quede pegada a su borde.
+                // Solo deben respetar la Top Bar arriba y no salirse del monitor.
+                let shadow_allow = 32;
+                let bottom_allow = 64;
+                let top_y = usable.loc.y.max(output_geo.loc.y);
+                let bottom_y = output_geo.loc.y + output_geo.size.h + bottom_allow;
+                Rectangle::new(
+                    Point::from((output_geo.loc.x - shadow_allow, top_y)),
+                    Size::from((
+                        output_geo.size.w + shadow_allow * 2,
+                        (bottom_y - top_y).max(1),
+                    )),
+                )
+            } else {
+                // La zona útil añade `dock_blur_headroom` por debajo del dock para que el
+                // desenfoque de las ventanas no se corte. Un popup de una capa inferior
+                // (escritorio) quedaría oculto tras el dock, así que lo recortamos al
+                // área que realmente no está cubierta por capas con zona exclusiva.
+                let zone = layer_map.non_exclusive_zone();
+                let zone_global = Rectangle::new(
+                    Point::from((
+                        output_geo.loc.x + zone.loc.x,
+                        output_geo.loc.y + zone.loc.y,
+                    )),
+                    zone.size,
+                );
+                if let Some(clipped) = usable.intersection(zone_global) {
+                    usable = clipped;
+                }
+                usable
+            };
             let origin = Point::from((
                 output_geo.loc.x + layer_geo.loc.x,
                 output_geo.loc.y + layer_geo.loc.y,
             ));
-            (usable, origin)
+            (constraint_zone, origin)
         } else {
             return;
         };
@@ -4251,9 +4453,9 @@ impl MalusState {
 
     /// Abre Exposé calculando el mosaico de ventanas por monitor.
     pub fn open_expose(&mut self, mode: crate::expose::ExposeMode) {
-        if self.spotlight.is_open() {
-            self.spotlight.close();
-            self.ipc_broadcaster.broadcast(&IpcMessage::HideSpotlight);
+        if self.canopy.is_open() {
+            self.canopy.close();
+            self.ipc_broadcaster.broadcast(&IpcMessage::HideCanopy);
         }
         if self.app_switcher.is_active || self.app_switcher.deck.active {
             self.dismiss_app_switcher_immediately();
@@ -4874,7 +5076,7 @@ impl MalusState {
         if !self.pinch_gesture.triggered {
             if scale <= 0.72 && self.input_cfg.trackpad_apps_gesture {
                 self.pinch_gesture.triggered = true;
-                self.toggle_spotlight();
+                self.toggle_canopy();
             } else if scale >= 1.28 && self.input_cfg.show_desktop_gesture {
                 self.pinch_gesture.triggered = true;
                 self.toggle_show_desktop();
@@ -6754,7 +6956,7 @@ impl MalusState {
         let should_reveal = if !self.dock_cfg.auto_hide
             || self.is_session_locked()
             || self.ssd.grab_active
-            || self.spotlight.is_open()
+            || self.canopy.is_open()
             || self.screenshot_ui.is_open()
             || self.expose.active
         {
@@ -6810,7 +7012,7 @@ impl MalusState {
             self.snap_layouts.close();
             return;
         }
-        let occluded_by_top_ui = self.spotlight.is_open()
+        let occluded_by_top_ui = self.canopy.is_open()
             || self.screenshot_ui.is_open()
             || self.expose.active
             || self.popup_grab_active()
@@ -6909,7 +7111,7 @@ impl MalusState {
 
     /// Avanza los temporizadores de apertura/cierre por hover del menú Snap Layouts.
     pub fn tick_snap_layouts(&mut self, now: Instant) {
-        if self.spotlight.is_open()
+        if self.canopy.is_open()
             || self.screenshot_ui.is_open()
             || self.expose.active
             || self.ssd.grab_active
@@ -7101,7 +7303,7 @@ impl MalusState {
                 );
             }
             MediaKeyAction::Calculator => {
-                tracing::info!("🧮 [MEDIA KEY] Lanzando Calculadora / Spotlight");
+                tracing::info!("🧮 [MEDIA KEY] Lanzando Calculadora / Canopy");
                 let socket = self.socket_name.clone();
                 std::thread::spawn(move || {
                     for bin in ["gnome-calculator", "qalculate-gtk", "kcalc", "galculator"] {
@@ -7131,8 +7333,8 @@ impl MalusState {
                 });
             }
             MediaKeyAction::Search => {
-                tracing::info!("🔍 [MEDIA KEY] Tecla Search -> Alternando Spotlight");
-                self.toggle_spotlight();
+                tracing::info!("🔍 [MEDIA KEY] Tecla Search -> Alternando Canopy");
+                self.toggle_canopy();
             }
             MediaKeyAction::MissionControl => {
                 tracing::info!("🪟 [MEDIA KEY] Tecla Mission Control -> Alternando Exposé");
@@ -8476,6 +8678,7 @@ impl SeatHandler for MalusState {
         }
 
         // Actualizar el estado Activated de las ventanas cuyo foco haya cambiado realmente
+        self.update_topbar_preserved_window(focused);
         self.sync_window_activation(focused);
     }
     fn cursor_image(
@@ -8821,6 +9024,7 @@ impl XdgShellHandler for MalusState {
         }
         self.popups.cleanup();
         self.refresh_popup_grab();
+        self.restore_focus_from_topbar_if_idle();
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: WlSeat, serial: Serial) {
@@ -9504,7 +9708,7 @@ impl WlrLayerShellHandler for MalusState {
             }
             self.snap_layouts.close();
             self.dismiss_app_switcher_immediately();
-            self.spotlight.close();
+            self.canopy.close();
             if self.expose.active {
                 self.expose.active = false;
             }
@@ -9534,6 +9738,12 @@ impl WlrLayerShellHandler for MalusState {
             if is_malus_lock {
                 self.malus_lock_layers
                     .push((output.clone(), desktop_surface.clone()));
+            }
+            if is_top_bar {
+                let topbar_wl = desktop_surface.wl_surface().clone();
+                if !self.topbar_layer_surfaces.iter().any(|s| s == &topbar_wl) {
+                    self.topbar_layer_surfaces.push(topbar_wl);
+                }
             }
             let mut map = layer_map_for_output(&output);
             if is_top_bar {
@@ -9608,6 +9818,8 @@ impl WlrLayerShellHandler for MalusState {
         });
         self.malus_lock_layers
             .retain(|(_, layer)| layer.layer_surface() != &surface && layer.alive());
+        self.topbar_layer_surfaces
+            .retain(|wl| wl != &destroyed_wl && wl.alive());
         self.session_locked_flag
             .store(self.is_session_locked(), Ordering::SeqCst);
         let mut notif_black_hole_rect: Option<(Point<i32, Logical>, Size<i32, Logical>)> = None;
@@ -9775,7 +9987,7 @@ impl SessionLockHandler for MalusState {
 
         self.snap_layouts.close();
         self.dismiss_app_switcher_immediately();
-        self.spotlight.close();
+        self.canopy.close();
         if self.expose.active {
             self.expose.active = false;
         }

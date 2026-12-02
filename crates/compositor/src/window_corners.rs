@@ -444,13 +444,14 @@ impl WindowSquircleShader {
         content_size: Size<i32, Physical>,
         radius: i32,
     ) {
-        self.apply_surface_to_frame(
+        self.apply_surface_to_frame_with_exponent(
             frame,
             None,
             buf_size,
             offset,
             content_size,
             radius,
+            malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
             0.0,
             true,
         );
@@ -467,14 +468,41 @@ impl WindowSquircleShader {
         border_strength: f32,
         preserve_outside: bool,
     ) {
+        self.apply_wayland_element_to_frame_with_exponent(
+            frame,
+            elem,
+            dest_size,
+            offset,
+            content_size,
+            radius,
+            4.2f32,
+            border_strength,
+            preserve_outside,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_wayland_element_to_frame_with_exponent(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        elem: &WaylandSurfaceRenderElement<GlesRenderer>,
+        dest_size: Size<i32, Physical>,
+        offset: Point<i32, Physical>,
+        content_size: Size<i32, Physical>,
+        radius: i32,
+        exponent: f32,
+        border_strength: f32,
+        preserve_outside: bool,
+    ) {
         let tex_params = SurfaceTexParams::from_wayland_element(elem);
-        self.apply_surface_to_frame(
+        self.apply_surface_to_frame_with_exponent(
             frame,
             tex_params,
             dest_size,
             offset,
             content_size,
             radius,
+            exponent,
             border_strength,
             preserve_outside,
         );
@@ -488,6 +516,32 @@ impl WindowSquircleShader {
         offset: Point<i32, Physical>,
         content_size: Size<i32, Physical>,
         radius: i32,
+        border_strength: f32,
+        preserve_outside: bool,
+    ) {
+        self.apply_surface_to_frame_with_exponent(
+            frame,
+            tex_params,
+            dest_size,
+            offset,
+            content_size,
+            radius,
+            4.2f32,
+            border_strength,
+            preserve_outside,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_surface_to_frame_with_exponent(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        tex_params: Option<SurfaceTexParams>,
+        dest_size: Size<i32, Physical>,
+        offset: Point<i32, Physical>,
+        content_size: Size<i32, Physical>,
+        radius: i32,
+        exponent: f32,
         border_strength: f32,
         preserve_outside: bool,
     ) {
@@ -511,7 +565,7 @@ impl WindowSquircleShader {
             Uniform::new("u_offset", [actual_offset.x as f32, actual_offset.y as f32]),
             Uniform::new("u_size", [actual_size.w as f32, actual_size.h as f32]),
             Uniform::new("u_corner_radius", radius as f32),
-            Uniform::new("u_exponent", 4.2f32),
+            Uniform::new("u_exponent", exponent),
             Uniform::new("u_border_strength", border_strength),
             Uniform::new(
                 "u_preserve_outside",

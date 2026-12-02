@@ -9,6 +9,7 @@ mod network;
 mod operations;
 mod path_bar;
 mod quick_look;
+mod settings_window;
 mod sidebar;
 mod state;
 mod status_bar;
@@ -51,6 +52,10 @@ struct Args {
     #[arg(long = "new-window")]
     new_window: bool,
 
+    /// Abrir la ventana de Configuración de Branches
+    #[arg(long = "settings")]
+    settings: bool,
+
     /// Ruta o URI inicial a abrir (ej: /ruta, file:///..., trash:///, por defecto: $HOME)
     #[arg(value_name = "RUTA")]
     path: Option<String>,
@@ -77,6 +82,30 @@ fn is_applications_uri(raw: &str) -> bool {
         || trimmed == "applications:"
         || trimmed == "applications://"
         || trimmed.starts_with("applications:///")
+}
+
+fn is_recents_uri(raw: &str) -> bool {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    trimmed == "@recents"
+        || trimmed == "recents:"
+        || trimmed == "recents://"
+        || trimmed.starts_with("recents:///")
+}
+
+fn parse_branches_action_uri(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let rest = trimmed
+        .strip_prefix("branches-action://")
+        .or_else(|| trimmed.strip_prefix("branches-action:"))?;
+    match rest.trim_matches('/') {
+        "search" => Some("search"),
+        "smart-folder" => Some("smart-folder"),
+        "go-to-folder" => Some("go-to-folder"),
+        "connect-server" => Some("connect-server"),
+        "settings" => Some("settings"),
+        "new-window" => Some("new-window"),
+        _ => None,
+    }
 }
 
 fn resolve_cli_target_path(raw: &str, home: &Path, xdg_data_home: Option<&Path>) -> PathBuf {
@@ -124,6 +153,9 @@ fn main() {
         })
         .mut_arg("new_window", |arg| {
             arg.help(t("branches.app.cli_new_window"))
+        })
+        .mut_arg("settings", |arg| {
+            arg.help(t("branches.app.cli_settings"))
         })
         .mut_arg("path", |arg| {
             arg.help(t("branches.app.cli_path"))
@@ -180,6 +212,26 @@ fn main() {
         return;
     }
 
+    let is_settings_request = args.settings
+        || args
+            .path
+            .as_deref()
+            .and_then(parse_branches_action_uri)
+            == Some("settings");
+    if is_settings_request {
+        let app = Application::builder()
+            .application_id("dev.malus.Branches.Settings")
+            .build();
+        app.connect_startup(|_| {
+            load_custom_css();
+        });
+        app.connect_activate(|app| {
+            settings_window::show_branches_settings_window(Some(app));
+        });
+        app.run_with_args::<&str>(&[]);
+        return;
+    }
+
     let home = std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("/"));
@@ -187,6 +239,10 @@ fn main() {
     let requested_arg: Option<String> = if let Some(raw) = args.path.as_deref() {
         if is_applications_uri(raw) {
             Some("applications://".to_string())
+        } else if is_recents_uri(raw) {
+            Some("recents://".to_string())
+        } else if let Some(action) = parse_branches_action_uri(raw) {
+            Some(format!("branches-action://{action}"))
         } else {
             let resolved = resolve_cli_target_path(raw, &home, xdg_data_home.as_deref());
             if is_trash_uri(raw) {
@@ -195,9 +251,24 @@ fn main() {
             Some(resolved.to_string_lossy().to_string())
         }
     } else if args.new_window {
-        Some(home.to_string_lossy().to_string())
+        Some("branches-action://new-window".to_string())
     } else {
         None
+    };
+
+    let open_default_window = |app: &Application, home_dir: &Path| {
+        let cfg = malus_de_common::config::BranchesConfig::load();
+        match settings_window::resolve_new_window_startup_path(&cfg.new_window_target, home_dir) {
+            Some(path) => {
+                let window = BranchesWindow::new(app, path);
+                window.present();
+            }
+            None => {
+                let window = BranchesWindow::new(app, home_dir.to_path_buf());
+                window.show_recents();
+                window.present();
+            }
+        }
     };
 
     let app = Application::builder()
@@ -208,22 +279,63 @@ fn main() {
     let default_home = home.clone();
     app.connect_startup(|_| {
         load_custom_css();
+        start_branches_ipc_listener();
     });
 
     app.connect_activate(move |app| {
-        let window = BranchesWindow::new(app, default_home.clone());
-        window.present();
+        open_default_window(app, &default_home);
     });
 
     let open_home = home;
     let open_data_home = xdg_data_home;
     app.connect_open(move |app, files, _hint| {
+        let open_in_tabs = malus_de_common::config::BranchesConfig::load().open_folders_in_tabs;
         for file in files {
             let uri = file.uri();
             if is_applications_uri(uri.as_str()) {
+                if open_in_tabs {
+                    if let Some(existing) = app_window::active_open_window() {
+                        existing.open_target_in_new_tab("@applications");
+                        existing.present();
+                        continue;
+                    }
+                }
                 let window = BranchesWindow::new(app, open_home.clone());
                 window.show_applications();
                 window.present();
+                continue;
+            }
+            if is_recents_uri(uri.as_str()) {
+                if open_in_tabs {
+                    if let Some(existing) = app_window::active_open_window() {
+                        existing.open_target_in_new_tab("@recents");
+                        existing.present();
+                        continue;
+                    }
+                }
+                let window = BranchesWindow::new(app, open_home.clone());
+                window.show_recents();
+                window.present();
+                continue;
+            }
+            if let Some(action) = parse_branches_action_uri(uri.as_str()) {
+                if action == "settings" {
+                    settings_window::spawn_branches_settings_process();
+                    continue;
+                }
+                if action == "new-window" {
+                    open_default_window(app, &open_home);
+                    continue;
+                }
+                let window = BranchesWindow::new(app, open_home.clone());
+                window.present();
+                match action {
+                    "search" => window.open_search_focus(),
+                    "smart-folder" => window.open_smart_folder_search(),
+                    "go-to-folder" => window.open_go_to_folder_dialog(),
+                    "connect-server" => window.open_connect_server(),
+                    _ => {}
+                }
                 continue;
             }
             let resolved = if is_trash_uri(uri.as_str()) {
@@ -235,6 +347,13 @@ fn main() {
             } else {
                 resolve_cli_target_path(uri.as_str(), &open_home, open_data_home.as_deref())
             };
+            if open_in_tabs {
+                if let Some(existing) = app_window::active_open_window() {
+                    existing.open_new_tab(Some(resolved));
+                    existing.present();
+                    continue;
+                }
+            }
             let window = BranchesWindow::new(app, resolved);
             window.present();
         }
@@ -247,6 +366,37 @@ fn main() {
     }
 }
 
+fn start_branches_ipc_listener() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            let sock_path = malus_de_common::ipc::ipc_socket_path();
+            loop {
+                if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) {
+                    let reader = std::io::BufReader::new(stream);
+                    for line in std::io::BufRead::lines(reader) {
+                        let Ok(line) = line else {
+                            break;
+                        };
+                        if let Ok(malus_de_common::ipc::IpcMessage::BranchesMenuAction {
+                            action,
+                            arg,
+                        }) = serde_json::from_str::<malus_de_common::ipc::IpcMessage>(&line)
+                        {
+                            glib::idle_add_once(move || {
+                                if let Some(win) = app_window::active_open_window() {
+                                    win.execute_menu_action(&action, arg.as_deref());
+                                }
+                            });
+                        }
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        });
+    });
+}
+
 thread_local! {
     static BRANCHES_ACCENT_PROVIDER: std::cell::RefCell<Option<CssProvider>> =
         const { std::cell::RefCell::new(None) };
@@ -257,6 +407,10 @@ thread_local! {
     static BRANCHES_GLASS_MONITOR: std::cell::RefCell<Option<gio::FileMonitor>> =
         const { std::cell::RefCell::new(None) };
     static BRANCHES_FOLDER_STYLES_MONITOR: std::cell::RefCell<Option<gio::FileMonitor>> =
+        const { std::cell::RefCell::new(None) };
+    static BRANCHES_CONFIG_MONITOR: std::cell::RefCell<Option<gio::FileMonitor>> =
+        const { std::cell::RefCell::new(None) };
+    static BRANCHES_TAGS_SYNC_MONITOR: std::cell::RefCell<Option<gio::FileMonitor>> =
         const { std::cell::RefCell::new(None) };
     static LAST_FOLDER_TINT_HEX: std::cell::RefCell<String> =
         const { std::cell::RefCell::new(String::new()) };
@@ -420,6 +574,46 @@ fn load_custom_css() {
         });
         BRANCHES_FOLDER_STYLES_MONITOR.with(|cell| {
             *cell.borrow_mut() = Some(styles_monitor);
+        });
+    }
+
+    // Sincronizar cambios hechos desde Configuración de Branches (`branches.toml` y sello de etiquetas)
+    let branches_cfg_file =
+        gio::File::for_path(malus_de_common::config::BranchesConfig::config_path());
+    if let Ok(cfg_monitor) =
+        branches_cfg_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+    {
+        let last_tint = std::rc::Rc::new(std::cell::Cell::new(
+            views::refresh_cached_tint_folders_by_tags(),
+        ));
+        cfg_monitor.connect_changed(move |_, _, _, _| {
+            let next_tint = views::refresh_cached_tint_folders_by_tags();
+            if last_tint.replace(next_tint) != next_tint {
+                app_window::reload_all_open_windows();
+            }
+        });
+        BRANCHES_CONFIG_MONITOR.with(|cell| {
+            *cell.borrow_mut() = Some(cfg_monitor);
+        });
+    }
+
+    let tags_stamp_file = gio::File::for_path(settings_window::tags_sync_stamp_path());
+    if let Ok(stamp_monitor) =
+        tags_stamp_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+    {
+        let pending_sync = std::rc::Rc::new(std::cell::Cell::new(false));
+        stamp_monitor.connect_changed(move |_, _, _, _| {
+            if !pending_sync.replace(true) {
+                let pending_cb = pending_sync.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+                    pending_cb.set(false);
+                    sidebar::refresh_all_sidebars();
+                    app_window::reload_all_open_windows();
+                });
+            }
+        });
+        BRANCHES_TAGS_SYNC_MONITOR.with(|cell| {
+            *cell.borrow_mut() = Some(stamp_monitor);
         });
     }
 }

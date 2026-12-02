@@ -26,8 +26,101 @@ pub struct FileItem {
     pub gicon: gio::Icon,
 }
 
+/// Representación `Send` de `FileItem` para escanear directorios en un hilo de fondo
+/// sin mover referencias `gio::Icon` entre hilos.
+#[derive(Debug, Clone)]
+pub struct SendFileItem {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub is_hidden: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    pub size_str: String,
+    pub modified: Option<SystemTime>,
+    pub accessed: Option<SystemTime>,
+    pub added: Option<SystemTime>,
+    pub created: Option<SystemTime>,
+    pub modified_str: String,
+    pub kind_str: String,
+    icon_serialized: String,
+}
+
+impl SendFileItem {
+    fn from_file_item(item: FileItem) -> Self {
+        let icon_serialized = gio::prelude::IconExt::to_string(&item.gicon)
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "text-x-generic".to_string());
+        Self {
+            name: item.name,
+            path: item.path,
+            is_dir: item.is_dir,
+            is_hidden: item.is_hidden,
+            is_symlink: item.is_symlink,
+            size: item.size,
+            size_str: item.size_str,
+            modified: item.modified,
+            accessed: item.accessed,
+            added: item.added,
+            created: item.created,
+            modified_str: item.modified_str,
+            kind_str: item.kind_str,
+            icon_serialized,
+        }
+    }
+}
+
+pub fn load_directory_send(
+    dir: &Path,
+    show_hidden: bool,
+    sort_by: SortBy,
+    sort_order: SortOrder,
+    search_query: &str,
+) -> std::io::Result<Vec<SendFileItem>> {
+    let items = load_directory(dir, show_hidden, sort_by, sort_order, search_query)?;
+    Ok(items.into_iter().map(SendFileItem::from_file_item).collect())
+}
+
+pub fn materialize_send_items(items: Vec<SendFileItem>) -> Vec<FileItem> {
+    let mut icon_cache: std::collections::HashMap<String, gio::Icon> =
+        std::collections::HashMap::new();
+    let mut out = Vec::with_capacity(items.len());
+    for it in items {
+        let gicon = if let Some(cached) = icon_cache.get(&it.icon_serialized) {
+            cached.clone()
+        } else {
+            let parsed = gio::Icon::for_string(&it.icon_serialized)
+                .unwrap_or_else(|_| gio::ThemedIcon::new("text-x-generic").upcast());
+            icon_cache.insert(it.icon_serialized.clone(), parsed.clone());
+            parsed
+        };
+        out.push(FileItem {
+            name: it.name,
+            path: it.path,
+            is_dir: it.is_dir,
+            is_hidden: it.is_hidden,
+            is_symlink: it.is_symlink,
+            size: it.size,
+            size_str: it.size_str,
+            modified: it.modified,
+            accessed: it.accessed,
+            added: it.added,
+            created: it.created,
+            modified_str: it.modified_str,
+            kind_str: it.kind_str,
+            gicon,
+        });
+    }
+    out
+}
+
 impl FileItem {
     pub fn from_path(path: &Path) -> Option<Self> {
+        let now = glib::DateTime::now_local().ok();
+        Self::from_path_with_now(path, now.as_ref())
+    }
+
+    pub fn from_path_with_now(path: &Path, now: Option<&glib::DateTime>) -> Option<Self> {
         let name = path.file_name()?.to_string_lossy().to_string();
         let is_hidden = name.starts_with('.');
 
@@ -62,7 +155,10 @@ impl FileItem {
             }
         };
         let modified_str = modified
-            .map(format_modified)
+            .map(|t_val| match now {
+                Some(n) => format_modified_with_now(t_val, n),
+                None => format_modified(t_val),
+            })
             .unwrap_or_else(|| "--".to_string());
 
         let (kind_str, gicon) = resolve_kind_and_icon(path, is_dir, &name);
@@ -99,6 +195,7 @@ pub fn load_directory(
     } else {
         Some(filter_query.to_lowercase())
     };
+    let now = glib::DateTime::now_local().ok();
 
     let entries = fs::read_dir(path)?;
     for entry in entries.flatten() {
@@ -113,7 +210,7 @@ pub fn load_directory(
             }
         }
         let p = entry.path();
-        if let Some(item) = FileItem::from_path(&p) {
+        if let Some(item) = FileItem::from_path_with_now(&p, now.as_ref()) {
             items.push(item);
         }
     }
@@ -284,6 +381,33 @@ pub fn item_matches_kind_filter(item: &FileItem, kind_filter: Option<&str>) -> b
     }
 }
 
+fn cmp_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        for (ba, bb) in a.bytes().zip(b.bytes()) {
+            let ord = ba.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        return a.len().cmp(&b.len());
+    }
+    let mut ia = a.chars().flat_map(|c| c.to_lowercase());
+    let mut ib = b.chars().flat_map(|c| c.to_lowercase());
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(ca), Some(cb)) => {
+                let ord = ca.cmp(&cb);
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+        }
+    }
+}
+
 pub fn sort_file_items(items: &mut [FileItem], sort_by: SortBy, sort_order: SortOrder) {
     let empty_tags = std::collections::HashMap::new();
     sort_file_items_with_tags(items, sort_by, sort_order, &empty_tags, false);
@@ -298,6 +422,8 @@ pub fn sort_file_items_with_tags(
 ) {
     let now = SystemTime::now();
     let es = malus_de_common::is_spanish_locale();
+    let keep_folders_top = sort_by != SortBy::Name
+        || malus_de_common::config::BranchesConfig::load().keep_folders_on_top_in_windows;
     items.sort_by(|a, b| {
         if use_groups {
             let ga = item_group_key(a, sort_by, tags_map, now, es);
@@ -307,7 +433,7 @@ pub fn sort_file_items_with_tags(
             }
         }
 
-        if a.is_dir != b.is_dir {
+        if keep_folders_top && a.is_dir != b.is_dir {
             return b.is_dir.cmp(&a.is_dir); // Carpetas primero
         }
 
@@ -315,16 +441,13 @@ pub fn sort_file_items_with_tags(
             let ua = ta.unwrap_or(SystemTime::UNIX_EPOCH);
             let ub = tb.unwrap_or(SystemTime::UNIX_EPOCH);
             ua.cmp(&ub)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| cmp_case_insensitive(&a.name, &b.name))
         };
 
         let ordering = match sort_by {
-            SortBy::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            SortBy::Kind => a
-                .kind_str
-                .to_lowercase()
-                .cmp(&b.kind_str.to_lowercase())
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+            SortBy::Name => cmp_case_insensitive(&a.name, &b.name),
+            SortBy::Kind => cmp_case_insensitive(&a.kind_str, &b.kind_str)
+                .then_with(|| cmp_case_insensitive(&a.name, &b.name)),
             SortBy::DateLastOpened => {
                 cmp_opt_time(a.accessed.or(a.modified), b.accessed.or(b.modified))
             }
@@ -334,17 +457,17 @@ pub fn sort_file_items_with_tags(
             SortBy::Size => a
                 .size
                 .cmp(&b.size)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+                .then_with(|| cmp_case_insensitive(&a.name, &b.name)),
             SortBy::Tags => {
                 let ta = tags_map.get(&a.path).and_then(|v| v.first()).map(|t| &t.0);
                 let tb = tags_map.get(&b.path).and_then(|v| v.first()).map(|t| &t.0);
                 match (ta, tb) {
                     (Some(sa), Some(sb)) => sa
                         .cmp(sb)
-                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+                        .then_with(|| cmp_case_insensitive(&a.name, &b.name)),
                     (Some(_), None) => std::cmp::Ordering::Less,
                     (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                    (None, None) => cmp_case_insensitive(&a.name, &b.name),
                 }
             }
         };
@@ -618,7 +741,7 @@ pub fn file_item_from_desktop_entry(app: &malus_de_common::apps::DesktopAppEntry
     }
 }
 
-/// Carga las aplicaciones visibles indexadas igual que la sección Aplicaciones de Spotlight.
+/// Carga las aplicaciones visibles indexadas igual que la sección Aplicaciones de Canopy.
 pub fn load_applications_items(filter_query: &str) -> Vec<FileItem> {
     let query = filter_query.trim().to_lowercase();
     malus_de_common::apps::index_applications()
@@ -658,6 +781,45 @@ pub fn open_in_terminal(path: &Path) {
     }
 }
 
+fn cached_kind_and_icon_for_extension(ext_lower: &str) -> Option<(String, gio::Icon)> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<HashMap<(Language, String), Option<(String, String)>>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let lang = current_language();
+    let key = (lang, ext_lower.to_string());
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&key) {
+            return hit
+                .as_ref()
+                .map(|(desc, ct)| (desc.clone(), gio::content_type_get_icon(ct)));
+        }
+    }
+
+    let sample_name = format!("file.{ext_lower}");
+    let (guessed, uncertain) = gio::content_type_guess(Some(Path::new(&sample_name)), &[]);
+    let resolved = if !uncertain
+        && guessed.as_str() != "application/octet-stream"
+        && guessed.as_str() != "application/x-zerosize"
+    {
+        let ct = guessed.to_string();
+        let description = gio::content_type_get_description(&ct).to_string();
+        Some((description, ct))
+    } else {
+        None
+    };
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 512 {
+            guard.clear();
+        }
+        guard.insert(key, resolved.clone());
+    }
+    resolved.map(|(desc, ct)| (desc, gio::content_type_get_icon(&ct)))
+}
+
 fn resolve_kind_and_icon(path: &Path, is_dir: bool, name: &str) -> (String, gio::Icon) {
     if is_dir {
         // Íconos específicos para carpetas del sistema
@@ -685,7 +847,18 @@ fn resolve_kind_and_icon(path: &Path, is_dir: bool, name: &str) -> (String, gio:
         }
     }
 
-    // Archivo ordinario: consultar tipo MIME rápido por extensión (evita abrir cada archivo para sniff)
+    // Camino rápido en memoria cacheado por extensión: evita miles de llamadas a `gio::File::query_info`
+    // en directorios masivos (p. ej. carpetas con miles de .svg/.png/.rs).
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if !ext.is_empty() && ext.len() <= 16 {
+            let ext_lower = ext.to_ascii_lowercase();
+            if let Some(cached) = cached_kind_and_icon_for_extension(&ext_lower) {
+                return cached;
+            }
+        }
+    }
+
+    // Archivo sin extensión o MIME incierto: consultar tipo MIME rápido con GIO
     let gfile = gio::File::for_path(path);
     if let Ok(info) = gfile.query_info(
         "standard::fast-content-type,standard::icon",
@@ -1232,5 +1405,17 @@ mod tests {
         sort_file_items_with_tags(&mut items, SortBy::Tags, SortOrder::Ascending, &tags, true);
         assert_eq!(item_group_label(&doc, SortBy::Tags, &tags, true), "Rojo");
         assert_eq!(item_group_label(&img, SortBy::Tags, &tags, true), "Sin etiqueta");
+    }
+
+    #[test]
+    fn case_insensitive_cmp_and_extension_mime_cache_are_consistent() {
+        assert_eq!(cmp_case_insensitive("alpha.svg", "ALPHA.SVG"), std::cmp::Ordering::Equal);
+        assert_eq!(cmp_case_insensitive("Beta.svg", "alpha.svg"), std::cmp::Ordering::Greater);
+        assert_eq!(cmp_case_insensitive("árbol.txt", "ÁRBOL.TXT"), std::cmp::Ordering::Equal);
+
+        let first = cached_kind_and_icon_for_extension("svg");
+        let second = cached_kind_and_icon_for_extension("svg");
+        assert!(first.is_some());
+        assert_eq!(first.as_ref().map(|(k, _)| k), second.as_ref().map(|(k, _)| k));
     }
 }

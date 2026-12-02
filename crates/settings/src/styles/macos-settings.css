@@ -350,7 +350,7 @@ button.branches-nav-btn:disabled {
     padding: 0px;
 }
 
-.spotlight-banner-icon {
+.canopy-banner-icon {
     border-radius: 10px;
     min-width: 44px;
     min-height: 44px;
@@ -365,7 +365,7 @@ button.branches-nav-btn:disabled {
     margin-top: 6px;
 }
 
-.spotlight-list-card {
+.canopy-list-card {
     padding: 2px 0px;
     border-radius: 10px;
 }

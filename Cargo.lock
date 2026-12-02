@@ -1967,6 +1967,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-canopy"
+version = "0.1.0"
+dependencies = [
+ "malus-de-common",
+ "tracing",
+]
+
+[[package]]
 name = "malus-de-clipboard"
 version = "0.1.0"
 dependencies = [
@@ -2176,14 +2184,6 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "zbus",
-]
-
-[[package]]
-name = "malus-de-spotlight"
-version = "0.1.0"
-dependencies = [
- "malus-de-common",
- "tracing",
 ]
 
 [[package]]

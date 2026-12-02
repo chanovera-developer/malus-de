@@ -41,7 +41,7 @@ const BUTTON_SIZE: f64 = 54.0;
 const GAP: f64 = 16.0;
 const SEPARATION_DURATION: Duration = Duration::from_millis(480);
 
-// Dimensiones lógicas del lienzo unificado de Spotlight en el compositor
+// Dimensiones lógicas del lienzo unificado de Canopy en el compositor
 pub const CANVAS_LOGICAL_W: i32 = 706;
 pub const CANVAS_LOGICAL_H: i32 = 540;
 pub const CONTENT_W: f64 = 650.0;
@@ -51,16 +51,16 @@ pub const MODE_BTN_SIZE: f64 = 48.0;
 pub const MODE_BTN_GAP: f64 = 8.0;
 pub const CARD_RADIUS: f64 = 30.0;
 pub const SQUIRCLE_EXPONENT: f64 = 4.2;
-pub const SPOTLIGHT_TOP_MARGIN: i32 = 160;
+pub const CANOPY_TOP_MARGIN: i32 = 160;
 
 #[derive(Debug, Clone)]
-pub struct SpotlightControlsTransition {
+pub struct CanopyControlsTransition {
     started_at: Instant,
     from: f64,
     to: f64,
 }
 
-impl SpotlightControlsTransition {
+impl CanopyControlsTransition {
     pub fn new(from: f64, to: f64, started_at: Instant) -> Self {
         Self {
             started_at,
@@ -180,7 +180,7 @@ pub fn is_spanish_session() -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpotlightMode {
+pub enum CanopyMode {
     Search,
     Applications,
     Files,
@@ -188,7 +188,7 @@ pub enum SpotlightMode {
     Clipboard,
 }
 
-impl SpotlightMode {
+impl CanopyMode {
     pub fn from_button_index(index: usize) -> Option<Self> {
         match index {
             0 => Some(Self::Applications),
@@ -332,7 +332,7 @@ pub enum ResultExecuteAction {
 }
 
 #[derive(Clone, Debug)]
-pub struct SpotlightRowItem {
+pub struct CanopyRowItem {
     pub title: String,
     pub subtitle: String,
     pub badge: String,
@@ -366,7 +366,7 @@ struct PersistedClipboardEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpotlightDragApp {
+pub struct CanopyDragApp {
     pub name: String,
     pub icon: String,
     pub command: String,
@@ -374,7 +374,7 @@ pub struct SpotlightDragApp {
     pub matchers: Vec<String>,
 }
 
-impl SpotlightDragApp {
+impl CanopyDragApp {
     pub fn from_desktop_entry(name: &str, icon: &str, exec: &str, desktop_file: &str) -> Self {
         let command = exec
             .split_whitespace()
@@ -422,8 +422,8 @@ impl SpotlightDragApp {
 }
 
 #[derive(Clone, Debug)]
-struct PendingSpotlightDrag {
-    app: SpotlightDragApp,
+struct PendingCanopyDrag {
+    app: CanopyDragApp,
     row_or_cell_index: usize,
     press_loc: Point<f64, Logical>,
     current_loc: Point<f64, Logical>,
@@ -431,14 +431,14 @@ struct PendingSpotlightDrag {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum SpotlightPointerReleaseOutcome {
+pub enum CanopyPointerReleaseOutcome {
     Consumed,
     PinToDock {
-        app: SpotlightDragApp,
+        app: CanopyDragApp,
         insert_at_dock_x: Option<i32>,
     },
     CreateDesktopShortcut {
-        app: SpotlightDragApp,
+        app: CanopyDragApp,
         drop_loc: Point<f64, Logical>,
     },
 }
@@ -460,11 +460,11 @@ pub struct DockPoofAnimation {
 
 const DOCK_POOF_DURATION: Duration = Duration::from_millis(380);
 
-pub struct SpotlightState {
+pub struct CanopyState {
     is_open: bool,
     active_output_name: Option<String>,
     pub query: String,
-    pub mode: SpotlightMode,
+    pub mode: CanopyMode,
     pub hover_transition: SmoothTransition,
     pub expand_transition: SmoothTransition,
     pub height_transition: SmoothTransition,
@@ -480,13 +480,13 @@ pub struct SpotlightState {
 
     pub apps: Vec<AppEntry>,
     pub files: Vec<FileEntry>,
-    reactive_index: ReactiveSpotlightIndex,
+    reactive_index: ReactiveCanopyIndex,
     applied_apps_version: u64,
     applied_files_version: u64,
     pub clipboard_items: Vec<(String, String)>,
     pub canopy_cfg: malus_de_common::config::CanopyConfig,
     icon_cache: HashMap<String, Option<ImageSurface>>,
-    pending_drag: Option<PendingSpotlightDrag>,
+    pending_drag: Option<PendingCanopyDrag>,
     last_dock_gap_preview: Option<i32>,
     dock_drag: Option<ActiveDockIconDrag>,
     dock_poof: Option<DockPoofAnimation>,
@@ -502,16 +502,16 @@ pub struct SpotlightState {
     last_render_signature: u64,
 }
 
-impl Default for SpotlightState {
+impl Default for CanopyState {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl SpotlightState {
+impl CanopyState {
     pub fn new() -> Self {
         let canopy_cfg = malus_de_common::config::CanopyConfig::load();
-        let reactive_index = ReactiveSpotlightIndex::start_default();
+        let reactive_index = ReactiveCanopyIndex::start_default();
         let (applied_apps_version, apps) = reactive_index.snapshot_apps();
         let (applied_files_version, files) = reactive_index.snapshot_files();
         let clipboard_items = load_clipboard_items(&canopy_cfg);
@@ -519,7 +519,7 @@ impl SpotlightState {
             is_open: false,
             active_output_name: None,
             query: String::new(),
-            mode: SpotlightMode::Search,
+            mode: CanopyMode::Search,
             hover_transition: SmoothTransition::settled(0.0),
             expand_transition: SmoothTransition::settled(0.0),
             height_transition: SmoothTransition::settled(CAPSULE_H),
@@ -666,13 +666,13 @@ impl SpotlightState {
         }
     }
 
-    /// Abre Spotlight reiniciando siempre a su estado compacto original:
+    /// Abre Canopy reiniciando siempre a su estado compacto original:
     /// solo la barra de entrada, sin botones laterales desplegados y sin modo/búsqueda previa.
     pub fn open(&mut self) {
         let now = Instant::now();
         self.is_open = true;
         self.query.clear();
-        self.mode = SpotlightMode::Search;
+        self.mode = CanopyMode::Search;
         self.hover_transition = SmoothTransition::settled(0.0);
         self.expand_transition = SmoothTransition::settled(0.0);
         self.height_transition = SmoothTransition::settled(CAPSULE_H);
@@ -713,7 +713,7 @@ impl SpotlightState {
             changed = true;
         }
         if changed {
-            let count = if self.mode == SpotlightMode::Applications {
+            let count = if self.mode == CanopyMode::Applications {
                 self.filtered_apps().len()
             } else {
                 self.current_rows().len()
@@ -748,7 +748,7 @@ impl SpotlightState {
         self.is_open = false;
         self.active_output_name = None;
         self.query.clear();
-        self.mode = SpotlightMode::Search;
+        self.mode = CanopyMode::Search;
         self.hover_transition = SmoothTransition::settled(0.0);
         self.expand_transition = SmoothTransition::settled(0.0);
         self.height_transition = SmoothTransition::settled(CAPSULE_H);
@@ -783,7 +783,7 @@ impl SpotlightState {
     }
 
     pub fn is_expanded(&self) -> bool {
-        self.mode != SpotlightMode::Search
+        self.mode != CanopyMode::Search
             || !self.query.trim().is_empty()
             || self.active_template.is_some()
     }
@@ -793,7 +793,7 @@ impl SpotlightState {
         output_geo: Rectangle<i32, Logical>,
     ) -> Rectangle<i32, Logical> {
         let x = output_geo.loc.x + ((output_geo.size.w - CANVAS_LOGICAL_W) / 2).max(0);
-        let y = output_geo.loc.y + SPOTLIGHT_TOP_MARGIN.min((output_geo.size.h / 5).max(80));
+        let y = output_geo.loc.y + CANOPY_TOP_MARGIN.min((output_geo.size.h / 5).max(80));
         Rectangle::new((x, y).into(), (CANVAS_LOGICAL_W, CANVAS_LOGICAL_H).into())
     }
 
@@ -845,7 +845,7 @@ impl SpotlightState {
 
         let target_h = if !expanded {
             CAPSULE_H
-        } else if self.mode == SpotlightMode::Applications {
+        } else if self.mode == CanopyMode::Applications {
             let apps = self.filtered_apps();
             let rows = apps.len().div_ceil(5).clamp(1, 3);
             (116.0 + rows as f64 * 98.0 + 18.0).clamp(220.0, 430.0)
@@ -959,7 +959,7 @@ impl SpotlightState {
                 && ly <= content_bottom
             {
                 let rel_y = ly - content_top + self.scroll_offset;
-                if self.mode == SpotlightMode::Applications {
+                if self.mode == CanopyMode::Applications {
                     let col_w = (CONTENT_W - 36.0) / 5.0;
                     let col = ((lx - (GUTTER + 18.0)) / col_w).floor() as isize;
                     let row = (rel_y / 98.0).floor() as isize;
@@ -990,7 +990,7 @@ impl SpotlightState {
     }
 
     /// Procesa un clic izquierdo del ratón.
-    /// Devuelve `true` si el clic ocurrió dentro de Spotlight (o si Spotlight estaba abierto y lo consumió/cerró).
+    /// Devuelve `true` si el clic ocurrió dentro de Canopy (o si Canopy estaba abierto y lo consumió/cerró).
     pub fn handle_pointer_button(
         &mut self,
         output_geo: Rectangle<i32, Logical>,
@@ -1029,7 +1029,7 @@ impl SpotlightState {
                     let dy = ly - *cy;
                     if dx * dx + dy * dy <= (r + 3.0) * (r + 3.0) {
                         if button_code == 0x110 {
-                            if let Some(target_mode) = SpotlightMode::from_button_index(i) {
+                            if let Some(target_mode) = CanopyMode::from_button_index(i) {
                                 self.set_mode(target_mode, now);
                             }
                         }
@@ -1044,7 +1044,7 @@ impl SpotlightState {
                 return true;
             }
 
-            // Clic fuera de Spotlight -> cerrar
+            // Clic fuera de Canopy -> cerrar
             self.close();
             return false;
         }
@@ -1083,16 +1083,16 @@ impl SpotlightState {
         // Comprobar presión en un elemento de la cuadrícula de aplicaciones o fila de resultados
         if let Some(idx) = self.hovered_row {
             self.selected_index = idx;
-            if self.mode == SpotlightMode::Applications {
+            if self.mode == CanopyMode::Applications {
                 let apps = self.filtered_apps();
                 if let Some(app) = apps.get(idx) {
-                    let drag_app = SpotlightDragApp::from_desktop_entry(
+                    let drag_app = CanopyDragApp::from_desktop_entry(
                         &app.name,
                         &app.icon,
                         &app.exec,
                         &app.desktop_file,
                     );
-                    self.pending_drag = Some(PendingSpotlightDrag {
+                    self.pending_drag = Some(PendingCanopyDrag {
                         app: drag_app,
                         row_or_cell_index: idx,
                         press_loc: pointer_loc,
@@ -1113,13 +1113,13 @@ impl SpotlightState {
                             RowIconKind::App(ref icon_name) => icon_name.as_str(),
                             _ => "application-x-executable",
                         };
-                        let drag_app = SpotlightDragApp::from_desktop_entry(
+                        let drag_app = CanopyDragApp::from_desktop_entry(
                             &row.title,
                             icon,
                             exec,
                             desktop_file,
                         );
-                        self.pending_drag = Some(PendingSpotlightDrag {
+                        self.pending_drag = Some(PendingCanopyDrag {
                             app: drag_app,
                             row_or_cell_index: idx,
                             press_loc: pointer_loc,
@@ -1137,14 +1137,14 @@ impl SpotlightState {
         true
     }
 
-    /// Procesa la liberación del botón izquierdo cuando hay un clic o arrastre de aplicación pendiente en Spotlight.
+    /// Procesa la liberación del botón izquierdo cuando hay un clic o arrastre de aplicación pendiente en Canopy.
     pub fn handle_pointer_button_release(
         &mut self,
         output_geo: Rectangle<i32, Logical>,
         pointer_loc: Point<f64, Logical>,
         button_code: u32,
         dock_geo: Option<Rectangle<i32, Logical>>,
-    ) -> Option<SpotlightPointerReleaseOutcome> {
+    ) -> Option<CanopyPointerReleaseOutcome> {
         if !self.is_open || button_code != 0x110 {
             self.pending_drag = None;
             self.last_dock_gap_preview = None;
@@ -1155,7 +1155,7 @@ impl SpotlightState {
         if !pending.active {
             self.selected_index = pending.row_or_cell_index;
             self.activate_selected(Instant::now());
-            return Some(SpotlightPointerReleaseOutcome::Consumed);
+            return Some(CanopyPointerReleaseOutcome::Consumed);
         }
 
         if let Some(dgeo) = dock_geo {
@@ -1168,7 +1168,7 @@ impl SpotlightState {
             if over_dock {
                 let dock_x = (pointer_loc.x.round() as i32) - dgeo.loc.x;
                 self.close();
-                return Some(SpotlightPointerReleaseOutcome::PinToDock {
+                return Some(CanopyPointerReleaseOutcome::PinToDock {
                     app: pending.app,
                     insert_at_dock_x: Some(dock_x),
                 });
@@ -1179,7 +1179,7 @@ impl SpotlightState {
         if pointer_loc.y >= bottom_strip_top {
             let insert_at_dock_x = dock_geo.map(|dgeo| (pointer_loc.x.round() as i32) - dgeo.loc.x);
             self.close();
-            return Some(SpotlightPointerReleaseOutcome::PinToDock {
+            return Some(CanopyPointerReleaseOutcome::PinToDock {
                 app: pending.app,
                 insert_at_dock_x,
             });
@@ -1202,20 +1202,20 @@ impl SpotlightState {
         let inside_card = lx >= cap_x && lx <= cap_x + cap_w && ly >= cap_y && ly <= cap_y + cap_h;
         if !inside_card {
             self.close();
-            return Some(SpotlightPointerReleaseOutcome::CreateDesktopShortcut {
+            return Some(CanopyPointerReleaseOutcome::CreateDesktopShortcut {
                 app: pending.app,
                 drop_loc: pointer_loc,
             });
         }
 
-        Some(SpotlightPointerReleaseOutcome::Consumed)
+        Some(CanopyPointerReleaseOutcome::Consumed)
     }
 
     pub fn handle_scroll(&mut self, vertical_delta: f64) -> bool {
         if !self.is_open || !self.is_expanded() {
             return false;
         }
-        let max_scroll = if self.mode == SpotlightMode::Applications {
+        let max_scroll = if self.mode == CanopyMode::Applications {
             let rows = self.filtered_apps().len().div_ceil(5);
             ((rows as f64) * 98.0 - 290.0).max(0.0)
         } else {
@@ -1226,17 +1226,17 @@ impl SpotlightState {
         true
     }
 
-    pub fn set_mode(&mut self, mode: SpotlightMode, now: Instant) {
+    pub fn set_mode(&mut self, mode: CanopyMode, now: Instant) {
         self.mode = mode;
         self.active_filter = 0;
         self.selected_index = 0;
         self.scroll_offset = 0.0;
         self.hovered_button = None;
         self.active_template = None;
-        if mode == SpotlightMode::Clipboard {
+        if mode == CanopyMode::Clipboard {
             self.canopy_cfg = malus_de_common::config::CanopyConfig::load();
             self.clipboard_items = load_clipboard_items(&self.canopy_cfg);
-        } else if matches!(mode, SpotlightMode::Files | SpotlightMode::Applications) {
+        } else if matches!(mode, CanopyMode::Files | CanopyMode::Applications) {
             self.poll_reactive_updates();
         }
         self.sync_transitions(now);
@@ -1244,7 +1244,7 @@ impl SpotlightState {
 
     pub fn reset_to_compact_search(&mut self, now: Instant) {
         self.query.clear();
-        self.mode = SpotlightMode::Search;
+        self.mode = CanopyMode::Search;
         self.active_filter = 0;
         self.selected_index = 0;
         self.scroll_offset = 0.0;
@@ -1261,7 +1261,7 @@ impl SpotlightState {
         let now = Instant::now();
         let raw = sym.raw();
 
-        // Escape progresivo: si hay plantilla, modo o texto activo, vuelve a la cápsula compacta; si ya está compacta, cierra Spotlight
+        // Escape progresivo: si hay plantilla, modo o texto activo, vuelve a la cápsula compacta; si ya está compacta, cierra Canopy
         if raw == keysyms::KEY_Escape {
             if self.active_template.is_some() {
                 self.active_template = None;
@@ -1278,34 +1278,34 @@ impl SpotlightState {
         if modifiers.logo || modifiers.ctrl {
             match raw {
                 keysyms::KEY_1 => {
-                    if self.mode == SpotlightMode::Applications {
+                    if self.mode == CanopyMode::Applications {
                         self.reset_to_compact_search(now);
                     } else {
-                        self.set_mode(SpotlightMode::Applications, now);
+                        self.set_mode(CanopyMode::Applications, now);
                     }
                     return true;
                 }
                 keysyms::KEY_2 => {
-                    if self.mode == SpotlightMode::Files {
+                    if self.mode == CanopyMode::Files {
                         self.reset_to_compact_search(now);
                     } else {
-                        self.set_mode(SpotlightMode::Files, now);
+                        self.set_mode(CanopyMode::Files, now);
                     }
                     return true;
                 }
                 keysyms::KEY_3 => {
-                    if self.mode == SpotlightMode::Actions {
+                    if self.mode == CanopyMode::Actions {
                         self.reset_to_compact_search(now);
                     } else {
-                        self.set_mode(SpotlightMode::Actions, now);
+                        self.set_mode(CanopyMode::Actions, now);
                     }
                     return true;
                 }
                 keysyms::KEY_4 => {
-                    if self.mode == SpotlightMode::Clipboard {
+                    if self.mode == CanopyMode::Clipboard {
                         self.reset_to_compact_search(now);
                     } else {
-                        self.set_mode(SpotlightMode::Clipboard, now);
+                        self.set_mode(CanopyMode::Clipboard, now);
                     }
                     return true;
                 }
@@ -1361,7 +1361,7 @@ impl SpotlightState {
                 self.selected_index = 0;
                 self.scroll_offset = 0.0;
                 self.sync_transitions(now);
-            } else if self.mode != SpotlightMode::Search {
+            } else if self.mode != CanopyMode::Search {
                 self.reset_to_compact_search(now);
             }
             return true;
@@ -1377,7 +1377,7 @@ impl SpotlightState {
             return true;
         }
         if raw == keysyms::KEY_Right {
-            if self.mode == SpotlightMode::Applications {
+            if self.mode == CanopyMode::Applications {
                 self.move_selection(1);
                 return true;
             }
@@ -1388,7 +1388,7 @@ impl SpotlightState {
                 return true;
             }
         }
-        if raw == keysyms::KEY_Left && self.mode == SpotlightMode::Applications {
+        if raw == keysyms::KEY_Left && self.mode == CanopyMode::Applications {
             self.move_selection(-1);
             return true;
         }
@@ -1416,7 +1416,7 @@ impl SpotlightState {
     }
 
     fn move_selection(&mut self, delta: isize) {
-        if self.mode == SpotlightMode::Applications {
+        if self.mode == CanopyMode::Applications {
             let count = self.filtered_apps().len();
             if count == 0 {
                 self.selected_index = 0;
@@ -1460,7 +1460,7 @@ impl SpotlightState {
             return;
         }
 
-        if self.mode == SpotlightMode::Applications {
+        if self.mode == CanopyMode::Applications {
             let apps = self.filtered_apps();
             if let Some(app) = apps.get(self.selected_index) {
                 launch_desktop_app(&app.desktop_file, &app.exec);
@@ -1535,7 +1535,7 @@ impl SpotlightState {
     }
 
     pub fn inline_autocomplete(&self) -> Option<String> {
-        if self.mode != SpotlightMode::Search || self.active_template.is_some() {
+        if self.mode != CanopyMode::Search || self.active_template.is_some() {
             return None;
         }
         let q = self.query.trim();
@@ -1601,12 +1601,12 @@ impl SpotlightState {
             .collect()
     }
 
-    pub fn current_rows(&self) -> Vec<SpotlightRowItem> {
+    pub fn current_rows(&self) -> Vec<CanopyRowItem> {
         let q = self.query.trim().to_lowercase();
 
         match self.mode {
-            SpotlightMode::Applications => Vec::new(),
-            SpotlightMode::Files => self
+            CanopyMode::Applications => Vec::new(),
+            CanopyMode::Files => self
                 .files
                 .iter()
                 .filter(|f| {
@@ -1642,7 +1642,7 @@ impl SpotlightState {
                     }
                 })
                 .take(24)
-                .map(|f| SpotlightRowItem {
+                .map(|f| CanopyRowItem {
                     title: f.name.clone(),
                     subtitle: f.display_path.clone(),
                     badge: f.extension.to_uppercase(),
@@ -1650,7 +1650,7 @@ impl SpotlightState {
                     action: ResultExecuteAction::OpenFile(f.path.clone()),
                 })
                 .collect(),
-            SpotlightMode::Actions => builtin_actions()
+            CanopyMode::Actions => builtin_actions()
                 .into_iter()
                 .filter(|(title, subtitle, category_id, keywords, _)| {
                     let matches_q = q.is_empty()
@@ -1672,7 +1672,7 @@ impl SpotlightState {
                         "desktop" => t("compositor.canopy.chip_desktop"),
                         _ => category_id,
                     };
-                    SpotlightRowItem {
+                    CanopyRowItem {
                         title: title.to_string(),
                         subtitle: subtitle.to_string(),
                         badge: badge.to_string(),
@@ -1681,7 +1681,7 @@ impl SpotlightState {
                     }
                 })
                 .collect(),
-            SpotlightMode::Clipboard => self
+            CanopyMode::Clipboard => self
                 .clipboard_items
                 .iter()
                 .filter(|(preview, full)| {
@@ -1694,7 +1694,7 @@ impl SpotlightState {
                     };
                     matches_q && matches_chip
                 })
-                .map(|(preview, full)| SpotlightRowItem {
+                .map(|(preview, full)| CanopyRowItem {
                     title: preview.clone(),
                     subtitle: t("compositor.canopy.clipboard_subtitle").to_string(),
                     badge: t("compositor.canopy.badge_clipboard").to_string(),
@@ -1702,7 +1702,7 @@ impl SpotlightState {
                     action: ResultExecuteAction::CopyText(full.clone()),
                 })
                 .collect(),
-            SpotlightMode::Search => {
+            CanopyMode::Search => {
                 let mut items = Vec::new();
                 if q.is_empty() {
                     return items;
@@ -1710,7 +1710,7 @@ impl SpotlightState {
 
                 if self.active_filter == 0 {
                     if let Some(calc) = try_calculate(&self.query) {
-                        items.push(SpotlightRowItem {
+                        items.push(CanopyRowItem {
                             title: format!("= {calc}"),
                             subtitle: tf(
                                 "compositor.canopy.calc_subtitle",
@@ -1736,7 +1736,7 @@ impl SpotlightState {
                         })
                         .take(6)
                     {
-                        items.push(SpotlightRowItem {
+                        items.push(CanopyRowItem {
                             title: app.name.clone(),
                             subtitle: if app.comment.is_empty() {
                                 t("compositor.canopy.app_subtitle_fallback").to_string()
@@ -1759,7 +1759,7 @@ impl SpotlightState {
                             || subtitle.to_lowercase().contains(&q)
                             || keywords.iter().any(|k| k.contains(&q))
                         {
-                            items.push(SpotlightRowItem {
+                            items.push(CanopyRowItem {
                                 title: title.to_string(),
                                 subtitle: subtitle.to_string(),
                                 badge: t("compositor.canopy.badge_action").to_string(),
@@ -1787,7 +1787,7 @@ impl SpotlightState {
                         })
                         .take(5)
                     {
-                        items.push(SpotlightRowItem {
+                        items.push(CanopyRowItem {
                             title: f.name.clone(),
                             subtitle: f.display_path.clone(),
                             badge: f.extension.to_uppercase(),
@@ -2022,7 +2022,7 @@ impl SpotlightState {
             .ok();
         }
 
-        // 2. Arrastre activo desde Spotlight o desde el Dock
+        // 2. Arrastre activo desde Canopy o desde el Dock
         let (app_name, app_icon, current_loc, from_dock) =
             if let Some(drag) = self.pending_drag.as_ref().filter(|d| d.active) {
                 (
@@ -2470,9 +2470,9 @@ impl SpotlightState {
         }
 
         // Vista previa al hacer hover sobre uno de los 4 botones circulares
-        if self.query.is_empty() && self.mode == SpotlightMode::Search {
+        if self.query.is_empty() && self.mode == CanopyMode::Search {
             if let Some(btn_idx) = self.hovered_button {
-                if let Some(preview_mode) = SpotlightMode::from_button_index(btn_idx) {
+                if let Some(preview_mode) = CanopyMode::from_button_index(btn_idx) {
                     ctx.set_source_rgba(fg_main[0], fg_main[1], fg_main[2], 0.92);
                     ctx.move_to(text_x, text_y);
                     let _ = ctx.show_text(preview_mode.title());
@@ -2608,7 +2608,7 @@ impl SpotlightState {
         ctx.rectangle(cap_x + 10.0, content_top, cap_w - 20.0, content_h);
         ctx.clip();
 
-        if self.mode == SpotlightMode::Applications {
+        if self.mode == CanopyMode::Applications {
             let apps = self.filtered_apps();
             if apps.is_empty() {
                 draw_empty_state(
@@ -3027,7 +3027,7 @@ fn path_squircle_rect(ctx: &Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     path_superellipse_rect(ctx, x, y, w, h, r, SQUIRCLE_EXPONENT);
 }
 
-/// Traza la silueta principal de Spotlight interpolando suavemente desde cápsula semicircular
+/// Traza la silueta principal de Canopy interpolando suavemente desde cápsula semicircular
 /// (`expand_t == 0.0`, `exponent = 2.0`) hasta tarjeta squircle macOS (`expand_t > 0.0`, `exponent = 4.2`).
 fn path_card_shape(ctx: &Context, x: f64, y: f64, w: f64, h: f64, r: f64, expand_t: f64) {
     let t = expand_t.clamp(0.0, 1.0);
@@ -3445,7 +3445,7 @@ fn execute_template_action(tpl: &ActionTemplateState) {
             };
             let dir = home.join(folder_name);
             let _ = fs::create_dir_all(&dir);
-            let file_path = dir.join("Spotlight-Notes.md");
+            let file_path = dir.join("Canopy-Notes.md");
             let entry = format!("- {}\n", tpl.field1_value.trim());
             let mut existing = fs::read_to_string(&file_path).unwrap_or_default();
             existing.push_str(&entry);
@@ -3600,13 +3600,13 @@ struct WatchRole {
     is_ancestor: bool,
 }
 
-struct ReactiveSpotlightIndex {
+struct ReactiveCanopyIndex {
     shared: Arc<SharedReactiveIndex>,
     wake_fd: Option<Arc<OwnedFd>>,
     worker: Option<JoinHandle<()>>,
 }
 
-impl ReactiveSpotlightIndex {
+impl ReactiveCanopyIndex {
     fn start_default() -> Self {
         Self::start_with_dirs(
             default_application_dirs(),
@@ -3728,7 +3728,7 @@ impl ReactiveSpotlightIndex {
     }
 }
 
-impl Drop for ReactiveSpotlightIndex {
+impl Drop for ReactiveCanopyIndex {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
         if let Some(ref wake_fd) = self.wake_fd {
@@ -4412,9 +4412,9 @@ pub fn render_controls(
     background_rgb: [f32; 3],
 ) -> Result<(), String> {
     let mut surface = ImageSurface::create(Format::ARgb32, WIDTH, HEIGHT)
-        .map_err(|error| format!("No se pudo crear el buffer Cairo de Spotlight: {error}"))?;
+        .map_err(|error| format!("No se pudo crear el buffer Cairo de Canopy: {error}"))?;
     let context = Context::new(&surface)
-        .map_err(|error| format!("No se pudo crear el contexto Cairo de Spotlight: {error}"))?;
+        .map_err(|error| format!("No se pudo crear el contexto Cairo de Canopy: {error}"))?;
     context.set_operator(Operator::Source);
     context.set_source_rgba(0.0, 0.0, 0.0, 0.0);
     context.paint().map_err(|error| error.to_string())?;
@@ -4497,14 +4497,14 @@ pub fn render_controls(
     surface.flush();
     let pixels = surface
         .data()
-        .map_err(|error| format!("No se pudo leer el buffer Cairo de Spotlight: {error}"))?;
+        .map_err(|error| format!("No se pudo leer el buffer Cairo de Canopy: {error}"))?;
     let mut render_context = buffer.render();
     render_context
         .draw(|destination| {
             destination.copy_from_slice(&pixels);
             Ok::<_, ()>(vec![Rectangle::from_size((WIDTH, HEIGHT).into())])
         })
-        .map_err(|_| "No se pudo actualizar el buffer visual de Spotlight".to_string())
+        .map_err(|_| "No se pudo actualizar el buffer visual de Canopy".to_string())
 }
 
 fn draw_liquid_bridge(
@@ -4625,10 +4625,10 @@ mod tests {
     #[test]
     fn transition_preserves_its_current_progress_when_retargeted() {
         let started_at = Instant::now();
-        let transition = SpotlightControlsTransition::new(0.0, 1.0, started_at);
+        let transition = CanopyControlsTransition::new(0.0, 1.0, started_at);
         let midpoint = started_at + SEPARATION_DURATION / 2;
         let current_progress = transition.progress_at(midpoint);
-        let returning = SpotlightControlsTransition::new(current_progress, 0.0, midpoint);
+        let returning = CanopyControlsTransition::new(current_progress, 0.0, midpoint);
 
         assert_eq!(transition.progress_at(started_at), 0.0);
         assert_eq!(
@@ -4639,45 +4639,45 @@ mod tests {
     }
 
     #[test]
-    fn spotlight_resets_to_compact_initial_state_when_reopened() {
-        let mut spotlight = SpotlightState::new();
+    fn canopy_resets_to_compact_initial_state_when_reopened() {
+        let mut canopy = CanopyState::new();
         let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
-        spotlight.open();
-        assert!(spotlight.is_open());
-        assert_eq!(spotlight.mode, SpotlightMode::Search);
-        assert!(spotlight.query.is_empty());
-        assert_eq!(spotlight.hover_transition.value_at(Instant::now()), 0.0);
+        canopy.open();
+        assert!(canopy.is_open());
+        assert_eq!(canopy.mode, CanopyMode::Search);
+        assert!(canopy.query.is_empty());
+        assert_eq!(canopy.hover_transition.value_at(Instant::now()), 0.0);
 
         // Simular hover sobre la cápsula y seleccionar un modo
-        let canvas = spotlight.canvas_logical_rect(output_geo);
-        spotlight.update_pointer_motion(
+        let canvas = canopy.canvas_logical_rect(output_geo);
+        canopy.update_pointer_motion(
             output_geo,
             Point::from((canvas.loc.x as f64 + 320.0, canvas.loc.y as f64 + 50.0)),
         );
-        assert_eq!(spotlight.hover_transition.target(), 1.0);
-        spotlight.set_mode(SpotlightMode::Applications, Instant::now());
-        spotlight.query.push_str("term");
-        assert!(spotlight.is_expanded());
+        assert_eq!(canopy.hover_transition.target(), 1.0);
+        canopy.set_mode(CanopyMode::Applications, Instant::now());
+        canopy.query.push_str("term");
+        assert!(canopy.is_expanded());
 
         // Cerrar y volver a abrir debe regresar exactamente a su estado original
-        spotlight.close();
-        assert!(!spotlight.is_open());
-        spotlight.open();
-        assert!(spotlight.is_open());
-        assert!(!spotlight.is_expanded());
-        assert_eq!(spotlight.mode, SpotlightMode::Search);
-        assert!(spotlight.query.is_empty());
-        assert_eq!(spotlight.hover_transition.value_at(Instant::now()), 0.0);
-        assert_eq!(spotlight.hover_transition.target(), 0.0);
-        assert_eq!(spotlight.hovered_button, None);
+        canopy.close();
+        assert!(!canopy.is_open());
+        canopy.open();
+        assert!(canopy.is_open());
+        assert!(!canopy.is_expanded());
+        assert_eq!(canopy.mode, CanopyMode::Search);
+        assert!(canopy.query.is_empty());
+        assert_eq!(canopy.hover_transition.value_at(Instant::now()), 0.0);
+        assert_eq!(canopy.hover_transition.target(), 0.0);
+        assert_eq!(canopy.hovered_button, None);
     }
 
     #[test]
     fn mask_is_strictly_zero_outside_capsule_when_buttons_are_retracted() {
-        let mut spotlight = SpotlightState::new();
+        let mut canopy = CanopyState::new();
         let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
-        spotlight.open();
-        let (_, mask_opt, (mw, mh), _) = spotlight
+        canopy.open();
+        let (_, mask_opt, (mw, mh), _) = canopy
             .prepare_frame(output_geo, 1.0, true)
             .expect("frame prepared");
         let mask = mask_opt.expect("initial mask");
@@ -4699,11 +4699,11 @@ mod tests {
     }
 
     #[test]
-    fn spotlight_splits_on_hover_without_growing_total_width() {
-        let spotlight = SpotlightState::new();
-        let (x0, _, w0, _, _) = spotlight.capsule_rect_at(0.0, 0.0, CAPSULE_H);
-        let (x1, _, w1, _, _) = spotlight.capsule_rect_at(1.0, 0.0, CAPSULE_H);
-        let centers_hovered = spotlight.mode_button_centers_at(1.0, 0.0);
+    fn canopy_splits_on_hover_without_growing_total_width() {
+        let canopy = CanopyState::new();
+        let (x0, _, w0, _, _) = canopy.capsule_rect_at(0.0, 0.0, CAPSULE_H);
+        let (x1, _, w1, _, _) = canopy.capsule_rect_at(1.0, 0.0, CAPSULE_H);
+        let centers_hovered = canopy.mode_button_centers_at(1.0, 0.0);
         let last_btn_right = centers_hovered[3].0 + centers_hovered[3].2;
 
         assert_eq!(x0, GUTTER);
@@ -4715,23 +4715,23 @@ mod tests {
     }
 
     #[test]
-    fn spotlight_only_renders_on_target_output() {
-        let mut spotlight = SpotlightState::new();
-        spotlight.open_on_output(Some("DP-1".to_string()));
-        assert!(spotlight.should_render_on_output("DP-1"));
-        assert!(!spotlight.should_render_on_output("HDMI-A-1"));
-        spotlight.close();
-        assert!(!spotlight.should_render_on_output("DP-1"));
+    fn canopy_only_renders_on_target_output() {
+        let mut canopy = CanopyState::new();
+        canopy.open_on_output(Some("DP-1".to_string()));
+        assert!(canopy.should_render_on_output("DP-1"));
+        assert!(!canopy.should_render_on_output("HDMI-A-1"));
+        canopy.close();
+        assert!(!canopy.should_render_on_output("DP-1"));
     }
 
     #[test]
-    fn spotlight_dragging_app_onto_dock_returns_pin_outcome() {
-        let mut spotlight = SpotlightState::new();
+    fn canopy_dragging_app_onto_dock_returns_pin_outcome() {
+        let mut canopy = CanopyState::new();
         let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
         let dock_geo = Rectangle::new((660, 1004).into(), (600, 68).into());
 
-        spotlight.open();
-        spotlight.apps = vec![AppEntry {
+        canopy.open();
+        canopy.apps = vec![AppEntry {
             name: "Antigravity".to_string(),
             exec: "/usr/share/antigravity/antigravity %F".to_string(),
             desktop_file: "/usr/share/applications/antigravity-ide.desktop".to_string(),
@@ -4740,37 +4740,37 @@ mod tests {
             categories: "Development;IDE;".to_string(),
             search_terms: "antigravity ide".to_string(),
         }];
-        spotlight.set_mode(SpotlightMode::Applications, Instant::now());
-        spotlight.hovered_row = Some(0);
+        canopy.set_mode(CanopyMode::Applications, Instant::now());
+        canopy.hovered_row = Some(0);
 
-        let canvas = spotlight.canvas_logical_rect(output_geo);
+        let canvas = canopy.canvas_logical_rect(output_geo);
         let press_pt = Point::from((canvas.loc.x as f64 + 60.0, canvas.loc.y as f64 + 160.0));
-        assert!(spotlight.handle_pointer_button(output_geo, press_pt, 0x110));
-        assert!(spotlight.is_open());
-        assert!(!spotlight.is_dragging_app());
+        assert!(canopy.handle_pointer_button(output_geo, press_pt, 0x110));
+        assert!(canopy.is_open());
+        assert!(!canopy.is_dragging_app());
 
         // Arrastrar hacia el Dock
         let drop_pt = Point::from((840.0, 1030.0));
-        spotlight.update_pointer_motion(output_geo, drop_pt);
-        assert!(spotlight.is_dragging_app());
+        canopy.update_pointer_motion(output_geo, drop_pt);
+        assert!(canopy.is_dragging_app());
         assert_eq!(
-            spotlight.compute_dock_hover_gap(output_geo, drop_pt, Some(dock_geo)),
+            canopy.compute_dock_hover_gap(output_geo, drop_pt, Some(dock_geo)),
             Some(180)
         );
 
         let outside_pt = Point::from((300.0, 500.0));
         assert_eq!(
-            spotlight.compute_dock_hover_gap(output_geo, outside_pt, Some(dock_geo)),
+            canopy.compute_dock_hover_gap(output_geo, outside_pt, Some(dock_geo)),
             None
         );
 
-        let outcome = spotlight
+        let outcome = canopy
             .handle_pointer_button_release(output_geo, drop_pt, 0x110, Some(dock_geo))
             .expect("outcome on release");
         assert_eq!(
             outcome,
-            SpotlightPointerReleaseOutcome::PinToDock {
-                app: SpotlightDragApp {
+            CanopyPointerReleaseOutcome::PinToDock {
+                app: CanopyDragApp {
                     name: "Antigravity".to_string(),
                     icon: "antigravity".to_string(),
                     command: "/usr/share/antigravity/antigravity".to_string(),
@@ -4780,11 +4780,11 @@ mod tests {
                 insert_at_dock_x: Some(180),
             }
         );
-        assert!(!spotlight.is_open());
+        assert!(!canopy.is_open());
 
-        // Arrastrar hacia el escritorio (fuera de la tarjeta de Spotlight y fuera del Dock)
-        spotlight.open_on_output(None);
-        spotlight.apps = vec![AppEntry {
+        // Arrastrar hacia el escritorio (fuera de la tarjeta de Canopy y fuera del Dock)
+        canopy.open_on_output(None);
+        canopy.apps = vec![AppEntry {
             name: "Antigravity".to_string(),
             exec: "/usr/share/antigravity/antigravity".to_string(),
             desktop_file: "/usr/share/applications/antigravity-ide.desktop".to_string(),
@@ -4793,19 +4793,19 @@ mod tests {
             categories: "Development;IDE;".to_string(),
             search_terms: "antigravity ide".to_string(),
         }];
-        spotlight.set_mode(SpotlightMode::Applications, Instant::now());
-        spotlight.hovered_row = Some(0);
-        assert!(spotlight.handle_pointer_button(output_geo, press_pt, 0x110));
+        canopy.set_mode(CanopyMode::Applications, Instant::now());
+        canopy.hovered_row = Some(0);
+        assert!(canopy.handle_pointer_button(output_geo, press_pt, 0x110));
         let desktop_pt = Point::from((220.0, 260.0));
-        spotlight.update_pointer_motion(output_geo, desktop_pt);
-        assert!(spotlight.is_dragging_app());
-        let desktop_outcome = spotlight
+        canopy.update_pointer_motion(output_geo, desktop_pt);
+        assert!(canopy.is_dragging_app());
+        let desktop_outcome = canopy
             .handle_pointer_button_release(output_geo, desktop_pt, 0x110, Some(dock_geo))
             .expect("desktop drop outcome");
         assert_eq!(
             desktop_outcome,
-            SpotlightPointerReleaseOutcome::CreateDesktopShortcut {
-                app: SpotlightDragApp {
+            CanopyPointerReleaseOutcome::CreateDesktopShortcut {
+                app: CanopyDragApp {
                     name: "Antigravity".to_string(),
                     icon: "antigravity".to_string(),
                     command: "/usr/share/antigravity/antigravity".to_string(),
@@ -4815,25 +4815,25 @@ mod tests {
                 drop_loc: desktop_pt,
             }
         );
-        assert!(!spotlight.is_open());
+        assert!(!canopy.is_open());
     }
 
     #[test]
     fn dock_icon_drag_and_poof_lifecycle() {
-        let mut spotlight = SpotlightState::new();
-        assert!(!spotlight.has_active_drag_or_poof());
+        let mut canopy = CanopyState::new();
+        assert!(!canopy.has_active_drag_or_poof());
 
-        spotlight.start_dock_icon_drag(
+        canopy.start_dock_icon_drag(
             "Archivos".to_string(),
             "org.gnome.Nautilus".to_string(),
             Point::from((600.0, 1020.0)),
         );
-        assert!(spotlight.has_active_drag_or_poof());
+        assert!(canopy.has_active_drag_or_poof());
 
-        spotlight.update_dock_drag_location(Point::from((620.0, 820.0)));
-        spotlight.end_dock_icon_drag(true, Some(Point::from((620.0, 820.0))));
+        canopy.update_dock_drag_location(Point::from((620.0, 820.0)));
+        canopy.end_dock_icon_drag(true, Some(Point::from((620.0, 820.0))));
         assert!(
-            spotlight.has_active_drag_or_poof(),
+            canopy.has_active_drag_or_poof(),
             "Al soltar fuera del Dock debe quedar activa la animación Poof"
         );
 
@@ -4862,7 +4862,7 @@ mod tests {
         fs::create_dir_all(&app_dir).unwrap();
         fs::create_dir_all(&file_dir).unwrap();
 
-        let indexer = ReactiveSpotlightIndex::start_with_dirs(
+        let indexer = ReactiveCanopyIndex::start_with_dirs(
             vec![app_dir.clone(), late_flatpak_dir.clone()],
             vec![file_dir.clone()],
             Duration::from_millis(25),

@@ -23,6 +23,7 @@ impl PathBar {
         let container = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Automatic)
             .vscrollbar_policy(PolicyType::Never)
+            .propagate_natural_height(true)
             .css_classes(["branches-pathbar"])
             .child(&hbox)
             .build();
@@ -36,6 +37,25 @@ impl PathBar {
 
     pub fn widget(&self) -> &ScrolledWindow {
         &self.container
+    }
+
+    pub fn update_virtual(&self, title: &str, icon_name: &str) {
+        while let Some(child) = self.hbox.first_child() {
+            self.hbox.remove(&child);
+        }
+        let btn_box = GtkBox::new(Orientation::Horizontal, 4);
+        let icon = Image::from_icon_name(icon_name);
+        icon.set_pixel_size(12);
+        btn_box.append(&icon);
+        let label = Label::new(Some(title));
+        btn_box.append(&label);
+
+        let btn = Button::builder()
+            .css_classes(["branches-crumb-btn"])
+            .sensitive(false)
+            .child(&btn_box)
+            .build();
+        self.hbox.append(&btn);
     }
 
     pub fn update_path(&self, path: &Path) {

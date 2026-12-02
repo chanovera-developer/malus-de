@@ -388,12 +388,12 @@ pub fn run_winit() -> Result<()> {
                                     return FilterResult::Intercept(());
                                 }
 
-                                // 1. Atajos para alternar Spotlight:
+                                // 1. Atajos para alternar Canopy:
                                 // Super + Espacio (macOS nativo), Alt + Espacio, Ctrl + Espacio, Super + K
                                 if (is_space && (has_super || has_alt || has_ctrl)) || (is_k && has_super) {
-                                    info!("🔍 Atajo de Spotlight detectado (Super={}, Alt={}, Ctrl={}): alternando...",
+                                    info!("🔍 Atajo de Canopy detectado (Super={}, Alt={}, Ctrl={}): alternando...",
                                         has_super, has_alt, has_ctrl);
-                                    state.toggle_spotlight();
+                                    state.toggle_canopy();
                                     return FilterResult::Intercept(());
                                 }
 
@@ -404,8 +404,8 @@ pub fn run_winit() -> Result<()> {
                                     return FilterResult::Intercept(());
                                 }
 
-                                if state.spotlight.is_open() {
-                                    state.spotlight.handle_key_press(sym, *modifiers);
+                                if state.canopy.is_open() {
+                                    state.canopy.handle_key_press(sym, *modifiers);
                                     return FilterResult::Intercept(());
                                 }
 
@@ -603,15 +603,15 @@ pub fn run_winit() -> Result<()> {
                     let point = event.position_transformed(output_geo.size);
                     state.last_pointer_location = Some(point);
                     let serial = SERIAL_COUNTER.next_serial();
-                    state.spotlight.update_dock_drag_location(point);
+                    state.canopy.update_dock_drag_location(point);
 
-                    if state.spotlight.is_open() {
-                        state.spotlight.update_pointer_motion(output_geo, point);
+                    if state.canopy.is_open() {
+                        state.canopy.update_pointer_motion(output_geo, point);
                     }
                     if state.screenshot_ui.is_open() {
                         state.screenshot_ui.update_pointer_motion(output_geo, point);
                     }
-                    state.update_spotlight_drag_dock_hover(point);
+                    state.update_canopy_drag_dock_hover(point);
                     let _ = state.handle_app_switcher_deck_pointer_motion(point);
 
                     if state.handle_expose_pointer_motion(point) {
@@ -891,9 +891,9 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        if state.spotlight.is_open() {
+                        if state.canopy.is_open() {
                             let output_geo = state.space.output_geometry(&output).unwrap_or_default();
-                            if state.spotlight.handle_pointer_button(
+                            if state.canopy.handle_pointer_button(
                                 output_geo,
                                 point,
                                 event.button_code(),
@@ -1201,19 +1201,19 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        if state.spotlight.is_open() {
+                        if state.canopy.is_open() {
                             let output_geo = state.space.output_geometry(&output).unwrap_or_default();
                             let dock_geo = state.dock_surface_geometry().map(|(geo, _)| geo);
                             if let Some(outcome) =
-                                state.spotlight.handle_pointer_button_release(
+                                state.canopy.handle_pointer_button_release(
                                     output_geo,
                                     point,
                                     event.button_code(),
                                     dock_geo,
                                 )
                             {
-                                state.update_spotlight_drag_dock_hover(point);
-                                state.handle_spotlight_pointer_release(output_geo, outcome);
+                                state.update_canopy_drag_dock_hover(point);
+                                state.handle_canopy_pointer_release(output_geo, outcome);
                                 return;
                             }
                         }
@@ -1251,9 +1251,9 @@ pub fn run_winit() -> Result<()> {
                             return;
                         }
                     }
-                    if state.spotlight.is_open() {
+                    if state.canopy.is_open() {
                         if let Some(vertical) = event.amount(Axis::Vertical) {
-                            if vertical.abs() > 0.001 && state.spotlight.handle_scroll(vertical) {
+                            if vertical.abs() > 0.001 && state.canopy.handle_scroll(vertical) {
                                 return;
                             }
                         }
@@ -1368,11 +1368,16 @@ pub fn run_winit() -> Result<()> {
                 let mut upper_elements = Vec::new();
                 let mut lock_elements = Vec::new();
                 let mut dock_clip_roots = Vec::new();
-                let mut spotlight_backdrop_elements = Vec::new();
-                let mut spotlight_shadow_rects = Vec::new();
+                let mut canopy_backdrop_elements = Vec::new();
+                let mut canopy_shadow_rects = Vec::new();
                 let mut dock_popups = Vec::new();
                 let mut topbar_popups = Vec::new();
                 let mut wallpaper_popups = Vec::new();
+                let mut layer_glass_highlights: Vec<(
+                    Rectangle<i32, Physical>,
+                    f32,
+                    f32,
+                )> = Vec::new();
                 let mut dnd_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
                 let mut dnd_fallback_elem: Option<
                     smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement<
@@ -1408,9 +1413,9 @@ pub fn run_winit() -> Result<()> {
                             super::build_cached_dnd_fallback(renderer, &state, loc.x, loc.y, 1.0);
                     }
                 }
-                let spotlight_active = layer_map
+                let canopy_active = layer_map
                     .layers()
-                    .any(|surface| surface.namespace() == "malus-spotlight-results");
+                    .any(|surface| surface.namespace() == "malus-canopy-results");
                 for surface in layer_map.layers().rev() {
                     if surface.namespace() == "malus-app-switcher" && !state.app_switcher.is_active
                     {
@@ -1418,8 +1423,8 @@ pub fn run_winit() -> Result<()> {
                     }
                     if let Some(geo) = layer_map.layer_geometry(surface) {
                         let namespace = surface.namespace();
-                        if spotlight_active && namespace == "malus-spotlight-results" {
-                            spotlight_shadow_rects.push(geo.to_physical_precise_round(1.0));
+                        if canopy_active && namespace == "malus-canopy-results" {
+                            canopy_shadow_rects.push(geo.to_physical_precise_round(1.0));
                         }
                         let layer_loc = geo.loc.to_physical_precise_round(1.0);
                         let s_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
@@ -1479,9 +1484,13 @@ pub fn run_winit() -> Result<()> {
                         }
                         let mut p_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                             Vec::new();
-                        for (popup, popup_offset) in
+                        let raw_layer_popups: Vec<_> =
                             smithay::desktop::PopupManager::popups_for_surface(surface.wl_surface())
-                        {
+                                .collect();
+                        for (popup, popup_offset) in super::order_popups_back_to_front(
+                            raw_layer_popups,
+                            |(popup, _)| super::popup_nesting_depth(popup),
+                        ) {
                             let popup_geometry = popup.geometry();
                             let offset = (popup_offset - popup_geometry.loc)
                                 .to_f64()
@@ -1525,8 +1534,8 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        if namespace == "malus-spotlight-backdrop" {
-                            spotlight_backdrop_elements
+                        if namespace == "malus-canopy-backdrop" {
+                            canopy_backdrop_elements
                                 .push((s_elems, geo.to_physical_precise_round(1.0)));
                         } else if namespace == "malus-lock" {
                             lock_elements.extend(s_elems);
@@ -1649,13 +1658,15 @@ pub fn run_winit() -> Result<()> {
                                     })
                                     .unwrap_or(true)
                                     && !crate::state::is_browser_window(&window);
-                            let mut raw_popups: Vec<_> =
+                            let raw_popups: Vec<_> =
                                 smithay::desktop::PopupManager::popups_for_surface(
                                     main_surface.as_ref(),
                                 )
                                 .collect();
-                            raw_popups.reverse();
-                            for (popup, popup_offset) in raw_popups {
+                            for (popup, popup_offset) in super::order_popups_back_to_front(
+                                raw_popups,
+                                |(popup, _)| super::popup_nesting_depth(popup),
+                            ) {
                                 let popup_geometry = popup.geometry();
                                 let popup_rect = Rectangle::new(
                                     phys_loc
@@ -1860,14 +1871,14 @@ pub fn run_winit() -> Result<()> {
                         crate::capture::write_capture_error(&destination, &error);
                     }
                 }
-                let spotlight_frame = if state.spotlight.is_open() {
+                let canopy_frame = if state.canopy.is_open() {
                     if let Some((spot_rect, mask_opt, mask_sz, spot_alpha)) = state
-                        .spotlight
+                        .canopy
                         .prepare_frame(output_geo, 1.0, is_dark_theme)
                     {
                         let mask_vec = mask_opt.map(|s| s.to_vec());
                         state
-                            .spotlight
+                            .canopy
                             .create_render_element(renderer, spot_rect.loc.to_f64(), spot_alpha)
                             .map(|elem| (spot_rect, mask_vec, mask_sz, spot_alpha, elem))
                     } else {
@@ -1876,8 +1887,8 @@ pub fn run_winit() -> Result<()> {
                 } else {
                     None
                 };
-                let spotlight_drag_elem = if state.spotlight.has_active_drag_or_poof() {
-                    state.spotlight.prepare_drag_render_element(
+                let canopy_drag_elem = if state.canopy.has_active_drag_or_poof() {
+                    state.canopy.prepare_drag_render_element(
                         renderer,
                         output_geo,
                         1.0,
@@ -2091,7 +2102,7 @@ pub fn run_winit() -> Result<()> {
 
                         let projection = *frame.projection();
                         if !wallpaper_occluded {
-                            if let Some(ref mut blur) = blur_pipeline {
+                        if let Some(ref mut blur) = blur_pipeline {
                                 let _ = frame.with_context(|gl| {
                                     blur.capture_background(gl, &projection, size);
                                 });
@@ -2208,7 +2219,7 @@ pub fn run_winit() -> Result<()> {
 
                             // 2.1.5. DESENFOQUE DE FONDO DUAL KAWASE (Branches y Ajustes del Sistema)
                             if *is_translucent && !is_body_occluded {
-                                if let Some(ref mut blur) = blur_pipeline {
+                        if let Some(ref mut blur) = blur_pipeline {
                                     let corner_radius = if *should_round {
                                         win_phys_r.unwrap_or(0) as f32
                                     } else {
@@ -2283,6 +2294,30 @@ pub fn run_winit() -> Result<()> {
                                     *is_maximized,
                                     *transition_clip,
                                 );
+                                if *is_translucent
+                                    && (*is_full_translucent || !*is_branches)
+                                    && !*is_maximized
+                                {
+                                    if let Some(blur) = blur_pipeline.as_mut() {
+                                        let highlight_r = if *should_round {
+                                            win_phys_r.unwrap_or(0) as f32
+                                        } else {
+                                            0.0
+                                        };
+                                        let _ = frame.with_context(|gl| {
+                                            blur.render_glass_highlight(
+                                                gl,
+                                                &projection,
+                                                size,
+                                                *win_rect,
+                                                highlight_r,
+                                                4.2,
+                                                1.0,
+                                                is_dark_theme,
+                                            );
+                                        });
+                                    }
+                                }
                             }
                         }
 
@@ -2319,7 +2354,7 @@ pub fn run_winit() -> Result<()> {
                                 bool,
                                 u8,
                             )> = Vec::new();
-                            for (_, rect) in &spotlight_backdrop_elements {
+                            for (_, rect) in &canopy_backdrop_elements {
                                 layer_blur_items.push((*rect, 26.0, false, 0));
                             }
                             let mut cc_refract_items: Vec<(Rectangle<i32, Physical>, f32, bool)> =
@@ -2365,22 +2400,22 @@ pub fn run_winit() -> Result<()> {
                                             "malus-control-center-editor" => 34.0,
                                             "malus-notification-center" => 38.0,
                                             "malus-lock" => 0.0,
-                                            "malus-spotlight-controls"
-                                            | "malus-spotlight-input"
-                                            | "malus-spotlight-apps"
-                                            | "malus-spotlight-files" => 27.0,
+                                            "malus-canopy-controls"
+                                            | "malus-canopy-input"
+                                            | "malus-canopy-apps"
+                                            | "malus-canopy-files" => 27.0,
                                             "malus-notifications" => {
                                                 crate::media_keys::NOTIFICATION_CORNER_RADIUS as f32
                                             }
                                             _ => 0.0,
                                         };
                                         if radius > 0.0 {
-                                            let is_spotlight_comp = matches!(
+                                            let is_canopy_comp = matches!(
                                                 ns.as_ref(),
-                                                "malus-spotlight-controls"
-                                                    | "malus-spotlight-input"
-                                                    | "malus-spotlight-apps"
-                                                    | "malus-spotlight-files"
+                                                "malus-canopy-controls"
+                                                    | "malus-canopy-input"
+                                                    | "malus-canopy-apps"
+                                                    | "malus-canopy-files"
                                             );
                                             let is_notification = ns == "malus-notifications";
                                             let is_cc_editor = matches!(
@@ -2404,8 +2439,8 @@ pub fn run_winit() -> Result<()> {
                                                 rect
                                             } else {
                                                 let rect = geo.to_physical_precise_round(1.0);
-                                                if is_spotlight_comp {
-                                                    super::spotlight_component_blur_rect(rect, 1.0)
+                                                if is_canopy_comp {
+                                                    super::canopy_component_blur_rect(rect, 1.0)
                                                 } else if is_notification {
                                                     Rectangle::new(
                                                         Point::from((
@@ -2429,7 +2464,9 @@ pub fn run_winit() -> Result<()> {
                                                 } else {
                                                     radius
                                                 };
-                                                let shadow_kind: u8 = if is_cc_editor {
+                                                let shadow_kind: u8 = if ns == "malus-dock" {
+                                                    3
+                                                } else if is_cc_editor {
                                                     2
                                                 } else if is_notification {
                                                     1
@@ -2439,9 +2476,24 @@ pub fn run_winit() -> Result<()> {
                                                 layer_blur_items.push((
                                                     phys_rect,
                                                     effective_radius,
-                                                    is_spotlight_comp,
+                                                    is_canopy_comp,
                                                     shadow_kind,
                                                 ));
+                                                if shadow_kind == 1 {
+                                                    layer_glass_highlights.push((
+                                                        phys_rect,
+                                                        effective_radius,
+                                                        crate::media_keys::NOTIFICATION_CORNER_EXPONENT as f32,
+                                                    ));
+                                                } else if shadow_kind == 2
+                                                    || ns == "malus-app-switcher"
+                                                {
+                                                    layer_glass_highlights.push((
+                                                        phys_rect,
+                                                        effective_radius,
+                                                        4.2,
+                                                    ));
+                                                }
                                             }
                                         }
                                     }
@@ -2528,6 +2580,16 @@ pub fn run_winit() -> Result<()> {
                                                 phys_rect,
                                                 radius,
                                             );
+                                        } else if shadow_kind == 3 {
+                                            blur.render_blur_with_exponent(
+                                                gl,
+                                                &projection,
+                                                screen_size,
+                                                phys_rect,
+                                                radius,
+                                                malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
+                                                true,
+                                            );
                                         } else if shadow_kind == 1 {
                                             blur.render_blur_with_exponent(
                                                 gl,
@@ -2582,7 +2644,7 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        for (elements, rect) in &spotlight_backdrop_elements {
+                        for (elements, rect) in &canopy_backdrop_elements {
                             for elem in elements {
                                 if let Some(shader) = window_squircle_shader.as_ref() {
                                     let elem_geo = elem.geometry(Scale::from(1.0));
@@ -2606,7 +2668,7 @@ pub fn run_winit() -> Result<()> {
 
                         if let Some(shadow) = shadow_pipeline.as_ref() {
                             let _ = frame.with_context(|gl| {
-                                for rect in &spotlight_shadow_rects {
+                                for rect in &canopy_shadow_rects {
                                     shadow.render_shadow(gl, &projection, *rect, 26.0, true, 1.0);
                                 }
                             });
@@ -2661,7 +2723,7 @@ pub fn run_winit() -> Result<()> {
                                     if *popup_effects_enabled {
                                         if let Some(shader) = window_squircle_shader.as_ref() {
                                             let elem_geo = elem.geometry(Scale::from(1.0));
-                                            shader.apply_to_frame(
+                                            shader.apply_clip_to_frame(
                                                 &mut frame,
                                                 elem_geo.size,
                                                 popup_rect.loc - elem_geo.loc,
@@ -2678,6 +2740,22 @@ pub fn run_winit() -> Result<()> {
                                     );
                                     if *popup_effects_enabled {
                                         frame.clear_tex_program_override();
+                                    }
+                                }
+                                if *popup_effects_enabled {
+                                    if let Some(blur) = blur_pipeline.as_mut() {
+                                        let _ = frame.with_context(|gl| {
+                                            blur.render_glass_highlight(
+                                                gl,
+                                                &projection,
+                                                size,
+                                                *popup_rect,
+                                                menu_radius as f32,
+                                                4.2,
+                                                1.0,
+                                                is_dark_theme,
+                                            );
+                                        });
                                     }
                                 }
                             }
@@ -2725,6 +2803,24 @@ pub fn run_winit() -> Result<()> {
                                 if dock_rect.is_some() {
                                     frame.clear_tex_program_override();
                                 }
+                            }
+                        }
+                        if !layer_glass_highlights.is_empty() {
+                            if let Some(blur) = blur_pipeline.as_mut() {
+                                let _ = frame.with_context(|gl| {
+                                    for (rect, radius, exp_val) in &layer_glass_highlights {
+                                        blur.render_glass_highlight(
+                                            gl,
+                                            &projection,
+                                            size,
+                                            *rect,
+                                            *radius,
+                                            *exp_val,
+                                            1.0,
+                                            is_dark_theme,
+                                        );
+                                    }
+                                });
                             }
                         }
 
@@ -2796,7 +2892,7 @@ pub fn run_winit() -> Result<()> {
                             for elem in popup_elems.iter().rev() {
                                 if let Some(shader) = window_squircle_shader.as_ref() {
                                     let elem_geo = elem.geometry(Scale::from(1.0));
-                                    shader.apply_to_frame(
+                                    shader.apply_clip_to_frame(
                                         &mut frame,
                                         elem_geo.size,
                                         popup_rect.loc - elem_geo.loc,
@@ -2811,6 +2907,20 @@ pub fn run_winit() -> Result<()> {
                                     &[damage],
                                 );
                                 frame.clear_tex_program_override();
+                            }
+                            if let Some(blur) = blur_pipeline.as_mut() {
+                                let _ = frame.with_context(|gl| {
+                                    blur.render_glass_highlight(
+                                        gl,
+                                        &projection,
+                                        size,
+                                        *popup_rect,
+                                        topbar_popup_r,
+                                        4.2,
+                                        1.0,
+                                        is_dark_theme,
+                                    );
+                                });
                             }
                         }
 
@@ -2842,7 +2952,7 @@ pub fn run_winit() -> Result<()> {
                             for elem in popup_elems.iter().rev() {
                                 if let Some(shader) = window_squircle_shader.as_ref() {
                                     let elem_geo = elem.geometry(Scale::from(1.0));
-                                    shader.apply_to_frame(
+                                    shader.apply_clip_to_frame(
                                         &mut frame,
                                         elem_geo.size,
                                         popup_rect.loc - elem_geo.loc,
@@ -2858,16 +2968,30 @@ pub fn run_winit() -> Result<()> {
                                 );
                                 frame.clear_tex_program_override();
                             }
+                            if let Some(blur) = blur_pipeline.as_mut() {
+                                let _ = frame.with_context(|gl| {
+                                    blur.render_glass_highlight(
+                                        gl,
+                                        &projection,
+                                        size,
+                                        *popup_rect,
+                                        menu_radius as f32,
+                                        4.2,
+                                        1.0,
+                                        is_dark_theme,
+                                    );
+                                });
+                            }
                         }
 
-                        // 5. Renderizar Spotlight nativo del compositor (blur enmascarado por silueta exacta + capa Liquid Glass)
+                        // 5. Renderizar Canopy nativo del compositor (blur enmascarado por silueta exacta + capa Liquid Glass)
                         if let Some((
                             spot_rect,
                             ref mask_vec,
                             (mask_w, mask_h),
                             spot_alpha,
                             ref spot_elem,
-                        )) = spotlight_frame
+                        )) = canopy_frame
                         {
                             if let Some(blur) = blur_pipeline.as_mut() {
                                 let _ = frame.with_context(|gl| {
@@ -2890,7 +3014,7 @@ pub fn run_winit() -> Result<()> {
                                 &[damage],
                             );
                         }
-                        if let Some(ref drag_elem) = spotlight_drag_elem {
+                        if let Some(ref drag_elem) = canopy_drag_elem {
                             let _ = draw_render_elements(
                                 &mut frame,
                                 1.0,
@@ -3123,7 +3247,7 @@ pub fn run_winit() -> Result<()> {
                                         if let Some(glass) = bh.live_backdrop {
                                             let alpha = bh.live_backdrop_alpha(bh_now);
                                             if alpha > 0.002 {
-                                                if let Some(ref mut blur) = blur_pipeline {
+                        if let Some(ref mut blur) = blur_pipeline {
                                                     blur.capture_background_region(
                                                         gl,
                                                         &projection,
@@ -3505,8 +3629,8 @@ pub fn run_winit() -> Result<()> {
     Ok(())
 }
 
-pub fn toggle_spotlight(_socket_name: &str) {
+pub fn toggle_canopy(_socket_name: &str) {
     let _ = malus_de_common::ipc::IpcClient::send_command(
-        malus_de_common::ipc::IpcMessage::ToggleSpotlight,
+        malus_de_common::ipc::IpcMessage::ToggleCanopy,
     );
 }

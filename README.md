@@ -96,7 +96,7 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M12 | Ajustes del sistema | ✅ | App nativa con carga diferida; paneles de Apariencia, Pantallas, Fondo, Escritorio y Dock, Barra de menús, Sonido, Notificaciones, Pip/Canopy, Red, Wi-Fi, Bluetooth, VPN, Batería, Accesibilidad y General. |
 | M13 | Motor gráfico nativo | 🟡 | Infraestructura lista, migración progresiva en marcha. |
 | M14 | Optimización DRM | ✅ | Idle sleep, caché de fondos/miniaturas y ajustes de rendimiento ya aplicados. |
-| M15 | Spotlight reactivo | ✅ | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano para directorios `.desktop` (incluyendo Flatpak y carpetas creadas después del arranque) y archivos de usuario con *debounce* y apertura de Canopy sin I/O síncrono. |
+| M15 | Canopy reactivo | ✅ | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano para directorios `.desktop` (incluyendo Flatpak y carpetas creadas después del arranque) y archivos de usuario con *debounce* y apertura de Canopy sin I/O síncrono. |
 | M16 | Hotkeys (`XF86*`) y OSD | ✅ | Teclas de volumen, micrófono, brillo, luz de teclado, controles MPRIS2 y OSD flotante Liquid Glass squircle de 16 segmentos. |
 | M17 | Gestos, Trackpad y Hot Corners | ✅ | Gestos `GestureSwipe*`, `GesturePinch*` y `GestureHold*`, ajustes `libinput` en vivo (scroll natural, velocidad/aceleración, clic secundario y *Disable While Typing*), *shake cursor* animado, eventos táctiles `wl_touch` y Hot Corners completos (Mission Control, escritorio, bloqueo y Centro de Control). |
 | M18 | Energía, Batería e Inactividad | 🟡 | Indicador y panel de Batería activos; pendientes `ext-idle-notify`, inhibición, cierre de tapa y suspensión automática. |
@@ -117,7 +117,7 @@ El proyecto sigue un monorepo Rust con varios crates especializados:
 - `crates/compositor`: compositor Wayland y backend DRM/Winit.
 - `crates/top-bar`: barra superior, menú global y centro de control.
 - `crates/dock`: dock flotante, ventanas minimizadas y stacks.
-- `crates/spotlight`: lanzador universal.
+- `crates/canopy`: lanzador universal.
 - `crates/wallpaper`: escritorio, iconos y fondo.
 - `crates/clipboard`, `screenshot`, `settings`, `branches`, `session-lock`, `notifications`, `link`, `ctl`.
 - `crates/common` y `crates/render`: librerías compartidas y motor gráfico.

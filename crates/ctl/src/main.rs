@@ -36,8 +36,8 @@ enum Commands {
         action: WorkspaceAction,
     },
 
-    /// Abre o alterna la búsqueda universal Spotlight
-    Spotlight,
+    /// Abre o alterna la búsqueda universal Canopy
+    Canopy,
 
     /// Activa o desactiva Picture-in-Picture en la ventana activa
     Pip,
@@ -323,9 +323,9 @@ fn main() -> Result<()> {
                 );
             }
         },
-        Commands::Spotlight => {
-            println!("{}", t("ctl.spotlight_opening"));
-            let _ = Command::new("malus-de-spotlight").spawn();
+        Commands::Canopy => {
+            println!("{}", t("ctl.canopy_opening"));
+            let _ = Command::new("malus-de-canopy").spawn();
         }
         Commands::Pip => {
             println!("{}", t("ctl.pip_toggling"));

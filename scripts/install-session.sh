@@ -50,7 +50,7 @@ BINARIES=(
     "malus-de-compositor"
     "malus-de-top-bar"
     "malus-de-dock"
-    "malus-de-spotlight"
+    "malus-de-canopy"
     "malus-de-wallpaper"
     "malus-de-notifications"
     "malus-de-screenshot"
@@ -140,6 +140,17 @@ if [ -f "$PROJECT_DIR/data/dev.malus.Branches.desktop" ]; then
     cp -f "$PROJECT_DIR/data/dev.malus.Branches.desktop" /usr/share/applications/dev.malus.Branches.desktop
     chmod 644 /usr/share/applications/dev.malus.Branches.desktop
     echo "   ✔ /usr/share/applications/dev.malus.Branches.desktop"
+fi
+if [ -f "$PROJECT_DIR/data/icons/branches-logo.svg" ]; then
+    mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
+    cp -f "$PROJECT_DIR/data/icons/branches-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Branches.svg
+    chmod 644 /usr/share/icons/hicolor/scalable/apps/dev.malus.Branches.svg
+    cp -f "$PROJECT_DIR/data/icons/branches-logo.svg" /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Branches.svg
+    chmod 644 /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Branches.svg
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Branches.svg"
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database /usr/share/applications >/dev/null 2>&1 || true

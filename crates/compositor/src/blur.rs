@@ -153,6 +153,56 @@ void main() {
         return;
     }
 
+    if (u_solid_mode > 1.5) {
+        vec2 half_size = u_win_size * 0.5;
+        vec2 p = v_win_px - half_size;
+        float effective_r = (u_corner_radius > 1.0)
+            ? min(u_corner_radius, min(half_size.x, half_size.y))
+            : 0.0;
+        float dist = (effective_r > 0.5)
+            ? rounded_shape_sdf(p, half_size, effective_r)
+            : max(abs(p.x) - half_size.x, abs(p.y) - half_size.y);
+        float edge_aa = max(fwidth(dist), 1.0);
+        float clip_mask = 1.0 - smoothstep(-edge_aa, 0.0, dist);
+        if (clip_mask <= 0.001) {
+            discard;
+        }
+
+        float scale = max(u_border_width, 1.0);
+        float d_in = max(-dist, 0.0) / scale;
+
+        // Zona de curva vertical: se extiende a lo largo de la curva de las esquinas y desaparece
+        // a 0.0 antes de los laterales izquierdo y derecho sin importar la altura del menú o ventana.
+        float curve_span = clamp(max(effective_r * 0.92, 16.0 * scale), 1.0, u_win_size.y * 0.44);
+        float ft = 1.0 - clamp(v_win_px.y / curve_span, 0.0, 1.0);
+        float fb = 1.0 - clamp((u_win_size.y - v_win_px.y) / curve_span, 0.0, 1.0);
+        float top_fade = pow(ft, 1.65);
+        float bot_fade = pow(fb, 1.65);
+
+        float sheen_top = u_solid_color.b * pow(1.0 - clamp(v_win_px.y / (curve_span * 1.15), 0.0, 1.0), 2.1);
+        float sheen_bot = u_solid_color.a * pow(1.0 - clamp((u_win_size.y - v_win_px.y) / (curve_span * 0.90), 0.0, 1.0), 2.1);
+
+        float aa_l = 0.5 / scale;
+        float r1 = 1.0 - smoothstep(2.60 - aa_l, 2.60 + aa_l, abs(d_in - 1.80));
+        float r2 = 1.0 - smoothstep(1.50 - aa_l, 1.50 + aa_l, abs(d_in - 1.20));
+        float r3 = 1.0 - smoothstep(0.65 - aa_l, 0.65 + aa_l, abs(d_in - 0.75));
+        float r4 = 1.0 - smoothstep(0.45 - aa_l, 0.45 + aa_l, abs(d_in - 0.55));
+
+        float peak = u_solid_color.r * top_fade + u_solid_color.g * bot_fade;
+        float a = clamp(sheen_top + sheen_bot, 0.0, 1.0);
+        float a1 = clamp(r1 * peak * 0.22, 0.0, 1.0); a = a1 + a * (1.0 - a1);
+        float a2 = clamp(r2 * peak * 0.34, 0.0, 1.0); a = a2 + a * (1.0 - a2);
+        float a3 = clamp(r3 * peak * 0.52, 0.0, 1.0); a = a3 + a * (1.0 - a3);
+        float a4 = clamp(r4 * peak * 0.78, 0.0, 1.0); a = a4 + a * (1.0 - a4);
+
+        float total_a = clamp(a, 0.0, 1.0) * clip_mask * u_opacity;
+        if (total_a <= 0.001) {
+            discard;
+        }
+        frag_color = vec4(1.0, 1.0, 1.0, total_a);
+        return;
+    }
+
     if (u_solid_mode > 0.5) {
         float alpha = 1.0;
         vec2 half_size = u_win_size * 0.5;
@@ -250,8 +300,8 @@ pub struct GaussianBlur {
     snapshot_size: (i32, i32),
     snapshot_is_drm: bool,
 
-    spotlight_mask_tex: ffi::types::GLuint,
-    spotlight_mask_size: (i32, i32),
+    canopy_mask_tex: ffi::types::GLuint,
+    canopy_mask_size: (i32, i32),
 
     slots: [BlurSlot; BLUR_SLOT_COUNT],
     use_counter: u64,
@@ -344,8 +394,8 @@ impl GaussianBlur {
             let mut snapshot_tex = 0;
             gl.GenTextures(1, &mut snapshot_tex);
 
-            let mut spotlight_mask_tex = 0;
-            gl.GenTextures(1, &mut spotlight_mask_tex);
+            let mut canopy_mask_tex = 0;
+            gl.GenTextures(1, &mut canopy_mask_tex);
 
             let mut slots = [BlurSlot {
                 source_tex: 0,
@@ -394,8 +444,8 @@ impl GaussianBlur {
                 snapshot_tex,
                 snapshot_size: (0, 0),
                 snapshot_is_drm: false,
-                spotlight_mask_tex,
-                spotlight_mask_size: (0, 0),
+                canopy_mask_tex,
+                canopy_mask_size: (0, 0),
                 slots,
                 use_counter: 0,
             })
@@ -1128,7 +1178,7 @@ impl GaussianBlur {
 
     /// Aplica desenfoque gaussiano en una única pasada unificada recortada exactamente
     /// por la máscara de silueta `mask_argb` (cápsula + puentes líquidos + botones circulares o tarjeta expandida).
-    /// Garantiza cero costuras ("parches") y cero desenfoque fuera de la silueta exacta de Spotlight.
+    /// Garantiza cero costuras ("parches") y cero desenfoque fuera de la silueta exacta de Canopy.
     #[allow(clippy::too_many_arguments)]
     pub fn render_blur_masked(
         &mut self,
@@ -1189,8 +1239,8 @@ impl GaussianBlur {
             if let Some(pixels) = mask_argb {
                 if pixels.len() >= (mask_w as usize * mask_h as usize * 4) {
                     gl.ActiveTexture(ffi::TEXTURE1);
-                    gl.BindTexture(ffi::TEXTURE_2D, self.spotlight_mask_tex);
-                    if self.spotlight_mask_size != (mask_w, mask_h) {
+                    gl.BindTexture(ffi::TEXTURE_2D, self.canopy_mask_tex);
+                    if self.canopy_mask_size != (mask_w, mask_h) {
                         gl.TexImage2D(
                             ffi::TEXTURE_2D,
                             0,
@@ -1222,7 +1272,7 @@ impl GaussianBlur {
                             ffi::TEXTURE_WRAP_T,
                             ffi::CLAMP_TO_EDGE as i32,
                         );
-                        self.spotlight_mask_size = (mask_w, mask_h);
+                        self.canopy_mask_size = (mask_w, mask_h);
                     } else {
                         gl.TexSubImage2D(
                             ffi::TEXTURE_2D,
@@ -1239,7 +1289,7 @@ impl GaussianBlur {
                 }
             }
 
-            if self.spotlight_mask_size != (mask_w, mask_h) {
+            if self.canopy_mask_size != (mask_w, mask_h) {
                 gl.ActiveTexture(prev_active_tex as u32);
                 return;
             }
@@ -1368,7 +1418,7 @@ impl GaussianBlur {
             gl.Uniform1i(self.blit_u_texture, 0);
 
             gl.ActiveTexture(ffi::TEXTURE1);
-            gl.BindTexture(ffi::TEXTURE_2D, self.spotlight_mask_tex);
+            gl.BindTexture(ffi::TEXTURE_2D, self.canopy_mask_tex);
             gl.Uniform1i(self.blit_u_mask_texture, 1);
             gl.Uniform1i(self.blit_u_use_mask, 1);
             gl.Uniform1f(self.blit_u_opacity, opacity.clamp(0.0, 1.0));
@@ -1484,6 +1534,130 @@ impl GaussianBlur {
             gl.Uniform4f(self.blit_u_solid_color, color[0], color[1], color[2], 1.0);
             gl.Uniform1f(self.blit_u_border_width, 0.0);
             gl.Uniform1f(self.blit_u_corner_exponent, 4.2);
+            gl.UniformMatrix3fv(self.blit_u_matrix, 1, ffi::FALSE, projection.as_ptr());
+            gl.Uniform4f(
+                self.blit_u_blit_rect,
+                visible_rect.loc.x as f32,
+                visible_rect.loc.y as f32,
+                visible_rect.size.w as f32,
+                visible_rect.size.h as f32,
+            );
+            gl.Uniform4f(
+                self.blit_u_win_rect,
+                win_rect.loc.x as f32,
+                win_rect.loc.y as f32,
+                win_rect.size.w as f32,
+                win_rect.size.h as f32,
+            );
+            gl.Uniform2f(
+                self.blit_u_win_size,
+                win_rect.size.w as f32,
+                win_rect.size.h as f32,
+            );
+            gl.Uniform1i(self.blit_u_is_drm, if is_drm { 1 } else { 0 });
+            gl.Uniform1f(self.blit_u_corner_radius, corner_radius);
+            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+            gl.UseProgram(prev_program as u32);
+
+            gl.BlendFuncSeparate(
+                prev_src_rgb as u32,
+                prev_dst_rgb as u32,
+                prev_src_alpha as u32,
+                prev_dst_alpha as u32,
+            );
+            if prev_blend == ffi::FALSE {
+                gl.Disable(ffi::BLEND);
+            }
+            if prev_scissor != ffi::FALSE {
+                gl.Enable(ffi::SCISSOR_TEST);
+            }
+            if prev_cull != ffi::FALSE {
+                gl.Enable(ffi::CULL_FACE);
+            }
+        }
+    }
+
+    /// Dibuja el reflejo de cristal curvo difuminado de 4 capas (3 capas emplumadas + 1 línea exterior fina)
+    /// siguiendo la curvatura superior e inferior y desvaneciéndose a 0 en los laterales izquierdo y derecho.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_glass_highlight(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        win_rect: Rectangle<i32, Physical>,
+        corner_radius: f32,
+        exponent: f32,
+        scale: f64,
+        is_dark: bool,
+    ) {
+        let screen_rect = Rectangle::from_size(screen_size);
+        let Some(visible_rect) = win_rect.intersection(screen_rect) else {
+            return;
+        };
+        if visible_rect.size.w < 4 || visible_rect.size.h < 4 {
+            return;
+        }
+
+        let is_drm = projection[4] > 0.0;
+        let reduce_transparency = reduce_transparency_active();
+        let (top_peak, bot_peak, top_sheen, bot_sheen) = if reduce_transparency {
+            if is_dark {
+                (0.14f32, 0.08f32, 0.0f32, 0.0f32)
+            } else {
+                (0.22f32, 0.14f32, 0.0f32, 0.0f32)
+            }
+        } else if is_dark {
+            (0.24f32, 0.15f32, 0.055f32, 0.03f32)
+        } else {
+            (0.34f32, 0.22f32, 0.12f32, 0.06f32)
+        };
+
+        unsafe {
+            let prev_blend = gl.IsEnabled(ffi::BLEND);
+            let prev_scissor = gl.IsEnabled(ffi::SCISSOR_TEST);
+            let prev_cull = gl.IsEnabled(ffi::CULL_FACE);
+            let mut prev_program = 0;
+            let mut prev_src_rgb = 0;
+            let mut prev_dst_rgb = 0;
+            let mut prev_src_alpha = 0;
+            let mut prev_dst_alpha = 0;
+            gl.GetIntegerv(ffi::CURRENT_PROGRAM, &mut prev_program);
+            gl.GetIntegerv(ffi::BLEND_SRC_RGB, &mut prev_src_rgb);
+            gl.GetIntegerv(ffi::BLEND_DST_RGB, &mut prev_dst_rgb);
+            gl.GetIntegerv(ffi::BLEND_SRC_ALPHA, &mut prev_src_alpha);
+            gl.GetIntegerv(ffi::BLEND_DST_ALPHA, &mut prev_dst_alpha);
+
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.Disable(ffi::CULL_FACE);
+            gl.Enable(ffi::BLEND);
+            gl.BlendFuncSeparate(
+                ffi::SRC_ALPHA,
+                ffi::ONE_MINUS_SRC_ALPHA,
+                ffi::ZERO,
+                ffi::ONE,
+            );
+            if gl.VertexAttribDivisor.is_loaded() {
+                gl.VertexAttribDivisor(0, 0);
+                gl.VertexAttribDivisor(1, 0);
+            }
+            gl.DisableVertexAttribArray(0);
+            gl.DisableVertexAttribArray(1);
+            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+            gl.UseProgram(self.blit_program);
+            gl.Uniform1i(self.blit_u_texture, 0);
+            gl.Uniform1i(self.blit_u_use_mask, 0);
+            gl.Uniform1f(self.blit_u_opacity, 1.0);
+            gl.Uniform1f(self.blit_u_solid_mode, 2.0);
+            gl.Uniform4f(
+                self.blit_u_solid_color,
+                top_peak,
+                bot_peak,
+                top_sheen,
+                bot_sheen,
+            );
+            gl.Uniform1f(self.blit_u_border_width, scale.max(1.0) as f32);
+            gl.Uniform1f(self.blit_u_corner_exponent, exponent);
             gl.UniformMatrix3fv(self.blit_u_matrix, 1, ffi::FALSE, projection.as_ptr());
             gl.Uniform4f(
                 self.blit_u_blit_rect,

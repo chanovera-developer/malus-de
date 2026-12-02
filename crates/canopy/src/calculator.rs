@@ -1,4 +1,4 @@
-/// Evaluador matemático simple para Spotlight (operaciones básicas +,-,*,/,^)
+/// Evaluador matemático simple para Canopy (operaciones básicas +,-,*,/,^)
 pub fn try_calculate(input: &str) -> Option<String> {
     let clean = input.trim();
     if clean.is_empty() || !clean.chars().any(|c| "+-*/^".contains(c)) {

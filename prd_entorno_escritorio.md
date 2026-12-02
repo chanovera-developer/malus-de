@@ -43,9 +43,9 @@ Crear un entorno de escritorio moderno, minimalista, ultra seguro y eficiente en
    * **Miniaturas de Ventanas Minimizadas:** Al minimizar una ventana, se genera una miniatura viva/estática nítida alojada en la sección derecha del Dock.
    * **Organización Integral de Contenidos:** Separador vertical que divide las aplicaciones ancladas/activas a la izquierda, y a la derecha: **carpetas ancladas** (vista en abanico *Fan* o cuadrícula *Grid*), **miniaturas de ventanas minimizadas** y **papelera de reciclaje** con estado dinámico y arrastrar y soltar (*drag & drop*).
    * **Extensibilidad para Widgets:** Arquitectura de ranuras (*slots*) modulares para incorporar widgets interactivos compactos directamente en el Dock.
-7. **Lanzador Universal Spotlight Flotante (`Alt + Barra Espaciadora`):**
+7. **Lanzador Universal Canopy Flotante (`Alt + Barra Espaciadora`):**
    * Modal flotante centrado sobre la pantalla con elevación acrílica Dual-Kawase Blur y esquinas squircle.
-   * Diseñado a imagen y semejanza del **Spotlight actual de macOS**, activado mediante el atajo ergonómico universal **`Alt + Barra Espaciadora`** (físicamente donde descansa el pulgar en el teclado Linux/PC, equivalente directo al `Cmd + Espacio` de Mac).
+   * Diseñado a imagen y semejanza del **Canopy actual de macOS**, activado mediante el atajo ergonómico universal **`Alt + Barra Espaciadora`** (físicamente donde descansa el pulgar en el teclado Linux/PC, equivalente directo al `Cmd + Espacio` de Mac).
    * **Búsqueda Instantánea con Vista Dividida (*Split View*):**
      * *Panel Izquierdo:* Coincidencias categorizadas al vuelo: aplicaciones del sistema, archivos y documentos indexados por **Tracker Miner FS**, accesos directos a ajustes y acciones de energía, calculadora matemática en vivo y conversión de monedas/unidades sin necesidad de presionar enter.
      * *Panel Derecho (Previsualización Rápida / Quick Look):* Panel interactivo con vista previa enriquecida en vivo (renderizado de fotos, miniaturas de PDFs, snippets de texto y metadatos detallados) y soporte para desplegar **Quick Look** a pantalla completa con la tecla `Espacio`.
@@ -107,7 +107,7 @@ graph TD
         TopBar["Barra Superior (malus-de-top-bar)\n(Global Menu, Estado, Malus Link, Reloj)"]
         NotificationCenter["Centro de Notificaciones (malus-de-notifications)\n(Drawer Lateral, Notificaciones, EDS, UPower)"]
         Dock["Dock (malus-de-dock)\n(Apps, Stacks, Miniaturas, Papelera)"]
-        Spotlight["Lanzador Spotlight (malus-de-spotlight)\n(Alt+Espacio, Portapapeles, Quick Look)"]
+        Canopy["Lanzador Canopy (malus-de-canopy)\n(Alt+Espacio, Portapapeles, Quick Look)"]
         Clipboard["Historial Portapapeles (malus-de-clipboard)"]
         ScreenshotTool["Captura y Grabación (malus-de-screenshot)"]
         LockScreen["Pantalla de Bloqueo (malus-de-session-lock)\n(ext-session-lock-v1, PAM & Huella)"]
@@ -159,9 +159,9 @@ graph TD
     Dock -->|Slot Geometría / Restaurar| DockIPC
     DockIPC --> Compositor
     Compositor -->|Miniaturas FBO / Animación| Dock
-    Keybindings -->|IPC Toggle| Spotlight
-    Spotlight -->|Layer Shell: Overlay| Protocols
-    Spotlight -->|D-Bus SPARQL| TrackerDaemon
+    Keybindings -->|IPC Toggle| Canopy
+    Canopy -->|Layer Shell: Overlay| Protocols
+    Canopy -->|D-Bus SPARQL| TrackerDaemon
     Clipboard -->|Layer Shell / IPC| Protocols
     Dialogs -->|Polkit / Layer Shell| Protocols
     LockScreen -->|Session Lock Protocol| Protocols
@@ -193,7 +193,7 @@ graph TD
   * **DRM/KMS + libinput Backend (`drm.rs`):** Para la sesión nativa de escritorio independiente, con bucle Calloop optimizado (`Duration::ZERO` cuando hay clientes Wayland activos o animaciones en curso) y **Idle Sleeping** basado en timer de VBlank / página pendiente para evitar sobrecarga de CPU/GPU en reposo.
   * **XWayland (`xwayland.rs`):** Integración nativa para compatibilidad transparente con aplicaciones X11 heredadas o Electron en modo X11.
 * **Pipeline de Renderizado y Módulos de Composición:**
-  * Renderizador OpenGL ES / Glow integrado en Smithay + módulos especializados (`window_corners.rs`, `shadow.rs`, `blur.rs`, `genie.rs`, `magic_lamp.rs`, `theme_transition.rs`, `spotlight_visual.rs`).
+  * Renderizador OpenGL ES / Glow integrado en Smithay + módulos especializados (`window_corners.rs`, `shadow.rs`, `blur.rs`, `genie.rs`, `magic_lamp.rs`, `theme_transition.rs`, `canopy_visual.rs`).
   * **Sombras Suaves Procedurales (`shadow.rs`):** Sombras dinámicas adaptadas a la geometría squircle ($n = 4.2$) de ventanas activas, inactivas y superficies flotantes.
   * **Efecto de Bordes Redondeados del Escritorio (`Screen Border-Radius Overlay`):**
     * Pase final de post-procesado (post-processing shader) aplicado sobre el framebuffer del monitor (output).
@@ -344,7 +344,7 @@ graph TD
     - **Controles Mínimos al Hover:** Al pasar el ratón se revelan sutilmente botones acrílicos para cerrar, devolver la ventana a su tamaño completo original o ajustar su tamaño y opacidad.
 * **Gestor Global de Atajos de Teclado (`Keybindings Engine` en Smithay/Rust):**
   * Procesamiento en el bucle principal de eventos de `libinput` para latencia ultra baja (<1 ms).
-  * **Atajo Universal de Spotlight:** **`Alt + Barra Espaciadora`** (`Mod1 + KEY_SPACE`). Emite una señal IPC instantánea para conmutar la visibilidad de Spotlight y transferir el foco exclusivo de teclado sin parpadeos.
+  * **Atajo Universal de Canopy:** **`Alt + Barra Espaciadora`** (`Mod1 + KEY_SPACE`). Emite una señal IPC instantánea para conmutar la visibilidad de Canopy y transferir el foco exclusivo de teclado sin parpadeos.
   * **Atajos de Espacios y Navegación:**
     * `Ctrl + Flecha Arriba`: Abrir / Cerrar Mission Control.
     * `Ctrl + Flecha Abajo`: Abrir / Cerrar App Exposé.
@@ -657,7 +657,7 @@ graph TD
 
 ---
 
-### Módulo 5: Lanzador Universal Spotlight Estilo macOS (`spotlight/`)
+### Módulo 5: Lanzador Universal Canopy Estilo macOS (`canopy/`)
 * **Arquitectura:** Proceso cliente Wayland independiente desarrollado en Rust con `gtk4-layer-shell` / Libadwaita y aceleración gráfica por GPU.
 * **Invocación y Protocolo Wayland:**
   * Disparado al instante mediante el atajo **`Alt + Barra Espaciadora`** (gestionado a nivel de kernel/libinput por el `Keybindings Engine` del compositor Smithay).
@@ -671,7 +671,7 @@ graph TD
     * *Tema Oscuro:* Carbón ahumado `rgba(28, 28, 30, 0.82)` con bisel perimetral reflectante `rgba(255, 255, 255, 0.12)`.
   * Barra de búsqueda superior con icono vectorial de lupa, tipografía moderna limpia de 20 px, texto guía (*"Buscar aplicaciones, archivos, acciones..."*) y botón para limpiar texto.
   * Navegación rápida junto al campo de búsqueda: el icono de aplicaciones abre una cuadrícula filtrable con todas las aplicaciones instaladas; el icono de archivos muestra los elementos existentes del historial reciente del escritorio, ordenados por fecha y abribles con su aplicación predeterminada. La búsqueda filtra la vista seleccionada.
-  * Efectos por estado: en reposo, el campo de búsqueda y cada botón tienen superficies, blur y sombras independientes; al escribir o abrir una vista, esos efectos individuales desaparecen y una única superficie Spotlight reúne controles y resultados con fondo, blur y sombra propios.
+  * Efectos por estado: en reposo, el campo de búsqueda y cada botón tienen superficies, blur y sombras independientes; al escribir o abrir una vista, esos efectos individuales desaparecen y una única superficie Canopy reúne controles y resultados con fondo, blur y sombra propios.
 * **Arquitectura de Interfaz en Vista Dividida (*Split View* Estilo macOS Sonoma/Sequoia):**
 
   #### Panel Izquierdo: Lista de Resultados Categorizados (Ancho ~58%)
@@ -735,7 +735,7 @@ graph TD
 * **Controles Semáforo en Electron/IDEs sin Modificar Binarios (`scripts/malus-ide-wrapper`):**
   * Para VS Code / Antigravity y aplicaciones Electron donde modificar archivos internos dispara alertas de integridad, [`scripts/malus-ide-wrapper`](scripts/malus-ide-wrapper) aplica la detección ligera en un único paso por archivo (sin subshells ni bucles pesados de `python3` al abrir) manteniendo `CSD`/semáforo nativos sin penalización de arranque ni lag de interfaz.
 * **Indexador Semántico Tracker Miner FS:**
-  * Servicio de indexación opcional en segundo plano (`tracker-miner-fs-3`) consultado vía SPARQL/D-Bus por Spotlight cuando está disponible.
+  * Servicio de indexación opcional en segundo plano (`tracker-miner-fs-3`) consultado vía SPARQL/D-Bus por Canopy cuando está disponible.
 * **Sincronización de Controles de Ventana (CSD en Apps GTK):**
   * Gobernado mediante el esquema de GSettings `org.gnome.desktop.wm.preferences button-layout` dentro del backend `keyfile` aislado de Malus DE.
   * **Modo Izquierda (Estilo macOS):**
@@ -832,7 +832,7 @@ Reemplaza a `gnome-control-center` por una aplicación nativa dedicada compilada
      * `Ctrl + Flecha Abajo`: Abrir / Cerrar App Exposé.
      * `Ctrl + Flecha Izquierda / Derecha`: Conmutar entre espacios virtuales contiguos.
      * `Ctrl + [1..9]`: Salto numérico instantáneo al espacio N.
-     * `Alt + Barra Espaciadora`: Invocador de Spotlight.
+     * `Alt + Barra Espaciadora`: Invocador de Canopy.
      * `Alt + Tab`: Conmutador de aplicaciones activas.
      * `Super + Flechas`: Ajuste magnético de ventanas a mitades y cuadrantes (Snap).
      * `Super + Z`: Menú de plantillas de cuadrícula avanzada (Snap Layouts).
@@ -900,7 +900,7 @@ Reemplaza a `gnome-control-center` por una aplicación nativa dedicada compilada
       export QT_QPA_PLATFORM="wayland"
       export MOZ_ENABLE_WAYLAND=1
       ```
-    * Arranque modular coordinado con `systemd --user`: activa el target `malus-de-session.target` que levanta de forma asíncrona la barra superior (`top-bar`), el dock (`dock`), el fondo de escritorio (`wallpaper`), el centro de notificaciones y el lanzador (`spotlight`).
+    * Arranque modular coordinado con `systemd --user`: activa el target `malus-de-session.target` que levanta de forma asíncrona la barra superior (`top-bar`), el dock (`dock`), el fondo de escritorio (`wallpaper`), el centro de notificaciones y el lanzador (`canopy`).
     * Al cerrar sesión o apagar, `systemd --user` asegura la detención limpia y sin procesos zombies de todos los componentes shell.
 
 ---
@@ -1076,7 +1076,7 @@ malus-de/
     │   │   ├── ssd.rs                  # Decoraciones SSD con botones semáforo
     │   │   ├── genie.rs / magic_lamp.rs # Animación Genie Effect / Lámpara de Aladín
     │   │   ├── theme_transition.rs     # Transiciones animadas de cambio de tema
-    │   │   ├── spotlight_visual.rs     # Efectos visuales de Spotlight en el compositor
+    │   │   ├── canopy_visual.rs     # Efectos visuales de Canopy en el compositor
     │   │   ├── screenshot_ui.rs / capture.rs / recording.rs # Captura, screencopy y grabación
     │   │   ├── grabs.rs / state.rs     # Estado del compositor, foco, grabs e IPC
     │   │   ├── cpu_priority.rs         # Gestión de prioridad de CPU / baja latencia
@@ -1085,7 +1085,7 @@ malus-de/
     │
     ├── top-bar/                        # [malus-de-top-bar] Barra Superior estilo macOS (services/, ui/, styles/)
     ├── dock/                           # [malus-de-dock] Dock Inteligente Flotante
-    ├── spotlight/                      # [malus-de-spotlight] Buscador Universal Modal (calculator.rs, indexer.rs)
+    ├── canopy/                      # [malus-de-canopy] Buscador Universal Modal (calculator.rs, indexer.rs)
     ├── notifications/                  # [malus-de-notifications] Demonio de notificaciones y Drawer lateral
     ├── session-lock/                   # [malus-de-session-lock] Bloqueo ext-session-lock-v1 y Agente Polkit (polkit.rs)
     ├── screenshot/                     # [malus-de-screenshot] Captura, barra flotante y grabador (recorder.rs, toolbar.rs)
@@ -1107,7 +1107,7 @@ members = [
     "crates/compositor",
     "crates/top-bar",
     "crates/dock",
-    "crates/spotlight",
+    "crates/canopy",
     "crates/notifications",
     "crates/session-lock",
     "crates/screenshot",
@@ -1206,7 +1206,7 @@ strip = true
 * **Prueba aislada de componentes UI y aplicaciones:**
   ```bash
   cargo run -p malus-de-dock
-  cargo run -p malus-de-spotlight
+  cargo run -p malus-de-canopy
   cargo run -p malus-de-top-bar
   cargo run -p malus-de-notifications
   cargo run -p malus-de-settings
@@ -1225,7 +1225,7 @@ strip = true
 ```mermaid
 flowchart LR
     Fase1["Fase 1 (Completada):\nEsqueleto Compositor (Smithay + Winit)\n+ Squircle, Screen Border-Radius\n+ Acrílico Dual-Kawase + Caché\n+ HiDPI Fraccionario Nativo"] --> Fase2["Fase 2 (Completada):\nHiDPI Fraccionario\n+ XDG Shell & XWayland\n+ D-Bus DisplayConfig & Color-Scheme\n+ Decoraciones Semáforo macOS"]
-    Fase2 --> Fase3["Fase 3 (Completada):\nLayer Shell & Shell Completa\n+ Top Bar, Dock (Genie Effect), Spotlight\n+ Notificaciones, Captura, Link, Clipboard\n+ Aislamiento GNOME & Wrappers IDE"]
+    Fase2 --> Fase3["Fase 3 (Completada):\nLayer Shell & Shell Completa\n+ Top Bar, Dock (Genie Effect), Canopy\n+ Notificaciones, Captura, Link, Clipboard\n+ Aislamiento GNOME & Wrappers IDE"]
     Fase3 --> Fase4["Fase 4 (Completada):\nmalus-de-settings Nativa + Dialogs\n+ Sesión Nativa DRM/KMS (Idle Sleeping)\n+ Pantalla de Bloqueo ext-session-lock-v1\n+ Branches (Fases 1–4)"]
     Fase4 -.-> FaseFutura["Fase 5 / En Curso:\nMigración Shell WGPU/Taffy (ADR-0001)\n+ Branches Fase 5 Escritorio\n+ Motor Vídeo Dinámico"]
 ```
@@ -1234,7 +1234,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Fase 1** | Completada | Workspace Rust + Smithay 0.7 (Winit y DRM/KMS), shaders squircle SDF, screen border-radius, sombras procedurales (`shadow.rs`), Dual-Kawase Blur con caché estática de fondo y escalado fraccionario (`wp_fractional_scale_v1` + `wp_viewporter`). |
 | **Fase 2** | Completada | `xdg-shell`, `XWayland`, protocolo de decoraciones `zxdg_decoration_manager_v1` (layout macOS configurable), servicio D-Bus `org.gnome.Mutter.DisplayConfig`, portal `color-scheme`, transición de tema (`theme_transition.rs`) y wrapper ligero `scripts/malus-ide-wrapper`. |
-| **Fase 3** | Completada | `wlr-layer-shell`, `malus-de-wallpaper`, `malus-de-top-bar`, `malus-de-dock` (Genie Effect GPU y miniaturas), `malus-de-spotlight`, `malus-de-notifications`, `malus-de-screenshot`, `malus-de-clipboard`, `malus-de-link`, `malus-de-ctl` y aislamiento bidireccional GNOME (`XDG_CONFIG_HOME` + `GSETTINGS_BACKEND=keyfile`). |
+| **Fase 3** | Completada | `wlr-layer-shell`, `malus-de-wallpaper`, `malus-de-top-bar`, `malus-de-dock` (Genie Effect GPU y miniaturas), `malus-de-canopy`, `malus-de-notifications`, `malus-de-screenshot`, `malus-de-clipboard`, `malus-de-link`, `malus-de-ctl` y aislamiento bidireccional GNOME (`XDG_CONFIG_HOME` + `GSETTINGS_BACKEND=keyfile`). |
 | **Fase 4** | Completada | Aplicación nativa `malus-de-settings` (en lugar de `gnome-control-center`), `malus-de-dialogs`, `malus-de-session-lock` (`ext-session-lock-v1` + PAM + Polkit), sesión standalone DRM/KMS (`scripts/install-session.sh`) con bucle `Duration::ZERO` + Idle Sleeping y gestor de archivos nativo `malus-de-branches` (Fases 1–4). |
 | **Fase 5 / Futura** | En curso / Planificada | Adopción progresiva de la base GPU compartida `malus-de-render` (`wgpu` + `taffy` + `cosmic-text` + `glyphon` + SCTK, según ADR-0001), Branches Fase 5 (escritorio espacial y registro por defecto) y motor dinámico de vídeo. |
 
@@ -1248,10 +1248,10 @@ flowchart LR
 - [x] **Aplicación Nativa de Configuración (`malus-de-settings`):** Sustitución de `gnome-control-center` por interfaz nativa en GTK4/Libadwaita sincronizada con el entorno aislado de Malus DE.
 - [x] **Sombras suaves procedurales adaptadas a la geometría squircle:** Implementadas en [`crates/compositor/src/shadow.rs`](crates/compositor/src/shadow.rs).
 - [x] **Servicio independiente de historial de portapapeles (`malus-de-clipboard`)** y diálogos compartidos (`malus-de-dialogs`).
-- [ ] **Migración Progresiva de Shell a `malus-de-render` (`WGPU 24` + `Taffy 0.15`):** Migrar `top-bar`, `dock`, `spotlight` y `notifications` desde GTK4 a la base compartida GPU según [`docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md`](docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md).
+- [ ] **Migración Progresiva de Shell a `malus-de-render` (`WGPU 24` + `Taffy 0.15`):** Migrar `top-bar`, `dock`, `canopy` y `notifications` desde GTK4 a la base compartida GPU según [`docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md`](docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md).
 - [ ] **Widgets Interactivos en el Escritorio (Estilo macOS Sonoma / Sequoia):**
   - Colocación en cuadrícula sobre el fondo de pantalla (Calendario EDS, Tiempo, Baterías Bluetooth, Notas adhesivas, Reproductor MPRIS) con atenuación automática cuando hay ventanas en primer plano.
 - [ ] **Motor de Fondo Dinámico en Vídeo:** Reproductor acelerado por GPU con transiciones suaves según franja solar.
 - [ ] **Ecosistema Ampliado de Widgets y Plugins:** Sistema de plugins en WebAssembly/IPC Unix Domain Sockets para barra, Dock y widgets de escritorio.
-- [ ] **Monitoreo Reactivo de Aplicaciones en Spotlight (`malus-de-spotlight`):** Observador `notify`/`inotify` sobre `/usr/share/applications` y `~/.local/share/applications` para actualizar el índice en caliente.
+- [ ] **Monitoreo Reactivo de Aplicaciones en Canopy (`malus-de-canopy`):** Observador `notify`/`inotify` sobre `/usr/share/applications` y `~/.local/share/applications` para actualizar el índice en caliente.
 - [ ] **Gesto de pellizco inverso (Show Desktop) y geolocalización automática** para cálculo solar exacto.

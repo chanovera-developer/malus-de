@@ -144,7 +144,118 @@ pub fn capsule_path(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64) {
     cr.close_path();
 }
 
-/// Dibuja el mismo fondo semitransparente con borde sutil usado en los menús/popovers de Malus DE
+/// Dibuja el reflejo de cristal curvo difuminado de 4 capas (3 emplumadas + 1 línea exterior fina)
+/// idéntico al Dock: sigue las curvas superior e inferior y se desvanece a 0.0 en los laterales.
+#[allow(clippy::too_many_arguments)]
+fn draw_crystal_glass_rim(
+    cr: &gtk4::cairo::Context,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radius: f64,
+    exponent: f64,
+    is_capsule: bool,
+    is_dark: bool,
+    hovered: bool,
+) {
+    if w <= 4.0 || h <= 4.0 {
+        return;
+    }
+
+    let effective_r = if is_capsule {
+        (w * 0.5).min(h * 0.5)
+    } else {
+        radius.min(w * 0.5).min(h * 0.5)
+    };
+    let reduce_transparency = malus_de_common::config::load_reduce_transparency();
+    let curve_span = (effective_r * 0.92).max(16.0).min(h * 0.44);
+    let top_stop = (curve_span / h).clamp(0.05, 0.44);
+    let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
+
+    let _ = cr.save();
+    if is_capsule {
+        capsule_path(cr, x, y, w, h);
+    } else {
+        superellipse_path(cr, x, y, w, h, effective_r, exponent);
+    }
+    let _ = cr.clip();
+
+    // 1. Velo interior sutil en los bordes superior e inferior
+    if !reduce_transparency {
+        let sheen = gtk4::cairo::LinearGradient::new(x, y, x, y + h);
+        let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
+        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
+        sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
+        sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
+        sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
+        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
+        let _ = cr.set_source(&sheen);
+        cr.rectangle(x, y, w, h);
+        let _ = cr.fill();
+    }
+
+    // 2. 3 capas emplumadas difuminadas + 1 línea exterior fina más nítida (idéntico al Dock)
+    let hover_boost = if hovered { 1.15 } else { 1.0 };
+    let (top_peak, bot_peak) = if reduce_transparency {
+        if is_dark {
+            (0.14 * hover_boost, 0.08 * hover_boost)
+        } else {
+            (0.22 * hover_boost, 0.14 * hover_boost)
+        }
+    } else if is_dark {
+        (0.24 * hover_boost, 0.15 * hover_boost)
+    } else {
+        (0.34 * hover_boost, 0.22 * hover_boost)
+    };
+
+    let feather_layers: [(f64, f64, f64); 4] = [
+        (1.80, 5.2, 0.22),
+        (1.20, 3.0, 0.34),
+        (0.75, 1.3, 0.52),
+        (0.55, 0.9, 0.78),
+    ];
+
+    for (inset, line_width, mult) in feather_layers {
+        let iw = w - inset * 2.0;
+        let ih = h - inset * 2.0;
+        if iw <= 2.0 || ih <= 2.0 {
+            continue;
+        }
+        if is_capsule {
+            capsule_path(cr, x + inset, y + inset, iw, ih);
+        } else {
+            superellipse_path(
+                cr,
+                x + inset,
+                y + inset,
+                iw,
+                ih,
+                (effective_r - inset).max(1.0),
+                exponent,
+            );
+        }
+        let grad = gtk4::cairo::LinearGradient::new(x, y, x, y + h);
+        let tp = (top_peak * mult).min(1.0);
+        let bp = (bot_peak * mult).min(1.0);
+        grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, tp);
+        grad.add_color_stop_rgba(top_stop * 0.39, 1.0, 1.0, 1.0, tp * 0.62);
+        grad.add_color_stop_rgba(top_stop * 0.78, 1.0, 1.0, 1.0, tp * 0.12);
+        grad.add_color_stop_rgba(top_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(bot_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(bot_stop + (1.0 - bot_stop) * 0.28, 1.0, 1.0, 1.0, bp * 0.15);
+        grad.add_color_stop_rgba(bot_stop + (1.0 - bot_stop) * 0.65, 1.0, 1.0, 1.0, bp * 0.65);
+        grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, bp);
+
+        cr.set_line_width(line_width);
+        let _ = cr.set_source(&grad);
+        let _ = cr.stroke();
+    }
+
+    let _ = cr.restore();
+}
+
+/// Dibuja el mismo fondo semitransparente con reflejo de cristal curvo usado en el Dock
 /// con geometría squircle (`n = 4.2`) o cápsula circular (`n = 2.0`).
 fn draw_glass_surface(
     cr: &gtk4::cairo::Context,
@@ -174,28 +285,30 @@ fn draw_glass_surface(
 
     let _ = cr.save();
     if is_capsule {
-        capsule_path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0);
+        capsule_path(cr, 0.0, 0.0, wf, hf);
     } else {
-        squircle_path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, radius);
+        squircle_path(cr, 0.0, 0.0, wf, hf, radius);
     }
     if dark {
         cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
     } else {
         cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
     }
-    let _ = cr.fill_preserve();
-
-    // Borde sutil acorde al tema (igual que los popovers translúcidos)
-    if dark {
-        let ba = if hovered { 0.22 } else { 0.15 };
-        cr.set_source_rgba(1.0, 1.0, 1.0, ba);
-    } else {
-        let ba = if hovered { 0.14 } else { 0.09 };
-        cr.set_source_rgba(0.0, 0.0, 0.0, ba);
-    }
-    cr.set_line_width(1.0);
-    let _ = cr.stroke();
+    let _ = cr.fill();
     let _ = cr.restore();
+
+    draw_crystal_glass_rim(
+        cr,
+        0.0,
+        0.0,
+        wf,
+        hf,
+        radius,
+        SQUIRCLE_EXPONENT,
+        is_capsule,
+        dark,
+        hovered,
+    );
 }
 
 /// Dibuja la tarjeta Liquid Glass durante una animación *morph* en un rectángulo arbitrario `(x, y, w, h)`
@@ -216,28 +329,34 @@ pub fn draw_morph_glass_surface(
     let dark = is_dark_mode_active();
     let scale = liquid_glass_scale_for(load_liquid_glass_opacity());
     let fill_a = scaled_liquid_glass_alpha(0.72, scale, 0.14, 0.96);
+    let is_capsule = (exponent - 2.0).abs() < 0.05 && (radius >= (w.min(h) * 0.5) - 0.5);
 
     let _ = cr.save();
-    if (exponent - 2.0).abs() < 0.05 && (radius >= (w.min(h) * 0.5) - 0.5) {
-        capsule_path(cr, x + 0.5, y + 0.5, w - 1.0, h - 1.0);
+    if is_capsule {
+        capsule_path(cr, x, y, w, h);
     } else {
-        superellipse_path(cr, x + 0.5, y + 0.5, w - 1.0, h - 1.0, radius, exponent);
+        superellipse_path(cr, x, y, w, h, radius, exponent);
     }
     if dark {
         cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
     } else {
         cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
     }
-    let _ = cr.fill_preserve();
-
-    if dark {
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.15);
-    } else {
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.09);
-    }
-    cr.set_line_width(1.0);
-    let _ = cr.stroke();
+    let _ = cr.fill();
     let _ = cr.restore();
+
+    draw_crystal_glass_rim(
+        cr,
+        x,
+        y,
+        w,
+        h,
+        radius,
+        exponent,
+        is_capsule,
+        dark,
+        false,
+    );
 }
 
 /// Dibuja el mismo fondo semitransparente con borde sutil usado en los menús/popovers de Malus DE

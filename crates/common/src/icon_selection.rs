@@ -225,6 +225,7 @@ pub fn populate_icon_with_macos_selection<W: IsA<gtk4::Widget>>(
         .valign(Align::Center)
         .width_request(icon_size)
         .height_request(icon_size)
+        .margin_bottom(8)
         .css_classes(["malus-icon-slot"])
         .build();
     icon_widget.as_ref().set_halign(Align::Center);
@@ -234,7 +235,7 @@ pub fn populate_icon_with_macos_selection<W: IsA<gtk4::Widget>>(
 
     let inner_vbox = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(12)
+        .spacing(2)
         .halign(Align::Fill)
         .valign(Align::Start)
         .hexpand(true)

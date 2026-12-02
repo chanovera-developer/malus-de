@@ -2616,7 +2616,7 @@ pub fn run_drm() -> Result<()> {
                                 }
 
                                 // Mientras la sesión está bloqueada, ningún atajo del entorno debe abrir
-                                // Spotlight, AppSwitcher, Exposé ni capturas sobre el lockscreen.
+                                // Canopy, AppSwitcher, Exposé ni capturas sobre el lockscreen.
                                 if state.is_session_locked() {
                                     return FilterResult::Forward;
                                 }
@@ -2733,10 +2733,10 @@ pub fn run_drm() -> Result<()> {
                                 let is_space = sym == keysyms::KEY_space.into();
                                 let is_k = sym == keysyms::KEY_k.into() || sym == keysyms::KEY_K.into();
 
-                                // Spotlight (Super+Espacio / Alt+Espacio / Super+K)
+                                // Canopy (Super+Espacio / Alt+Espacio / Super+K)
                                 if (is_space && (has_super || has_alt || has_ctrl)) || (is_k && has_super) {
-                                    info!("🔍 Spotlight alternado vía atajo de teclado");
-                                    state.toggle_spotlight();
+                                    info!("🔍 Canopy alternado vía atajo de teclado");
+                                    state.toggle_canopy();
                                     return FilterResult::Intercept(());
                                 }
 
@@ -2747,8 +2747,8 @@ pub fn run_drm() -> Result<()> {
                                     return FilterResult::Intercept(());
                                 }
 
-                                if state.spotlight.is_open() {
-                                    state.spotlight.handle_key_press(sym, *modifiers);
+                                if state.canopy.is_open() {
+                                    state.canopy.handle_key_press(sym, *modifiers);
                                     return FilterResult::Intercept(());
                                 }
 
@@ -2881,11 +2881,11 @@ pub fn run_drm() -> Result<()> {
                         Instant::now(),
                         state.input_cfg.shake_to_find_cursor,
                     );
-                    state.spotlight.update_dock_drag_location(point);
+                    state.canopy.update_dock_drag_location(point);
 
-                    if state.spotlight.is_open() {
-                        if let Some(spot_output_geo) = state.spotlight_output_geometry() {
-                            state.spotlight.update_pointer_motion(spot_output_geo, point);
+                    if state.canopy.is_open() {
+                        if let Some(spot_output_geo) = state.canopy_output_geometry() {
+                            state.canopy.update_pointer_motion(spot_output_geo, point);
                         }
                     }
                     if state.screenshot_ui.is_open() {
@@ -2895,7 +2895,7 @@ pub fn run_drm() -> Result<()> {
                         state.screenshot_ui.update_hovered_window(win_rect);
                         state.screenshot_ui.update_pointer_motion(output_geo, point);
                     }
-                    state.update_spotlight_drag_dock_hover(point);
+                    state.update_canopy_drag_dock_hover(point);
                     let _ = state.handle_app_switcher_deck_pointer_motion(point);
 
                     if state.handle_expose_pointer_motion(point) {
@@ -2958,13 +2958,13 @@ pub fn run_drm() -> Result<()> {
                             Instant::now(),
                             state.input_cfg.shake_to_find_cursor,
                         );
-                        state.spotlight.update_dock_drag_location(point);
+                        state.canopy.update_dock_drag_location(point);
 
-                        if state.spotlight.is_open() {
+                        if state.canopy.is_open() {
                             let spot_output_geo = state
-                                .spotlight_output_geometry()
+                                .canopy_output_geometry()
                                 .unwrap_or(output_geo);
-                            state.spotlight.update_pointer_motion(spot_output_geo, point);
+                            state.canopy.update_pointer_motion(spot_output_geo, point);
                         }
                         if state.screenshot_ui.is_open() {
                             let ui_output_geo = state.screenshot_ui_output_geometry();
@@ -2975,7 +2975,7 @@ pub fn run_drm() -> Result<()> {
                                 .screenshot_ui
                                 .update_pointer_motion(ui_output_geo, point);
                         }
-                        state.update_spotlight_drag_dock_hover(point);
+                        state.update_canopy_drag_dock_hover(point);
                         let _ = state.handle_app_switcher_deck_pointer_motion(point);
 
                         if state.handle_expose_pointer_motion(point) {
@@ -3045,9 +3045,9 @@ pub fn run_drm() -> Result<()> {
                             }
                         }
 
-                        if state.spotlight.is_open() {
-                            if let Some(spot_output_geo) = state.spotlight_output_geometry() {
-                                if state.spotlight.handle_pointer_button(
+                        if state.canopy.is_open() {
+                            if let Some(spot_output_geo) = state.canopy_output_geometry() {
+                                if state.canopy.handle_pointer_button(
                                     spot_output_geo,
                                     point,
                                     event.button_code(),
@@ -3353,19 +3353,19 @@ pub fn run_drm() -> Result<()> {
                             }
                         }
 
-                        if state.spotlight.is_open() {
-                            if let Some(spot_output_geo) = state.spotlight_output_geometry() {
+                        if state.canopy.is_open() {
+                            if let Some(spot_output_geo) = state.canopy_output_geometry() {
                                 let dock_geo = state.dock_surface_geometry().map(|(geo, _)| geo);
                                 if let Some(outcome) =
-                                    state.spotlight.handle_pointer_button_release(
+                                    state.canopy.handle_pointer_button_release(
                                         spot_output_geo,
                                         point,
                                         event.button_code(),
                                         dock_geo,
                                     )
                                 {
-                                    state.update_spotlight_drag_dock_hover(point);
-                                    state.handle_spotlight_pointer_release(spot_output_geo, outcome);
+                                    state.update_canopy_drag_dock_hover(point);
+                                    state.handle_canopy_pointer_release(spot_output_geo, outcome);
                                     return;
                                 }
                             }
@@ -3405,9 +3405,9 @@ pub fn run_drm() -> Result<()> {
                         return;
                     }
                 }
-                if state.spotlight.is_open() {
+                if state.canopy.is_open() {
                     if let Some(vertical) = event.amount(Axis::Vertical) {
-                        if vertical.abs() > 0.001 && state.spotlight.handle_scroll(vertical) {
+                        if vertical.abs() > 0.001 && state.canopy.handle_scroll(vertical) {
                             return;
                         }
                     }
@@ -4163,8 +4163,8 @@ pub fn run_drm() -> Result<()> {
                             .active_screen_recording
                             .as_ref()
                             .is_some_and(|s| s.matches_output(&out_name) && !s.first_frame_captured)
-                        || state.spotlight.should_render_on_output(&out_name)
-                        || state.spotlight.has_active_drag_or_poof()
+                        || state.canopy.should_render_on_output(&out_name)
+                        || state.canopy.has_active_drag_or_poof()
                         || state.screenshot_ui.should_render_on_output(&out_name)
                         || state.snap_layouts.should_render_on_output(&out_name)
                         || state.media_keys.should_render_on_output(&out_name)
@@ -4378,14 +4378,19 @@ pub fn run_drm() -> Result<()> {
                 let mut upper_elements = Vec::new();
                 let mut lock_elements = Vec::new();
                 let mut dock_clip_roots = Vec::new();
-                let mut spotlight_backdrop_elements = Vec::new();
-                let mut spotlight_shadow_rects = Vec::new();
+                let mut canopy_backdrop_elements = Vec::new();
+                let mut canopy_shadow_rects = Vec::new();
                 let mut dock_popups = Vec::new();
                 let mut topbar_popups = Vec::new();
                 let mut wallpaper_popups = Vec::new();
-                let spotlight_active = layer_map
+                let mut layer_glass_highlights: Vec<(
+                    Rectangle<i32, Physical>,
+                    f32,
+                    f32,
+                )> = Vec::new();
+                let canopy_active = layer_map
                     .layers()
-                    .any(|surface| surface.namespace() == "malus-spotlight-results");
+                    .any(|surface| surface.namespace() == "malus-canopy-results");
                 for surface in layer_map.layers().rev() {
                     if surface.namespace() == "malus-app-switcher"
                         && !state.app_switcher_classic_active()
@@ -4394,8 +4399,8 @@ pub fn run_drm() -> Result<()> {
                     }
                     if let Some(geo) = layer_map.layer_geometry(surface) {
                         let namespace = surface.namespace();
-                        if spotlight_active && namespace == "malus-spotlight-results" {
-                            spotlight_shadow_rects.push(geo.to_physical_precise_round(scale));
+                        if canopy_active && namespace == "malus-canopy-results" {
+                            canopy_shadow_rects.push(geo.to_physical_precise_round(scale));
                         }
                         let layer_loc = geo.loc.to_physical_precise_round(scale);
                         let s_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
@@ -4455,9 +4460,13 @@ pub fn run_drm() -> Result<()> {
                         }
                         let mut p_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                             Vec::new();
-                        for (popup, popup_offset) in
+                        let raw_layer_popups: Vec<_> =
                             smithay::desktop::PopupManager::popups_for_surface(surface.wl_surface())
-                        {
+                                .collect();
+                        for (popup, popup_offset) in super::order_popups_back_to_front(
+                            raw_layer_popups,
+                            |(popup, _)| super::popup_nesting_depth(popup),
+                        ) {
                             let popup_geometry = popup.geometry();
                             let offset = (popup_offset - popup_geometry.loc)
                                 .to_f64()
@@ -4501,8 +4510,8 @@ pub fn run_drm() -> Result<()> {
                             }
                         }
 
-                        if namespace == "malus-spotlight-backdrop" {
-                            spotlight_backdrop_elements
+                        if namespace == "malus-canopy-backdrop" {
+                            canopy_backdrop_elements
                                 .push((s_elems, geo.to_physical_precise_round(scale)));
                         } else if namespace == "malus-lock" {
                             lock_elements.extend(s_elems);
@@ -4626,13 +4635,15 @@ pub fn run_drm() -> Result<()> {
                             )> = Vec::new();
                             let mut popup_shadow_rects = Vec::new();
                             let popup_effects_enabled = win_flags.popup_effects_enabled;
-                            let mut raw_popups: Vec<_> =
+                            let raw_popups: Vec<_> =
                                 smithay::desktop::PopupManager::popups_for_surface(
                                     main_surface.as_ref(),
                                 )
                                 .collect();
-                            raw_popups.reverse();
-                            for (popup, popup_offset) in raw_popups {
+                            for (popup, popup_offset) in super::order_popups_back_to_front(
+                                raw_popups,
+                                |(popup, _)| super::popup_nesting_depth(popup),
+                            ) {
                                 let popup_geometry = popup.geometry();
                                 let popup_rect = Rectangle::new(
                                     phys_loc
@@ -4872,17 +4883,17 @@ pub fn run_drm() -> Result<()> {
                     }
                 }
 
-                let spotlight_frame = if state
-                    .spotlight
+                let canopy_frame = if state
+                    .canopy
                     .should_render_on_output(&out_surface.output.name())
                 {
                     if let Some((spot_rect, mask_opt, mask_sz, spot_alpha)) = state
-                        .spotlight
+                        .canopy
                         .prepare_frame(output_geo, scale, is_dark_theme)
                     {
                         let mask_vec = mask_opt.map(|s| s.to_vec());
                         state
-                            .spotlight
+                            .canopy
                             .create_render_element(
                                 &mut renderer,
                                 spot_rect.loc.to_f64(),
@@ -4895,8 +4906,8 @@ pub fn run_drm() -> Result<()> {
                 } else {
                     None
                 };
-                let spotlight_drag_elem = if state.spotlight.has_active_drag_or_poof() {
-                    state.spotlight.prepare_drag_render_element(
+                let canopy_drag_elem = if state.canopy.has_active_drag_or_poof() {
+                    state.canopy.prepare_drag_render_element(
                         &mut renderer,
                         output_geo,
                         scale,
@@ -5041,7 +5052,7 @@ pub fn run_drm() -> Result<()> {
                     let popup_corner_radius =
                         (super::POPUP_MENU_CORNER_RADIUS_LOGICAL * scale) as f32;
                     let mut live_popup_keys = std::collections::HashSet::new();
-                    for (popups, popup_rect) in &topbar_popups {
+                    for (popups, popup_rect) in topbar_popups.iter().rev() {
                         let topbar_popup_r =
                             super::topbar_popup_corner_radius(*popup_rect, out_surface.size, scale);
                         let popup_key = popups
@@ -5080,7 +5091,7 @@ pub fn run_drm() -> Result<()> {
                             tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
                         }
                     }
-                    for (popups, popup_rect) in &dock_popups {
+                    for (popups, popup_rect) in dock_popups.iter().rev() {
                         let blur_rect = super::dock_popover_blur_rect(*popup_rect, scale);
                         let dock_popup_radius =
                             super::dock_popover_corner_radius(blur_rect, scale);
@@ -5120,7 +5131,7 @@ pub fn run_drm() -> Result<()> {
                             tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
                         }
                     }
-                    for (popups, popup_rect) in &wallpaper_popups {
+                    for (popups, popup_rect) in wallpaper_popups.iter().rev() {
                         let popup_key = popups
                             .first()
                             .map(|elem| elem.id().clone())
@@ -5224,7 +5235,7 @@ pub fn run_drm() -> Result<()> {
                             is_full_translucent,
                         ) in window_render_data.iter().rev()
                         {
-                            for (popup_elems, popup_rect, popup_effects) in popups {
+                            for (popup_elems, popup_rect, popup_effects) in popups.iter().rev() {
                                 for elem in popup_elems {
                                     tracker_elements.push(MalusDrmElement::Wayland(elem));
                                 }
@@ -5532,7 +5543,7 @@ pub fn run_drm() -> Result<()> {
                     || workspace_switch_pending
                     || screenshot_active
                     || recording_due_on_output
-                    || spotlight_frame.is_some()
+                    || canopy_frame.is_some()
                     || screenshot_ui_frame.is_some()
                     || snap_layouts_frame.is_some()
                     || media_osd_frame.is_some()
@@ -5892,8 +5903,8 @@ pub fn run_drm() -> Result<()> {
                     this_frame_extra_damage.push(Rectangle::from_size(out_surface.size));
                 }
 
-                // Daño por Spotlight, UI de Captura, Snap Layouts o App Switcher Deck
-                if spotlight_frame.is_some()
+                // Daño por Canopy, UI de Captura, Snap Layouts o App Switcher Deck
+                if canopy_frame.is_some()
                     || screenshot_ui_frame.is_some()
                     || snap_layouts_frame.is_some()
                     || media_osd_frame.is_some()
@@ -6082,6 +6093,13 @@ pub fn run_drm() -> Result<()> {
                     ));
                 }
                 for (_, popup_rect) in &dock_popups {
+                    let pad = (32.0 * scale).round() as i32;
+                    this_frame_extra_damage.push(Rectangle::new(
+                        (popup_rect.loc.x - pad, popup_rect.loc.y - pad).into(),
+                        (popup_rect.size.w + pad * 2, popup_rect.size.h + pad * 2).into(),
+                    ));
+                }
+                for (_, popup_rect) in &wallpaper_popups {
                     let pad = (32.0 * scale).round() as i32;
                     this_frame_extra_damage.push(Rectangle::new(
                         (popup_rect.loc.x - pad, popup_rect.loc.y - pad).into(),
@@ -6712,6 +6730,32 @@ pub fn run_drm() -> Result<()> {
                                             *is_maximized,
                                             *transition_clip,
                                         );
+                                        if *is_translucent
+                                            && (*is_full_translucent || !*is_branches)
+                                            && !*is_maximized
+                                        {
+                                            if let Some(mut blur) =
+                                                blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                            {
+                                                let highlight_r = if *should_round {
+                                                    win_phys_r.unwrap_or(0) as f32
+                                                } else {
+                                                    0.0
+                                                };
+                                                let _ = frame.with_context(|gl| {
+                                                    blur.render_glass_highlight(
+                                                        gl,
+                                                        &projection,
+                                                        out_surface.size,
+                                                        *win_rect,
+                                                        highlight_r,
+                                                        4.2,
+                                                        scale,
+                                                        is_dark_theme,
+                                                    );
+                                                });
+                                            }
+                                        }
                                     }
                                 }
 
@@ -6755,7 +6799,7 @@ pub fn run_drm() -> Result<()> {
                                         bool,
                                         u8,
                                     )> = Vec::new();
-                                    for (_, rect) in &spotlight_backdrop_elements {
+                                    for (_, rect) in &canopy_backdrop_elements {
                                         if damage.iter().any(|d| d.overlaps(*rect)) {
                                             layer_blur_items.push((
                                                 *rect,
@@ -6842,10 +6886,10 @@ pub fn run_drm() -> Result<()> {
                                                     "malus-notification-center" => {
                                                         38.0 * scale as f32
                                                     }
-                                                    "malus-spotlight-controls"
-                                                    | "malus-spotlight-input"
-                                                    | "malus-spotlight-apps"
-                                                    | "malus-spotlight-files" => {
+                                                    "malus-canopy-controls"
+                                                    | "malus-canopy-input"
+                                                    | "malus-canopy-apps"
+                                                    | "malus-canopy-files" => {
                                                         27.0 * scale as f32
                                                     }
                                                     "malus-notifications" => {
@@ -6856,12 +6900,12 @@ pub fn run_drm() -> Result<()> {
                                                     _ => 0.0,
                                                 };
                                                 if radius > 0.0 {
-                                                    let is_spotlight_comp = matches!(
+                                                    let is_canopy_comp = matches!(
                                                         ns.as_ref(),
-                                                        "malus-spotlight-controls"
-                                                            | "malus-spotlight-input"
-                                                            | "malus-spotlight-apps"
-                                                            | "malus-spotlight-files"
+                                                        "malus-canopy-controls"
+                                                            | "malus-canopy-input"
+                                                            | "malus-canopy-apps"
+                                                            | "malus-canopy-files"
                                                     );
                                                     let is_notification =
                                                         ns == "malus-notifications";
@@ -6888,8 +6932,8 @@ pub fn run_drm() -> Result<()> {
                                                     } else {
                                                         let rect =
                                                             geo.to_physical_precise_round(scale);
-                                                        if is_spotlight_comp {
-                                                            super::spotlight_component_blur_rect(
+                                                        if is_canopy_comp {
+                                                            super::canopy_component_blur_rect(
                                                                 rect, scale,
                                                             )
                                                         } else if is_notification {
@@ -6937,7 +6981,9 @@ pub fn run_drm() -> Result<()> {
                                                             } else {
                                                                 radius
                                                             };
-                                                            let shadow_kind: u8 = if is_cc_editor {
+                                                            let shadow_kind: u8 = if ns == "malus-dock" {
+                                                                3
+                                                            } else if is_cc_editor {
                                                                 2
                                                             } else if is_notification {
                                                                 1
@@ -6947,9 +6993,24 @@ pub fn run_drm() -> Result<()> {
                                                             layer_blur_items.push((
                                                                 phys_rect,
                                                                 effective_radius,
-                                                                is_spotlight_comp,
+                                                                is_canopy_comp,
                                                                 shadow_kind,
                                                             ));
+                                                            if shadow_kind == 1 {
+                                                                layer_glass_highlights.push((
+                                                                    phys_rect,
+                                                                    effective_radius,
+                                                                    crate::media_keys::NOTIFICATION_CORNER_EXPONENT as f32,
+                                                                ));
+                                                            } else if shadow_kind == 2
+                                                                || ns == "malus-app-switcher"
+                                                            {
+                                                                layer_glass_highlights.push((
+                                                                    phys_rect,
+                                                                    effective_radius,
+                                                                    4.2,
+                                                                ));
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -7038,6 +7099,16 @@ pub fn run_drm() -> Result<()> {
                                                         phys_rect,
                                                         radius,
                                                     );
+                                                } else if shadow_kind == 3 {
+                                                    blur.render_blur_with_exponent(
+                                                        gl,
+                                                        &projection,
+                                                        screen_size,
+                                                        phys_rect,
+                                                        radius,
+                                                        malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
+                                                        true,
+                                                    );
                                                 } else if shadow_kind == 1 {
                                                     blur.render_blur_with_exponent(
                                                         gl,
@@ -7093,7 +7164,7 @@ pub fn run_drm() -> Result<()> {
                                     }
                                 }
 
-                                for (elements, rect) in &spotlight_backdrop_elements {
+                                for (elements, rect) in &canopy_backdrop_elements {
                                     for elem in elements.iter().rev() {
                                         if let Some(shader) = window_squircle_shader.as_ref() {
                                             let elem_geo =
@@ -7118,7 +7189,7 @@ pub fn run_drm() -> Result<()> {
 
                                 if let Some(shadow) = shadow_pipeline.as_ref() {
                                     let _ = frame.with_context(|gl| {
-                                        for rect in &spotlight_shadow_rects {
+                                        for rect in &canopy_shadow_rects {
                                             shadow.render_shadow(
                                                 gl,
                                                 &projection,
@@ -7193,7 +7264,7 @@ pub fn run_drm() -> Result<()> {
                                                     let elem_geo = elem.geometry(
                                                         smithay::utils::Scale::from(scale),
                                                     );
-                                                    shader.apply_to_frame(
+                                                    shader.apply_clip_to_frame(
                                                         &mut frame,
                                                         elem_geo.size,
                                                         popup_rect.loc - elem_geo.loc,
@@ -7210,6 +7281,24 @@ pub fn run_drm() -> Result<()> {
                                             );
                                             if *popup_effects_enabled {
                                                 frame.clear_tex_program_override();
+                                            }
+                                        }
+                                        if *popup_effects_enabled {
+                                            if let Some(mut blur) =
+                                                blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                            {
+                                                let _ = frame.with_context(|gl| {
+                                                    blur.render_glass_highlight(
+                                                        gl,
+                                                        &projection,
+                                                        out_surface.size,
+                                                        *popup_rect,
+                                                        menu_radius as f32,
+                                                        4.2,
+                                                        scale,
+                                                        is_dark_theme,
+                                                    );
+                                                });
                                             }
                                         }
                                     }
@@ -7256,13 +7345,14 @@ pub fn run_drm() -> Result<()> {
                                         let elem_geo =
                                             elem.geometry(smithay::utils::Scale::from(scale));
                                         if let Some(shader) = window_squircle_shader.as_ref() {
-                                            shader.apply_wayland_element_to_frame(
+                                            shader.apply_wayland_element_to_frame_with_exponent(
                                                 &mut frame,
                                                 elem,
                                                 elem_geo.size,
                                                 rect.loc - elem_geo.loc,
                                                 rect.size,
                                                 (dock_radius as f64 * scale).round() as i32,
+                                                malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
                                                 0.0,
                                                 true,
                                             );
@@ -7277,6 +7367,26 @@ pub fn run_drm() -> Result<()> {
                                     if dock_rect.is_some() {
                                         frame.clear_tex_program_override();
                                     }
+                                }
+                            }
+                            if !layer_glass_highlights.is_empty() {
+                                if let Some(mut blur) =
+                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                {
+                                    let _ = frame.with_context(|gl| {
+                                        for (rect, radius, exp_val) in &layer_glass_highlights {
+                                            blur.render_glass_highlight(
+                                                gl,
+                                                &projection,
+                                                out_surface.size,
+                                                *rect,
+                                                *radius,
+                                                *exp_val,
+                                                scale,
+                                                is_dark_theme,
+                                            );
+                                        }
+                                    });
                                 }
                             }
 
@@ -7376,7 +7486,7 @@ pub fn run_drm() -> Result<()> {
                                     if let Some(shader) = window_squircle_shader.as_ref() {
                                         let elem_geo =
                                             elem.geometry(smithay::utils::Scale::from(scale));
-                                        shader.apply_to_frame(
+                                        shader.apply_clip_to_frame(
                                             &mut frame,
                                             elem_geo.size,
                                             popup_rect.loc - elem_geo.loc,
@@ -7391,6 +7501,22 @@ pub fn run_drm() -> Result<()> {
                                         damage,
                                     );
                                     frame.clear_tex_program_override();
+                                }
+                                if let Some(mut blur) =
+                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                {
+                                    let _ = frame.with_context(|gl| {
+                                        blur.render_glass_highlight(
+                                            gl,
+                                            &projection,
+                                            out_surface.size,
+                                            *popup_rect,
+                                            topbar_popup_r,
+                                            4.2,
+                                            scale,
+                                            is_dark_theme,
+                                        );
+                                    });
                                 }
                             }
 
@@ -7434,7 +7560,7 @@ pub fn run_drm() -> Result<()> {
                                     if let Some(shader) = window_squircle_shader.as_ref() {
                                         let elem_geo =
                                             elem.geometry(smithay::utils::Scale::from(scale));
-                                        shader.apply_to_frame(
+                                        shader.apply_clip_to_frame(
                                             &mut frame,
                                             elem_geo.size,
                                             popup_rect.loc - elem_geo.loc,
@@ -7450,16 +7576,32 @@ pub fn run_drm() -> Result<()> {
                                     );
                                     frame.clear_tex_program_override();
                                 }
+                                if let Some(mut blur) =
+                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                {
+                                    let _ = frame.with_context(|gl| {
+                                        blur.render_glass_highlight(
+                                            gl,
+                                            &projection,
+                                            out_surface.size,
+                                            *popup_rect,
+                                            menu_radius as f32,
+                                            4.2,
+                                            scale,
+                                            is_dark_theme,
+                                        );
+                                    });
+                                }
                             }
 
-                            // 5. Renderizar Spotlight nativo del compositor (blur enmascarado por silueta exacta + capa Liquid Glass)
+                            // 5. Renderizar Canopy nativo del compositor (blur enmascarado por silueta exacta + capa Liquid Glass)
                             if let Some((
                                 spot_rect,
                                 ref mask_vec,
                                 (mask_w, mask_h),
                                 spot_alpha,
                                 ref spot_elem,
-                            )) = spotlight_frame
+                            )) = canopy_frame
                             {
                                 if let Some(mut blur) =
                                     blur_pipeline.as_ref().and_then(|b| b.lock().ok())
@@ -7484,7 +7626,7 @@ pub fn run_drm() -> Result<()> {
                                     damage,
                                 );
                             }
-                            if let Some(ref drag_elem) = spotlight_drag_elem {
+                            if let Some(ref drag_elem) = canopy_drag_elem {
                                 let _ = draw_render_elements(
                                     &mut frame,
                                     1.0,

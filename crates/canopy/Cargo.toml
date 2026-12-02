@@ -1,5 +1,5 @@
 [package]
-name = "malus-de-spotlight"
+name = "malus-de-canopy"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

@@ -235,7 +235,7 @@ impl AppSwitcherDeckState {
         if self.icon_cache.len() > 64 {
             self.icon_cache.clear();
         }
-        let loaded = crate::spotlight_visual::load_icon_surface(icon_name, phys_size);
+        let loaded = crate::canopy_visual::load_icon_surface(icon_name, phys_size);
         self.icon_cache.insert(key, loaded.clone());
         loaded
     }

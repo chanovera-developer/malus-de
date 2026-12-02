@@ -27,7 +27,7 @@ def is_same_file(path1, path2):
 def find_target_command(invoked_name, extra_args):
     self_path = os.path.realpath(__file__)
 
-    # 1. Override explícito por variable de entorno (pasado por Spotlight, Dock o Branches
+    # 1. Override explícito por variable de entorno (pasado por Canopy, Dock o Branches
     # con el ejecutable exacto que el usuario seleccionó: ej. 'antigravity' vs 'antigravity-ide')
     explicit_bin = os.environ.get("MALUS_IDE_BIN", "").strip()
     if explicit_bin:

@@ -28,6 +28,10 @@ const COVERFLOW_PERSPECTIVE_SLICES: usize = 24;
 const COVERFLOW_ANIM_US: f64 = 280_000.0;
 const FILMSTRIP_THUMB_W: i32 = 56;
 const FILMSTRIP_THUMB_H: i32 = 44;
+const GALLERY_INITIAL_BATCH: usize = 160;
+const GALLERY_SYNC_FIRST_PAINT: usize = 48;
+const GALLERY_IDLE_CHUNK: usize = 48;
+const GALLERY_SCROLL_CHUNK: usize = 160;
 
 /// Geometría calculada de una tarjeta dentro del escenario Cover Flow 3D.
 #[derive(Debug, Clone, Copy)]
@@ -122,6 +126,11 @@ pub struct GalleryView {
     selected_indices: RefCell<BTreeSet<usize>>,
     selection_anchor: Cell<Option<usize>>,
     carousel_widgets: RefCell<Vec<GtkBox>>,
+    carousel_images: RefCell<Vec<Image>>,
+    carousel_target_limit: Cell<usize>,
+    carousel_pump_gen: Cell<u64>,
+    carousel_pump_scheduled: Cell<bool>,
+    carousel_thumb_debounce: RefCell<Option<glib::SourceId>>,
     on_navigate: NavigateCallback,
     on_selection_changed: SelectionCallback,
 }
@@ -220,9 +229,39 @@ impl GalleryView {
             selected_indices: RefCell::new(BTreeSet::new()),
             selection_anchor: Cell::new(None),
             carousel_widgets: RefCell::new(Vec::new()),
+            carousel_images: RefCell::new(Vec::new()),
+            carousel_target_limit: Cell::new(0),
+            carousel_pump_gen: Cell::new(0),
+            carousel_pump_scheduled: Cell::new(false),
+            carousel_thumb_debounce: RefCell::new(None),
             on_navigate,
             on_selection_changed,
         });
+
+        // Carga progresiva y miniaturas perezosas al desplazar la tira inferior (filmstrip)
+        {
+            let g_scroll = Rc::downgrade(&gallery);
+            let hadj = gallery.carousel_scrolled.hadjustment();
+            hadj.connect_value_changed(move |adj| {
+                let Some(g) = g_scroll.upgrade() else {
+                    return;
+                };
+                let page = adj.page_size();
+                let upper = adj.upper();
+                if page > 0.0 && upper > 0.0 && adj.value() + page >= upper - 600.0 {
+                    let total = g.items.borrow().len();
+                    let cur_len = g.carousel_widgets.borrow().len();
+                    if cur_len < total {
+                        let next_limit = (cur_len + GALLERY_SCROLL_CHUNK).min(total);
+                        if next_limit > g.carousel_target_limit.get() {
+                            g.carousel_target_limit.set(next_limit);
+                            g.schedule_carousel_pump();
+                        }
+                    }
+                }
+                g.schedule_visible_carousel_thumbs();
+            });
+        }
 
         // Dibujo Cairo 3D Cover Flow
         {
@@ -441,6 +480,12 @@ impl GalleryView {
     }
 
     pub fn set_items(self: &Rc<Self>, items: &[FileItem]) {
+        self.carousel_pump_gen
+            .set(self.carousel_pump_gen.get().wrapping_add(1));
+        self.carousel_pump_scheduled.set(false);
+        if let Some(id) = self.carousel_thumb_debounce.borrow_mut().take() {
+            id.remove();
+        }
         *self.items.borrow_mut() = items.to_vec();
         self.cover_cache.borrow_mut().clear();
         self.hit_rects.borrow_mut().clear();
@@ -453,6 +498,8 @@ impl GalleryView {
             self.carousel_box.remove(&child);
         }
         self.carousel_widgets.borrow_mut().clear();
+        self.carousel_images.borrow_mut().clear();
+        self.carousel_target_limit.set(0);
 
         if items.is_empty() {
             self.pending_select_name.borrow_mut().take();
@@ -465,12 +512,6 @@ impl GalleryView {
 
         self.empty_box.set_visible(false);
 
-        for (idx, item) in items.iter().enumerate() {
-            let card = self.create_carousel_card(idx, item);
-            self.carousel_box.append(&card);
-            self.carousel_widgets.borrow_mut().push(card);
-        }
-
         let target_idx = self
             .pending_select_name
             .borrow_mut()
@@ -478,10 +519,142 @@ impl GalleryView {
             .and_then(|target| items.iter().position(|it| it.name == target))
             .unwrap_or(0);
 
+        let initial_target = (target_idx + 32)
+            .max(GALLERY_INITIAL_BATCH)
+            .min(items.len());
+        self.carousel_target_limit.set(initial_target);
+
+        let sync_count = (target_idx + 16)
+            .max(GALLERY_SYNC_FIRST_PAINT)
+            .min(initial_target);
+        self.append_carousel_chunk(sync_count);
+        if self.carousel_widgets.borrow().len() < initial_target {
+            self.schedule_carousel_pump();
+        }
+
         // Posicionar inicialmente sin animación brusca desde 0 si se abre en otro índice
         self.scroll_pos.set(target_idx as f64);
         self.target_pos.set(target_idx as f64);
         self.select_index_inner(target_idx, false);
+        self.request_visible_carousel_thumbs();
+    }
+
+    fn append_carousel_chunk(self: &Rc<Self>, max_count: usize) -> usize {
+        let items_snapshot: Vec<(usize, FileItem)> = {
+            let items = self.items.borrow();
+            let start = self.carousel_widgets.borrow().len();
+            let limit = self.carousel_target_limit.get().min(items.len());
+            if start >= limit {
+                return 0;
+            }
+            let end = (start + max_count).min(limit);
+            (start..end).map(|i| (i, items[i].clone())).collect()
+        };
+        let sel = self.selected_indices.borrow().clone();
+        let mut added = 0usize;
+        for (idx, item) in items_snapshot {
+            let (card, img) = self.create_carousel_card(idx, &item);
+            if sel.contains(&idx) {
+                card.add_css_class("branches-carousel-active");
+            }
+            self.carousel_box.append(&card);
+            self.carousel_widgets.borrow_mut().push(card);
+            self.carousel_images.borrow_mut().push(img);
+            added += 1;
+        }
+        added
+    }
+
+    fn ensure_carousel_materialized(self: &Rc<Self>, limit: usize) {
+        let total = self.items.borrow().len();
+        let capped = limit.min(total);
+        if capped > self.carousel_target_limit.get() {
+            self.carousel_target_limit.set(capped);
+        }
+        while self.carousel_widgets.borrow().len() < capped {
+            if self.append_carousel_chunk(GALLERY_IDLE_CHUNK * 2) == 0 {
+                break;
+            }
+        }
+    }
+
+    fn schedule_carousel_pump(self: &Rc<Self>) {
+        if self.carousel_pump_scheduled.get()
+            || self.carousel_widgets.borrow().len() >= self.carousel_target_limit.get()
+        {
+            return;
+        }
+        self.carousel_pump_scheduled.set(true);
+        let gen = self.carousel_pump_gen.get();
+        let g_weak = Rc::downgrade(self);
+        glib::idle_add_local(move || {
+            let Some(g) = g_weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if g.carousel_pump_gen.get() != gen {
+                return glib::ControlFlow::Break;
+            }
+            let added = g.append_carousel_chunk(GALLERY_IDLE_CHUNK);
+            let cur_len = g.carousel_widgets.borrow().len();
+            let total = g.items.borrow().len();
+            if added == 0 || cur_len >= g.carousel_target_limit.get() || cur_len >= total {
+                g.carousel_pump_scheduled.set(false);
+                g.schedule_visible_carousel_thumbs();
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
+    fn schedule_visible_carousel_thumbs(self: &Rc<Self>) {
+        if let Some(id) = self.carousel_thumb_debounce.borrow_mut().take() {
+            id.remove();
+        }
+        let g_weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(35), move || {
+            if let Some(g) = g_weak.upgrade() {
+                g.carousel_thumb_debounce.borrow_mut().take();
+                g.request_visible_carousel_thumbs();
+            }
+        });
+        *self.carousel_thumb_debounce.borrow_mut() = Some(id);
+    }
+
+    fn request_visible_carousel_thumbs(&self) {
+        let images = self.carousel_images.borrow();
+        if images.is_empty() {
+            return;
+        }
+        let items = self.items.borrow();
+        let hadj = self.carousel_scrolled.hadjustment();
+        let scroll_x = hadj.value();
+        let page_w = hadj.page_size().max(700.0);
+        let est_card_w = (FILMSTRIP_THUMB_W + 12) as f64;
+        let first_idx = ((scroll_x / est_card_w).floor().max(0.0) as usize).saturating_sub(4);
+        let last_idx = (((scroll_x + page_w) / est_card_w).ceil().max(0.0) as usize + 8)
+            .min(images.len())
+            .min(items.len());
+        for i in first_idx..last_idx {
+            crate::views::request_item_image_thumbnail_if_needed(
+                &images[i],
+                &items[i],
+                FILMSTRIP_THUMB_H,
+                Some("branches-carousel-thumb"),
+            );
+        }
+        if let Some(cur) = self.current_index.get() {
+            let lo = cur.saturating_sub(8);
+            let hi = (cur + 9).min(images.len()).min(items.len());
+            for i in lo..hi {
+                crate::views::request_item_image_thumbnail_if_needed(
+                    &images[i],
+                    &items[i],
+                    FILMSTRIP_THUMB_H,
+                    Some("branches-carousel-thumb"),
+                );
+            }
+        }
     }
 
     pub fn select_prev(self: &Rc<Self>) {
@@ -508,6 +681,7 @@ impl GalleryView {
     fn select_index_inner(self: &Rc<Self>, index: usize, animate: bool) {
         let total = self.items.borrow().len();
         if index < total {
+            self.ensure_carousel_materialized(index.saturating_add(32));
             self.current_index.set(Some(index));
             self.selection_anchor.set(Some(index));
             {
@@ -516,6 +690,7 @@ impl GalleryView {
                 sel.insert(index);
             }
             self.sync_selection_visuals(animate);
+            self.request_visible_carousel_thumbs();
         }
     }
 
@@ -1261,7 +1436,7 @@ impl GalleryView {
         self.inspector_holder.append(&actions_bar);
     }
 
-    fn create_carousel_card(self: &Rc<Self>, index: usize, item: &FileItem) -> GtkBox {
+    fn create_carousel_card(self: &Rc<Self>, index: usize, item: &FileItem) -> (GtkBox, Image) {
         let card = GtkBox::new(Orientation::Vertical, 0);
         card.add_css_class("branches-carousel-card");
         card.set_tooltip_text(Some(&item.name));
@@ -1280,7 +1455,11 @@ impl GalleryView {
         thumb_frame.set_halign(Align::Center);
         thumb_frame.set_valign(Align::Center);
 
-        let img = crate::views::create_item_image(item, FILMSTRIP_THUMB_H, Some("branches-carousel-thumb"));
+        let img = crate::views::create_item_image_lazy(
+            item,
+            FILMSTRIP_THUMB_H,
+            Some("branches-carousel-thumb"),
+        );
         img.set_size_request(FILMSTRIP_THUMB_W, FILMSTRIP_THUMB_H);
         img.set_halign(Align::Center);
         img.set_valign(Align::Center);
@@ -1373,7 +1552,7 @@ impl GalleryView {
         }
         card.add_controller(drag_source);
 
-        card
+        (card, img)
     }
 }
 

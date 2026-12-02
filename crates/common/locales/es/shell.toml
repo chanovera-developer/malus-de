@@ -314,8 +314,8 @@ notif_received_title = "AirDrop recibido"
 notif_received_body = "'{file}' guardado en {dir}"
 apple_device_addr = "Dispositivo Apple ({addr})"
 
-[spotlight]
-app_name = "Spotlight"
+[canopy]
+app_name = "Canopy"
 
 [render]
 app_files = "Archivos"

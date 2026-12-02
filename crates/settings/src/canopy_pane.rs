@@ -16,7 +16,7 @@ use crate::wifi_pane::{
     RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
 };
 
-pub const CANOPY_PANEL_ID: &str = "spotlight";
+pub const CANOPY_PANEL_ID: &str = "canopy";
 pub const CANOPY_PANEL_TITLE: &str = "Canopy";
 
 const RETENTION_OPTIONS: [(&str, u64); 3] = [
@@ -604,7 +604,7 @@ mod tests {
 
     #[test]
     fn canopy_panel_constants_and_retention_indices_are_consistent() {
-        assert_eq!(CANOPY_PANEL_ID, "spotlight");
+        assert_eq!(CANOPY_PANEL_ID, "canopy");
         assert_eq!(CANOPY_PANEL_TITLE, "Canopy");
         assert_eq!(retention_index_for_minutes(30), 0);
         assert_eq!(retention_index_for_minutes(480), 1);

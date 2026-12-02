@@ -60,7 +60,7 @@ const SQUIRCLE_SEGMENTS: usize = 20;
 #[command(name = "malus-de-settings")]
 #[command(about = "Ajustes del Sistema de Malus DE (macOS System Settings)")]
 struct Args {
-    /// Panel inicial a mostrar: wifi, bluetooth, network, network-firewall, vpn, battery, displays, wallpaper, keyboard, appearance, dock, spotlight, sound, about
+    /// Panel inicial a mostrar: wifi, bluetooth, network, network-firewall, vpn, battery, displays, wallpaper, keyboard, appearance, dock, canopy, sound, about
     #[arg(short, long)]
     panel: Option<String>,
 
@@ -69,7 +69,7 @@ struct Args {
     theme: Option<String>,
 }
 
-const DEFAULT_SETTINGS_PANEL: &str = "spotlight";
+const DEFAULT_SETTINGS_PANEL: &str = "canopy";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 struct SettingsUiState {
@@ -311,7 +311,6 @@ fn resolve_panel_id(raw: &str) -> &str {
         "aspecto" => "appearance",
         "temas" | "themes" => "appearance-themes",
         "pip" => "siri",
-        "canopy" => "spotlight",
         "notificaciones" => "notifications",
         "sonido" | "audio" => "sound",
         "enfoque" | "no molestar" | "dnd" => "focus",
@@ -338,8 +337,8 @@ fn resolve_panel_id(raw: &str) -> &str {
         "wifi" | "bluetooth" | "network" | "network-firewall" | "vpn" | "battery" | "wallpaper"
         | "keyboard" | "mouse" | "trackpad" | "printers" | "appearance" | "menubar" | "sound"
         | "focus" | "screentime" | "lockscreen" | "biometrics" | "users" | "accounts" | "wallet"
-        | "about" | "dock" | "siri" | "spotlight" | "notifications" | "displays" => raw,
-        _ => "spotlight",
+        | "about" | "dock" | "siri" | "canopy" | "notifications" | "displays" => raw,
+        _ => "canopy",
     }
 }
 
@@ -364,7 +363,7 @@ pub(crate) fn restart_settings_for_language_change(target_panel: Option<&str>) {
     let panel = target_panel
         .map(str::to_string)
         .or_else(|| SETTINGS_ACTIVE_PANEL.with(|c| c.borrow().clone()))
-        .unwrap_or_else(|| "spotlight".to_string());
+        .unwrap_or_else(|| "canopy".to_string());
     let win_opt = SETTINGS_MAIN_WINDOW.with(|c| c.borrow().as_ref().and_then(|w| w.upgrade()));
     let overlay_opt = SETTINGS_ROOT_OVERLAY.with(|c| c.borrow().as_ref().and_then(|o| o.upgrade()));
 
@@ -971,10 +970,10 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     "trackpad" => "trackpad touchpad panel tactil cursor velocidad speed clic secundario secondary click presionar tap desplazamiento natural scrolling zoom girar rotate gestos gestures espacios spaces mission control expose escritorio desktop apps bluetooth",
                     "printers" => "impresoras printers escaneres escáneres scanners imprimir print fax papel paper carta letter a4 cups sane cola queue agregar add ip ipp usb",
                     "appearance" => "aspecto appearance tema theme oscuro dark claro light cursor pointer accent color liquid glass",
-                    "menubar" => "barra de menus menu bar menubar centro de control control center reloj clock bateria battery spotlight canopy bluetooth airdrop enfoque focus pantalla display sonido sound clima weather",
+                    "menubar" => "barra de menus menu bar menubar centro de control control center reloj clock bateria battery canopy bluetooth airdrop enfoque focus pantalla display sonido sound clima weather",
                     "dock" => "escritorio desktop dock organizador visual stage manager widgets navegador browser ventanas windows mosaico tiling mission control esquinas activas hot corners atajos shortcuts aladino genie",
                     "siri" => "pip siri asistente assistant voz voice inteligencia intelligence chatgpt extension consulta visual visual lookup sugerencias suggestions idioma language respuestas responses",
-                    "spotlight" => "canopy spotlight busqueda search aplicaciones apps archivos files carpetas folders portapapeles clipboard privacidad privacy",
+                    "canopy" => "canopy busqueda search aplicaciones apps archivos files carpetas folders portapapeles clipboard privacidad privacy",
                     "notifications" => "notificaciones notifications avisos alerts tiras banners sonidos sounds previsualizar previews centro center apps",
                     "sound" => "sonido sound volumen volume audio alerta alert salida output entrada input microfono microphone bocinas speakers balance silencio mute efectos effects",
                     "focus" => "enfoque focus no molestar do not disturb dnd silencio quiet concentracion interrupciones interruptions horario schedule",
@@ -1212,13 +1211,13 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                         refreshers_c.borrow_mut().insert("keyboard".to_string(), rf);
                         refreshed_on_construct = true;
                     }
-                    "spotlight" => {
+                    "canopy" => {
                         let (pane, rf) = canopy_pane::create_canopy_pane();
                         configure_right_pane_widget(pane.upcast_ref());
-                        stack_c.add_named(&pane, Some("spotlight"));
+                        stack_c.add_named(&pane, Some("canopy"));
                         refreshers_c
                             .borrow_mut()
-                            .insert("spotlight".to_string(), rf);
+                            .insert("canopy".to_string(), rf);
                     }
                     "siri" => {
                         let pane = siri_pane::create_siri_pane(nav_gen_c.clone());
@@ -1497,7 +1496,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                         "menubar" => t("settings_main.nav_menubar"),
                         "dock" => t("settings_main.nav_dock"),
                         "siri" => t("settings_main.nav_siri"),
-                        "spotlight" => t("settings_main.nav_canopy"),
+                        "canopy" => t("settings_main.nav_canopy"),
                         "sound" => t("settings_main.nav_sound"),
                         "lockscreen" => t("settings_main.nav_lockscreen"),
                         "biometrics" => t("settings_main.nav_biometrics"),
@@ -1688,7 +1687,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
             "accessibility",
             "keyboard",
             "sound",
-            "spotlight",
+            "canopy",
         ])),
     );
     let win_weak = window.downgrade();

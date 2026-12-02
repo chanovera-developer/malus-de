@@ -92,8 +92,8 @@ fn control_specs() -> Vec<MenuBarControlSpec> {
             top_rgb: (0.20, 0.56, 0.99),
             bot_rgb: (0.04, 0.42, 0.92),
             has_checkbox: true,
-            get_checked: |c| c.spotlight,
-            set_checked: |c, v| c.spotlight = v,
+            get_checked: |c| c.canopy,
+            set_checked: |c, v| c.canopy = v,
             extra: ControlRowExtra::None,
         },
         MenuBarControlSpec {

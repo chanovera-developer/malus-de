@@ -364,7 +364,18 @@ impl WindowShadowPipeline {
         corner_radius: f32,
         scale: f64,
     ) {
-        self.render_shadow(gl, projection, dock_rect, corner_radius, true, scale);
+        self.render_shadow_with_style_and_exponent(
+            gl,
+            projection,
+            dock_rect,
+            corner_radius,
+            malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
+            36.0 * scale as f32,
+            0.0,
+            10.0 * scale as f32,
+            0.12,
+            0.28,
+        );
     }
 
     pub fn render_menu_shadow(

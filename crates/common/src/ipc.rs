@@ -4,7 +4,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -49,12 +49,14 @@ pub struct AppSwitcherItem {
 /// Mensajes IPC transmitidos por Unix Domain Socket entre el compositor y los clientes shell
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum IpcMessage {
-    /// Invocación de Spotlight (abrir / cerrar modal)
-    ToggleSpotlight,
-    /// Cerrar Spotlight cuando se hace clic fuera de su interfaz
-    HideSpotlight,
+    /// Invocación de Canopy (abrir / cerrar modal)
+    ToggleCanopy,
+    /// Cerrar Canopy cuando se hace clic fuera de su interfaz
+    HideCanopy,
     /// Minimizar u ocultar la ventana activa actualmente (⌘H)
     HideActiveWindow,
+    /// Minimizar u ocultar todas las ventanas de una aplicación concreta (ej. "Ocultar" desde el Dock)
+    HideApp { app_id: String },
     /// Minimizar u ocultar todas las demás ventanas excepto la aplicación activa (⌥⌘H)
     HideOtherWindows,
     /// Cerrar la ventana activa actualmente (⌘Q)
@@ -196,7 +198,7 @@ pub enum IpcMessage {
         #[serde(default)]
         insert_at_dock_x: Option<i32>,
     },
-    /// Solicitud de crear un enlace directo de aplicación en el escritorio (arrastrando desde Spotlight)
+    /// Solicitud de crear un enlace directo de aplicación en el escritorio (arrastrando desde Canopy)
     CreateDesktopAppShortcut {
         desktop_file: String,
         drop_x: f64,
@@ -204,7 +206,7 @@ pub enum IpcMessage {
     },
     /// Solicitud de desanclar una aplicación del Dock
     UnpinAppFromDock { name: String },
-    /// Notificación de previsualización del hueco de inserción en el Dock al arrastrar un elemento (ej. desde Spotlight)
+    /// Notificación de previsualización del hueco de inserción en el Dock al arrastrar un elemento (ej. desde Canopy)
     PreviewDockDropGap {
         #[serde(default)]
         dock_x: Option<i32>,
@@ -247,6 +249,30 @@ pub enum IpcMessage {
     },
     /// Notificación de cambio de idioma activo del entorno (`"system"`, `"es"`, `"en"`)
     LanguageChanged { language: String },
+    /// Acción enviada desde la barra de menús superior hacia la ventana activa de Branches
+    BranchesMenuAction {
+        action: String,
+        #[serde(default)]
+        arg: Option<String>,
+    },
+    /// Estado vivo publicado por la ventana activa de Branches para sincronizar la barra de menús
+    BranchesMenuStateChanged {
+        view_mode: String,
+        sort_by: String,
+        use_groups: bool,
+        sidebar_visible: bool,
+        path_bar_visible: bool,
+        status_bar_visible: bool,
+        tab_bar_visible: bool,
+        toolbar_visible: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+        has_selection: bool,
+        has_clipboard: bool,
+        can_undo: bool,
+        tab_count: usize,
+        is_fullscreen: bool,
+    },
 }
 
 /// Obtiene la ruta canónica del socket IPC Unix de Malus DE.
@@ -343,18 +369,26 @@ fn remove_stale_socket_if_safe(path: &Path) -> std::io::Result<()> {
     }
 }
 
-struct ActiveClientGuard(Arc<AtomicUsize>);
+struct ActiveClientGuard {
+    active_readers: Arc<AtomicUsize>,
+    client_id: u64,
+    clients: Arc<Mutex<Vec<(u64, UnixStream)>>>,
+}
 
 impl Drop for ActiveClientGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.active_readers.fetch_sub(1, Ordering::SeqCst);
+        if let Ok(mut lock) = self.clients.lock() {
+            lock.retain(|(id, _)| *id != self.client_id);
+        }
     }
 }
 
 /// Servidor y difusor de mensajes IPC para el compositor
 #[derive(Clone)]
 pub struct IpcBroadcaster {
-    clients: Arc<Mutex<Vec<UnixStream>>>,
+    clients: Arc<Mutex<Vec<(u64, UnixStream)>>>,
+    next_client_id: Arc<AtomicU64>,
     last_active: Arc<Mutex<Option<String>>>,
     last_running: Arc<Mutex<Option<String>>>,
     last_minimized: Arc<Mutex<Option<String>>>,
@@ -374,6 +408,7 @@ impl IpcBroadcaster {
         let (tx, rx) = std::sync::mpsc::channel();
         Self {
             clients: Arc::new(Mutex::new(Vec::new())),
+            next_client_id: Arc::new(AtomicU64::new(1)),
             last_active: Arc::new(Mutex::new(None)),
             last_running: Arc::new(Mutex::new(None)),
             last_minimized: Arc::new(Mutex::new(None)),
@@ -398,6 +433,7 @@ impl IpcBroadcaster {
         let listener = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         let clients = self.clients.clone();
+        let next_client_id = self.next_client_id.clone();
         let last_active = self.last_active.clone();
         let last_running = self.last_running.clone();
         let last_minimized = self.last_minimized.clone();
@@ -423,7 +459,12 @@ impl IpcBroadcaster {
                         );
                         continue;
                     }
-                    let guard = ActiveClientGuard(active_readers.clone());
+                    let client_id = next_client_id.fetch_add(1, Ordering::Relaxed);
+                    let guard = ActiveClientGuard {
+                        active_readers: active_readers.clone(),
+                        client_id,
+                        clients: clients.clone(),
+                    };
 
                     let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(20)));
                     // Enviar los últimos estados conocidos al nuevo cliente conectado
@@ -440,8 +481,18 @@ impl IpcBroadcaster {
                         let _ = stream.write_all(rec.as_bytes());
                     }
 
-                    // Hilo lector para escuchar peticiones del cliente (ej. ActivateApp, ToggleSpotlight)
-                    if let Ok(read_stream) = stream.try_clone() {
+                    // Registrar antes de lanzar el hilo lector para que el guard pueda eliminarlo al desconectarse
+                    let read_stream_res = stream.try_clone();
+                    {
+                        let mut lock = clients.lock().unwrap();
+                        if lock.len() >= MAX_IPC_CLIENTS {
+                            lock.remove(0);
+                        }
+                        lock.push((client_id, stream));
+                    }
+
+                    // Hilo lector para escuchar peticiones del cliente (ej. ActivateApp, ToggleCanopy)
+                    if let Ok(read_stream) = read_stream_res {
                         let tx = incoming_tx.clone();
                         thread::spawn(move || {
                             let _guard = guard;
@@ -467,12 +518,6 @@ impl IpcBroadcaster {
                     } else {
                         drop(guard);
                     }
-
-                    let mut lock = clients.lock().unwrap();
-                    if lock.len() >= MAX_IPC_CLIENTS {
-                        lock.remove(0);
-                    }
-                    lock.push(stream);
                 }
             }
         });
@@ -526,7 +571,7 @@ impl IpcBroadcaster {
         }
 
         let mut clients = self.clients.lock().unwrap();
-        clients.retain_mut(|client| client.write_all(bytes).is_ok());
+        clients.retain_mut(|(_, client)| client.write_all(bytes).is_ok());
     }
 }
 
@@ -615,6 +660,50 @@ mod tests {
         assert!(matches!(
             serde_json::from_str::<IpcMessage>(&serialized),
             Ok(IpcMessage::ThemeTransitionPrepared { request_id }) if request_id == "request-1"
+        ));
+    }
+
+    #[test]
+    fn test_branches_menu_ipc_messages_round_trip() {
+        let action = IpcMessage::BranchesMenuAction {
+            action: "set_view_mode".to_string(),
+            arg: Some("list".to_string()),
+        };
+        let serialized = serde_json::to_string(&action).expect("Debe serializar");
+        assert!(matches!(
+            serde_json::from_str::<IpcMessage>(&serialized),
+            Ok(IpcMessage::BranchesMenuAction { action, arg })
+                if action == "set_view_mode" && arg.as_deref() == Some("list")
+        ));
+
+        let state = IpcMessage::BranchesMenuStateChanged {
+            view_mode: "columns".to_string(),
+            sort_by: "date_modified".to_string(),
+            use_groups: true,
+            sidebar_visible: true,
+            path_bar_visible: false,
+            status_bar_visible: true,
+            tab_bar_visible: false,
+            toolbar_visible: true,
+            can_go_back: true,
+            can_go_forward: false,
+            has_selection: true,
+            has_clipboard: false,
+            can_undo: true,
+            tab_count: 2,
+            is_fullscreen: false,
+        };
+        let serialized = serde_json::to_string(&state).expect("Debe serializar");
+        assert!(matches!(
+            serde_json::from_str::<IpcMessage>(&serialized),
+            Ok(IpcMessage::BranchesMenuStateChanged {
+                view_mode,
+                sort_by,
+                use_groups: true,
+                path_bar_visible: false,
+                tab_count: 2,
+                ..
+            }) if view_mode == "columns" && sort_by == "date_modified"
         ));
     }
 
@@ -854,5 +943,23 @@ mod tests {
             }
             other => panic!("mensaje inesperado: {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_active_client_guard_removes_disconnected_client_without_evicting_others() {
+        let active_readers = Arc::new(AtomicUsize::new(2));
+        let (a, _a_peer) = UnixStream::pair().expect("pair a");
+        let (b, _b_peer) = UnixStream::pair().expect("pair b");
+        let clients = Arc::new(Mutex::new(vec![(1, a), (2, b)]));
+        {
+            let _guard = ActiveClientGuard {
+                active_readers: active_readers.clone(),
+                client_id: 2,
+                clients: clients.clone(),
+            };
+        }
+        assert_eq!(active_readers.load(Ordering::SeqCst), 1);
+        let remaining: Vec<u64> = clients.lock().unwrap().iter().map(|(id, _)| *id).collect();
+        assert_eq!(remaining, vec![1]);
     }
 }

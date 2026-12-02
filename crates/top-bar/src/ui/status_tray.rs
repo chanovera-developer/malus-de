@@ -155,9 +155,9 @@ pub fn create_status_tray_widget() -> GtkBox {
     );
     tray.append(&vol_widget);
 
-    // 5. Spotlight Search (Lupa macOS)
-    let spotlight_btn = create_spotlight_button();
-    tray.append(&spotlight_btn);
+    // 5. Canopy Search (Lupa macOS)
+    let canopy_btn = create_canopy_button();
+    tray.append(&canopy_btn);
 
     // 6. Módulos adicionales configurables desde Barra de menús (Batería, Enfoque, Ahora suena, Pantalla, Usuario, Clima, Temporizador...)
     let extras = super::menubar_extras::create_menubar_extra_widgets();
@@ -294,7 +294,7 @@ pub fn create_status_tray_widget() -> GtkBox {
         bt_widget.set_visible(cfg.bluetooth);
         wifi_widget.set_visible(cfg.wifi);
         vol_widget.set_visible(cfg.sound);
-        spotlight_btn.set_visible(cfg.spotlight);
+        canopy_btn.set_visible(cfg.canopy);
         dark_mode_widget.set_visible(cfg.dark_mode);
         desktop_finder_widget.set_visible(cfg.desktop_finder);
         refresh_dark_mode_tray();
@@ -2358,26 +2358,26 @@ async fn get_link_mode_dbus() -> String {
 }
 
 // ==========================================
-// 5. Spotlight Search Button
+// 5. Canopy Search Button
 // ==========================================
 
-fn create_spotlight_button() -> Button {
-    let spotlight_btn = Button::builder()
-        .css_classes(["spotlight-pill", "topbar-btn"])
-        .tooltip_text(t("tray.spotlight_tooltip"))
+fn create_canopy_button() -> Button {
+    let canopy_btn = Button::builder()
+        .css_classes(["canopy-pill", "topbar-btn"])
+        .tooltip_text(t("tray.canopy_tooltip"))
         .has_frame(false)
         .build();
-    let spotlight_icon = Image::from_icon_name("system-search-symbolic");
-    spotlight_btn.set_child(Some(&spotlight_icon));
+    let canopy_icon = Image::from_icon_name("system-search-symbolic");
+    canopy_btn.set_child(Some(&canopy_icon));
 
-    spotlight_btn.connect_clicked(|_| {
-        info!("Alternando Spotlight nativo del compositor desde la barra superior...");
+    canopy_btn.connect_clicked(|_| {
+        info!("Alternando Canopy nativo del compositor desde la barra superior...");
         if let Err(e) = malus_de_common::ipc::IpcClient::send_command(
-            malus_de_common::ipc::IpcMessage::ToggleSpotlight,
+            malus_de_common::ipc::IpcMessage::ToggleCanopy,
         ) {
-            tracing::error!("Error al enviar ToggleSpotlight al compositor: {:?}", e);
+            tracing::error!("Error al enviar ToggleCanopy al compositor: {:?}", e);
         }
     });
 
-    spotlight_btn
+    canopy_btn
 }

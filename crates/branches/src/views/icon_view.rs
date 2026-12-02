@@ -17,6 +17,24 @@ const MARGIN_LEFT: i32 = 24;
 const MARGIN_TOP: i32 = 24;
 const FALLBACK_VIEWPORT_WIDTH: i32 = 760;
 const GRID_REORDER_ANIM_MS: i64 = 240;
+const ICON_INITIAL_BATCH: usize = 160;
+const ICON_SYNC_FIRST_PAINT: usize = 48;
+const ICON_IDLE_CHUNK: usize = 48;
+const ICON_SCROLL_CHUNK: usize = 160;
+const ITEM_INFO_EXTRA_HEIGHT: i32 = 18;
+
+#[inline]
+fn icon_metrics_with_info(
+    icon_size: i32,
+    grid_spacing: i32,
+    show_item_info: bool,
+) -> IconGridMetrics {
+    let mut m = IconGridMetrics::from_icon_size(icon_size, grid_spacing);
+    if show_item_info {
+        m.box_height += ITEM_INFO_EXTRA_HEIGHT;
+    }
+    m
+}
 
 #[inline]
 pub(crate) fn ease_out_cubic(t: f64) -> f64 {
@@ -303,8 +321,66 @@ fn snap_to_grid_cell(raw_x: i32, raw_y: i32, cell_w: i32, cell_h: i32) -> (i32, 
 struct ItemWidgetData {
     widget: GtkBox,
     image: Image,
+    info_label: Label,
     item: FileItem,
     pos: Rc<Cell<(i32, i32)>>,
+}
+
+struct IconPopulateState {
+    generation: u64,
+    items: Vec<FileItem>,
+    groups: Option<Vec<String>>,
+    db_positions: HashMap<String, (i32, i32)>,
+    occupied_slots: HashSet<(i32, i32)>,
+    pending_select: HashSet<String>,
+    tags_map: HashMap<PathBuf, Vec<(String, String)>>,
+    folder: PathBuf,
+    current_mode: LayoutMode,
+    metrics: IconGridMetrics,
+    viewport_w: i32,
+    cols: i32,
+    next_col: i32,
+    next_row: i32,
+    cur_y: i32,
+    last_group: Option<String>,
+    max_x: i32,
+    max_y: i32,
+    materialized: usize,
+    target_limit: usize,
+    pump_scheduled: bool,
+    thumb_debounce: Option<glib::SourceId>,
+}
+
+impl Default for IconPopulateState {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            items: Vec::new(),
+            groups: None,
+            db_positions: HashMap::new(),
+            occupied_slots: HashSet::new(),
+            pending_select: HashSet::new(),
+            tags_map: HashMap::new(),
+            folder: PathBuf::from("/"),
+            current_mode: LayoutMode::Auto,
+            metrics: IconGridMetrics::from_icon_size(
+                BranchesConfig::default().clamped_icon_size(),
+                BranchesConfig::default().clamped_grid_spacing(),
+            ),
+            viewport_w: FALLBACK_VIEWPORT_WIDTH,
+            cols: 6,
+            next_col: 0,
+            next_row: 0,
+            cur_y: MARGIN_TOP,
+            last_group: None,
+            max_x: 400,
+            max_y: 300,
+            materialized: 0,
+            target_limit: 0,
+            pump_scheduled: false,
+            thumb_debounce: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -318,6 +394,7 @@ pub struct IconView {
     default_icon_size: Rc<Cell<i32>>,
     active_icon_size: Rc<Cell<i32>>,
     grid_spacing: Rc<Cell<i32>>,
+    show_item_info: Rc<Cell<bool>>,
     folder_icon_override: Rc<Cell<Option<i32>>>,
     last_auto_cols: Rc<Cell<i32>>,
     anim_gen: Rc<Cell<u64>>,
@@ -330,6 +407,7 @@ pub struct IconView {
     item_widgets: Rc<RefCell<HashMap<String, Rc<RefCell<ItemWidgetData>>>>>,
     selected_items: Rc<RefCell<HashSet<String>>>,
     pending_select_names: Rc<RefCell<HashSet<String>>>,
+    populate: Rc<RefCell<IconPopulateState>>,
     on_navigate: NavigateCallback,
     on_selection_changed: SelectionCallback,
 }
@@ -339,6 +417,7 @@ impl IconView {
         let cfg = BranchesConfig::load();
         let initial_icon_size = cfg.clamped_icon_size();
         let initial_spacing = cfg.clamped_grid_spacing();
+        let initial_show_item_info = cfg.show_item_info;
 
         let fixed_canvas = Fixed::builder()
             .hexpand(true)
@@ -361,6 +440,7 @@ impl IconView {
         let default_icon_size = Rc::new(Cell::new(initial_icon_size));
         let active_icon_size = Rc::new(Cell::new(initial_icon_size));
         let grid_spacing = Rc::new(Cell::new(initial_spacing));
+        let show_item_info = Rc::new(Cell::new(initial_show_item_info));
         let folder_icon_override = Rc::new(Cell::new(None));
         let last_auto_cols = Rc::new(Cell::new(0));
         let anim_gen = Rc::new(Cell::new(0));
@@ -373,6 +453,7 @@ impl IconView {
         let item_widgets = Rc::new(RefCell::new(HashMap::new()));
         let selected_items = Rc::new(RefCell::new(HashSet::new()));
         let pending_select_names = Rc::new(RefCell::new(HashSet::new()));
+        let populate = Rc::new(RefCell::new(IconPopulateState::default()));
 
         let view = Self {
             container,
@@ -384,6 +465,7 @@ impl IconView {
             default_icon_size,
             active_icon_size,
             grid_spacing,
+            show_item_info,
             folder_icon_override,
             last_auto_cols,
             anim_gen,
@@ -396,13 +478,15 @@ impl IconView {
             item_widgets,
             selected_items,
             pending_select_names,
+            populate,
             on_navigate,
             on_selection_changed,
         };
 
-        // Gesto en el lienzo de fondo y reflow responsivo al redimensionar ventana o panel
+        // Gesto en el lienzo de fondo, reflow responsivo y carga progresiva/miniaturas al hacer scroll
         view.setup_canvas_gestures();
         view.setup_resize_reflow();
+        view.setup_scroll_and_lazy_thumbnails();
 
         view
     }
@@ -427,6 +511,27 @@ impl IconView {
 
     /// Navega entre iconos de la rejilla con las teclas de dirección (`←`, `→`, `↑`, `↓`).
     pub fn navigate_by_arrow(&self, key: gdk::Key) -> bool {
+        if matches!(key, gdk::Key::Down | gdk::Key::Right) {
+            let need_limit = {
+                let pop = self.populate.borrow();
+                if pop.materialized < pop.items.len() {
+                    let sel = self.selected_items.borrow();
+                    let cur_idx = pop.items[..pop.materialized]
+                        .iter()
+                        .position(|it| sel.contains(&it.name));
+                    if cur_idx.is_some_and(|i| i + 24 >= pop.materialized) {
+                        Some((pop.materialized + ICON_SCROLL_CHUNK).min(pop.items.len()))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(limit) = need_limit {
+                self.materialize_until(limit);
+            }
+        }
         let widgets = self.item_widgets.borrow();
         let order = self.item_order.borrow();
         if order.is_empty() || widgets.is_empty() {
@@ -568,6 +673,17 @@ impl IconView {
     }
 
     pub fn select_item_by_name(&self, target_name: &str) -> bool {
+        if !self.item_widgets.borrow().contains_key(target_name) {
+            let target_pos = self
+                .populate
+                .borrow()
+                .items
+                .iter()
+                .position(|it| it.name == target_name);
+            if let Some(pos) = target_pos {
+                self.materialize_until(pos.saturating_add(32));
+            }
+        }
         let widgets = self.item_widgets.borrow();
         if !widgets.contains_key(target_name) {
             return false;
@@ -656,8 +772,12 @@ impl IconView {
 
     pub fn select_all(&self) {
         let widgets = self.item_widgets.borrow();
+        let order = self.item_order.borrow();
         let mut sel = self.selected_items.borrow_mut();
         sel.clear();
+        for name in order.iter() {
+            sel.insert(name.clone());
+        }
         for (name, data) in widgets.iter() {
             data.borrow().widget.add_css_class("selected");
             sel.insert(name.clone());
@@ -700,6 +820,325 @@ impl IconView {
         });
     }
 
+    fn setup_scroll_and_lazy_thumbnails(&self) {
+        let view_scroll = self.clone();
+        let vadj = self.container.vadjustment();
+        vadj.connect_value_changed(move |adj| {
+            let page = adj.page_size();
+            let upper = adj.upper();
+            if page > 0.0 && upper > 0.0 && adj.value() + page >= upper - 700.0 {
+                let needs_more = {
+                    let mut pop = view_scroll.populate.borrow_mut();
+                    if pop.materialized < pop.items.len() {
+                        let next_target = (pop.materialized + ICON_SCROLL_CHUNK).min(pop.items.len());
+                        if next_target > pop.target_limit {
+                            pop.target_limit = next_target;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if needs_more {
+                    view_scroll.schedule_populate_pump();
+                }
+            }
+            view_scroll.schedule_visible_thumbnails();
+        });
+
+        let view_page = self.clone();
+        let vadj_page = self.container.vadjustment();
+        vadj_page.connect_page_size_notify(move |_| {
+            view_page.schedule_visible_thumbnails();
+        });
+    }
+
+    fn schedule_visible_thumbnails(&self) {
+        {
+            let mut pop = self.populate.borrow_mut();
+            if let Some(id) = pop.thumb_debounce.take() {
+                id.remove();
+            }
+        }
+        let view = self.clone();
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(35), move || {
+            view.populate.borrow_mut().thumb_debounce = None;
+            view.request_visible_thumbnails();
+        });
+        self.populate.borrow_mut().thumb_debounce = Some(id);
+    }
+
+    fn request_visible_thumbnails(&self) {
+        let vadj = self.container.vadjustment();
+        let scroll_y = vadj.value();
+        let page_h = vadj.page_size().max(700.0);
+        let min_y = scroll_y - page_h * 0.5;
+        let max_y = scroll_y + page_h * 1.6;
+        let icon_size = self.active_icon_size.get();
+        let show_info = self.show_item_info.get();
+
+        let widgets = self.item_widgets.borrow();
+        for data_rc in widgets.values() {
+            let d = data_rc.borrow();
+            let (_, py) = d.pos.get();
+            let y_f = py as f64;
+            if y_f >= min_y && y_f <= max_y {
+                crate::views::request_item_image_thumbnail_if_needed(
+                    &d.image,
+                    &d.item,
+                    icon_size,
+                    Some("branches-item-thumb"),
+                );
+                if show_info {
+                    crate::views::request_item_info_if_needed(&d.info_label, &d.item);
+                }
+            }
+        }
+    }
+
+    fn materialize_until(&self, limit: usize) {
+        let (target_gen, new_limit) = {
+            let mut pop = self.populate.borrow_mut();
+            let capped = limit.min(pop.items.len());
+            if capped > pop.target_limit {
+                pop.target_limit = capped;
+            }
+            (pop.generation, pop.target_limit)
+        };
+        while self.populate.borrow().generation == target_gen
+            && self.populate.borrow().materialized < new_limit
+        {
+            let added = self.materialize_next_chunk(ICON_IDLE_CHUNK * 2);
+            if added == 0 {
+                break;
+            }
+        }
+        self.request_visible_thumbnails();
+    }
+
+    fn schedule_populate_pump(&self) {
+        let gen = {
+            let mut pop = self.populate.borrow_mut();
+            if pop.pump_scheduled || pop.materialized >= pop.target_limit {
+                return;
+            }
+            pop.pump_scheduled = true;
+            pop.generation
+        };
+        let view = self.clone();
+        glib::idle_add_local(move || {
+            {
+                let mut pop = view.populate.borrow_mut();
+                if pop.generation != gen {
+                    return glib::ControlFlow::Break;
+                }
+                if pop.materialized >= pop.target_limit || pop.materialized >= pop.items.len() {
+                    pop.pump_scheduled = false;
+                    return glib::ControlFlow::Break;
+                }
+            }
+            let added = view.materialize_next_chunk(ICON_IDLE_CHUNK);
+            let done = {
+                let mut pop = view.populate.borrow_mut();
+                if pop.generation != gen {
+                    true
+                } else if added == 0
+                    || pop.materialized >= pop.target_limit
+                    || pop.materialized >= pop.items.len()
+                {
+                    pop.pump_scheduled = false;
+                    true
+                } else {
+                    false
+                }
+            };
+            if done {
+                view.schedule_visible_thumbnails();
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
+    fn materialize_next_chunk(&self, max_count: usize) -> usize {
+        let (
+            start_idx,
+            end_idx,
+            current_mode,
+            metrics,
+            viewport_w,
+            cols,
+            folder,
+            is_grouped,
+        ) = {
+            let pop = self.populate.borrow();
+            let limit = pop.target_limit.min(pop.items.len());
+            if pop.materialized >= limit {
+                return 0;
+            }
+            let end = (pop.materialized + max_count).min(limit);
+            (
+                pop.materialized,
+                end,
+                pop.current_mode,
+                pop.metrics,
+                pop.viewport_w,
+                pop.cols.max(1),
+                pop.folder.clone(),
+                pop.groups
+                    .as_ref()
+                    .is_some_and(|g| g.len() == pop.items.len()),
+            )
+        };
+
+        let cell_w = metrics.cell_width();
+        let cell_h = metrics.cell_height();
+        let mut new_positions_to_save: HashMap<String, (i32, i32)> = HashMap::new();
+        let mut added = 0usize;
+        let mut selection_updated = false;
+
+        for idx in start_idx..end_idx {
+            let (item, grp_opt, pos_x, pos_y, should_select, tags_map_ref) = {
+                let mut pop = self.populate.borrow_mut();
+                let item = pop.items[idx].clone();
+                let grp_opt = if is_grouped {
+                    pop.groups.as_ref().and_then(|g| g.get(idx).cloned())
+                } else {
+                    None
+                };
+                let (pos_x, pos_y) = if let Some(ref grp) = grp_opt {
+                    if pop.last_group.as_deref() != Some(grp.as_str()) {
+                        if pop.last_group.is_some() && pop.next_col > 0 {
+                            pop.cur_y += cell_h;
+                            pop.next_col = 0;
+                        }
+                        if pop.last_group.is_some() {
+                            pop.cur_y += 10;
+                        }
+                        pop.last_group = Some(grp.clone());
+                        let hdr = Label::builder()
+                            .label(grp)
+                            .halign(Align::Start)
+                            .xalign(0.0)
+                            .can_target(false)
+                            .width_request((viewport_w - 2 * MARGIN_LEFT).max(200))
+                            .css_classes(["branches-group-header"])
+                            .build();
+                        self.fixed_canvas
+                            .put(&hdr, MARGIN_LEFT as f64, pop.cur_y as f64);
+                        self.group_headers.borrow_mut().push(hdr.upcast());
+                        pop.cur_y += 28;
+                    }
+                    let x = MARGIN_LEFT + pop.next_col * cell_w;
+                    let y = pop.cur_y;
+                    pop.next_col += 1;
+                    if pop.next_col >= cols {
+                        pop.next_col = 0;
+                        pop.cur_y += cell_h;
+                    }
+                    (x, y)
+                } else if current_mode != LayoutMode::Auto
+                    && pop.db_positions.contains_key(&item.name)
+                {
+                    let pos = pop.db_positions[&item.name];
+                    if current_mode == LayoutMode::SnapToGrid {
+                        snap_to_grid_cell(pos.0, pos.1, cell_w, cell_h)
+                    } else {
+                        (pos.0, pos.1)
+                    }
+                } else {
+                    while pop.occupied_slots.contains(&(pop.next_col, pop.next_row)) {
+                        pop.next_col += 1;
+                        if pop.next_col >= cols {
+                            pop.next_col = 0;
+                            row_advance(&mut pop.next_row);
+                        }
+                    }
+                    let x = MARGIN_LEFT + pop.next_col * cell_w;
+                    let y = MARGIN_TOP + pop.next_row * cell_h;
+                    let slot = (pop.next_col, pop.next_row);
+                    pop.occupied_slots.insert(slot);
+                    pop.next_col += 1;
+                    if pop.next_col >= cols {
+                        pop.next_col = 0;
+                        row_advance(&mut pop.next_row);
+                    }
+                    if current_mode != LayoutMode::Auto {
+                        new_positions_to_save.insert(item.name.clone(), (x, y));
+                    }
+                    (x, y)
+                };
+
+                pop.max_x = pop.max_x.max(pos_x + cell_w);
+                pop.max_y = pop.max_y.max(pos_y + cell_h);
+                pop.materialized = idx + 1;
+                let should_select = pop.pending_select.remove(&item.name);
+                let tags_clone = if pop.tags_map.is_empty() {
+                    None
+                } else {
+                    Some(pop.tags_map.clone())
+                };
+                (item, grp_opt, pos_x, pos_y, should_select, tags_clone)
+            };
+            let _ = grp_opt;
+
+            let empty_tags = HashMap::new();
+            let tags_ref = tags_map_ref.as_ref().unwrap_or(&empty_tags);
+            let pos_cell = Rc::new(Cell::new((pos_x, pos_y)));
+            let (widget, image, info_label) =
+                self.create_spatial_icon_widget(&item, pos_cell.clone(), metrics, tags_ref);
+            let already_selected = self.selected_items.borrow().contains(&item.name);
+            if should_select || already_selected {
+                widget.add_css_class("selected");
+                if should_select {
+                    self.selected_items.borrow_mut().insert(item.name.clone());
+                    selection_updated = true;
+                }
+            }
+            self.fixed_canvas.put(&widget, pos_x as f64, pos_y as f64);
+
+            let data = Rc::new(RefCell::new(ItemWidgetData {
+                widget,
+                image,
+                info_label,
+                item: item.clone(),
+                pos: pos_cell,
+            }));
+            self.item_widgets
+                .borrow_mut()
+                .insert(item.name.clone(), data);
+            added += 1;
+        }
+
+        if selection_updated {
+            let sel_count = self.selected_items.borrow().len();
+            if sel_count > 0 {
+                (self.on_selection_changed)(sel_count);
+            }
+        }
+
+        if !new_positions_to_save.is_empty() {
+            if let Ok(mut conn) = db::open_db() {
+                let _ = db::save_all_positions(&mut conn, &folder, &new_positions_to_save);
+            }
+        }
+
+        let (max_x, max_y) = {
+            let pop = self.populate.borrow();
+            (pop.max_x, pop.max_y)
+        };
+        let min_w = if current_mode == LayoutMode::Auto || (viewport_w > 0 && max_x <= viewport_w) {
+            1
+        } else {
+            max_x + 24
+        };
+        self.fixed_canvas.set_size_request(min_w, max_y + 80);
+        added
+    }
+
     fn make_weak(&self) -> IconViewWeak {
         IconViewWeak {
             container: self.container.clone(),
@@ -709,6 +1148,7 @@ impl IconView {
             layout_mode: self.layout_mode.clone(),
             active_icon_size: self.active_icon_size.clone(),
             grid_spacing: self.grid_spacing.clone(),
+            show_item_info: self.show_item_info.clone(),
             last_auto_cols: self.last_auto_cols.clone(),
             anim_gen: self.anim_gen.clone(),
             is_animating: self.is_animating.clone(),
@@ -717,6 +1157,7 @@ impl IconView {
             group_headers: self.group_headers.clone(),
             item_widgets: self.item_widgets.clone(),
             pending_select_names: self.pending_select_names.clone(),
+            populate: self.populate.clone(),
             on_navigate: self.on_navigate.clone(),
         }
     }
@@ -772,7 +1213,37 @@ impl IconView {
     }
 
     pub fn current_metrics(&self) -> IconGridMetrics {
-        IconGridMetrics::from_icon_size(self.active_icon_size.get(), self.grid_spacing.get())
+        icon_metrics_with_info(
+            self.active_icon_size.get(),
+            self.grid_spacing.get(),
+            self.show_item_info.get(),
+        )
+    }
+
+    /// Activa o desactiva la línea azul de información extra bajo los iconos (dimensiones, tamaño o elementos).
+    pub fn set_show_item_info(&self, show: bool) {
+        if self.show_item_info.get() == show {
+            return;
+        }
+        self.show_item_info.set(show);
+        let metrics = self.current_metrics();
+        self.populate.borrow_mut().metrics = metrics;
+        for data_rc in self.item_widgets.borrow().values() {
+            let d = data_rc.borrow();
+            d.info_label.set_visible(show);
+            d.widget.set_height_request(metrics.box_height);
+        }
+        let mode = *self.layout_mode.borrow();
+        let viewport_w = self.viewport_width();
+        if mode == LayoutMode::Auto {
+            self.make_weak()
+                .relayout_auto_grid_with_width(viewport_w, true);
+        } else if mode == LayoutMode::SnapToGrid {
+            self.make_weak().snap_existing_to_grid();
+        }
+        if show {
+            self.schedule_visible_thumbnails();
+        }
     }
 
     /// Actualiza el tamaño predeterminado de iconos/carpetas y el espaciado de cuadrícula
@@ -792,9 +1263,16 @@ impl IconView {
     }
 
     fn apply_active_metrics(&self, icon_size: i32, grid_spacing: i32) {
-        self.active_icon_size
-            .set(clamp_branches_icon_size(icon_size));
-        self.grid_spacing.set(clamp_grid_spacing(grid_spacing));
+        let clamped_size = clamp_branches_icon_size(icon_size);
+        let clamped_spacing = clamp_grid_spacing(grid_spacing);
+        let prev_size = self.active_icon_size.get();
+        let prev_spacing = self.grid_spacing.get();
+        if clamped_size == prev_size && clamped_spacing == prev_spacing {
+            return;
+        }
+        let size_changed = clamped_size != prev_size;
+        self.active_icon_size.set(clamped_size);
+        self.grid_spacing.set(clamped_spacing);
         let metrics = self.current_metrics();
         let cell_w = metrics.cell_width();
         let cell_h = metrics.cell_height();
@@ -811,25 +1289,28 @@ impl IconView {
             drop(widgets_map);
             for data_rc in self.item_widgets.borrow().values() {
                 let d = data_rc.borrow();
-                d.image
-                    .set_size_request(metrics.icon_size, metrics.icon_size);
-                malus_de_common::icon_selection::update_icon_slot_size(
-                    &d.widget,
-                    metrics.icon_size,
-                );
-                crate::views::update_item_image_thumbnail(
-                    &d.image,
-                    &d.item,
-                    metrics.icon_size,
-                    Some("branches-item-thumb"),
-                );
+                if size_changed {
+                    d.image
+                        .set_size_request(metrics.icon_size, metrics.icon_size);
+                    malus_de_common::icon_selection::update_icon_slot_size(
+                        &d.widget,
+                        metrics.icon_size,
+                    );
+                    d.image.set_widget_name("");
+                    d.image.set_pixel_size(metrics.icon_size);
+                    d.image.set_from_gicon(&d.item.gicon);
+                }
                 d.widget.set_width_request(metrics.box_width);
                 d.widget.set_height_request(metrics.box_height);
             }
+            self.populate.borrow_mut().metrics = metrics;
             self.last_auto_cols
                 .set(if viewport_w > 0 { cols } else { 0 });
             self.make_weak()
                 .relayout_auto_grid_with_width(viewport_w, true);
+            if size_changed {
+                self.schedule_visible_thumbnails();
+            }
             return;
         }
 
@@ -845,15 +1326,14 @@ impl IconView {
         let mut moves = Vec::new();
         for data_rc in ordered {
             let d = data_rc.borrow();
-            d.image
-                .set_size_request(metrics.icon_size, metrics.icon_size);
-            malus_de_common::icon_selection::update_icon_slot_size(&d.widget, metrics.icon_size);
-            crate::views::update_item_image_thumbnail(
-                &d.image,
-                &d.item,
-                metrics.icon_size,
-                Some("branches-item-thumb"),
-            );
+            if size_changed {
+                d.image
+                    .set_size_request(metrics.icon_size, metrics.icon_size);
+                malus_de_common::icon_selection::update_icon_slot_size(&d.widget, metrics.icon_size);
+                d.image.set_widget_name("");
+                d.image.set_pixel_size(metrics.icon_size);
+                d.image.set_from_gicon(&d.item.gicon);
+            }
             d.widget.set_width_request(metrics.box_width);
             d.widget.set_height_request(metrics.box_height);
             let (mut px, mut py) = d.pos.get();
@@ -899,6 +1379,10 @@ impl IconView {
             (min_w, max_y + 80),
             GRID_REORDER_ANIM_MS,
         );
+        self.populate.borrow_mut().metrics = metrics;
+        if size_changed {
+            self.schedule_visible_thumbnails();
+        }
     }
 
     pub fn widget(&self) -> &ScrolledWindow {
@@ -964,10 +1448,25 @@ impl IconView {
             }
         }
 
-        // Cancelar cualquier animación de cuadrícula previa al cambiar/recargar carpeta
+        // Cancelar cualquier animación o población progresiva previa al cambiar/recargar carpeta
         self.anim_gen.set(self.anim_gen.get().wrapping_add(1));
         self.is_animating.set(false);
         *self.active_drag_offset.borrow_mut() = None;
+        {
+            let mut pop = self.populate.borrow_mut();
+            pop.generation = pop.generation.wrapping_add(1);
+            pop.pump_scheduled = false;
+            if let Some(id) = pop.thumb_debounce.take() {
+                id.remove();
+            }
+            pop.items.clear();
+            pop.groups = None;
+            pop.db_positions.clear();
+            pop.occupied_slots.clear();
+            pop.pending_select.clear();
+            pop.materialized = 0;
+            pop.target_limit = 0;
+        }
 
         // Limpiar widgets anteriores (excepto el rectángulo de selección elástica si existe)
         let mut child = self.fixed_canvas.first_child();
@@ -1036,7 +1535,6 @@ impl IconView {
         self.last_auto_cols
             .set(if viewport_w > 0 { cols } else { 0 });
 
-        // Calcular colocación para cada elemento
         let mut occupied_slots: HashSet<(i32, i32)> = HashSet::new();
         if current_mode != LayoutMode::Auto {
             for (_, (x, y)) in &db_positions {
@@ -1046,129 +1544,100 @@ impl IconView {
             }
         }
 
-        let mut next_col = 0;
-        let mut next_row = 0;
-        let mut cur_y = MARGIN_TOP;
-        let mut last_group: Option<&str> = None;
-        let is_grouped = groups.is_some_and(|g| g.len() == items.len());
-        let mut max_x = 400;
-        let mut max_y = 300;
+        // Registrar el orden completo inmediatamente para typeahead y selección global
+        {
+            let mut order = self.item_order.borrow_mut();
+            order.reserve(items.len());
+            for it in items {
+                order.push(it.name.clone());
+            }
+        }
 
-        let mut new_positions_to_save: HashMap<String, (i32, i32)> = HashMap::new();
         let tags_map = crate::views::load_tags_map();
-
-        for (idx, item) in items.iter().enumerate() {
-            let (pos_x, pos_y) = if is_grouped {
-                let grp = groups.unwrap()[idx].as_str();
-                if last_group != Some(grp) {
-                    if last_group.is_some() && next_col > 0 {
-                        cur_y += cell_h;
-                        next_col = 0;
-                    }
-                    if last_group.is_some() {
-                        cur_y += 10;
-                    }
-                    last_group = Some(grp);
-                    let hdr = Label::builder()
-                        .label(grp)
-                        .halign(Align::Start)
-                        .xalign(0.0)
-                        .can_target(false)
-                        .width_request((viewport_w - 2 * MARGIN_LEFT).max(200))
-                        .css_classes(["branches-group-header"])
-                        .build();
-                    self.fixed_canvas.put(&hdr, MARGIN_LEFT as f64, cur_y as f64);
-                    self.group_headers.borrow_mut().push(hdr.upcast());
-                    cur_y += 28;
-                }
-                let x = MARGIN_LEFT + next_col * cell_w;
-                let y = cur_y;
-                next_col += 1;
-                if next_col >= cols {
-                    next_col = 0;
-                    cur_y += cell_h;
-                }
-                (x, y)
-            } else if current_mode != LayoutMode::Auto && db_positions.contains_key(&item.name) {
-                let pos = db_positions[&item.name];
-                if current_mode == LayoutMode::SnapToGrid {
-                    snap_to_grid_cell(pos.0, pos.1, cell_w, cell_h)
-                } else {
-                    (pos.0, pos.1)
-                }
-            } else {
-                // Asignar siguiente celda libre según el ancho actual de la ventana
-                while occupied_slots.contains(&(next_col, next_row)) {
-                    next_col += 1;
-                    if next_col >= cols {
-                        next_col = 0;
-                        row_advance(&mut next_row);
-                    }
-                }
-                let x = MARGIN_LEFT + next_col * cell_w;
-                let y = MARGIN_TOP + next_row * cell_h;
-                occupied_slots.insert((next_col, next_row));
-
-                next_col += 1;
-                if next_col >= cols {
-                    next_col = 0;
-                    row_advance(&mut next_row);
-                }
-
-                if current_mode != LayoutMode::Auto {
-                    new_positions_to_save.insert(item.name.clone(), (x, y));
-                }
-                (x, y)
-            };
-
-            max_x = max_x.max(pos_x + cell_w);
-            max_y = max_y.max(pos_y + cell_h);
-
-            let pos_cell = Rc::new(Cell::new((pos_x, pos_y)));
-            let (widget, image) =
-                self.create_spatial_icon_widget(item, pos_cell.clone(), metrics, &tags_map);
-            if pending_select.contains(&item.name) {
-                widget.add_css_class("selected");
-                self.selected_items.borrow_mut().insert(item.name.clone());
-            }
-            self.fixed_canvas.put(&widget, pos_x as f64, pos_y as f64);
-
-            self.item_order.borrow_mut().push(item.name.clone());
-            let data = Rc::new(RefCell::new(ItemWidgetData {
-                widget,
-                image,
-                item: item.clone(),
-                pos: pos_cell,
-            }));
-            self.item_widgets
-                .borrow_mut()
-                .insert(item.name.clone(), data);
+        let initial_target = items.len().min(ICON_INITIAL_BATCH);
+        {
+            let mut pop = self.populate.borrow_mut();
+            pop.items = items.to_vec();
+            pop.groups = groups
+                .filter(|g| g.len() == items.len())
+                .map(|g| g.to_vec());
+            pop.db_positions = db_positions;
+            pop.occupied_slots = occupied_slots;
+            pop.pending_select = pending_select;
+            pop.tags_map = tags_map;
+            pop.folder = folder;
+            pop.current_mode = current_mode;
+            pop.metrics = metrics;
+            pop.viewport_w = viewport_w;
+            pop.cols = cols;
+            pop.next_col = 0;
+            pop.next_row = 0;
+            pop.cur_y = MARGIN_TOP;
+            pop.last_group = None;
+            pop.max_x = 400;
+            pop.max_y = 300;
+            pop.materialized = 0;
+            pop.target_limit = initial_target;
         }
 
-        let sel_count = self.selected_items.borrow().len();
-        if sel_count > 0 {
-            (self.on_selection_changed)(sel_count);
-        }
+        // Primer lote síncrono inmediato para que el primer fotograma ya muestre la carpeta
+        self.materialize_next_chunk(ICON_SYNC_FIRST_PAINT);
+        self.request_visible_thumbnails();
 
-        // Guardar en segundo plano las posiciones nuevas generadas (cuando no está en Auto)
-        if !new_positions_to_save.is_empty() {
-            if let Ok(mut conn) = db::open_db() {
-                let _ = db::save_all_positions(&mut conn, &folder, &new_positions_to_save);
-            }
+        // Si el lote inicial aún tiene elementos pendientes, continuar en idle sin bloquear la UI
+        if self.populate.borrow().materialized < initial_target {
+            self.schedule_populate_pump();
         }
-
-        // En modo Auto (o cuando todo cabe en el ancho visible) dejamos min_width=1 para evitar scroll horizontal espurio
-        let min_w = if current_mode == LayoutMode::Auto || (viewport_w > 0 && max_x <= viewport_w) {
-            1
-        } else {
-            max_x + 24
-        };
-        self.fixed_canvas.set_size_request(min_w, max_y + 80);
     }
 
     /// Sincroniza incrementalmente el contenido de la carpeta actual (altas/bajas externas)
     /// sin destruir ni reconstruir los widgets existentes, evitando parpadeos.
     pub fn sync_items_incremental(&self, items: &[FileItem]) -> bool {
+        // Si la carpeta está en carga progresiva (aún no se materializan todos los widgets),
+        // comparamos contra el listado completo en `populate.items` para evitar materializar miles de widgets.
+        let is_partial = {
+            let pop = self.populate.borrow();
+            pop.materialized < pop.items.len()
+        };
+        if is_partial {
+            let same_order = {
+                let pop = self.populate.borrow();
+                pop.items.len() == items.len()
+                    && pop
+                        .items
+                        .iter()
+                        .zip(items.iter())
+                        .all(|(a, b)| a.name == b.name && a.path == b.path && a.is_dir == b.is_dir)
+            };
+            if same_order {
+                let new_by_name: HashMap<&str, &FileItem> =
+                    items.iter().map(|it| (it.name.as_str(), it)).collect();
+                let mut any_thumb_invalidated = false;
+                for (name, data_rc) in self.item_widgets.borrow().iter() {
+                    if let Some(updated) = new_by_name.get(name.as_str()) {
+                        let mut data = data_rc.borrow_mut();
+                        let content_changed =
+                            data.item.modified != updated.modified || data.item.size != updated.size;
+                        data.item = (*updated).clone();
+                        if content_changed {
+                            data.image.set_widget_name("");
+                            data.info_label.set_widget_name("");
+                            any_thumb_invalidated = true;
+                        }
+                    }
+                }
+                self.populate.borrow_mut().items = items.to_vec();
+                if any_thumb_invalidated {
+                    self.schedule_visible_thumbnails();
+                }
+                return false;
+            }
+            // La estructura cambió en una carpeta grande: reconstruir progresivamente sin congelar.
+            let groups = self.populate.borrow().groups.clone();
+            self.set_items_grouped(items, groups.as_deref());
+            return true;
+        }
+
         let new_by_name: HashMap<&str, &FileItem> =
             items.iter().map(|it| (it.name.as_str(), it)).collect();
 
@@ -1202,7 +1671,7 @@ impl IconView {
         }
 
         // Actualizar metadatos de elementos existentes sin recrear sus widgets
-        let active_icon_px = self.active_icon_size.get();
+        let mut any_thumb_invalidated = false;
         for (name, data_rc) in self.item_widgets.borrow().iter() {
             if let Some(updated) = new_by_name.get(name.as_str()) {
                 let mut data = data_rc.borrow_mut();
@@ -1210,14 +1679,13 @@ impl IconView {
                     data.item.modified != updated.modified || data.item.size != updated.size;
                 data.item = (*updated).clone();
                 if content_changed {
-                    crate::views::update_item_image_thumbnail(
-                        &data.image,
-                        &data.item,
-                        active_icon_px,
-                        Some("branches-item-thumb"),
-                    );
+                    data.image.set_widget_name("");
+                    any_thumb_invalidated = true;
                 }
             }
+        }
+        if any_thumb_invalidated {
+            self.schedule_visible_thumbnails();
         }
 
         let new_items: Vec<&FileItem> = items
@@ -1289,7 +1757,7 @@ impl IconView {
                     };
 
                 let pos_cell = Rc::new(Cell::new((pos_x, pos_y)));
-                let (widget, image) =
+                let (widget, image, info_label) =
                     self.create_spatial_icon_widget(item, pos_cell.clone(), metrics, &tags_map);
                 if pending_select.remove(&item.name) {
                     widget.add_css_class("selected");
@@ -1302,6 +1770,7 @@ impl IconView {
                 let data = Rc::new(RefCell::new(ItemWidgetData {
                     widget,
                     image,
+                    info_label,
                     item: item.clone(),
                     pos: pos_cell,
                 }));
@@ -1350,6 +1819,16 @@ impl IconView {
             (self.on_selection_changed)(sel_count);
         }
 
+        {
+            let mut pop = self.populate.borrow_mut();
+            pop.items = items.to_vec();
+            pop.materialized = items.len();
+            pop.target_limit = items.len();
+        }
+        if structure_changed {
+            self.schedule_visible_thumbnails();
+        }
+
         structure_changed
     }
 
@@ -1359,7 +1838,7 @@ impl IconView {
         pos_cell: Rc<Cell<(i32, i32)>>,
         metrics: IconGridMetrics,
         tags_map: &HashMap<PathBuf, Vec<(String, String)>>,
-    ) -> (GtkBox, Image) {
+    ) -> (GtkBox, Image, Label) {
         let vbox = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .spacing(4)
@@ -1376,7 +1855,7 @@ impl IconView {
             vbox.add_css_class("branches-cut-item");
         }
 
-        let (media_widget, img) = crate::views::create_item_media_widget(
+        let (media_widget, img) = crate::views::create_item_media_widget_lazy(
             item,
             metrics.icon_size,
             Some("branches-item-thumb"),
@@ -1395,14 +1874,38 @@ impl IconView {
             .css_classes(["branches-icon-label"])
             .build();
 
+        let initial_info = crate::views::immediate_item_info_text(item);
+        let info_label = Label::builder()
+            .label(initial_info.as_deref().unwrap_or(""))
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(15)
+            .single_line_mode(true)
+            .justify(gtk4::Justification::Center)
+            .halign(Align::Center)
+            .xalign(0.5)
+            .visible(self.show_item_info.get())
+            .css_classes(["branches-icon-info"])
+            .build();
+        if initial_info.is_some() {
+            info_label.set_widget_name("info:done");
+        }
+
         let tag_dots_opt = crate::views::create_item_tag_dots(&item.path, tags_map);
-        let extra_ref = tag_dots_opt.as_ref().map(|w| w.upcast_ref::<gtk4::Widget>());
+        let extra_box = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(2)
+            .halign(Align::Center)
+            .build();
+        extra_box.append(&info_label);
+        if let Some(tag_dots) = tag_dots_opt {
+            extra_box.append(&tag_dots);
+        }
         malus_de_common::icon_selection::populate_icon_with_macos_selection(
             &vbox,
             &media_widget,
             metrics.icon_size,
             &label,
-            extra_ref,
+            Some(extra_box.upcast_ref()),
             malus_de_common::icon_selection::IconSelectionTheme::WindowCanvas,
         );
 
@@ -1854,7 +2357,7 @@ impl IconView {
             vbox.add_controller(folder_drop);
         }
 
-        (vbox, img)
+        (vbox, img, info_label)
     }
 
     fn setup_canvas_gestures(&self) {
@@ -2011,8 +2514,6 @@ impl IconView {
         canvas_drop.connect_motion(move |_, _x, _y| gdk::DragAction::MOVE);
         let folder_drop_ref = self.current_folder.clone();
         let layout_drop_ref = self.layout_mode.clone();
-        let icon_size_drop_ref = self.active_icon_size.clone();
-        let spacing_drop_ref = self.grid_spacing.clone();
         let container_drop_ref = self.container.clone();
         let fixed_drop_canvas = self.fixed_canvas.clone();
         let active_drag_drop_ref = self.active_drag_offset.clone();
@@ -2023,10 +2524,7 @@ impl IconView {
             if let Ok(file_list) = value.get::<gdk::FileList>() {
                 let cur_folder = folder_drop_ref.borrow().clone();
                 let mode = *layout_drop_ref.borrow();
-                let metrics = IconGridMetrics::from_icon_size(
-                    icon_size_drop_ref.get(),
-                    spacing_drop_ref.get(),
-                );
+                let metrics = view_drop.current_metrics();
                 let cell_w = metrics.cell_width();
                 let cell_h = metrics.cell_height();
                 let mut moved_external = false;
@@ -2166,7 +2664,7 @@ impl IconView {
                             if let Some(file_item) = FileItem::from_path(&dest) {
                                 if !view_drop.item_widgets.borrow().contains_key(&name) {
                                     let pos_cell = Rc::new(Cell::new((fx, fy)));
-                                    let (vbox, img) = view_drop.create_spatial_icon_widget(
+                                    let (vbox, img, info_label) = view_drop.create_spatial_icon_widget(
                                         &file_item,
                                         pos_cell.clone(),
                                         metrics,
@@ -2180,6 +2678,7 @@ impl IconView {
                                         Rc::new(RefCell::new(ItemWidgetData {
                                             widget: vbox,
                                             image: img,
+                                            info_label,
                                             item: file_item,
                                             pos: pos_cell,
                                         })),
@@ -2199,6 +2698,7 @@ impl IconView {
                     let vw = container_drop_ref.hadjustment().page_size().floor() as i32;
                     let min_w = if vw > 0 && max_x <= vw { 1 } else { max_x + 24 };
                     view_drop.fixed_canvas.set_size_request(min_w, max_y + 80);
+                    view_drop.schedule_visible_thumbnails();
                     let sel_count = view_drop.selected_items.borrow().len();
                     (view_drop.on_selection_changed)(sel_count);
                     return true;
@@ -2228,6 +2728,7 @@ struct IconViewWeak {
     layout_mode: Rc<RefCell<LayoutMode>>,
     active_icon_size: Rc<Cell<i32>>,
     grid_spacing: Rc<Cell<i32>>,
+    show_item_info: Rc<Cell<bool>>,
     last_auto_cols: Rc<Cell<i32>>,
     anim_gen: Rc<Cell<u64>>,
     is_animating: Rc<Cell<bool>>,
@@ -2237,6 +2738,7 @@ struct IconViewWeak {
     item_widgets: Rc<RefCell<HashMap<String, Rc<RefCell<ItemWidgetData>>>>>,
     #[allow(dead_code)]
     pending_select_names: Rc<RefCell<HashSet<String>>>,
+    populate: Rc<RefCell<IconPopulateState>>,
     #[allow(dead_code)]
     on_navigate: NavigateCallback,
 }
@@ -2252,8 +2754,11 @@ impl IconViewWeak {
     }
 
     fn relayout_auto_grid_with_width(&self, available_width: i32, animate: bool) {
-        let metrics =
-            IconGridMetrics::from_icon_size(self.active_icon_size.get(), self.grid_spacing.get());
+        let metrics = icon_metrics_with_info(
+            self.active_icon_size.get(),
+            self.grid_spacing.get(),
+            self.show_item_info.get(),
+        );
         let cell_w = metrics.cell_width();
         let cell_h = metrics.cell_height();
         let cols = columns_for_width(available_width, cell_w);
@@ -2330,6 +2835,22 @@ impl IconViewWeak {
             }
         }
 
+        {
+            let mut pop = self.populate.borrow_mut();
+            pop.viewport_w = available_width;
+            pop.cols = cols;
+            pop.metrics = metrics;
+            if is_grouped {
+                pop.next_col = cur_col;
+                pop.cur_y = cur_y;
+                pop.last_group = last_group.map(|s| s.to_string());
+            } else {
+                pop.next_col = idx % cols;
+                pop.next_row = idx / cols;
+            }
+            pop.max_y = max_y;
+        }
+
         if animate {
             animate_grid_moves(
                 &self.fixed,
@@ -2347,8 +2868,11 @@ impl IconViewWeak {
     }
 
     fn snap_existing_to_grid(&self) {
-        let metrics =
-            IconGridMetrics::from_icon_size(self.active_icon_size.get(), self.grid_spacing.get());
+        let metrics = icon_metrics_with_info(
+            self.active_icon_size.get(),
+            self.grid_spacing.get(),
+            self.show_item_info.get(),
+        );
         let cell_w = metrics.cell_width();
         let cell_h = metrics.cell_height();
         let viewport_w = self.viewport_width();
@@ -2433,8 +2957,11 @@ impl IconViewWeak {
             });
         }
 
-        let metrics =
-            IconGridMetrics::from_icon_size(self.active_icon_size.get(), self.grid_spacing.get());
+        let metrics = icon_metrics_with_info(
+            self.active_icon_size.get(),
+            self.grid_spacing.get(),
+            self.show_item_info.get(),
+        );
         let cell_w = metrics.cell_width();
         let cell_h = metrics.cell_height();
         let viewport_w = self.viewport_width();

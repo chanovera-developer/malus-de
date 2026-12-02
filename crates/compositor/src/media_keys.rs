@@ -198,7 +198,7 @@ pub fn detect_media_key_action(
         return Some(MediaKeyAction::MediaPrev);
     }
 
-    // 5. Teclas rápidas de hardware adicionales (Calculadora, Explorador, Spotlight, Exposé, Lock, Touchpad)
+    // 5. Teclas rápidas de hardware adicionales (Calculadora, Explorador, Canopy, Exposé, Lock, Touchpad)
     if has_sym(keysyms::KEY_XF86Calculator)
         || has_sym(keysyms::KEY_XF86Calculater)
         || raw_keycode == 148

@@ -14,7 +14,7 @@
 3. **Ergonomía macOS Auténtica:** 
    - Barra superior global (Menú Apple, Global Menu reactivo a la ventana activa, Centro de Control, Reloj).
    - Dock flotante con efecto aumento (*magnification*), miniaturas de ventanas minimizadas y animación *Magic Lamp* / *Genie*.
-   - Lanzador universal tipo Spotlight (`Cmd + Espacio`).
+   - Lanzador universal tipo Canopy (`Cmd + Espacio`).
 4. **Continuidad y Ecosistema:** Soporte nativo para interoperabilidad con dispositivos Apple (compatibilidad con AirDrop mediante protocolos AWDL/BLE).
 
 ---
@@ -27,7 +27,7 @@ El entorno se organiza como un **monorepo Rust (Cargo Workspace de 16 crates)** 
 graph TD
     subgraph CompositorCore ["Núcleo Compositor (malus-de-compositor · Smithay 0.7)"]
         Compositor["Compositor Wayland + XWayland\n(backend/drm.rs, winit.rs, xwayland.rs)"]
-        Shaders["Pipeline GLES/GLSL:\n- Squircle SDF & Window Corners\n- Sombras Procedurales n=4.2 (shadow.rs)\n- Dual-Kawase Blur con Caché de Fondo (blur.rs)\n- Genie Effect, Spotlight Visual & Theme Transition"]
+        Shaders["Pipeline GLES/GLSL:\n- Squircle SDF & Window Corners\n- Sombras Procedurales n=4.2 (shadow.rs)\n- Dual-Kawase Blur con Caché de Fondo (blur.rs)\n- Genie Effect, Canopy Visual & Theme Transition"]
         Protocols["Protocolos Wayland:\n- xdg-shell, layer-shell, fractional-scale\n- zxdg-decoration (SSD), ext-session-lock\n- wp_presentation_time, screencopy"]
         IPC["Daemon IPC Socket & D-Bus\n(/run/user/$UID/malus-de.sock,\nDisplayConfig, AppMenu)"]
     end
@@ -41,7 +41,7 @@ graph TD
     subgraph ShellComponents ["Componentes Shell (GTK4 Layer-Shell + Transición a WGPU)"]
         TopBar["Top Bar (malus-de-top-bar)\n- Menú Apple & Menú Global\n- Centro de Control & Reloj"]
         Dock["Floating Dock (malus-de-dock)\n- Magnificación, Stacks y Miniaturas"]
-        Spotlight["Spotlight (malus-de-spotlight)\n- Lanzador, Calculadora & Archivos"]
+        Canopy["Canopy (malus-de-canopy)\n- Lanzador, Calculadora & Archivos"]
         Clipboard["Portapapeles (malus-de-clipboard)\n- Historial Super + V"]
         Screenshot["Captura & Grabación (malus-de-screenshot)\n- Foto PNG & Vídeo MP4 H.264"]
         Notifications["Notificaciones (malus-de-notifications)\n- Daemon D-Bus & Drawer"]
@@ -68,7 +68,7 @@ graph TD
 
     TopBar -->|wlr-layer-shell: Top| Protocols
     Dock -->|wlr-layer-shell: Top/Bottom| Protocols
-    Spotlight -->|wlr-layer-shell: Overlay| Protocols
+    Canopy -->|wlr-layer-shell: Overlay| Protocols
     Notifications -->|wlr-layer-shell: Overlay| Protocols
     SessionLock -->|ext-session-lock-v1| Protocols
     Wallpaper -->|wlr-layer-shell: Background| Protocols
@@ -112,7 +112,7 @@ graph TD
      - **Bluetooth (Menu Extra):** Icono dinámico con popover propio (switch maestro, lista de dispositivos emparejados, batería, conexión directa a un clic y acceso a preferencias).
      - **Wi-Fi (Menu Extra):** Icono dinámico de señal con popover propio (switch maestro, red activa con checkmark, lista de redes disponibles, conexión a un clic y acceso a preferencias).
      - **Sonido (Menu Extra):** Icono dinámico con popover propio (slider horizontal de volumen suave, mute, dispositivo de salida activo con checkmark y acceso a preferencias).
-     - **Spotlight Search:** Icono de lupa (`Cmd + Espacio`).
+     - **Canopy Search:** Icono de lupa (`Cmd + Espacio`).
      - **Centro de Control (Control Center):** Ubicado en la esquina derecha (inmediatamente a la izquierda del reloj). Dispone del icono de diseño auténtico de macOS: **dos interruptores en cápsula horizontal (`control-center-symbolic`)**, no un engranaje.
      - **Reloj y Fecha:** Extremo derecho absoluto (`%a %-d %b  %H:%M:%S`), anclaje del Centro de Notificaciones.
   4. **Centro de Control Desplegable (Popover Unificado):**
@@ -139,7 +139,7 @@ graph TD
        - **Tarjeta Multimedia "En Reproducción" (MPRIS D-Bus):**
          - Título de canción/video, artista y nombre de la app (Brave, Spotify, VLC).
          - Botones de pista anterior, play/pause y siguiente pista.
-       - **Accesos Rápidos Inferiores:** Spotlight (`Cmd + Espacio`) y Preferencias del Sistema (`malus-de-settings`).
+       - **Accesos Rápidos Inferiores:** Canopy (`Cmd + Espacio`) y Preferencias del Sistema (`malus-de-settings`).
      - **Subvista Wi-Fi:**
        - Cabecera con botón de retorno `< Atrás`, título e interruptor maestro.
        - Sección de *Red Actual* destacada con potencia de señal y marca de verificación.
@@ -164,7 +164,7 @@ graph TD
      - Al detectar una transferencia entrante, Malus DE muestra un banner de notificación interactivo con dispositivo remitente, archivo, tamaño y botones `Aceptar` / `Rechazar`.
      - Al aceptar, el archivo se guarda automáticamente en `~/Descargas` y se puede abrir en Branches.
   2. **Envío de Archivos (Malus DE → Móvil/Mac):**
-     - Integración con menú de compartir o mediante el applet de la Barra Superior / Spotlight.
+     - Integración con menú de compartir o mediante el applet de la Barra Superior / Canopy.
   3. **Control de Privacidad en Centro de Control:**
      - Selector de tres estados: *Desactivado*, *Solo Contactos* y *Todos* (con temporizador).
 
@@ -198,7 +198,7 @@ graph TD
 * **Pipeline de Renderizado & Efectos:**
   - **Sombras Procedurales Squircle (`shadow.rs`):** Cálculo analítico SDF con exponente $n=4.2$ de doble lóbulo en tiempo real.
   - **Desenfoque Acrílico Dual-Kawase (`blur.rs`) & Esquinas Squircle (`window_corners.rs`):** Recorte continuo y material acrílico claro/oscuro con transición animada (`theme_transition.rs`).
-  - **Módulos Visuales en GPU:** Animación *Genie / Magic Lamp* (`genie.rs`, `magic_lamp.rs`), interfaz Spotlight integrada (`spotlight_visual.rs`), UI de capturas y grabación (`screenshot_ui.rs`, `recording.rs`) y motor de decoraciones SSD estilo macOS (`ssd.rs`).
+  - **Módulos Visuales en GPU:** Animación *Genie / Magic Lamp* (`genie.rs`, `magic_lamp.rs`), interfaz Canopy integrada (`canopy_visual.rs`), UI de capturas y grabación (`screenshot_ui.rs`, `recording.rs`) y motor de decoraciones SSD estilo macOS (`ssd.rs`).
 
 ### 3.5. Gestor de Portapapeles (`crates/clipboard`)
 * **Objetivo:** Mantener disponible el contenido copiado aunque la aplicación que lo originó se cierre y ofrecer un historial visual accesible desde el escritorio.
@@ -239,7 +239,7 @@ graph TD
      - **Menú de Acción (*Action / Gear Menu*):** Acciones contextuales globales (*Nueva Carpeta, Obtener Información [Cmd+I], Renombrar, Duplicar, Comprimir*).
      - **Compartir (*Share*):** Integración nativa con `malus-de-link` (AirDrop) y copiado rápido de rutas.
      - **Etiquetas (*Tag Button*):** Selector cromático rápido para aplicar etiquetas al archivo o carpeta seleccionada.
-     - **Campo de Búsqueda Integrado:** Conmutador interactivo entre búsqueda local en la carpeta actual o global mediante Spotlight.
+     - **Campo de Búsqueda Integrado:** Conmutador interactivo entre búsqueda local en la carpeta actual o global mediante Canopy.
   2. **Barra de Ruta (*Path Bar / Breadcrumbs*):**
      - Barra delgada en la base de la ventana que muestra la jerarquía completa (`Disco > Usuarios > cristian > Documentos > ...`).
      - Cada nodo es clicable y soporta arrastrar y soltar hacia él (*drop target*).
@@ -293,7 +293,7 @@ graph TD
   - **Fase 5: Reemplazo Completo de Nautilus & Gestión de Escritorio**
     - Registro formal como manejador de directorios predeterminado del sistema (`xdg-mime default malus-de-branches.desktop inode/directory`).
     - Extensión del canvas de iconos libres al fondo de escritorio como cliente Layer-Shell (`wlr-layer-shell`), administrando los archivos de `~/Desktop` sobre el wallpaper dinámico.
-    - Eliminación de dependencias de demonios específicos de GNOME (Tracker, GVfs) sustituyéndolos por servicios internos livianos (`udisks2` para montajes y `malus-de-spotlight` para búsqueda indexada).
+    - Eliminación de dependencias de demonios específicos de GNOME (Tracker, GVfs) sustituyéndolos por servicios internos livianos (`udisks2` para montajes y `malus-de-canopy` para búsqueda indexada).
 * **Stack Técnico:** Rust (Edición 2021), GTK4 (`gtk4-rs`), Libadwaita (`libadwaita-rs`), operaciones asíncronas con `gio`/`glib` y persistencia en SQLite (`rusqlite`).
 
 ### 3.8. Ajustes del Sistema (`crates/settings`)
@@ -409,7 +409,7 @@ Revisión de capacidades estándar de escritorio esperadas en el uso diario (esp
 | **M12** | Ajustes del Sistema Nativo | ✅ Hecho | Aplicación `malus-de-settings` sustituyendo la dependencia externa de `gnome-control-center`. |
 | **M13** | Motor Nativo GPU (`malus-de-render`) | 🟡 En Progreso | Infraestructura `wgpu` + `taffy` + `cosmic-text` + `glyphon` + SCTK implementada y probada (`tests/`), lista para migración progresiva de los clientes GTK4. |
 | **M14** | Optimización DRM KMS & Electron | ✅ Hecho | Idle sleeping (0% GPU en reposo), despacho `Duration::ZERO` para animaciones web a 60/120 Hz, caché estática de fondo para blur y wrapper Electron sin *layout thrashing*. |
-| **M15** | Indexación Reactiva Spotlight | ✅ Hecho | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano (`malus-canopy-inotify`) sobre directorios `.desktop` (`/usr/share/applications`, `~/.local/share/applications`, Flatpak y ancestros aún inexistentes) y carpetas de usuario con *debounce* de 120 ms y caché en memoria sin I/O síncrono al abrir Canopy. |
+| **M15** | Indexación Reactiva Canopy | ✅ Hecho | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano (`malus-canopy-inotify`) sobre directorios `.desktop` (`/usr/share/applications`, `~/.local/share/applications`, Flatpak y ancestros aún inexistentes) y carpetas de usuario con *debounce* de 120 ms y caché en memoria sin I/O síncrono al abrir Canopy. |
 | **M16** | Teclas Multimedia (`XF86*`) & OSD | 📋 Planificado | Hotkeys de volumen, micrófono, MPRIS, brillo de pantalla, luz de teclado (`KbdBrightness`) y OSD flotante estilo macOS. |
 | **M17** | Gestos, Trackpad & Hot Corners | ✅ Hecho | Gestos `GestureSwipe*`, `GesturePinch*` (Canopy, Mostrar escritorio, zoom/rotación) y `GestureHold*`, configuración `libinput` en vivo (scroll natural, velocidad/aceleración, clic secundario y DWT), *shake cursor* animado sobre *hotspot*, soporte táctil `wl_touch` (`Touch*`) y Esquinas Activas completas (incluyendo Centro de Control). |
 | **M18** | Energía, Batería & Inactividad | 📋 Planificado | Indicador de batería (`UPower`), `ext-idle-notify-v1`, `idle-inhibit`, bloqueo/suspensión automática y soporte de cierre de tapa. |

@@ -3347,6 +3347,158 @@ fn resolve_desktop_app_gicon(icon: &str) -> gio::Icon {
     gio::ThemedIcon::from_names(&[trimmed, "application-x-executable"]).upcast()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesktopVolumeKind {
+    HardDisk,
+    ExternalDisk,
+    OpticalOrMedia,
+    ConnectedServer,
+}
+
+fn is_system_desktop_mount_path(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    s == "/"
+        || s.starts_with("/boot")
+        || s.starts_with("/proc")
+        || s.starts_with("/sys")
+        || s.starts_with("/dev")
+        || s.starts_with("/snap")
+        || s.starts_with("/var")
+        || s.starts_with("/tmp")
+        || s.starts_with("/etc")
+        || s.starts_with("/usr")
+        || s.starts_with("/home")
+        || (s.starts_with("/run") && !s.starts_with("/run/media/") && !s.contains("/gvfs/"))
+}
+
+fn classify_desktop_mount(mount: &gio::Mount, root: &Path) -> Option<DesktopVolumeKind> {
+    let uri = mount.root().uri().to_ascii_lowercase();
+    let root_str = root.to_string_lossy().to_ascii_lowercase();
+    let icon_hint = gio::prelude::IconExt::to_string(&mount.icon())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let is_network = uri.starts_with("smb://")
+        || uri.starts_with("sftp://")
+        || uri.starts_with("ssh://")
+        || uri.starts_with("ftp://")
+        || uri.starts_with("ftps://")
+        || uri.starts_with("dav://")
+        || uri.starts_with("davs://")
+        || uri.starts_with("nfs://")
+        || uri.starts_with("afp://")
+        || (root_str.contains("/gvfs/")
+            && (root_str.contains("smb-share:")
+                || root_str.contains("sftp:")
+                || root_str.contains("ftp:")
+                || root_str.contains("dav:")
+                || root_str.contains("nfs:")
+                || root_str.contains("afp-volume:")));
+    if is_network {
+        return Some(DesktopVolumeKind::ConnectedServer);
+    }
+
+    let is_optical_or_media = uri.starts_with("cdda://")
+        || uri.starts_with("mtp://")
+        || uri.starts_with("gphoto2://")
+        || uri.starts_with("afc://")
+        || root_str.contains("mtp:")
+        || root_str.contains("gphoto2:")
+        || root_str.contains("cdda:")
+        || icon_hint.contains("optical")
+        || icon_hint.contains("cdrom")
+        || icon_hint.contains("dvd")
+        || icon_hint.contains("multimedia-player")
+        || icon_hint.contains("phone");
+    if is_optical_or_media {
+        return Some(DesktopVolumeKind::OpticalOrMedia);
+    }
+
+    if is_system_desktop_mount_path(root) {
+        return None;
+    }
+
+    let removable = mount.drive().is_some_and(|d| d.is_removable())
+        || root_str.starts_with("/media/")
+        || root_str.starts_with("/run/media/");
+    if removable {
+        return Some(DesktopVolumeKind::ExternalDisk);
+    }
+
+    Some(DesktopVolumeKind::HardDisk)
+}
+
+fn collect_desktop_volume_items() -> Vec<DesktopItemData> {
+    let cfg = malus_de_common::config::BranchesConfig::load();
+    if !cfg.show_hard_disks_on_desktop
+        && !cfg.show_external_disks_on_desktop
+        && !cfg.show_optical_media_on_desktop
+        && !cfg.show_connected_servers_on_desktop
+    {
+        return Vec::new();
+    }
+
+    let mut items = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+
+    if cfg.show_hard_disks_on_desktop {
+        let root_path = PathBuf::from("/");
+        seen.insert(root_path.clone());
+        items.push(DesktopItemData {
+            path: root_path,
+            display_name: t("branches.app.root_disk_name").to_string(),
+            icon: Some(
+                gio::ThemedIcon::from_names(&["drive-harddisk", "drive-harddisk-system"]).upcast(),
+            ),
+            content_type: Some("inode/directory".to_string()),
+            category: StackCategory::Folders,
+        });
+    }
+
+    let monitor = gio::VolumeMonitor::get();
+    for mount in monitor.mounts() {
+        if mount.is_shadowed() {
+            continue;
+        }
+        let Some(root) = mount
+            .root()
+            .path()
+            .or_else(|| mount.default_location().path())
+        else {
+            continue;
+        };
+        let Some(kind) = classify_desktop_mount(&mount, &root) else {
+            continue;
+        };
+        let enabled = match kind {
+            DesktopVolumeKind::HardDisk => cfg.show_hard_disks_on_desktop,
+            DesktopVolumeKind::ExternalDisk => cfg.show_external_disks_on_desktop,
+            DesktopVolumeKind::OpticalOrMedia => cfg.show_optical_media_on_desktop,
+            DesktopVolumeKind::ConnectedServer => cfg.show_connected_servers_on_desktop,
+        };
+        if !enabled || !seen.insert(root.clone()) {
+            continue;
+        }
+        let fallback_icon = match kind {
+            DesktopVolumeKind::HardDisk => "drive-harddisk",
+            DesktopVolumeKind::ExternalDisk => "drive-removable-media",
+            DesktopVolumeKind::OpticalOrMedia => "media-optical",
+            DesktopVolumeKind::ConnectedServer => "folder-remote",
+        };
+        let icon: gio::Icon = Some(mount.icon())
+            .unwrap_or_else(|| gio::ThemedIcon::new(fallback_icon).upcast());
+        items.push(DesktopItemData {
+            path: root,
+            display_name: mount.name().to_string(),
+            icon: Some(icon),
+            content_type: Some("inode/directory".to_string()),
+            category: StackCategory::Folders,
+        });
+    }
+
+    items
+}
+
 fn build_desktop_item_data(path: &Path) -> Option<DesktopItemData> {
     if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
         if let Some(entry) = malus_de_common::apps::parse_desktop_file_any(path) {
@@ -3446,15 +3598,27 @@ fn refresh_desktop_icons(
             }
         })
         .collect();
-    raw_paths.sort_by_key(|path| {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase()
+    let keep_folders_top =
+        malus_de_common::config::BranchesConfig::load().keep_folders_on_top_on_desktop;
+    raw_paths.sort_by(|a, b| {
+        if keep_folders_top {
+            let a_dir = a.is_dir();
+            let b_dir = b.is_dir();
+            if a_dir != b_dir {
+                return b_dir.cmp(&a_dir);
+            }
+        }
+        let na = a.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        let nb = b.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        na.cmp(&nb)
     });
 
-    let mut items = Vec::new();
+    let mut items = collect_desktop_volume_items();
+    let volume_paths: HashSet<PathBuf> = items.iter().map(|it| it.path.clone()).collect();
     for path in raw_paths {
+        if volume_paths.contains(&path) {
+            continue;
+        }
         if let Some(item) = build_desktop_item_data(&path) {
             items.push(item);
         }
@@ -7946,7 +8110,7 @@ fn populate_wallpaper_role(
         overlay.add_controller(drop_target);
         overlay.add_overlay(&icons);
 
-        // Handler IPC para accesos directos arrastrados desde Spotlight al escritorio
+        // Handler IPC para accesos directos arrastrados desde Canopy al escritorio
         {
             let sc_dir = desktop_dir.to_path_buf();
             let sc_positions = icon_positions.clone();
@@ -8238,6 +8402,52 @@ fn populate_wallpaper_role(
             });
             desktop_monitors.borrow_mut().push(dd_monitor);
         }
+
+        // Monitor reactivo de branches.toml (visibilidad de discos y servidores en el escritorio)
+        let branches_cfg_file =
+            gio::File::for_path(malus_de_common::config::BranchesConfig::config_path());
+        if let Ok(br_monitor) =
+            branches_cfg_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+        {
+            let last_desktop_flags = Rc::new(RefCell::new({
+                let c = malus_de_common::config::BranchesConfig::load();
+                (
+                    c.show_hard_disks_on_desktop,
+                    c.show_external_disks_on_desktop,
+                    c.show_optical_media_on_desktop,
+                    c.show_connected_servers_on_desktop,
+                    c.keep_folders_on_top_on_desktop,
+                )
+            }));
+            let trigger_c = trigger_refresh.clone();
+            br_monitor.connect_changed(move |_, _, _, _| {
+                let c = malus_de_common::config::BranchesConfig::load();
+                let next_flags = (
+                    c.show_hard_disks_on_desktop,
+                    c.show_external_disks_on_desktop,
+                    c.show_optical_media_on_desktop,
+                    c.show_connected_servers_on_desktop,
+                    c.keep_folders_on_top_on_desktop,
+                );
+                if *last_desktop_flags.borrow() != next_flags {
+                    *last_desktop_flags.borrow_mut() = next_flags;
+                    trigger_c();
+                }
+            });
+            desktop_monitors.borrow_mut().push(br_monitor);
+        }
+
+        // Monitor reactivo de volúmenes/montajes (discos externos, CD/DVD, servidores conectados)
+        let vol_monitor = gio::VolumeMonitor::get();
+        let tr_add = trigger_refresh.clone();
+        vol_monitor.connect_mount_added(move |_, _| tr_add());
+        let tr_rem = trigger_refresh.clone();
+        vol_monitor.connect_mount_removed(move |_, _| tr_rem());
+        let tr_chg = trigger_refresh.clone();
+        vol_monitor.connect_mount_changed(move |_, _| tr_chg());
+        unsafe {
+            overlay.set_data("desktop_volume_monitor", vol_monitor);
+        }
     } else {
         // Monitor secundario: menú contextual reutilizable en fondo de pantalla (0 fugas)
         let sec_popover = Popover::builder()
@@ -8390,7 +8600,7 @@ fn main() -> Result<()> {
         refresh_cached_accent_color();
         refresh_cached_desktop_dock_config();
 
-        // 1. Escuchar mensajes IPC del compositor (ThemeChanged, ReloadWallpaperConfig, ReloadDisplaysConfig y accesos de Spotlight)
+        // 1. Escuchar mensajes IPC del compositor (ThemeChanged, ReloadWallpaperConfig, ReloadDisplaysConfig y accesos de Canopy)
         let (tx, rx) = async_channel::unbounded::<malus_de_common::ipc::IpcMessage>();
         let shortcut_handler_rx = shortcut_handler_ipc.clone();
         let sync_handler_rx = sync_handler_ipc.clone();

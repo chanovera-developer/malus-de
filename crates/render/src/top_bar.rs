@@ -112,7 +112,7 @@ impl Default for TopBarModel {
                 StatusItem::new("status:wifi", "\u{F1EB}").with_size(13.0),
                 StatusItem::new("status:volume", "\u{F028}").with_size(13.0),
                 StatusItem::new("status:battery", "\u{F240}").with_size(13.0),
-                StatusItem::new("status:spotlight", "\u{F002}").with_size(12.0),
+                StatusItem::new("status:canopy", "\u{F002}").with_size(12.0),
             ],
             clock_text: "Mié 4 Nov 21:25".to_string(),
             is_dark_background: true,

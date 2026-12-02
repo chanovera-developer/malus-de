@@ -1225,8 +1225,8 @@ impl PointerHandler for WaylandTopBarApp {
                             let _ = self.toggle_control_center_menu(cc_ax);
                         } else if tag == "status:keyboard" {
                             let _ = self.cycle_keyboard_layout();
-                        } else if tag == "status:spotlight" {
-                            let _ = std::process::Command::new("malus-de-spotlight").spawn();
+                        } else if tag == "status:canopy" {
+                            let _ = std::process::Command::new("malus-de-canopy").spawn();
                         } else if tag == "clock" {
                             let _ = std::process::Command::new("malus-de-notifications").spawn();
                         } else if tag.starts_with("slider:")

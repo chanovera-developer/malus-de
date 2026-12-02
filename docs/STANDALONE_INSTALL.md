@@ -52,7 +52,7 @@ Con Malus DE no necesitas aplicaciones pesadas de GNOME, pues ya dispones de her
 | Rol | Aplicación en Malus DE | Comando / Paquete |
 | :--- | :--- | :--- |
 | **Explorador de Archivos (Finder)** | **Branches** | `malus-de-branches` (Vistas en iconos, lista, columnas Miller y Quick Look con barra espaciadora) |
-| **Ajustes del Sistema** | **Malus Settings** | `malus-de-settings` (Pantallas, Dock, Fondo, Teclado, Sonido, Spotlight, etc.) |
+| **Ajustes del Sistema** | **Malus Settings** | `malus-de-settings` (Pantallas, Dock, Fondo, Teclado, Sonido, Canopy, etc.) |
 | **Terminal macOS** | **Ptyxis** (o Alacritty) | `sudo dnf install -y ptyxis` |
 
 ---

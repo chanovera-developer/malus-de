@@ -12,7 +12,7 @@ pub(super) const POPUP_MENU_CORNER_RADIUS_LOGICAL: f64 = 20.0;
 /// (Sonido, Wi-Fi, Bluetooth, Batería y Centro de Control) estilo macOS Tahoe.
 pub(super) const TOPBAR_TRAY_POPOVER_CORNER_RADIUS_LOGICAL: f64 = 32.0;
 /// Radio squircle lógico (en píxeles 1x, n=4.2) para los menús contextuales del Dock.
-pub(super) const DOCK_POPOVER_CORNER_RADIUS_LOGICAL: f64 = 32.0;
+pub(super) const DOCK_POPOVER_CORNER_RADIUS_LOGICAL: f64 = 22.0;
 
 pub(super) fn dock_popover_corner_radius(
     blur_rect: Rectangle<i32, Physical>,
@@ -22,6 +22,49 @@ pub(super) fn dock_popover_corner_radius(
     ((DOCK_POPOVER_CORNER_RADIUS_LOGICAL * scale) as f32)
         .min(blur_rect.size.w as f32 * 0.5)
         .min(blur_rect.size.h as f32 * 0.5)
+}
+
+pub(super) fn popup_nesting_depth(popup: &smithay::desktop::PopupKind) -> usize {
+    use smithay::desktop::PopupKind;
+    use smithay::wayland::compositor::{get_role, with_states};
+    use smithay::wayland::shell::xdg::{XdgPopupSurfaceData, XDG_POPUP_ROLE};
+
+    let mut depth = 0usize;
+    let mut parent = match popup {
+        PopupKind::Xdg(xdg) => xdg.get_parent_surface(),
+        PopupKind::InputMethod(_) => None,
+    };
+    while let Some(surface) = parent {
+        if depth >= 32 || get_role(&surface) != Some(XDG_POPUP_ROLE) {
+            break;
+        }
+        depth += 1;
+        parent = with_states(&surface, |states| {
+            states
+                .data_map
+                .get::<XdgPopupSurfaceData>()
+                .and_then(|data| data.lock().ok())
+                .and_then(|data| data.parent.clone())
+        });
+    }
+    depth
+}
+
+/// Ordena popups de `PopupManager::popups_for_surface` en orden back-to-front
+/// (algoritmo del pintor): los menús padre se dibujan antes que sus submenús
+/// hijos (menor profundidad primero) y los popups hermanos del mismo nivel
+/// conservan su orden de creación (más reciente encima).
+pub(super) fn order_popups_back_to_front<T, F>(popups: Vec<T>, depth_of: F) -> Vec<T>
+where
+    F: Fn(&T) -> usize,
+{
+    let mut indexed: Vec<(usize, usize, T)> = popups
+        .into_iter()
+        .enumerate()
+        .map(|(idx, item)| (depth_of(&item), idx, item))
+        .collect();
+    indexed.sort_by_key(|(depth, idx, _)| (*depth, *idx));
+    indexed.into_iter().map(|(_, _, item)| item).collect()
 }
 
 pub(super) fn topbar_popup_corner_radius(
@@ -108,7 +151,7 @@ pub fn dock_popover_blur_rect(
     clipped
 }
 
-pub fn spotlight_component_blur_rect(
+pub fn canopy_component_blur_rect(
     geometry: Rectangle<i32, Physical>,
     scale: f64,
 ) -> Rectangle<i32, Physical> {
@@ -489,18 +532,18 @@ mod tests {
     }
 
     #[test]
-    fn spotlight_blur_excludes_the_shadow_gutter() {
+    fn canopy_blur_excludes_the_shadow_gutter() {
         let geometry = Rectangle::new((12, 34).into(), (486, 110).into());
-        let clipped = spotlight_component_blur_rect(geometry, 1.0);
+        let clipped = canopy_component_blur_rect(geometry, 1.0);
 
         assert_eq!(clipped.loc, (40, 62).into());
         assert_eq!(clipped.size, (430, 54).into());
     }
 
     #[test]
-    fn spotlight_blur_scales_the_shadow_gutter() {
+    fn canopy_blur_scales_the_shadow_gutter() {
         let geometry = Rectangle::new((24, 68).into(), (972, 220).into());
-        let clipped = spotlight_component_blur_rect(geometry, 2.0);
+        let clipped = canopy_component_blur_rect(geometry, 2.0);
 
         assert_eq!(clipped.loc, (80, 124).into());
         assert_eq!(clipped.size, (860, 108).into());
@@ -616,6 +659,32 @@ mod tests {
         assert_eq!(
             translucent_window_blur_rect(quicklook_rect, false, true, true, Some(28), 1.0),
             quicklook_rect
+        );
+    }
+
+    #[test]
+    fn order_popups_back_to_front_places_parents_before_submenus_and_preserves_siblings() {
+        // Smithay PopupManager::popups_for_surface devuelve primero los hijos más profundos y al final el padre.
+        let nested = vec![("sub_sub", 2usize), ("sub", 1), ("main", 0)];
+        let ordered = order_popups_back_to_front(nested, |(_, depth)| *depth);
+        assert_eq!(ordered, vec![("main", 0), ("sub", 1), ("sub_sub", 2)]);
+
+        // Dos popups hermanos en el mismo nivel conservan orden de creación (el más nuevo encima).
+        let siblings = vec![("first", 0usize), ("second", 0)];
+        let ordered = order_popups_back_to_front(siblings, |(_, depth)| *depth);
+        assert_eq!(ordered, vec![("first", 0), ("second", 0)]);
+
+        // Un menú principal con dos submenús hermanos: padre primero, luego submenú antiguo y encima el nuevo.
+        let two_subs = vec![("sub_old", 1usize), ("sub_new", 1), ("main", 0)];
+        let ordered = order_popups_back_to_front(two_subs, |(_, depth)| *depth);
+        assert_eq!(ordered, vec![("main", 0), ("sub_old", 1), ("sub_new", 1)]);
+
+        // Dos árboles hermanos con hijos anidados.
+        let mixed = vec![("a_sub", 1usize), ("a", 0), ("b_sub", 1), ("b", 0)];
+        let ordered = order_popups_back_to_front(mixed, |(_, depth)| *depth);
+        assert_eq!(
+            ordered,
+            vec![("a", 0), ("b", 0), ("a_sub", 1), ("b_sub", 1)]
         );
     }
 }

@@ -1349,39 +1349,55 @@ pub(super) fn show_item_context_menu(
     }
     vbox.append(&share_btn);
 
-    // 12. Puntos de color + Etiquetas…
+    // 12. Puntos de color (Etiquetas favoritas configuradas) + Etiquetas…
     if path != std::path::Path::new("/") && path.parent().is_some() {
         vbox.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-        let tag_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        tag_row.add_css_class("branches-context-tag-row");
-        tag_row.set_halign(gtk4::Align::Start);
-        for def in crate::db::TAG_CATALOG.iter() {
-            let dot_area = crate::sidebar::create_cairo_tag_dot(def.id, 16);
-            let dot_btn = gtk4::Button::builder()
-                .child(&dot_area)
-                .has_frame(false)
-                .valign(gtk4::Align::Center)
-                .tooltip_text(def.label())
-                .css_classes(["flat", "branches-context-tag-dot-btn"])
-                .build();
-            let aw = anchor_widget.downgrade();
-            let t_str = target_str.clone();
-            let tag_id = def.id.to_string();
-            let pop = popover.downgrade();
-            dot_btn.connect_clicked(move |_| {
-                if let Some(p) = pop.upgrade() {
-                    p.popdown();
-                }
-                if let Some(w) = aw.upgrade() {
-                    let _ = w.activate_action(
-                        "win.toggle_tag_item",
-                        Some(&(tag_id.clone(), t_str.clone()).to_variant()),
-                    );
-                }
-            });
-            tag_row.append(&dot_btn);
+        let fav_tags = malus_de_common::config::BranchesConfig::load().favorite_tags;
+        if !fav_tags.is_empty() {
+            let tag_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+            tag_row.add_css_class("branches-context-tag-row");
+            tag_row.set_halign(gtk4::Align::Start);
+            let conn = crate::db::open_db().ok();
+            for fav_id in fav_tags
+                .iter()
+                .take(malus_de_common::config::BranchesConfig::MAX_FAVORITE_TAGS)
+            {
+                let meta = conn
+                    .as_ref()
+                    .map(|c| crate::db::get_tag_metadata(c, fav_id, es))
+                    .unwrap_or_else(|| crate::db::TagMetadata {
+                        tag_id: fav_id.clone(),
+                        label: crate::db::tag_display_label(fav_id, es),
+                        color_id: fav_id.clone(),
+                        hidden_in_sidebar: false,
+                    });
+                let dot_area = crate::sidebar::create_cairo_tag_dot(&meta.color_id, 16);
+                let dot_btn = gtk4::Button::builder()
+                    .child(&dot_area)
+                    .has_frame(false)
+                    .valign(gtk4::Align::Center)
+                    .tooltip_text(&meta.label)
+                    .css_classes(["flat", "branches-context-tag-dot-btn"])
+                    .build();
+                let aw = anchor_widget.downgrade();
+                let t_str = target_str.clone();
+                let tag_id = meta.tag_id.clone();
+                let pop = popover.downgrade();
+                dot_btn.connect_clicked(move |_| {
+                    if let Some(p) = pop.upgrade() {
+                        p.popdown();
+                    }
+                    if let Some(w) = aw.upgrade() {
+                        let _ = w.activate_action(
+                            "win.toggle_tag_item",
+                            Some(&(tag_id.clone(), t_str.clone()).to_variant()),
+                        );
+                    }
+                });
+                tag_row.append(&dot_btn);
+            }
+            vbox.append(&tag_row);
         }
-        vbox.append(&tag_row);
 
         let tags_btn = make_context_menu_icon_button(
             t("branches.menu.tags_ellipsis"),
@@ -1635,6 +1651,7 @@ const MAX_THUMBNAIL_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 384;
 const MAX_THUMBNAIL_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const THUMBNAIL_WORKER_THREADS: usize = 3;
+const MAX_PENDING_THUMBNAIL_JOBS: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ThumbnailCacheKey {
@@ -1736,16 +1753,20 @@ thread_local! {
 }
 
 static NEXT_THUMB_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static THUMBNAIL_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-fn enqueue_branches_thumbnail_decode(key: ThumbnailCacheKey) {
+type ThumbnailQueueShared =
+    std::sync::Arc<(std::sync::Mutex<std::collections::VecDeque<(u64, ThumbnailCacheKey)>>, std::sync::Condvar)>;
+
+fn thumbnail_worker_queue() -> &'static ThumbnailQueueShared {
     use std::collections::VecDeque;
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-    static WORKER_QUEUE: OnceLock<Arc<(Mutex<VecDeque<ThumbnailCacheKey>>, Condvar)>> =
-        OnceLock::new();
-    let shared = WORKER_QUEUE.get_or_init(|| {
-        let pair = Arc::new((
-            Mutex::new(VecDeque::<ThumbnailCacheKey>::new()),
+    static WORKER_QUEUE: OnceLock<ThumbnailQueueShared> = OnceLock::new();
+    WORKER_QUEUE.get_or_init(|| {
+        let pair: ThumbnailQueueShared = Arc::new((
+            Mutex::new(VecDeque::<(u64, ThumbnailCacheKey)>::new()),
             Condvar::new(),
         ));
         for idx in 0..THUMBNAIL_WORKER_THREADS {
@@ -1765,10 +1786,16 @@ fn enqueue_branches_thumbnail_decode(key: ThumbnailCacheKey) {
                         }
                         q.pop_front()
                     };
-                    let Some(key) = job else {
+                    let Some((epoch, key)) = job else {
                         continue;
                     };
+                    if epoch != THUMBNAIL_EPOCH.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     let decoded = decode_thumbnail_bytes(&key.path, key.decode_px);
+                    if epoch != THUMBNAIL_EPOCH.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     glib::MainContext::default().invoke(move || {
                         use gtk4::prelude::*;
                         let waiters = THUMBNAIL_IN_FLIGHT
@@ -1777,6 +1804,9 @@ fn enqueue_branches_thumbnail_decode(key: ThumbnailCacheKey) {
                         let Some(data) = decoded else {
                             return;
                         };
+                        if epoch != THUMBNAIL_EPOCH.load(Ordering::Relaxed) {
+                            return;
+                        }
 
                         let byte_size = data.bytes.len();
                         let format = if data.has_alpha {
@@ -1808,6 +1838,7 @@ fn enqueue_branches_thumbnail_decode(key: ThumbnailCacheKey) {
                                         waiter.pixel_size,
                                         waiter.thumb_css.as_deref(),
                                     );
+                                    target_img.set_widget_name("thumb:done");
                                 }
                             }
                         }
@@ -1815,13 +1846,46 @@ fn enqueue_branches_thumbnail_decode(key: ThumbnailCacheKey) {
                 });
         }
         pair
-    });
+    })
+}
 
-    let (lock, cvar) = &**shared;
+/// Cancela instantáneamente todas las miniaturas pendientes en cola al cambiar de carpeta o vista.
+pub(super) fn bump_thumbnail_epoch() {
+    use std::sync::atomic::Ordering;
+    THUMBNAIL_EPOCH.fetch_add(1, Ordering::Relaxed);
+    THUMBNAIL_IN_FLIGHT.with(|cell| cell.borrow_mut().clear());
+    let (lock, _) = &**thumbnail_worker_queue();
     let mut q = lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    q.push_back(key);
+    q.clear();
+    clear_pending_item_info_jobs();
+}
+
+fn enqueue_branches_thumbnail_decode(key: ThumbnailCacheKey) {
+    use gtk4::prelude::WidgetExt;
+    use std::sync::atomic::Ordering;
+    let epoch = THUMBNAIL_EPOCH.load(Ordering::Relaxed);
+    let (lock, cvar) = &**thumbnail_worker_queue();
+    let mut q = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while q.len() >= MAX_PENDING_THUMBNAIL_JOBS {
+        if let Some((_, dropped_key)) = q.pop_front() {
+            THUMBNAIL_IN_FLIGHT.with(|cell| {
+                if let Some(waiters) = cell.borrow_mut().remove(&dropped_key) {
+                    for w in waiters {
+                        if let Some(img) = w.img_weak.upgrade() {
+                            if img.widget_name().as_str() == w.marker {
+                                img.set_widget_name("");
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+    q.push_back((epoch, key));
     cvar.notify_one();
 }
 
@@ -2060,6 +2124,27 @@ pub(super) fn create_item_image(
     pixel_size: i32,
     thumb_css_class: Option<&str>,
 ) -> gtk4::Image {
+    create_item_image_with_policy(item, pixel_size, thumb_css_class, false)
+}
+
+/// Crea el `gtk4::Image` usando la caché LRU si existe, o el `GIcon` rápido sin encolar decodificación
+/// inmediata; la miniatura real se solicita bajo demanda cuando el elemento entra al viewport visible.
+pub(super) fn create_item_image_lazy(
+    item: &crate::fs_backend::FileItem,
+    pixel_size: i32,
+    thumb_css_class: Option<&str>,
+) -> gtk4::Image {
+    create_item_image_with_policy(item, pixel_size, thumb_css_class, true)
+}
+
+fn create_item_image_with_policy(
+    item: &crate::fs_backend::FileItem,
+    pixel_size: i32,
+    thumb_css_class: Option<&str>,
+    defer_decode: bool,
+) -> gtk4::Image {
+    use gtk4::prelude::*;
+
     let img = gtk4::Image::new();
     apply_folder_icon_tint(&img, item);
     img.set_pixel_size(pixel_size);
@@ -2078,14 +2163,36 @@ pub(super) fn create_item_image(
         };
         if let Some(cached) = THUMBNAIL_CACHE.with(|cache| cache.borrow_mut().get(&cache_key)) {
             apply_thumbnail_texture(&img, &cached, pixel_size, thumb_css_class);
+            img.set_widget_name("thumb:done");
             return img;
         }
         apply_item_gicon_or_tinted_folder(&img, item, pixel_size);
-        update_item_image_thumbnail(&img, item, pixel_size, thumb_css_class);
+        if !defer_decode {
+            update_item_image_thumbnail(&img, item, pixel_size, thumb_css_class);
+        }
     } else {
         apply_item_gicon_or_tinted_folder(&img, item, pixel_size);
     }
     img
+}
+
+/// Solicita la miniatura de un `gtk4::Image` creado en modo perezoso si aún no fue cargada ni encolada.
+pub(super) fn request_item_image_thumbnail_if_needed(
+    img: &gtk4::Image,
+    item: &crate::fs_backend::FileItem,
+    pixel_size: i32,
+    thumb_css_class: Option<&str>,
+) {
+    use gtk4::prelude::*;
+
+    if !is_thumbnail_candidate(item) {
+        return;
+    }
+    let name = img.widget_name();
+    if name.as_str().starts_with("thumb:") {
+        return;
+    }
+    update_item_image_thumbnail(img, item, pixel_size, thumb_css_class);
 }
 
 /// Crea el widget visual del elemento (imagen o miniatura de video con botón interactivo ▶/⏸).
@@ -2094,9 +2201,26 @@ pub(super) fn create_item_media_widget(
     pixel_size: i32,
     thumb_css_class: Option<&str>,
 ) -> (gtk4::Widget, gtk4::Image) {
+    create_item_media_widget_with_policy(item, pixel_size, thumb_css_class, false)
+}
+
+pub(super) fn create_item_media_widget_lazy(
+    item: &crate::fs_backend::FileItem,
+    pixel_size: i32,
+    thumb_css_class: Option<&str>,
+) -> (gtk4::Widget, gtk4::Image) {
+    create_item_media_widget_with_policy(item, pixel_size, thumb_css_class, true)
+}
+
+fn create_item_media_widget_with_policy(
+    item: &crate::fs_backend::FileItem,
+    pixel_size: i32,
+    thumb_css_class: Option<&str>,
+    defer_decode: bool,
+) -> (gtk4::Widget, gtk4::Image) {
     use gtk4::prelude::*;
 
-    let img = create_item_image(item, pixel_size, thumb_css_class);
+    let img = create_item_image_with_policy(item, pixel_size, thumb_css_class, defer_decode);
     img.set_size_request(pixel_size, pixel_size);
     img.set_halign(gtk4::Align::Center);
     img.set_valign(gtk4::Align::Center);
@@ -2114,20 +2238,361 @@ pub(super) fn create_item_media_widget(
     (img.clone().upcast(), img)
 }
 
+// =========================================================================
+// Información extra de elementos en texto azul (estilo macOS Finder Icon View)
+// =========================================================================
+
+const MAX_ITEM_INFO_CACHE_ENTRIES: usize = 4096;
+const MAX_PENDING_ITEM_INFO_JOBS: usize = 128;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ItemInfoCacheKey {
+    path: PathBuf,
+    modified_secs: u64,
+    size: u64,
+    is_dir: bool,
+    es: bool,
+}
+
+struct ItemInfoJob {
+    epoch: u64,
+    key: ItemInfoCacheKey,
+    fallback_size: String,
+}
+
+struct ItemInfoWaiter {
+    label_weak: glib::WeakRef<gtk4::Label>,
+    marker: String,
+}
+
+static ITEM_INFO_WORKER_QUEUE: std::sync::OnceLock<
+    std::sync::Arc<(
+        std::sync::Mutex<std::collections::VecDeque<ItemInfoJob>>,
+        std::sync::Condvar,
+    )>,
+> = std::sync::OnceLock::new();
+static NEXT_ITEM_INFO_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+thread_local! {
+    static ITEM_INFO_CACHE: std::cell::RefCell<std::collections::HashMap<ItemInfoCacheKey, String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static ITEM_INFO_IN_FLIGHT: std::cell::RefCell<
+        std::collections::HashMap<ItemInfoCacheKey, Vec<ItemInfoWaiter>>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+pub(crate) fn format_thousands_u64(n: u64) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+pub(crate) fn format_pixel_dimensions(width: i32, height: i32) -> String {
+    format!(
+        "{} × {}",
+        format_thousands_u64(width.max(0) as u64),
+        format_thousands_u64(height.max(0) as u64),
+    )
+}
+
+pub(crate) fn format_folder_item_count(count: usize, es: bool) -> String {
+    if es {
+        match count {
+            0 => "Ningún elemento".to_string(),
+            1 => "1 elemento".to_string(),
+            n => format!("{} elementos", format_thousands_u64(n as u64)),
+        }
+    } else {
+        match count {
+            0 => "Zero items".to_string(),
+            1 => "1 item".to_string(),
+            n => format!("{} items", format_thousands_u64(n as u64)),
+        }
+    }
+}
+
+fn compute_item_info_blocking(key: &ItemInfoCacheKey, fallback_size: &str) -> String {
+    if key.is_dir {
+        let Ok(entries) = std::fs::read_dir(&key.path) else {
+            return String::new();
+        };
+        let mut count = 0usize;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name
+                .to_str()
+                .is_some_and(|s| s.starts_with('.'))
+            {
+                continue;
+            }
+            count += 1;
+        }
+        return format_folder_item_count(count, key.es);
+    }
+
+    if let Some((_, w, h)) = gdk_pixbuf::Pixbuf::file_info(&key.path) {
+        if w > 0 && h > 0 {
+            return format_pixel_dimensions(w, h);
+        }
+    }
+    fallback_size.to_string()
+}
+
+fn item_info_worker_queue() -> &'static std::sync::Arc<(
+    std::sync::Mutex<std::collections::VecDeque<ItemInfoJob>>,
+    std::sync::Condvar,
+)> {
+    ITEM_INFO_WORKER_QUEUE.get_or_init(|| {
+        let shared = std::sync::Arc::new((
+            std::sync::Mutex::new(std::collections::VecDeque::<ItemInfoJob>::new()),
+            std::sync::Condvar::new(),
+        ));
+        let shared_worker = shared.clone();
+        let _ = std::thread::Builder::new()
+            .name("branches-item-info".to_string())
+            .spawn(move || {
+                use std::sync::atomic::Ordering;
+                let (lock, cvar) = &*shared_worker;
+                loop {
+                    let job = {
+                        let mut q = lock
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        while q.is_empty() {
+                            q = cvar
+                                .wait(q)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        }
+                        q.pop_front()
+                    };
+                    let Some(job) = job else {
+                        continue;
+                    };
+                    if job.epoch != THUMBNAIL_EPOCH.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    let text = compute_item_info_blocking(&job.key, &job.fallback_size);
+                    if job.epoch != THUMBNAIL_EPOCH.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    let key_done = job.key;
+                    glib::MainContext::default().invoke(move || {
+                        use gtk4::prelude::*;
+                        ITEM_INFO_CACHE.with(|cache| {
+                            let mut map = cache.borrow_mut();
+                            if map.len() >= MAX_ITEM_INFO_CACHE_ENTRIES {
+                                map.clear();
+                            }
+                            map.insert(key_done.clone(), text.clone());
+                        });
+                        let waiters = ITEM_INFO_IN_FLIGHT
+                            .with(|cell| cell.borrow_mut().remove(&key_done))
+                            .unwrap_or_default();
+                        for w in waiters {
+                            if let Some(lbl) = w.label_weak.upgrade() {
+                                if lbl.widget_name().as_str() == w.marker {
+                                    lbl.set_label(&text);
+                                    lbl.set_widget_name("info:done");
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        shared
+    })
+}
+
+fn clear_pending_item_info_jobs() {
+    ITEM_INFO_IN_FLIGHT.with(|cell| cell.borrow_mut().clear());
+    if let Some(shared) = ITEM_INFO_WORKER_QUEUE.get() {
+        let (lock, _) = &**shared;
+        let mut q = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        q.clear();
+    }
+}
+
+fn item_info_cache_key(item: &crate::fs_backend::FileItem) -> ItemInfoCacheKey {
+    let modified_secs = item
+        .modified
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    ItemInfoCacheKey {
+        path: item.path.clone(),
+        modified_secs,
+        size: item.size,
+        is_dir: item.is_dir,
+        es: malus_de_common::is_spanish_locale(),
+    }
+}
+
+/// Devuelve el texto extra inmediato si no requiere I/O en segundo plano (archivos regulares o en caché).
+pub(super) fn immediate_item_info_text(item: &crate::fs_backend::FileItem) -> Option<String> {
+    if !item.is_dir && !is_image_thumbnail_candidate(item) {
+        return Some(item.size_str.clone());
+    }
+    let key = item_info_cache_key(item);
+    ITEM_INFO_CACHE.with(|cache| cache.borrow().get(&key).cloned())
+}
+
+/// Solicita de forma perezosa y en segundo plano la información extra (dimensiones de imagen o
+/// conteo de carpeta) para una etiqueta visible en Vista de Iconos.
+pub(super) fn request_item_info_if_needed(
+    label: &gtk4::Label,
+    item: &crate::fs_backend::FileItem,
+) {
+    use gtk4::prelude::*;
+    use std::sync::atomic::Ordering;
+
+    if label.widget_name().as_str().starts_with("info:") {
+        return;
+    }
+
+    if !item.is_dir && !is_image_thumbnail_candidate(item) {
+        label.set_label(&item.size_str);
+        label.set_widget_name("info:done");
+        return;
+    }
+
+    let key = item_info_cache_key(item);
+    if let Some(cached) = ITEM_INFO_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        label.set_label(&cached);
+        label.set_widget_name("info:done");
+        return;
+    }
+
+    let token = NEXT_ITEM_INFO_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let marker = format!("info:{token}");
+    label.set_widget_name(&marker);
+
+    let waiter = ItemInfoWaiter {
+        label_weak: label.downgrade(),
+        marker,
+    };
+    let should_enqueue = ITEM_INFO_IN_FLIGHT.with(|cell| {
+        let mut map = cell.borrow_mut();
+        match map.entry(key.clone()) {
+            std::collections::hash_map::Entry::Occupied(mut occ) => {
+                occ.get_mut().push(waiter);
+                false
+            }
+            std::collections::hash_map::Entry::Vacant(vac) => {
+                vac.insert(vec![waiter]);
+                true
+            }
+        }
+    });
+    if should_enqueue {
+        let epoch = THUMBNAIL_EPOCH.load(Ordering::Relaxed);
+        let (lock, cvar) = &**item_info_worker_queue();
+        let mut q = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while q.len() >= MAX_PENDING_ITEM_INFO_JOBS {
+            if let Some(dropped) = q.pop_front() {
+                ITEM_INFO_IN_FLIGHT.with(|cell| {
+                    if let Some(waiters) = cell.borrow_mut().remove(&dropped.key) {
+                        for w in waiters {
+                            if let Some(lbl) = w.label_weak.upgrade() {
+                                if lbl.widget_name().as_str() == w.marker {
+                                    lbl.set_widget_name("");
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        q.push_back(ItemInfoJob {
+            epoch,
+            key,
+            fallback_size: item.size_str.clone(),
+        });
+        cvar.notify_one();
+    }
+}
+
+thread_local! {
+    static CACHED_TINT_FOLDERS_BY_TAGS: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn refresh_cached_tint_folders_by_tags() -> bool {
+    let val = malus_de_common::config::BranchesConfig::load().tint_folders_by_tags;
+    CACHED_TINT_FOLDERS_BY_TAGS.with(|c| c.set(Some(val)));
+    val
+}
+
+fn cached_tint_folders_by_tags() -> bool {
+    CACHED_TINT_FOLDERS_BY_TAGS.with(|c| match c.get() {
+        Some(v) => v,
+        None => {
+            let v = malus_de_common::config::BranchesConfig::load().tint_folders_by_tags;
+            c.set(Some(v));
+            v
+        }
+    })
+}
+
+fn folder_tag_tint_hex(path: &std::path::Path) -> Option<&'static str> {
+    if !cached_tint_folders_by_tags() {
+        return None;
+    }
+    let conn = crate::db::open_db().ok()?;
+    let tags = crate::db::get_file_tags(&conn, path);
+    for (tag_name, _) in tags {
+        let meta = crate::db::get_tag_metadata(&conn, &tag_name, false);
+        let hex = crate::db::tag_color_hex(&meta.color_id);
+        if hex != "transparent" {
+            return Some(hex);
+        }
+    }
+    None
+}
+
 pub(crate) fn apply_item_gicon_or_tinted_folder(
     img: &gtk4::Image,
     item: &crate::fs_backend::FileItem,
     pixel_size: i32,
 ) {
-    if item.is_dir
-        && malus_de_common::folder_icon::apply_tinted_folder_icon_for_path(
+    if item.is_dir {
+        let custom_style = malus_de_common::folder_icon::get_folder_custom_style(&item.path);
+        let has_explicit_color = custom_style
+            .as_ref()
+            .and_then(|s| s.color_hex.as_deref())
+            .is_some();
+        if !has_explicit_color {
+            if let Some(tag_hex) = folder_tag_tint_hex(&item.path) {
+                let glyph_override = custom_style.as_ref().and_then(|s| s.glyph_icon.as_deref());
+                if let Some(tex) = malus_de_common::folder_icon::tinted_folder_texture_with_overrides(
+                    &item.gicon,
+                    pixel_size,
+                    Some(tag_hex),
+                    glyph_override,
+                ) {
+                    img.set_paintable(Some(&tex));
+                    return;
+                }
+            }
+        }
+        if malus_de_common::folder_icon::apply_tinted_folder_icon_for_path(
             img,
             &item.path,
             &item.gicon,
             pixel_size,
-        )
-    {
-        return;
+        ) {
+            return;
+        }
     }
     img.set_from_gicon(&item.gicon);
 }
@@ -2410,5 +2875,20 @@ mod tests {
         ta.clear();
         assert_eq!(ta.step('f', &items, None), Some(1));
         assert_eq!(ta.step('d', &items, Some("Finder1")), Some(0));
+    }
+
+    #[test]
+    fn formats_blue_item_info_dimensions_and_folder_counts() {
+        assert_eq!(super::format_thousands_u64(826), "826");
+        assert_eq!(super::format_thousands_u64(1210), "1,210");
+        assert_eq!(super::format_thousands_u64(1234567), "1,234,567");
+        assert_eq!(super::format_pixel_dimensions(718, 1210), "718 × 1,210");
+        assert_eq!(super::format_pixel_dimensions(826, 832), "826 × 832");
+        assert_eq!(super::format_folder_item_count(0, true), "Ningún elemento");
+        assert_eq!(super::format_folder_item_count(1, true), "1 elemento");
+        assert_eq!(super::format_folder_item_count(1200, true), "1,200 elementos");
+        assert_eq!(super::format_folder_item_count(0, false), "Zero items");
+        assert_eq!(super::format_folder_item_count(1, false), "1 item");
+        assert_eq!(super::format_folder_item_count(12, false), "12 items");
     }
 }

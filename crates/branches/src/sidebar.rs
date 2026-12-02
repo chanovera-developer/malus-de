@@ -1,17 +1,45 @@
 use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, DropTarget, GestureClick, Image, Label, ListBox, ListBoxRow,
-    Orientation, PolicyType, Popover, ScrolledWindow,
+    Align, Box as GtkBox, Button, CssProvider, DrawingArea, DropTarget, Fixed, GestureClick,
+    GestureDrag, Image, Label, ListBox, ListBoxRow, Orientation, Overlay, PolicyType, Popover,
+    ScrolledWindow,
 };
 use malus_de_common::i18n::{t, tf};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
 thread_local! {
     static SIDEBAR_INSTANCES: RefCell<Vec<Weak<SidebarInner>>> = const { RefCell::new(Vec::new()) };
+    static FAV_SHIFT_CSS_PROVIDER: RefCell<Option<CssProvider>> = const { RefCell::new(None) };
+    static JUST_PINNED_FAVORITE_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn update_favorite_shift_css(step_px: f64) {
+    let px = step_px.round().max(20.0) as i32;
+    let css = format!(
+        ".branches-sidebar-row-favorite.branches-fav-shift-up {{ transform: translateY(-{px}px); }}\n\
+         .branches-sidebar-row-favorite.branches-fav-shift-down {{ transform: translateY({px}px); }}\n"
+    );
+    FAV_SHIFT_CSS_PROVIDER.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(provider) = guard.as_ref() {
+            provider.load_from_string(&css);
+            return;
+        }
+        let provider = CssProvider::new();
+        provider.load_from_string(&css);
+        if let Some(display) = gdk::Display::default() {
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk4::STYLE_PROVIDER_PRIORITY_USER + 20,
+            );
+        }
+        *guard = Some(provider);
+    });
 }
 
 pub fn refresh_all_sidebars() {
@@ -20,7 +48,7 @@ pub fn refresh_all_sidebars() {
         list.retain(|weak| {
             if let Some(inner) = weak.upgrade() {
                 inner.sync_default_rows_visibility();
-                inner.rebuild_bookmarks();
+                inner.rebuild_favorites();
                 inner.rebuild_devices();
                 inner.rebuild_tags();
                 true
@@ -29,13 +57,127 @@ pub fn refresh_all_sidebars() {
             }
         });
     });
+    JUST_PINNED_FAVORITE_KEY.with(|cell| {
+        cell.borrow_mut().take();
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidebarConfigSlot {
+    Recents,
+    Shared,
+    Applications,
+    Desktop,
+    Documents,
+    Downloads,
+    Pictures,
+    Music,
+    Videos,
+    Projects,
+    Home,
+    Computer,
+    Network,
+    Trash,
+}
+
+impl SidebarConfigSlot {
+    fn is_enabled_in(self, cfg: &malus_de_common::config::BranchesConfig) -> bool {
+        match self {
+            Self::Recents => cfg.sidebar_show_recents,
+            Self::Shared => cfg.sidebar_show_shared,
+            Self::Applications => cfg.sidebar_show_applications,
+            Self::Desktop => cfg.sidebar_show_desktop,
+            Self::Documents => cfg.sidebar_show_documents,
+            Self::Downloads => cfg.sidebar_show_downloads,
+            Self::Pictures => cfg.sidebar_show_pictures,
+            Self::Music => cfg.sidebar_show_music,
+            Self::Videos => cfg.sidebar_show_videos,
+            Self::Projects => true,
+            Self::Home => cfg.sidebar_show_home,
+            Self::Computer => cfg.sidebar_show_computer || cfg.sidebar_show_hard_disks,
+            Self::Network => cfg.sidebar_show_local_network,
+            Self::Trash => cfg.sidebar_show_trash,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum FavoriteBlueprint {
+    Applications {
+        title: String,
+    },
+    BuiltinFolder {
+        slot: SidebarConfigSlot,
+        title: String,
+        icon_name: &'static str,
+        path: PathBuf,
+    },
+    CustomFolder {
+        title: String,
+        path: PathBuf,
+    },
+}
+
+impl FavoriteBlueprint {
+    fn key(&self) -> String {
+        match self {
+            Self::Applications { .. } => "@applications".to_string(),
+            Self::BuiltinFolder { path, .. } | Self::CustomFolder { path, .. } => {
+                path.to_string_lossy().into_owned()
+            }
+        }
+    }
+
+    fn title(&self) -> &str {
+        match self {
+            Self::Applications { title }
+            | Self::BuiltinFolder { title, .. }
+            | Self::CustomFolder { title, .. } => title,
+        }
+    }
+
+    fn icon_name(&self) -> &'static str {
+        match self {
+            Self::Applications { .. } => "system-software-install-symbolic",
+            Self::BuiltinFolder { icon_name, .. } => icon_name,
+            Self::CustomFolder { path, .. } => {
+                if path.is_dir() {
+                    "folder-symbolic"
+                } else {
+                    "text-x-generic-symbolic"
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct InsertionIndicatorState {
+    current_y: Option<f64>,
+    target_y: Option<f64>,
+    insert_index: Option<usize>,
+    owner_gen: u64,
+    animating: bool,
+}
+
+#[derive(Clone)]
+struct FavoriteRowMeta {
+    key: String,
+    title: String,
+    icon_name: &'static str,
+    row: ListBoxRow,
 }
 
 struct SidebarInner {
     list_box: ListBox,
-    default_removable_rows: Vec<(PathBuf, ListBoxRow)>,
-    bookmarks_header: ListBoxRow,
-    bookmark_rows: RefCell<Vec<ListBoxRow>>,
+    sidebar_overlay: Overlay,
+    overlay_canvas: DrawingArea,
+    ghost_fixed: Fixed,
+    insertion_state: Rc<RefCell<InsertionIndicatorState>>,
+    default_removable_rows: Vec<(SidebarConfigSlot, PathBuf, ListBoxRow)>,
+    favorites_header: ListBoxRow,
+    builtin_favorites: Vec<FavoriteBlueprint>,
+    favorite_rows: RefCell<Vec<FavoriteRowMeta>>,
     devices_anchor: ListBoxRow,
     device_rows: RefCell<Vec<ListBoxRow>>,
     tags_header: ListBoxRow,
@@ -43,8 +185,10 @@ struct SidebarInner {
     volume_monitor: gio::VolumeMonitor,
     signal_ids: RefCell<Vec<glib::SignalHandlerId>>,
     on_navigate: Rc<dyn Fn(PathBuf)>,
+    on_applications: Rc<dyn Fn()>,
     on_tag_selected: Rc<dyn Fn(String)>,
     on_files_dropped: Rc<dyn Fn()>,
+    self_weak: RefCell<Weak<SidebarInner>>,
 }
 
 pub struct Sidebar {
@@ -137,7 +281,12 @@ impl Sidebar {
         attach_virtual_row_handlers(&recents_row, on_recents.clone(), "@recents");
         list_box.append(&recents_row);
 
-        let mut default_removable_rows: Vec<(PathBuf, ListBoxRow)> = Vec::new();
+        let mut default_removable_rows: Vec<(SidebarConfigSlot, PathBuf, ListBoxRow)> = Vec::new();
+        default_removable_rows.push((
+            SidebarConfigSlot::Recents,
+            PathBuf::from("@recents"),
+            recents_row,
+        ));
 
         let shared_title = t("branches.sidebar.shared");
         let shared_row = create_sidebar_row(
@@ -156,25 +305,11 @@ impl Sidebar {
         );
         attach_folder_drop_target(&shared_row, shared_path.clone(), &on_files_dropped);
         list_box.append(&shared_row);
-        default_removable_rows.push((shared_path, shared_row));
+        default_removable_rows.push((SidebarConfigSlot::Shared, shared_path, shared_row));
 
-        // 1. Sección Favoritos
+        // 1. Sección Favoritos (unificada: favoritos predeterminados + carpetas ancladas, reordenables)
         let favorites_header = add_section_title(&list_box, t("branches.sidebar.section_favorites"));
-        attach_bookmark_drop_target(&favorites_header);
-        let apps_title = t("branches.sidebar.applications");
-        let apps_row = create_virtual_row(
-            apps_title,
-            "system-software-install-symbolic",
-            "target_applications",
-        );
-        attach_applications_row_handlers(
-            &apps_row,
-            on_applications.clone(),
-            &on_navigate,
-            apps_title.to_string(),
-        );
-        list_box.append(&apps_row);
-        default_removable_rows.push((PathBuf::from("@applications"), apps_row));
+        let apps_title = t("branches.sidebar.applications").to_string();
 
         let desktop_path = resolve_user_dir(&home, "XDG_DESKTOP_DIR", "Escritorio", "Desktop");
         let docs_path = resolve_user_dir(&home, "XDG_DOCUMENTS_DIR", "Documentos", "Documents");
@@ -185,101 +320,97 @@ impl Sidebar {
         let projects_path = resolve_user_dir(&home, "XDG_PROJECTS_DIR", "Proyectos", "Projects");
         let trash_path = home.join(".local/share/Trash/files");
 
-        let favorites = [
-            SidebarEntry {
+        let builtin_favorites = vec![
+            FavoriteBlueprint::Applications { title: apps_title },
+            FavoriteBlueprint::BuiltinFolder {
+                slot: SidebarConfigSlot::Desktop,
                 title: t("branches.sidebar.desktop").to_string(),
                 icon_name: "user-desktop-symbolic",
                 path: desktop_path,
             },
-            SidebarEntry {
+            FavoriteBlueprint::BuiltinFolder {
+                slot: SidebarConfigSlot::Documents,
                 title: t("branches.sidebar.documents").to_string(),
                 icon_name: "folder-documents-symbolic",
                 path: docs_path,
             },
-            SidebarEntry {
+            FavoriteBlueprint::BuiltinFolder {
+                slot: SidebarConfigSlot::Downloads,
                 title: t("branches.sidebar.downloads").to_string(),
                 icon_name: "folder-download-symbolic",
                 path: downloads_path,
             },
-            SidebarEntry {
+            FavoriteBlueprint::BuiltinFolder {
+                slot: SidebarConfigSlot::Pictures,
                 title: t("branches.sidebar.pictures").to_string(),
                 icon_name: "folder-pictures-symbolic",
                 path: pictures_path,
             },
-            SidebarEntry {
+            FavoriteBlueprint::BuiltinFolder {
+                slot: SidebarConfigSlot::Music,
                 title: t("branches.sidebar.music").to_string(),
                 icon_name: "folder-music-symbolic",
                 path: music_path,
             },
-            SidebarEntry {
+            FavoriteBlueprint::BuiltinFolder {
+                slot: SidebarConfigSlot::Videos,
                 title: t("branches.sidebar.videos").to_string(),
                 icon_name: "folder-videos-symbolic",
                 path: videos_path,
             },
-            SidebarEntry {
+            FavoriteBlueprint::BuiltinFolder {
+                slot: SidebarConfigSlot::Projects,
                 title: t("branches.sidebar.projects").to_string(),
                 icon_name: "folder-projects-symbolic",
                 path: projects_path,
             },
         ];
 
-        for entry in favorites {
-            let row = create_sidebar_row(&entry.title, entry.icon_name, entry.path.clone(), true);
-            attach_folder_navigation_handlers(
-                &row,
-                &on_navigate,
-                entry.path.clone(),
-                entry.title.clone(),
-                entry.icon_name,
-                SidebarRemovalKind::DefaultEntry,
-            );
-            attach_folder_drop_target(&row, entry.path.clone(), &on_files_dropped);
-            list_box.append(&row);
-            default_removable_rows.push((entry.path, row));
-        }
-
-        // 2. Sección Marcadores (personalizados por el usuario)
-        let bookmarks_header = add_bookmarks_section_header(
-            &list_box,
-            t("branches.sidebar.section_bookmarks"),
-            &get_current_folder,
-        );
-        attach_bookmark_drop_target(&bookmarks_header);
-
-        // 3. Sección Ubicaciones (estilo macOS Finder: usuario, equipo, red, papelera)
+        // 2. Sección Ubicaciones (estilo macOS Finder: usuario, equipo, red, papelera)
         let locations_header =
             add_section_title(&list_box, t("branches.sidebar.section_locations"));
-        attach_bookmark_drop_target(&locations_header);
         let home_label = home
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| t("branches.sidebar.home").to_string());
         let locations = [
-            SidebarEntry {
-                title: home_label,
-                icon_name: "user-home-symbolic",
-                path: home.clone(),
-            },
-            SidebarEntry {
-                title: t("branches.sidebar.this_computer").to_string(),
-                icon_name: "drive-harddisk-symbolic",
-                path: PathBuf::from("/"),
-            },
-            SidebarEntry {
-                title: t("branches.sidebar.network").to_string(),
-                icon_name: "network-workgroup-symbolic",
-                path: PathBuf::from("/mnt"),
-            },
-            SidebarEntry {
-                title: t("branches.sidebar.trash").to_string(),
-                icon_name: "user-trash-symbolic",
-                path: trash_path,
-            },
+            (
+                SidebarConfigSlot::Home,
+                SidebarEntry {
+                    title: home_label,
+                    icon_name: "user-home-symbolic",
+                    path: home.clone(),
+                },
+            ),
+            (
+                SidebarConfigSlot::Computer,
+                SidebarEntry {
+                    title: t("branches.sidebar.this_computer").to_string(),
+                    icon_name: "drive-harddisk-symbolic",
+                    path: PathBuf::from("/"),
+                },
+            ),
+            (
+                SidebarConfigSlot::Network,
+                SidebarEntry {
+                    title: t("branches.sidebar.network").to_string(),
+                    icon_name: "network-workgroup-symbolic",
+                    path: PathBuf::from("/mnt"),
+                },
+            ),
+            (
+                SidebarConfigSlot::Trash,
+                SidebarEntry {
+                    title: t("branches.sidebar.trash").to_string(),
+                    icon_name: "user-trash-symbolic",
+                    path: trash_path,
+                },
+            ),
         ];
 
         let mut devices_anchor: Option<ListBoxRow> = None;
-        for entry in locations {
+        for (slot, entry) in locations {
             let is_network_entry = entry.icon_name == "network-workgroup-symbolic";
             let is_trash_entry = entry.path.ends_with("Trash/files");
             let row = create_sidebar_row(&entry.title, entry.icon_name, entry.path.clone(), false);
@@ -298,10 +429,12 @@ impl Sidebar {
                 });
                 row.add_controller(click);
                 attach_network_context_menu(&row, &on_navigate);
+                default_removable_rows.push((slot, PathBuf::from("@network"), row.clone()));
             } else if is_trash_entry {
                 attach_primary_and_middle_folder_nav(&row, &on_navigate, entry.path.clone());
-                attach_folder_drop_target(&row, entry.path, &on_files_dropped);
+                attach_folder_drop_target(&row, entry.path.clone(), &on_files_dropped);
                 attach_trash_context_menu(&row);
+                default_removable_rows.push((slot, PathBuf::from("@trash"), row.clone()));
             } else {
                 let removable = if entry.path == home {
                     SidebarRemovalKind::DefaultEntry
@@ -319,18 +452,15 @@ impl Sidebar {
                 if entry.path != Path::new("/") {
                     attach_folder_drop_target(&row, entry.path.clone(), &on_files_dropped);
                 }
-                if removable == SidebarRemovalKind::DefaultEntry {
-                    default_removable_rows.push((entry.path, row.clone()));
-                }
+                default_removable_rows.push((slot, entry.path, row.clone()));
             }
             list_box.append(&row);
             devices_anchor = Some(row);
         }
         let devices_anchor = devices_anchor.expect("locations no vacío");
 
-        // 4. Sección Etiquetas (Tags)
+        // 3. Sección Etiquetas (Tags)
         let tags_header = add_section_title(&list_box, t("branches.sidebar.section_tags"));
-        attach_bookmark_drop_target(&tags_header);
 
         // Manejador centralizado de activación de filas del ListBox
         let nav_for_lb = on_navigate.clone();
@@ -365,16 +495,77 @@ impl Sidebar {
         sidebar_content.set_hexpand(true);
         sidebar_content.append(&list_box);
 
-        // Zona vacía exclusiva debajo de las filas: recibe carpetas o archivos arrastrados
-        // para añadirlos como marcadores sin iluminar el resto del sidebar.
+        // Zona vacía exclusiva debajo de las filas: recibe carpetas arrastradas para anclarlas
+        // al final de Favoritos.
         let empty_drop_zone = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .vexpand(true)
             .hexpand(true)
             .css_classes(["branches-sidebar-empty-drop"])
             .build();
-        attach_bookmark_drop_target(&empty_drop_zone);
         sidebar_content.append(&empty_drop_zone);
+
+        let insertion_state = Rc::new(RefCell::new(InsertionIndicatorState::default()));
+        let overlay_canvas = DrawingArea::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .can_target(false)
+            .css_classes(["branches-sidebar-drop-overlay"])
+            .build();
+        {
+            let st_draw = insertion_state.clone();
+            overlay_canvas.set_draw_func(move |da, cr, w, _h| {
+                let Some(y) = st_draw.borrow().current_y else {
+                    return;
+                };
+                let accent = da.color();
+                let line_left = 10.0;
+                let ring_r = 3.2;
+                let ring_cx = line_left + ring_r;
+                let line_start = ring_cx + ring_r - 0.5;
+                let line_end = (w as f64 - 10.0).max(line_start + 12.0);
+
+                cr.set_source_rgba(
+                    accent.red() as f64,
+                    accent.green() as f64,
+                    accent.blue() as f64,
+                    0.96,
+                );
+                cr.set_line_width(2.0);
+                cr.set_line_cap(gtk4::cairo::LineCap::Round);
+                cr.move_to(line_start, y);
+                cr.line_to(line_end, y);
+                let _ = cr.stroke();
+
+                cr.arc(ring_cx, y, ring_r, 0.0, std::f64::consts::TAU);
+                if malus_de_common::config::is_dark_mode_active() {
+                    cr.set_source_rgba(0.16, 0.16, 0.19, 0.96);
+                } else {
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
+                }
+                let _ = cr.fill_preserve();
+                cr.set_source_rgba(
+                    accent.red() as f64,
+                    accent.green() as f64,
+                    accent.blue() as f64,
+                    0.98,
+                );
+                cr.set_line_width(1.8);
+                let _ = cr.stroke();
+            });
+        }
+
+        let ghost_fixed = Fixed::new();
+        ghost_fixed.set_can_target(false);
+        ghost_fixed.set_hexpand(true);
+        ghost_fixed.set_vexpand(true);
+
+        let sidebar_overlay = Overlay::new();
+        sidebar_overlay.set_hexpand(true);
+        sidebar_overlay.set_vexpand(true);
+        sidebar_overlay.set_child(Some(&sidebar_content));
+        sidebar_overlay.add_overlay(&overlay_canvas);
+        sidebar_overlay.add_overlay(&ghost_fixed);
 
         let container = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Never)
@@ -382,10 +573,10 @@ impl Sidebar {
             .css_classes(["branches-sidebar-scroll"])
             .hexpand(true)
             .vexpand(true)
-            .child(&sidebar_content)
+            .child(&sidebar_overlay)
             .build();
 
-        // Clic derecho en el área libre del sidebar permite añadir marcadores sin afectar drag & drop
+        // Clic derecho en el área libre del sidebar permite añadir carpetas a Favoritos o restaurar predeterminados
         let bg_right_click = GestureClick::new();
         bg_right_click.set_button(gdk::BUTTON_SECONDARY);
         let empty_zone_menu = empty_drop_zone.clone();
@@ -398,9 +589,14 @@ impl Sidebar {
 
         let inner = Rc::new(SidebarInner {
             list_box: list_box.clone(),
+            sidebar_overlay,
+            overlay_canvas,
+            ghost_fixed,
+            insertion_state,
             default_removable_rows,
-            bookmarks_header,
-            bookmark_rows: RefCell::new(Vec::new()),
+            favorites_header: favorites_header.clone(),
+            builtin_favorites,
+            favorite_rows: RefCell::new(Vec::new()),
             devices_anchor,
             device_rows: RefCell::new(Vec::new()),
             tags_header,
@@ -408,11 +604,20 @@ impl Sidebar {
             volume_monitor: gio::VolumeMonitor::get(),
             signal_ids: RefCell::new(Vec::new()),
             on_navigate,
+            on_applications,
             on_tag_selected,
             on_files_dropped,
+            self_weak: RefCell::new(Weak::new()),
         });
+        *inner.self_weak.borrow_mut() = Rc::downgrade(&inner);
+
+        attach_favorites_boundary_drop_target(&favorites_header, &inner, true);
+        attach_favorites_boundary_drop_target(&locations_header, &inner, false);
+        attach_favorites_boundary_drop_target(&empty_drop_zone, &inner, false);
+        attach_favorites_drag_reorder(&inner);
+
         inner.sync_default_rows_visibility();
-        inner.rebuild_bookmarks();
+        inner.rebuild_favorites();
         inner.rebuild_devices();
         inner.rebuild_tags();
         inner.connect_volume_signals();
@@ -609,11 +814,12 @@ fn add_eject_button(row: &ListBoxRow, on_click: impl Fn() + 'static) {
 
 impl SidebarInner {
     fn sync_default_rows_visibility(&self) {
+        let cfg = malus_de_common::config::BranchesConfig::load();
         let hidden = crate::db::open_db()
             .map(|conn| crate::db::get_hidden_sidebar_paths(&conn))
             .unwrap_or_default();
-        for (path, row) in &self.default_removable_rows {
-            row.set_visible(!hidden.contains(path));
+        for (slot, path, row) in &self.default_removable_rows {
+            row.set_visible(slot.is_enabled_in(&cfg) && !hidden.contains(path));
         }
     }
 
@@ -661,10 +867,11 @@ impl SidebarInner {
             return;
         }
 
+        let cfg = malus_de_common::config::BranchesConfig::load();
         let mut rows: Vec<ListBoxRow> = Vec::new();
         let mut seen: HashSet<PathBuf> = HashSet::new();
 
-        // 1. Montajes activos (unidades extraíbles y recursos de red GVfs)
+        // 1. Montajes activos (unidades extraíbles, ópticas y recursos de red GVfs)
         for mount in self.volume_monitor.mounts() {
             if mount.is_shadowed() {
                 continue;
@@ -680,8 +887,36 @@ impl SidebarInner {
             if !is_network && is_system_mount_path(&root) {
                 continue;
             }
+            let uri_lower = mount.root().uri().to_ascii_lowercase();
+            let root_lower = root.to_string_lossy().to_ascii_lowercase();
+            let icon_hint = gio::prelude::IconExt::to_string(&mount.icon())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let is_optical_or_media = uri_lower.starts_with("cdda://")
+                || uri_lower.starts_with("mtp://")
+                || uri_lower.starts_with("gphoto2://")
+                || uri_lower.starts_with("afc://")
+                || root_lower.contains("mtp:")
+                || root_lower.contains("gphoto2:")
+                || icon_hint.contains("optical")
+                || icon_hint.contains("cdrom")
+                || icon_hint.contains("dvd");
             let removable = mount.drive().is_some_and(|d| d.is_removable());
-            if !(is_network || is_external_mount_path(&root) || removable) {
+            let is_external = !is_network && !is_optical_or_media && (is_external_mount_path(&root) || removable);
+            let is_hard_disk = !is_network && !is_optical_or_media && !is_external;
+
+            let allowed = if is_network {
+                cfg.sidebar_show_connected_servers
+            } else if is_optical_or_media {
+                cfg.sidebar_show_optical_media
+            } else if is_external {
+                cfg.sidebar_show_external_disks
+            } else if is_hard_disk {
+                cfg.sidebar_show_hard_disks
+            } else {
+                false
+            };
+            if !allowed {
                 continue;
             }
             if !seen.insert(root.clone()) {
@@ -689,7 +924,9 @@ impl SidebarInner {
             }
             let icon = if is_network {
                 "folder-remote-symbolic"
-            } else if removable {
+            } else if is_optical_or_media {
+                "media-optical-symbolic"
+            } else if removable || is_external {
                 "drive-removable-media-symbolic"
             } else {
                 "drive-harddisk-symbolic"
@@ -716,7 +953,8 @@ impl SidebarInner {
         }
 
         // 2. Volúmenes sin montar (se montan al hacer clic)
-        for volume in self.volume_monitor.volumes() {
+        if cfg.sidebar_show_external_disks {
+            for volume in self.volume_monitor.volumes() {
             if volume.get_mount().is_some() || !volume.can_mount() {
                 continue;
             }
@@ -800,6 +1038,7 @@ impl SidebarInner {
                 rows.push(row);
             }
         }
+        }
 
         for (i, row) in rows.iter().enumerate() {
             self.list_box.insert(row, base_idx + 1 + i as i32);
@@ -816,48 +1055,317 @@ impl SidebarInner {
         *self.device_rows.borrow_mut() = rows;
     }
 
-    fn rebuild_bookmarks(&self) {
-        for old_row in self.bookmark_rows.borrow_mut().drain(..) {
-            self.list_box.remove(&old_row);
+    fn visible_favorite_keys(&self) -> Vec<String> {
+        self.favorite_rows
+            .borrow()
+            .iter()
+            .map(|m| m.key.clone())
+            .collect()
+    }
+
+    fn builtin_favorite_paths(&self) -> Vec<PathBuf> {
+        self.builtin_favorites
+            .iter()
+            .filter_map(|bp| match bp {
+                FavoriteBlueprint::BuiltinFolder { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn show_insertion_line(&self, y: f64, insert_index: usize) -> u64 {
+        let mut st = self.insertion_state.borrow_mut();
+        st.owner_gen = st.owner_gen.wrapping_add(1);
+        let gen = st.owner_gen;
+        st.insert_index = Some(insert_index);
+        st.target_y = Some(y);
+        if st.current_y.is_none() {
+            st.current_y = Some(y);
+            drop(st);
+            self.overlay_canvas.queue_draw();
+            return gen;
+        }
+        let needs_anim = !st.animating;
+        if needs_anim {
+            st.animating = true;
+        }
+        drop(st);
+        self.overlay_canvas.queue_draw();
+
+        if needs_anim {
+            let st_anim = self.insertion_state.clone();
+            let canvas_anim = self.overlay_canvas.downgrade();
+            glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                let Some(canvas) = canvas_anim.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let mut st = st_anim.borrow_mut();
+                let (Some(curr), Some(target)) = (st.current_y, st.target_y) else {
+                    st.animating = false;
+                    return glib::ControlFlow::Break;
+                };
+                let delta = target - curr;
+                if delta.abs() <= 0.6 {
+                    st.current_y = Some(target);
+                    st.animating = false;
+                    drop(st);
+                    canvas.queue_draw();
+                    return glib::ControlFlow::Break;
+                }
+                st.current_y = Some(curr + delta * 0.42);
+                drop(st);
+                canvas.queue_draw();
+                glib::ControlFlow::Continue
+            });
+        }
+        gen
+    }
+
+    fn clear_insertion_line_if_gen(&self, expected_gen: u64) {
+        let mut st = self.insertion_state.borrow_mut();
+        if st.owner_gen == expected_gen {
+            st.current_y = None;
+            st.target_y = None;
+            st.insert_index = None;
+            st.animating = false;
+            drop(st);
+            self.overlay_canvas.queue_draw();
+        }
+    }
+
+    fn clear_insertion_line_now(&self) {
+        let mut st = self.insertion_state.borrow_mut();
+        st.owner_gen = st.owner_gen.wrapping_add(1);
+        st.current_y = None;
+        st.target_y = None;
+        st.insert_index = None;
+        st.animating = false;
+        drop(st);
+        self.overlay_canvas.queue_draw();
+    }
+
+    fn pin_files_into_favorites_at(&self, files: &[gio::File], insert_index: usize) -> bool {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for file in files {
+            if let Some(path) = file.path() {
+                if path.is_dir() && can_bookmark_path(&path) && !dirs.iter().any(|p| p == &path) {
+                    dirs.push(path);
+                }
+            }
+        }
+        if dirs.is_empty() {
+            return false;
+        }
+        let Ok(mut conn) = crate::db::open_db() else {
+            return false;
+        };
+        let builtins = self.builtin_favorite_paths();
+        let mut visible_keys = self.visible_favorite_keys();
+        let mut changed = false;
+        let mut last_pinned_key: Option<String> = None;
+        let mut target_idx = insert_index;
+        for dir in dirs {
+            if crate::db::pin_favorite_at(
+                &mut conn,
+                &dir,
+                None,
+                target_idx,
+                &visible_keys,
+                &builtins,
+            )
+            .unwrap_or(false)
+            {
+                let key = dir.to_string_lossy().into_owned();
+                visible_keys =
+                    crate::db::insert_or_move_favorite_key(&visible_keys, &key, target_idx);
+                target_idx = (target_idx + 1).min(visible_keys.len());
+                last_pinned_key = Some(key);
+                changed = true;
+            }
+        }
+        if changed {
+            JUST_PINNED_FAVORITE_KEY.with(|cell| {
+                *cell.borrow_mut() = last_pinned_key;
+            });
+            refresh_all_sidebars();
+        }
+        changed
+    }
+
+    fn rebuild_favorites(&self) {
+        let selected_fav_key = self.list_box.selected_row().and_then(|row| {
+            if unsafe { row.data::<bool>("target_applications") }.is_some() {
+                Some("@applications".to_string())
+            } else {
+                unsafe { row.data::<PathBuf>("target_path") }
+                    .map(|p| unsafe { p.as_ref() }.to_string_lossy().into_owned())
+            }
+        });
+
+        for old in self.favorite_rows.borrow_mut().drain(..) {
+            self.list_box.remove(&old.row);
         }
 
-        let base_idx = self.bookmarks_header.index();
+        let base_idx = self.favorites_header.index();
         if base_idx < 0 {
             return;
         }
 
-        let bookmarks = crate::db::open_db()
-            .map(|conn| crate::db::get_bookmarks(&conn))
+        let cfg = malus_de_common::config::BranchesConfig::load();
+        let (hidden, bookmarks, saved_order) = crate::db::open_db()
+            .map(|conn| {
+                (
+                    crate::db::get_hidden_sidebar_paths(&conn),
+                    crate::db::get_bookmarks(&conn),
+                    crate::db::get_favorites_order(&conn),
+                )
+            })
             .unwrap_or_default();
 
-        self.bookmarks_header.set_visible(!bookmarks.is_empty());
+        let mut entries: Vec<FavoriteBlueprint> = Vec::new();
+        let mut seen_keys: HashSet<String> = HashSet::new();
 
-        let mut rows = Vec::with_capacity(bookmarks.len());
-        for (offset, entry) in bookmarks.into_iter().enumerate() {
-            let is_dir = entry.folder_path.is_dir();
-            let icon_name = if is_dir {
-                "folder-symbolic"
-            } else {
-                "text-x-generic-symbolic"
+        for bp in &self.builtin_favorites {
+            let (slot, check_path) = match bp {
+                FavoriteBlueprint::Applications { .. } => {
+                    (SidebarConfigSlot::Applications, PathBuf::from("@applications"))
+                }
+                FavoriteBlueprint::BuiltinFolder { slot, path, .. } => (*slot, path.clone()),
+                FavoriteBlueprint::CustomFolder { .. } => continue,
             };
-            let row = create_sidebar_row(&entry.title, icon_name, entry.folder_path.clone(), true);
-            unsafe {
-                row.set_data("is_bookmark", true);
+            if slot.is_enabled_in(&cfg) && !hidden.contains(&check_path) {
+                let key = bp.key();
+                if seen_keys.insert(key) {
+                    entries.push(bp.clone());
+                }
             }
-            attach_bookmark_activation_handlers(
-                &row,
-                &self.on_navigate,
-                entry.folder_path.clone(),
-                entry.title.clone(),
-            );
-            if is_dir {
-                attach_folder_drop_target(&row, entry.folder_path.clone(), &self.on_files_dropped);
-            }
-            attach_bookmark_context_menu(&row, entry.folder_path, entry.title, &self.on_navigate);
-            self.list_box.insert(&row, base_idx + 1 + offset as i32);
-            rows.push(row);
         }
-        *self.bookmark_rows.borrow_mut() = rows;
+
+        for bm in bookmarks {
+            let key = bm.folder_path.to_string_lossy().into_owned();
+            if seen_keys.insert(key) {
+                entries.push(FavoriteBlueprint::CustomFolder {
+                    title: bm.title,
+                    path: bm.folder_path,
+                });
+            }
+        }
+
+        if !saved_order.is_empty() {
+            let order_map: std::collections::HashMap<&str, usize> = saved_order
+                .iter()
+                .enumerate()
+                .map(|(i, k)| (k.as_str(), i))
+                .collect();
+            let mut indexed: Vec<(usize, usize, FavoriteBlueprint)> = entries
+                .into_iter()
+                .enumerate()
+                .map(|(orig, bp)| {
+                    let rank = order_map
+                        .get(bp.key().as_str())
+                        .copied()
+                        .unwrap_or(usize::MAX);
+                    (rank, orig, bp)
+                })
+                .collect();
+            indexed.sort_by_key(|(rank, orig, _)| (*rank, *orig));
+            entries = indexed.into_iter().map(|(_, _, bp)| bp).collect();
+        }
+
+        self.favorites_header.set_visible(!entries.is_empty());
+
+        let just_pinned = JUST_PINNED_FAVORITE_KEY.with(|cell| cell.borrow().clone());
+        let inner_weak = self.self_weak.borrow().clone();
+        let mut rows_meta: Vec<FavoriteRowMeta> = Vec::with_capacity(entries.len());
+
+        for (offset, bp) in entries.into_iter().enumerate() {
+            let key = bp.key();
+            let title = bp.title().to_string();
+            let icon_name = bp.icon_name();
+
+            let (row, folder_dest) = match bp {
+                FavoriteBlueprint::Applications { title: app_title } => {
+                    let row = create_virtual_row(
+                        &app_title,
+                        "system-software-install-symbolic",
+                        "target_applications",
+                    );
+                    attach_applications_row_handlers(
+                        &row,
+                        self.on_applications.clone(),
+                        &self.on_navigate,
+                        app_title,
+                    );
+                    (row, None)
+                }
+                FavoriteBlueprint::BuiltinFolder {
+                    title: t_str,
+                    icon_name: icon_id,
+                    path,
+                    ..
+                } => {
+                    let row = create_sidebar_row(&t_str, icon_id, path.clone(), true);
+                    attach_folder_navigation_handlers(
+                        &row,
+                        &self.on_navigate,
+                        path.clone(),
+                        t_str,
+                        icon_id,
+                        SidebarRemovalKind::DefaultEntry,
+                    );
+                    (row, Some(path))
+                }
+                FavoriteBlueprint::CustomFolder {
+                    title: bm_title,
+                    path,
+                } => {
+                    let is_dir = path.is_dir();
+                    let row = create_sidebar_row(&bm_title, icon_name, path.clone(), true);
+                    unsafe {
+                        row.set_data("is_bookmark", true);
+                    }
+                    attach_bookmark_activation_handlers(
+                        &row,
+                        &self.on_navigate,
+                        path.clone(),
+                        bm_title.clone(),
+                    );
+                    attach_bookmark_context_menu(&row, path.clone(), bm_title, &self.on_navigate);
+                    (row, is_dir.then_some(path))
+                }
+            };
+
+            attach_favorite_row_drop_target(
+                &row,
+                offset,
+                folder_dest,
+                &inner_weak,
+                &self.on_files_dropped,
+            );
+
+            if just_pinned.as_deref() == Some(key.as_str()) {
+                row.add_css_class("branches-fav-just-pinned");
+                let r_clean = row.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(260), move || {
+                    if let Some(r) = r_clean.upgrade() {
+                        r.remove_css_class("branches-fav-just-pinned");
+                    }
+                });
+            }
+
+            self.list_box.insert(&row, base_idx + 1 + offset as i32);
+            if selected_fav_key.as_deref() == Some(key.as_str()) {
+                self.list_box.select_row(Some(&row));
+            }
+            rows_meta.push(FavoriteRowMeta {
+                key,
+                title,
+                icon_name,
+                row,
+            });
+        }
+
+        *self.favorite_rows.borrow_mut() = rows_meta;
     }
 
     fn rebuild_tags(&self) {
@@ -867,6 +1375,11 @@ impl SidebarInner {
 
         let base_idx = self.tags_header.index();
         if base_idx < 0 {
+            return;
+        }
+
+        if !malus_de_common::config::BranchesConfig::load().sidebar_show_recent_tags {
+            self.tags_header.set_visible(false);
             return;
         }
 
@@ -1059,46 +1572,6 @@ fn show_add_bookmark_popover(
 
     pop.set_child(Some(&vbox));
     pop.popup();
-}
-
-fn add_bookmarks_section_header(
-    list_box: &ListBox,
-    title: &str,
-    get_current_folder: &Rc<dyn Fn() -> PathBuf>,
-) -> ListBoxRow {
-    let header_box = GtkBox::new(Orientation::Horizontal, 4);
-    let label = Label::builder()
-        .label(title)
-        .halign(Align::Start)
-        .hexpand(true)
-        .css_classes(["branches-sidebar-section-title"])
-        .build();
-
-    let add_btn = Button::builder()
-        .icon_name("list-add-symbolic")
-        .has_frame(false)
-        .tooltip_text(t("branches.sidebar.add_bookmark_tooltip"))
-        .css_classes(["branches-sidebar-add-btn"])
-        .valign(Align::Center)
-        .build();
-
-    let get_cur = get_current_folder.clone();
-    let anchor_btn = add_btn.clone();
-    add_btn.connect_clicked(move |_| {
-        show_add_bookmark_popover(&anchor_btn, None, &get_cur);
-    });
-
-    header_box.append(&label);
-    header_box.append(&add_btn);
-
-    let row = ListBoxRow::builder()
-        .activatable(false)
-        .selectable(false)
-        .child(&header_box)
-        .build();
-
-    list_box.append(&row);
-    row
 }
 
 fn make_sidebar_menu_item(label: &str) -> Button {
@@ -1543,46 +2016,593 @@ fn attach_folder_drop_target(row: &ListBoxRow, dest_dir: PathBuf, on_files_dropp
     row.add_controller(drop_target);
 }
 
-fn attach_bookmark_drop_target(widget: &impl IsA<gtk4::Widget>) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FavoriteRowDropZone {
+    InsertBefore,
+    InsertAfter,
+    DropIntoFolder,
+    Reject,
+}
+
+fn classify_favorite_row_drop_zone(
+    y: f64,
+    row_height: f64,
+    is_folder_target: bool,
+    dragged_has_folder: bool,
+) -> FavoriteRowDropZone {
+    let h = row_height.max(1.0);
+    if !is_folder_target {
+        if !dragged_has_folder {
+            return FavoriteRowDropZone::Reject;
+        }
+        return if y < h * 0.5 {
+            FavoriteRowDropZone::InsertBefore
+        } else {
+            FavoriteRowDropZone::InsertAfter
+        };
+    }
+
+    if dragged_has_folder {
+        let edge = (h * 0.32).clamp(8.0, 12.0);
+        if y < edge {
+            return FavoriteRowDropZone::InsertBefore;
+        }
+        if y > h - edge {
+            return FavoriteRowDropZone::InsertAfter;
+        }
+    }
+    FavoriteRowDropZone::DropIntoFolder
+}
+
+fn dragged_value_has_folder_or_pending(drop_target: &DropTarget) -> bool {
+    let Some(val) = drop_target.value() else {
+        // Si aún no termina la precarga del valor DnD, asumimos que puede contener carpeta.
+        return true;
+    };
+    if let Ok(file_list) = val.get::<gdk::FileList>() {
+        file_list
+            .files()
+            .iter()
+            .any(|f| f.path().is_some_and(|p| p.is_dir() && can_bookmark_path(&p)))
+    } else {
+        false
+    }
+}
+
+fn attach_favorite_row_drop_target(
+    row: &ListBoxRow,
+    row_index: usize,
+    dest_dir: Option<PathBuf>,
+    inner_weak: &Weak<SidebarInner>,
+    on_files_dropped: &Rc<dyn Fn()>,
+) {
     let drop_target = DropTarget::new(
         gdk::FileList::static_type(),
         gdk::DragAction::COPY | gdk::DragAction::MOVE,
     );
-    let w_enter = widget.clone();
-    drop_target.connect_enter(move |_, _, _| {
-        w_enter.add_css_class("branches-sidebar-section-drop-hover");
-        gdk::DragAction::COPY
-    });
-    drop_target.connect_motion(move |_, _, _| gdk::DragAction::COPY);
-    let w_leave = widget.clone();
-    drop_target.connect_leave(move |_| {
-        w_leave.remove_css_class("branches-sidebar-section-drop-hover");
-    });
-    let w_drop = widget.clone();
-    drop_target.connect_drop(move |_, value, _, _| {
-        w_drop.remove_css_class("branches-sidebar-section-drop-hover");
-        if let Ok(file_list) = value.get::<gdk::FileList>() {
-            let mut added_any = false;
-            if let Ok(conn) = crate::db::open_db() {
-                for file in file_list.files() {
-                    if let Some(path) = file.path() {
-                        if can_bookmark_path(&path)
-                            && (crate::db::unhide_sidebar_path(&conn, &path).unwrap_or(false)
-                                || crate::db::add_bookmark(&conn, &path, None).unwrap_or(false))
-                        {
-                            added_any = true;
+    drop_target.set_preload(true);
+
+    let last_gen = Rc::new(Cell::new(0u64));
+    let is_folder_target = dest_dir.is_some();
+
+    let update_hover = {
+        let r_ref = row.downgrade();
+        let inner_w = inner_weak.clone();
+        let gen_slot = last_gen.clone();
+        move |dt: &DropTarget, y: f64| -> gdk::DragAction {
+            let (Some(r), Some(inner)) = (r_ref.upgrade(), inner_w.upgrade()) else {
+                return gdk::DragAction::empty();
+            };
+            let h = r.height().max(1) as f64;
+            let has_folder = dragged_value_has_folder_or_pending(dt);
+            match classify_favorite_row_drop_zone(y, h, is_folder_target, has_folder) {
+                FavoriteRowDropZone::InsertBefore => {
+                    r.remove_css_class("folder-drop-hover");
+                    if let Some(bounds) = r.compute_bounds(&inner.sidebar_overlay) {
+                        let line_y = (bounds.y() as f64 - 1.0).max(2.0);
+                        gen_slot.set(inner.show_insertion_line(line_y, row_index));
+                    }
+                    gdk::DragAction::COPY
+                }
+                FavoriteRowDropZone::InsertAfter => {
+                    r.remove_css_class("folder-drop-hover");
+                    if let Some(bounds) = r.compute_bounds(&inner.sidebar_overlay) {
+                        let line_y = bounds.y() as f64 + bounds.height() as f64 + 1.0;
+                        gen_slot.set(inner.show_insertion_line(line_y, row_index + 1));
+                    }
+                    gdk::DragAction::COPY
+                }
+                FavoriteRowDropZone::DropIntoFolder => {
+                    inner.clear_insertion_line_if_gen(gen_slot.get());
+                    r.add_css_class("folder-drop-hover");
+                    gdk::DragAction::MOVE
+                }
+                FavoriteRowDropZone::Reject => {
+                    inner.clear_insertion_line_if_gen(gen_slot.get());
+                    r.remove_css_class("folder-drop-hover");
+                    gdk::DragAction::empty()
+                }
+            }
+        }
+    };
+
+    {
+        let upd = update_hover.clone();
+        drop_target.connect_enter(move |dt, _, y| upd(dt, y));
+    }
+    {
+        let upd = update_hover;
+        drop_target.connect_motion(move |dt, _, y| upd(dt, y));
+    }
+    {
+        let r_leave = row.downgrade();
+        let inner_w = inner_weak.clone();
+        let gen_slot = last_gen.clone();
+        drop_target.connect_leave(move |_| {
+            if let Some(r) = r_leave.upgrade() {
+                r.remove_css_class("folder-drop-hover");
+            }
+            if let Some(inner) = inner_w.upgrade() {
+                inner.clear_insertion_line_if_gen(gen_slot.get());
+            }
+        });
+    }
+    {
+        let r_drop = row.downgrade();
+        let inner_w = inner_weak.clone();
+        let reload_cb = on_files_dropped.clone();
+        drop_target.connect_drop(move |_, value, _, y| {
+            let Some(r) = r_drop.upgrade() else {
+                return false;
+            };
+            r.remove_css_class("folder-drop-hover");
+            let Some(inner) = inner_w.upgrade() else {
+                return false;
+            };
+            inner.clear_insertion_line_now();
+
+            let Ok(file_list) = value.get::<gdk::FileList>() else {
+                return false;
+            };
+            let files = file_list.files();
+            let has_folder = files
+                .iter()
+                .any(|f| f.path().is_some_and(|p| p.is_dir() && can_bookmark_path(&p)));
+            let h = r.height().max(1) as f64;
+            match classify_favorite_row_drop_zone(y, h, dest_dir.is_some(), has_folder) {
+                FavoriteRowDropZone::InsertBefore => {
+                    inner.pin_files_into_favorites_at(&files, row_index)
+                }
+                FavoriteRowDropZone::InsertAfter => {
+                    inner.pin_files_into_favorites_at(&files, row_index + 1)
+                }
+                FavoriteRowDropZone::DropIntoFolder => {
+                    if let Some(ref dest) = dest_dir {
+                        if crate::operations::drop_files_into_folder(&files, dest) {
+                            refresh_all_sidebars();
+                            reload_cb();
+                            return true;
                         }
+                    }
+                    false
+                }
+                FavoriteRowDropZone::Reject => false,
+            }
+        });
+    }
+    row.add_controller(drop_target);
+}
+
+fn attach_favorites_boundary_drop_target(
+    widget: &impl IsA<gtk4::Widget>,
+    inner: &Rc<SidebarInner>,
+    at_top: bool,
+) {
+    let drop_target = DropTarget::new(
+        gdk::FileList::static_type(),
+        gdk::DragAction::COPY | gdk::DragAction::MOVE,
+    );
+    drop_target.set_preload(true);
+    let last_gen = Rc::new(Cell::new(0u64));
+
+    let show_boundary = {
+        let inner_w = Rc::downgrade(inner);
+        let gen_slot = last_gen.clone();
+        move |dt: &DropTarget| -> gdk::DragAction {
+            if !dragged_value_has_folder_or_pending(dt) {
+                if let Some(inner) = inner_w.upgrade() {
+                    inner.clear_insertion_line_if_gen(gen_slot.get());
+                }
+                return gdk::DragAction::empty();
+            }
+            let Some(inner) = inner_w.upgrade() else {
+                return gdk::DragAction::empty();
+            };
+            let favs = inner.favorite_rows.borrow();
+            let (insert_idx, line_y) = if at_top {
+                let y = favs
+                    .first()
+                    .and_then(|m| m.row.compute_bounds(&inner.sidebar_overlay))
+                    .map(|b| (b.y() as f64 - 1.0).max(2.0))
+                    .or_else(|| {
+                        inner
+                            .favorites_header
+                            .compute_bounds(&inner.sidebar_overlay)
+                            .map(|b| b.y() as f64 + b.height() as f64 + 1.0)
+                    })
+                    .unwrap_or(24.0);
+                (0usize, y)
+            } else {
+                let y = favs
+                    .last()
+                    .and_then(|m| m.row.compute_bounds(&inner.sidebar_overlay))
+                    .map(|b| b.y() as f64 + b.height() as f64 + 1.0)
+                    .or_else(|| {
+                        inner
+                            .favorites_header
+                            .compute_bounds(&inner.sidebar_overlay)
+                            .map(|b| b.y() as f64 + b.height() as f64 + 1.0)
+                    })
+                    .unwrap_or(48.0);
+                (favs.len(), y)
+            };
+            drop(favs);
+            gen_slot.set(inner.show_insertion_line(line_y, insert_idx));
+            gdk::DragAction::COPY
+        }
+    };
+
+    {
+        let show = show_boundary.clone();
+        drop_target.connect_enter(move |dt, _, _| show(dt));
+    }
+    {
+        let show = show_boundary;
+        drop_target.connect_motion(move |dt, _, _| show(dt));
+    }
+    {
+        let inner_w = Rc::downgrade(inner);
+        let gen_slot = last_gen.clone();
+        drop_target.connect_leave(move |_| {
+            if let Some(inner) = inner_w.upgrade() {
+                inner.clear_insertion_line_if_gen(gen_slot.get());
+            }
+        });
+    }
+    {
+        let inner_w = Rc::downgrade(inner);
+        drop_target.connect_drop(move |_, value, _, _| {
+            let Some(inner) = inner_w.upgrade() else {
+                return false;
+            };
+            inner.clear_insertion_line_now();
+            let Ok(file_list) = value.get::<gdk::FileList>() else {
+                return false;
+            };
+            let insert_idx = if at_top {
+                0
+            } else {
+                inner.favorite_rows.borrow().len()
+            };
+            inner.pin_files_into_favorites_at(&file_list.files(), insert_idx)
+        });
+    }
+    widget.add_controller(drop_target);
+}
+
+fn compute_reorder_target_index(
+    row_midpoints: &[f64],
+    from_idx: usize,
+    dragged_center_y: f64,
+) -> usize {
+    if row_midpoints.is_empty() {
+        return 0;
+    }
+    let mut target = from_idx.min(row_midpoints.len() - 1);
+    for (idx, &mid) in row_midpoints.iter().enumerate() {
+        if idx < from_idx && dragged_center_y < mid {
+            target = idx;
+            break;
+        }
+        if idx > from_idx && dragged_center_y > mid {
+            target = idx;
+        }
+    }
+    target
+}
+
+fn create_drag_ghost_widget(
+    title: &str,
+    icon_name: &str,
+    width: i32,
+    height: i32,
+    is_selected: bool,
+) -> GtkBox {
+    let ghost = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
+        .width_request(width.max(80))
+        .height_request(height.max(28))
+        .can_target(false)
+        .css_classes(["branches-fav-drag-ghost"])
+        .build();
+    if is_selected {
+        ghost.add_css_class("selected");
+    }
+
+    let inner_box = GtkBox::new(Orientation::Horizontal, 8);
+    inner_box.set_margin_start(4);
+    inner_box.set_margin_end(4);
+    inner_box.set_hexpand(true);
+
+    let icon = Image::from_icon_name(icon_name);
+    icon.add_css_class("branches-sidebar-icon");
+    malus_de_common::sidebar_style::register_sidebar_icon(&icon);
+
+    let label = Label::builder()
+        .label(title)
+        .halign(Align::Start)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["branches-sidebar-label", "malus-sidebar-label"])
+        .build();
+
+    inner_box.append(&icon);
+    inner_box.append(&label);
+    ghost.append(&inner_box);
+    ghost
+}
+
+struct ActiveFavoriteDrag {
+    from_idx: usize,
+    target_idx: usize,
+    row_x: f64,
+    row_top: f64,
+    row_height: f64,
+    row_width: f64,
+    current_y: f64,
+    min_y: f64,
+    max_y: f64,
+    row_tops: Vec<f64>,
+    row_midpoints: Vec<f64>,
+    title: String,
+    icon_name: &'static str,
+    is_selected: bool,
+    activated: bool,
+    ghost: Option<GtkBox>,
+}
+
+fn attach_favorites_drag_reorder(inner: &Rc<SidebarInner>) {
+    let drag_gesture = GestureDrag::new();
+    drag_gesture.set_button(gdk::BUTTON_PRIMARY);
+    drag_gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
+
+    let active_drag: Rc<RefCell<Option<ActiveFavoriteDrag>>> = Rc::new(RefCell::new(None));
+
+    {
+        let inner_w = Rc::downgrade(inner);
+        let drag_state = active_drag.clone();
+        drag_gesture.connect_drag_begin(move |_, start_x, start_y| {
+            *drag_state.borrow_mut() = None;
+            let Some(inner) = inner_w.upgrade() else {
+                return;
+            };
+            let favs = inner.favorite_rows.borrow();
+            if favs.len() < 2 {
+                return;
+            }
+            let mut from_idx = None;
+            let mut row_tops = Vec::with_capacity(favs.len());
+            let mut row_midpoints = Vec::with_capacity(favs.len());
+            let mut picked_bounds = None;
+
+            for (idx, meta) in favs.iter().enumerate() {
+                if let Some(lb_bounds) = meta.row.compute_bounds(&inner.list_box) {
+                    let y0 = lb_bounds.y() as f64;
+                    let y1 = y0 + lb_bounds.height() as f64;
+                    let x0 = lb_bounds.x() as f64;
+                    let x1 = x0 + lb_bounds.width() as f64;
+                    if start_x >= x0 && start_x <= x1 && start_y >= y0 && start_y <= y1 {
+                        from_idx = Some(idx);
+                    }
+                }
+                if let Some(ov_bounds) = meta.row.compute_bounds(&inner.sidebar_overlay) {
+                    let top = ov_bounds.y() as f64;
+                    let h = ov_bounds.height() as f64;
+                    row_tops.push(top);
+                    row_midpoints.push(top + h * 0.5);
+                    if from_idx == Some(idx) {
+                        picked_bounds = Some(ov_bounds);
+                    }
+                } else {
+                    row_tops.push(0.0);
+                    row_midpoints.push(0.0);
+                }
+            }
+
+            let (Some(idx), Some(bounds)) = (from_idx, picked_bounds) else {
+                return;
+            };
+            let min_y = row_tops.first().copied().unwrap_or(bounds.y() as f64) - 4.0;
+            let max_y = row_tops.last().copied().unwrap_or(bounds.y() as f64) + 4.0;
+            let meta = &favs[idx];
+            *drag_state.borrow_mut() = Some(ActiveFavoriteDrag {
+                from_idx: idx,
+                target_idx: idx,
+                row_x: bounds.x() as f64,
+                row_top: bounds.y() as f64,
+                row_height: bounds.height() as f64,
+                row_width: bounds.width() as f64,
+                current_y: bounds.y() as f64,
+                min_y,
+                max_y,
+                row_tops,
+                row_midpoints,
+                title: meta.title.clone(),
+                icon_name: meta.icon_name,
+                is_selected: meta.row.is_selected(),
+                activated: false,
+                ghost: None,
+            });
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(inner);
+        let drag_state = active_drag.clone();
+        drag_gesture.connect_drag_update(move |gesture, _offset_x, offset_y| {
+            let Some(inner) = inner_w.upgrade() else {
+                return;
+            };
+            let mut guard = drag_state.borrow_mut();
+            let Some(drag) = guard.as_mut() else {
+                return;
+            };
+
+            if !drag.activated {
+                if offset_y.abs() < 5.0 {
+                    return;
+                }
+                drag.activated = true;
+                gesture.set_state(gtk4::EventSequenceState::Claimed);
+
+                let pitch = if drag.row_tops.len() >= 2 {
+                    (drag.row_tops[1] - drag.row_tops[0]).abs().max(drag.row_height)
+                } else {
+                    drag.row_height + 2.0
+                };
+                update_favorite_shift_css(pitch);
+
+                let favs = inner.favorite_rows.borrow();
+                if let Some(meta) = favs.get(drag.from_idx) {
+                    meta.row.add_css_class("branches-fav-dragging-placeholder");
+                }
+                let ghost = create_drag_ghost_widget(
+                    &drag.title,
+                    drag.icon_name,
+                    drag.row_width.round() as i32,
+                    drag.row_height.round() as i32,
+                    drag.is_selected,
+                );
+                inner.ghost_fixed.put(&ghost, drag.row_x, drag.row_top);
+                drag.ghost = Some(ghost);
+            }
+
+            let next_y = (drag.row_top + offset_y).clamp(drag.min_y, drag.max_y);
+            drag.current_y = next_y;
+            if let Some(ref ghost) = drag.ghost {
+                inner.ghost_fixed.move_(ghost, drag.row_x, next_y);
+            }
+
+            let center_y = next_y + drag.row_height * 0.5;
+            let new_target =
+                compute_reorder_target_index(&drag.row_midpoints, drag.from_idx, center_y);
+            if new_target != drag.target_idx {
+                drag.target_idx = new_target;
+                let favs = inner.favorite_rows.borrow();
+                for (i, meta) in favs.iter().enumerate() {
+                    if i == drag.from_idx {
+                        continue;
+                    }
+                    if drag.from_idx < new_target && i > drag.from_idx && i <= new_target {
+                        meta.row.add_css_class("branches-fav-shift-up");
+                        meta.row.remove_css_class("branches-fav-shift-down");
+                    } else if new_target < drag.from_idx && i >= new_target && i < drag.from_idx {
+                        meta.row.add_css_class("branches-fav-shift-down");
+                        meta.row.remove_css_class("branches-fav-shift-up");
+                    } else {
+                        meta.row.remove_css_class("branches-fav-shift-up");
+                        meta.row.remove_css_class("branches-fav-shift-down");
                     }
                 }
             }
-            if added_any {
-                refresh_all_sidebars();
-                return true;
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(inner);
+        let drag_state = active_drag;
+        drag_gesture.connect_drag_end(move |_, _, _| {
+            let Some(drag) = drag_state.borrow_mut().take() else {
+                return;
+            };
+            if !drag.activated {
+                return;
             }
-        }
-        false
-    });
-    widget.add_controller(drop_target);
+            let Some(inner) = inner_w.upgrade() else {
+                return;
+            };
+            let end_y = drag
+                .row_tops
+                .get(drag.target_idx)
+                .copied()
+                .unwrap_or(drag.row_top);
+            let start_y = drag.current_y;
+            let row_x = drag.row_x;
+            let from_idx = drag.from_idx;
+            let target_idx = drag.target_idx;
+            let ghost_opt = drag.ghost;
+
+            let started = std::time::Instant::now();
+            let duration_ms = 140.0_f64;
+            let inner_finish = Rc::downgrade(&inner);
+            glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                let Some(inner) = inner_finish.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - t).powi(3);
+                let y = start_y + (end_y - start_y) * eased;
+                if let Some(ref ghost) = ghost_opt {
+                    inner.ghost_fixed.move_(ghost, row_x, y);
+                }
+                if t < 1.0 {
+                    return glib::ControlFlow::Continue;
+                }
+
+                if let Some(ref ghost) = ghost_opt {
+                    inner.ghost_fixed.remove(ghost);
+                }
+                {
+                    let favs = inner.favorite_rows.borrow();
+                    for meta in favs.iter() {
+                        meta.row.add_css_class("branches-fav-no-transition");
+                        meta.row.remove_css_class("branches-fav-shift-up");
+                        meta.row.remove_css_class("branches-fav-shift-down");
+                        meta.row
+                            .remove_css_class("branches-fav-dragging-placeholder");
+                    }
+                }
+
+                if target_idx != from_idx {
+                    let visible_keys = inner.visible_favorite_keys();
+                    let moved = crate::db::move_favorite_item(&visible_keys, from_idx, target_idx);
+                    if let Ok(mut conn) = crate::db::open_db() {
+                        let mut final_order = moved;
+                        for prev_key in crate::db::get_favorites_order(&conn) {
+                            if !final_order.iter().any(|k| k == &prev_key) {
+                                final_order.push(prev_key);
+                            }
+                        }
+                        let _ = crate::db::save_favorites_order(&mut conn, &final_order);
+                    }
+                    refresh_all_sidebars();
+                } else {
+                    let inner_clean = Rc::downgrade(&inner);
+                    glib::idle_add_local_once(move || {
+                        if let Some(inner) = inner_clean.upgrade() {
+                            for meta in inner.favorite_rows.borrow().iter() {
+                                meta.row.remove_css_class("branches-fav-no-transition");
+                            }
+                        }
+                    });
+                }
+                glib::ControlFlow::Break
+            });
+        });
+    }
+
+    inner.list_box.add_controller(drag_gesture);
 }
 
 fn attach_tag_drop_target(
@@ -2704,5 +3724,54 @@ mod device_path_tests {
         assert!(crate::db::hide_sidebar_path(&conn, desktop).unwrap());
         assert_eq!(crate::db::restore_all_hidden_sidebar_paths(&conn).unwrap(), 1);
         assert!(crate::db::get_hidden_sidebar_paths(&conn).is_empty());
+    }
+
+    #[test]
+    fn favorite_drop_zone_distinguishes_pin_edges_and_folder_center() {
+        // Carpeta arrastrada sobre fila de carpeta (h = 34): bordes insertan en Favoritos, centro mueve dentro.
+        assert_eq!(
+            classify_favorite_row_drop_zone(4.0, 34.0, true, true),
+            FavoriteRowDropZone::InsertBefore
+        );
+        assert_eq!(
+            classify_favorite_row_drop_zone(17.0, 34.0, true, true),
+            FavoriteRowDropZone::DropIntoFolder
+        );
+        assert_eq!(
+            classify_favorite_row_drop_zone(30.0, 34.0, true, true),
+            FavoriteRowDropZone::InsertAfter
+        );
+        // Archivo normal (no carpeta) sobre fila de carpeta siempre mueve dentro, nunca muestra línea de anclaje.
+        assert_eq!(
+            classify_favorite_row_drop_zone(2.0, 34.0, true, false),
+            FavoriteRowDropZone::DropIntoFolder
+        );
+        // Carpeta sobre Aplicaciones (virtual): mitad superior inserta antes, mitad inferior después.
+        assert_eq!(
+            classify_favorite_row_drop_zone(10.0, 34.0, false, true),
+            FavoriteRowDropZone::InsertBefore
+        );
+        assert_eq!(
+            classify_favorite_row_drop_zone(24.0, 34.0, false, true),
+            FavoriteRowDropZone::InsertAfter
+        );
+        assert_eq!(
+            classify_favorite_row_drop_zone(10.0, 34.0, false, false),
+            FavoriteRowDropZone::Reject
+        );
+    }
+
+    #[test]
+    fn reorder_target_index_tracks_up_and_down_drag_smoothly() {
+        let mids = [17.0, 51.0, 85.0, 119.0, 153.0];
+        // Arrastrando índice 3 (119.0) hacia arriba
+        assert_eq!(compute_reorder_target_index(&mids, 3, 115.0), 3);
+        assert_eq!(compute_reorder_target_index(&mids, 3, 70.0), 2);
+        assert_eq!(compute_reorder_target_index(&mids, 3, 40.0), 1);
+        assert_eq!(compute_reorder_target_index(&mids, 3, 5.0), 0);
+        // Arrastrando índice 1 (51.0) hacia abajo
+        assert_eq!(compute_reorder_target_index(&mids, 1, 60.0), 1);
+        assert_eq!(compute_reorder_target_index(&mids, 1, 95.0), 2);
+        assert_eq!(compute_reorder_target_index(&mids, 1, 165.0), 4);
     }
 }

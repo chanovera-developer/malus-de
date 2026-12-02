@@ -575,8 +575,8 @@ const DEFAULT_MENUS: &[MenuCategoryDef] = &[
         items: &[
             MenuItemDef::item(
                 "global_menu.canopy_search",
-                Some("global_menu.shortcut_spotlight"),
-                MenuAction::Command(&["malus-de-spotlight"]),
+                Some("global_menu.shortcut_canopy"),
+                MenuAction::Command(&["malus-de-canopy"]),
             ),
             MenuItemDef::item(
                 "global_menu.lock_screen",
@@ -996,6 +996,16 @@ fn append_dbus_menu_item(
             .build();
         sub_popover.set_parent(&row_btn);
         crate::ui::theme::register_popover(&sub_popover);
+        {
+            let sp_close = sub_popover.downgrade();
+            parent_popover.connect_closed(move |_| {
+                if let Some(sp) = sp_close.upgrade() {
+                    if sp.is_visible() {
+                        sp.popdown();
+                    }
+                }
+            });
+        }
 
         let sub_box = GtkBox::builder()
             .orientation(Orientation::Vertical)

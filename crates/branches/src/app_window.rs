@@ -274,6 +274,21 @@ struct BranchesTab {
 thread_local! {
     static OPEN_BRANCHES_WINDOWS: RefCell<Vec<Weak<BranchesWindow>>> =
         const { RefCell::new(Vec::new()) };
+    static LAST_BRANCHES_MENU_STATE_JSON: RefCell<Option<String>> =
+        const { RefCell::new(None) };
+}
+
+pub fn active_open_window() -> Option<Rc<BranchesWindow>> {
+    OPEN_BRANCHES_WINDOWS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|w| w.strong_count() > 0);
+        let upgraded: Vec<Rc<BranchesWindow>> = list.iter().filter_map(Weak::upgrade).collect();
+        upgraded
+            .iter()
+            .find(|w| w.window.is_active())
+            .cloned()
+            .or_else(|| upgraded.last().cloned())
+    })
 }
 
 pub fn reload_all_open_windows() {
@@ -336,9 +351,14 @@ pub fn background_menu_state_for_widget(
 pub struct BranchesWindow {
     window: ApplicationWindow,
     root_overlay: Overlay,
+    left_pane: GtkBox,
+    header_handle: WindowHandle,
     sidebar: Rc<Sidebar>,
     path_bar: Rc<PathBar>,
     status_bar: Rc<StatusBar>,
+    force_show_tab_bar: Rc<Cell<bool>>,
+    show_path_bar: Rc<Cell<bool>>,
+    show_status_bar: Rc<Cell<bool>>,
     tabs: Rc<RefCell<Vec<BranchesTab>>>,
     active_tab_id: Rc<RefCell<u64>>,
     next_tab_id: Rc<Cell<u64>>,
@@ -825,7 +845,8 @@ impl BranchesWindow {
         });
 
         // Barras inferiores
-        let status_bar = Rc::new(StatusBar::new());
+        let initial_icon_size = malus_de_common::config::BranchesConfig::load().icon_size;
+        let status_bar = Rc::new(StatusBar::new(initial_icon_size));
         let quick_look = QuickLook::new();
 
         let win_weak_for_nav = win_weak_holder.clone();
@@ -1170,12 +1191,23 @@ impl BranchesWindow {
         let search_recursive_action =
             gio::SimpleAction::new_stateful("search_recursive", None, &false.to_variant());
 
+        let initial_cfg = malus_de_common::config::BranchesConfig::load();
+        left_pane.set_visible(initial_cfg.show_sidebar);
+        header_handle.set_visible(initial_cfg.show_toolbar);
+        path_bar.widget().set_visible(initial_cfg.show_path_bar);
+        status_bar.widget().set_visible(initial_cfg.show_status_bar);
+
         let branches_window = Rc::new(Self {
             window,
             root_overlay,
+            left_pane,
+            header_handle,
             sidebar,
             path_bar,
             status_bar,
+            force_show_tab_bar: Rc::new(Cell::new(initial_cfg.show_tab_bar)),
+            show_path_bar: Rc::new(Cell::new(initial_cfg.show_path_bar)),
+            show_status_bar: Rc::new(Cell::new(initial_cfg.show_status_bar)),
             tabs: Rc::new(RefCell::new(Vec::new())),
             active_tab_id: Rc::new(RefCell::new(0)),
             next_tab_id: Rc::new(Cell::new(1)),
@@ -1247,6 +1279,8 @@ impl BranchesWindow {
         branches_window.btn_icon_view.connect_toggled(move |btn| {
             if !bw_v1.syncing_ui.get() && btn.is_active() {
                 bw_v1.active_pane().set_view_mode("icons");
+                bw_v1.status_bar.set_zoom_visible(true);
+                bw_v1.publish_menu_state(false);
             }
         });
 
@@ -1254,6 +1288,8 @@ impl BranchesWindow {
         branches_window.btn_list_view.connect_toggled(move |btn| {
             if !bw_v2.syncing_ui.get() && btn.is_active() {
                 bw_v2.active_pane().set_view_mode("list");
+                bw_v2.status_bar.set_zoom_visible(false);
+                bw_v2.publish_menu_state(false);
             }
         });
 
@@ -1261,6 +1297,8 @@ impl BranchesWindow {
         branches_window.btn_col_view.connect_toggled(move |btn| {
             if !bw_v3.syncing_ui.get() && btn.is_active() {
                 bw_v3.active_pane().set_view_mode("columns");
+                bw_v3.status_bar.set_zoom_visible(false);
+                bw_v3.publish_menu_state(false);
             }
         });
 
@@ -1270,8 +1308,39 @@ impl BranchesWindow {
             .connect_toggled(move |btn| {
                 if !bw_v4.syncing_ui.get() && btn.is_active() {
                     bw_v4.active_pane().set_view_mode("gallery");
+                    bw_v4.status_bar.set_zoom_visible(false);
+                    bw_v4.publish_menu_state(false);
                 }
             });
+
+        // Conectar deslizador de zoom de iconos de la barra de estado (estilo macOS Tahoe)
+        {
+            let bw_zoom = Rc::downgrade(&branches_window);
+            let pending_save: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
+            branches_window
+                .status_bar
+                .connect_icon_size_changed(move |new_size| {
+                    let mut cfg = malus_de_common::config::BranchesConfig::load();
+                    cfg.icon_size = new_size;
+                    if let Some(bw) = bw_zoom.upgrade() {
+                        bw.apply_branches_config(&cfg);
+                    }
+                    if let Some(prev) = pending_save.take() {
+                        prev.remove();
+                    }
+                    let slot = pending_save.clone();
+                    let id = glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(160),
+                        move || {
+                            slot.set(None);
+                            let mut c = malus_de_common::config::BranchesConfig::load();
+                            c.icon_size = new_size;
+                            let _ = c.save();
+                        },
+                    );
+                    pending_save.set(Some(id));
+                });
+        }
 
         // Conectar Split View toggle
         let bw_split = branches_window.clone();
@@ -1338,10 +1407,24 @@ impl BranchesWindow {
         // Crear la primera pestaña con la ruta inicial
         branches_window.open_new_tab(Some(initial_path));
 
+        {
+            let bw_active = Rc::downgrade(&branches_window);
+            branches_window
+                .window
+                .connect_is_active_notify(move |win| {
+                    if win.is_active() {
+                        if let Some(bw) = bw_active.upgrade() {
+                            bw.publish_menu_state(true);
+                        }
+                    }
+                });
+        }
+
         OPEN_BRANCHES_WINDOWS.with(|cell| {
             cell.borrow_mut().push(Rc::downgrade(&branches_window));
         });
 
+        branches_window.publish_menu_state(true);
         branches_window
     }
 
@@ -1350,6 +1433,27 @@ impl BranchesWindow {
     }
 
     pub fn apply_branches_config(&self, cfg: &malus_de_common::config::BranchesConfig) {
+        if self.force_show_tab_bar.get() != cfg.show_tab_bar {
+            self.force_show_tab_bar.set(cfg.show_tab_bar);
+            self.refresh_tab_bar_visibility();
+        }
+        if self.left_pane.is_visible() != cfg.show_sidebar {
+            self.left_pane.set_visible(cfg.show_sidebar);
+        }
+        if self.header_handle.is_visible() != cfg.show_toolbar {
+            self.header_handle.set_visible(cfg.show_toolbar);
+        }
+        if self.show_path_bar.get() != cfg.show_path_bar {
+            self.show_path_bar.set(cfg.show_path_bar);
+            self.sync_path_bar_for_active_pane();
+        }
+        if self.show_status_bar.get() != cfg.show_status_bar {
+            self.show_status_bar.set(cfg.show_status_bar);
+            self.status_bar.widget().set_visible(cfg.show_status_bar);
+            self.status_bar.widget().queue_resize();
+        }
+        self.status_bar.set_icon_size_value(cfg.icon_size);
+
         let panes: Vec<Rc<FolderPane>> = self
             .tabs
             .borrow()
@@ -1359,6 +1463,44 @@ impl BranchesWindow {
         for pane in panes {
             pane.apply_branches_config(cfg);
         }
+        self.publish_menu_state(false);
+    }
+
+    fn sync_path_bar_for_active_pane(&self) {
+        let show = self.show_path_bar.get();
+        self.path_bar.widget().set_visible(show);
+        if !show || self.tabs.borrow().is_empty() {
+            return;
+        }
+        let pane = self.active_pane();
+        if pane.is_recents() {
+            if let Some(item) = pane.get_selected_item() {
+                self.path_bar.update_path(&item.path);
+            } else {
+                let title = Self::pane_display_title(&pane);
+                self.path_bar
+                    .update_virtual(&title, "document-open-recent-symbolic");
+            }
+        } else if pane.is_applications() {
+            if let Some(item) = pane.get_selected_item() {
+                self.path_bar.update_path(&item.path);
+            } else {
+                let title = Self::pane_display_title(&pane);
+                self.path_bar
+                    .update_virtual(&title, "view-app-grid-symbolic");
+            }
+        } else if pane.active_tag().is_some() {
+            if let Some(item) = pane.get_selected_item() {
+                self.path_bar.update_path(&item.path);
+            } else {
+                let title = Self::pane_display_title(&pane);
+                self.path_bar.update_virtual(&title, "tag-symbolic");
+            }
+        } else {
+            let curr = pane.current_path();
+            self.path_bar.update_path(&curr);
+        }
+        self.path_bar.widget().queue_resize();
     }
 
     pub fn reload_all_panes(&self) {
@@ -1553,6 +1695,13 @@ impl BranchesWindow {
                         if *w.active_tab_id.borrow() == tab_id && *tab_pane_id.borrow() == id {
                             let free = get_free_space(&path);
                             w.status_bar.update(total_count, selected_count, &free);
+                            let pane = w.active_pane();
+                            if pane.is_recents()
+                                || pane.is_applications()
+                                || pane.active_tag().is_some()
+                            {
+                                w.sync_path_bar_for_active_pane();
+                            }
                             if ql_for_sel.is_open() {
                                 if let Some(item) = w.active_pane().get_selected_item() {
                                     ql_for_sel.update_if_open(&item);
@@ -1711,7 +1860,8 @@ impl BranchesWindow {
 
     fn refresh_tab_bar_visibility(&self) {
         let count = self.tabs.borrow().len();
-        self.tab_bar_box.set_visible(count > 1);
+        self.tab_bar_box
+            .set_visible(self.force_show_tab_bar.get() || count > 1);
     }
 
     pub fn select_tab(&self, tab_id: u64) {
@@ -1822,12 +1972,14 @@ impl BranchesWindow {
         }
 
         self.syncing_ui.set(true);
-        match pane.view_mode().as_str() {
+        let view_mode = pane.view_mode();
+        match view_mode.as_str() {
             "list" => self.btn_list_view.set_active(true),
             "columns" => self.btn_col_view.set_active(true),
             "gallery" => self.btn_gallery_view.set_active(true),
             _ => self.btn_icon_view.set_active(true),
         }
+        self.status_bar.set_zoom_visible(view_mode == "icons");
         let (sort_by, sort_order) = pane.sort_settings();
         self.sort_by_action
             .set_state(&sort_by.as_str().to_variant());
@@ -1854,7 +2006,7 @@ impl BranchesWindow {
 
         if pane.is_recents() {
             self.trash_banner_box.set_visible(false);
-            self.path_bar.widget().set_visible(false);
+            self.sync_path_bar_for_active_pane();
             let title = Self::pane_display_title(&pane);
             self.title_label.set_label(&title);
             self.sidebar.highlight_virtual("target_recents");
@@ -1865,7 +2017,7 @@ impl BranchesWindow {
                 .update(pane.items_count(), pane.get_selected_items().len(), &free);
         } else if pane.is_applications() {
             self.trash_banner_box.set_visible(false);
-            self.path_bar.widget().set_visible(false);
+            self.sync_path_bar_for_active_pane();
             let title = Self::pane_display_title(&pane);
             self.title_label.set_label(&title);
             self.sidebar.highlight_virtual("target_applications");
@@ -1876,7 +2028,7 @@ impl BranchesWindow {
                 .update(pane.items_count(), pane.get_selected_items().len(), &free);
         } else if let Some(tag_id) = pane.active_tag() {
             self.trash_banner_box.set_visible(false);
-            self.path_bar.widget().set_visible(false);
+            self.sync_path_bar_for_active_pane();
             let title = Self::pane_display_title(&pane);
             self.title_label.set_label(&title);
             self.sidebar.highlight_tag(&tag_id);
@@ -1888,7 +2040,9 @@ impl BranchesWindow {
         } else {
             let curr = pane.current_path();
             self.sync_active_ui(&curr);
+            return;
         }
+        self.publish_menu_state(false);
     }
 
     pub fn set_active_pane(&self, id: PaneId) {
@@ -2106,6 +2260,7 @@ impl BranchesWindow {
         } else {
             "Recents"
         };
+        self.sync_path_bar_for_active_pane();
         self.title_label.set_label(title);
         self.sidebar.highlight_virtual("target_recents");
         let active_id = *self.active_tab_id.borrow();
@@ -2119,7 +2274,7 @@ impl BranchesWindow {
         } else {
             "Applications"
         };
-        self.path_bar.widget().set_visible(false);
+        self.sync_path_bar_for_active_pane();
         self.title_label.set_label(title);
         self.sidebar.highlight_virtual("target_applications");
         let active_id = *self.active_tab_id.borrow();
@@ -2131,6 +2286,136 @@ impl BranchesWindow {
         self.sync_active_tab_ui();
         let active_id = *self.active_tab_id.borrow();
         self.update_tab_title(active_id);
+    }
+
+    pub fn open_search_focus(&self) {
+        self.expand_search();
+        self.search_entry.grab_focus();
+    }
+
+    pub fn open_smart_folder_search(&self) {
+        self.search_criteria_bar.set_visible(true);
+        self.expand_search();
+        self.search_entry.grab_focus();
+        self.sync_active_tab_ui();
+    }
+
+    pub fn open_connect_server(&self) {
+        let bw_nav = self.clone_ref();
+        crate::network::open_connect_server_dialog(
+            self.window.upcast_ref::<gtk4::Window>(),
+            move |path| {
+                bw_nav.active_pane().navigate_to(path);
+            },
+        );
+    }
+
+    pub fn open_go_to_folder_dialog(&self) {
+        let es = malus_de_common::is_spanish_locale();
+        let title = if es {
+            "Ir a la carpeta"
+        } else {
+            "Go to Folder"
+        };
+        let placeholder = if es {
+            "Escribe una ruta (ej. ~/Descargas o /etc)"
+        } else {
+            "Enter a path (e.g. ~/Downloads or /etc)"
+        };
+        let go_label = if es { "Ir" } else { "Go" };
+        let cancel_label = if es { "Cancelar" } else { "Cancel" };
+
+        let dialog = gtk4::Window::builder()
+            .title(title)
+            .transient_for(&self.window)
+            .modal(true)
+            .resizable(false)
+            .default_width(380)
+            .build();
+        let vbox = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(16)
+            .margin_bottom(16)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        let heading = gtk4::Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .css_classes(["title-4"])
+            .build();
+        let entry = gtk4::Entry::builder()
+            .placeholder_text(placeholder)
+            .hexpand(true)
+            .build();
+        let current = self.active_pane().current_path();
+        entry.set_text(&current.to_string_lossy());
+        entry.select_region(0, -1);
+
+        let btn_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .halign(gtk4::Align::End)
+            .build();
+        let btn_cancel = gtk4::Button::with_label(cancel_label);
+        let btn_go = gtk4::Button::builder()
+            .label(go_label)
+            .css_classes(["suggested-action"])
+            .build();
+        btn_row.append(&btn_cancel);
+        btn_row.append(&btn_go);
+
+        vbox.append(&heading);
+        vbox.append(&entry);
+        vbox.append(&btn_row);
+        dialog.set_child(Some(&vbox));
+
+        let d_cancel = dialog.clone();
+        btn_cancel.connect_clicked(move |_| d_cancel.close());
+
+        let bw_nav = self.clone_ref();
+        let d_go = dialog.clone();
+        let entry_go = entry.clone();
+        let submit = std::rc::Rc::new(move || {
+            let raw = entry_go.text().trim().to_string();
+            if raw.is_empty() {
+                return;
+            }
+            let home = std::env::var("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from("/"));
+            let target = if raw == "~" {
+                home
+            } else if let Some(rest) = raw.strip_prefix("~/") {
+                home.join(rest)
+            } else {
+                PathBuf::from(raw)
+            };
+            if target.is_dir() {
+                bw_nav.active_pane().navigate_to(target);
+                d_go.close();
+            }
+        });
+
+        let submit_btn = submit.clone();
+        btn_go.connect_clicked(move |_| submit_btn());
+        let submit_ent = submit.clone();
+        entry.connect_activate(move |_| submit_ent());
+
+        let key_ctrl = gtk4::EventControllerKey::new();
+        let d_esc = dialog.clone();
+        key_ctrl.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                d_esc.close();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        dialog.add_controller(key_ctrl);
+        dialog.present();
+        entry.grab_focus();
     }
 
     fn set_tab_split_view(&self, tab_id: u64, active: bool) {
@@ -2183,7 +2468,7 @@ impl BranchesWindow {
         let active_id = *self.active_tab_id.borrow();
         self.update_tab_title(active_id);
 
-        self.path_bar.widget().set_visible(true);
+        self.path_bar.widget().set_visible(self.show_path_bar.get());
         self.path_bar.update_path(path);
         self.sidebar.highlight_path(path);
         self.trash_banner_box
@@ -2195,6 +2480,7 @@ impl BranchesWindow {
             active.get_selected_items().len(),
             &free,
         );
+        self.publish_menu_state(false);
     }
 
     fn refresh_all_cut_states(&self) {
@@ -2456,6 +2742,16 @@ impl BranchesWindow {
             .map(|iter| iter.count())
             .unwrap_or(0);
         if count == 0 {
+            return;
+        }
+        if !malus_de_common::config::BranchesConfig::load().warn_before_emptying_trash {
+            if let Err(err) = crate::operations::empty_trash() {
+                gtk4::AlertDialog::builder()
+                    .message(err)
+                    .build()
+                    .show(Some(&self.window));
+            }
+            self.reload_all_panes();
             return;
         }
         let body = if es {
@@ -2842,6 +3138,7 @@ impl BranchesWindow {
                     };
                     act_so_for_sb.set_state(&next_order.as_str().to_variant());
                     pane.set_sort(new_by, next_order);
+                    bw_sort.publish_menu_state(false);
                 }
             });
             actions.add_action(&self.sort_by_action);
@@ -3343,7 +3640,38 @@ impl BranchesWindow {
             }),
         );
 
-        // 5. Mostrar archivos ocultos
+        // 5. Mostrar información de los elementos (texto azul bajo iconos)
+        let row_item_info = GtkBox::new(Orientation::Horizontal, 8);
+        row_item_info.append(
+            &Label::builder()
+                .label(if es {
+                    "Mostrar información de los elementos"
+                } else {
+                    "Show Item Info"
+                })
+                .halign(Align::Start)
+                .hexpand(true)
+                .css_classes(["branches-view-options-section"])
+                .build(),
+        );
+        let sw_item_info = gtk4::Switch::builder()
+            .active(cfg.show_item_info)
+            .valign(Align::Center)
+            .build();
+        {
+            let bw_info = self.clone_ref();
+            sw_item_info.connect_state_set(move |_, state| {
+                let mut c = malus_de_common::config::BranchesConfig::load();
+                c.show_item_info = state;
+                let _ = c.save();
+                bw_info.apply_branches_config(&c);
+                glib::Propagation::Proceed
+            });
+        }
+        row_item_info.append(&sw_item_info);
+        vbox.append(&row_item_info);
+
+        // 6. Mostrar archivos ocultos
         let row_hidden = GtkBox::new(Orientation::Horizontal, 8);
         row_hidden.append(
             &Label::builder()
@@ -3491,6 +3819,15 @@ impl BranchesWindow {
             }
 
             if (is_ctrl || is_command) && !is_alt && !is_shift && keyval == gdk::Key::comma {
+                crate::settings_window::spawn_branches_settings_process();
+                return glib::Propagation::Stop;
+            }
+
+            if (is_ctrl || is_command)
+                && !is_alt
+                && !is_shift
+                && (keyval == gdk::Key::j || keyval == gdk::Key::J)
+            {
                 bw.open_view_options_window();
                 return glib::Propagation::Stop;
             }
@@ -3844,13 +4181,271 @@ impl BranchesWindow {
         }
     }
 
+    pub fn publish_menu_state(&self, force: bool) {
+        if !force && !self.window.is_active() {
+            return;
+        }
+        let pane = self.active_pane();
+        let (sort_by, _) = pane.sort_settings();
+        let snapshot = malus_de_common::ipc::IpcMessage::BranchesMenuStateChanged {
+            view_mode: pane.view_mode(),
+            sort_by: sort_by.as_str().to_string(),
+            use_groups: pane.use_groups(),
+            sidebar_visible: self.left_pane.is_visible(),
+            path_bar_visible: self.show_path_bar.get(),
+            status_bar_visible: self.show_status_bar.get(),
+            tab_bar_visible: self.tab_bar_box.is_visible(),
+            toolbar_visible: self.header_handle.is_visible(),
+            can_go_back: pane.can_go_back(),
+            can_go_forward: pane.can_go_forward(),
+            has_selection: !pane.get_selected_items().is_empty(),
+            has_clipboard: crate::operations::has_clipboard_files(),
+            can_undo: self.job_ui.can_undo(),
+            tab_count: self.tabs.borrow().len(),
+            is_fullscreen: self.window.is_fullscreen(),
+        };
+        let serialized = serde_json::to_string(&snapshot).ok();
+        let should_send = LAST_BRANCHES_MENU_STATE_JSON.with(|cell| {
+            let mut prev = cell.borrow_mut();
+            if !force && prev.as_deref() == serialized.as_deref() {
+                false
+            } else {
+                *prev = serialized;
+                true
+            }
+        });
+        if should_send {
+            std::thread::spawn(move || {
+                let _ = malus_de_common::ipc::send_ipc_message(&snapshot);
+            });
+        }
+    }
+
+    /// Ejecuta una acción recibida desde la barra de menús global de Malus DE
+    /// directamente sobre esta ventana activa de Branches.
+    pub fn execute_menu_action(&self, action: &str, arg: Option<&str>) {
+        match action {
+            "sync_state" => {
+                self.publish_menu_state(true);
+                return;
+            }
+            // ---- Archivo ----
+            "new_folder" => {
+                self.active_pane().create_new_folder_and_rename();
+            }
+            "new_smart_folder" => {
+                self.open_smart_folder_search();
+            }
+            "new_tab" => {
+                self.open_new_tab_matching_active();
+            }
+            "open_selected" => {
+                self.active_pane().open_selected();
+            }
+            "close_tab" => {
+                if self.tabs.borrow().len() > 1 {
+                    self.close_active_tab();
+                } else {
+                    self.window.close();
+                    return;
+                }
+            }
+            "get_info" => {
+                self.open_get_info(None);
+            }
+            "rename" => {
+                self.active_pane().rename_selected();
+            }
+            "compress" => {
+                let paths = self.selected_paths();
+                if !paths.is_empty() {
+                    self.compress_paths(paths, ArchiveFormat::Zip);
+                }
+            }
+            "duplicate" => {
+                self.duplicate_selected();
+            }
+            "make_alias" => {
+                let paths = self.selected_paths();
+                if !paths.is_empty() {
+                    self.make_alias_for_paths(paths);
+                }
+            }
+            "quick_look" => {
+                self.toggle_quick_look();
+            }
+            "share" => {
+                self.share_via_malus_link();
+            }
+            "move_to_trash" => {
+                self.trash_selected();
+            }
+            "empty_trash" => {
+                self.confirm_empty_trash();
+            }
+            "toggle_tag" => {
+                if let Some(tag_id) = arg {
+                    let paths = self.selected_paths();
+                    if !paths.is_empty() {
+                        self.active_pane().toggle_tag_on_paths(tag_id, &paths);
+                    }
+                }
+            }
+            // ---- Edición ----
+            "undo" => {
+                self.job_ui.undo_last();
+            }
+            "cut" => {
+                self.cut_selected();
+            }
+            "copy" => {
+                self.copy_selected();
+            }
+            "paste" => {
+                self.paste_into_active_pane();
+            }
+            "select_all" => {
+                self.active_pane().select_all();
+            }
+            "find" => {
+                self.open_search_focus();
+            }
+            // ---- Visualización ----
+            "set_view_mode" => {
+                if let Some(mode) = arg {
+                    self.active_pane().set_view_mode(mode);
+                    self.sync_active_tab_ui();
+                }
+            }
+            "toggle_use_groups" => {
+                let pane = self.active_pane();
+                pane.set_use_groups(!pane.use_groups());
+                self.sync_active_tab_ui();
+            }
+            "sort_by" => {
+                if let Some(val) = arg {
+                    self.sort_by_action.activate(Some(&val.to_variant()));
+                }
+            }
+            "clean_up" => {
+                self.active_pane().align_icon_grid();
+            }
+            "clean_up_by" => {
+                if let Some(val) = arg {
+                    self.sort_by_action.activate(Some(&val.to_variant()));
+                }
+                self.active_pane().align_icon_grid();
+            }
+            "toggle_tab_bar" => {
+                let next = !self.tab_bar_box.is_visible();
+                self.force_show_tab_bar.set(next);
+                self.refresh_tab_bar_visibility();
+                let mut cfg = malus_de_common::config::BranchesConfig::load();
+                cfg.show_tab_bar = next;
+                let _ = cfg.save();
+            }
+            "toggle_sidebar" => {
+                let next = !self.left_pane.is_visible();
+                self.left_pane.set_visible(next);
+                let mut cfg = malus_de_common::config::BranchesConfig::load();
+                cfg.show_sidebar = next;
+                let _ = cfg.save();
+            }
+            "toggle_toolbar" => {
+                let next = !self.header_handle.is_visible();
+                self.header_handle.set_visible(next);
+                let mut cfg = malus_de_common::config::BranchesConfig::load();
+                cfg.show_toolbar = next;
+                let _ = cfg.save();
+            }
+            "toggle_path_bar" => {
+                let next = !self.show_path_bar.get();
+                self.show_path_bar.set(next);
+                self.sync_path_bar_for_active_pane();
+                let mut cfg = malus_de_common::config::BranchesConfig::load();
+                cfg.show_path_bar = next;
+                let _ = cfg.save();
+            }
+            "toggle_status_bar" => {
+                let next = !self.show_status_bar.get();
+                self.show_status_bar.set(next);
+                self.status_bar.widget().set_visible(next);
+                self.status_bar.widget().queue_resize();
+                let mut cfg = malus_de_common::config::BranchesConfig::load();
+                cfg.show_status_bar = next;
+                let _ = cfg.save();
+            }
+            "toggle_split_view" => {
+                self.toggle_split_view();
+            }
+            "show_view_options" => {
+                self.open_view_options_window();
+            }
+            "toggle_fullscreen" => {
+                if self.window.is_fullscreen() {
+                    self.window.unfullscreen();
+                } else {
+                    self.window.fullscreen();
+                }
+            }
+            // ---- Ir ----
+            "go_back" => {
+                self.active_pane().go_back();
+            }
+            "go_forward" => {
+                self.active_pane().go_forward();
+            }
+            "go_enclosing" => {
+                self.active_pane().go_up();
+            }
+            "go_recents" => {
+                self.show_recents();
+            }
+            "go_applications" => {
+                self.show_applications();
+            }
+            "go_path" => {
+                if let Some(path) = arg {
+                    self.active_pane().navigate_to(PathBuf::from(path));
+                }
+            }
+            "go_to_folder" => {
+                self.open_go_to_folder_dialog();
+            }
+            "connect_server" => {
+                self.open_connect_server();
+            }
+            // ---- Ventana ----
+            "zoom" => {
+                if self.window.is_maximized() {
+                    self.window.unmaximize();
+                } else {
+                    self.window.maximize();
+                }
+            }
+            "prev_tab" => {
+                self.cycle_tab(-1);
+            }
+            "next_tab" => {
+                self.cycle_tab(1);
+            }
+            _ => {}
+        }
+        self.publish_menu_state(true);
+    }
+
     fn clone_ref(&self) -> Rc<Self> {
         Rc::new(Self {
             window: self.window.clone(),
             root_overlay: self.root_overlay.clone(),
+            left_pane: self.left_pane.clone(),
+            header_handle: self.header_handle.clone(),
             sidebar: self.sidebar.clone(),
             path_bar: self.path_bar.clone(),
             status_bar: self.status_bar.clone(),
+            force_show_tab_bar: self.force_show_tab_bar.clone(),
+            show_path_bar: self.show_path_bar.clone(),
+            show_status_bar: self.show_status_bar.clone(),
             tabs: self.tabs.clone(),
             active_tab_id: self.active_tab_id.clone(),
             next_tab_id: self.next_tab_id.clone(),

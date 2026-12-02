@@ -2311,6 +2311,9 @@ impl Default for DockConfig {
     }
 }
 
+/// Exponente superelíptico continuo del Dock (n=3.7: squircle ligeramente más suave que 4.2 sin invadir los iconos laterales).
+pub const DOCK_SQUIRCLE_EXPONENT: f32 = 3.7;
+
 impl DockConfig {
     /// Height reserved above the dock for magnification and bounce animations.
     pub fn headroom_height(&self) -> u32 {
@@ -2321,7 +2324,7 @@ impl DockConfig {
 
     /// Radio squircle exterior del contenedor del Dock escalado proporcionalmente al tamaño de icono.
     pub fn dock_corner_radius(&self) -> f32 {
-        (32.0 * (self.icon_size as f32 + 16.0) / 64.0).clamp(22.0, 56.0)
+        (36.0 * (self.icon_size as f32 + 16.0) / 64.0).clamp(24.0, 62.0)
     }
 
     /// Determina la ruta canónica del archivo `dock.toml`
@@ -2468,7 +2471,7 @@ pub struct MenuBarConfig {
     pub battery_show_in_control_center: bool,
 
     // Visibilidad y modo de controles individuales en barra de menús / centro de control
-    pub spotlight: bool,
+    pub canopy: bool,
     pub wifi: bool,
     pub bluetooth: bool,
     pub battery: bool,
@@ -2516,7 +2519,7 @@ impl Default for MenuBarConfig {
             clock_flash_separators: false,
             battery_show_percentage: true,
             battery_show_in_control_center: true,
-            spotlight: true,
+            canopy: true,
             wifi: true,
             bluetooth: false,
             battery: true,
@@ -3575,6 +3578,66 @@ pub struct BranchesConfig {
     pub list_icon_size: u32,
     /// Mostrar archivos ocultos por defecto al abrir carpetas
     pub show_hidden: bool,
+    /// Mostrar discos duros internos en el escritorio
+    pub show_hard_disks_on_desktop: bool,
+    /// Mostrar discos externos/USB en el escritorio
+    pub show_external_disks_on_desktop: bool,
+    /// Mostrar discos CD, DVD y dispositivos multimedia en el escritorio
+    pub show_optical_media_on_desktop: bool,
+    /// Mostrar servidores de red conectados en el escritorio
+    pub show_connected_servers_on_desktop: bool,
+    /// Ubicación inicial al abrir nuevas ventanas de Branches:
+    /// `"recents"`, `"desktop"`, `"documents"`, `"downloads"`, `"home"`, `"computer"`, o una ruta absoluta.
+    pub new_window_target: String,
+    /// Sincronizar las carpetas Escritorio y Documentos en la nube
+    pub sync_desktop_and_documents: bool,
+    /// Abrir carpetas en pestañas en vez de en ventanas nuevas
+    pub open_folders_in_tabs: bool,
+    /// Sugerir nombres de archivos al renombrar, guardar y editar
+    pub suggest_file_names: bool,
+    /// Etiquetas favoritas (hasta 7) mostradas en acceso rápido en los menús contextuales de Branches
+    pub favorite_tags: Vec<String>,
+    /// Teñir el color de los iconos de carpetas según el color de su etiqueta principal
+    pub tint_folders_by_tags: bool,
+    /// Elementos visibles en la barra lateral de Branches
+    pub sidebar_show_recents: bool,
+    pub sidebar_show_shared: bool,
+    pub sidebar_show_applications: bool,
+    pub sidebar_show_desktop: bool,
+    pub sidebar_show_documents: bool,
+    pub sidebar_show_downloads: bool,
+    pub sidebar_show_videos: bool,
+    pub sidebar_show_music: bool,
+    pub sidebar_show_pictures: bool,
+    pub sidebar_show_cloud_storage: bool,
+    pub sidebar_show_home: bool,
+    pub sidebar_show_computer: bool,
+    pub sidebar_show_hard_disks: bool,
+    pub sidebar_show_external_disks: bool,
+    pub sidebar_show_optical_media: bool,
+    pub sidebar_show_malus_link: bool,
+    pub sidebar_show_local_network: bool,
+    pub sidebar_show_connected_servers: bool,
+    pub sidebar_show_trash: bool,
+    pub sidebar_show_recent_tags: bool,
+    /// Opciones avanzadas de Branches
+    pub show_all_filename_extensions: bool,
+    pub warn_before_changing_extension: bool,
+    pub warn_before_removing_from_cloud: bool,
+    pub warn_before_emptying_trash: bool,
+    pub remove_trash_after_30_days: bool,
+    pub keep_folders_on_top_in_windows: bool,
+    pub keep_folders_on_top_on_desktop: bool,
+    /// Alcance al realizar una búsqueda: `"computer"`, `"current_folder"` o `"previous_scope"`
+    pub search_scope: String,
+    /// Visibilidad persistente de las barras de la ventana de Branches (menú Visualización)
+    pub show_sidebar: bool,
+    pub show_path_bar: bool,
+    pub show_status_bar: bool,
+    pub show_tab_bar: bool,
+    pub show_toolbar: bool,
+    /// Mostrar información extra en texto azul bajo los elementos en Vista de Iconos (estilo macOS Finder)
+    pub show_item_info: bool,
 }
 
 impl Default for BranchesConfig {
@@ -3585,6 +3648,50 @@ impl Default for BranchesConfig {
             text_size: 12,
             list_icon_size: 18,
             show_hidden: false,
+            show_hard_disks_on_desktop: false,
+            show_external_disks_on_desktop: true,
+            show_optical_media_on_desktop: true,
+            show_connected_servers_on_desktop: false,
+            new_window_target: Self::TARGET_RECENTS.to_string(),
+            sync_desktop_and_documents: false,
+            open_folders_in_tabs: true,
+            suggest_file_names: true,
+            favorite_tags: Self::default_favorite_tags(),
+            tint_folders_by_tags: true,
+            sidebar_show_recents: true,
+            sidebar_show_shared: true,
+            sidebar_show_applications: true,
+            sidebar_show_desktop: true,
+            sidebar_show_documents: true,
+            sidebar_show_downloads: true,
+            sidebar_show_videos: false,
+            sidebar_show_music: false,
+            sidebar_show_pictures: false,
+            sidebar_show_cloud_storage: true,
+            sidebar_show_home: true,
+            sidebar_show_computer: false,
+            sidebar_show_hard_disks: true,
+            sidebar_show_external_disks: true,
+            sidebar_show_optical_media: true,
+            sidebar_show_malus_link: true,
+            sidebar_show_local_network: true,
+            sidebar_show_connected_servers: true,
+            sidebar_show_trash: true,
+            sidebar_show_recent_tags: true,
+            show_all_filename_extensions: false,
+            warn_before_changing_extension: true,
+            warn_before_removing_from_cloud: true,
+            warn_before_emptying_trash: true,
+            remove_trash_after_30_days: false,
+            keep_folders_on_top_in_windows: false,
+            keep_folders_on_top_on_desktop: false,
+            search_scope: Self::SEARCH_SCOPE_COMPUTER.to_string(),
+            show_sidebar: true,
+            show_path_bar: true,
+            show_status_bar: true,
+            show_tab_bar: false,
+            show_toolbar: true,
+            show_item_info: true,
         }
     }
 }
@@ -3599,6 +3706,30 @@ impl BranchesConfig {
     pub const MAX_TEXT_SIZE: u32 = 16;
     pub const MIN_LIST_ICON_SIZE: u32 = 16;
     pub const MAX_LIST_ICON_SIZE: u32 = 32;
+    pub const MAX_FAVORITE_TAGS: usize = 7;
+
+    pub const TARGET_RECENTS: &'static str = "recents";
+    pub const TARGET_DESKTOP: &'static str = "desktop";
+    pub const TARGET_DOCUMENTS: &'static str = "documents";
+    pub const TARGET_DOWNLOADS: &'static str = "downloads";
+    pub const TARGET_HOME: &'static str = "home";
+    pub const TARGET_COMPUTER: &'static str = "computer";
+
+    pub const SEARCH_SCOPE_COMPUTER: &'static str = "computer";
+    pub const SEARCH_SCOPE_CURRENT_FOLDER: &'static str = "current_folder";
+    pub const SEARCH_SCOPE_PREVIOUS: &'static str = "previous_scope";
+
+    pub fn default_favorite_tags() -> Vec<String> {
+        vec![
+            "red".to_string(),
+            "orange".to_string(),
+            "yellow".to_string(),
+            "green".to_string(),
+            "blue".to_string(),
+            "purple".to_string(),
+            "gray".to_string(),
+        ]
+    }
 
     pub fn config_path() -> PathBuf {
         let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -7635,6 +7766,7 @@ apps = []
             text_size: 20,
             list_icon_size: 8,
             show_hidden: true,
+            ..BranchesConfig::default()
         };
         assert_eq!(
             custom.clamped_icon_size(),
@@ -7723,7 +7855,7 @@ apps = []
         assert!(!def.show_background);
         assert_eq!(def.recent_items_count, 10);
         assert!(def.show_gallery_suggestions);
-        assert!(def.spotlight && def.wifi && def.battery && !def.bluetooth && !def.airdrop);
+        assert!(def.canopy && def.wifi && def.battery && !def.bluetooth && !def.airdrop);
 
         let serialized = toml::to_string_pretty(&def).unwrap();
         let parsed: MenuBarConfig = toml::from_str(&serialized).unwrap();
@@ -7748,7 +7880,7 @@ apps = []
         assert!(dock_def.show_recent_apps);
         assert!(!dock_def.minimize_to_app_icon);
         assert_eq!(dock_def.titlebar_double_click_action, 0);
-        assert!((dock_def.dock_corner_radius() - 32.0).abs() < f32::EPSILON);
+        assert!((dock_def.dock_corner_radius() - 36.0).abs() < f32::EPSILON);
         let mut dock_large = dock_def.clone();
         dock_large.icon_size = 96;
         assert!(dock_large.dock_corner_radius() > dock_def.dock_corner_radius());

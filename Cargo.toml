@@ -6,7 +6,7 @@ members = [
     "crates/compositor",
     "crates/top-bar",
     "crates/dock",
-    "crates/spotlight",
+    "crates/canopy",
     "crates/notifications",
     "crates/session-lock",
     "crates/screenshot",

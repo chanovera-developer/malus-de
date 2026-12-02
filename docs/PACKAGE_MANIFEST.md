@@ -36,7 +36,7 @@ flowchart TD
     end
 
     subgraph "Nivel 3: Apps y Shell Nativas en Rust"
-        D1["Compositor, Top Bar, Dock, Spotlight, Wallpaper"]
+        D1["Compositor, Top Bar, Dock, Canopy, Wallpaper"]
         D2["malus-de-branches (Explorador Finder nativo)"]
         D3["malus-de-settings (Preferencias nativas)"]
     end

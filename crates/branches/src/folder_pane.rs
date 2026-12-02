@@ -1,4 +1,4 @@
-use crate::fs_backend::{load_directory, FileItem};
+use crate::fs_backend::FileItem;
 use crate::state::AppState;
 use crate::views::column_view::ColumnView;
 use crate::views::gallery_view::GalleryView;
@@ -551,6 +551,7 @@ impl FolderPane {
         }
         self.icon_view
             .set_layout_preferences(icon_size, grid_spacing);
+        self.icon_view.set_show_item_info(cfg.show_item_info);
         self.list_view.set_icon_size(cfg.clamped_list_icon_size());
     }
 
@@ -864,34 +865,72 @@ impl FolderPane {
             return;
         }
 
-        match load_directory(
-            &current_path,
-            show_hidden,
-            sort_by,
-            sort_order,
-            &search_query,
-        ) {
-            Ok(items) => {
-                let (items, groups) = self.prepare_items(items, sort_by, sort_order);
-                let count = items.len();
-                *self.items_cache.borrow_mut() = items;
-                *self.groups_cache.borrow_mut() = groups;
-                self.folder_is_real.set(true);
-                self.synced_views.set([false; 4]);
-                self.sync_active_view(false);
-                (self.on_selection_changed)(
-                    self.id,
-                    count,
-                    self.get_selected_items().len(),
-                    current_path.clone(),
-                );
-                self.ensure_directory_monitor(&current_path);
+        crate::views::bump_thumbnail_epoch();
+
+        let (tx, rx) =
+            mpsc::channel::<Result<Vec<crate::fs_backend::SendFileItem>, std::io::Error>>();
+        let load_path = current_path.clone();
+        let load_query = search_query.clone();
+        std::thread::spawn(move || {
+            let res = crate::fs_backend::load_directory_send(
+                &load_path,
+                show_hidden,
+                sort_by,
+                sort_order,
+                &load_query,
+            );
+            let _ = tx.send(res);
+        });
+        let weak_self = self.self_weak_ref.borrow().clone();
+        let gen_ref = self.search_gen.clone();
+        let expected_path = current_path;
+        glib::timeout_add_local(std::time::Duration::from_millis(12), move || {
+            if gen_ref.get() != next_gen {
+                return glib::ControlFlow::Break;
             }
-            Err(e) => {
-                tracing::error!("Error al listar directorio en panel {:?}: {}", self.id, e);
-                self.clear_directory_monitor();
+            match rx.try_recv() {
+                Ok(Ok(send_items)) => {
+                    let items = crate::fs_backend::materialize_send_items(send_items);
+                    if let Some(pane) = weak_self.upgrade() {
+                        if pane.search_gen.get() == next_gen
+                            && pane.virtual_folder.borrow().is_none()
+                            && pane.state.borrow().current_path == expected_path
+                        {
+                            let (items, groups) = pane.prepare_items(items, sort_by, sort_order);
+                            let count = items.len();
+                            *pane.items_cache.borrow_mut() = items;
+                            *pane.groups_cache.borrow_mut() = groups;
+                            pane.folder_is_real.set(true);
+                            pane.synced_views.set([false; 4]);
+                            pane.sync_active_view(false);
+                            (pane.on_selection_changed)(
+                                pane.id,
+                                count,
+                                pane.get_selected_items().len(),
+                                expected_path.clone(),
+                            );
+                            pane.ensure_directory_monitor(&expected_path);
+                        }
+                    }
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(e)) => {
+                    if let Some(pane) = weak_self.upgrade() {
+                        if pane.search_gen.get() == next_gen {
+                            tracing::error!(
+                                "Error al listar directorio en panel {:?}: {}",
+                                pane.id,
+                                e
+                            );
+                            pane.clear_directory_monitor();
+                        }
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
             }
-        }
+        });
     }
 
     fn clear_directory_monitor(&self) {
@@ -980,6 +1019,7 @@ impl FolderPane {
         if self.virtual_folder.borrow().is_some() {
             return;
         }
+        let expected_gen = self.search_gen.get();
         let (current_path, show_hidden, sort_by, sort_order, search_query) = {
             let s = self.state.borrow();
             (
@@ -990,38 +1030,61 @@ impl FolderPane {
                 s.search_query.clone(),
             )
         };
-        let Ok(items) = load_directory(
-            &current_path,
-            show_hidden,
-            sort_by,
-            sort_order,
-            &search_query,
-        ) else {
-            return;
-        };
-
-        let (items, groups) = self.prepare_items(items, sort_by, sort_order);
-
-        let same_snapshot = {
-            let prev = self.items_cache.borrow();
-            snapshots_equal(&prev, &items)
-        };
-        if same_snapshot {
-            return;
-        }
-
-        let count = items.len();
-        *self.items_cache.borrow_mut() = items;
-        *self.groups_cache.borrow_mut() = groups;
-        self.folder_is_real.set(true);
-        self.synced_views.set([false; 4]);
-        self.sync_active_view(true);
-        (self.on_selection_changed)(
-            self.id,
-            count,
-            self.get_selected_items().len(),
-            current_path,
-        );
+        let (tx, rx) =
+            mpsc::channel::<Result<Vec<crate::fs_backend::SendFileItem>, std::io::Error>>();
+        let load_path = current_path.clone();
+        let load_query = search_query.clone();
+        std::thread::spawn(move || {
+            let res = crate::fs_backend::load_directory_send(
+                &load_path,
+                show_hidden,
+                sort_by,
+                sort_order,
+                &load_query,
+            );
+            let _ = tx.send(res);
+        });
+        let weak_self = self.self_weak_ref.borrow().clone();
+        let gen_ref = self.search_gen.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+            if gen_ref.get() != expected_gen {
+                return glib::ControlFlow::Break;
+            }
+            match rx.try_recv() {
+                Ok(Ok(send_items)) => {
+                    let items = crate::fs_backend::materialize_send_items(send_items);
+                    if let Some(pane) = weak_self.upgrade() {
+                        if pane.search_gen.get() == expected_gen
+                            && pane.virtual_folder.borrow().is_none()
+                            && pane.state.borrow().current_path == current_path
+                        {
+                            let (items, groups) = pane.prepare_items(items, sort_by, sort_order);
+                            let same_snapshot = {
+                                let prev = pane.items_cache.borrow();
+                                snapshots_equal(&prev, &items)
+                            };
+                            if !same_snapshot {
+                                let count = items.len();
+                                *pane.items_cache.borrow_mut() = items;
+                                *pane.groups_cache.borrow_mut() = groups;
+                                pane.folder_is_real.set(true);
+                                pane.synced_views.set([false; 4]);
+                                pane.sync_active_view(true);
+                                (pane.on_selection_changed)(
+                                    pane.id,
+                                    count,
+                                    pane.get_selected_items().len(),
+                                    current_path.clone(),
+                                );
+                            }
+                        }
+                    }
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            }
+        });
     }
 
     pub fn current_path(&self) -> PathBuf {

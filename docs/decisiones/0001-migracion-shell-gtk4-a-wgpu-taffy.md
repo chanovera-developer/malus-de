@@ -3,7 +3,7 @@
 * **Fecha:** 2026-11-04  
 * **Estado:** Aceptado  
 * **Decisores:** Equipo Malus DE  
-* **Ámbito:** `malus-de-top-bar`, `malus-de-spotlight`, `malus-de-notifications`, `malus-de-dock`
+* **Ámbito:** `malus-de-top-bar`, `malus-de-canopy`, `malus-de-notifications`, `malus-de-dock`
 
 ---
 
@@ -11,7 +11,7 @@
 
 El entorno **Malus DE** tiene como objetivo fundamental recrear la ergonomía, coherencia visual y excelencia de interacción de **macOS** sobre Linux y Wayland.
 
-Hasta la fecha, los componentes de la interfaz de usuario de la shell (`top-bar`, `dock`, `spotlight`, `notifications`) fueron construidos sobre **GTK4** (`gtk4-rs`), **Libadwaita** y **`gtk4-layer-shell`**. Si bien este stack permitió un prototipado inicial rápido, impone barreras arquitectónicas insalvables para la fidelidad estética y el rendimiento buscados:
+Hasta la fecha, los componentes de la interfaz de usuario de la shell (`top-bar`, `dock`, `canopy`, `notifications`) fueron construidos sobre **GTK4** (`gtk4-rs`), **Libadwaita** y **`gtk4-layer-shell`**. Si bien este stack permitió un prototipado inicial rápido, impone barreras arquitectónicas insalvables para la fidelidad estética y el rendimiento buscados:
 
 ### A. La limitación matemática de CSS y el radio de curvatura
 * El diseño de macOS se basa en **superelipses con continuidad de curvatura $G^2$ (squircles)**:
@@ -82,7 +82,7 @@ Se aprueba la **sustitución progresiva de GTK4** en los componentes de la shell
 
 ### Desafíos y Mitigaciones:
 * **Manejo de Eventos de Entrada:** Al no haber un framework de widgets monolítico, los eventos de ratón (hover, click, arrastre) y teclado se despachan contra el árbol de nodos de Taffy mediante detección de colisiones 2D simple (bounding boxes + SDF).
-* **Transición Gradual:** No se reescribirá todo en un solo paso. Se creará un prototipo inicial enfocado en `malus-de-top-bar`, validando la arquitectura antes de migrar el Dock o Spotlight.
+* **Transición Gradual:** No se reescribirá todo en un solo paso. Se creará un prototipo inicial enfocado en `malus-de-top-bar`, validando la arquitectura antes de migrar el Dock o Canopy.
 
 ---
 
@@ -96,6 +96,6 @@ Se aprueba la **sustitución progresiva de GTK4** en los componentes de la shell
    * Integrar layout Flexbox con Taffy: logo Apple, menús de prueba, reloj con `cosmic-text`.
    * Integrar cliente `zbus` para D-Bus Menu.
 3. **Fase 3 (Despliegue a la Shell Completa):**
-   * Migración de `malus-de-spotlight`.
+   * Migración de `malus-de-canopy`.
    * Migración de `malus-de-notifications`.
    * Evaluación de `malus-de-dock` para unificación de shaders con el efecto Genie.

@@ -48,50 +48,215 @@ fn sort_items(items: &mut [FileItem], state: Option<(SortCol, bool)>) {
     });
 }
 
-fn populate_list(
-    list_box: &ListBox,
-    items: &[FileItem],
-    groups: Option<&[String]>,
-    items_ref: &Rc<RefCell<Vec<FileItem>>>,
-    icon_size: i32,
-    widths: [i32; 3],
-    on_navigate: &NavigateCallback,
-) {
-    while let Some(child) = list_box.first_child() {
-        list_box.remove(&child);
+const LIST_INITIAL_BATCH: usize = 160;
+const LIST_SYNC_FIRST_PAINT: usize = 48;
+const LIST_IDLE_CHUNK: usize = 48;
+const LIST_SCROLL_CHUNK: usize = 160;
+
+#[derive(Clone)]
+struct ListPopulateState {
+    list_box: ListBox,
+    scrolled: ScrolledWindow,
+    zebra_bg: DrawingArea,
+    items: Rc<RefCell<Vec<FileItem>>>,
+    groups: Rc<RefCell<Option<Vec<String>>>>,
+    icon_size: Rc<Cell<i32>>,
+    col_widths: ColumnWidths,
+    on_navigate: NavigateCallback,
+    populate_gen: Rc<Cell<u64>>,
+    materialized_count: Rc<Cell<usize>>,
+    target_limit: Rc<Cell<usize>>,
+    idle_running: Rc<Cell<bool>>,
+    last_group_rendered: Rc<RefCell<Option<String>>>,
+    row_images: Rc<RefCell<Vec<(gtk4::Image, usize)>>>,
+    tags_map: Rc<RefCell<std::collections::HashMap<PathBuf, Vec<(String, String)>>>>,
+    pending_thumb_timer: Rc<Cell<Option<glib::SourceId>>>,
+}
+
+impl ListPopulateState {
+    fn append_range(&self, end_exclusive: usize) {
+        let items_guard = self.items.borrow();
+        let groups_guard = self.groups.borrow();
+        let tags_guard = self.tags_map.borrow();
+        let start = self.materialized_count.get();
+        let end = end_exclusive.min(items_guard.len());
+        if start >= end {
+            return;
+        }
+        let icon_px = self.icon_size.get();
+        let widths = self.col_widths.get();
+        let mut last_group = self.last_group_rendered.borrow_mut();
+        let mut row_imgs = self.row_images.borrow_mut();
+
+        for idx in start..end {
+            let item = &items_guard[idx];
+            if let Some(grp) = groups_guard
+                .as_deref()
+                .and_then(|g| g.get(idx))
+                .map(|s| s.as_str())
+            {
+                if last_group.as_deref() != Some(grp) {
+                    *last_group = Some(grp.to_string());
+                    let hdr_lbl = Label::builder()
+                        .label(grp)
+                        .halign(Align::Start)
+                        .css_classes(["branches-list-group-label"])
+                        .build();
+                    let hdr_row = ListBoxRow::builder()
+                        .child(&hdr_lbl)
+                        .selectable(false)
+                        .activatable(false)
+                        .css_classes(["branches-list-group-row"])
+                        .build();
+                    self.list_box.append(&hdr_row);
+                }
+            }
+            let (row, img) = create_list_row(
+                item,
+                self.items.clone(),
+                icon_px,
+                widths,
+                &tags_guard,
+                self.on_navigate.clone(),
+            );
+            unsafe {
+                row.set_data("list_item_idx", idx);
+            }
+            self.list_box.append(&row);
+            row_imgs.push((img, idx));
+        }
+        self.materialized_count.set(end);
     }
-    let tags_map = crate::views::load_tags_map();
-    let mut last_group: Option<&str> = None;
-    for (idx, item) in items.iter().enumerate() {
-        if let Some(grp) = groups.and_then(|g| g.get(idx)).map(|s| s.as_str()) {
-            if last_group != Some(grp) {
-                last_group = Some(grp);
-                let hdr_lbl = Label::builder()
-                    .label(grp)
-                    .halign(Align::Start)
-                    .css_classes(["branches-list-group-label"])
-                    .build();
-                let hdr_row = ListBoxRow::builder()
-                    .child(&hdr_lbl)
-                    .selectable(false)
-                    .activatable(false)
-                    .css_classes(["branches-list-group-row"])
-                    .build();
-                list_box.append(&hdr_row);
+
+    fn request_visible_thumbnails(&self) {
+        let row_imgs = self.row_images.borrow();
+        if row_imgs.is_empty() {
+            return;
+        }
+        let items_guard = self.items.borrow();
+        let icon_px = self.icon_size.get();
+        let vadj = self.scrolled.vadjustment();
+        let scroll_y = vadj.value();
+        let page_h = vadj.page_size().max(600.0);
+        let row_h = (icon_px as f64 + 14.0).max(28.0);
+        let start_idx = ((scroll_y - page_h * 0.5) / row_h).floor().max(0.0) as usize;
+        let end_idx = (((scroll_y + page_h * 1.6) / row_h).ceil().max(0.0) as usize)
+            .min(row_imgs.len());
+
+        for (img, item_idx) in row_imgs.iter().take(end_idx).skip(start_idx) {
+            if let Some(item) = items_guard.get(*item_idx) {
+                crate::views::request_item_image_thumbnail_if_needed(
+                    img,
+                    item,
+                    icon_px,
+                    Some("branches-row-thumb"),
+                );
             }
         }
-        let row = create_list_row(
-            item,
-            items_ref.clone(),
-            icon_size,
-            widths,
-            &tags_map,
-            on_navigate.clone(),
-        );
-        unsafe {
-            row.set_data("list_item_idx", idx);
+    }
+
+    fn schedule_visible_thumbnails(&self) {
+        if let Some(prev) = self.pending_thumb_timer.take() {
+            prev.remove();
         }
-        list_box.append(&row);
+        let st = self.clone();
+        let timer_slot = self.pending_thumb_timer.clone();
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(35), move || {
+            timer_slot.set(None);
+            st.request_visible_thumbnails();
+        });
+        self.pending_thumb_timer.set(Some(id));
+    }
+
+    fn schedule_chunk_pump(&self) {
+        if self.idle_running.get() {
+            return;
+        }
+        let target = self.target_limit.get().min(self.items.borrow().len());
+        if self.materialized_count.get() >= target {
+            return;
+        }
+        self.idle_running.set(true);
+        let gen = self.populate_gen.get();
+        let st = self.clone();
+        glib::idle_add_local(move || {
+            if st.populate_gen.get() != gen {
+                st.idle_running.set(false);
+                return glib::ControlFlow::Break;
+            }
+            let total = st.items.borrow().len();
+            let target = st.target_limit.get().min(total);
+            let curr = st.materialized_count.get();
+            if curr >= target {
+                st.idle_running.set(false);
+                st.zebra_bg.queue_draw();
+                st.schedule_visible_thumbnails();
+                return glib::ControlFlow::Break;
+            }
+            let next_end = (curr + LIST_IDLE_CHUNK).min(target);
+            st.append_range(next_end);
+            if st.materialized_count.get() >= target {
+                st.idle_running.set(false);
+                st.zebra_bg.queue_draw();
+                st.schedule_visible_thumbnails();
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
+    fn reset_and_populate(&self, min_materialize: usize) {
+        let next_gen = self.populate_gen.get().wrapping_add(1);
+        self.populate_gen.set(next_gen);
+        self.idle_running.set(false);
+        if let Some(prev) = self.pending_thumb_timer.take() {
+            prev.remove();
+        }
+        while let Some(child) = self.list_box.first_child() {
+            self.list_box.remove(&child);
+        }
+        self.materialized_count.set(0);
+        *self.last_group_rendered.borrow_mut() = None;
+        self.row_images.borrow_mut().clear();
+        *self.tags_map.borrow_mut() = crate::views::load_tags_map();
+
+        let total = self.items.borrow().len();
+        let target = LIST_INITIAL_BATCH.max(min_materialize).min(total);
+        self.target_limit.set(target);
+
+        let sync_end = LIST_SYNC_FIRST_PAINT.max(min_materialize).min(target);
+        self.append_range(sync_end);
+        self.zebra_bg.queue_draw();
+        self.schedule_visible_thumbnails();
+        self.schedule_chunk_pump();
+    }
+
+    fn ensure_materialized_up_to(&self, count: usize) {
+        let total = self.items.borrow().len();
+        let desired = count.min(total);
+        if desired > self.target_limit.get() {
+            self.target_limit.set(desired);
+        }
+        if self.materialized_count.get() < desired {
+            self.append_range(desired);
+            self.zebra_bg.queue_draw();
+            self.schedule_visible_thumbnails();
+        }
+    }
+
+    fn on_scroll_changed(&self) {
+        self.zebra_bg.queue_draw();
+        let vadj = self.scrolled.vadjustment();
+        let total = self.items.borrow().len();
+        if self.target_limit.get() < total
+            && vadj.value() + vadj.page_size() >= vadj.upper() - 600.0
+        {
+            let next_target = (self.target_limit.get() + LIST_SCROLL_CHUNK).min(total);
+            self.target_limit.set(next_target);
+            self.schedule_chunk_pump();
+        }
+        self.schedule_visible_thumbnails();
     }
 }
 
@@ -157,8 +322,11 @@ pub struct ListView {
     current_folder: Rc<RefCell<Option<PathBuf>>>,
     pending_select_name: Rc<RefCell<Option<String>>>,
     icon_size: Rc<Cell<i32>>,
+    #[allow(dead_code)]
     col_widths: ColumnWidths,
     sort_state: SortState,
+    populate: ListPopulateState,
+    #[allow(dead_code)]
     on_navigate: NavigateCallback,
     #[allow(dead_code)]
     on_selection_changed: SelectionCallback,
@@ -290,37 +458,51 @@ impl ListView {
                     idx += 1;
                 }
             });
-            let zebra_scroll = zebra_bg.clone();
+        }
+
+        let populate = ListPopulateState {
+            list_box: list_box.clone(),
+            scrolled: scrolled.clone(),
+            zebra_bg: zebra_bg.clone(),
+            items: items.clone(),
+            groups: groups.clone(),
+            icon_size: icon_size.clone(),
+            col_widths: col_widths.clone(),
+            on_navigate: on_navigate.clone(),
+            populate_gen: Rc::new(Cell::new(0)),
+            materialized_count: Rc::new(Cell::new(0)),
+            target_limit: Rc::new(Cell::new(0)),
+            idle_running: Rc::new(Cell::new(false)),
+            last_group_rendered: Rc::new(RefCell::new(None)),
+            row_images: Rc::new(RefCell::new(Vec::new())),
+            tags_map: Rc::new(RefCell::new(std::collections::HashMap::new())),
+            pending_thumb_timer: Rc::new(Cell::new(None)),
+        };
+
+        {
+            let pop_scroll = populate.clone();
             scrolled.vadjustment().connect_value_changed(move |_| {
-                zebra_scroll.queue_draw();
+                pop_scroll.on_scroll_changed();
             });
         }
 
         // Reordenar al pulsar el nombre de una columna
-        let icon_size_sort = icon_size.clone();
         let on_sort: Rc<dyn Fn()> = {
             let list_box = list_box.clone();
             let zebra_bg = zebra_bg.clone();
             let items = items.clone();
-            let widths = col_widths.clone();
+            let groups = groups.clone();
             let state = sort_state.clone();
-            let on_nav = on_navigate.clone();
+            let pop_sort = populate.clone();
             Rc::new(move || {
                 let selected = crate::views::list_box_selected_items(&list_box, &items.borrow())
                     .into_iter()
                     .map(|i| i.path)
                     .collect::<Vec<_>>();
                 sort_items(&mut items.borrow_mut(), state.get());
-                let snapshot = items.borrow().clone();
-                populate_list(
-                    &list_box,
-                    &snapshot,
-                    None,
-                    &items,
-                    icon_size_sort.get(),
-                    widths.get(),
-                    &on_nav,
-                );
+                *groups.borrow_mut() = None;
+                crate::views::bump_thumbnail_epoch();
+                pop_sort.reset_and_populate(0);
                 for (idx, item) in items.borrow().iter().enumerate() {
                     if selected.contains(&item.path) {
                         if let Some(row) = row_for_item_index(&list_box, idx) {
@@ -364,6 +546,7 @@ impl ListView {
             icon_size,
             col_widths,
             sort_state,
+            populate,
             on_navigate,
             on_selection_changed,
         }
@@ -414,6 +597,7 @@ impl ListView {
         let Some(idx) = idx else {
             return false;
         };
+        self.populate.ensure_materialized_up_to(idx + 20);
         let Some(row) = row_for_item_index(&self.list_box, idx) else {
             return false;
         };
@@ -441,26 +625,21 @@ impl ListView {
             groups.map(|g| g.to_vec())
         };
         *self.items.borrow_mut() = sorted;
-        *self.groups.borrow_mut() = active_groups.clone();
-        let items = self.items.borrow().clone();
-        let items = &items[..];
+        *self.groups.borrow_mut() = active_groups;
+        let pending_target = self.pending_select_name.borrow_mut().take();
+        let pending_idx = pending_target.as_deref().and_then(|target_name| {
+            self.items
+                .borrow()
+                .iter()
+                .position(|it| it.name == target_name)
+        });
+        self.populate
+            .reset_and_populate(pending_idx.map(|i| i + 16).unwrap_or(0));
 
-        populate_list(
-            &self.list_box,
-            items,
-            active_groups.as_deref(),
-            &self.items,
-            self.icon_size.get(),
-            self.col_widths.get(),
-            &self.on_navigate,
-        );
-
-        if let Some(target_name) = self.pending_select_name.borrow_mut().take() {
-            if let Some(idx) = items.iter().position(|it| it.name == target_name) {
-                if let Some(row) = row_for_item_index(&self.list_box, idx) {
-                    self.list_box.select_row(Some(&row));
-                    row.grab_focus();
-                }
+        if let Some(idx) = pending_idx {
+            if let Some(row) = row_for_item_index(&self.list_box, idx) {
+                self.list_box.select_row(Some(&row));
+                row.grab_focus();
             }
         }
         self.zebra_bg.queue_draw();
@@ -530,29 +709,27 @@ impl ListView {
         let saved_scroll_y = self.scrolled.vadjustment().value();
 
         *self.items.borrow_mut() = sorted;
-        *self.groups.borrow_mut() = active_groups.clone();
-        let snapshot = self.items.borrow().clone();
-
-        populate_list(
-            &self.list_box,
-            &snapshot,
-            active_groups.as_deref(),
-            &self.items,
-            self.icon_size.get(),
-            self.col_widths.get(),
-            &self.on_navigate,
-        );
-
+        *self.groups.borrow_mut() = active_groups;
+        let prev_mat = self.populate.materialized_count.get();
         let pending_name = self.pending_select_name.borrow_mut().take();
-        if let Some(target_name) = pending_name {
-            if let Some(idx) = snapshot.iter().position(|it| it.name == target_name) {
-                if let Some(row) = row_for_item_index(&self.list_box, idx) {
-                    self.list_box.select_row(Some(&row));
-                    row.grab_focus();
-                }
+        let pending_idx = pending_name.as_deref().and_then(|target_name| {
+            self.items
+                .borrow()
+                .iter()
+                .position(|it| it.name == target_name)
+        });
+        let min_mat = prev_mat.max(pending_idx.map(|i| i + 16).unwrap_or(0));
+        self.populate.reset_and_populate(min_mat);
+
+        if let Some(idx) = pending_idx {
+            if let Some(row) = row_for_item_index(&self.list_box, idx) {
+                self.list_box.select_row(Some(&row));
+                row.grab_focus();
             }
         } else if !selected_paths.is_empty() {
-            for (idx, item) in snapshot.iter().enumerate() {
+            let items_ref = self.items.borrow();
+            let limit = self.populate.materialized_count.get().min(items_ref.len());
+            for (idx, item) in items_ref.iter().enumerate().take(limit) {
                 if selected_paths.contains(&item.path) {
                     if let Some(row) = row_for_item_index(&self.list_box, idx) {
                         self.list_box.select_row(Some(&row));
@@ -874,7 +1051,7 @@ fn create_list_row(
     widths: [i32; 3],
     tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
     on_navigate: NavigateCallback,
-) -> ListBoxRow {
+) -> (ListBoxRow, gtk4::Image) {
     let hbox = GtkBox::new(Orientation::Horizontal, 0);
     hbox.add_css_class("branches-list-row-content");
     hbox.set_margin_start(LIST_ROW_INSET_X as i32);
@@ -892,7 +1069,7 @@ fn create_list_row(
     name_box.set_halign(Align::Fill);
     name_box.add_css_class("branches-list-cell");
 
-    let icon = crate::views::create_item_image(item, icon_size, Some("branches-row-thumb"));
+    let icon = crate::views::create_item_image_lazy(item, icon_size, Some("branches-row-thumb"));
     icon.set_size_request(icon_size, icon_size);
     icon.set_halign(Align::Center);
     icon.set_valign(Align::Center);
@@ -1207,7 +1384,7 @@ fn create_list_row(
         row.add_controller(folder_drop);
     }
 
-    row
+    (row, icon)
 }
 
 #[cfg(test)]

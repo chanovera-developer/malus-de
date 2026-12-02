@@ -60,6 +60,12 @@ pub const TAG_CATALOG: [TagDefinition; 7] = [
     },
 ];
 
+pub const DEFAULT_NAMED_TAGS: [(&str, &str); 3] = [
+    ("work", "branches.sidebar.tag_work"),
+    ("home", "branches.sidebar.tag_home"),
+    ("important", "branches.sidebar.tag_important"),
+];
+
 pub fn canonical_tag_id(raw: &str) -> String {
     let norm = raw.trim().to_lowercase();
     match norm.as_str() {
@@ -70,6 +76,9 @@ pub fn canonical_tag_id(raw: &str) -> String {
         "blue" | "azul" => "blue".to_string(),
         "purple" | "púrpura" | "purpura" | "morado" => "purple".to_string(),
         "gray" | "grey" | "gris" => "gray".to_string(),
+        "work" | "trabajo" => "work".to_string(),
+        "home" | "casa" => "home".to_string(),
+        "important" | "importante" => "important".to_string(),
         _ => norm,
     }
 }
@@ -79,10 +88,19 @@ pub fn tag_definition(id_or_name: &str) -> Option<&'static TagDefinition> {
     TAG_CATALOG.iter().find(|t| t.id == cid)
 }
 
+pub fn is_builtin_tag_id(id: &str) -> bool {
+    let cid = canonical_tag_id(id);
+    TAG_CATALOG.iter().any(|t| t.id == cid)
+        || DEFAULT_NAMED_TAGS.iter().any(|(nid, _)| *nid == cid)
+}
+
 pub fn tag_display_label(id_or_name: &str, es: bool) -> String {
-    if let Some(def) = tag_definition(id_or_name) {
-        let lang = if es { Language::Es } else { Language::En };
+    let cid = canonical_tag_id(id_or_name);
+    let lang = if es { Language::Es } else { Language::En };
+    if let Some(def) = TAG_CATALOG.iter().find(|t| t.id == cid) {
         def.label_for(lang).to_string()
+    } else if let Some((_, key)) = DEFAULT_NAMED_TAGS.iter().find(|(nid, _)| *nid == cid) {
+        t_for(lang, key).to_string()
     } else {
         id_or_name.to_string()
     }
@@ -168,6 +186,10 @@ pub fn open_db() -> Result<Connection, rusqlite::Error> {
                 title TEXT NOT NULL,
                 sort_order INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS sidebar_favorites_order (
+                item_key TEXT PRIMARY KEY,
+                position INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS sidebar_hidden_defaults (
                 folder_path TEXT PRIMARY KEY
             );
@@ -175,7 +197,8 @@ pub fn open_db() -> Result<Connection, rusqlite::Error> {
                 tag_id TEXT PRIMARY KEY,
                 custom_label TEXT,
                 color_id TEXT,
-                hidden_in_sidebar INTEGER NOT NULL DEFAULT 0
+                hidden_in_sidebar INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS file_comments (
                 file_path TEXT PRIMARY KEY,
@@ -190,6 +213,10 @@ pub fn open_db() -> Result<Connection, rusqlite::Error> {
         );
         let _ = conn.execute(
             "ALTER TABLE folder_settings ADD COLUMN use_groups INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE tag_settings ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
             [],
         );
 
@@ -657,7 +684,107 @@ pub fn remove_bookmark(conn: &Connection, folder: &Path) -> Result<bool, rusqlit
         "DELETE FROM sidebar_bookmarks WHERE folder_path = ?1",
         params![p_str],
     )?;
+    let _ = conn.execute(
+        "DELETE FROM sidebar_favorites_order WHERE item_key = ?1",
+        params![p_str],
+    );
     Ok(removed > 0)
+}
+
+pub fn get_favorites_order(conn: &Connection) -> Vec<String> {
+    let mut stmt = match conn.prepare(
+        "SELECT item_key FROM sidebar_favorites_order ORDER BY position ASC, rowid ASC",
+    ) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    stmt.query_map([], |row| row.get::<_, String>(0))
+        .map(|iter| iter.flatten().collect())
+        .unwrap_or_default()
+}
+
+pub fn save_favorites_order(
+    conn: &mut Connection,
+    keys: &[String],
+) -> Result<(), rusqlite::Error> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM sidebar_favorites_order", [])?;
+    for (idx, key) in keys.iter().enumerate() {
+        tx.execute(
+            "INSERT OR REPLACE INTO sidebar_favorites_order (item_key, position) VALUES (?1, ?2)",
+            params![key, idx as i64],
+        )?;
+    }
+    tx.commit()
+}
+
+/// Inserta o reubica `key` dentro de `current_keys` en el índice visual `insert_index`.
+pub fn insert_or_move_favorite_key(
+    current_keys: &[String],
+    key: &str,
+    insert_index: usize,
+) -> Vec<String> {
+    let mut next: Vec<String> = Vec::with_capacity(current_keys.len() + 1);
+    let mut adjusted_index = insert_index.min(current_keys.len());
+    for (idx, existing) in current_keys.iter().enumerate() {
+        if existing == key {
+            if idx < adjusted_index {
+                adjusted_index = adjusted_index.saturating_sub(1);
+            }
+        } else {
+            next.push(existing.clone());
+        }
+    }
+    let pos = adjusted_index.min(next.len());
+    next.insert(pos, key.to_string());
+    next
+}
+
+/// Reordena un elemento de Favoritos de `from_index` a `to_index`.
+pub fn move_favorite_item(
+    current_keys: &[String],
+    from_index: usize,
+    to_index: usize,
+) -> Vec<String> {
+    if current_keys.is_empty() || from_index >= current_keys.len() {
+        return current_keys.to_vec();
+    }
+    let mut next = current_keys.to_vec();
+    let item = next.remove(from_index);
+    let clamped = to_index.min(next.len());
+    next.insert(clamped, item);
+    next
+}
+
+/// Ancla una carpeta dentro de Favoritos en la posición exacta `insert_index`
+/// (rehabilitándola si era un favorito predeterminado oculto, o guardándola como favorito personalizado).
+pub fn pin_favorite_at(
+    conn: &mut Connection,
+    folder: &Path,
+    title: Option<&str>,
+    insert_index: usize,
+    visible_keys: &[String],
+    builtin_favorite_paths: &[PathBuf],
+) -> Result<bool, rusqlite::Error> {
+    let is_builtin = builtin_favorite_paths.iter().any(|p| p == folder);
+    let unhid = unhide_sidebar_path(conn, folder).unwrap_or(false);
+    let added = if is_builtin {
+        unhid
+    } else {
+        add_bookmark(conn, folder, title)?
+    };
+    let key = folder.to_string_lossy().into_owned();
+    let already_visible = visible_keys.iter().any(|k| k == &key);
+    let merged_order = insert_or_move_favorite_key(visible_keys, &key, insert_index);
+    // Conservar claves ocultas previamente ordenadas al final para no perder su posición si se reactivan.
+    let mut final_order = merged_order;
+    for prev_key in get_favorites_order(conn) {
+        if !final_order.iter().any(|k| k == &prev_key) {
+            final_order.push(prev_key);
+        }
+    }
+    save_favorites_order(conn, &final_order)?;
+    Ok(added || unhid || already_visible || final_order.iter().any(|k| k == &key))
 }
 
 pub fn get_hidden_sidebar_paths(conn: &Connection) -> std::collections::HashSet<PathBuf> {
@@ -719,7 +846,7 @@ pub fn get_tag_metadata(conn: &Connection, tag_id: &str, es: bool) -> TagMetadat
     let default_color = if tag_definition(&cid).is_some() {
         cid.clone()
     } else {
-        "gray".to_string()
+        "none".to_string()
     };
 
     let row = conn
@@ -762,18 +889,107 @@ pub fn tag_effective_label(conn: &Connection, tag_id: &str, es: bool) -> String 
     get_tag_metadata(conn, tag_id, es).label
 }
 
+fn is_tag_deleted(conn: &Connection, tag_id: &str) -> bool {
+    conn.query_row(
+        "SELECT COALESCE(deleted, 0) FROM tag_settings WHERE tag_id = ?1",
+        params![tag_id],
+        |r| Ok(r.get::<_, i64>(0)? != 0),
+    )
+    .unwrap_or(false)
+}
+
+/// Devuelve todas las etiquetas activas configuradas (7 colores base + Trabajo/Casa/Importante + personalizadas).
+pub fn get_all_configured_tags(conn: &Connection, es: bool) -> Vec<TagMetadata> {
+    let mut result: Vec<TagMetadata> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for def in TAG_CATALOG.iter() {
+        if !is_tag_deleted(conn, def.id) && seen.insert(def.id.to_string()) {
+            result.push(get_tag_metadata(conn, def.id, es));
+        }
+    }
+    for (nid, _) in DEFAULT_NAMED_TAGS.iter() {
+        if !is_tag_deleted(conn, nid) && seen.insert((*nid).to_string()) {
+            result.push(get_tag_metadata(conn, nid, es));
+        }
+    }
+
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT tag_id FROM tag_settings WHERE COALESCE(deleted, 0) = 0 ORDER BY rowid ASC",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+            for tid in rows.flatten() {
+                let cid = canonical_tag_id(&tid);
+                if !cid.is_empty() && seen.insert(cid.clone()) {
+                    result.push(get_tag_metadata(conn, &cid, es));
+                }
+            }
+        }
+    }
+
+    result
+}
+
 pub fn get_all_sidebar_tags(conn: &Connection, es: bool) -> Vec<TagMetadata> {
-    TAG_CATALOG
-        .iter()
-        .map(|def| get_tag_metadata(conn, def.id, es))
+    get_all_configured_tags(conn, es)
+        .into_iter()
         .filter(|meta| !meta.hidden_in_sidebar)
         .collect()
 }
 
+/// Crea una nueva etiqueta personalizada en `tag_settings` (o reactiva si existía borrada) y devuelve su `tag_id`.
+pub fn create_custom_tag(
+    conn: &Connection,
+    label: &str,
+    color_id: &str,
+) -> Result<String, rusqlite::Error> {
+    let clean_label = label.trim();
+    let base_slug: String = clean_label
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    let base_id = if base_slug.is_empty() {
+        "custom-tag".to_string()
+    } else {
+        base_slug
+    };
+
+    let existing_ids: std::collections::HashSet<String> = get_all_configured_tags(conn, true)
+        .into_iter()
+        .map(|m| m.tag_id)
+        .collect();
+    let mut candidate = base_id.clone();
+    let mut suffix = 2usize;
+    while existing_ids.contains(&candidate) {
+        candidate = format!("{base_id}-{suffix}");
+        suffix += 1;
+    }
+
+    let clean_color = if color_id == "none" {
+        "none".to_string()
+    } else {
+        canonical_tag_id(color_id)
+    };
+    conn.execute(
+        "INSERT INTO tag_settings (tag_id, custom_label, color_id, hidden_in_sidebar, deleted)
+         VALUES (?1, ?2, ?3, 0, 0)
+         ON CONFLICT(tag_id) DO UPDATE SET
+             custom_label = excluded.custom_label,
+             color_id = excluded.color_id,
+             hidden_in_sidebar = 0,
+             deleted = 0",
+        params![candidate, clean_label, clean_color],
+    )?;
+    Ok(candidate)
+}
+
 pub fn get_hidden_sidebar_tags(conn: &Connection) -> Vec<String> {
-    let mut stmt = match conn
-        .prepare("SELECT tag_id FROM tag_settings WHERE hidden_in_sidebar != 0")
-    {
+    let mut stmt = match conn.prepare(
+        "SELECT tag_id FROM tag_settings WHERE hidden_in_sidebar != 0 AND COALESCE(deleted, 0) = 0",
+    ) {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
@@ -789,8 +1005,8 @@ pub fn set_tag_hidden_in_sidebar(
 ) -> Result<(), rusqlite::Error> {
     let cid = canonical_tag_id(tag_id);
     conn.execute(
-        "INSERT INTO tag_settings (tag_id, hidden_in_sidebar)
-         VALUES (?1, ?2)
+        "INSERT INTO tag_settings (tag_id, hidden_in_sidebar, deleted)
+         VALUES (?1, ?2, 0)
          ON CONFLICT(tag_id) DO UPDATE SET hidden_in_sidebar = excluded.hidden_in_sidebar",
         params![cid, if hidden { 1 } else { 0 }],
     )?;
@@ -799,7 +1015,7 @@ pub fn set_tag_hidden_in_sidebar(
 
 pub fn restore_all_hidden_sidebar_tags(conn: &Connection) -> Result<usize, rusqlite::Error> {
     conn.execute(
-        "UPDATE tag_settings SET hidden_in_sidebar = 0 WHERE hidden_in_sidebar != 0",
+        "UPDATE tag_settings SET hidden_in_sidebar = 0 WHERE hidden_in_sidebar != 0 AND COALESCE(deleted, 0) = 0",
         [],
     )
 }
@@ -815,8 +1031,8 @@ pub fn rename_tag(
     }
     let cid = canonical_tag_id(tag_id);
     conn.execute(
-        "INSERT INTO tag_settings (tag_id, custom_label)
-         VALUES (?1, ?2)
+        "INSERT INTO tag_settings (tag_id, custom_label, deleted)
+         VALUES (?1, ?2, 0)
          ON CONFLICT(tag_id) DO UPDATE SET custom_label = excluded.custom_label",
         params![cid, clean],
     )?;
@@ -835,15 +1051,15 @@ pub fn set_tag_color(
         canonical_tag_id(color_id)
     };
     conn.execute(
-        "INSERT INTO tag_settings (tag_id, color_id)
-         VALUES (?1, ?2)
+        "INSERT INTO tag_settings (tag_id, color_id, deleted)
+         VALUES (?1, ?2, 0)
          ON CONFLICT(tag_id) DO UPDATE SET color_id = excluded.color_id",
         params![cid, clean_color],
     )?;
     Ok(())
 }
 
-/// Elimina por completo una etiqueta de todos los archivos y la oculta de la barra lateral.
+/// Elimina por completo una etiqueta de todos los archivos y de la lista de etiquetas.
 pub fn delete_tag_globally(conn: &Connection, tag_id: &str) -> Result<usize, rusqlite::Error> {
     let cid = canonical_tag_id(tag_id);
     let affected_paths: Vec<PathBuf> = get_files_by_tag(conn, &cid);
@@ -854,15 +1070,20 @@ pub fn delete_tag_globally(conn: &Connection, tag_id: &str) -> Result<usize, rus
     for path in affected_paths {
         sync_xattr_tags(conn, &path);
     }
-    conn.execute(
-        "INSERT INTO tag_settings (tag_id, custom_label, color_id, hidden_in_sidebar)
-         VALUES (?1, NULL, NULL, 1)
-         ON CONFLICT(tag_id) DO UPDATE SET
-             custom_label = NULL,
-             color_id = NULL,
-             hidden_in_sidebar = 1",
-        params![cid],
-    )?;
+    if is_builtin_tag_id(&cid) {
+        conn.execute(
+            "INSERT INTO tag_settings (tag_id, custom_label, color_id, hidden_in_sidebar, deleted)
+             VALUES (?1, NULL, NULL, 1, 1)
+             ON CONFLICT(tag_id) DO UPDATE SET
+                 custom_label = NULL,
+                 color_id = NULL,
+                 hidden_in_sidebar = 1,
+                 deleted = 1",
+            params![cid],
+        )?;
+    } else {
+        conn.execute("DELETE FROM tag_settings WHERE tag_id = ?1", params![cid])?;
+    }
     Ok(deleted)
 }
 
@@ -977,6 +1198,15 @@ pub fn rename_item_metadata(
              END
              WHERE folder_path = ?1 OR folder_path LIKE ?4",
             params![old_base, new_base, prefix_len, child_like, old_leaf, new_leaf],
+        );
+        let _ = tx.execute(
+            "UPDATE OR REPLACE sidebar_favorites_order
+             SET item_key = CASE
+                 WHEN item_key = ?1 THEN ?2
+                 ELSE ?2 || substr(item_key, ?3 + 1)
+             END
+             WHERE item_key = ?1 OR item_key LIKE ?4",
+            params![old_base, new_base, prefix_len, child_like],
         );
     }
 
@@ -1222,7 +1452,8 @@ mod tests {
                 tag_id TEXT PRIMARY KEY,
                 custom_label TEXT,
                 color_id TEXT,
-                hidden_in_sidebar INTEGER NOT NULL DEFAULT 0
+                hidden_in_sidebar INTEGER NOT NULL DEFAULT 0,
+                deleted INTEGER NOT NULL DEFAULT 0
             );",
         )
         .unwrap();
@@ -1243,10 +1474,17 @@ mod tests {
         super::restore_all_hidden_sidebar_tags(&conn).unwrap();
         assert!(super::get_hidden_sidebar_tags(&conn).is_empty());
 
+        let custom_id = super::create_custom_tag(&conn, "Proyecto X", "blue").unwrap();
+        assert!(super::get_all_configured_tags(&conn, true)
+            .iter()
+            .any(|t| t.tag_id == custom_id && t.label == "Proyecto X" && t.color_id == "blue"));
+
         let deleted = super::delete_tag_globally(&conn, "red").unwrap();
         assert_eq!(deleted, 1);
         assert!(get_file_tags(&conn, &sample).is_empty());
-        assert_eq!(super::get_hidden_sidebar_tags(&conn), vec!["red".to_string()]);
+        assert!(!super::get_all_configured_tags(&conn, true)
+            .iter()
+            .any(|t| t.tag_id == "red"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
@@ -1269,5 +1507,69 @@ mod tests {
         assert!(super::get_use_groups(&conn, &dir));
         super::set_use_groups(&conn, &dir, false).unwrap();
         assert!(!super::get_use_groups(&conn, &dir));
+    }
+
+    #[test]
+    fn favorites_order_and_pin_at_position_roundtrip() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sidebar_bookmarks (
+                folder_path TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE sidebar_favorites_order (
+                item_key TEXT PRIMARY KEY,
+                position INTEGER NOT NULL
+            );
+            CREATE TABLE sidebar_hidden_defaults (
+                folder_path TEXT PRIMARY KEY
+            );",
+        )
+        .unwrap();
+
+        let visible = vec![
+            "@applications".to_string(),
+            "/home/u/Desktop".to_string(),
+            "/home/u/Documents".to_string(),
+            "/home/u/Downloads".to_string(),
+        ];
+        let builtins = vec![
+            std::path::PathBuf::from("/home/u/Desktop"),
+            std::path::PathBuf::from("/home/u/Documents"),
+            std::path::PathBuf::from("/home/u/Downloads"),
+        ];
+
+        // Pin custom folder right between Documents (2) and Downloads (3)
+        let custom = Path::new("/home/u/Downloads/carpeta sin titulo");
+        assert!(
+            super::pin_favorite_at(&mut conn, custom, None, 3, &visible, &builtins).unwrap()
+        );
+        let order = super::get_favorites_order(&conn);
+        assert_eq!(
+            order,
+            vec![
+                "@applications",
+                "/home/u/Desktop",
+                "/home/u/Documents",
+                "/home/u/Downloads/carpeta sin titulo",
+                "/home/u/Downloads",
+            ]
+        );
+        assert!(super::is_bookmark(&conn, custom));
+
+        // Reorder custom folder up to index 1 (below Applications)
+        let moved = super::move_favorite_item(&order, 3, 1);
+        super::save_favorites_order(&mut conn, &moved).unwrap();
+        assert_eq!(
+            super::get_favorites_order(&conn),
+            vec![
+                "@applications",
+                "/home/u/Downloads/carpeta sin titulo",
+                "/home/u/Desktop",
+                "/home/u/Documents",
+                "/home/u/Downloads",
+            ]
+        );
     }
 }

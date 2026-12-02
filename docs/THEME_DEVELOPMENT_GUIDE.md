@@ -10,7 +10,7 @@ Malus DE adopta una arquitectura de tematización modular inspirada en macOS (Aq
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │                   Entorno Malus DE Shell                       │
-│  (Top Bar, Centro de Control, Dock, Spotlight, Notificaciones) │
+│  (Top Bar, Centro de Control, Dock, Canopy, Notificaciones) │
 ├────────────────────────────────────────────────────────────────┤
 │                    Portal de Configuración                     │
 │  (GSettings / D-Bus / keyfile / GTK settings.ini / Libadwaita) │
@@ -155,7 +155,7 @@ Al alternar entre Modo Claro y Modo Oscuro desde Malus DE, los cambios se limita
    );
    ```
 4. **Bus IPC del Compositor:**
-   Transmisión de `IpcMessage::ThemeChanged { theme_name, is_dark }` a todos los demonios en ejecución (Dock, Settings, Spotlight).
+   Transmisión de `IpcMessage::ThemeChanged { theme_name, is_dark }` a todos los demonios en ejecución (Dock, Settings, Canopy).
 
 Malus DE no escribe en `~/.config/gtk-3.0`, `~/.config/gtk-4.0` ni cambia el valor DConf de GNOME. Las preferencias y transparencias GTK se aplican mediante `XDG_CONFIG_HOME=~/.config/malus-de` en la sesión de Malus. El lanzador no propaga `XDG_CONFIG_HOME`, `GSETTINGS_BACKEND` o `GTK_USE_PORTAL` al entorno global de activación D-Bus/systemd; solo publica las variables de display necesarias para iniciar aplicaciones en el compositor Malus.
 

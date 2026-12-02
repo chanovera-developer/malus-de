@@ -4,7 +4,7 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
-## [2026-11-20] — Enlace Global en Vivo de «Liquid Glass» con Menús, Branches, Ajustes, Dock y Spotlight
+## [2026-11-20] — Enlace Global en Vivo de «Liquid Glass» con Menús, Branches, Ajustes, Dock y Canopy
 
 Se enlaza el deslizador de transparencia **Liquid Glass** de `Ajustes → Aspecto` (`~/.config/malus-de/appearance-settings.toml`) con todas las superficies translúcidas del entorno de escritorio y el mensaje IPC `IpcMessage::LiquidGlassOpacityChanged`.
 
@@ -21,8 +21,8 @@ Se enlaza el deslizador de transparencia **Liquid Glass** de `Ajustes → Aspect
   - Escucha `LiquidGlassOpacityChanged` y actualiza al instante `.dock-container`, el SVG translúcido de los popovers del Dock y el contenedor squircle del App Switcher.
 - **Top Bar, Centro de Control, Escritorio, Notificaciones y Diálogos ([`crates/top-bar/src/main.rs`](../crates/top-bar/src/main.rs), [`crates/render/src/luminance.rs`](../crates/render/src/luminance.rs), [`crates/wallpaper/src/main.rs`](../crates/wallpaper/src/main.rs), [`crates/notifications/src/main.rs`](../crates/notifications/src/main.rs), [`crates/dialogs/src/lib.rs`](../crates/dialogs/src/lib.rs))**:
   - Enlazados los menús desplegables de la barra superior, el Centro de Control, los menús contextuales del escritorio, los banners de notificación y las tarjetas de confirmación del sistema.
-- **Spotlight, Snap Layouts, Captura de Pantalla y Exposé en el Compositor ([`crates/compositor/src/spotlight_visual.rs`](../crates/compositor/src/spotlight_visual.rs), [`snap_layouts.rs`](../crates/compositor/src/snap_layouts.rs), [`screenshot_ui.rs`](../crates/compositor/src/screenshot_ui.rs), [`expose.rs`](../crates/compositor/src/expose.rs), [`state.rs`](../crates/compositor/src/state.rs))**:
-  - El cuerpo y botones Liquid Glass de Spotlight, el menú flotante de Snap Layouts, la barra y menú de Captura de Pantalla y la barra superior de espacios de Exposé escalan su transparencia de forma reactiva.
+- **Canopy, Snap Layouts, Captura de Pantalla y Exposé en el Compositor ([`crates/compositor/src/canopy_visual.rs`](../crates/compositor/src/canopy_visual.rs), [`snap_layouts.rs`](../crates/compositor/src/snap_layouts.rs), [`screenshot_ui.rs`](../crates/compositor/src/screenshot_ui.rs), [`expose.rs`](../crates/compositor/src/expose.rs), [`state.rs`](../crates/compositor/src/state.rs))**:
+  - El cuerpo y botones Liquid Glass de Canopy, el menú flotante de Snap Layouts, la barra y menú de Captura de Pantalla y la barra superior de espacios de Exposé escalan su transparencia de forma reactiva.
 
 ---
 
@@ -247,7 +247,7 @@ Se implementa el panel completo de **Bluetooth** en `malus-de-settings` siguiend
 
 ## [2026-11-19] — Alineación Superior de Secciones, Radio Concétrico y Navegación Branches (`malus-de-settings`)
 
-- **Radio de secciones unificado (calibrado para superelipse):** ajustado el `border-radius` de las tarjetas agrupadas (`.macos-group-card`, `.macos-canvas-card`, `.spotlight-list-card`) a `10px` y calibradas las constantes Squircle (`n = 4.2`) en [`wifi_pane.rs`](../crates/settings/src/wifi_pane.rs) (`WIFI_CARD_SQUIRCLE_RADIUS = 19.0`, `WIFI_BUTTON_SQUIRCLE_RADIUS = 11.5`, `WIFI_BADGE_SQUIRCLE_RADIUS = 15.0`) para igualar la profundidad visual de esquina (`~2.9 px`) de las secciones de la barra lateral (`border-radius: 10px`).
+- **Radio de secciones unificado (calibrado para superelipse):** ajustado el `border-radius` de las tarjetas agrupadas (`.macos-group-card`, `.macos-canvas-card`, `.canopy-list-card`) a `10px` y calibradas las constantes Squircle (`n = 4.2`) en [`wifi_pane.rs`](../crates/settings/src/wifi_pane.rs) (`WIFI_CARD_SQUIRCLE_RADIUS = 19.0`, `WIFI_BUTTON_SQUIRCLE_RADIUS = 11.5`, `WIFI_BADGE_SQUIRCLE_RADIUS = 15.0`) para igualar la profundidad visual de esquina (`~2.9 px`) de las secciones de la barra lateral (`border-radius: 10px`).
 - **Alineación superior sin estiramiento:** fijado `valign(Align::Start)` y `vexpand(false)` en `wrap_squircle_card`, en el contenedor principal `pane` y en cada sección individual. Las secciones ahora conservan estrictamente su altura natural según el contenido y se alinean al inicio sin estirarse ni encogerse al poblarse las listas de redes.
 - **Botones Atrás/Adelante estilo Branches:** rediseñado el grupo de navegación en [`main.rs`](../crates/settings/src/main.rs) con la cápsula Liquid Glass de Branches (`.branches-toolbar-pill .branches-nav-group`), iconos `go-previous-symbolic` / `go-next-symbolic`, divisor vertical `.branches-pill-divider`, y conectado un controlador de historial reactivo que gestiona la sensibilidad y navegación hacia atrás y adelante entre paneles.
 - Validación: `cargo check --offline --workspace --all-targets` (**0 warnings**), `cargo test --offline -p malus-de-settings` (**5 passed; 0 failed**).
@@ -354,7 +354,7 @@ Resuelto el fallo por el cual desconectar el monitor principal provocaba que la 
   - Precarga automática al cambiar de selección en el explorador (`prefetch_item` en [`app_window.rs`](../crates/branches/src/app_window.rs#L1019-L1023)) y de vecinos `←`/`→` (`prefetch_neighbors`) para montar la imagen desde el fotograma `0` al pulsar `Espacio`.
 
 ### 3. Actualización de ADR 0006 y Validación
-- Actualizado [`0006-branches-pendiente.md`](decisiones/0006-branches-pendiente.md) reflejando los 8 bloques completados y acotando los puntos menores de seguimiento (`GroupBy` visual, resaltado sintáctico en Quick Look, consulta directa a `malus-de-spotlight`, app independiente `Preview` en ADR 0007 y despliegue en sistema).
+- Actualizado [`0006-branches-pendiente.md`](decisiones/0006-branches-pendiente.md) reflejando los 8 bloques completados y acotando los puntos menores de seguimiento (`GroupBy` visual, resaltado sintáctico en Quick Look, consulta directa a `malus-de-canopy`, app independiente `Preview` en ADR 0007 y despliegue en sistema).
 - `cargo test --offline -p malus-de-branches`: **53 passed; 0 failed**.
 - `cargo test --offline -p malus-de-compositor quick_look_and_preview_windows_skip_black_hole_close_effect`: **1 passed; 0 failed** (`83 filtered out`).
 - `cargo check --offline --workspace --all-targets`: **0 warnings** en todo el workspace.
@@ -415,7 +415,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
 ### 2. Eliminación Completa de Warnings de Compilación en el Workspace (`Cargo 1.100.0`)
 - **Limpieza de dependencias no utilizadas (`cargo::unused_workspace_dependencies` / `cargo::unused_dependencies`):**
   - Retirada `malus-de-render` de `[workspace.dependencies]` en [`Cargo.toml`](../Cargo.toml) (se mantiene como miembro activo en `[workspace.members]`).
-  - Eliminadas dependencias declaradas pero sin uso en `crates/common`, `crates/compositor`, `crates/screenshot`, `crates/session-lock`, `crates/spotlight`, `crates/branches`, `crates/dock` y `crates/settings`, actualizando [`Cargo.lock`](../Cargo.lock).
+  - Eliminadas dependencias declaradas pero sin uso en `crates/common`, `crates/compositor`, `crates/screenshot`, `crates/session-lock`, `crates/canopy`, `crates/branches`, `crates/dock` y `crates/settings`, actualizando [`Cargo.lock`](../Cargo.lock).
 - **Prueba unitaria dormida ([`fs_backend.rs`](../crates/branches/src/fs_backend.rs)):** Añadido `#[test]` faltante en `split_desktop_exec_args_handles_quotes_and_escapes`, eliminando el *warning* de código muerto e incorporando el caso a la batería de pruebas.
 
 ### 3. Planificación de Aplicación de Vista Previa (`ADR 0007`)
@@ -443,7 +443,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
 - **Altura fija y alineación izquierda de secciones (`build_sidebar_nav_button`):** Eliminado el `vexpand`/`hexpand` que se propagaba desde los iconos internos (y hacía estirarse/centrarse las filas al redimensionar la ventana), fijando `SIDEBAR_ROW_HEIGHT = 32`, `valign(Align::Start)` y contenido alineado estrictamente a la izquierda.
 
 ### 3. Reemplazo de Emojis por Glifos del Sistema (`-symbolic`)
-- Retirados todos los emojis de la interfaz en [`crates/settings/src/main.rs`](../crates/settings/src/main.rs) (barra lateral sin cajas de fondo usando iconos `16 px` `.settings-sidebar-icon`, tarjetas de tema con `make_system_glyph_badge`, selector Claro/Oscuro con `weather-clear-symbolic` / `weather-clear-night-symbolic`, *Acerca de este equipo*, Dock, Spotlight, Pantallas, Teclado y Fondo de pantalla).
+- Retirados todos los emojis de la interfaz en [`crates/settings/src/main.rs`](../crates/settings/src/main.rs) (barra lateral sin cajas de fondo usando iconos `16 px` `.settings-sidebar-icon`, tarjetas de tema con `make_system_glyph_badge`, selector Claro/Oscuro con `weather-clear-symbolic` / `weather-clear-night-symbolic`, *Acerca de este equipo*, Dock, Canopy, Pantallas, Teclado y Fondo de pantalla).
 
 ### 4. Validación
 - `cargo check --offline -p malus-de-settings --all-targets`: **0 warnings**, código de salida `0`.
@@ -533,7 +533,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
   - Atenuación `.branches-cut-item` (`opacity: 0.5`) para elementos cortados y acciones `"Copiar"`, `"Cortar"`, `"Pegar"` y `"Pegar en carpeta"` en menú de ventana, menús contextuales de archivos/carpetas y fondo de vistas.
 - **Atajos `Command` (`Super`/`Meta`) y `Ctrl` + Liberación de `Command+V` ([`app_window.rs`](../crates/branches/src/app_window.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs)):**
   - Activados `Command+C / X / V` (`SUPER_MASK | META_MASK`) y `Ctrl+C / X / V` en Branches cuando no hay un campo de texto enfocado.
-  - Retirada la intercepción global de `Super+V` (`ToggleClipboardHistory`) en los backends DRM y Winit del compositor para que `Command+V` llegue a las aplicaciones (el historial del portapapeles continúa disponible en Spotlight `⌘4`).
+  - Retirada la intercepción global de `Super+V` (`ToggleClipboardHistory`) en los backends DRM y Winit del compositor para que `Command+V` llegue a las aplicaciones (el historial del portapapeles continúa disponible en Canopy `⌘4`).
 
 ### 3. Validación
 - `cargo test --offline -p malus-de-branches -p malus-de-compositor`: **34 passed** en Branches (`0 failed`) y **81 passed** en el compositor (`0 failed`).
@@ -732,7 +732,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
 
 ---
 
-## [2026-11-17] — Ejecución y Accesos Directos de Aplicaciones en Escritorio desde Branches y Spotlight
+## [2026-11-17] — Ejecución y Accesos Directos de Aplicaciones en Escritorio desde Branches y Canopy
 
 ### 1. Lanzamiento Robusto de Aplicaciones `.desktop` (`crates/common`, `crates/branches`, `crates/wallpaper`)
 * **Ejecución unificada ([`apps.rs`](../crates/common/src/apps.rs), [`fs_backend.rs`](../crates/branches/src/fs_backend.rs), [`wallpaper/src/main.rs`](../crates/wallpaper/src/main.rs)):**
@@ -740,18 +740,18 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
   * En [`icon_view.rs`](../crates/branches/src/views/icon_view.rs) y [`list_view.rs`](../crates/branches/src/views/list_view.rs), el doble clic (`n_press >= 2`) reclama la secuencia antes de llamar a `open_file(&path)` y `launch_desktop_file` usa `gio::DesktopAppInfo::from_filename` como respaldo (útil para apps `DBusActivatable=true` o Flatpak).
   * En [`wallpaper/src/main.rs`](../crates/wallpaper/src/main.rs), `launch_file` ejecuta entradas `.desktop` directamente como aplicaciones y `build_desktop_item_data` resuelve su nombre localizado e icono real mediante `resolve_desktop_app_gicon`.
 
-### 2. Enlaces Simbólicos al Arrastrar desde «Aplicaciones» y «Spotlight» al Escritorio (`crates/common`, `crates/branches`, `crates/compositor`, `crates/wallpaper`)
+### 2. Enlaces Simbólicos al Arrastrar desde «Aplicaciones» y «Canopy» al Escritorio (`crates/common`, `crates/branches`, `crates/compositor`, `crates/wallpaper`)
 * **Desde Branches → Escritorio / carpetas ([`apps.rs`](../crates/common/src/apps.rs), [`operations.rs`](../crates/branches/src/operations.rs), [`icon_view.rs`](../crates/branches/src/views/icon_view.rs), [`wallpaper/src/main.rs`](../crates/wallpaper/src/main.rs)):**
   * Añadido `is_application_desktop_file` en `malus-de-common`: al arrastrar aplicaciones desde la carpeta virtual **Aplicaciones** hacia el **Escritorio** (o carpetas en Branches), se crea un enlace simbólico `.desktop` en destino manteniendo el icono original visible en **Aplicaciones**.
-* **Desde Spotlight → Escritorio ([`ipc.rs`](../crates/common/src/ipc.rs), [`spotlight_visual.rs`](../crates/compositor/src/spotlight_visual.rs), [`state.rs`](../crates/compositor/src/state.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs), [`wallpaper/src/main.rs`](../crates/wallpaper/src/main.rs)):**
-  * Añadido `SpotlightPointerReleaseOutcome::CreateDesktopShortcut` al soltar una aplicación fuera de la tarjeta de Spotlight y fuera del Dock, validando en `MalusState::handle_spotlight_pointer_release` que el punto de suelta no esté cubierto por otra ventana (`element_under(drop_loc).is_none()`) ni en la franja superior (`local_y >= 36.0`) antes de emitir `IpcMessage::CreateDesktopAppShortcut`.
+* **Desde Canopy → Escritorio ([`ipc.rs`](../crates/common/src/ipc.rs), [`canopy_visual.rs`](../crates/compositor/src/canopy_visual.rs), [`state.rs`](../crates/compositor/src/state.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs), [`wallpaper/src/main.rs`](../crates/wallpaper/src/main.rs)):**
+  * Añadido `CanopyPointerReleaseOutcome::CreateDesktopShortcut` al soltar una aplicación fuera de la tarjeta de Canopy y fuera del Dock, validando en `MalusState::handle_canopy_pointer_release` que el punto de suelta no esté cubierto por otra ventana (`element_under(drop_loc).is_none()`) ni en la franja superior (`local_y >= 36.0`) antes de emitir `IpcMessage::CreateDesktopAppShortcut`.
   * El receptor IPC de `malus-de-wallpaper` crea el enlace simbólico en `~/Escritorio` en las coordenadas soltadas (respetando `snap_to_grid`) y dibuja el acceso directo de forma incremental.
 
 ### 3. Validación
 * `cargo check --manifest-path /home/cristian/Proyectos/malus-de/Cargo.toml --workspace`: compilación completa sin errores (`exit 0`).
 * `cargo test --manifest-path /home/cristian/Proyectos/malus-de/Cargo.toml -p malus-de-compositor -p malus-de-wallpaper -p malus-de-branches`:
   * `malus-de-branches`: **23 passed; 0 failed** (`split_desktop_exec_args_handles_quotes_and_escapes`, `read_desktop_launch_metadata_detects_terminal_and_path`).
-  * `malus-de-compositor`: **72 passed; 0 failed** (`spotlight_dragging_app_onto_dock_returns_pin_outcome` con cobertura de suelta en escritorio).
+  * `malus-de-compositor`: **72 passed; 0 failed** (`canopy_dragging_app_onto_dock_returns_pin_outcome` con cobertura de suelta en escritorio).
   * `malus-de-wallpaper`: **18 passed; 0 failed**.
 * `cargo test --manifest-path /home/cristian/Proyectos/malus-de/Cargo.toml -p malus-de-common parse_desktop_file_respects_nodisplay_and_builds_dock_app`: **1 passed; 0 failed**.
 
@@ -775,7 +775,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
   * Añadido `CachedDndIcon` (`MemoryRenderBuffer`) en `MalusState` (`capture_dnd_icon_cache` y `build_cached_dnd_fallback`) integrado en `tracker_elements` y ciclo de daño DRM para sostener la miniatura de arrastre durante `dnd_drop_hold` tras `dnd_finished` (nota: queda pendiente de validación adicional en sesión si persiste algún parpadeo visual).
 
 ### 3. Separación de «Antigravity» y «Antigravity IDE» en el Wrapper (`scripts`, `crates/common`, `crates/compositor`, `crates/dock`, `crates/branches`)
-* Exportación de `MALUS_IDE_BIN` desde [`spotlight_visual.rs`](../crates/compositor/src/spotlight_visual.rs), [`dock/src/main.rs`](../crates/dock/src/main.rs) y [`fs_backend.rs`](../crates/branches/src/fs_backend.rs), y resolución diferenciada de `antigravity` frente a `antigravity-ide` en [`malus-ide-wrapper`](../scripts/malus-ide-wrapper) y [`config.rs`](../crates/common/src/config.rs).
+* Exportación de `MALUS_IDE_BIN` desde [`canopy_visual.rs`](../crates/compositor/src/canopy_visual.rs), [`dock/src/main.rs`](../crates/dock/src/main.rs) y [`fs_backend.rs`](../crates/branches/src/fs_backend.rs), y resolución diferenciada de `antigravity` frente a `antigravity-ide` en [`malus-ide-wrapper`](../scripts/malus-ide-wrapper) y [`config.rs`](../crates/common/src/config.rs).
 
 ### 4. Validación
 * `cargo check --manifest-path /home/cristian/Proyectos/malus-de/Cargo.toml --workspace`: compilación sin errores (`exit 0`).
@@ -994,7 +994,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
 
 ---
 
-## [2026-11-15] — Aplicaciones de Spotlight en Branches con Iconos Propios y Arrastre al Dock
+## [2026-11-15] — Aplicaciones de Canopy en Branches con Iconos Propios y Arrastre al Dock
 
 ### 1. Indexador `.desktop` Compartido y Resolución de Iconos (`crates/common/src/apps.rs`, `lib.rs`)
 * **Módulo [`apps.rs`](../crates/common/src/apps.rs):**
@@ -1059,16 +1059,16 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
   * `ensure_default_font_settings` migra automáticamente configuraciones existentes sin fuente o con valores heredados (`Adwaita Sans`, `Cantarell`, `Sans`) hacia `Inter 11`, preservando cualquier fuente personalizada definida por el usuario.
 * **Renderizadores propios y manifiesto de dependencias:**
   * [`detect_system_font_family`](../crates/render/src/text.rs) usa `"Inter"` como respaldo predeterminado en `cosmic-text`/`glyphon`.
-  * [`expose.rs`](../crates/compositor/src/expose.rs) y [`app_switcher.rs`](../crates/compositor/src/app_switcher.rs) pasan de `"Sans"` a `"Inter"` en Cairo, alineándose con `ssd.rs` y `spotlight_visual.rs`.
+  * [`expose.rs`](../crates/compositor/src/expose.rs) y [`app_switcher.rs`](../crates/compositor/src/app_switcher.rs) pasan de `"Sans"` a `"Inter"` en Cairo, alineándose con `ssd.rs` y `canopy_visual.rs`.
   * [`PACKAGE_MANIFEST.md`](../docs/PACKAGE_MANIFEST.md) actualiza el paquete en Fedora a `rsms-inter-fonts` y `rsms-inter-vf-fonts` (v4.1).
 
-### 2. Suavizado y Hinting Estilo macOS (`crates/common/src/config.rs`, `crates/compositor/src/ssd.rs`, `expose.rs`, `app_switcher.rs`, `spotlight_visual.rs`, `scripts/malus-session*`)
+### 2. Suavizado y Hinting Estilo macOS (`crates/common/src/config.rs`, `crates/compositor/src/ssd.rs`, `expose.rs`, `app_switcher.rs`, `canopy_visual.rs`, `scripts/malus-session*`)
 * **FreeType y Fontconfig aislado (`10-malus-inter.conf`):**
   * Exportación y propagación de `FREETYPE_PROPERTIES="truetype:interpreter-version=40 cff:no-stem-darkening=0 autofitter:no-stem-darkening=0"` en sesión, portal (`dbus-update-activation-environment` / `systemctl --user import-environment`) y procesos hijos lanzados mediante `apply_isolated_environment`.
   * Regla `<match target="font">` con `antialias=true`, `hinting=true`, `hintstyle=hintslight`, `autohint=true` (alineación vertical ligera que habilita *stem darkening* y preserva métricas horizontales puras), `rgba=none` (escala de grises sin *fringing* RGB en escalados fraccionarios ni capas alfa) y `embeddedbitmap=false`.
 * **GSettings, GTK3/GTK4 y Cairo del compositor:**
   * `[org/gnome/desktop/interface]` configura `font-antialiasing='grayscale'`, `font-hinting='slight'`, `font-rgba-order='rgb'` y `font-rendering='manual'`; `gtk-3.0`/`gtk-4.0` añaden `gtk-xft-*` y `gtk-hint-font-metrics=1`.
-  * [`apply_macos_font_options`](../crates/compositor/src/ssd.rs) aplica `Antialias::Gray`, `HintStyle::Slight` y `HintMetrics::Off` a los contextos Cairo de [`ssd.rs`](../crates/compositor/src/ssd.rs), [`app_switcher.rs`](../crates/compositor/src/app_switcher.rs), [`expose.rs`](../crates/compositor/src/expose.rs) y [`spotlight_visual.rs`](../crates/compositor/src/spotlight_visual.rs).
+  * [`apply_macos_font_options`](../crates/compositor/src/ssd.rs) aplica `Antialias::Gray`, `HintStyle::Slight` y `HintMetrics::Off` a los contextos Cairo de [`ssd.rs`](../crates/compositor/src/ssd.rs), [`app_switcher.rs`](../crates/compositor/src/app_switcher.rs), [`expose.rs`](../crates/compositor/src/expose.rs) y [`canopy_visual.rs`](../crates/compositor/src/canopy_visual.rs).
 
 ### 3. Validación
 * `cargo check --manifest-path /home/cristian/Proyectos/malus-de/Cargo.toml --workspace`: compilación completa sin errores (`exit 0`).
@@ -1163,7 +1163,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
 ### 2. Reporteador de Fallos en `.txt`, Salida Limpia y Envío Directo vía Cloudflare Worker (`crates/common/src/crash.rs`, `logging.rs`, `crates/dialogs`, `scripts/malus-session`, `services/crash-worker`)
 * **Captura automática de `panic` y filtrado de cierres intencionales (`70240c2` + seguimiento):**
   * [`crash.rs`](../crates/common/src/crash.rs) conectado desde `init_logging` en [`logging.rs`](../crates/common/src/logging.rs) instala un *panic hook* global para todos los binarios de Malus DE, guardando volcados `.txt` sanitizados (`$HOME` ocultado como `~`) en `${XDG_DATA_HOME:-$HOME/.local/share}/malus-de/crashes/`.
-  * [`mark_clean_session_exit`](../crates/common/src/crash.rs) escribe `${XDG_DATA_HOME:-$HOME/.local/share}/malus-de/clean-exit` al ejecutar cerrar sesión, reiniciar o apagar desde Spotlight ([`spotlight_visual.rs`](../crates/compositor/src/spotlight_visual.rs)), Top Bar ([`system_menu.rs`](../crates/top-bar/src/ui/system_menu.rs)), CLI ([`malus-de-ctl`](../crates/ctl/src/main.rs)) y [`wayland.rs`](../crates/render/src/wayland.rs).
+  * [`mark_clean_session_exit`](../crates/common/src/crash.rs) escribe `${XDG_DATA_HOME:-$HOME/.local/share}/malus-de/clean-exit` al ejecutar cerrar sesión, reiniciar o apagar desde Canopy ([`canopy_visual.rs`](../crates/compositor/src/canopy_visual.rs)), Top Bar ([`system_menu.rs`](../crates/top-bar/src/ui/system_menu.rs)), CLI ([`malus-de-ctl`](../crates/ctl/src/main.rs)) y [`wayland.rs`](../crates/render/src/wayland.rs).
   * [`malus-session`](../scripts/malus-session) ignora salidas por señales de terminación esperadas (`0`, `129` `SIGHUP`, `130` `SIGINT`, `143` `SIGTERM`) o presencia de `clean-exit`, evitando falsos reportes al cerrar sesión o apagar, y manteniendo los volcados para fallos reales (`SIGSEGV`, `SIGABRT`, panics, etc.). [`install-session.sh`](../scripts/install-session.sh) instala `malus-de-crash-reporter` en `/usr/local/bin`.
 * **Diálogo GTK4 simplificado y entrega directa a `malus-de@chano.dev`:**
   * [`malus-de-crash-reporter`](../crates/dialogs/src/bin/malus-de-crash-reporter.rs) y [`show_crash_report_dialog`](../crates/dialogs/src/lib.rs) presentan una alerta compacta estilo macOS con mensaje breve, dos botones principales (**Cerrar** y **Enviar reporte**, vía `POST` JSON en segundo plano con `curl` a `https://crash.chano.dev/report`, configurable con `MALUS_CRASH_ENDPOINT` o `~/.config/malus-de/crash-reporter.toml`) y un desplegable **`Ver detalles`** cerrado por defecto con el `.txt` y **Guardar .txt...**.
@@ -1379,7 +1379,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
 * **Injerencia de GNOME Retoques ("Tweaks") sobre los Botones en Malus DE:**
   * Al ajustar la posición o visibilidad de los botones de ventana en Retoques (GNOME Tweaks), la aplicación modificaba el registro dconf `/org/gnome/desktop/wm/preferences/button-layout`.
   * En `scripts/malus-session`, se exportaba globalmente `GTK_USE_PORTAL=1`. Dicha variable forzaba a todas las aplicaciones GTK a eludir su backend local `keyfile` y consultar el servicio D-Bus `org.freedesktop.portal.Settings`. Éste era atendido por `xdg-desktop-portal-gnome` (ejecutado bajo `systemd --user` en el entorno global del host), el cual retransmitía los cambios de dconf del host a las aplicaciones en ejecución dentro de Malus DE.
-  * En `crates/compositor/src/spotlight_visual.rs`, la función `toggle_desktop_theme()` sobreescribía el archivo `glib-2.0/settings/keyfile` escribiendo exclusivamente `[org/gnome/desktop/interface]`, eliminando por completo la sección `[org/gnome/desktop/wm/preferences]` con `button-layout='close,minimize,maximize:'`.
+  * En `crates/compositor/src/canopy_visual.rs`, la función `toggle_desktop_theme()` sobreescribía el archivo `glib-2.0/settings/keyfile` escribiendo exclusivamente `[org/gnome/desktop/interface]`, eliminando por completo la sección `[org/gnome/desktop/wm/preferences]` con `button-layout='close,minimize,maximize:'`.
   * En `crates/dock`, `crates/wallpaper` y `crates/render`, algunos subprocesos lanzados (`nautilus trash://`, terminales, etc.) no inyectaban de forma explícita y centralizada las variables de aislamiento `XDG_CONFIG_HOME` y `GSETTINGS_BACKEND="keyfile"`.
 
 ### Solución Implementada
@@ -1390,7 +1390,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
   * Se parametrizó `set_gsettings_button_layout(config_dir: &Path)` para operar exclusivamente sobre el backend keyfile aislado de Malus DE.
   * Se desacopló `is_dark_mode_active()`, consultando únicamente el keyfile y `settings.ini` de Malus DE sin depender jamás de dconf del host.
 * **Lanzadores de Aplicaciones y Shell:**
-  * **Compositor (`crates/compositor/src/spotlight_visual.rs`):** `toggle_desktop_theme()` ahora delega en `sync_system_appearance` y preserva la configuración de botones intacta. `apply_malus_app_env` unifica el aislamiento con `apply_isolated_environment`.
+  * **Compositor (`crates/compositor/src/canopy_visual.rs`):** `toggle_desktop_theme()` ahora delega en `sync_system_appearance` y preserva la configuración de botones intacta. `apply_malus_app_env` unifica el aislamiento con `apply_isolated_environment`.
   * **Dock (`crates/dock/src/main.rs`):** `spawn_dock_app` y los accesos a la papelera (`nautilus trash://`) utilizan `apply_isolated_environment`.
   * **Escritorio (`crates/wallpaper/src/main.rs`):** `launch_file` y las invocaciones contextuales de configuración utilizan `apply_isolated_environment`.
   * **Top Bar (`crates/render/src/wayland.rs`):** Se eliminó la ejecución de `gsettings` crudo en `cc:dark_mode`, sustituyéndola por `sync_system_appearance(is_dark)`. Las aplicaciones del menú global se lanzan con aislamiento de entorno.
@@ -2021,7 +2021,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
     * Botón circular de salida de audio (`sound_output_btn`) para gestionar dispositivos y fuentes de sonido.
   * **Fila de Accesos Rápidos Inferiores:**
     * Píldoras de **Modo Oscuro** y **Distribución de Teclado** (alternando en vivo entre `latam`, `es` y `us`).
-    * Cuarteto de botones circulares rápidos de 44px: **Calculadora** (`gnome-calculator`), **Captura de Pantalla** (`gnome-screenshot`), **Spotlight** (`malus-de-spotlight`) y **Modo Noche** (Night Shift con temperatura de color cálida).
+    * Cuarteto de botones circulares rápidos de 44px: **Calculadora** (`gnome-calculator`), **Captura de Pantalla** (`gnome-screenshot`), **Canopy** (`malus-de-canopy`) y **Modo Noche** (Night Shift con temperatura de color cálida).
     * Botón translúcido centrado **"Editar Controles"** para abrir Ajustes del Sistema.
   * **Estilos Visuales Glassmorphic:** Reglas CSS avanzadas en [`style.css`](../crates/top-bar/src/styles/style.css) con soporte dual para tema claro y tema oscuro, transparencias equilibradas y bordes sutiles.
 
@@ -2068,7 +2068,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
 
 ---
 
-## [2026-11-07] — Eliminación de Doble Barra en Apps GNOME, Agente Polkit para GNOME Software y Monitoreo Reactivo de Spotlight
+## [2026-11-07] — Eliminación de Doble Barra en Apps GNOME, Agente Polkit para GNOME Software y Monitoreo Reactivo de Canopy
 
 ### Hitos Implementados
 * **Eliminación Definitiva de Doble Barra de Título en Aplicaciones GNOME:**
@@ -2082,8 +2082,8 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
   * Implementación de [`setup_default_mime_applications`](../crates/common/src/config.rs) para asociar archivos `.rpm`, `.flatpakref`, `.flatpak` y `.deb` a GNOME Software en `mimeapps.list` al hacer doble clic.
 
 ### Incidencias Pendientes (Backlog de Depuración)
-* **Actualización Dinámica de Aplicaciones en Spotlight (`malus-de-spotlight`):**
-  * El indexador de aplicaciones de Spotlight (`crates/spotlight/src/indexer.rs`) escanea los directorios de archivos `.desktop` (`/usr/share/applications`, `~/.local/share/applications`) únicamente durante el arranque inicial del proceso.
+* **Actualización Dinámica de Aplicaciones en Canopy (`malus-de-canopy`):**
+  * El indexador de aplicaciones de Canopy (`crates/canopy/src/indexer.rs`) escanea los directorios de archivos `.desktop` (`/usr/share/applications`, `~/.local/share/applications`) únicamente durante el arranque inicial del proceso.
   * Al instalar o desinstalar aplicaciones durante la sesión activa (por ejemplo, vía GNOME Software o `dnf`), el catálogo en memoria no se refresca automáticamente, requiriendo cerrar e iniciar sesión para que la nueva app sea visible en los resultados de búsqueda.
   * **Acción para el próximo sprint:** Integrar un observador de cambios en el sistema de archivos (`notify` / `inotify`) sobre los directorios XDG para recargar la lista de aplicaciones de manera reactiva en segundo plano sin reiniciar la sesión.
 
@@ -2134,7 +2134,7 @@ Implementación integral de las 6 fases planificadas a partir de [`0006-branches
 * **Soporte de Controles Semáforo para Editores Electron (Antigravity IDE & VS Code):**
   * Script wrapper [`scripts/malus-ide-wrapper.sh`](../scripts/malus-ide-wrapper.sh) con inyección de variables de entorno y parámetros de ejecución.
   * Inyección de estilos y configuración de ventana en [`crates/common/src/config.rs`](../crates/common/src/config.rs): controles nativos a la izquierda para editores basados en Electron.
-  * Lanzamiento transparente desde Dock ([`crates/dock/src/main.rs`](../crates/dock/src/main.rs)) y Spotlight ([`crates/spotlight/src/main.rs`](../crates/spotlight/src/main.rs)).
+  * Lanzamiento transparente desde Dock ([`crates/dock/src/main.rs`](../crates/dock/src/main.rs)) y Canopy ([`crates/canopy/src/main.rs`](../crates/canopy/src/main.rs)).
 * **Menú Global para Firefox y LibreOffice:**
   * Integración en [`crates/top-bar/src/services/dbusmenu.rs`](../crates/top-bar/src/services/dbusmenu.rs) para exportar e interpretar árboles de menú dinámicos de aplicaciones GTK/GDK vía `com.canonical.dbusmenu`.
 * **Sincronización Dinámica de Tema y Efecto Ripple:**
@@ -2195,7 +2195,7 @@ Se ejecutó la suite completa de pruebas automatizadas en todo el workspace de M
 * `malus-de-top-bar`: 10/10 correctas
 * `malus-de-wallpaper`: 4/4 correctas
 * `malus-de-screenshot`: 3/3 correctas
-* `malus-de-spotlight`: 2/2 correctas
+* `malus-de-canopy`: 2/2 correctas
 * `malus-de-dock` y `malus-de-compositor`: aprobadas
 * **Estado global:** Cero advertencias críticas y 100% de aserciones válidas.
 
@@ -2347,5 +2347,5 @@ Siguiendo las pautas de fidelidad visual con macOS y los requerimientos del usua
 * **Compositor:** Implementación funcional en Rust con backend dual (Winit para depuración anidada y DRM/KMS nativo para sesión de hardware).
 * **Efecto Genie (Magic Lamp):** Malla de deformación no lineal $C^2$ con hasta 360 franjas horizontales operando en `shaders/genie_deform.*`.
 * **Dock:** Animaciones de aumento parabólico (*magnification*), arrastre de iconos con huecos en tiempo real y animación de desanclaje *Poof*.
-* **Spotlight:** Interfaz *Liquid Glass* con indexación de aplicaciones nativas y Flatpak.
+* **Canopy:** Interfaz *Liquid Glass* con indexación de aplicaciones nativas y Flatpak.
 * **Captura de Pantalla:** Módulo nativo con soporte WebM y PNG con esquinas squircle.

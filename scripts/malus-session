@@ -521,7 +521,7 @@ fi
 # ------------------------------------------------------------------------------
 pkill -f malus-de-top-bar 2>/dev/null || true
 pkill -f malus-de-dock 2>/dev/null || true
-pkill -f malus-de-spotlight 2>/dev/null || true
+pkill -f malus-de-canopy 2>/dev/null || true
 pkill -f malus-de-wallpaper 2>/dev/null || true
 pkill -f malus-de-notifications 2>/dev/null || true
 pkill -f malus-de-link 2>/dev/null || true

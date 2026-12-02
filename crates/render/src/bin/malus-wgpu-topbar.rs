@@ -477,8 +477,8 @@ fn fetch_current_status_items(battery_pct: Option<u32>) -> Vec<StatusItem> {
         items.push(StatusItem::new("status:battery", "\u{F240}").with_size(13.0));
     }
 
-    // 5. Spotlight Search (Lupa macOS)
-    items.push(StatusItem::new("status:spotlight", "\u{F002}").with_size(12.0));
+    // 5. Canopy Search (Lupa macOS)
+    items.push(StatusItem::new("status:canopy", "\u{F002}").with_size(12.0));
 
     items
 }

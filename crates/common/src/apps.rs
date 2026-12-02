@@ -1,4 +1,4 @@
-//! Indexado y análisis compartido de archivos `.desktop` (XDG / Flatpak) para Spotlight, Branches y Dock.
+//! Indexado y análisis compartido de archivos `.desktop` (XDG / Flatpak) para Canopy, Branches y Dock.
 
 use crate::config::{DockAppConfig, DockIconAppearance};
 use std::collections::HashMap;

@@ -1,5 +1,5 @@
 use crate::fs_backend::{
-    format_modified, format_size, load_directory, open_file, open_in_terminal, FileItem,
+    format_modified, format_size, open_file, open_in_terminal, FileItem,
 };
 use crate::state::{SortBy, SortOrder};
 use crate::views::{show_item_context_menu, NavigateCallback, SelectionCallback};
@@ -16,16 +16,30 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+const COLUMN_INITIAL_BATCH: usize = 160;
+const COLUMN_SYNC_FIRST_PAINT: usize = 48;
+const COLUMN_IDLE_CHUNK: usize = 48;
+const COLUMN_SCROLL_CHUNK: usize = 160;
+
 pub struct ColumnView {
     inner: Rc<ColumnViewInner>,
+}
+
+struct ColumnPopulateState {
+    materialized: usize,
+    target_limit: usize,
+    pump_scheduled: bool,
+    row_images: Vec<Image>,
+    thumb_debounce: Option<glib::SourceId>,
 }
 
 struct ColumnData {
     #[allow(dead_code)]
     path: PathBuf,
-    items: Vec<FileItem>,
+    items: Rc<Vec<FileItem>>,
     container: GtkBox,
     list_box: ListBox,
+    ensure_materialized: Rc<dyn Fn(usize)>,
 }
 
 struct ColumnViewInner {
@@ -35,6 +49,7 @@ struct ColumnViewInner {
     columns: RefCell<Vec<ColumnData>>,
     active_col_idx: Cell<Option<usize>>,
     syncing_selection: Cell<bool>,
+    col_load_gen: Cell<u64>,
     preview_box: RefCell<Option<GtkBox>>,
     current_root: RefCell<PathBuf>,
     pending_select_name: RefCell<Option<String>>,
@@ -91,6 +106,7 @@ impl ColumnView {
             columns: RefCell::new(Vec::new()),
             active_col_idx: Cell::new(None),
             syncing_selection: Cell::new(false),
+            col_load_gen: Cell::new(0),
             preview_box: RefCell::new(None),
             current_root: RefCell::new(PathBuf::from("/")),
             pending_select_name: RefCell::new(None),
@@ -257,6 +273,7 @@ impl ColumnView {
             let Some(pos) = col.items.iter().position(|it| it.name == name) else {
                 return false;
             };
+            (col.ensure_materialized)(pos.saturating_add(16));
             let row = col.list_box.row_at_index(pos as i32);
             if let Some(ref r) = row {
                 self.inner.active_col_idx.set(Some(col_idx));
@@ -292,6 +309,8 @@ impl ColumnViewInner {
     }
 
     fn clear_all(&self) {
+        self.col_load_gen
+            .set(self.col_load_gen.get().wrapping_add(1));
         self.active_col_idx.set(None);
         let prev = self.preview_box.borrow_mut().take();
         if let Some(prev) = prev {
@@ -304,7 +323,9 @@ impl ColumnViewInner {
     }
 
     fn push_column(self: &Rc<Self>, col_idx: usize, path: PathBuf, items: Vec<FileItem>) {
-        let (col_box, list_box) = self.create_column_widget(col_idx, path.clone(), items.clone());
+        let items_rc = Rc::new(items);
+        let (col_box, list_box, ensure_materialized) =
+            self.create_column_widget(col_idx, path.clone(), items_rc.clone());
         self.columns_box.append(&col_box);
         if col_idx > 0 {
             slide_in_from_right(&col_box, 240);
@@ -313,12 +334,16 @@ impl ColumnViewInner {
             .pending_select_name
             .borrow_mut()
             .take()
-            .and_then(|target| items.iter().position(|it| it.name == target));
+            .and_then(|target| items_rc.iter().position(|it| it.name == target));
+        if let Some(idx) = select_idx {
+            ensure_materialized(idx.saturating_add(16));
+        }
         self.columns.borrow_mut().push(ColumnData {
             path,
-            items,
+            items: items_rc,
             container: col_box,
             list_box: list_box.clone(),
+            ensure_materialized,
         });
         if let Some(idx) = select_idx {
             if let Some(row) = list_box.row_at_index(idx as i32) {
@@ -330,6 +355,8 @@ impl ColumnViewInner {
     }
 
     fn prune_after(self: &Rc<Self>, col_idx: usize) {
+        self.col_load_gen
+            .set(self.col_load_gen.get().wrapping_add(1));
         let prev = self.preview_box.borrow_mut().take();
         if let Some(prev) = prev {
             self.root_box.remove(&prev);
@@ -352,8 +379,8 @@ impl ColumnViewInner {
         self: &Rc<Self>,
         col_idx: usize,
         _path: PathBuf,
-        items: Vec<FileItem>,
-    ) -> (GtkBox, ListBox) {
+        items_rc: Rc<Vec<FileItem>>,
+    ) -> (GtkBox, ListBox, Rc<dyn Fn(usize)>) {
         let col_box = GtkBox::new(Orientation::Vertical, 0);
         col_box.add_css_class("branches-column");
         col_box.set_size_request(240, -1);
@@ -365,19 +392,214 @@ impl ColumnViewInner {
             .css_classes(["branches-column-list"])
             .build();
 
-        let items_rc = Rc::new(items);
-        let tags_map = crate::views::load_tags_map();
-        for item in items_rc.iter() {
-            let row = create_column_row(item, items_rc.clone(), &tags_map, &self.on_navigate);
-            list_box.append(&row);
-        }
-
         let scrolled = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Never)
             .vscrollbar_policy(PolicyType::Automatic)
             .vexpand(true)
             .child(&list_box)
             .build();
+
+        let tags_map = Rc::new(crate::views::load_tags_map());
+        let initial_target = items_rc.len().min(COLUMN_INITIAL_BATCH);
+        let col_state = Rc::new(RefCell::new(ColumnPopulateState {
+            materialized: 0,
+            target_limit: initial_target,
+            pump_scheduled: false,
+            row_images: Vec::with_capacity(initial_target),
+            thumb_debounce: None,
+        }));
+
+        let append_chunk: Rc<dyn Fn(usize) -> usize> = {
+            let list_box_app = list_box.clone();
+            let items_app = items_rc.clone();
+            let tags_app = tags_map.clone();
+            let on_nav_app = self.on_navigate.clone();
+            let state_app = col_state.clone();
+            Rc::new(move |max_count: usize| {
+                let (start, end) = {
+                    let st = state_app.borrow();
+                    let limit = st.target_limit.min(items_app.len());
+                    if st.materialized >= limit {
+                        return 0;
+                    }
+                    (st.materialized, (st.materialized + max_count).min(limit))
+                };
+                let mut added_images = Vec::with_capacity(end - start);
+                for idx in start..end {
+                    let (row, icon) = create_column_row(
+                        &items_app[idx],
+                        items_app.clone(),
+                        &tags_app,
+                        &on_nav_app,
+                    );
+                    list_box_app.append(&row);
+                    added_images.push(icon);
+                }
+                let added = added_images.len();
+                let mut st = state_app.borrow_mut();
+                st.row_images.extend(added_images);
+                st.materialized = end;
+                added
+            })
+        };
+
+        let request_visible_thumbs: Rc<dyn Fn()> = {
+            let scrolled_th = scrolled.clone();
+            let items_th = items_rc.clone();
+            let state_th = col_state.clone();
+            Rc::new(move || {
+                let st = state_th.borrow();
+                if st.row_images.is_empty() {
+                    return;
+                }
+                let vadj = scrolled_th.vadjustment();
+                let scroll_y = vadj.value();
+                let page_h = vadj.page_size().max(600.0);
+                let est_row_h = 30.0;
+                let first_idx = ((scroll_y / est_row_h).floor().max(0.0) as usize).saturating_sub(6);
+                let last_idx = (((scroll_y + page_h) / est_row_h).ceil().max(0.0) as usize + 10)
+                    .min(st.row_images.len());
+                for i in first_idx..last_idx {
+                    if let Some(item) = items_th.get(i) {
+                        crate::views::request_item_image_thumbnail_if_needed(
+                            &st.row_images[i],
+                            item,
+                            16,
+                            Some("branches-row-thumb"),
+                        );
+                    }
+                }
+            })
+        };
+
+        let schedule_thumbs: Rc<dyn Fn()> = {
+            let state_sch = col_state.clone();
+            let req_th = request_visible_thumbs.clone();
+            Rc::new(move || {
+                if let Some(id) = state_sch.borrow_mut().thumb_debounce.take() {
+                    id.remove();
+                }
+                let st_inner = state_sch.clone();
+                let req_inner = req_th.clone();
+                let id = glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(35),
+                    move || {
+                        st_inner.borrow_mut().thumb_debounce = None;
+                        req_inner();
+                    },
+                );
+                state_sch.borrow_mut().thumb_debounce = Some(id);
+            })
+        };
+
+        let schedule_pump: Rc<dyn Fn()> = {
+            let state_p = col_state.clone();
+            let items_p = items_rc.clone();
+            let append_p = append_chunk.clone();
+            let sched_th = schedule_thumbs.clone();
+            let list_weak = list_box.downgrade();
+            Rc::new(move || {
+                {
+                    let mut st = state_p.borrow_mut();
+                    if st.pump_scheduled || st.materialized >= st.target_limit {
+                        return;
+                    }
+                    st.pump_scheduled = true;
+                }
+                let state_idle = state_p.clone();
+                let items_idle = items_p.clone();
+                let append_idle = append_p.clone();
+                let sched_idle = sched_th.clone();
+                let lb_weak = list_weak.clone();
+                glib::idle_add_local(move || {
+                    if lb_weak.upgrade().is_none() {
+                        state_idle.borrow_mut().pump_scheduled = false;
+                        return glib::ControlFlow::Break;
+                    }
+                    let added = append_idle(COLUMN_IDLE_CHUNK);
+                    let done = {
+                        let mut st = state_idle.borrow_mut();
+                        if added == 0
+                            || st.materialized >= st.target_limit
+                            || st.materialized >= items_idle.len()
+                        {
+                            st.pump_scheduled = false;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if done {
+                        sched_idle();
+                        glib::ControlFlow::Break
+                    } else {
+                        glib::ControlFlow::Continue
+                    }
+                });
+            })
+        };
+
+        // Carga progresiva y miniaturas perezosas al hacer scroll vertical en esta columna
+        {
+            let state_sc = col_state.clone();
+            let items_sc = items_rc.clone();
+            let pump_sc = schedule_pump.clone();
+            let thumbs_sc = schedule_thumbs.clone();
+            let vadj = scrolled.vadjustment();
+            vadj.connect_value_changed(move |adj| {
+                let page = adj.page_size();
+                let upper = adj.upper();
+                if page > 0.0 && upper > 0.0 && adj.value() + page >= upper - 600.0 {
+                    let need_pump = {
+                        let mut st = state_sc.borrow_mut();
+                        if st.materialized < items_sc.len() {
+                            let next = (st.materialized + COLUMN_SCROLL_CHUNK).min(items_sc.len());
+                            if next > st.target_limit {
+                                st.target_limit = next;
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    };
+                    if need_pump {
+                        pump_sc();
+                    }
+                }
+                thumbs_sc();
+            });
+        }
+
+        // Primer lote síncrono inmediato para que la columna pinte al instante
+        append_chunk(COLUMN_SYNC_FIRST_PAINT);
+        request_visible_thumbs();
+        if col_state.borrow().materialized < initial_target {
+            schedule_pump();
+        }
+
+        let ensure_materialized: Rc<dyn Fn(usize)> = {
+            let state_e = col_state.clone();
+            let items_e = items_rc.clone();
+            let append_e = append_chunk.clone();
+            let thumbs_e = request_visible_thumbs.clone();
+            Rc::new(move |limit: usize| {
+                let capped = limit.min(items_e.len());
+                {
+                    let mut st = state_e.borrow_mut();
+                    if capped > st.target_limit {
+                        st.target_limit = capped;
+                    }
+                }
+                while state_e.borrow().materialized < capped {
+                    if append_e(COLUMN_IDLE_CHUNK * 2) == 0 {
+                        break;
+                    }
+                }
+                thumbs_e();
+            })
+        };
 
         let bg_click = GestureClick::new();
         bg_click.set_button(gdk::BUTTON_SECONDARY);
@@ -473,7 +695,7 @@ impl ColumnViewInner {
         });
         list_box.add_controller(key_controller);
 
-        (col_box, list_box)
+        (col_box, list_box, ensure_materialized)
     }
 
     fn on_item_selected(self: &Rc<Self>, col_idx: usize, item: &FileItem) {
@@ -484,12 +706,42 @@ impl ColumnViewInner {
             let show_hidden = *self.show_hidden.borrow();
             let sort_by = *self.sort_by.borrow();
             let sort_order = *self.sort_order.borrow();
+            let target_path = item.path.clone();
+            let gen = self.col_load_gen.get();
 
-            if let Ok(child_items) =
-                load_directory(&item.path, show_hidden, sort_by, sort_order, "")
-            {
-                self.push_column(col_idx + 1, item.path.clone(), child_items);
-            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let path_bg = target_path.clone();
+            std::thread::spawn(move || {
+                let res = crate::fs_backend::load_directory_send(
+                    &path_bg,
+                    show_hidden,
+                    sort_by,
+                    sort_order,
+                    "",
+                );
+                let _ = tx.send(res);
+            });
+
+            let self_weak = Rc::downgrade(self);
+            glib::timeout_add_local(std::time::Duration::from_millis(8), move || {
+                let Some(inner) = self_weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if inner.col_load_gen.get() != gen {
+                    return glib::ControlFlow::Break;
+                }
+                match rx.try_recv() {
+                    Ok(Ok(send_items)) => {
+                        let child_items = crate::fs_backend::materialize_send_items(send_items);
+                        inner.push_column(col_idx + 1, target_path.clone(), child_items);
+                        glib::ControlFlow::Break
+                    }
+                    Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                }
+            });
         } else {
             let preview = self.create_preview_pane(item);
             self.root_box.append(&preview);
@@ -1602,7 +1854,7 @@ fn create_column_row(
     col_items: Rc<Vec<FileItem>>,
     tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
     on_navigate: &NavigateCallback,
-) -> ListBoxRow {
+) -> (ListBoxRow, Image) {
     let row = ListBoxRow::new();
     row.add_css_class("branches-column-row");
 
@@ -1618,7 +1870,7 @@ fn create_column_row(
     hbox.set_margin_start(10);
     hbox.set_margin_end(10);
 
-    let icon = crate::views::create_item_image(item, 16, Some("branches-row-thumb"));
+    let icon = crate::views::create_item_image_lazy(item, 16, Some("branches-row-thumb"));
     icon.set_size_request(16, 16);
     icon.set_halign(Align::Center);
     icon.set_valign(Align::Center);
@@ -1829,7 +2081,7 @@ fn create_column_row(
     }
     row.add_controller(drag_source);
 
-    row
+    (row, icon)
 }
 
 #[cfg(unix)]

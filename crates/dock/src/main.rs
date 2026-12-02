@@ -88,21 +88,274 @@ fn apply_popover_dock_placement_with_extra(
     position: DockPosition,
     extra_px: i32,
 ) {
+    apply_popover_dock_placement_aligned(popover, position, extra_px, 0, 0);
+}
+
+fn apply_popover_dock_placement_aligned(
+    popover: &Popover,
+    position: DockPosition,
+    extra_px: i32,
+    align_x: i32,
+    align_y: i32,
+) {
     let extra = extra_px.max(0);
     match position {
         DockPosition::Bottom => {
             popover.set_position(gtk4::PositionType::Top);
-            popover.set_offset(0, POPOVER_SHADOW_GUTTER + 16 - extra);
+            popover.set_offset(align_x, POPOVER_SHADOW_GUTTER + 16 - extra);
         }
         DockPosition::Left => {
             popover.set_position(gtk4::PositionType::Right);
-            popover.set_offset(-(POPOVER_SHADOW_GUTTER + 14) + extra, 0);
+            popover.set_offset(-(POPOVER_SHADOW_GUTTER + 14) + extra, align_y);
         }
         DockPosition::Right => {
             popover.set_position(gtk4::PositionType::Left);
-            popover.set_offset(POPOVER_SHADOW_GUTTER + 14 - extra, 0);
+            popover.set_offset(POPOVER_SHADOW_GUTTER + 14 - extra, align_y);
         }
     }
+}
+
+fn find_ancestor_with_class(widget: &gtk4::Widget, class_name: &str) -> Option<gtk4::Widget> {
+    let mut cur = widget.parent();
+    while let Some(w) = cur {
+        if w.has_css_class(class_name) {
+            return Some(w);
+        }
+        cur = w.parent();
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DockPopoverEdgeAlign {
+    Center,
+    Start,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DockPopoverTailAnchor {
+    /// Centrada en la burbuja.
+    Center,
+    /// Distancia exacta desde el borde inicial (izquierdo/superior) de la superficie del popover.
+    FromStart(f64),
+    /// Distancia exacta desde el borde final (derecho/inferior) de la superficie del popover.
+    FromEnd(f64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DockPopoverPlacement {
+    position: gtk4::PositionType,
+    halign: gtk4::Align,
+    valign: gtk4::Align,
+    offset_x: i32,
+    offset_y: i32,
+    /// Posición de la cola en el espacio del `DrawingArea` del popover
+    /// (`x` para Dock abajo, `y` para Dock izquierda/derecha).
+    tail_anchor: DockPopoverTailAnchor,
+}
+
+fn is_first_dock_item(btn: &Button, is_pinned: bool, idx: usize) -> bool {
+    if let Some(item_box) = btn.parent() {
+        if item_box.has_css_class("dock-item-box") {
+            if let Some(container) = item_box.parent() {
+                if container.prev_sibling().is_none() {
+                    return item_box.prev_sibling().is_none();
+                }
+            }
+        }
+    }
+    is_pinned && idx == 0
+}
+
+fn compute_dock_popover_placement(
+    position: DockPosition,
+    edge_align: DockPopoverEdgeAlign,
+    extra_px: i32,
+    btn_w: f64,
+    btn_h: f64,
+    dock_bounds: Option<(f64, f64, f64, f64)>,
+) -> DockPopoverPlacement {
+    let extra = extra_px.max(0) as f64;
+    let g = f64::from(POPOVER_SHADOW_GUTTER);
+    const CONTEXT_TAIL_H: f64 = 9.5;
+    // En DockPosition::Bottom, la punta de la cola queda a `g + POPOVER_BODY_BOTTOM_INSET - tail_h`
+    // por encima del borde inferior de la superficie del popover (32 + 34.5 - 9.5 = 57.0 px).
+    let tail_from_bottom = g + POPOVER_BODY_BOTTOM_INSET - CONTEXT_TAIL_H;
+
+    match position {
+        DockPosition::Bottom => {
+            let dock_left = dock_bounds.map(|(x, _, _, _)| x).unwrap_or(-12.0);
+            let dock_right = dock_bounds
+                .map(|(x, _, w, _)| x + w)
+                .unwrap_or(btn_w + 12.0);
+            let dock_top = dock_bounds.map(|(_, y, _, _)| y).unwrap_or(-6.0);
+            let target_tail_y = dock_top.min(-extra) - 2.0;
+            let offset_y = (target_tail_y + tail_from_bottom).round() as i32;
+
+            match edge_align {
+                DockPopoverEdgeAlign::Start => {
+                    // Con `Align::Start` GTK4 alinea el borde izquierdo de la superficie del popover
+                    // con el borde izquierdo de `btn`; descontando el gutter de sombra `g`, el borde
+                    // visible de la burbuja queda exactamente a ras del borde exterior izquierdo del Dock.
+                    let offset_x = (dock_left - g).round() as i32;
+                    let tail_from_start = btn_w * 0.5 - f64::from(offset_x);
+                    DockPopoverPlacement {
+                        position: gtk4::PositionType::Top,
+                        halign: gtk4::Align::Start,
+                        valign: gtk4::Align::Fill,
+                        offset_x,
+                        offset_y,
+                        tail_anchor: DockPopoverTailAnchor::FromStart(tail_from_start),
+                    }
+                }
+                DockPopoverEdgeAlign::End => {
+                    // Con `Align::End` GTK4 alinea el borde derecho de la superficie del popover
+                    // con el borde derecho de `btn`; sumando el gutter de sombra `g`, el borde
+                    // visible derecho de la burbuja queda exactamente a ras del borde exterior derecho del Dock.
+                    let offset_x = (dock_right - btn_w + g).round() as i32;
+                    let tail_from_end = btn_w * 0.5 + f64::from(offset_x);
+                    DockPopoverPlacement {
+                        position: gtk4::PositionType::Top,
+                        halign: gtk4::Align::End,
+                        valign: gtk4::Align::Fill,
+                        offset_x,
+                        offset_y,
+                        tail_anchor: DockPopoverTailAnchor::FromEnd(tail_from_end),
+                    }
+                }
+                DockPopoverEdgeAlign::Center => DockPopoverPlacement {
+                    position: gtk4::PositionType::Top,
+                    halign: gtk4::Align::Fill,
+                    valign: gtk4::Align::Fill,
+                    offset_x: 0,
+                    offset_y,
+                    tail_anchor: DockPopoverTailAnchor::Center,
+                },
+            }
+        }
+        DockPosition::Left => {
+            let dock_top = dock_bounds.map(|(_, y, _, _)| y).unwrap_or(-12.0);
+            let dock_bottom = dock_bounds
+                .map(|(_, y, _, h)| y + h)
+                .unwrap_or(btn_h + 12.0);
+            let dock_right = dock_bounds
+                .map(|(x, _, w, _)| x + w)
+                .unwrap_or(btn_w + 12.0);
+            let target_tail_x = dock_right.max(btn_w + extra) + 2.0;
+            let offset_x = (target_tail_x - btn_w - (g - CONTEXT_TAIL_H)).round() as i32;
+
+            match edge_align {
+                DockPopoverEdgeAlign::Start => {
+                    let offset_y = (dock_top - g).round() as i32;
+                    let tail_from_start = btn_h * 0.5 - f64::from(offset_y);
+                    DockPopoverPlacement {
+                        position: gtk4::PositionType::Right,
+                        halign: gtk4::Align::Fill,
+                        valign: gtk4::Align::Start,
+                        offset_x,
+                        offset_y,
+                        tail_anchor: DockPopoverTailAnchor::FromStart(tail_from_start),
+                    }
+                }
+                DockPopoverEdgeAlign::End => {
+                    let offset_y =
+                        (dock_bottom - btn_h + g + POPOVER_BODY_BOTTOM_INSET).round() as i32;
+                    let tail_from_end = btn_h * 0.5 + f64::from(offset_y);
+                    DockPopoverPlacement {
+                        position: gtk4::PositionType::Right,
+                        halign: gtk4::Align::Fill,
+                        valign: gtk4::Align::End,
+                        offset_x,
+                        offset_y,
+                        tail_anchor: DockPopoverTailAnchor::FromEnd(tail_from_end),
+                    }
+                }
+                DockPopoverEdgeAlign::Center => DockPopoverPlacement {
+                    position: gtk4::PositionType::Right,
+                    halign: gtk4::Align::Fill,
+                    valign: gtk4::Align::Fill,
+                    offset_x,
+                    offset_y: 0,
+                    tail_anchor: DockPopoverTailAnchor::Center,
+                },
+            }
+        }
+        DockPosition::Right => {
+            let dock_left = dock_bounds.map(|(x, _, _, _)| x).unwrap_or(-12.0);
+            let dock_top = dock_bounds.map(|(_, y, _, _)| y).unwrap_or(-12.0);
+            let dock_bottom = dock_bounds
+                .map(|(_, y, _, h)| y + h)
+                .unwrap_or(btn_h + 12.0);
+            let target_tail_x = dock_left.min(-extra) - 2.0;
+            let offset_x = (target_tail_x + (g - CONTEXT_TAIL_H)).round() as i32;
+
+            match edge_align {
+                DockPopoverEdgeAlign::Start => {
+                    let offset_y = (dock_top - g).round() as i32;
+                    let tail_from_start = btn_h * 0.5 - f64::from(offset_y);
+                    DockPopoverPlacement {
+                        position: gtk4::PositionType::Left,
+                        halign: gtk4::Align::Fill,
+                        valign: gtk4::Align::Start,
+                        offset_x,
+                        offset_y,
+                        tail_anchor: DockPopoverTailAnchor::FromStart(tail_from_start),
+                    }
+                }
+                DockPopoverEdgeAlign::End => {
+                    let offset_y =
+                        (dock_bottom - btn_h + g + POPOVER_BODY_BOTTOM_INSET).round() as i32;
+                    let tail_from_end = btn_h * 0.5 + f64::from(offset_y);
+                    DockPopoverPlacement {
+                        position: gtk4::PositionType::Left,
+                        halign: gtk4::Align::Fill,
+                        valign: gtk4::Align::End,
+                        offset_x,
+                        offset_y,
+                        tail_anchor: DockPopoverTailAnchor::FromEnd(tail_from_end),
+                    }
+                }
+                DockPopoverEdgeAlign::Center => DockPopoverPlacement {
+                    position: gtk4::PositionType::Left,
+                    halign: gtk4::Align::Fill,
+                    valign: gtk4::Align::Fill,
+                    offset_x,
+                    offset_y: 0,
+                    tail_anchor: DockPopoverTailAnchor::Center,
+                },
+            }
+        }
+    }
+}
+
+fn apply_dock_popover_placement(
+    popover: &Popover,
+    tail_anchor_cell: &Cell<DockPopoverTailAnchor>,
+    position: DockPosition,
+    edge_align: DockPopoverEdgeAlign,
+    extra_px: i32,
+    btn: &Button,
+) {
+    let dock_bounds = find_ancestor_with_class(btn.upcast_ref(), "dock-bar-anim")
+        .and_then(|dock_bar| dock_bar.compute_bounds(btn))
+        .map(|b| {
+            (
+                f64::from(b.x()),
+                f64::from(b.y()),
+                f64::from(b.width()),
+                f64::from(b.height()),
+            )
+        });
+    let btn_w = f64::from(btn.width().max(48));
+    let btn_h = f64::from(btn.height().max(48));
+    let placement =
+        compute_dock_popover_placement(position, edge_align, extra_px, btn_w, btn_h, dock_bounds);
+    tail_anchor_cell.set(placement.tail_anchor);
+    popover.set_position(placement.position);
+    popover.set_halign(placement.halign);
+    popover.set_valign(placement.valign);
+    popover.set_offset(placement.offset_x, placement.offset_y);
 }
 
 fn apply_tooltip_dock_placement_with_extra(
@@ -928,6 +1181,7 @@ fn load_css() {
                         queue_dock_icon_backgrounds(apps_box.upcast_ref());
                     }
                     if let Some(dock_root) = root_w.upgrade() {
+                        queue_dock_icon_backgrounds(dock_root.upcast_ref());
                         dock_root.queue_draw();
                     }
                     if let Some(win) = win_w.upgrade() {
@@ -1250,7 +1504,7 @@ fn build_tahoe_bubble_path(
 
     // Borde inferior (con cola orgánica curva estilo macOS Tahoe si el Dock está abajo)
     if let Some((DockPosition::Bottom, center_x, tw, th)) = tail {
-        let half = (tw * 0.5).min((bw * 0.5 - r + 4.0).max(0.0));
+        let half = (tw * 0.5).min((bw * 0.5 - r).max(0.0));
         if half >= 4.0 && th >= 2.0 {
             let min_cx = (bx + r + half).min(bx + bw * 0.5);
             let max_cx = (right - r - half).max(bx + bw * 0.5);
@@ -1347,6 +1601,7 @@ fn draw_tahoe_bubble_surface(
     height: i32,
     kind: TahoeBubbleKind,
     anchor: Option<&gtk4::Widget>,
+    tail_anchor: DockPopoverTailAnchor,
 ) {
     if width <= 4 || height <= 4 {
         return;
@@ -1362,32 +1617,39 @@ fn draw_tahoe_bubble_surface(
     let bh = (h - g * 2.0 - POPOVER_BODY_BOTTOM_INSET).max(24.0);
     let radius = match kind {
         TahoeBubbleKind::TooltipPill => (bh * 0.5).min(bw * 0.5),
-        TahoeBubbleKind::ContextMenu => 32.0_f64.min(bw * 0.5).min(bh * 0.5),
+        TahoeBubbleKind::ContextMenu => 22.0_f64.min(bw * 0.5).min(bh * 0.5),
     };
     let (tw, th) = match kind {
         TahoeBubbleKind::TooltipPill => (22.0, 8.5),
-        TahoeBubbleKind::ContextMenu => (28.0, 10.5),
+        TahoeBubbleKind::ContextMenu => (24.0, 9.5),
     };
     let default_center = match pos {
         DockPosition::Bottom => bx_center(g, bw),
         DockPosition::Left | DockPosition::Right => g + bh * 0.5,
     };
     let tail_center = if kind == TahoeBubbleKind::ContextMenu {
-        anchor
-            .and_then(|btn| {
-                btn.compute_point(
-                    area,
-                    &gtk4::graphene::Point::new(
-                        btn.width() as f32 * 0.5,
-                        btn.height() as f32 * 0.5,
-                    ),
-                )
-            })
-            .map(|pt| match pos {
-                DockPosition::Bottom => f64::from(pt.x()),
-                DockPosition::Left | DockPosition::Right => f64::from(pt.y()),
-            })
-            .unwrap_or(default_center)
+        match tail_anchor {
+            DockPopoverTailAnchor::FromStart(dist) => dist,
+            DockPopoverTailAnchor::FromEnd(dist) => match pos {
+                DockPosition::Bottom => w - dist,
+                DockPosition::Left | DockPosition::Right => h - dist,
+            },
+            DockPopoverTailAnchor::Center => anchor
+                .and_then(|btn| {
+                    btn.compute_point(
+                        area,
+                        &gtk4::graphene::Point::new(
+                            btn.width() as f32 * 0.5,
+                            btn.height() as f32 * 0.5,
+                        ),
+                    )
+                })
+                .map(|pt| match pos {
+                    DockPosition::Bottom => f64::from(pt.x()),
+                    DockPosition::Left | DockPosition::Right => f64::from(pt.y()),
+                })
+                .unwrap_or(default_center),
+        }
     } else {
         default_center
     };
@@ -1428,35 +1690,81 @@ fn draw_tahoe_bubble_surface(
         fill_grad.add_color_stop_rgba(1.0, 0.92, 0.91, 0.94, bot_a);
     }
     let _ = cr.set_source(&fill_grad);
-    let _ = cr.fill_preserve();
+    let _ = cr.fill();
 
-    // 3. Borde exterior fino + brillo especular Tahoe
-    cr.set_line_width(1.0);
-    if is_dark {
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
-    } else {
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.13);
+    // 3. Reflejo de cristal curvo difuminado de 4 capas (idéntico al Dock):
+    // abraza las curvas superior e inferior y desaparece a 0.0 en los laterales.
+    let reduce_transparency = malus_de_common::config::load_reduce_transparency();
+    let effective_r = radius.min(bw * 0.5).min(bh * 0.5);
+    let curve_span = (effective_r * 0.92).max(16.0).min(bh * 0.44);
+    let top_stop = (curve_span / bh).clamp(0.05, 0.44);
+    let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
+
+    let _ = cr.save();
+    build_tahoe_bubble_path(cr, bx, by, bw, bh, radius, tail);
+    let _ = cr.clip();
+
+    if !reduce_transparency {
+        let sheen = gtk4::cairo::LinearGradient::new(bx, by, bx, by + bh);
+        let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
+        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
+        sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
+        sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
+        sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
+        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
+        let _ = cr.set_source(&sheen);
+        cr.rectangle(bx, by, bw, bh);
+        let _ = cr.fill();
     }
-    let _ = cr.stroke();
 
-    // Sutil halo interior superior de cristal
-    build_tahoe_bubble_path(
-        cr,
-        bx + 0.75,
-        by + 0.75,
-        (bw - 1.5).max(1.0),
-        (bh - 1.5).max(1.0),
-        (radius - 0.75).max(1.0),
-        None,
-    );
-    cr.set_line_width(0.85);
-    if is_dark {
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.11);
+    let (top_peak, bot_peak) = if reduce_transparency {
+        if is_dark { (0.14, 0.08) } else { (0.22, 0.14) }
+    } else if is_dark {
+        (0.24, 0.15)
     } else {
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.62);
-    }
-    let _ = cr.stroke();
+        (0.34, 0.22)
+    };
 
+    let feather_layers: [(f64, f64, f64); 4] = [
+        (1.80, 5.2, 0.22),
+        (1.20, 3.0, 0.34),
+        (0.75, 1.3, 0.52),
+        (0.55, 0.9, 0.78),
+    ];
+
+    for (inset, line_width, mult) in feather_layers {
+        let iw = bw - inset * 2.0;
+        let ih = bh - inset * 2.0;
+        if iw <= 2.0 || ih <= 2.0 {
+            continue;
+        }
+        build_tahoe_bubble_path(
+            cr,
+            bx + inset,
+            by + inset,
+            iw,
+            ih,
+            (effective_r - inset).max(1.0),
+            None,
+        );
+        let grad = gtk4::cairo::LinearGradient::new(bx, by, bx, by + bh);
+        let tp = (top_peak * mult).min(1.0);
+        let bp = (bot_peak * mult).min(1.0);
+        grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, tp);
+        grad.add_color_stop_rgba(top_stop * 0.39, 1.0, 1.0, 1.0, tp * 0.62);
+        grad.add_color_stop_rgba(top_stop * 0.78, 1.0, 1.0, 1.0, tp * 0.12);
+        grad.add_color_stop_rgba(top_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(bot_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(bot_stop + (1.0 - bot_stop) * 0.28, 1.0, 1.0, 1.0, bp * 0.15);
+        grad.add_color_stop_rgba(bot_stop + (1.0 - bot_stop) * 0.65, 1.0, 1.0, 1.0, bp * 0.65);
+        grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, bp);
+
+        cr.set_line_width(line_width);
+        let _ = cr.set_source(&grad);
+        let _ = cr.stroke();
+    }
+
+    let _ = cr.restore();
     let _ = cr.restore();
 }
 
@@ -1465,7 +1773,11 @@ fn bx_center(bx: f64, bw: f64) -> f64 {
     bx + bw * 0.5
 }
 
-fn create_popover_surface(menu_box: &GtkBox, anchor: Option<&gtk4::Widget>) -> Overlay {
+fn create_popover_surface(
+    menu_box: &GtkBox,
+    anchor: Option<&gtk4::Widget>,
+    tail_anchor_cell: Option<Rc<Cell<DockPopoverTailAnchor>>>,
+) -> Overlay {
     let overlay = Overlay::new();
     overlay.add_css_class("popover-surface");
     overlay.set_vexpand(false);
@@ -1483,6 +1795,10 @@ fn create_popover_surface(menu_box: &GtkBox, anchor: Option<&gtk4::Widget>) -> O
     let anchor_weak = anchor.map(glib::object::ObjectExt::downgrade);
     background.set_draw_func(move |area, cr, width, height| {
         let anchor_ref = anchor_weak.as_ref().and_then(|w| w.upgrade());
+        let tail_anchor = tail_anchor_cell
+            .as_ref()
+            .map(|c| c.get())
+            .unwrap_or(DockPopoverTailAnchor::Center);
         draw_tahoe_bubble_surface(
             area,
             cr,
@@ -1490,6 +1806,7 @@ fn create_popover_surface(menu_box: &GtkBox, anchor: Option<&gtk4::Widget>) -> O
             height,
             TahoeBubbleKind::ContextMenu,
             anchor_ref.as_ref(),
+            tail_anchor,
         );
     });
 
@@ -1544,7 +1861,15 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     background.set_hexpand(true);
     background.set_vexpand(false);
     background.set_draw_func(|area, cr, width, height| {
-        draw_tahoe_bubble_surface(area, cr, width, height, TahoeBubbleKind::TooltipPill, None);
+        draw_tahoe_bubble_surface(
+            area,
+            cr,
+            width,
+            height,
+            TahoeBubbleKind::TooltipPill,
+            None,
+            DockPopoverTailAnchor::Center,
+        );
     });
 
     overlay.set_child(Some(&background));
@@ -1817,43 +2142,105 @@ fn draw_dock_edge_highlights(
     corner_radius: f64,
     position: DockPosition,
 ) {
-    if width <= 0 || height <= 0 {
+    if width <= 4 || height <= 4 {
         return;
     }
 
-    let is_horizontal = position == DockPosition::Bottom;
-    let gradient = if is_horizontal {
-        gtk4::cairo::LinearGradient::new(0.0, 0.0, width as f64, 0.0)
-    } else {
-        gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height as f64)
-    };
-    gradient.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0);
-    gradient.add_color_stop_rgba(0.08, 1.0, 1.0, 1.0, 0.42);
-    gradient.add_color_stop_rgba(0.5, 1.0, 1.0, 1.0, 0.58);
-    gradient.add_color_stop_rgba(0.92, 1.0, 1.0, 1.0, 0.42);
-    gradient.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
+    let w = width as f64;
+    let h = height as f64;
+    let exponent = malus_de_common::config::DOCK_SQUIRCLE_EXPONENT as f64;
+    let effective_radius = corner_radius.min(w * 0.5).min(h * 0.5);
+    let is_dark = malus_de_common::config::is_dark_mode_active();
+    let reduce_transparency = malus_de_common::config::load_reduce_transparency();
 
     let _ = context.save();
-    squircle_path(context, width as f64, height as f64, corner_radius);
+    squircle_path_with_exponent(context, 0.0, 0.0, w, h, effective_radius, exponent);
     let _ = context.clip();
-    context.set_line_width(1.5);
-    context.set_line_cap(gtk4::cairo::LineCap::Round);
-    let _ = context.set_source(&gradient);
-    if is_horizontal {
-        context.move_to(3.0, 1.5);
-        context.line_to(width as f64 - 3.0, 1.5);
-        let _ = context.stroke();
-        context.move_to(3.0, height as f64 - 1.5);
-        context.line_to(width as f64 - 3.0, height as f64 - 1.5);
-        let _ = context.stroke();
+
+    // 1. Velo interior muy sutil en los bordes largos para profundidad de cristal
+    if !reduce_transparency {
+        let sheen = match position {
+            DockPosition::Bottom => gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, h),
+            DockPosition::Left => gtk4::cairo::LinearGradient::new(0.0, 0.0, w, 0.0),
+            DockPosition::Right => gtk4::cairo::LinearGradient::new(w, 0.0, 0.0, 0.0),
+        };
+        if is_dark {
+            sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.055);
+            sheen.add_color_stop_rgba(0.24, 1.0, 1.0, 1.0, 0.012);
+            sheen.add_color_stop_rgba(0.55, 1.0, 1.0, 1.0, 0.0);
+            sheen.add_color_stop_rgba(0.86, 1.0, 1.0, 1.0, 0.008);
+            sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.03);
+        } else {
+            sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.12);
+            sheen.add_color_stop_rgba(0.24, 1.0, 1.0, 1.0, 0.025);
+            sheen.add_color_stop_rgba(0.55, 1.0, 1.0, 1.0, 0.0);
+            sheen.add_color_stop_rgba(0.86, 1.0, 1.0, 1.0, 0.015);
+            sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.06);
+        }
+        let _ = context.set_source(&sheen);
+        context.rectangle(0.0, 0.0, w, h);
+        let _ = context.fill();
+    }
+
+    // 2. Reflejo de cristal difuminado (3 pasadas concéntricas emplumadas):
+    // sigue únicamente los bordes superior/inferior y se curva en las esquinas,
+    // desvaneciéndose a 0.0 antes de los laterales izquierdo y derecho (o superior/inferior en dock vertical).
+    let (top_peak, bot_peak) = if reduce_transparency {
+        if is_dark {
+            (0.14, 0.08)
+        } else {
+            (0.22, 0.14)
+        }
+    } else if is_dark {
+        (0.24, 0.15)
     } else {
-        context.move_to(1.5, 3.0);
-        context.line_to(1.5, height as f64 - 3.0);
-        let _ = context.stroke();
-        context.move_to(width as f64 - 1.5, 3.0);
-        context.line_to(width as f64 - 1.5, height as f64 - 3.0);
+        (0.34, 0.22)
+    };
+
+    // (inset concéntrico, grosor de trazo, factor de opacidad por capa)
+    // 3 capas emplumadas para el difuminado de cristal + 1 línea exterior fina más nítida
+    // que da mayor solidez al borde siguiendo exactamente la misma curvatura y desvanecimiento.
+    let feather_layers: [(f64, f64, f64); 4] = [
+        (1.80, 5.2, 0.22),
+        (1.20, 3.0, 0.34),
+        (0.75, 1.3, 0.52),
+        (0.55, 0.9, 0.78),
+    ];
+
+    for (inset, line_width, mult) in feather_layers {
+        if w <= inset * 2.0 + 2.0 || h <= inset * 2.0 + 2.0 {
+            continue;
+        }
+        squircle_path_with_exponent(
+            context,
+            inset,
+            inset,
+            w - inset * 2.0,
+            h - inset * 2.0,
+            (effective_radius - inset).max(1.0),
+            exponent,
+        );
+        let grad = match position {
+            DockPosition::Bottom => gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, h),
+            DockPosition::Left => gtk4::cairo::LinearGradient::new(0.0, 0.0, w, 0.0),
+            DockPosition::Right => gtk4::cairo::LinearGradient::new(w, 0.0, 0.0, 0.0),
+        };
+        let tp = top_peak * mult;
+        let bp = bot_peak * mult;
+        grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, tp);
+        grad.add_color_stop_rgba(0.14, 1.0, 1.0, 1.0, tp * 0.62);
+        grad.add_color_stop_rgba(0.28, 1.0, 1.0, 1.0, tp * 0.12);
+        grad.add_color_stop_rgba(0.36, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(0.66, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(0.76, 1.0, 1.0, 1.0, bp * 0.15);
+        grad.add_color_stop_rgba(0.88, 1.0, 1.0, 1.0, bp * 0.65);
+        grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, bp);
+
+        context.set_line_width(line_width);
+        let _ = context.set_source(&grad);
         let _ = context.stroke();
     }
+
     let _ = context.restore();
 }
 
@@ -1889,7 +2276,7 @@ fn should_ignore_app(identifier: &str) -> bool {
         "malus-de-dock",
         "malus-de-wallpaper",
         "malus-de-link",
-        "malus-de-spotlight",
+        "malus-de-canopy",
         "malus-de-notifications",
         "polkit",
         "authentication-agent",
@@ -2142,7 +2529,7 @@ fn resolve_launchable_desktop_app_config(identifier: &str) -> Option<DockAppConf
     {
         return Some(DockAppConfig {
             name: "Branches".to_string(),
-            icon: "system-file-manager".to_string(),
+            icon: "dev.malus.Branches".to_string(),
             command: "malus-de-branches".to_string(),
             matchers: vec![
                 "dev.malus.Branches".to_string(),
@@ -4353,12 +4740,7 @@ fn setup_dock_apps_drag_controller(
                 let bw = bounds.width() as f64;
                 if start_x >= bx - 2.0 && start_x <= bx + bw + 2.0 {
                     if let Some(app_cfg) = cfg.apps.get(idx) {
-                        let resolved_icon = match app_cfg.icon.as_str() {
-                            "system-file-manager" => "org.gnome.Nautilus",
-                            "utilities-terminal" => "org.gnome.Ptyxis",
-                            "accessories-text-editor" => "org.gnome.TextEditor",
-                            other => other,
-                        };
+                        let resolved_icon = resolve_dock_app_icon_name(app_cfg);
                         *state_begin.borrow_mut() = Some(DockItemDragState {
                             widget: c,
                             app_name: app_cfg.name.clone(),
@@ -6130,45 +6512,59 @@ fn theme_color(area: &DrawingArea, name: &str) -> gtk4::gdk::RGBA {
 }
 
 fn squircle_path(context: &gtk4::cairo::Context, width: f64, height: f64, radius: f64) {
-    let radius = radius.min(width / 2.0).min(height / 2.0);
-    let power = 2.0 / SQUIRCLE_EXPONENT;
+    squircle_path_with_exponent(context, 0.0, 0.0, width, height, radius, SQUIRCLE_EXPONENT);
+}
+
+fn squircle_path_with_exponent(
+    context: &gtk4::cairo::Context,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+    exponent: f64,
+) {
+    let radius = radius.max(0.0).min(width / 2.0).min(height / 2.0);
+    let power = 2.0 / exponent;
     let quarter_turn = std::f64::consts::FRAC_PI_2;
+    let segments = SQUIRCLE_SEGMENTS.max(36);
 
-    context.move_to(radius, 0.0);
-    context.line_to(width - radius, 0.0);
+    context.new_sub_path();
+    context.move_to(x + radius, y);
+    context.line_to(x + width - radius, y);
 
-    for step in 1..=SQUIRCLE_SEGMENTS {
-        let angle = quarter_turn * step as f64 / SQUIRCLE_SEGMENTS as f64;
+    for step in 1..=segments {
+        let angle = quarter_turn * step as f64 / segments as f64;
         context.line_to(
-            width - radius + radius * angle.sin().powf(power),
-            radius - radius * angle.cos().powf(power),
+            x + width - radius + radius * angle.sin().powf(power),
+            y + radius - radius * angle.cos().powf(power),
         );
     }
-    context.line_to(width, height - radius);
+    context.line_to(x + width, y + height - radius);
 
-    for step in 1..=SQUIRCLE_SEGMENTS {
-        let angle = quarter_turn * step as f64 / SQUIRCLE_SEGMENTS as f64;
+    for step in 1..=segments {
+        let angle = quarter_turn * step as f64 / segments as f64;
         context.line_to(
-            width - radius + radius * angle.cos().powf(power),
-            height - radius + radius * angle.sin().powf(power),
+            x + width - radius + radius * angle.cos().powf(power),
+            y + height - radius + radius * angle.sin().powf(power),
         );
     }
-    context.line_to(radius, height);
+    context.line_to(x + radius, y + height);
 
-    for step in 1..=SQUIRCLE_SEGMENTS {
-        let angle = quarter_turn * step as f64 / SQUIRCLE_SEGMENTS as f64;
+    for step in 1..=segments {
+        let angle = quarter_turn * step as f64 / segments as f64;
         context.line_to(
-            radius - radius * angle.sin().powf(power),
-            height - radius + radius * angle.cos().powf(power),
+            x + radius - radius * angle.sin().powf(power),
+            y + height - radius + radius * angle.cos().powf(power),
         );
     }
-    context.line_to(0.0, radius);
+    context.line_to(x, y + radius);
 
-    for step in 1..=SQUIRCLE_SEGMENTS {
-        let angle = quarter_turn * step as f64 / SQUIRCLE_SEGMENTS as f64;
+    for step in 1..=segments {
+        let angle = quarter_turn * step as f64 / segments as f64;
         context.line_to(
-            radius - radius * angle.cos().powf(power),
-            radius - radius * angle.sin().powf(power),
+            x + radius - radius * angle.cos().powf(power),
+            y + radius - radius * angle.sin().powf(power),
         );
     }
 
@@ -6176,6 +6572,15 @@ fn squircle_path(context: &gtk4::cairo::Context, width: f64, height: f64, radius
 }
 
 fn make_dock_menu_button(label: &str, danger: bool) -> Button {
+    make_dock_menu_button_with_gutter(None, label, danger, false)
+}
+
+fn make_dock_menu_button_with_gutter(
+    gutter_glyph: Option<&str>,
+    label: &str,
+    danger: bool,
+    reserve_gutter: bool,
+) -> Button {
     let classes: &[&str] = if danger {
         &[
             "popover-menu-item",
@@ -6189,15 +6594,40 @@ fn make_dock_menu_button(label: &str, danger: bool) -> Button {
         .has_frame(false)
         .css_classes(classes)
         .build();
-    let lbl = Label::builder()
-        .label(label)
-        .xalign(0.0)
-        .hexpand(true)
-        .margin_top(3)
-        .margin_bottom(3)
-        .margin_start(8)
-        .margin_end(8)
-        .build();
+    let content_widget: gtk4::Widget = if reserve_gutter || gutter_glyph.is_some() {
+        let row = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(5)
+            .margin_top(3)
+            .margin_bottom(3)
+            .margin_start(6)
+            .margin_end(12)
+            .build();
+        let glyph = Label::builder()
+            .label(gutter_glyph.unwrap_or(""))
+            .xalign(0.5)
+            .width_request(14)
+            .build();
+        let lbl = Label::builder()
+            .label(label)
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        row.append(&glyph);
+        row.append(&lbl);
+        row.upcast()
+    } else {
+        Label::builder()
+            .label(label)
+            .xalign(0.0)
+            .hexpand(true)
+            .margin_top(3)
+            .margin_bottom(3)
+            .margin_start(8)
+            .margin_end(8)
+            .build()
+            .upcast()
+    };
 
     let bg = DrawingArea::new();
     bg.set_can_target(false);
@@ -6246,8 +6676,8 @@ fn make_dock_menu_button(label: &str, danger: bool) -> Button {
         .valign(gtk4::Align::Center)
         .build();
     overlay.set_child(Some(&bg));
-    overlay.add_overlay(&lbl);
-    overlay.set_measure_overlay(&lbl, true);
+    overlay.add_overlay(&content_widget);
+    overlay.set_measure_overlay(&content_widget, true);
     btn.set_vexpand(false);
     btn.set_valign(gtk4::Align::Start);
     btn.set_child(Some(&overlay));
@@ -6539,17 +6969,6 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
         .spacing(1)
         .build();
 
-    let header = Label::builder()
-        .label(t("dock.trash"))
-        .css_classes(["popover-menu-header"])
-        .halign(gtk4::Align::Start)
-        .build();
-    menu_box.append(&header);
-
-    let sep = Separator::new(Orientation::Horizontal);
-    sep.add_css_class("popover-separator");
-    menu_box.append(&sep);
-
     let btn_open = make_dock_menu_button(t("dock.trash_open"), false);
     let p_open = popover.clone();
     btn_open.connect_clicked(move |_| {
@@ -6568,15 +6987,27 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
     });
 
     menu_box.append(&btn_open);
+    append_dock_menu_separator(&menu_box);
     menu_box.append(&btn_empty);
-    let popover_surface = create_popover_surface(&menu_box, Some(btn.upcast_ref()));
+    let tail_anchor_cell = Rc::new(Cell::new(DockPopoverTailAnchor::Center));
+    let popover_surface = create_popover_surface(
+        &menu_box,
+        Some(btn.upcast_ref()),
+        Some(tail_anchor_cell.clone()),
+    );
     popover.set_child(Some(&popover_surface));
     popover.set_parent(&btn);
     let btn_show = btn.clone();
+    let surf_show = popover_surface.clone();
     popover.connect_show(move |_| {
         DOCK_CONTEXT_MENU_OPEN.set(true);
         hide_active_hover_tooltip();
         btn_show.add_css_class("dock-menu-open");
+        let surf_idle = surf_show.clone();
+        glib::idle_add_local_once(move || {
+            queue_dock_icon_backgrounds(surf_idle.upcast_ref());
+            surf_idle.queue_draw();
+        });
     });
     let btn_closed = btn.clone();
     popover.connect_closed(move |_| {
@@ -6593,13 +7024,21 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
         let p = popover.clone();
         let tip_rc = trash_tooltip.clone();
         let btn_rc = btn.clone();
+        let tail_rc = tail_anchor_cell.clone();
         Rc::new(move || {
             tip_rc.popdown();
             hide_active_hover_tooltip();
             DOCK_CONTEXT_MENU_OPEN.set(true);
             let pos = DOCK_CURRENT_POSITION.get();
             let extra_px = dock_button_zoom_extra_px(&btn_rc, pos);
-            apply_popover_dock_placement_with_extra(&p, pos, extra_px);
+            apply_dock_popover_placement(
+                &p,
+                &tail_rc,
+                pos,
+                DockPopoverEdgeAlign::End,
+                extra_px,
+                &btn_rc,
+            );
             p.popup();
         })
     };
@@ -6631,6 +7070,228 @@ fn is_dock_item_running(running_cache: &Rc<RefCell<Vec<String>>>, app_cfg: &Dock
     find_matching_running_app(&running_cache.borrow(), &app_cfg.matchers, &app_cfg.name).is_some()
 }
 
+fn is_branches_dock_app(app_cfg: &DockAppConfig) -> bool {
+    app_cfg.command.contains("malus-de-branches")
+        || app_cfg.name.eq_ignore_ascii_case("branches")
+        || app_cfg.matchers.iter().any(|m| {
+            m.eq_ignore_ascii_case("dev.malus.branches")
+                || m.eq_ignore_ascii_case("malus-de-branches")
+        })
+}
+
+fn resolve_dock_user_dir(
+    home: &std::path::Path,
+    xdg_key: &str,
+    es_name: &str,
+    en_name: &str,
+) -> std::path::PathBuf {
+    let config_file = home.join(".config/user-dirs.dirs");
+    if let Ok(content) = std::fs::read_to_string(config_file) {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix(xdg_key) {
+                if let Some(val) = rest.trim().strip_prefix('=') {
+                    let unquoted = val.trim().trim_matches('"');
+                    let expanded = unquoted.replace("$HOME", &home.to_string_lossy());
+                    let path = std::path::PathBuf::from(expanded);
+                    if path.is_dir() {
+                        return path;
+                    }
+                }
+            }
+        }
+    }
+    let es = home.join(es_name);
+    if es.is_dir() {
+        return es;
+    }
+    let en = home.join(en_name);
+    if en.is_dir() {
+        return en;
+    }
+    es
+}
+
+fn collect_branches_dock_places() -> Vec<(String, String)> {
+    let home = std::env::var("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from("/"));
+    let username = home
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "home".to_string());
+
+    let mut places: Vec<(String, String)> = vec![
+        (
+            t("dock.branches_applications").to_string(),
+            "applications://".to_string(),
+        ),
+        (username, home.to_string_lossy().into_owned()),
+        (
+            t("dock.branches_this_computer").to_string(),
+            "/".to_string(),
+        ),
+        (
+            t("dock.branches_recents").to_string(),
+            "recents://".to_string(),
+        ),
+    ];
+
+    for (label_key, xdg_key, es_name, en_name) in [
+        ("dock.branches_downloads", "XDG_DOWNLOAD_DIR", "Descargas", "Downloads"),
+        ("dock.branches_documents", "XDG_DOCUMENTS_DIR", "Documentos", "Documents"),
+        ("dock.branches_desktop", "XDG_DESKTOP_DIR", "Escritorio", "Desktop"),
+        ("dock.branches_pictures", "XDG_PICTURES_DIR", "Imágenes", "Pictures"),
+    ] {
+        let dir = resolve_dock_user_dir(&home, xdg_key, es_name, en_name);
+        if dir.is_dir() {
+            places.push((t(label_key).to_string(), dir.to_string_lossy().into_owned()));
+        }
+    }
+
+    places.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    places
+}
+
+fn append_dock_menu_separator(menu_box: &GtkBox) {
+    let sep = Separator::new(Orientation::Horizontal);
+    sep.add_css_class("popover-separator");
+    menu_box.append(&sep);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn populate_branches_dock_menu_box(
+    menu_box: &GtkBox,
+    popover: &Popover,
+    app_cfg: &DockAppConfig,
+    is_running: bool,
+    activate_or_spawn: &Rc<dyn Fn()>,
+    minimized_cache: &Rc<RefCell<Vec<malus_de_common::ipc::MinimizedWindowInfo>>>,
+) {
+    menu_box.set_size_request(224, -1);
+
+    // 1. Ventanas minimizadas de Branches o acceso superior `◇ Recientes` (estilo Finder)
+    let app_minimized: Vec<malus_de_common::ipc::MinimizedWindowInfo> = minimized_cache
+        .borrow()
+        .iter()
+        .filter(|w| window_matches_app(&app_cfg.matchers, &app_cfg.name, w))
+        .cloned()
+        .collect();
+    if !app_minimized.is_empty() {
+        for win in &app_minimized {
+            let title = if win.title.trim().is_empty() {
+                t("dock.branches_recents").to_string()
+            } else {
+                win.title.clone()
+            };
+            let btn_win = make_dock_menu_button_with_gutter(Some("◇"), &title, false, true);
+            let p_win = popover.clone();
+            let win_id = win.window_id;
+            btn_win.connect_clicked(move |_| {
+                p_win.popdown();
+                let _ = send_ipc_message(&IpcMessage::AnimateRestore { window_id: win_id });
+            });
+            menu_box.append(&btn_win);
+        }
+    } else {
+        let btn_recents = make_dock_menu_button_with_gutter(
+            Some("◇"),
+            t("dock.branches_recents"),
+            false,
+            true,
+        );
+        let p_rec = popover.clone();
+        btn_recents.connect_clicked(move |_| {
+            p_rec.popdown();
+            spawn_dock_app("Branches", "malus-de-branches", &["recents://"]);
+        });
+        menu_box.append(&btn_recents);
+    }
+    append_dock_menu_separator(menu_box);
+
+    // 2. Acciones principales de Branches
+    for (label_key, arg) in [
+        ("dock.branches_new_window", "--new-window"),
+        ("dock.branches_new_smart_folder", "branches-action://smart-folder"),
+        ("dock.branches_search", "branches-action://search"),
+    ] {
+        let btn = make_dock_menu_button_with_gutter(None, t(label_key), false, true);
+        let p = popover.clone();
+        btn.connect_clicked(move |_| {
+            p.popdown();
+            spawn_dock_app("Branches", "malus-de-branches", &[arg]);
+        });
+        menu_box.append(&btn);
+    }
+
+    append_dock_menu_separator(menu_box);
+
+    // 3. Ir a la carpeta / Conectarse al servidor
+    for (label_key, arg) in [
+        ("dock.branches_go_to_folder", "branches-action://go-to-folder"),
+        ("dock.branches_connect_server", "branches-action://connect-server"),
+    ] {
+        let btn = make_dock_menu_button_with_gutter(None, t(label_key), false, true);
+        let p = popover.clone();
+        btn.connect_clicked(move |_| {
+            p.popdown();
+            spawn_dock_app("Branches", "malus-de-branches", &[arg]);
+        });
+        menu_box.append(&btn);
+    }
+
+    append_dock_menu_separator(menu_box);
+
+    // 4. Lugares / Carpetas favoritas (orden alfabético estilo Finder)
+    for (place_label, target) in collect_branches_dock_places() {
+        let btn = make_dock_menu_button_with_gutter(None, &place_label, false, true);
+        let p = popover.clone();
+        btn.connect_clicked(move |_| {
+            p.popdown();
+            spawn_dock_app("Branches", "malus-de-branches", &[target.as_str()]);
+        });
+        menu_box.append(&btn);
+    }
+
+    append_dock_menu_separator(menu_box);
+
+    // 5. Mostrar todas las ventanas / Ocultar
+    let btn_show_all = make_dock_menu_button_with_gutter(
+        None,
+        t("dock.branches_show_all_windows"),
+        false,
+        true,
+    );
+    {
+        let p = popover.clone();
+        let min_ids: Vec<u64> = app_minimized.iter().map(|w| w.window_id).collect();
+        let act = activate_or_spawn.clone();
+        btn_show_all.connect_clicked(move |_| {
+            p.popdown();
+            for win_id in &min_ids {
+                let _ = send_ipc_message(&IpcMessage::AnimateRestore { window_id: *win_id });
+            }
+            if min_ids.is_empty() || is_running {
+                act();
+            }
+        });
+    }
+    menu_box.append(&btn_show_all);
+
+    let btn_hide = make_dock_menu_button_with_gutter(None, t("dock.branches_hide"), false, true);
+    {
+        let p = popover.clone();
+        btn_hide.connect_clicked(move |_| {
+            p.popdown();
+            let _ = send_ipc_message(&IpcMessage::HideApp {
+                app_id: "dev.malus.Branches".to_string(),
+            });
+        });
+    }
+    menu_box.append(&btn_hide);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn populate_dock_app_menu_box(
     menu_box: &GtkBox,
@@ -6647,6 +7308,18 @@ fn populate_dock_app_menu_box(
 ) {
     while let Some(child) = menu_box.first_child() {
         menu_box.remove(&child);
+    }
+
+    if is_branches_dock_app(app_cfg) {
+        populate_branches_dock_menu_box(
+            menu_box,
+            popover,
+            app_cfg,
+            is_running,
+            activate_or_spawn,
+            minimized_cache,
+        );
+        return;
     }
 
     // 1. Título de la app en la cabecera
@@ -6836,6 +7509,23 @@ fn populate_dock_app_menu_box(
     }
 }
 
+fn resolve_dock_app_icon_name(app_cfg: &DockAppConfig) -> &str {
+    let is_branches = app_cfg.command.contains("malus-de-branches")
+        || app_cfg.name.eq_ignore_ascii_case("branches")
+        || app_cfg.matchers.iter().any(|m| {
+            m.eq_ignore_ascii_case("dev.malus.branches")
+                || m.eq_ignore_ascii_case("malus-de-branches")
+        });
+    match app_cfg.icon.as_str() {
+        "system-file-manager" => "dev.malus.Branches",
+        "org.gnome.Nautilus" if is_branches => "dev.malus.Branches",
+        "utilities-terminal" => "org.gnome.Ptyxis",
+        "accessories-text-editor" => "org.gnome.TextEditor",
+        "" => "application-x-executable",
+        icon_name => icon_name,
+    }
+}
+
 fn create_dock_item(
     app_cfg: &DockAppConfig,
     is_pinned: bool,
@@ -6864,13 +7554,7 @@ fn create_dock_item(
         .build();
     btn.set_overflow(gtk4::Overflow::Visible);
 
-    let icon_name = match app_cfg.icon.as_str() {
-        "system-file-manager" => "org.gnome.Nautilus",
-        "utilities-terminal" => "org.gnome.Ptyxis",
-        "accessories-text-editor" => "org.gnome.TextEditor",
-        "" => "application-x-executable",
-        icon_name => icon_name,
-    };
+    let icon_name = resolve_dock_app_icon_name(app_cfg);
     let icon = if icon_name.starts_with('/') && std::path::Path::new(icon_name).is_file() {
         Image::builder()
             .file(icon_name)
@@ -7008,14 +7692,25 @@ fn create_dock_item(
         &on_refresh,
     );
 
-    let popover_surface = create_popover_surface(&menu_box, Some(btn.upcast_ref()));
+    let tail_anchor_cell = Rc::new(Cell::new(DockPopoverTailAnchor::Center));
+    let popover_surface = create_popover_surface(
+        &menu_box,
+        Some(btn.upcast_ref()),
+        Some(tail_anchor_cell.clone()),
+    );
     popover.set_child(Some(&popover_surface));
     popover.set_parent(&btn);
     let btn_show = btn.clone();
+    let surf_show = popover_surface.clone();
     popover.connect_show(move |_| {
         DOCK_CONTEXT_MENU_OPEN.set(true);
         hide_active_hover_tooltip();
         btn_show.add_css_class("dock-menu-open");
+        let surf_idle = surf_show.clone();
+        glib::idle_add_local_once(move || {
+            queue_dock_icon_backgrounds(surf_idle.upcast_ref());
+            surf_idle.queue_draw();
+        });
     });
     let btn_closed = btn.clone();
     popover.connect_closed(move |_| {
@@ -7033,6 +7728,7 @@ fn create_dock_item(
         let tip_rc = hover_tooltip.clone();
         let btn_rc = btn.clone();
         let menu_box_rc = menu_box.clone();
+        let tail_rc = tail_anchor_cell.clone();
         let cache_rc = cache.clone();
         let min_rc = minimized_cache.clone();
         let cfg_rc = dock_config.clone();
@@ -7058,7 +7754,12 @@ fn create_dock_item(
             );
             let pos = DOCK_CURRENT_POSITION.get();
             let extra_px = dock_button_zoom_extra_px(&btn_rc, pos);
-            apply_popover_dock_placement_with_extra(&p_rc, pos, extra_px);
+            let edge_align = if is_first_dock_item(&btn_rc, is_pinned, idx) {
+                DockPopoverEdgeAlign::Start
+            } else {
+                DockPopoverEdgeAlign::Center
+            };
+            apply_dock_popover_placement(&p_rc, &tail_rc, pos, edge_align, extra_px, &btn_rc);
             p_rc.popup();
         })
     };
@@ -7711,6 +8412,94 @@ mod tests {
         assert_eq!(
             clean_desktop_commandline("firefox %u").as_deref(),
             Some("firefox")
+        );
+    }
+
+    #[test]
+    fn dock_edge_popovers_align_bubbles_flush_with_dock_start_and_end() {
+        // Primera app (Branches) alineada al borde inicial izquierdo del Dock inferior
+        let start = compute_dock_popover_placement(
+            DockPosition::Bottom,
+            DockPopoverEdgeAlign::Start,
+            0,
+            56.0,
+            56.0,
+            Some((-12.0, -6.0, 620.0, 74.0)),
+        );
+        assert_eq!(start.position, gtk4::PositionType::Top);
+        assert_eq!(start.halign, gtk4::Align::Start);
+        assert_eq!(start.offset_x + POPOVER_SHADOW_GUTTER, -12);
+        assert_eq!(start.offset_y, 49);
+        assert_eq!(
+            start.tail_anchor,
+            DockPopoverTailAnchor::FromStart(28.0 - (-44.0))
+        );
+
+        // Papelera alineada al borde final derecho del Dock inferior (`dock_right = 56 + 12 = 68`)
+        let end = compute_dock_popover_placement(
+            DockPosition::Bottom,
+            DockPopoverEdgeAlign::End,
+            0,
+            56.0,
+            56.0,
+            Some((-552.0, -6.0, 620.0, 74.0)),
+        );
+        assert_eq!(end.position, gtk4::PositionType::Top);
+        assert_eq!(end.halign, gtk4::Align::End);
+        // Borde visible derecho de la burbuja: `btn_w + offset_x - POPOVER_SHADOW_GUTTER == dock_right (68)`
+        assert_eq!(56 + end.offset_x - POPOVER_SHADOW_GUTTER, 68);
+        assert_eq!(end.offset_y, 49);
+        assert_eq!(
+            end.tail_anchor,
+            DockPopoverTailAnchor::FromEnd(28.0 + 44.0)
+        );
+
+        // Apps intermedias centradas sobre su icono
+        let centered = compute_dock_popover_placement(
+            DockPosition::Bottom,
+            DockPopoverEdgeAlign::Center,
+            0,
+            56.0,
+            56.0,
+            Some((-120.0, -6.0, 620.0, 74.0)),
+        );
+        assert_eq!(centered.halign, gtk4::Align::Fill);
+        assert_eq!(centered.offset_x, 0);
+        assert_eq!(centered.tail_anchor, DockPopoverTailAnchor::Center);
+
+        // Dock lateral izquierdo: primera app arriba y papelera abajo
+        let left_start = compute_dock_popover_placement(
+            DockPosition::Left,
+            DockPopoverEdgeAlign::Start,
+            0,
+            56.0,
+            56.0,
+            Some((-6.0, -12.0, 74.0, 620.0)),
+        );
+        assert_eq!(left_start.position, gtk4::PositionType::Right);
+        assert_eq!(left_start.valign, gtk4::Align::Start);
+        assert_eq!(left_start.offset_y + POPOVER_SHADOW_GUTTER, -12);
+        assert_eq!(
+            left_start.tail_anchor,
+            DockPopoverTailAnchor::FromStart(28.0 - (-44.0))
+        );
+
+        let left_end = compute_dock_popover_placement(
+            DockPosition::Left,
+            DockPopoverEdgeAlign::End,
+            0,
+            56.0,
+            56.0,
+            Some((-6.0, -552.0, 74.0, 620.0)),
+        );
+        assert_eq!(left_end.position, gtk4::PositionType::Right);
+        assert_eq!(left_end.valign, gtk4::Align::End);
+        let left_end_bubble_bottom = 56.0 + f64::from(left_end.offset_y)
+            - (f64::from(POPOVER_SHADOW_GUTTER) + POPOVER_BODY_BOTTOM_INSET);
+        assert!((left_end_bubble_bottom - 68.0).abs() <= 0.5);
+        assert_eq!(
+            left_end.tail_anchor,
+            DockPopoverTailAnchor::FromEnd(28.0 + f64::from(left_end.offset_y))
         );
     }
 }
