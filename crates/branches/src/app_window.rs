@@ -106,6 +106,310 @@ pub(crate) fn squircle_path_corners(
     context.close_path();
 }
 
+const ALERT_MODAL_SQUIRCLE_RADIUS: f64 = 32.0;
+
+#[allow(deprecated)]
+fn draw_alert_modal_surface(
+    area: &DrawingArea,
+    cr: &gtk4::cairo::Context,
+    width: i32,
+    height: i32,
+) {
+    let w = width as f64;
+    let h = height as f64;
+    if w <= 2.0 || h <= 2.0 {
+        return;
+    }
+
+    let style = area.style_context();
+    let surface = style.color();
+    let border = style
+        .lookup_color("window_fg_color")
+        .unwrap_or_else(|| style.color());
+
+    let _ = cr.save();
+    cr.translate(0.5, 0.5);
+    squircle_path(cr, w - 1.0, h - 1.0, ALERT_MODAL_SQUIRCLE_RADIUS);
+    cr.set_source_rgba(
+        surface.red() as f64,
+        surface.green() as f64,
+        surface.blue() as f64,
+        surface.alpha() as f64,
+    );
+    let _ = cr.fill_preserve();
+    cr.set_source_rgba(
+        border.red() as f64,
+        border.green() as f64,
+        border.blue() as f64,
+        0.12 * border.alpha() as f64,
+    );
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+    let _ = cr.restore();
+}
+
+/// Muestra un modal de alerta estilo Tahoe igual al de Ajustes (squircle 32 px y botón compacto centrado).
+pub(crate) fn show_branches_alert_modal(
+    parent: Option<&gtk4::Window>,
+    title: &str,
+    detail: &str,
+    is_permission: bool,
+) {
+    let card_overlay = Overlay::builder()
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .hexpand(false)
+        .vexpand(false)
+        .css_classes(["branches-alert-card-wrap"])
+        .build();
+
+    let surface = DrawingArea::new();
+    surface.add_css_class("branches-alert-surface");
+    surface.set_hexpand(true);
+    surface.set_vexpand(true);
+    surface.set_draw_func(draw_alert_modal_surface);
+    card_overlay.set_child(Some(&surface));
+
+    let content = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .hexpand(false)
+        .vexpand(false)
+        .width_request(296)
+        .margin_top(22)
+        .margin_bottom(20)
+        .margin_start(24)
+        .margin_end(24)
+        .css_classes(["branches-alert-content"])
+        .build();
+
+    let icon_wrap = GtkBox::builder()
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .width_request(44)
+        .height_request(44)
+        .css_classes(if is_permission {
+            vec!["branches-alert-icon-wrap", "branches-error-icon-locked"]
+        } else {
+            vec!["branches-alert-icon-wrap", "branches-alert-icon-warn"]
+        })
+        .build();
+    let icon = gtk4::Image::from_icon_name(if is_permission {
+        "system-lock-screen-symbolic"
+    } else {
+        "dialog-warning-symbolic"
+    });
+    icon.set_pixel_size(22);
+    icon.set_halign(Align::Center);
+    icon.set_valign(Align::Center);
+    icon.set_hexpand(true);
+    icon.set_vexpand(true);
+    icon.add_css_class("branches-error-icon");
+    icon_wrap.append(&icon);
+    content.append(&icon_wrap);
+
+    let title_lbl = Label::builder()
+        .label(title)
+        .halign(Align::Center)
+        .justify(gtk4::Justification::Center)
+        .wrap(true)
+        .max_width_chars(32)
+        .css_classes(["branches-alert-title"])
+        .build();
+    content.append(&title_lbl);
+
+    if !detail.trim().is_empty() {
+        let detail_lbl = Label::builder()
+            .label(detail)
+            .halign(Align::Center)
+            .justify(gtk4::Justification::Center)
+            .wrap(true)
+            .max_width_chars(36)
+            .css_classes(["branches-alert-desc"])
+            .build();
+        content.append(&detail_lbl);
+    }
+
+    let ok_btn = Button::builder()
+        .label(malus_de_common::i18n::t("common.ok"))
+        .has_frame(false)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .hexpand(false)
+        .vexpand(false)
+        .css_classes(["branches-alert-ok-btn"])
+        .build();
+
+    let ok_bg = DrawingArea::new();
+    ok_bg.set_can_target(false);
+    ok_bg.set_hexpand(true);
+    ok_bg.set_vexpand(true);
+    let ok_weak = ok_btn.downgrade();
+    ok_bg.set_draw_func(move |_, cr, w, h| {
+        let width = w as f64;
+        let height = h as f64;
+        if width <= 2.0 || height <= 2.0 {
+            return;
+        }
+        let flags = ok_weak
+            .upgrade()
+            .map(|b| b.state_flags())
+            .unwrap_or(gtk4::StateFlags::empty());
+        let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
+        let active = flags.contains(gtk4::StateFlags::ACTIVE);
+        let (r, g, b) = malus_de_common::config::load_accent_color();
+
+        let _ = cr.save();
+        cr.translate(0.5, 0.5);
+        let btn_r = 8.5_f64.min((height - 1.0) * 0.45).max(4.0);
+        squircle_path(cr, width - 1.0, height - 1.0, btn_r);
+        if active {
+            cr.set_source_rgba(r * 0.80, g * 0.80, b * 0.80, 1.0);
+        } else if hovered {
+            cr.set_source_rgba(
+                r + (1.0 - r) * 0.08,
+                g + (1.0 - g) * 0.08,
+                b + (1.0 - b) * 0.08,
+                1.0,
+            );
+        } else {
+            cr.set_source_rgba(r, g, b, 1.0);
+        }
+        let _ = cr.fill_preserve();
+        cr.set_source_rgba(r * 0.72, g * 0.72, b * 0.72, 0.28);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+        let _ = cr.restore();
+    });
+    {
+        let bg_state = ok_bg.clone();
+        ok_btn.connect_state_flags_changed(move |_, _| {
+            bg_state.queue_draw();
+        });
+    }
+
+    let ok_wrap = Overlay::builder()
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .hexpand(false)
+        .vexpand(false)
+        .margin_top(6)
+        .build();
+    ok_wrap.set_child(Some(&ok_bg));
+    ok_wrap.add_overlay(&ok_btn);
+    ok_wrap.set_measure_overlay(&ok_btn, true);
+    content.append(&ok_wrap);
+
+    card_overlay.add_overlay(&content);
+    card_overlay.set_measure_overlay(&content, true);
+
+    if let Some(root_overlay) = parent
+        .and_then(|w| w.child())
+        .and_then(|c| c.downcast::<Overlay>().ok())
+    {
+        let backdrop = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .halign(Align::Fill)
+            .valign(Align::Fill)
+            .hexpand(true)
+            .vexpand(true)
+            .can_focus(true)
+            .css_classes(["branches-alert-backdrop"])
+            .build();
+
+        // Absorber clics sobre el fondo atenuado sin interceptar el botón Aceptar
+        let absorb_click = GestureClick::new();
+        absorb_click.set_button(0);
+        let backdrop_pick = backdrop.clone();
+        let ok_pick = ok_btn.clone();
+        absorb_click.connect_pressed(move |g, _, x, y| {
+            if let Some(picked) = backdrop_pick.pick(x, y, gtk4::PickFlags::DEFAULT) {
+                let ok_widget: &gtk4::Widget = ok_pick.upcast_ref();
+                if picked == *ok_widget || picked.is_ancestor(ok_widget) {
+                    return;
+                }
+            }
+            g.set_state(gtk4::EventSequenceState::Claimed);
+        });
+        backdrop.add_controller(absorb_click);
+
+        backdrop.append(&card_overlay);
+        card_overlay.set_vexpand(true);
+        root_overlay.add_overlay(&backdrop);
+
+        let dismiss: Rc<dyn Fn()> = {
+            let ov_c = root_overlay.clone();
+            let bd_c = backdrop.clone();
+            Rc::new(move || {
+                if bd_c.parent().is_some() {
+                    ov_c.remove_overlay(&bd_c);
+                }
+            })
+        };
+
+        {
+            let dismiss_btn = dismiss.clone();
+            ok_btn.connect_clicked(move |_| dismiss_btn());
+        }
+
+        let key_ctrl = EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let dismiss_key = dismiss.clone();
+        key_ctrl.connect_key_pressed(move |_, key, _, _| {
+            if matches!(
+                key,
+                gdk::Key::Escape | gdk::Key::Return | gdk::Key::KP_Enter
+            ) {
+                dismiss_key();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        backdrop.add_controller(key_ctrl);
+
+        let ok_focus = ok_btn.clone();
+        glib::idle_add_local_once(move || {
+            ok_focus.grab_focus();
+        });
+        return;
+    }
+
+    // Respaldo si no hay ventana padre con Overlay
+    let mut builder = gtk4::Window::builder()
+        .modal(true)
+        .decorated(false)
+        .resizable(false)
+        .css_classes(["branches-alert-fallback-window"]);
+    if let Some(p) = parent {
+        builder = builder.transient_for(p).destroy_with_parent(true);
+    }
+    let fallback_win = builder.build();
+    fallback_win.set_child(Some(&card_overlay));
+    {
+        let win_c = fallback_win.clone();
+        ok_btn.connect_clicked(move |_| win_c.close());
+    }
+    let key_ctrl = EventControllerKey::new();
+    let win_k = fallback_win.clone();
+    key_ctrl.connect_key_pressed(move |_, key, _, _| {
+        if matches!(
+            key,
+            gdk::Key::Escape | gdk::Key::Return | gdk::Key::KP_Enter
+        ) {
+            win_k.close();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    fallback_win.add_controller(key_ctrl);
+    fallback_win.present();
+    ok_btn.grab_focus();
+}
+
 /// Envuelve el contenido de un botón de menú en un Overlay con DrawingArea Cairo Squircle azul semitransparente.
 pub(crate) fn attach_squircle_menu_hover(btn: &Button) {
     let Some(inner) = btn.child() else {
@@ -317,6 +621,7 @@ pub fn redraw_all_open_windows() {
 pub struct BackgroundMenuState {
     pub view_mode: &'static str,
     pub sort_by: crate::state::SortBy,
+    pub group_by: crate::state::GroupBy,
     pub use_groups: bool,
     pub search_criteria_visible: bool,
 }
@@ -340,12 +645,31 @@ pub fn background_menu_state_for_widget(
         _ => "icons",
     };
     let (sort_by, _) = pane.sort_settings();
+    let group_by = pane.group_by();
     Some(BackgroundMenuState {
         view_mode,
         sort_by,
-        use_groups: pane.use_groups(),
+        group_by,
+        use_groups: group_by.is_active(),
         search_criteria_visible: bw.search_criteria_bar.is_visible(),
     })
+}
+
+pub fn selected_items_count_for_widget(
+    widget: &impl gtk4::prelude::IsA<gtk4::Widget>,
+) -> usize {
+    let Some(root_widget) = widget.root().map(|r| r.upcast::<gtk4::Widget>()) else {
+        return 0;
+    };
+    let bw = OPEN_BRANCHES_WINDOWS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|w| w.strong_count() > 0);
+        list.iter()
+            .filter_map(Weak::upgrade)
+            .find(|w| w.window.upcast_ref::<gtk4::Widget>() == &root_widget)
+    });
+    bw.map(|w| w.active_pane().get_selected_items().len())
+        .unwrap_or(0)
 }
 
 pub struct BranchesWindow {
@@ -383,6 +707,7 @@ pub struct BranchesWindow {
     btn_gallery_view: ToggleButton,
     quick_look: Rc<QuickLook>,
     job_ui: Rc<JobUiController>,
+    group_by_action: gio::SimpleAction,
     sort_by_action: gio::SimpleAction,
     sort_order_action: gio::SimpleAction,
     search_recursive_action: gio::SimpleAction,
@@ -433,10 +758,18 @@ impl BranchesWindow {
                 let w_for_err = window.clone();
                 Rc::new(move |err| {
                     tracing::error!("Operación de archivo fallida: {}", err);
-                    gtk4::AlertDialog::builder()
-                        .message(err)
-                        .build()
-                        .show(Some(&w_for_err));
+                    let is_perm = crate::fs_backend::is_permission_error_message(&err);
+                    let title = if is_perm {
+                        malus_de_common::i18n::t("branches.errors.operation_permission_title")
+                    } else {
+                        malus_de_common::i18n::t("branches.errors.operation_failed_title")
+                    };
+                    show_branches_alert_modal(
+                        Some(w_for_err.upcast_ref::<gtk4::Window>()),
+                        title,
+                        &err,
+                        is_perm,
+                    );
                 })
             },
         );
@@ -536,7 +869,7 @@ impl BranchesWindow {
         view_box.append(&btn_col_view);
         view_box.append(&btn_gallery_view);
 
-        // 3b. Cápsula de ordenación (Ordenar por / Dirección)
+        // 3b. Cápsula de agrupación y ordenación (Agrupar por / Ordenar por / Dirección)
         let es_ui = malus_de_common::is_spanish_locale();
         let sort_pill_box = GtkBox::new(Orientation::Horizontal, 0);
         sort_pill_box.add_css_class("branches-toolbar-pill");
@@ -546,46 +879,68 @@ impl BranchesWindow {
         let sort_menu_btn = MenuButton::builder()
             .icon_name("view-sort-ascending-symbolic")
             .tooltip_text(if es_ui {
-                "Ordenar elementos"
+                "Agrupar y ordenar elementos"
             } else {
-                "Sort items"
+                "Group and sort items"
             })
             .valign(Align::Center)
             .css_classes(["branches-tool-btn"])
             .build();
 
         let sort_model = gio::Menu::new();
-        let sort_by_sec = gio::Menu::new();
-        for (id, lbl_es, lbl_en) in [
-            ("name", "Nombre", "Name"),
-            ("kind", "Clase", "Kind"),
-            ("date_last_opened", "Fecha de última apertura", "Date Last Opened"),
-            ("date_added", "Fecha en que se agregó", "Date Added"),
-            ("date", "Fecha de modificación", "Date Modified"),
-            ("date_created", "Fecha de creación", "Date Created"),
-            ("size", "Tamaño", "Size"),
-            ("tags", "Etiquetas", "Tags"),
+
+        let group_by_sec = gio::Menu::new();
+        for (id, key) in [
+            ("none", "branches.menu.group_none"),
+            ("name", "branches.menu.sort_name"),
+            ("kind", "branches.menu.sort_kind"),
+            ("date_last_opened", "branches.menu.sort_date_last_opened"),
+            ("date_added", "branches.menu.sort_date_added"),
+            ("date", "branches.menu.sort_date_modified"),
+            ("date_created", "branches.menu.sort_date_created"),
+            ("size", "branches.menu.sort_size"),
+            ("tags", "branches.menu.sort_tags"),
         ] {
-            let item = gio::MenuItem::new(Some(if es_ui { lbl_es } else { lbl_en }), None);
+            let item = gio::MenuItem::new(Some(malus_de_common::i18n::t(key)), None);
+            item.set_action_and_target_value(Some("win.group_by"), Some(&id.to_variant()));
+            group_by_sec.append_item(&item);
+        }
+        sort_model.append_section(
+            Some(malus_de_common::i18n::t("branches.menu.group_by")),
+            &group_by_sec,
+        );
+
+        let sort_by_sec = gio::Menu::new();
+        for (id, key) in [
+            ("name", "branches.menu.sort_name"),
+            ("kind", "branches.menu.sort_kind"),
+            ("date_last_opened", "branches.menu.sort_date_last_opened"),
+            ("date_added", "branches.menu.sort_date_added"),
+            ("date", "branches.menu.sort_date_modified"),
+            ("date_created", "branches.menu.sort_date_created"),
+            ("size", "branches.menu.sort_size"),
+            ("tags", "branches.menu.sort_tags"),
+        ] {
+            let item = gio::MenuItem::new(Some(malus_de_common::i18n::t(key)), None);
             item.set_action_and_target_value(Some("win.sort_by"), Some(&id.to_variant()));
             sort_by_sec.append_item(&item);
         }
         sort_model.append_section(
-            Some(if es_ui { "Ordenar por" } else { "Sort By" }),
+            Some(malus_de_common::i18n::t("branches.menu.sort_by")),
             &sort_by_sec,
         );
 
         let sort_dir_sec = gio::Menu::new();
-        for (id, lbl_es, lbl_en) in [
-            ("asc", "Ascendente", "Ascending"),
-            ("desc", "Descendente", "Descending"),
+        for (id, key) in [
+            ("asc", "branches.menu.sort_asc"),
+            ("desc", "branches.menu.sort_desc"),
         ] {
-            let item = gio::MenuItem::new(Some(if es_ui { lbl_es } else { lbl_en }), None);
+            let item = gio::MenuItem::new(Some(malus_de_common::i18n::t(key)), None);
             item.set_action_and_target_value(Some("win.sort_order"), Some(&id.to_variant()));
             sort_dir_sec.append_item(&item);
         }
         sort_model.append_section(
-            Some(if es_ui { "Dirección" } else { "Direction" }),
+            Some(malus_de_common::i18n::t("branches.menu.sort_direction")),
             &sort_dir_sec,
         );
         sort_menu_btn.set_menu_model(Some(&sort_model));
@@ -689,6 +1044,7 @@ impl BranchesWindow {
             ("Nueva Pestaña", "win.new_tab"),
             ("Nueva Carpeta", "win.new_folder"),
             ("Deshacer", "win.undo"),
+            (malus_de_common::i18n::t("branches.batch_rename.redo_label"), "win.redo"),
             ("Copiar", "win.copy"),
             ("Cortar", "win.cut"),
             ("Pegar", "win.paste"),
@@ -1233,6 +1589,11 @@ impl BranchesWindow {
             .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
             .ok();
 
+        let group_by_action = gio::SimpleAction::new_stateful(
+            "group_by",
+            Some(glib::VariantTy::STRING),
+            &"none".to_variant(),
+        );
         let sort_by_action = gio::SimpleAction::new_stateful(
             "sort_by",
             Some(glib::VariantTy::STRING),
@@ -1285,6 +1646,7 @@ impl BranchesWindow {
             btn_gallery_view,
             quick_look,
             job_ui,
+            group_by_action,
             sort_by_action,
             sort_order_action,
             search_recursive_action,
@@ -1919,6 +2281,96 @@ impl BranchesWindow {
         self.select_tab(tab_id);
     }
 
+    fn find_tab_id_for_folder(&self, dir: &std::path::Path) -> Option<u64> {
+        let tabs = self.tabs.borrow();
+        for tab in tabs.iter() {
+            let pane = if *tab.active_pane_id.borrow() == PaneId::Secondary
+                && *tab.split_view_active.borrow()
+            {
+                &tab.secondary_pane
+            } else {
+                &tab.primary_pane
+            };
+            if !pane.is_recents()
+                && !pane.is_applications()
+                && pane.active_tag().is_none()
+                && pane.current_path() == dir
+            {
+                return Some(tab.id);
+            }
+        }
+        None
+    }
+
+    /// Enfoca la pestaña si la carpeta ya está abierta o abre una pestaña nueva con `dir`.
+    pub fn open_or_focus_folder(&self, dir: PathBuf) {
+        if let Some(tab_id) = self.find_tab_id_for_folder(&dir) {
+            self.select_tab(tab_id);
+            self.active_pane().sync_from_filesystem();
+        } else {
+            self.open_new_tab(Some(dir));
+        }
+    }
+
+    /// Abre o enfoca `dir` y selecciona/desplaza hacia los elementos solicitados
+    /// (p. ej. desde `org.freedesktop.FileManager1.ShowItems`).
+    pub fn open_folder_and_select_items(&self, dir: PathBuf, item_names: &[String]) {
+        if let Some(tab_id) = self.find_tab_id_for_folder(&dir) {
+            self.select_tab(tab_id);
+            self.active_pane().reveal_items(item_names, true);
+        } else {
+            self.open_new_tab(Some(dir));
+            self.active_pane().reveal_items(item_names, false);
+        }
+    }
+
+    /// Encola la selección de elementos en la pestaña activa recién creada.
+    pub fn reveal_items_in_active_pane(&self, item_names: &[String]) {
+        self.active_pane().reveal_items(item_names, false);
+    }
+
+    /// Abre la ventana «Obtener información» para una ruta concreta.
+    pub fn open_info_for_path(&self, path: PathBuf) {
+        self.open_get_info(Some(path));
+    }
+
+    /// Abre el diálogo modal de renombrado por lotes cuando hay 2 o más elementos seleccionados.
+    pub fn open_batch_rename_dialog(&self) {
+        let pane = self.active_pane();
+        if pane.current_path().ends_with("Trash/files") || pane.is_applications() {
+            return;
+        }
+        let selected: Vec<(PathBuf, bool)> = pane
+            .get_selected_items()
+            .into_iter()
+            .filter(|it| it.path.parent().is_some())
+            .map(|it| (it.path, it.is_dir))
+            .collect();
+        if selected.len() < 2 {
+            if selected.len() == 1 {
+                pane.rename_selected();
+            }
+            return;
+        }
+        let bw = self.clone_ref();
+        crate::batch_rename::show_batch_rename_modal(
+            self.window.upcast_ref::<gtk4::Window>(),
+            selected,
+            move |executed_pairs| {
+                let first_name = executed_pairs
+                    .first()
+                    .and_then(|(_, to)| to.file_name())
+                    .map(|n| n.to_string_lossy().to_string());
+                bw.job_ui
+                    .push_undo(UndoEntry::BatchRename { pairs: executed_pairs });
+                if let Some(name) = first_name {
+                    bw.active_pane().queue_select_name_active(&name);
+                }
+                bw.reload_all_panes();
+            },
+        );
+    }
+
     fn refresh_tab_bar_visibility(&self) {
         let count = self.tabs.borrow().len();
         self.tab_bar_box
@@ -2042,6 +2494,8 @@ impl BranchesWindow {
         }
         self.status_bar.set_zoom_visible(view_mode == "icons");
         let (sort_by, sort_order) = pane.sort_settings();
+        self.group_by_action
+            .set_state(&pane.group_by().as_str().to_variant());
         self.sort_by_action
             .set_state(&sort_by.as_str().to_variant());
         self.sort_order_action
@@ -2983,6 +3437,20 @@ impl BranchesWindow {
         });
         actions.add_action(&act_undo);
 
+        let bw_redo = self.clone_ref();
+        let act_redo = gio::SimpleAction::new("redo", None);
+        act_redo.connect_activate(move |_, _| {
+            bw_redo.job_ui.redo_last();
+        });
+        actions.add_action(&act_redo);
+
+        let bw_batch_ren = self.clone_ref();
+        let act_batch_ren = gio::SimpleAction::new("batch_rename", None);
+        act_batch_ren.connect_activate(move |_, _| {
+            bw_batch_ren.open_batch_rename_dialog();
+        });
+        actions.add_action(&act_batch_ren);
+
         let bw_undo_ren = self.clone_ref();
         let act_undo_ren = gio::SimpleAction::new(
             "record_undo_rename",
@@ -3174,6 +3642,18 @@ impl BranchesWindow {
         actions.add_action(&act_get_info_item);
 
         {
+            let bw_grp = self.clone_ref();
+            let act_gb = self.group_by_action.clone();
+            self.group_by_action.connect_activate(move |_, param| {
+                if let Some(val) = param.and_then(|v| v.str()) {
+                    let new_group = crate::state::GroupBy::from_str(val);
+                    act_gb.set_state(&new_group.as_str().to_variant());
+                    bw_grp.active_pane().set_group_by(new_group);
+                    bw_grp.publish_menu_state(false);
+                }
+            });
+            actions.add_action(&self.group_by_action);
+
             let bw_sort = self.clone_ref();
             let act_sb = self.sort_by_action.clone();
             let act_so_for_sb = self.sort_order_action.clone();
@@ -3464,28 +3944,62 @@ impl BranchesWindow {
             .css_classes(["branches-view-options-box"])
             .build();
 
-        // 1. Usar grupos
-        let row_groups = GtkBox::new(Orientation::Horizontal, 8);
-        let lbl_groups = Label::builder()
-            .label(if es { "Usar grupos" } else { "Use Groups" })
-            .halign(Align::Start)
-            .hexpand(true)
-            .css_classes(["branches-view-options-section"])
-            .build();
-        let sw_groups = gtk4::Switch::builder()
-            .active(pane.use_groups())
-            .valign(Align::Center)
-            .build();
+        // 1. Agrupar por
+        let group_options = [
+            (crate::state::GroupBy::None, "branches.menu.group_none"),
+            (crate::state::GroupBy::Name, "branches.menu.sort_name"),
+            (crate::state::GroupBy::Kind, "branches.menu.sort_kind"),
+            (
+                crate::state::GroupBy::DateLastOpened,
+                "branches.menu.sort_date_last_opened",
+            ),
+            (
+                crate::state::GroupBy::DateAdded,
+                "branches.menu.sort_date_added",
+            ),
+            (
+                crate::state::GroupBy::DateModified,
+                "branches.menu.sort_date_modified",
+            ),
+            (
+                crate::state::GroupBy::DateCreated,
+                "branches.menu.sort_date_created",
+            ),
+            (crate::state::GroupBy::Size, "branches.menu.sort_size"),
+            (crate::state::GroupBy::Tags, "branches.menu.sort_tags"),
+        ];
+        let curr_group = pane.group_by();
+        let group_labels: Vec<&str> = group_options
+            .iter()
+            .map(|(_, key)| malus_de_common::i18n::t(key))
+            .collect();
+        let group_dd = gtk4::DropDown::from_strings(&group_labels);
+        if let Some(pos) = group_options.iter().position(|(g, _)| *g == curr_group) {
+            group_dd.set_selected(pos as u32);
+        }
         {
             let bw = self.clone_ref();
-            sw_groups.connect_state_set(move |_, state| {
-                bw.active_pane().set_use_groups(state);
-                bw.sync_active_tab_ui();
-                glib::Propagation::Proceed
+            let group_ids: Vec<crate::state::GroupBy> =
+                group_options.iter().map(|(g, _)| *g).collect();
+            group_dd.connect_selected_notify(move |dd| {
+                let idx = dd.selected() as usize;
+                if let Some(&gb) = group_ids.get(idx) {
+                    bw.active_pane().set_group_by(gb);
+                    bw.group_by_action.set_state(&gb.as_str().to_variant());
+                    bw.publish_menu_state(false);
+                }
             });
         }
-        row_groups.append(&lbl_groups);
-        row_groups.append(&sw_groups);
+        let row_groups = GtkBox::new(Orientation::Horizontal, 8);
+        row_groups.append(
+            &Label::builder()
+                .label(format!("{}:", malus_de_common::i18n::t("branches.menu.group_by")))
+                .halign(Align::Start)
+                .hexpand(true)
+                .css_classes(["branches-view-options-section"])
+                .build(),
+        );
+        row_groups.append(&group_dd);
         vbox.append(&row_groups);
 
         // 2. Ordenar por
@@ -3969,7 +4483,11 @@ impl BranchesWindow {
                         return glib::Propagation::Stop;
                     }
                 } else {
-                    bw.active_pane().rename_selected();
+                    if bw.active_pane().get_selected_items().len() >= 2 {
+                        bw.open_batch_rename_dialog();
+                    } else {
+                        bw.active_pane().rename_selected();
+                    }
                     return glib::Propagation::Stop;
                 }
             }
@@ -4047,6 +4565,20 @@ impl BranchesWindow {
                     bw.job_ui.undo_last();
                     return glib::Propagation::Stop;
                 }
+                if keyval == gdk::Key::y || keyval == gdk::Key::Y {
+                    bw.job_ui.redo_last();
+                    return glib::Propagation::Stop;
+                }
+            }
+
+            if !focus_is_editable
+                && (is_ctrl || is_command)
+                && !is_alt
+                && is_shift
+                && (keyval == gdk::Key::z || keyval == gdk::Key::Z)
+            {
+                bw.job_ui.redo_last();
+                return glib::Propagation::Stop;
             }
 
             if (is_ctrl || is_command)
@@ -4315,7 +4847,11 @@ impl BranchesWindow {
                 self.open_get_info(None);
             }
             "rename" => {
-                self.active_pane().rename_selected();
+                if self.active_pane().get_selected_items().len() >= 2 {
+                    self.open_batch_rename_dialog();
+                } else {
+                    self.active_pane().rename_selected();
+                }
             }
             "compress" => {
                 let paths = self.selected_paths();
@@ -4356,6 +4892,9 @@ impl BranchesWindow {
             "undo" => {
                 self.job_ui.undo_last();
             }
+            "redo" => {
+                self.job_ui.redo_last();
+            }
             "cut" => {
                 self.cut_selected();
             }
@@ -4382,6 +4921,11 @@ impl BranchesWindow {
                 let pane = self.active_pane();
                 pane.set_use_groups(!pane.use_groups());
                 self.sync_active_tab_ui();
+            }
+            "group_by" => {
+                if let Some(val) = arg {
+                    self.group_by_action.activate(Some(&val.to_variant()));
+                }
             }
             "sort_by" => {
                 if let Some(val) = arg {
@@ -4531,6 +5075,7 @@ impl BranchesWindow {
             btn_gallery_view: self.btn_gallery_view.clone(),
             quick_look: self.quick_look.clone(),
             job_ui: self.job_ui.clone(),
+            group_by_action: self.group_by_action.clone(),
             sort_by_action: self.sort_by_action.clone(),
             sort_order_action: self.sort_order_action.clone(),
             search_recursive_action: self.search_recursive_action.clone(),

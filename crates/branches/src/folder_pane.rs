@@ -1,4 +1,6 @@
-use crate::fs_backend::FileItem;
+use crate::fs_backend::{
+    format_directory_error_ui, is_permission_error_message, DirectoryErrorKind, FileItem,
+};
 use crate::state::AppState;
 use crate::views::column_view::ColumnView;
 use crate::views::gallery_view::GalleryView;
@@ -7,7 +9,7 @@ use crate::views::list_view::ListView;
 use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, GestureClick, Image, Label, Orientation, Stack};
-use malus_de_common::i18n::t;
+use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
@@ -197,6 +199,18 @@ enum VirtualFolder {
     Tag(String),
 }
 
+struct DirectoryErrorView {
+    root: GtkBox,
+    icon_wrap: GtkBox,
+    icon: Image,
+    title_label: Label,
+    desc_label: Label,
+    path_label: Label,
+    back_btn: Button,
+    info_btn: Button,
+    current_path: Rc<RefCell<Option<PathBuf>>>,
+}
+
 pub struct FolderPane {
     pub id: PaneId,
     pub state: Rc<RefCell<AppState>>,
@@ -204,6 +218,7 @@ pub struct FolderPane {
     frame: SplitPaneFrame,
     container: GtkBox,
     view_stack: Stack,
+    error_view: DirectoryErrorView,
     icon_view: Rc<IconView>,
     list_view: Rc<ListView>,
     pub column_view: Rc<ColumnView>,
@@ -214,7 +229,8 @@ pub struct FolderPane {
     groups_cache: Rc<RefCell<Option<Vec<String>>>>,
     synced_views: Cell<[bool; 4]>,
     folder_is_real: Cell<bool>,
-    use_groups: Rc<Cell<bool>>,
+    group_by: Rc<Cell<crate::state::GroupBy>>,
+    last_active_group_by: Rc<Cell<crate::state::GroupBy>>,
     kind_filter: Rc<RefCell<Option<String>>>,
     self_weak_ref: RefCell<Weak<Self>>,
     dir_monitor: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
@@ -331,6 +347,151 @@ impl FolderPane {
 
         container.append(&view_stack);
 
+        // Vista visual de error (permisos denegados EACCES, carpeta inexistente, fallo de E/S)
+        let error_root = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(12)
+            .halign(Align::Fill)
+            .valign(Align::Fill)
+            .hexpand(true)
+            .vexpand(true)
+            .visible(false)
+            .css_classes(["branches-error-view", "branches-content-area"])
+            .build();
+
+        let error_card = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(10)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .hexpand(true)
+            .vexpand(true)
+            .css_classes(["branches-error-card"])
+            .build();
+
+        let error_icon_wrap = GtkBox::builder()
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .width_request(56)
+            .height_request(56)
+            .css_classes(["branches-error-icon-wrap"])
+            .build();
+        let error_icon = Image::from_icon_name("system-lock-screen-symbolic");
+        error_icon.set_pixel_size(28);
+        error_icon.set_halign(Align::Center);
+        error_icon.set_valign(Align::Center);
+        error_icon.set_hexpand(true);
+        error_icon.set_vexpand(true);
+        error_icon.add_css_class("branches-error-icon");
+        error_icon_wrap.append(&error_icon);
+        error_card.append(&error_icon_wrap);
+
+        let error_title_label = Label::builder()
+            .halign(Align::Center)
+            .justify(gtk4::Justification::Center)
+            .wrap(true)
+            .max_width_chars(46)
+            .css_classes(["branches-error-title"])
+            .build();
+        error_card.append(&error_title_label);
+
+        let error_desc_label = Label::builder()
+            .halign(Align::Center)
+            .justify(gtk4::Justification::Center)
+            .wrap(true)
+            .max_width_chars(52)
+            .css_classes(["branches-error-desc"])
+            .build();
+        error_card.append(&error_desc_label);
+
+        let error_path_label = Label::builder()
+            .halign(Align::Center)
+            .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+            .max_width_chars(56)
+            .selectable(true)
+            .css_classes(["branches-error-path"])
+            .build();
+        error_card.append(&error_path_label);
+
+        let error_actions = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(8)
+            .halign(Align::Center)
+            .margin_top(6)
+            .css_classes(["branches-error-actions"])
+            .build();
+
+        let error_back_btn = Button::builder()
+            .label(t("branches.errors.action_go_back"))
+            .css_classes(["branches-error-btn", "branches-error-btn-primary"])
+            .build();
+        let error_retry_btn = Button::builder()
+            .label(t("branches.errors.action_retry"))
+            .css_classes(["branches-error-btn"])
+            .build();
+        let error_info_btn = Button::builder()
+            .label(t("branches.errors.action_get_info"))
+            .css_classes(["branches-error-btn"])
+            .build();
+
+        error_actions.append(&error_back_btn);
+        error_actions.append(&error_retry_btn);
+        error_actions.append(&error_info_btn);
+        error_card.append(&error_actions);
+        error_root.append(&error_card);
+        container.append(&error_root);
+
+        let error_current_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        {
+            let self_for_back = self_weak.clone();
+            let err_path_ref = error_current_path.clone();
+            error_back_btn.connect_clicked(move |_| {
+                if let Some(pane) = self_for_back.borrow().as_ref() {
+                    if !pane.go_back() {
+                        if let Some(parent) = err_path_ref
+                            .borrow()
+                            .as_ref()
+                            .and_then(|p| p.parent())
+                            .map(Path::to_path_buf)
+                        {
+                            pane.navigate_to(parent);
+                        }
+                    }
+                }
+            });
+        }
+        {
+            let self_for_retry = self_weak.clone();
+            error_retry_btn.connect_clicked(move |_| {
+                if let Some(pane) = self_for_retry.borrow().as_ref() {
+                    pane.reload();
+                }
+            });
+        }
+        {
+            let container_for_info = container.clone();
+            let err_path_ref = error_current_path.clone();
+            error_info_btn.connect_clicked(move |_| {
+                if let Some(path) = err_path_ref.borrow().as_ref() {
+                    let path_str = path.to_string_lossy().to_string();
+                    let _ = container_for_info
+                        .activate_action("win.get_info_item", Some(&path_str.to_variant()));
+                }
+            });
+        }
+
+        let error_view = DirectoryErrorView {
+            root: error_root,
+            icon_wrap: error_icon_wrap,
+            icon: error_icon,
+            title_label: error_title_label,
+            desc_label: error_desc_label,
+            path_label: error_path_label,
+            back_btn: error_back_btn,
+            info_btn: error_info_btn,
+            current_path: error_current_path,
+        };
+
         // Gesto para activar el panel al hacer clic en cualquier parte de él (fase Capture)
         let click_gesture = GestureClick::new();
         click_gesture.set_button(0);
@@ -366,6 +527,7 @@ impl FolderPane {
             frame,
             container,
             view_stack,
+            error_view,
             icon_view,
             list_view,
             column_view,
@@ -376,7 +538,8 @@ impl FolderPane {
             groups_cache: Rc::new(RefCell::new(None)),
             synced_views: Cell::new([false; 4]),
             folder_is_real: Cell::new(true),
-            use_groups: Rc::new(Cell::new(false)),
+            group_by: Rc::new(Cell::new(crate::state::GroupBy::None)),
+            last_active_group_by: Rc::new(Cell::new(crate::state::GroupBy::Kind)),
             kind_filter: Rc::new(RefCell::new(None)),
             self_weak_ref: RefCell::new(Weak::new()),
             dir_monitor: RefCell::new(None),
@@ -392,9 +555,11 @@ impl FolderPane {
         *folder_pane.self_weak_ref.borrow_mut() = Rc::downgrade(&folder_pane);
         *self_weak.borrow_mut() = Some(folder_pane.clone());
         if let Ok(conn) = crate::db::open_db() {
-            folder_pane
-                .use_groups
-                .set(crate::db::get_use_groups(&conn, &initial_path));
+            let saved = crate::db::get_group_by(&conn, &initial_path);
+            folder_pane.group_by.set(saved);
+            if saved.is_active() {
+                folder_pane.last_active_group_by.set(saved);
+            }
         }
         folder_pane.reload();
 
@@ -556,13 +721,17 @@ impl FolderPane {
     }
 
     pub fn navigate_to(&self, target: PathBuf) {
-        if !target.exists() {
+        if !target.exists() && target.ends_with("Trash/files") {
             let _ = std::fs::create_dir_all(&target);
         }
         let was_virtual = self.virtual_folder.borrow_mut().take().is_some();
         let changed = self.state.borrow_mut().navigate_to(target.clone());
         if let Ok(conn) = crate::db::open_db() {
-            self.use_groups.set(crate::db::get_use_groups(&conn, &target));
+            let saved = crate::db::get_group_by(&conn, &target);
+            self.group_by.set(saved);
+            if saved.is_active() {
+                self.last_active_group_by.set(saved);
+            }
         }
         if changed || was_virtual {
             (self.on_activated)(self.id);
@@ -580,7 +749,11 @@ impl FolderPane {
         };
         *self.virtual_folder.borrow_mut() = None;
         if let Ok(conn) = crate::db::open_db() {
-            self.use_groups.set(crate::db::get_use_groups(&conn, &path));
+            let saved = crate::db::get_group_by(&conn, &path);
+            self.group_by.set(saved);
+            if saved.is_active() {
+                self.last_active_group_by.set(saved);
+            }
         }
         self.reload();
         (self.on_path_changed)(self.id, path);
@@ -650,20 +823,41 @@ impl FolderPane {
         self.reload();
     }
 
-    pub fn use_groups(&self) -> bool {
-        self.use_groups.get()
+    pub fn group_by(&self) -> crate::state::GroupBy {
+        self.group_by.get()
     }
 
-    pub fn set_use_groups(&self, enabled: bool) {
-        self.use_groups.set(enabled);
+    pub fn set_group_by(&self, group_by: crate::state::GroupBy) {
+        self.group_by.set(group_by);
+        if group_by.is_active() {
+            self.last_active_group_by.set(group_by);
+        }
         if self.virtual_folder.borrow().is_none() {
             let folder = self.current_path();
             if let Ok(conn) = crate::db::open_db() {
-                let _ = crate::db::set_use_groups(&conn, &folder, enabled);
+                let _ = crate::db::set_group_by(&conn, &folder, group_by);
             }
         }
         self.icon_view.request_animated_reorder();
         self.reload();
+    }
+
+    pub fn use_groups(&self) -> bool {
+        self.group_by.get().is_active()
+    }
+
+    pub fn set_use_groups(&self, enabled: bool) {
+        let next = if enabled {
+            let remembered = self.last_active_group_by.get();
+            if remembered.is_active() {
+                remembered
+            } else {
+                crate::state::GroupBy::Kind
+            }
+        } else {
+            crate::state::GroupBy::None
+        };
+        self.set_group_by(next);
     }
 
     pub fn kind_filter(&self) -> Option<String> {
@@ -711,25 +905,30 @@ impl FolderPane {
         if let Some(ref f) = filter {
             items.retain(|it| crate::fs_backend::item_matches_kind_filter(it, Some(f.as_str())));
         }
-        let use_groups = self.use_groups.get();
-        let tags_map = if use_groups || sort_by == crate::state::SortBy::Tags {
+        let group_by = self.group_by.get();
+        let tags_map = if group_by == crate::state::GroupBy::Tags
+            || sort_by == crate::state::SortBy::Tags
+        {
             crate::views::load_tags_map()
         } else {
             std::collections::HashMap::new()
         };
-        crate::fs_backend::sort_file_items_with_tags(
+        crate::fs_backend::sort_file_items_with_group(
             &mut items,
+            group_by,
             sort_by,
             sort_order,
             &tags_map,
-            use_groups,
         );
-        let groups = if use_groups {
+        let groups = if group_by.is_active() {
             let es = malus_de_common::is_spanish_locale();
             Some(
                 items
                     .iter()
-                    .map(|it| crate::fs_backend::item_group_label(it, sort_by, &tags_map, es))
+                    .map(|it| {
+                        crate::fs_backend::item_group_label_for(it, group_by, &tags_map, es)
+                            .unwrap_or_default()
+                    })
                     .collect(),
             )
         } else {
@@ -767,6 +966,47 @@ impl FolderPane {
 
     pub fn items_snapshot(&self) -> Vec<FileItem> {
         self.items_cache.borrow().clone()
+    }
+
+    fn show_directory_error(&self, path: &Path, err: &std::io::Error) {
+        let ui = format_directory_error_ui(err, path);
+        self.items_cache.borrow_mut().clear();
+        *self.groups_cache.borrow_mut() = None;
+        self.synced_views.set([false; 4]);
+        self.clear_directory_monitor();
+
+        self.error_view.icon.set_icon_name(Some(ui.icon_name));
+        if matches!(ui.kind, DirectoryErrorKind::PermissionDenied) {
+            self.error_view
+                .icon_wrap
+                .add_css_class("branches-error-icon-locked");
+        } else {
+            self.error_view
+                .icon_wrap
+                .remove_css_class("branches-error-icon-locked");
+        }
+        self.error_view.title_label.set_label(&ui.title);
+        self.error_view.desc_label.set_label(&ui.description);
+        self.error_view.path_label.set_label(&ui.path_display);
+        *self.error_view.current_path.borrow_mut() = Some(path.to_path_buf());
+
+        let has_back_or_parent = self.can_go_back() || path.parent().is_some();
+        self.error_view.back_btn.set_visible(has_back_or_parent);
+        let show_info = matches!(ui.kind, DirectoryErrorKind::PermissionDenied)
+            && (path.exists() || path.symlink_metadata().is_ok());
+        self.error_view.info_btn.set_visible(show_info);
+
+        self.view_stack.set_visible(false);
+        self.error_view.root.set_visible(true);
+        (self.on_selection_changed)(self.id, 0, 0, path.to_path_buf());
+    }
+
+    fn hide_directory_error(&self) {
+        if self.error_view.root.is_visible() {
+            self.error_view.root.set_visible(false);
+            self.view_stack.set_visible(true);
+        }
+        *self.error_view.current_path.borrow_mut() = None;
     }
 
     fn cancel_pending_search(&self) {
@@ -901,6 +1141,7 @@ impl FolderPane {
                             *pane.items_cache.borrow_mut() = items;
                             *pane.groups_cache.borrow_mut() = groups;
                             pane.folder_is_real.set(true);
+                            pane.hide_directory_error();
                             pane.synced_views.set([false; 4]);
                             pane.sync_active_view(false);
                             (pane.on_selection_changed)(
@@ -916,13 +1157,17 @@ impl FolderPane {
                 }
                 Ok(Err(e)) => {
                     if let Some(pane) = weak_self.upgrade() {
-                        if pane.search_gen.get() == next_gen {
+                        if pane.search_gen.get() == next_gen
+                            && pane.virtual_folder.borrow().is_none()
+                            && pane.state.borrow().current_path == expected_path
+                        {
                             tracing::error!(
-                                "Error al listar directorio en panel {:?}: {}",
+                                "Error al listar directorio en panel {:?} ({}): {}",
                                 pane.id,
+                                expected_path.display(),
                                 e
                             );
-                            pane.clear_directory_monitor();
+                            pane.show_directory_error(&expected_path, &e);
                         }
                     }
                     glib::ControlFlow::Break
@@ -1063,13 +1308,15 @@ impl FolderPane {
                                 let prev = pane.items_cache.borrow();
                                 snapshots_equal(&prev, &items)
                             };
-                            if !same_snapshot {
+                            let was_error = pane.error_view.root.is_visible();
+                            if !same_snapshot || was_error {
                                 let count = items.len();
                                 *pane.items_cache.borrow_mut() = items;
                                 *pane.groups_cache.borrow_mut() = groups;
                                 pane.folder_is_real.set(true);
+                                pane.hide_directory_error();
                                 pane.synced_views.set([false; 4]);
-                                pane.sync_active_view(true);
+                                pane.sync_active_view(!was_error);
                                 (pane.on_selection_changed)(
                                     pane.id,
                                     count,
@@ -1081,7 +1328,18 @@ impl FolderPane {
                     }
                     glib::ControlFlow::Break
                 }
-                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                Ok(Err(e)) => {
+                    if let Some(pane) = weak_self.upgrade() {
+                        if pane.search_gen.get() == expected_gen
+                            && pane.virtual_folder.borrow().is_none()
+                            && pane.state.borrow().current_path == current_path
+                        {
+                            pane.show_directory_error(&current_path, &e);
+                        }
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
                 Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
             }
         });
@@ -1154,9 +1412,73 @@ impl FolderPane {
         }
     }
 
+    pub fn select_item_by_name_active(&self, name: &str) -> bool {
+        match self.view_stack.visible_child_name().as_deref() {
+            Some("icons") => self.icon_view.select_item_by_name(name),
+            Some("list") => self.list_view.select_item_by_name(name),
+            Some("columns") => self.column_view.select_item_by_name(name),
+            Some("gallery") => self.gallery_view.select_item_by_name(name),
+            _ => false,
+        }
+    }
+
+    /// Prepara y selecciona uno o más elementos por nombre en la vista activa (usado por
+    /// `org.freedesktop.FileManager1.ShowItems`), mostrando archivos ocultos si corresponde.
+    pub fn reveal_items(&self, item_names: &[String], force_reload_if_missing: bool) {
+        if item_names.is_empty() {
+            return;
+        }
+        let needs_hidden = item_names.iter().any(|n| n.starts_with('.'));
+        let enabled_hidden = needs_hidden && !self.show_hidden();
+
+        for name in item_names {
+            self.queue_select_name_active(name);
+        }
+
+        if enabled_hidden {
+            self.set_show_hidden(true);
+            return;
+        }
+
+        let already_loaded = {
+            let cache = self.items_cache.borrow();
+            item_names
+                .first()
+                .is_some_and(|first| cache.iter().any(|it| it.name == *first))
+        };
+        if already_loaded {
+            if let Some(first) = item_names.first() {
+                let _ = self.select_item_by_name_active(first);
+            }
+        } else if force_reload_if_missing {
+            self.reload();
+        }
+    }
+
     pub fn create_new_folder_and_rename(self: &Rc<Self>) {
         let current_path = self.current_path();
+        let parent_win = self
+            .container
+            .root()
+            .and_then(|r| r.downcast::<gtk4::Window>().ok());
         if !crate::views::can_create_in_folder(&current_path) {
+            if self.virtual_folder.borrow().is_none() && !current_path.ends_with("Trash/files") {
+                let folder_name = current_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| current_path.to_string_lossy().to_string());
+                let detail = tf(
+                    "branches.errors.operation_permission_create_folder",
+                    &[("name", folder_name.as_str())],
+                );
+                crate::app_window::show_branches_alert_modal(
+                    parent_win.as_ref(),
+                    t("branches.errors.operation_permission_title"),
+                    &detail,
+                    true,
+                );
+            }
             return;
         }
         let default_name = t("branches.jobs.new_folder_default");
@@ -1194,6 +1516,19 @@ impl FolderPane {
             }
             Err(e) => {
                 tracing::error!("Error al crear carpeta: {}", e);
+                let detail = e.to_string();
+                let is_perm = is_permission_error_message(&detail);
+                let title = if is_perm {
+                    t("branches.errors.operation_permission_title")
+                } else {
+                    t("branches.errors.operation_failed_title")
+                };
+                crate::app_window::show_branches_alert_modal(
+                    parent_win.as_ref(),
+                    title,
+                    &detail,
+                    is_perm,
+                );
             }
         }
     }
@@ -1363,6 +1698,7 @@ impl FolderPane {
         *self.items_cache.borrow_mut() = items;
         *self.groups_cache.borrow_mut() = groups;
         self.folder_is_real.set(false);
+        self.hide_directory_error();
         self.synced_views.set([false; 4]);
         self.sync_active_view(false);
         (self.on_selection_changed)(

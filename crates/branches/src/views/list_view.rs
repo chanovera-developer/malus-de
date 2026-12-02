@@ -26,6 +26,31 @@ enum SortCol {
 /// Orden elegido por el usuario al pulsar una cabecera: (columna, ascendente).
 type SortState = Rc<Cell<Option<(SortCol, bool)>>>;
 
+fn sort_items_preserving_groups(
+    items: &mut [FileItem],
+    groups: Option<&[String]>,
+    state: Option<(SortCol, bool)>,
+) {
+    let Some(grp_slice) = groups else {
+        sort_items(items, state);
+        return;
+    };
+    if grp_slice.len() != items.len() {
+        sort_items(items, state);
+        return;
+    }
+    let mut start = 0;
+    while start < items.len() {
+        let label = &grp_slice[start];
+        let mut end = start + 1;
+        while end < items.len() && &grp_slice[end] == label {
+            end += 1;
+        }
+        sort_items(&mut items[start..end], state);
+        start = end;
+    }
+}
+
 fn sort_items(items: &mut [FileItem], state: Option<(SortCol, bool)>) {
     let Some((col, asc)) = state else { return };
     items.sort_by(|a, b| {
@@ -97,13 +122,36 @@ impl ListPopulateState {
             {
                 if last_group.as_deref() != Some(grp) {
                     *last_group = Some(grp.to_string());
+                    let group_count = groups_guard
+                        .as_deref()
+                        .map(|g| {
+                            g[idx..]
+                                .iter()
+                                .take_while(|label| label.as_str() == grp)
+                                .count()
+                        })
+                        .unwrap_or(1);
+                    let hdr_box = GtkBox::builder()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(8)
+                        .hexpand(true)
+                        .css_classes(["branches-list-group-box"])
+                        .build();
                     let hdr_lbl = Label::builder()
                         .label(grp)
                         .halign(Align::Start)
+                        .hexpand(true)
                         .css_classes(["branches-list-group-label"])
                         .build();
+                    let count_lbl = Label::builder()
+                        .label(&group_count.to_string())
+                        .halign(Align::End)
+                        .css_classes(["branches-group-count"])
+                        .build();
+                    hdr_box.append(&hdr_lbl);
+                    hdr_box.append(&count_lbl);
                     let hdr_row = ListBoxRow::builder()
-                        .child(&hdr_lbl)
+                        .child(&hdr_box)
                         .selectable(false)
                         .activatable(false)
                         .css_classes(["branches-list-group-row"])
@@ -499,8 +547,11 @@ impl ListView {
                     .into_iter()
                     .map(|i| i.path)
                     .collect::<Vec<_>>();
-                sort_items(&mut items.borrow_mut(), state.get());
-                *groups.borrow_mut() = None;
+                {
+                    let mut items_mut = items.borrow_mut();
+                    let groups_ref = groups.borrow();
+                    sort_items_preserving_groups(&mut items_mut, groups_ref.as_deref(), state.get());
+                }
                 crate::views::bump_thumbnail_epoch();
                 pop_sort.reset_and_populate(0);
                 for (idx, item) in items.borrow().iter().enumerate() {
@@ -618,12 +669,10 @@ impl ListView {
 
     pub fn set_items_grouped(&self, items: &[FileItem], groups: Option<&[String]>) {
         let mut sorted = items.to_vec();
-        let active_groups: Option<Vec<String>> = if self.sort_state.get().is_some() {
-            sort_items(&mut sorted, self.sort_state.get());
-            None
-        } else {
-            groups.map(|g| g.to_vec())
-        };
+        let active_groups: Option<Vec<String>> = groups.map(|g| g.to_vec());
+        if self.sort_state.get().is_some() {
+            sort_items_preserving_groups(&mut sorted, active_groups.as_deref(), self.sort_state.get());
+        }
         *self.items.borrow_mut() = sorted;
         *self.groups.borrow_mut() = active_groups;
         let pending_target = self.pending_select_name.borrow_mut().take();
@@ -649,12 +698,10 @@ impl ListView {
     /// la selección activa y la posición de desplazamiento vertical.
     pub fn sync_items_incremental(&self, items: &[FileItem], groups: Option<&[String]>) {
         let mut sorted = items.to_vec();
-        let active_groups: Option<Vec<String>> = if self.sort_state.get().is_some() {
-            sort_items(&mut sorted, self.sort_state.get());
-            None
-        } else {
-            groups.map(|g| g.to_vec())
-        };
+        let active_groups: Option<Vec<String>> = groups.map(|g| g.to_vec());
+        if self.sort_state.get().is_some() {
+            sort_items_preserving_groups(&mut sorted, active_groups.as_deref(), self.sort_state.get());
+        }
 
         // Ruta rápida sin recrear filas: si las rutas y grupos coinciden exactamente,
         // actualizar solo las celdas de metadatos (fecha, tamaño, clase y miniatura) in-place.
@@ -1436,5 +1483,24 @@ mod tests {
         assert_eq!(selection_squircle_corners(true, true), (false, false));
         // Final de selección continua: solo esquinas inferiores
         assert_eq!(selection_squircle_corners(true, false), (false, true));
+    }
+
+    #[test]
+    fn column_sort_preserves_group_sections() {
+        let mut items = vec![
+            mk_item("b_dir", 10),
+            mk_item("a_dir", 20),
+            mk_item("small.txt", 100),
+            mk_item("big.txt", 500),
+        ];
+        let groups = vec![
+            "Carpetas".to_string(),
+            "Carpetas".to_string(),
+            "Texto".to_string(),
+            "Texto".to_string(),
+        ];
+        sort_items_preserving_groups(&mut items, Some(&groups), Some((SortCol::Size, false)));
+        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, vec!["a_dir", "b_dir", "big.txt", "small.txt"]);
     }
 }

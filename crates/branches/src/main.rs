@@ -1,5 +1,7 @@
 mod app_window;
+mod batch_rename;
 mod db;
+mod file_manager_dbus;
 mod folder_pane;
 mod fs_backend;
 mod info_window;
@@ -56,12 +58,16 @@ struct Args {
     #[arg(long = "settings")]
     settings: bool,
 
+    /// Ejecutar como servicio D-Bus en segundo plano (activación org.freedesktop.FileManager1)
+    #[arg(long = "gapplication-service", hide = true)]
+    gapplication_service: bool,
+
     /// Ruta o URI inicial a abrir (ej: /ruta, file:///..., trash:///, por defecto: $HOME)
     #[arg(value_name = "RUTA")]
     path: Option<String>,
 }
 
-fn trash_files_dir(home: &Path, xdg_data_home: Option<&Path>) -> PathBuf {
+pub(crate) fn trash_files_dir(home: &Path, xdg_data_home: Option<&Path>) -> PathBuf {
     let data_home = xdg_data_home
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
@@ -69,7 +75,7 @@ fn trash_files_dir(home: &Path, xdg_data_home: Option<&Path>) -> PathBuf {
     data_home.join("Trash/files")
 }
 
-fn is_trash_uri(raw: &str) -> bool {
+pub(crate) fn is_trash_uri(raw: &str) -> bool {
     let trimmed = raw.trim();
     trimmed.eq_ignore_ascii_case("trash://")
         || trimmed.eq_ignore_ascii_case("trash:///")
@@ -271,15 +277,34 @@ fn main() {
         }
     };
 
+    let mut app_flags = gio::ApplicationFlags::HANDLES_OPEN;
+    if args.gapplication_service {
+        app_flags |= gio::ApplicationFlags::IS_SERVICE;
+    }
+
     let app = Application::builder()
         .application_id(APP_ID)
-        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .flags(app_flags)
         .build();
+    if args.gapplication_service {
+        app.set_inactivity_timeout(15_000);
+    }
 
     let default_home = home.clone();
-    app.connect_startup(|_| {
+    let startup_home = home.clone();
+    let startup_data_home = xdg_data_home.clone();
+    app.connect_startup(move |app| {
         load_custom_css();
         start_branches_ipc_listener();
+        file_manager_dbus::register_file_manager_service(
+            app,
+            startup_home.clone(),
+            startup_data_home.clone(),
+        );
+    });
+
+    app.connect_shutdown(|_| {
+        file_manager_dbus::unregister_file_manager_service();
     });
 
     app.connect_activate(move |app| {

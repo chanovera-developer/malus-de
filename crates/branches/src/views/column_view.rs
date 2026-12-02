@@ -736,9 +736,15 @@ impl ColumnViewInner {
                         inner.push_column(col_idx + 1, target_path.clone(), child_items);
                         glib::ControlFlow::Break
                     }
-                    Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Ok(Err(e)) => {
+                        let err_pane = inner.create_error_pane(&target_path, &e);
+                        inner.root_box.append(&err_pane);
+                        fade_in_widget(&err_pane);
+                        *inner.preview_box.borrow_mut() = Some(err_pane);
+                        inner.scroll_to_end();
                         glib::ControlFlow::Break
                     }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
                     Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 }
             });
@@ -749,6 +755,75 @@ impl ColumnViewInner {
             *self.preview_box.borrow_mut() = Some(preview);
             self.scroll_to_end();
         }
+    }
+
+    fn create_error_pane(&self, path: &Path, err: &std::io::Error) -> GtkBox {
+        let ui = crate::fs_backend::format_directory_error_ui(err, path);
+        let pane = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(8)
+            .halign(Align::Fill)
+            .valign(Align::Fill)
+            .vexpand(true)
+            .width_request(260)
+            .css_classes(["branches-col-preview-pane", "branches-col-error-pane"])
+            .build();
+
+        let center = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(8)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .vexpand(true)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+
+        let icon_wrap = GtkBox::builder()
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .width_request(56)
+            .height_request(56)
+            .css_classes(
+                if matches!(ui.kind, crate::fs_backend::DirectoryErrorKind::PermissionDenied) {
+                    vec!["branches-error-icon-wrap", "branches-error-icon-locked"]
+                } else {
+                    vec!["branches-error-icon-wrap"]
+                },
+            )
+            .build();
+        let icon = Image::from_icon_name(ui.icon_name);
+        icon.set_pixel_size(24);
+        icon.set_halign(Align::Center);
+        icon.set_valign(Align::Center);
+        icon.set_hexpand(true);
+        icon.set_vexpand(true);
+        icon.add_css_class("branches-error-icon");
+        icon_wrap.append(&icon);
+        center.append(&icon_wrap);
+
+        let title = Label::builder()
+            .label(&ui.title)
+            .halign(Align::Center)
+            .justify(gtk4::Justification::Center)
+            .wrap(true)
+            .max_width_chars(28)
+            .css_classes(["branches-error-title"])
+            .build();
+        center.append(&title);
+
+        let desc = Label::builder()
+            .label(&ui.description)
+            .halign(Align::Center)
+            .justify(gtk4::Justification::Center)
+            .wrap(true)
+            .max_width_chars(30)
+            .css_classes(["branches-error-desc"])
+            .build();
+        center.append(&desc);
+
+        pane.append(&center);
+        pane
     }
 
     fn on_multiple_items_selected(self: &Rc<Self>, col_idx: usize, items: &[FileItem]) {

@@ -54,6 +54,7 @@ pub struct TrashedUndoRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoEntry {
     Rename { from: PathBuf, to: PathBuf },
+    BatchRename { pairs: Vec<(PathBuf, PathBuf)> },
     Moves { pairs: Vec<(PathBuf, PathBuf)> },
     CreatedPaths { paths: Vec<PathBuf> },
     Trashed { records: Vec<TrashedUndoRecord> },
@@ -64,6 +65,7 @@ impl UndoEntry {
         let lang = if es { Language::Es } else { Language::En };
         match self {
             UndoEntry::Rename { .. } => t_for(lang, "branches.jobs.undo_rename"),
+            UndoEntry::BatchRename { .. } => t_for(lang, "branches.batch_rename.undo_batch_rename"),
             UndoEntry::Moves { .. } => t_for(lang, "branches.jobs.undo_move"),
             UndoEntry::CreatedPaths { .. } => t_for(lang, "branches.jobs.undo_create_copy"),
             UndoEntry::Trashed { .. } => t_for(lang, "branches.jobs.undo_trash"),
@@ -1155,10 +1157,10 @@ fn execute_extract_job(
     })
 }
 
-/// Ejecuta la acción inversa de un `UndoEntry`.
-pub fn apply_undo_entry(entry: UndoEntry) -> Result<Vec<PathBuf>, String> {
+/// Ejecuta la acción inversa de un `UndoEntry` y devuelve `(rutas_afectadas, entrada_inversa_para_redo)`.
+pub fn apply_undo_entry(entry: UndoEntry) -> Result<(Vec<PathBuf>, Option<UndoEntry>), String> {
     let mut affected = Vec::new();
-    match entry {
+    let inverse = match entry {
         UndoEntry::Rename { from, to } => {
             if !to.exists() && to.symlink_metadata().is_err() {
                 return Err(t("branches.jobs.err_undo_missing").to_string());
@@ -1176,9 +1178,23 @@ pub fn apply_undo_entry(entry: UndoEntry) -> Result<Vec<PathBuf>, String> {
             if let Ok(mut conn) = crate::db::open_db() {
                 let _ = crate::db::rename_item_metadata(&mut conn, &to, &from, is_dir);
             }
-            affected.push(from);
+            affected.push(from.clone());
+            Some(UndoEntry::Rename { from: to, to: from })
+        }
+        UndoEntry::BatchRename { pairs } => {
+            let reverse_pairs: Vec<(PathBuf, PathBuf)> = pairs
+                .into_iter()
+                .rev()
+                .map(|(from, to)| (to, from))
+                .collect();
+            let executed = crate::batch_rename::execute_batch_rename(&reverse_pairs)?;
+            for (_, restored) in &executed {
+                affected.push(restored.clone());
+            }
+            (!executed.is_empty()).then_some(UndoEntry::BatchRename { pairs: executed })
         }
         UndoEntry::Moves { pairs } => {
+            let mut moved_back = Vec::new();
             for (orig, dest) in pairs.into_iter().rev() {
                 if !dest.exists() && dest.symlink_metadata().is_err() {
                     continue;
@@ -1205,20 +1221,26 @@ pub fn apply_undo_entry(entry: UndoEntry) -> Result<Vec<PathBuf>, String> {
                     if let Ok(mut conn) = crate::db::open_db() {
                         let _ = crate::db::rename_item_metadata(&mut conn, &dest, &orig, is_dir);
                     }
-                    affected.push(orig);
+                    affected.push(orig.clone());
+                    moved_back.push((dest, orig));
                 }
             }
+            (!moved_back.is_empty()).then_some(UndoEntry::Moves { pairs: moved_back })
         }
         UndoEntry::CreatedPaths { paths } => {
+            let mut records = Vec::new();
             for p in paths {
                 if p.exists() || p.symlink_metadata().is_ok() {
-                    if crate::operations::trash_item(&p).is_ok() {
+                    if let Ok(rec) = move_to_trash_with_record(&p) {
                         affected.push(p);
+                        records.push(rec);
                     }
                 }
             }
+            (!records.is_empty()).then_some(UndoEntry::Trashed { records })
         }
         UndoEntry::Trashed { records } => {
+            let mut restored_paths = Vec::new();
             for rec in records {
                 if !rec.trash_files_path.exists()
                     && rec.trash_files_path.symlink_metadata().is_err()
@@ -1246,12 +1268,16 @@ pub fn apply_undo_entry(entry: UndoEntry) -> Result<Vec<PathBuf>, String> {
                     if let Some(info_p) = rec.trash_info_path {
                         let _ = fs::remove_file(info_p);
                     }
-                    affected.push(rec.original_path);
+                    affected.push(rec.original_path.clone());
+                    restored_paths.push(rec.original_path);
                 }
             }
+            (!restored_paths.is_empty()).then_some(UndoEntry::CreatedPaths {
+                paths: restored_paths,
+            })
         }
-    }
-    Ok(affected)
+    };
+    Ok((affected, inverse))
 }
 
 #[cfg(test)]
@@ -1325,16 +1351,44 @@ mod tests {
         assert_eq!(fs::read(&existing_dst).unwrap(), b"contenido viejo");
         assert_eq!(fs::read(&copy_path).unwrap(), b"contenido nuevo");
 
-        // Undo Rename
+        // Undo + Redo Rename
         let renamed = dst_dir.join("renombrado.txt");
         fs::rename(&copy_path, &renamed).unwrap();
-        let _ = apply_undo_entry(UndoEntry::Rename {
+        let (_, redo_entry) = apply_undo_entry(UndoEntry::Rename {
             from: copy_path.clone(),
             to: renamed.clone(),
         })
         .unwrap();
         assert!(copy_path.exists());
         assert!(!renamed.exists());
+
+        let redo_entry = redo_entry.expect("Undo de Rename debe devolver entrada Redo");
+        let (_, undo_again) = apply_undo_entry(redo_entry).unwrap();
+        assert!(renamed.exists());
+        assert!(!copy_path.exists());
+        assert!(undo_again.is_some());
+
+        // Undo + Redo BatchRename
+        let batch_a = dst_dir.join("lote_1.txt");
+        let batch_b = dst_dir.join("lote_2.txt");
+        fs::write(&batch_a, b"a").unwrap();
+        fs::write(&batch_b, b"b").unwrap();
+        let batch_a2 = dst_dir.join("serie_1.txt");
+        let batch_b2 = dst_dir.join("serie_2.txt");
+        let executed = crate::batch_rename::execute_batch_rename(&[
+            (batch_a.clone(), batch_a2.clone()),
+            (batch_b.clone(), batch_b2.clone()),
+        ])
+        .unwrap();
+        assert!(batch_a2.exists() && batch_b2.exists());
+
+        let (_, batch_redo) = apply_undo_entry(UndoEntry::BatchRename { pairs: executed }).unwrap();
+        assert!(batch_a.exists() && batch_b.exists());
+        assert!(!batch_a2.exists() && !batch_b2.exists());
+
+        let (_, _) = apply_undo_entry(batch_redo.expect("Debe generar Redo para BatchRename")).unwrap();
+        assert!(batch_a2.exists() && batch_b2.exists());
+        assert!(!batch_a.exists() && !batch_b.exists());
 
         let _ = fs::remove_dir_all(&root);
     }

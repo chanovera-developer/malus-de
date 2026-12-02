@@ -220,6 +220,105 @@ pub fn load_directory(
     Ok(items)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DirectoryErrorKind {
+    PermissionDenied,
+    NotFound,
+    NotADirectory,
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryErrorUi {
+    pub kind: DirectoryErrorKind,
+    pub icon_name: &'static str,
+    pub title: String,
+    pub description: String,
+    pub path_display: String,
+}
+
+/// Clasifica un `std::io::Error` de lectura de carpeta en una categoría clara para la UI.
+pub fn classify_directory_error(err: &std::io::Error) -> DirectoryErrorKind {
+    match err.kind() {
+        std::io::ErrorKind::PermissionDenied => return DirectoryErrorKind::PermissionDenied,
+        std::io::ErrorKind::NotFound => return DirectoryErrorKind::NotFound,
+        _ => {}
+    }
+    match err.raw_os_error() {
+        Some(13 | 1) => DirectoryErrorKind::PermissionDenied,
+        Some(2) => DirectoryErrorKind::NotFound,
+        Some(20) => DirectoryErrorKind::NotADirectory,
+        _ => DirectoryErrorKind::Other(err.to_string()),
+    }
+}
+
+/// Construye textos localizados e icono para representar un fallo al abrir una carpeta.
+pub fn format_directory_error_ui(err: &std::io::Error, path: &Path) -> DirectoryErrorUi {
+    let kind = classify_directory_error(err);
+    let path_display = path.to_string_lossy().to_string();
+    let folder_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| path_display.clone());
+
+    let (icon_name, title, description) = match &kind {
+        DirectoryErrorKind::PermissionDenied => (
+            "system-lock-screen-symbolic",
+            t("branches.errors.permission_denied_title").to_string(),
+            tf(
+                "branches.errors.permission_denied_desc",
+                &[("name", folder_name.as_str())],
+            ),
+        ),
+        DirectoryErrorKind::NotFound => (
+            "folder-symbolic",
+            t("branches.errors.not_found_title").to_string(),
+            tf(
+                "branches.errors.not_found_desc",
+                &[("name", folder_name.as_str())],
+            ),
+        ),
+        DirectoryErrorKind::NotADirectory => (
+            "dialog-warning-symbolic",
+            t("branches.errors.not_a_directory_title").to_string(),
+            tf(
+                "branches.errors.not_a_directory_desc",
+                &[("name", folder_name.as_str())],
+            ),
+        ),
+        DirectoryErrorKind::Other(detail) => (
+            "dialog-error-symbolic",
+            t("branches.errors.io_error_title").to_string(),
+            tf(
+                "branches.errors.io_error_desc",
+                &[("name", folder_name.as_str()), ("error", detail.as_str())],
+            ),
+        ),
+    };
+
+    DirectoryErrorUi {
+        kind,
+        icon_name,
+        title,
+        description,
+        path_display,
+    }
+}
+
+/// Detecta si un mensaje de error de operación de archivo corresponde a falta de permisos.
+pub fn is_permission_error_message(message: &str) -> bool {
+    let low = message.to_ascii_lowercase();
+    low.contains("permission denied")
+        || low.contains("permiso denegado")
+        || low.contains("operation not permitted")
+        || low.contains("operación no permitida")
+        || low.contains("os error 13")
+        || low.contains("os error 1)")
+        || low.contains("read-only file system")
+        || low.contains("sistema de archivos de solo lectura")
+}
+
 fn ctime_from_meta(meta: &fs::Metadata) -> Option<SystemTime> {
     use std::os::unix::fs::MetadataExt;
     let secs = meta.ctime();
@@ -328,6 +427,7 @@ fn item_group_key(
     }
 }
 
+#[allow(dead_code)]
 pub fn item_group_label(
     item: &FileItem,
     sort_by: SortBy,
@@ -335,6 +435,16 @@ pub fn item_group_label(
     es: bool,
 ) -> String {
     item_group_key(item, sort_by, tags_map, SystemTime::now(), es).1
+}
+
+pub fn item_group_label_for(
+    item: &FileItem,
+    group_by: crate::state::GroupBy,
+    tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
+    es: bool,
+) -> Option<String> {
+    let group_sort = group_by.to_sort_by()?;
+    Some(item_group_key(item, group_sort, tags_map, SystemTime::now(), es).1)
 }
 
 pub fn item_matches_kind_filter(item: &FileItem, kind_filter: Option<&str>) -> bool {
@@ -420,14 +530,30 @@ pub fn sort_file_items_with_tags(
     tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
     use_groups: bool,
 ) {
+    let group_by = if use_groups {
+        crate::state::GroupBy::from_sort_by(sort_by)
+    } else {
+        crate::state::GroupBy::None
+    };
+    sort_file_items_with_group(items, group_by, sort_by, sort_order, tags_map);
+}
+
+pub fn sort_file_items_with_group(
+    items: &mut [FileItem],
+    group_by: crate::state::GroupBy,
+    sort_by: SortBy,
+    sort_order: SortOrder,
+    tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
+) {
     let now = SystemTime::now();
     let es = malus_de_common::is_spanish_locale();
+    let group_sort = group_by.to_sort_by();
     let keep_folders_top = sort_by != SortBy::Name
         || malus_de_common::config::BranchesConfig::load().keep_folders_on_top_in_windows;
     items.sort_by(|a, b| {
-        if use_groups {
-            let ga = item_group_key(a, sort_by, tags_map, now, es);
-            let gb = item_group_key(b, sort_by, tags_map, now, es);
+        if let Some(gs) = group_sort {
+            let ga = item_group_key(a, gs, tags_map, now, es);
+            let gb = item_group_key(b, gs, tags_map, now, es);
             if ga != gb {
                 return ga.cmp(&gb);
             }
@@ -1417,5 +1543,85 @@ mod tests {
         let second = cached_kind_and_icon_for_extension("svg");
         assert!(first.is_some());
         assert_eq!(first.as_ref().map(|(k, _)| k), second.as_ref().map(|(k, _)| k));
+    }
+
+    #[test]
+    fn classify_directory_error_distinguishes_eacces_enoent_enotdir_and_other() {
+        let eacces = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        assert_eq!(
+            classify_directory_error(&eacces),
+            DirectoryErrorKind::PermissionDenied
+        );
+        let eacces_raw = std::io::Error::from_raw_os_error(13);
+        assert_eq!(
+            classify_directory_error(&eacces_raw),
+            DirectoryErrorKind::PermissionDenied
+        );
+
+        let enoent = std::io::Error::new(std::io::ErrorKind::NotFound, "missing");
+        assert_eq!(
+            classify_directory_error(&enoent),
+            DirectoryErrorKind::NotFound
+        );
+
+        let enotdir = std::io::Error::from_raw_os_error(20);
+        assert_eq!(
+            classify_directory_error(&enotdir),
+            DirectoryErrorKind::NotADirectory
+        );
+
+        let eio = std::io::Error::from_raw_os_error(5);
+        assert!(matches!(
+            classify_directory_error(&eio),
+            DirectoryErrorKind::Other(_)
+        ));
+
+        let ui = format_directory_error_ui(&eacces, Path::new("/root"));
+        assert_eq!(ui.icon_name, "system-lock-screen-symbolic");
+        assert_eq!(ui.path_display, "/root");
+        assert!(ui.description.contains("root"));
+
+        assert!(is_permission_error_message("Permission denied (os error 13)"));
+        assert!(is_permission_error_message("Error: Permiso denegado"));
+        assert!(is_permission_error_message("Read-only file system (os error 30)"));
+        assert!(!is_permission_error_message("No such file or directory"));
+    }
+
+    #[test]
+    fn independent_group_by_sorts_within_each_section() {
+        let mk = |name: &str, is_dir: bool, size: u64, kind: &str| FileItem {
+            name: name.to_string(),
+            path: PathBuf::from(format!("/tmp/gb/{name}")),
+            is_dir,
+            is_hidden: false,
+            is_symlink: false,
+            size,
+            size_str: format!("{size} B"),
+            modified: Some(SystemTime::now()),
+            accessed: None,
+            added: None,
+            created: None,
+            modified_str: "Hoy".to_string(),
+            kind_str: kind.to_string(),
+            gicon: gio::ThemedIcon::new("text-x-generic").upcast(),
+        };
+
+        let mut items = vec![
+            mk("small.png", false, 100, "Imagen PNG"),
+            mk("large.png", false, 5000, "Imagen PNG"),
+            mk("carpeta_b", true, 0, "Carpeta"),
+            mk("carpeta_a", true, 0, "Carpeta"),
+        ];
+        let empty_tags = std::collections::HashMap::new();
+        sort_file_items_with_group(
+            &mut items,
+            crate::state::GroupBy::Kind,
+            SortBy::Size,
+            SortOrder::Descending,
+            &empty_tags,
+        );
+        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        // Carpetas primero (grupo 0), luego Imagen PNG ordenada por tamaño descendente
+        assert_eq!(names, vec!["carpeta_b", "carpeta_a", "large.png", "small.png"]);
     }
 }

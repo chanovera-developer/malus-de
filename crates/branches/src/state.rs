@@ -50,6 +50,82 @@ impl SortBy {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GroupBy {
+    #[default]
+    None,
+    Name,
+    Kind,
+    DateLastOpened,
+    DateAdded,
+    DateModified,
+    DateCreated,
+    Size,
+    Tags,
+}
+
+impl GroupBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GroupBy::None => "none",
+            GroupBy::Name => "name",
+            GroupBy::Kind => "kind",
+            GroupBy::DateLastOpened => "date_last_opened",
+            GroupBy::DateAdded => "date_added",
+            GroupBy::DateModified => "date",
+            GroupBy::DateCreated => "date_created",
+            GroupBy::Size => "size",
+            GroupBy::Tags => "tags",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "name" => GroupBy::Name,
+            "kind" => GroupBy::Kind,
+            "date_last_opened" => GroupBy::DateLastOpened,
+            "date_added" => GroupBy::DateAdded,
+            "date" | "date_modified" => GroupBy::DateModified,
+            "date_created" => GroupBy::DateCreated,
+            "size" => GroupBy::Size,
+            "tags" => GroupBy::Tags,
+            _ => GroupBy::None,
+        }
+    }
+
+    pub fn to_sort_by(self) -> Option<SortBy> {
+        match self {
+            GroupBy::None => None,
+            GroupBy::Name => Some(SortBy::Name),
+            GroupBy::Kind => Some(SortBy::Kind),
+            GroupBy::DateLastOpened => Some(SortBy::DateLastOpened),
+            GroupBy::DateAdded => Some(SortBy::DateAdded),
+            GroupBy::DateModified => Some(SortBy::DateModified),
+            GroupBy::DateCreated => Some(SortBy::DateCreated),
+            GroupBy::Size => Some(SortBy::Size),
+            GroupBy::Tags => Some(SortBy::Tags),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn from_sort_by(sort_by: SortBy) -> Self {
+        match sort_by {
+            SortBy::Name => GroupBy::Name,
+            SortBy::Kind => GroupBy::Kind,
+            SortBy::DateLastOpened => GroupBy::DateLastOpened,
+            SortBy::DateAdded => GroupBy::DateAdded,
+            SortBy::DateModified => GroupBy::DateModified,
+            SortBy::DateCreated => GroupBy::DateCreated,
+            SortBy::Size => GroupBy::Size,
+            SortBy::Tags => GroupBy::Tags,
+        }
+    }
+
+    pub fn is_active(self) -> bool {
+        !matches!(self, GroupBy::None)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortOrder {
     Ascending,

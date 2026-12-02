@@ -216,6 +216,10 @@ pub fn open_db() -> Result<Connection, rusqlite::Error> {
             [],
         );
         let _ = conn.execute(
+            "ALTER TABLE folder_settings ADD COLUMN group_by TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
             "ALTER TABLE tag_settings ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
             [],
         );
@@ -417,7 +421,53 @@ pub fn set_folder_icon_size(
     Ok(())
 }
 
+/// Lee el criterio de agrupación (`GroupBy`) guardado por carpeta, migrando `use_groups` heredado.
+pub fn get_group_by(conn: &Connection, folder: &Path) -> crate::state::GroupBy {
+    let folder_str = folder.to_string_lossy();
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT group_by, use_groups FROM folder_settings WHERE folder_path = ?1")
+    {
+        if let Ok((raw_group, legacy_use)) = stmt.query_row(params![folder_str], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        }) {
+            let trimmed = raw_group.trim();
+            if !trimmed.is_empty() {
+                return crate::state::GroupBy::from_str(trimmed);
+            }
+            if legacy_use != 0 {
+                return crate::state::GroupBy::Kind;
+            }
+            return crate::state::GroupBy::None;
+        }
+    }
+    if get_use_groups(conn, folder) {
+        crate::state::GroupBy::Kind
+    } else {
+        crate::state::GroupBy::None
+    }
+}
+
+/// Guarda el criterio `GroupBy` por carpeta en `folder_settings` sincronizando `use_groups`.
+pub fn set_group_by(
+    conn: &Connection,
+    folder: &Path,
+    group_by: crate::state::GroupBy,
+) -> Result<(), rusqlite::Error> {
+    let folder_str = folder.to_string_lossy();
+    let val = if group_by.is_active() { 1i64 } else { 0i64 };
+    conn.execute(
+        "INSERT INTO folder_settings (folder_path, use_groups, group_by)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(folder_path) DO UPDATE
+           SET use_groups = excluded.use_groups,
+               group_by = excluded.group_by",
+        params![folder_str, val, group_by.as_str()],
+    )?;
+    Ok(())
+}
+
 /// Lee si la carpeta tiene activado `Usar grupos`.
+#[allow(dead_code)]
 pub fn get_use_groups(conn: &Connection, folder: &Path) -> bool {
     let folder_str = folder.to_string_lossy();
     let mut stmt = match conn.prepare("SELECT use_groups FROM folder_settings WHERE folder_path = ?1") {
@@ -430,6 +480,7 @@ pub fn get_use_groups(conn: &Connection, folder: &Path) -> bool {
 }
 
 /// Guarda `Usar grupos` por carpeta en `folder_settings`.
+#[allow(dead_code)]
 pub fn set_use_groups(
     conn: &Connection,
     folder: &Path,
@@ -1506,6 +1557,41 @@ mod tests {
         super::set_use_groups(&conn, &dir, true).unwrap();
         assert!(super::get_use_groups(&conn, &dir));
         super::set_use_groups(&conn, &dir, false).unwrap();
+        assert!(!super::get_use_groups(&conn, &dir));
+    }
+
+    #[test]
+    fn folder_group_by_persists_per_folder_and_migrates_legacy_use_groups() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE folder_settings (
+                folder_path TEXT PRIMARY KEY,
+                layout_mode TEXT NOT NULL DEFAULT 'auto_grid',
+                icon_size INTEGER,
+                use_groups INTEGER NOT NULL DEFAULT 0,
+                group_by TEXT NOT NULL DEFAULT ''
+            );",
+        )
+        .unwrap();
+
+        let legacy_dir = std::path::PathBuf::from("/tmp/malus_legacy_group");
+        conn.execute(
+            "INSERT INTO folder_settings (folder_path, use_groups, group_by) VALUES (?1, 1, '')",
+            rusqlite::params![legacy_dir.to_string_lossy()],
+        )
+        .unwrap();
+        assert_eq!(super::get_group_by(&conn, &legacy_dir), crate::state::GroupBy::Kind);
+
+        let dir = std::path::PathBuf::from("/tmp/malus_group_by_test");
+        assert_eq!(super::get_group_by(&conn, &dir), crate::state::GroupBy::None);
+        super::set_group_by(&conn, &dir, crate::state::GroupBy::DateModified).unwrap();
+        assert_eq!(
+            super::get_group_by(&conn, &dir),
+            crate::state::GroupBy::DateModified
+        );
+        assert!(super::get_use_groups(&conn, &dir));
+        super::set_group_by(&conn, &dir, crate::state::GroupBy::None).unwrap();
+        assert_eq!(super::get_group_by(&conn, &dir), crate::state::GroupBy::None);
         assert!(!super::get_use_groups(&conn, &dir));
     }
 

@@ -708,7 +708,7 @@ pub(super) fn show_background_context_menu(
     main_box.append(&view_trigger);
     attach_cascading_submenu(&popover, &view_trigger, &view_sub, &all_submenus);
 
-    // 3. Usar grupos
+    // 3. Usar grupos + submenú Agrupar por >
     let groups_base = t("branches.menu.use_groups");
     let groups_lbl = if state.use_groups {
         format!("✓ {groups_base}")
@@ -729,6 +729,48 @@ pub(super) fn show_background_context_menu(
         });
     }
     main_box.append(&btn_groups);
+
+    let group_by_trigger = make_context_menu_icon_button(t("branches.menu.group_by"), None, true);
+    let group_by_sub = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    for (group_variant, key) in [
+        (crate::state::GroupBy::None, "branches.menu.group_none"),
+        (crate::state::GroupBy::Name, "branches.menu.sort_name"),
+        (crate::state::GroupBy::Kind, "branches.menu.sort_kind"),
+        (
+            crate::state::GroupBy::DateLastOpened,
+            "branches.menu.sort_date_last_opened",
+        ),
+        (
+            crate::state::GroupBy::DateAdded,
+            "branches.menu.sort_date_added",
+        ),
+        (
+            crate::state::GroupBy::DateModified,
+            "branches.menu.sort_date_modified",
+        ),
+        (
+            crate::state::GroupBy::DateCreated,
+            "branches.menu.sort_date_created",
+        ),
+        (crate::state::GroupBy::Size, "branches.menu.sort_size"),
+        (crate::state::GroupBy::Tags, "branches.menu.sort_tags"),
+    ] {
+        let item_btn = make_check_menu_button(t(key), state.group_by == group_variant, false);
+        let id = group_variant.as_str();
+        let pop = popover.downgrade();
+        let aw = anchor_widget.downgrade();
+        item_btn.connect_clicked(move |_| {
+            if let Some(p) = pop.upgrade() {
+                popdown_popover_lifo(&p);
+            }
+            if let Some(w) = aw.upgrade() {
+                let _ = w.activate_action("win.group_by", Some(&id.to_variant()));
+            }
+        });
+        group_by_sub.append(&item_btn);
+    }
+    main_box.append(&group_by_trigger);
+    attach_cascading_submenu(&popover, &group_by_trigger, &group_by_sub, &all_submenus);
 
     // 4. Ordenar por >
     let sort_trigger = make_context_menu_icon_button(t("branches.menu.sort_by"), None, true);
@@ -1232,34 +1274,52 @@ pub(super) fn show_item_context_menu(
         &target_str,
     ));
 
-    // 5. Renombrar
+    // 5. Renombrar (o Renombrar N elementos… si hay selección múltiple)
     if path.parent().is_some() {
-        let rename_btn = make_context_menu_button(t("branches.menu.rename"));
-        let aw = anchor_widget.clone();
-        let p_rename = path.to_path_buf();
-        let pop = popover.downgrade();
-        let nav_opt = on_navigate.cloned();
-        let rename_cb = on_renamed.or_else(|| {
-            let parent = p_rename.parent().map(|p| p.to_path_buf());
-            match (parent, nav_opt) {
-                (Some(parent_dir), Some(nav)) => Some(std::rc::Rc::new(move |_new_path| {
-                    nav(parent_dir.clone());
-                }) as RenameCallback),
-                _ => None,
-            }
-        });
-        rename_btn.connect_clicked(move |_| {
-            if let Some(p) = pop.upgrade() {
-                p.popdown();
-            }
-            let aw_inner = aw.clone();
-            let pr = p_rename.clone();
-            let cb = rename_cb.clone();
-            glib::idle_add_local_once(move || {
-                show_rename_popover(&aw_inner, pr, is_dir, pointing_to, cb);
+        let multi_count = crate::app_window::selected_items_count_for_widget(&anchor_widget);
+        if multi_count >= 2 {
+            let multi_lbl = tf(
+                "branches.batch_rename.menu_rename_items",
+                &[("count", &multi_count.to_string())],
+            );
+            let rename_btn = make_context_menu_button(&multi_lbl);
+            let aw = anchor_widget.clone();
+            let pop = popover.downgrade();
+            rename_btn.connect_clicked(move |_| {
+                if let Some(p) = pop.upgrade() {
+                    p.popdown();
+                }
+                let _ = aw.activate_action("win.batch_rename", None);
             });
-        });
-        vbox.append(&rename_btn);
+            vbox.append(&rename_btn);
+        } else {
+            let rename_btn = make_context_menu_button(t("branches.menu.rename"));
+            let aw = anchor_widget.clone();
+            let p_rename = path.to_path_buf();
+            let pop = popover.downgrade();
+            let nav_opt = on_navigate.cloned();
+            let rename_cb = on_renamed.or_else(|| {
+                let parent = p_rename.parent().map(|p| p.to_path_buf());
+                match (parent, nav_opt) {
+                    (Some(parent_dir), Some(nav)) => Some(std::rc::Rc::new(move |_new_path| {
+                        nav(parent_dir.clone());
+                    }) as RenameCallback),
+                    _ => None,
+                }
+            });
+            rename_btn.connect_clicked(move |_| {
+                if let Some(p) = pop.upgrade() {
+                    p.popdown();
+                }
+                let aw_inner = aw.clone();
+                let pr = p_rename.clone();
+                let cb = rename_cb.clone();
+                glib::idle_add_local_once(move || {
+                    show_rename_popover(&aw_inner, pr, is_dir, pointing_to, cb);
+                });
+            });
+            vbox.append(&rename_btn);
+        }
     }
 
     if path != std::path::Path::new("/") && path.parent().is_some() {

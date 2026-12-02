@@ -32,6 +32,7 @@ pub struct JobUiController {
     jobs_list_box: GtkBox,
     active_jobs: Rc<RefCell<HashMap<u64, ActiveJobRow>>>,
     undo_stack: Rc<RefCell<Vec<UndoEntry>>>,
+    redo_stack: Rc<RefCell<Vec<UndoEntry>>>,
     polling_active: Rc<Cell<bool>>,
     on_refresh: Rc<dyn Fn(Option<String>, bool)>,
     on_error: Rc<dyn Fn(String)>,
@@ -82,6 +83,7 @@ impl JobUiController {
             jobs_list_box,
             active_jobs: Rc::new(RefCell::new(HashMap::new())),
             undo_stack: Rc::new(RefCell::new(Vec::new())),
+            redo_stack: Rc::new(RefCell::new(Vec::new())),
             polling_active: Rc::new(Cell::new(false)),
             on_refresh,
             on_error,
@@ -93,6 +95,7 @@ impl JobUiController {
     }
 
     pub fn push_undo(&self, entry: UndoEntry) {
+        self.redo_stack.borrow_mut().clear();
         let mut stack = self.undo_stack.borrow_mut();
         stack.push(entry);
         if stack.len() > 40 {
@@ -106,6 +109,11 @@ impl JobUiController {
     }
 
     #[allow(dead_code)]
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.borrow().is_empty()
+    }
+
+    #[allow(dead_code)]
     pub fn top_undo_label(&self, es: bool) -> Option<&'static str> {
         self.undo_stack.borrow().last().map(|e| e.description(es))
     }
@@ -115,7 +123,39 @@ impl JobUiController {
             return;
         };
         match apply_undo_entry(entry) {
-            Ok(affected) => {
+            Ok((affected, inverse)) => {
+                if let Some(redo_entry) = inverse {
+                    let mut redo = self.redo_stack.borrow_mut();
+                    redo.push(redo_entry);
+                    if redo.len() > 40 {
+                        redo.remove(0);
+                    }
+                }
+                let select_name = affected
+                    .first()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string());
+                (self.on_refresh)(select_name, false);
+            }
+            Err(err) => {
+                (self.on_error)(err);
+            }
+        }
+    }
+
+    pub fn redo_last(&self) {
+        let Some(entry) = self.redo_stack.borrow_mut().pop() else {
+            return;
+        };
+        match apply_undo_entry(entry) {
+            Ok((affected, inverse)) => {
+                if let Some(undo_entry) = inverse {
+                    let mut undo = self.undo_stack.borrow_mut();
+                    undo.push(undo_entry);
+                    if undo.len() > 40 {
+                        undo.remove(0);
+                    }
+                }
                 let select_name = affected
                     .first()
                     .and_then(|p| p.file_name())

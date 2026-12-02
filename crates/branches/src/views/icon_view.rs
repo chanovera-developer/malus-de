@@ -51,6 +51,33 @@ pub(crate) fn interpolate_point(start: (f64, f64), target: (f64, f64), eased: f6
 }
 
 #[inline]
+fn build_icon_group_header(label: &str, count: usize, width: i32) -> GtkBox {
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
+        .halign(Align::Start)
+        .can_target(false)
+        .width_request(width)
+        .css_classes(["branches-group-header"])
+        .build();
+    let title_lbl = Label::builder()
+        .label(label)
+        .halign(Align::Start)
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["branches-group-title"])
+        .build();
+    let count_lbl = Label::builder()
+        .label(&count.to_string())
+        .halign(Align::End)
+        .css_classes(["branches-group-count"])
+        .build();
+    row.append(&title_lbl);
+    row.append(&count_lbl);
+    row
+}
+
 fn current_canvas_pos(
     fixed: &Fixed,
     widget: &GtkBox,
@@ -694,39 +721,46 @@ impl IconView {
             target_name,
             &self.on_selection_changed,
         );
-        if let Some(data_rc) = widgets.get(target_name) {
-            let d = data_rc.borrow();
-            let (px, py) = d.pos.get();
-            let metrics = self.current_metrics();
-            let cell_h = metrics.cell_height() as f64;
-            let cell_w = metrics.cell_width() as f64;
-            let vadj = self.container.vadjustment();
-            let top = vadj.value();
-            let page = vadj.page_size();
-            if page > 0.0 {
-                let item_top = (py - MARGIN_TOP).max(0) as f64;
-                let item_bottom = py as f64 + cell_h + 16.0;
-                if item_top < top {
-                    vadj.set_value(item_top);
-                } else if item_bottom > top + page {
-                    vadj.set_value((item_bottom - page).max(0.0));
-                }
-            }
-            let hadj = self.container.hadjustment();
-            let left = hadj.value();
-            let hpage = hadj.page_size();
-            if hpage > 0.0 {
-                let item_left = (px - MARGIN_LEFT).max(0) as f64;
-                let item_right = px as f64 + cell_w + 16.0;
-                if item_left < left {
-                    hadj.set_value(item_left);
-                } else if item_right > left + hpage {
-                    hadj.set_value((item_right - hpage).max(0.0));
-                }
-            }
-        }
+        drop(widgets);
+        self.scroll_item_into_view(target_name);
         self.fixed_canvas.grab_focus();
         true
+    }
+
+    pub fn scroll_item_into_view(&self, target_name: &str) {
+        let widgets = self.item_widgets.borrow();
+        let Some(data_rc) = widgets.get(target_name) else {
+            return;
+        };
+        let d = data_rc.borrow();
+        let (px, py) = d.pos.get();
+        let metrics = self.current_metrics();
+        let cell_h = metrics.cell_height() as f64;
+        let cell_w = metrics.cell_width() as f64;
+        let vadj = self.container.vadjustment();
+        let top = vadj.value();
+        let page = vadj.page_size();
+        if page > 0.0 {
+            let item_top = (py - MARGIN_TOP).max(0) as f64;
+            let item_bottom = py as f64 + cell_h + 16.0;
+            if item_top < top {
+                vadj.set_value(item_top);
+            } else if item_bottom > top + page {
+                vadj.set_value((item_bottom - page).max(0.0));
+            }
+        }
+        let hadj = self.container.hadjustment();
+        let left = hadj.value();
+        let hpage = hadj.page_size();
+        if hpage > 0.0 {
+            let item_left = (px - MARGIN_LEFT).max(0) as f64;
+            let item_right = px as f64 + cell_w + 16.0;
+            if item_left < left {
+                hadj.set_value(item_left);
+            } else if item_right > left + hpage {
+                hadj.set_value((item_right - hpage).max(0.0));
+            }
+        }
     }
 
     pub fn get_selected_item_and_widget(
@@ -1019,18 +1053,25 @@ impl IconView {
                             pop.cur_y += 10;
                         }
                         pop.last_group = Some(grp.clone());
-                        let hdr = Label::builder()
-                            .label(grp)
-                            .halign(Align::Start)
-                            .xalign(0.0)
-                            .can_target(false)
-                            .width_request((viewport_w - 2 * MARGIN_LEFT).max(200))
-                            .css_classes(["branches-group-header"])
-                            .build();
+                        let group_count = pop
+                            .groups
+                            .as_ref()
+                            .map(|g| {
+                                g[idx..]
+                                    .iter()
+                                    .take_while(|label| label.as_str() == grp.as_str())
+                                    .count()
+                            })
+                            .unwrap_or(1);
+                        let hdr = build_icon_group_header(
+                            grp,
+                            group_count,
+                            (viewport_w - 2 * MARGIN_LEFT).max(200),
+                        );
                         self.fixed_canvas
                             .put(&hdr, MARGIN_LEFT as f64, pop.cur_y as f64);
                         self.group_headers.borrow_mut().push(hdr.upcast());
-                        pop.cur_y += 28;
+                        pop.cur_y += 30;
                     }
                     let x = MARGIN_LEFT + pop.next_col * cell_w;
                     let y = pop.cur_y;
@@ -1554,7 +1595,28 @@ impl IconView {
         }
 
         let tags_map = crate::views::load_tags_map();
-        let initial_target = items.len().min(ICON_INITIAL_BATCH);
+        let scroll_target_name: Option<String> = if pending_select.is_empty() {
+            None
+        } else {
+            items
+                .iter()
+                .find(|it| pending_select.contains(&it.name))
+                .map(|it| it.name.clone())
+        };
+        let pending_max_pos = if pending_select.is_empty() {
+            None
+        } else {
+            items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| pending_select.contains(&it.name))
+                .map(|(idx, _)| idx)
+                .max()
+        };
+        let initial_target = items
+            .len()
+            .min(ICON_INITIAL_BATCH)
+            .max(pending_max_pos.map(|p| (p + 32).min(items.len())).unwrap_or(0));
         {
             let mut pop = self.populate.borrow_mut();
             pop.items = items.to_vec();
@@ -1581,8 +1643,47 @@ impl IconView {
         }
 
         // Primer lote síncrono inmediato para que el primer fotograma ya muestre la carpeta
-        self.materialize_next_chunk(ICON_SYNC_FIRST_PAINT);
+        let first_sync = pending_max_pos
+            .map(|p| (p + 16).min(initial_target).max(ICON_SYNC_FIRST_PAINT))
+            .unwrap_or(ICON_SYNC_FIRST_PAINT);
+        self.materialize_next_chunk(first_sync);
         self.request_visible_thumbnails();
+
+        if let Some(target_name) = scroll_target_name {
+            let container_c = self.container.clone();
+            let widgets_c = self.item_widgets.clone();
+            let metrics = self.current_metrics();
+            glib::idle_add_local_once(move || {
+                let widgets = widgets_c.borrow();
+                if let Some(data_rc) = widgets.get(&target_name) {
+                    let (px, py) = data_rc.borrow().pos.get();
+                    let cell_h = metrics.cell_height() as f64;
+                    let cell_w = metrics.cell_width() as f64;
+                    let vadj = container_c.vadjustment();
+                    let page = vadj.page_size();
+                    if page > 0.0 {
+                        let item_top = (py - MARGIN_TOP).max(0) as f64;
+                        let item_bottom = py as f64 + cell_h + 16.0;
+                        if item_top < vadj.value() {
+                            vadj.set_value(item_top);
+                        } else if item_bottom > vadj.value() + page {
+                            vadj.set_value((item_bottom - page).max(0.0));
+                        }
+                    }
+                    let hadj = container_c.hadjustment();
+                    let hpage = hadj.page_size();
+                    if hpage > 0.0 {
+                        let item_left = (px - MARGIN_LEFT).max(0) as f64;
+                        let item_right = px as f64 + cell_w + 16.0;
+                        if item_left < hadj.value() {
+                            hadj.set_value(item_left);
+                        } else if item_right > hadj.value() + hpage {
+                            hadj.set_value((item_right - hpage).max(0.0));
+                        }
+                    }
+                }
+            });
+        }
 
         // Si el lote inicial aún tiene elementos pendientes, continuar en idle sin bloquear la UI
         if self.populate.borrow().materialized < initial_target {
@@ -2794,17 +2895,18 @@ impl IconViewWeak {
                             cur_y += 10;
                         }
                         last_group = Some(grp);
-                        let hdr = Label::builder()
-                            .label(grp)
-                            .halign(Align::Start)
-                            .xalign(0.0)
-                            .can_target(false)
-                            .width_request((available_width - 2 * MARGIN_LEFT).max(200))
-                            .css_classes(["branches-group-header"])
-                            .build();
+                        let group_count = order
+                            .iter()
+                            .filter(|n| group_map.get(*n).map(|s| s.as_str()) == Some(grp))
+                            .count();
+                        let hdr = build_icon_group_header(
+                            grp,
+                            group_count,
+                            (available_width - 2 * MARGIN_LEFT).max(200),
+                        );
                         self.fixed.put(&hdr, MARGIN_LEFT as f64, cur_y as f64);
                         self.group_headers.borrow_mut().push(hdr.upcast());
-                        cur_y += 28;
+                        cur_y += 30;
                     }
                     let px = MARGIN_LEFT + cur_col * cell_w;
                     let py = cur_y;

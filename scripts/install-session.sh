@@ -141,6 +141,12 @@ if [ -f "$PROJECT_DIR/data/dev.malus.Branches.desktop" ]; then
     chmod 644 /usr/share/applications/dev.malus.Branches.desktop
     echo "   ✔ /usr/share/applications/dev.malus.Branches.desktop"
 fi
+if [ -f "$PROJECT_DIR/data/org.freedesktop.FileManager1.service" ]; then
+    mkdir -p /usr/local/share/dbus-1/services
+    cp -f "$PROJECT_DIR/data/org.freedesktop.FileManager1.service" /usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service
+    chmod 644 /usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service
+    echo "   ✔ /usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service"
+fi
 if [ -f "$PROJECT_DIR/data/icons/branches-logo.svg" ]; then
     mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
     cp -f "$PROJECT_DIR/data/icons/branches-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Branches.svg
@@ -167,6 +173,17 @@ if command -v xdg-mime >/dev/null 2>&1 && [ -n "$REAL_USER" ] && [ -n "$REAL_HOM
         xdg-mime default dev.malus.Branches.desktop x-scheme-handler/trash >/dev/null 2>&1 || true
     fi
     echo "   ✔ Branches registrado como explorador predeterminado (inode/directory, trash)"
+fi
+if command -v busctl >/dev/null 2>&1 && [ -n "$REAL_USER" ]; then
+    REAL_UID="$(id -u "$REAL_USER" 2>/dev/null || true)"
+    if [ -n "$REAL_UID" ] && [ -S "/run/user/$REAL_UID/bus" ]; then
+        if [ "$(id -u)" -eq 0 ] && [ "$REAL_USER" != "root" ]; then
+            su - "$REAL_USER" -s /bin/sh -c 'DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$1/bus" busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig' -- _ "$REAL_UID" >/dev/null 2>&1 || true
+        else
+            busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
+        fi
+        echo "   ✔ Configuración del bus D-Bus de sesión recargada (org.freedesktop.FileManager1)"
+    fi
 fi
 
 # Instalar script de inicio de sesión

@@ -17,21 +17,21 @@
 
 ## 2. Los 5 puntos pendientes para Beta
 
-- [ ] **1. Servicio D-Bus `org.freedesktop.FileManager1`**
-  - **Archivos:** `crates/branches/src/main.rs`, `scripts/install-session.sh`, archivo `.service` en `data/`
+- [x] **1. Servicio D-Bus `org.freedesktop.FileManager1`** *(Completado)*
+  - **Archivos:** `crates/branches/src/file_manager_dbus.rs`, `crates/branches/src/main.rs`, `crates/branches/src/app_window.rs`, `crates/branches/src/folder_pane.rs`, `crates/branches/src/views/icon_view.rs`, `data/org.freedesktop.FileManager1.service`, `scripts/install-session.sh`
   - **Objetivo:** Implementar la interfaz `org.freedesktop.FileManager1` (`ShowFolders`, `ShowItems`, `ShowItemProperties`) y su archivo de activación D-Bus para que *"Mostrar en carpeta"* desde navegadores (Firefox, Brave), VS Code, Telegram u otras apps abra Branches y seleccione el archivo correspondiente en lugar de lanzar Nautilus o fallar.
 
-- [ ] **2. Estado visual de error y permisos denegados (`EACCES`)**
-  - **Archivos:** `crates/branches/src/fs_backend.rs`, `crates/branches/src/folder_pane.rs`
+- [x] **2. Estado visual de error y permisos denegados (`EACCES`)** *(Completado)*
+  - **Archivos:** `crates/branches/src/fs_backend.rs`, `crates/branches/src/folder_pane.rs`, `crates/branches/src/views/column_view.rs`, `crates/branches/src/app_window.rs`, `crates/branches/src/styles/macos-branches.css`, `crates/common/locales/{es,en}/branches.toml`
   - **Objetivo:** Distinguir errores de lectura (`ErrorKind::PermissionDenied` y otros fallos de E/S) frente a carpetas vacías reales, mostrando un estado visual claro en el panel (p. ej. al abrir `/root` o directorios restringidos) y feedback explícito cuando una operación falle por permisos.
 
-- [ ] **3. Agrupación visual por secciones (`GroupBy`)**
+- [x] **3. Agrupación visual por secciones (`GroupBy`)** *(Completado)*
   - **Referencia:** [`0006-branches-pendiente.md`](0006-branches-pendiente.md)
-  - **Archivos:** `crates/branches/src/views/icon_view.rs`, `crates/branches/src/views/list_view.rs`, `crates/branches/src/app_window.rs`, `crates/branches/src/state.rs`
+  - **Archivos:** `crates/branches/src/state.rs`, `crates/branches/src/db.rs`, `crates/branches/src/fs_backend.rs`, `crates/branches/src/folder_pane.rs`, `crates/branches/src/app_window.rs`, `crates/branches/src/views/mod.rs`, `crates/branches/src/views/icon_view.rs`, `crates/branches/src/views/list_view.rs`, `crates/branches/src/styles/macos-branches.css`
   - **Objetivo:** Añadir cabeceras y separadores visuales de grupo (Clase, Fecha, Tamaño, Etiqueta) en Vista de Iconos y Vista de Lista complementando el selector actual de ordenación (`sort_by`).
 
-- [ ] **4. Renombrado por lotes (*Batch Rename*) y `Rehacer` (`Redo`)**
-  - **Archivos:** `crates/branches/src/app_window.rs`, `crates/branches/src/jobs.rs`, `crates/branches/src/operations.rs`
+- [x] **4. Renombrado por lotes (*Batch Rename*) y `Rehacer` (`Redo`)** *(Completado)*
+  - **Archivos:** `crates/branches/src/batch_rename.rs`, `crates/branches/src/app_window.rs`, `crates/branches/src/jobs.rs`, `crates/branches/src/job_ui.rs`, `crates/branches/src/views/mod.rs`, `crates/branches/src/styles/macos-branches.css`, `crates/common/locales/{es,en}/branches.toml`
   - **Objetivo:**
     - Incorporar pila `Redo` (`Ctrl/Cmd+Shift+Z`) emparejada con la pila `UndoEntry` existente.
     - Mostrar diálogo de renombrado por lotes (reemplazar texto, añadir prefijo/sufijo, o formato con numeración y vista previa en vivo) al invocar renombrar con múltiples archivos seleccionados.

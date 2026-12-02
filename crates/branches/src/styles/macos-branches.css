@@ -1873,11 +1873,27 @@ togglebutton.branches-criteria-chip:checked {
 }
 
 .branches-group-header {
+    padding-bottom: 5px;
+    border-bottom: 1px solid alpha(@borders, 0.24);
+}
+
+.branches-group-title {
     font-size: 13px;
     font-weight: 700;
-    color: alpha(@window_fg_color, 0.85);
-    padding-bottom: 4px;
-    border-bottom: 1px solid alpha(@borders, 0.24);
+    color: alpha(@window_fg_color, 0.86);
+}
+
+.branches-group-count {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.075);
+    color: alpha(@window_fg_color, 0.62);
+}
+
+.branches-list-group-box {
+    padding: 2px 12px 2px 4px;
 }
 
 row.branches-list-group-row {
@@ -2605,4 +2621,235 @@ window.branches-settings-window box.mac-switch > box.mac-switch-knob {
 
 .branches-settings-sidebar-icon {
     color: alpha(@window_fg_color, 0.82);
+}
+
+/* ========================================================= */
+/* ESTADO VISUAL DE ERROR / PERMISOS DENEGADOS (EACCES)      */
+/* ========================================================= */
+
+.branches-error-view {
+    padding: 28px 24px;
+}
+
+.branches-error-card {
+    padding: 20px 24px;
+}
+
+.branches-error-icon-wrap {
+    min-width: 56px;
+    min-height: 56px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.07);
+    border: 1px solid alpha(@window_fg_color, 0.08);
+    margin-bottom: 4px;
+}
+
+.branches-error-icon-wrap.branches-error-icon-locked {
+    background-color: alpha(#ff9500, 0.14);
+    border: 1px solid alpha(#ff9500, 0.28);
+}
+
+.branches-error-icon {
+    color: alpha(@window_fg_color, 0.72);
+}
+
+.branches-error-icon-wrap.branches-error-icon-locked .branches-error-icon {
+    color: #ff9500;
+}
+
+.branches-error-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: @view_fg_color;
+}
+
+.branches-error-desc {
+    font-size: 12.5px;
+    color: alpha(@view_fg_color, 0.68);
+}
+
+.branches-error-path {
+    font-family: monospace;
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background-color: alpha(@window_fg_color, 0.055);
+    color: alpha(@view_fg_color, 0.74);
+}
+
+button.branches-error-btn {
+    padding: 6px 14px;
+    min-height: 28px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 500;
+    background-color: alpha(@window_fg_color, 0.08);
+    border: 1px solid alpha(@window_fg_color, 0.10);
+    color: @view_fg_color;
+}
+
+button.branches-error-btn:hover {
+    background-color: alpha(@window_fg_color, 0.13);
+}
+
+button.branches-error-btn.branches-error-btn-primary {
+    background-color: @accent_bg_color;
+    border-color: transparent;
+    color: @accent_fg_color;
+}
+
+button.branches-error-btn.branches-error-btn-primary:hover {
+    filter: brightness(1.06);
+}
+
+.branches-col-error-pane .branches-error-title {
+    font-size: 13.5px;
+}
+
+.branches-col-error-pane .branches-error-desc {
+    font-size: 12px;
+}
+
+/* ========================================================= */
+/* MODAL DE ALERTA TAHOE (SQUIRCLE + SOMBRA + BOTÓN COMPACTO)*/
+/* ========================================================= */
+
+.branches-alert-backdrop {
+    background-color: rgba(0, 0, 0, 0.22);
+}
+
+.branches-alert-card-wrap {
+    background: transparent;
+}
+
+.branches-alert-surface {
+    color: @view_bg_color;
+}
+
+window.branches-alert-fallback-window {
+    background: transparent;
+    box-shadow: none;
+}
+
+.branches-alert-icon-wrap {
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 999px;
+    margin-bottom: 2px;
+}
+
+.branches-alert-icon-wrap.branches-error-icon-locked {
+    background-color: alpha(#ff9500, 0.14);
+    border: 1px solid alpha(#ff9500, 0.28);
+}
+
+.branches-alert-icon-wrap.branches-error-icon-locked .branches-error-icon {
+    color: #ff9500;
+}
+
+.branches-alert-icon-wrap.branches-alert-icon-warn {
+    background-color: alpha(#ff3b30, 0.13);
+    border: 1px solid alpha(#ff3b30, 0.26);
+}
+
+.branches-alert-icon-wrap.branches-alert-icon-warn .branches-error-icon {
+    color: #ff3b30;
+}
+
+.branches-alert-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: @view_fg_color;
+}
+
+.branches-alert-desc {
+    font-size: 12.5px;
+    color: alpha(@view_fg_color, 0.72);
+}
+
+button.branches-alert-ok-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 0px;
+    padding: 0px 14px;
+    margin: 0px;
+    min-width: 0px;
+    min-height: 22px;
+    font-size: 12px;
+    font-weight: 600;
+    color: @accent_fg_color;
+}
+
+button.branches-alert-ok-btn label {
+    color: @accent_fg_color;
+    font-weight: 600;
+}
+
+button.branches-alert-ok-btn:disabled,
+button.branches-alert-ok-btn:disabled label {
+    color: alpha(@window_fg_color, 0.36);
+}
+
+button.branches-modal-secondary-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 0px;
+    padding: 0px 14px;
+    margin: 0px;
+    min-width: 0px;
+    min-height: 22px;
+    font-size: 12px;
+    font-weight: 500;
+    color: @window_fg_color;
+}
+
+button.branches-modal-secondary-btn label {
+    color: @window_fg_color;
+    font-weight: 500;
+}
+
+/* ========================================================= */
+/* MODAL DE RENOMBRADO POR LOTES (BATCH RENAME TAHOE)        */
+/* ========================================================= */
+
+.branches-batch-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: alpha(@view_fg_color, 0.72);
+}
+
+.branches-batch-sep {
+    min-height: 1px;
+    background-color: alpha(@window_fg_color, 0.08);
+}
+
+.branches-batch-field-label {
+    font-size: 12.5px;
+    font-weight: 400;
+    color: @view_fg_color;
+}
+
+entry.branches-batch-entry {
+    min-height: 24px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 12.5px;
+}
+
+dropdown.branches-batch-dropdown > button {
+    min-height: 24px;
+    padding: 2px 10px;
+    border-radius: 6px;
+    font-size: 12.5px;
+}
+
+.branches-batch-preview {
+    font-size: 12px;
+    color: alpha(@view_fg_color, 0.78);
+}
+
+.branches-batch-preview.branches-batch-preview-error {
+    color: #ff3b30;
 }
