@@ -38,7 +38,14 @@ pub const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(260);
 pub const OPEN_ANIM_DURATION: Duration = Duration::from_millis(140);
 
 const SQUIRCLE_EXPONENT: f64 = 4.2;
-pub const POPUP_CORNER_RADIUS: f64 = 16.0;
+const SQUIRCLE_SEGMENTS: usize = 24;
+pub const POPUP_CORNER_RADIUS: f64 = 22.0;
+
+/// Dimensiones de la cola curva estilo macOS Tahoe (idénticas a los menús contextuales del Dock).
+pub const POPUP_TAIL_WIDTH: f64 = 24.0;
+pub const POPUP_TAIL_HEIGHT: f64 = 9.5;
+pub const POPUP_TAIL_SLOT: f64 = 10.0;
+const POPUP_ANCHOR_GAP: i32 = 4;
 
 const POPUP_PADDING: f64 = 14.0;
 const CARD_WIDTH: f64 = 82.0;
@@ -291,6 +298,8 @@ struct RenderCacheKey {
     is_dark: bool,
     hovered_zone: Option<(usize, usize)>,
     card_count: usize,
+    tail_on_top: bool,
+    tail_center_x_tenths: i32,
 }
 
 #[derive(Debug)]
@@ -358,6 +367,14 @@ impl SnapLayoutsState {
             .is_some_and(|p| p.output_name == output_name)
     }
 
+    /// Indica si la cola del globo apunta hacia arriba (burbuja debajo del botón maximizar)
+    /// o hacia abajo (si la burbuja se volteó encima por cercanía al borde inferior).
+    pub fn active_tail_on_top(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_none_or(|p| is_tail_on_top(p.anchor_rect, p.card_rect))
+    }
+
     /// Devuelve el rectángulo de previsualización (estilo Aero Snap) en coordenadas lógicas globales
     /// para la sección actualmente bajo el cursor dentro del menú en este monitor.
     pub fn hovered_preview_rect(&self, output_name: &str) -> Option<Rectangle<i32, Logical>> {
@@ -420,8 +437,13 @@ impl SnapLayoutsState {
             let in_keepalive = is_pointer_in_keepalive(active.anchor_rect, active.card_rect, point);
             if in_keepalive {
                 active.pointer_outside_since = None;
-                active.hovered_zone =
-                    hit_test_popup_zone(active.card_rect, active.usable_zone.size.w, point);
+                let tail_on_top = is_tail_on_top(active.anchor_rect, active.card_rect);
+                active.hovered_zone = hit_test_popup_zone(
+                    active.card_rect,
+                    active.usable_zone.size.w,
+                    tail_on_top,
+                    point,
+                );
             } else {
                 active.hovered_zone = None;
                 if active.pointer_outside_since.is_none() {
@@ -502,9 +524,10 @@ impl SnapLayoutsState {
                     resolve_output(&cand.window, anchor_center)
                 {
                     let card_rect = compute_popup_rect(cand.anchor_rect, usable_zone);
-                    let hovered_zone = self
-                        .last_pointer
-                        .and_then(|pt| hit_test_popup_zone(card_rect, usable_zone.size.w, pt));
+                    let tail_on_top = is_tail_on_top(cand.anchor_rect, card_rect);
+                    let hovered_zone = self.last_pointer.and_then(|pt| {
+                        hit_test_popup_zone(card_rect, usable_zone.size.w, tail_on_top, pt)
+                    });
                     self.active = Some(ActiveSnapPopup {
                         window: cand.window,
                         surface: cand.surface,
@@ -543,9 +566,13 @@ impl SnapLayoutsState {
             return SnapLayoutClickResult::Consumed;
         }
 
-        if let Some((slot_idx, zone_idx)) =
-            hit_test_popup_zone(active.card_rect, active.usable_zone.size.w, point)
-        {
+        let tail_on_top = is_tail_on_top(active.anchor_rect, active.card_rect);
+        if let Some((slot_idx, zone_idx)) = hit_test_popup_zone(
+            active.card_rect,
+            active.usable_zone.size.w,
+            tail_on_top,
+            point,
+        ) {
             if let Some(mode) = mode_for_zone(active.usable_zone.size.w, slot_idx, zone_idx) {
                 let target_window = active.window.clone();
                 self.close();
@@ -582,6 +609,8 @@ impl SnapLayoutsState {
         }
 
         let card_rect = active.card_rect;
+        let tail_on_top = is_tail_on_top(active.anchor_rect, card_rect);
+        let tail_center_x = compute_tail_center_x(active.anchor_rect, card_rect);
         let local_card = localize_popup_rect(card_rect, output_geo);
         let card_phys_rect: Rectangle<i32, Physical> = local_card.to_physical_precise_round(scale);
         let phys_w = card_phys_rect.size.w.max(2);
@@ -601,6 +630,8 @@ impl SnapLayoutsState {
             is_dark,
             hovered_zone: active.hovered_zone,
             card_count: cards.len(),
+            tail_on_top,
+            tail_center_x_tenths: (tail_center_x * 10.0).round() as i32,
         };
 
         let needs_rebuild = self.cache_key.as_ref() != Some(&key)
@@ -616,6 +647,8 @@ impl SnapLayoutsState {
                 is_dark,
                 cards,
                 active.hovered_zone,
+                tail_on_top,
+                tail_center_x,
             )?;
             self.cache_key = Some(key);
         }
@@ -657,9 +690,19 @@ impl SnapLayoutsState {
         is_dark: bool,
         cards: &[usize],
         hovered_zone: Option<(usize, usize)>,
+        tail_on_top: bool,
+        tail_center_x: f64,
     ) -> Option<()> {
         let mut surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
         let mut mask_surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
+
+        let cw = card_size_log.w as f64;
+        let ch = card_size_log.h as f64;
+        let bx = 0.0;
+        let by = if tail_on_top { POPUP_TAIL_SLOT } else { 0.0 };
+        let bw = cw.max(24.0);
+        let bh = (ch - POPUP_TAIL_SLOT).max(24.0);
+        let tail_spec = Some((tail_on_top, tail_center_x, POPUP_TAIL_WIDTH, POPUP_TAIL_HEIGHT));
 
         {
             let ctx = Context::new(&surface).ok()?;
@@ -669,60 +712,172 @@ impl SnapLayoutsState {
             let _ = ctx.paint();
             ctx.set_operator(Operator::Over);
 
-            let cw = card_size_log.w as f64;
-            let ch = card_size_log.h as f64;
-
-            // Superficie Liquid Glass del popup (la sombra difusa se proyecta por GPU con WindowShadowPipeline)
+            // 1. Relleno translúcido Liquid Glass estilo macOS Tahoe (idéntico a los menús del Dock)
             let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-            let a_top =
-                malus_de_common::config::scaled_liquid_glass_alpha(0.78, glass_scale, 0.16, 0.95);
-            let a_bot =
-                malus_de_common::config::scaled_liquid_glass_alpha(0.84, glass_scale, 0.20, 0.96);
-            append_squircle_path(
+            build_tahoe_speech_bubble_path(
                 &ctx,
-                0.0,
-                0.0,
-                cw,
-                ch,
+                bx,
+                by,
+                bw,
+                bh,
                 POPUP_CORNER_RADIUS,
-                SQUIRCLE_EXPONENT,
+                tail_spec,
             );
             let bg_grad = LinearGradient::new(0.0, 0.0, 0.0, ch);
             if is_dark {
-                bg_grad.add_color_stop_rgba(0.0, 0.17, 0.17, 0.19, a_top);
-                bg_grad.add_color_stop_rgba(1.0, 0.12, 0.12, 0.14, a_bot);
+                let top_a = malus_de_common::config::scaled_liquid_glass_alpha(
+                    0.76,
+                    glass_scale,
+                    0.28,
+                    0.94,
+                );
+                let bot_a = malus_de_common::config::scaled_liquid_glass_alpha(
+                    0.82,
+                    glass_scale,
+                    0.34,
+                    0.96,
+                );
+                bg_grad.add_color_stop_rgba(0.0, 0.19, 0.20, 0.24, top_a);
+                bg_grad.add_color_stop_rgba(1.0, 0.13, 0.14, 0.17, bot_a);
             } else {
-                bg_grad.add_color_stop_rgba(0.0, 0.98, 0.98, 0.99, a_top);
-                bg_grad.add_color_stop_rgba(1.0, 0.93, 0.94, 0.96, a_bot);
+                let top_a = malus_de_common::config::scaled_liquid_glass_alpha(
+                    0.80,
+                    glass_scale,
+                    0.30,
+                    0.95,
+                );
+                let bot_a = malus_de_common::config::scaled_liquid_glass_alpha(
+                    0.74,
+                    glass_scale,
+                    0.26,
+                    0.93,
+                );
+                bg_grad.add_color_stop_rgba(0.0, 0.97, 0.96, 0.98, top_a);
+                bg_grad.add_color_stop_rgba(1.0, 0.92, 0.91, 0.94, bot_a);
             }
             let _ = ctx.set_source(&bg_grad);
             let _ = ctx.fill();
 
-            // Borde sutil especular contenido dentro de la silueta exacta
-            append_squircle_path(
+            // 2. Reflejo especular curvo de 4 capas estilo Tahoe recortado al globo completo
+            let reduce_transparency = malus_de_common::config::load_reduce_transparency();
+            let effective_r = POPUP_CORNER_RADIUS.min(bw * 0.5).min(bh * 0.5);
+            let curve_span = (effective_r * 0.92).max(16.0).min(bh * 0.44);
+            let top_stop = (curve_span / bh).clamp(0.05, 0.44);
+            let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
+
+            let _ = ctx.save();
+            build_tahoe_speech_bubble_path(
                 &ctx,
-                0.5,
-                0.5,
-                (cw - 1.0).max(2.0),
-                (ch - 1.0).max(2.0),
+                bx,
+                by,
+                bw,
+                bh,
+                POPUP_CORNER_RADIUS,
+                tail_spec,
+            );
+            let _ = ctx.clip();
+
+            if !reduce_transparency {
+                let sheen = LinearGradient::new(bx, by, bx, by + bh);
+                let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
+                sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
+                sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
+                sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
+                sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
+                sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
+                let _ = ctx.set_source(&sheen);
+                ctx.rectangle(0.0, 0.0, cw, ch);
+                let _ = ctx.fill();
+            }
+
+            let (top_peak, bot_peak) = if reduce_transparency {
+                if is_dark { (0.14, 0.08) } else { (0.22, 0.14) }
+            } else if is_dark {
+                (0.24, 0.15)
+            } else {
+                (0.34, 0.22)
+            };
+            let feather_layers: [(f64, f64, f64); 4] = [
+                (1.80, 5.2, 0.22),
+                (1.20, 3.0, 0.34),
+                (0.75, 1.3, 0.52),
+                (0.55, 0.9, 0.78),
+            ];
+            for (inset, line_width, mult) in feather_layers {
+                let iw = bw - inset * 2.0;
+                let ih = bh - inset * 2.0;
+                if iw <= 2.0 || ih <= 2.0 {
+                    continue;
+                }
+                let inner_tail = Some((
+                    tail_on_top,
+                    tail_center_x,
+                    (POPUP_TAIL_WIDTH - inset * 0.8).max(8.0),
+                    POPUP_TAIL_HEIGHT,
+                ));
+                build_tahoe_speech_bubble_path(
+                    &ctx,
+                    bx + inset,
+                    by + inset,
+                    iw,
+                    ih,
+                    (effective_r - inset).max(1.0),
+                    inner_tail,
+                );
+                let grad = LinearGradient::new(bx, by, bx, by + bh);
+                let tp = (top_peak * mult).min(1.0);
+                let bp = (bot_peak * mult).min(1.0);
+                grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, tp);
+                grad.add_color_stop_rgba(top_stop * 0.39, 1.0, 1.0, 1.0, tp * 0.62);
+                grad.add_color_stop_rgba(top_stop * 0.78, 1.0, 1.0, 1.0, tp * 0.12);
+                grad.add_color_stop_rgba(top_stop, 1.0, 1.0, 1.0, 0.0);
+                grad.add_color_stop_rgba(bot_stop, 1.0, 1.0, 1.0, 0.0);
+                grad.add_color_stop_rgba(
+                    bot_stop + (1.0 - bot_stop) * 0.28,
+                    1.0,
+                    1.0,
+                    1.0,
+                    bp * 0.15,
+                );
+                grad.add_color_stop_rgba(
+                    bot_stop + (1.0 - bot_stop) * 0.65,
+                    1.0,
+                    1.0,
+                    1.0,
+                    bp * 0.65,
+                );
+                grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, bp);
+                ctx.set_line_width(line_width);
+                let _ = ctx.set_source(&grad);
+                let _ = ctx.stroke();
+            }
+
+            // Borde hairline siguiendo también la silueta exacta de la cola
+            build_tahoe_speech_bubble_path(
+                &ctx,
+                bx + 0.5,
+                by + 0.5,
+                (bw - 1.0).max(2.0),
+                (bh - 1.0).max(2.0),
                 (POPUP_CORNER_RADIUS - 0.5).max(1.0),
-                SQUIRCLE_EXPONENT,
+                tail_spec,
             );
             ctx.set_line_width(1.0);
             if is_dark {
-                ctx.set_source_rgba(1.0, 1.0, 1.0, 0.18);
+                ctx.set_source_rgba(1.0, 1.0, 1.0, 0.16);
             } else {
-                ctx.set_source_rgba(1.0, 1.0, 1.0, 0.75);
+                ctx.set_source_rgba(1.0, 1.0, 1.0, 0.62);
             }
             let _ = ctx.stroke();
+            let _ = ctx.restore();
 
-            // Dibujar cada tarjeta de diseño (3×2 o 2×2)
+            // 3. Dibujar cada tarjeta de diseño (3×2 o 2×2) dentro del cuerpo del globo
             let cols = if cards.len() <= 4 { 2 } else { 3 };
             for (slot_idx, &card_id) in cards.iter().enumerate() {
                 let col = (slot_idx % cols) as f64;
                 let row = (slot_idx / cols) as f64;
                 let card_x = POPUP_PADDING + col * (CARD_WIDTH + CARD_GAP);
-                let card_y = POPUP_PADDING + row * (CARD_HEIGHT + CARD_GAP);
+                let card_y = by + POPUP_PADDING + row * (CARD_HEIGHT + CARD_GAP);
 
                 let card = &WINDOWS_LAYOUT_CARDS[card_id];
                 for (zone_idx, zone) in card.zones.iter().enumerate() {
@@ -734,9 +889,22 @@ impl SnapLayoutsState {
 
                     append_rounded_rect_path(&ctx, zx, zy, zw, zh, ZONE_RADIUS);
                     if is_hovered {
+                        let (ar, ag, ab) = malus_de_common::config::load_accent_color();
                         let sel_grad = LinearGradient::new(zx, zy, zx, zy + zh);
-                        sel_grad.add_color_stop_rgba(0.0, 0.14, 0.56, 1.0, 0.96);
-                        sel_grad.add_color_stop_rgba(1.0, 0.00, 0.45, 0.94, 0.96);
+                        sel_grad.add_color_stop_rgba(
+                            0.0,
+                            (ar * 1.12).min(1.0),
+                            (ag * 1.12).min(1.0),
+                            (ab * 1.12).min(1.0),
+                            0.96,
+                        );
+                        sel_grad.add_color_stop_rgba(
+                            1.0,
+                            ar * 0.86,
+                            ag * 0.86,
+                            ab * 0.86,
+                            0.96,
+                        );
                         let _ = ctx.set_source(&sel_grad);
                         let _ = ctx.fill_preserve();
                         ctx.set_line_width(1.1);
@@ -769,14 +937,15 @@ impl SnapLayoutsState {
             let _ = mctx.paint();
             mctx.set_operator(Operator::Over);
 
-            append_squircle_path(
+            // Máscara exacta del globo con su rabillo para que el blur acrílico lo cubra entero
+            build_tahoe_speech_bubble_path(
                 &mctx,
-                0.0,
-                0.0,
-                card_size_log.w as f64,
-                card_size_log.h as f64,
+                bx,
+                by,
+                bw,
+                bh,
                 POPUP_CORNER_RADIUS,
-                SQUIRCLE_EXPONENT,
+                tail_spec,
             );
             mctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
             let _ = mctx.fill();
@@ -818,8 +987,45 @@ pub fn compute_popup_size(usable_width: i32) -> Size<i32, Logical> {
     let cards = active_card_indices(usable_width);
     let cols = if cards.len() <= 4 { 2.0 } else { 3.0 };
     let w = (POPUP_PADDING * 2.0 + cols * CARD_WIDTH + (cols - 1.0) * CARD_GAP).round() as i32;
-    let h = (POPUP_PADDING * 2.0 + 2.0 * CARD_HEIGHT + CARD_GAP).round() as i32;
+    let body_h = POPUP_PADDING * 2.0 + 2.0 * CARD_HEIGHT + CARD_GAP;
+    let h = (body_h + POPUP_TAIL_SLOT).round() as i32;
     Size::from((w, h))
+}
+
+pub fn is_tail_on_top(
+    anchor_rect: Rectangle<i32, Logical>,
+    card_rect: Rectangle<i32, Logical>,
+) -> bool {
+    card_rect.loc.y >= anchor_rect.loc.y
+}
+
+pub fn compute_tail_center_x(
+    anchor_rect: Rectangle<i32, Logical>,
+    card_rect: Rectangle<i32, Logical>,
+) -> f64 {
+    let bw = card_rect.size.w.max(24) as f64;
+    let r = POPUP_CORNER_RADIUS.min(bw * 0.5);
+    let half = (POPUP_TAIL_WIDTH * 0.5).min((bw * 0.5 - r).max(0.0));
+    let min_cx = (r + half + 2.0).min(bw * 0.5);
+    let max_cx = (bw - r - half - 2.0).max(bw * 0.5);
+    let anchor_center_x = anchor_rect.loc.x as f64 + anchor_rect.size.w as f64 * 0.5;
+    (anchor_center_x - card_rect.loc.x as f64).clamp(min_cx, max_cx)
+}
+
+/// Rectángulo del cuerpo del globo (excluyendo la franja de 10 px reservada para el rabillo)
+/// para proyectar la sombra GPU alineada al cuerpo redondeado.
+pub fn shadow_body_rect(
+    snap_rect: Rectangle<i32, Physical>,
+    tail_on_top: bool,
+    scale: f64,
+) -> Rectangle<i32, Physical> {
+    let tail_px = (POPUP_TAIL_SLOT * scale.max(1.0)).round() as i32;
+    let mut body = snap_rect;
+    if tail_on_top {
+        body.loc.y += tail_px;
+    }
+    body.size.h = (body.size.h - tail_px).max(1);
+    body
 }
 
 pub fn localize_popup_rect(
@@ -846,12 +1052,12 @@ pub fn compute_popup_rect(
     let anchor_center_x = anchor_rect.loc.x + anchor_rect.size.w / 2;
     let x = (anchor_center_x - size.w / 2).clamp(min_x, max_x);
 
-    let below_y = anchor_rect.loc.y + anchor_rect.size.h + 8;
+    let below_y = anchor_rect.loc.y + anchor_rect.size.h + POPUP_ANCHOR_GAP;
     let max_y = usable_zone.loc.y + usable_zone.size.h - size.h - margin;
     let y = if below_y <= max_y {
         below_y
     } else {
-        (anchor_rect.loc.y - size.h - 8).max(usable_zone.loc.y + margin)
+        (anchor_rect.loc.y - size.h - POPUP_ANCHOR_GAP).max(usable_zone.loc.y + margin)
     };
 
     Rectangle::new(Point::from((x, y)), size)
@@ -860,11 +1066,14 @@ pub fn compute_popup_rect(
 pub fn hit_test_popup_zone(
     card_rect: Rectangle<i32, Logical>,
     usable_width: i32,
+    tail_on_top: bool,
     point: Point<f64, Logical>,
 ) -> Option<(usize, usize)> {
+    let body_y = if tail_on_top { POPUP_TAIL_SLOT } else { 0.0 };
     let lx = point.x - card_rect.loc.x as f64;
-    let ly = point.y - card_rect.loc.y as f64;
-    if lx < 0.0 || ly < 0.0 || lx > card_rect.size.w as f64 || ly > card_rect.size.h as f64 {
+    let ly = point.y - card_rect.loc.y as f64 - body_y;
+    let body_h = (card_rect.size.h as f64 - POPUP_TAIL_SLOT).max(0.0);
+    if lx < 0.0 || ly < 0.0 || lx > card_rect.size.w as f64 || ly > body_h {
         return None;
     }
 
@@ -1056,52 +1265,134 @@ fn append_rounded_rect_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64, radiu
     ctx.close_path();
 }
 
-fn append_squircle_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64, exponent: f64) {
-    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-    if r <= 0.5 {
-        ctx.rectangle(x, y, w, h);
-        return;
+fn append_cairo_squircle_arc(
+    ctx: &Context,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+) {
+    let power = 2.0 / SQUIRCLE_EXPONENT;
+    for step in 1..=SQUIRCLE_SEGMENTS {
+        let fraction = step as f64 / SQUIRCLE_SEGMENTS as f64;
+        let angle = start_angle + (end_angle - start_angle) * fraction;
+        let x = angle.cos().signum() * angle.cos().abs().powf(power);
+        let y = angle.sin().signum() * angle.sin().abs().powf(power);
+        ctx.line_to(cx + radius * x, cy + radius * y);
     }
+}
 
-    let steps = 14usize;
-    let inv_n = 1.0 / exponent;
+/// Traza un globo de texto estilo macOS Tahoe con esquinas squircle (`n = 4.2`) y cola orgánica
+/// curva en el borde superior (apuntando al botón maximizar) o en el borde inferior si se voltea.
+fn build_tahoe_speech_bubble_path(
+    ctx: &Context,
+    bx: f64,
+    by: f64,
+    bw: f64,
+    bh: f64,
+    radius: f64,
+    tail: Option<(bool, f64, f64, f64)>,
+) {
+    let r = radius.min(bw * 0.5).min(bh * 0.5).max(1.0);
+    let right = bx + bw;
+    let bottom = by + bh;
+
     ctx.new_sub_path();
-    ctx.move_to(x + r, y);
-    ctx.line_to(x + w - r, y);
+    ctx.move_to(bx + r, by);
 
-    let corner_point = |cx: f64, cy: f64, sx: f64, sy: f64, t: f64| -> (f64, f64) {
-        let angle = t * FRAC_PI_2;
-        let dx = angle.cos().abs().powf(2.0 * inv_n) * r * sx;
-        let dy = angle.sin().abs().powf(2.0 * inv_n) * r * sy;
-        (cx + dx, cy + dy)
-    };
-
-    // Superior derecha
-    for i in 0..=steps {
-        let (px, py) = corner_point(x + w - r, y + r, 1.0, -1.0, 1.0 - (i as f64 / steps as f64));
-        ctx.line_to(px, py);
+    // Borde superior: izquierda -> derecha (con cola apuntando hacia arriba si `tail_on_top`)
+    if let Some((true, center_x, tw, th)) = tail {
+        let half = (tw * 0.5).min((bw * 0.5 - r).max(0.0));
+        if half >= 4.0 && th >= 2.0 {
+            let min_cx = (bx + r + half).min(bx + bw * 0.5);
+            let max_cx = (right - r - half).max(bx + bw * 0.5);
+            let cx = center_x.clamp(min_cx, max_cx);
+            ctx.line_to(cx - half, by);
+            ctx.curve_to(
+                cx - half * 0.44,
+                by,
+                cx - 3.2,
+                by - th + 1.4,
+                cx - 1.6,
+                by - th + 0.5,
+            );
+            ctx.curve_to(
+                cx - 0.5,
+                by - th - 0.3,
+                cx + 0.5,
+                by - th - 0.3,
+                cx + 1.6,
+                by - th + 0.5,
+            );
+            ctx.curve_to(
+                cx + 3.2,
+                by - th + 1.4,
+                cx + half * 0.44,
+                by,
+                cx + half,
+                by,
+            );
+        }
     }
-    ctx.line_to(x + w, y + h - r);
+    ctx.line_to(right - r, by);
 
-    // Inferior derecha
-    for i in 0..=steps {
-        let (px, py) = corner_point(x + w - r, y + h - r, 1.0, 1.0, i as f64 / steps as f64);
-        ctx.line_to(px, py);
-    }
-    ctx.line_to(x + r, y + h);
+    // Esquina superior derecha
+    append_cairo_squircle_arc(ctx, right - r, by + r, r, -FRAC_PI_2, 0.0);
+    ctx.line_to(right, bottom - r);
 
-    // Inferior izquierda
-    for i in 0..=steps {
-        let (px, py) = corner_point(x + r, y + h - r, -1.0, 1.0, 1.0 - (i as f64 / steps as f64));
-        ctx.line_to(px, py);
-    }
-    ctx.line_to(x, y + r);
+    // Esquina inferior derecha
+    append_cairo_squircle_arc(ctx, right - r, bottom - r, r, 0.0, FRAC_PI_2);
 
-    // Superior izquierda
-    for i in 0..=steps {
-        let (px, py) = corner_point(x + r, y + r, -1.0, -1.0, i as f64 / steps as f64);
-        ctx.line_to(px, py);
+    // Borde inferior: derecha -> izquierda (con cola apuntando hacia abajo si el globo se volteó)
+    if let Some((false, center_x, tw, th)) = tail {
+        let half = (tw * 0.5).min((bw * 0.5 - r).max(0.0));
+        if half >= 4.0 && th >= 2.0 {
+            let min_cx = (bx + r + half).min(bx + bw * 0.5);
+            let max_cx = (right - r - half).max(bx + bw * 0.5);
+            let cx = center_x.clamp(min_cx, max_cx);
+            ctx.line_to(cx + half, bottom);
+            ctx.curve_to(
+                cx + half * 0.44,
+                bottom,
+                cx + 3.2,
+                bottom + th - 1.4,
+                cx + 1.6,
+                bottom + th - 0.5,
+            );
+            ctx.curve_to(
+                cx + 0.5,
+                bottom + th + 0.3,
+                cx - 0.5,
+                bottom + th + 0.3,
+                cx - 1.6,
+                bottom + th - 0.5,
+            );
+            ctx.curve_to(
+                cx - 3.2,
+                bottom + th - 1.4,
+                cx - half * 0.44,
+                bottom,
+                cx - half,
+                bottom,
+            );
+        }
     }
+    ctx.line_to(bx + r, bottom);
+
+    // Esquina inferior izquierda
+    append_cairo_squircle_arc(ctx, bx + r, bottom - r, r, FRAC_PI_2, std::f64::consts::PI);
+    ctx.line_to(bx, by + r);
+
+    // Esquina superior izquierda
+    append_cairo_squircle_arc(
+        ctx,
+        bx + r,
+        by + r,
+        r,
+        std::f64::consts::PI,
+        3.0 * FRAC_PI_2,
+    );
     ctx.close_path();
 }
 
@@ -1128,24 +1419,29 @@ mod tests {
         let usable = Rectangle::new((0, 32).into(), (1920, 1000).into());
         let anchor = Rectangle::new((200, 100).into(), (18, 18).into());
         let rect = compute_popup_rect(anchor, usable);
+        let tail_on_top = is_tail_on_top(anchor, rect);
+        assert!(tail_on_top);
 
         // Tarjeta 0 (Mitad izq / der)
         let card0_left = Point::from((
             rect.loc.x as f64 + POPUP_PADDING + 10.0,
-            rect.loc.y as f64 + POPUP_PADDING + 20.0,
+            rect.loc.y as f64 + POPUP_TAIL_SLOT + POPUP_PADDING + 20.0,
         ));
         assert_eq!(
-            hit_test_popup_zone(rect, usable.size.w, card0_left),
+            hit_test_popup_zone(rect, usable.size.w, tail_on_top, card0_left),
             Some((0, 0))
         );
 
         // Tarjeta 4 (Cuadrícula 2×2 -> cuarto inferior derecho)
         let col1_x =
             rect.loc.x as f64 + POPUP_PADDING + (CARD_WIDTH + CARD_GAP) + CARD_WIDTH * 0.75;
-        let row1_y =
-            rect.loc.y as f64 + POPUP_PADDING + (CARD_HEIGHT + CARD_GAP) + CARD_HEIGHT * 0.75;
+        let row1_y = rect.loc.y as f64
+            + POPUP_TAIL_SLOT
+            + POPUP_PADDING
+            + (CARD_HEIGHT + CARD_GAP)
+            + CARD_HEIGHT * 0.75;
         assert_eq!(
-            hit_test_popup_zone(rect, usable.size.w, Point::from((col1_x, row1_y))),
+            hit_test_popup_zone(rect, usable.size.w, tail_on_top, Point::from((col1_x, row1_y))),
             Some((4, 3))
         );
 
@@ -1153,7 +1449,7 @@ mod tests {
         let col2_x =
             rect.loc.x as f64 + POPUP_PADDING + 2.0 * (CARD_WIDTH + CARD_GAP) + CARD_WIDTH * 0.5;
         assert_eq!(
-            hit_test_popup_zone(rect, usable.size.w, Point::from((col2_x, row1_y))),
+            hit_test_popup_zone(rect, usable.size.w, tail_on_top, Point::from((col2_x, row1_y))),
             Some((5, 1))
         );
     }
@@ -1166,6 +1462,10 @@ mod tests {
 
         assert!(rect.loc.x + rect.size.w <= usable.loc.x + usable.size.w - 8);
         assert!(rect.loc.y < near_bottom.loc.y);
+        assert!(!is_tail_on_top(near_bottom, rect));
+        let tail_x = compute_tail_center_x(near_bottom, rect);
+        assert!(tail_x > rect.size.w as f64 * 0.5);
+        assert!(tail_x < rect.size.w as f64);
     }
 
     #[test]
@@ -1179,7 +1479,9 @@ mod tests {
             card_rect.loc.x + card_rect.size.w / 2,
             anchor.loc.x + anchor.size.w / 2
         );
-        assert_eq!(card_rect.loc.y, anchor.loc.y + anchor.size.h + 8);
+        assert_eq!(card_rect.loc.y, anchor.loc.y + anchor.size.h + POPUP_ANCHOR_GAP);
+        assert!(is_tail_on_top(anchor, card_rect));
+        assert!((compute_tail_center_x(anchor, card_rect) - card_rect.size.w as f64 * 0.5).abs() <= 1.0);
 
         let local_card = localize_popup_rect(card_rect, output_geo);
         assert_eq!(local_card.loc.y, card_rect.loc.y - 420);

@@ -493,3 +493,163 @@ button.popover-menu-item-danger.malus-squircle-menu-item:hover > overlay > box >
 button.popover-menu-item-danger.malus-squircle-menu-item:hover > overlay > box > image {
     color: #ffffff;
 }
+
+/* ============================================================================
+ * Dock Folders / Stacks (macOS Tahoe Liquid Glass)
+ * ============================================================================ */
+
+.dock-folder-visual {
+    transition: opacity 150ms ease;
+    overflow: visible;
+}
+
+/* Botón chevron redondeado en el Dock cuando la burbuja de carpeta está abierta */
+.dock-folder-open-chevron {
+    background-color: alpha(@window_fg_color, 0.14);
+    border: 1px solid alpha(#ffffff, 0.34);
+    border-radius: 13px;
+    box-shadow: inset 0 1px 0 alpha(#ffffff, 0.32), 0 2px 8px alpha(#000000, 0.16);
+    color: @window_fg_color;
+}
+
+/* Encabezados de sección en el menú contextual de carpeta (Ordenar por / Mostrar como / Ver contenido como) */
+.dock-folder-menu-section-header {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.48);
+    padding: 0 2px;
+}
+
+/* Barra superior del árbol de directorios dentro de la burbuja (sin separador ni icono) */
+.dock-stack-tree-bar {
+    padding: 10px 22px 2px 22px;
+    margin-bottom: 0px;
+}
+
+.dock-stack-tree-back {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px 5px;
+    border-radius: 8px;
+    background: transparent;
+    color: alpha(@window_fg_color, 0.78);
+    border: none;
+    box-shadow: none;
+}
+
+.dock-stack-tree-back:hover {
+    background-color: alpha(@window_fg_color, 0.10);
+    color: @window_fg_color;
+}
+
+.dock-stack-tree-crumb {
+    min-height: 24px;
+    padding: 2px 7px;
+    border-radius: 8px;
+    background: transparent;
+    color: alpha(@window_fg_color, 0.72);
+    font-size: 12.5px;
+    font-weight: 500;
+    border: none;
+    box-shadow: none;
+}
+
+.dock-stack-tree-crumb:hover {
+    background-color: alpha(@window_fg_color, 0.09);
+    color: @window_fg_color;
+}
+
+.dock-stack-tree-crumb-active {
+    color: @window_fg_color;
+    font-size: 13.5px;
+    font-weight: 500;
+}
+
+.dock-stack-tree-sep {
+    color: alpha(@window_fg_color, 0.42);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 0 1px;
+}
+
+/* Elementos de Cuadrícula (Grid) dentro de la burbuja */
+button.dock-stack-grid-item {
+    background: transparent;
+    border: none;
+    border-radius: 14px;
+    padding: 8px 6px 7px 6px;
+    box-shadow: none;
+    min-width: 118px;
+    transition: background-color 110ms ease;
+}
+
+button.dock-stack-grid-item:hover {
+    background-color: alpha(@window_fg_color, 0.10);
+}
+
+button.dock-stack-grid-item:active {
+    background-color: alpha(@window_fg_color, 0.16);
+}
+
+.dock-stack-grid-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: @window_fg_color;
+    margin-top: 2px;
+}
+
+.dock-stack-entry-thumb {
+    border-radius: 9px;
+}
+
+/* Elementos de Lista (List) dentro de la burbuja */
+button.dock-stack-list-item {
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    padding: 5px 8px;
+    box-shadow: none;
+    color: @window_fg_color;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+button.dock-stack-list-item:hover {
+    background-color: @accent_bg_color;
+    color: #ffffff;
+}
+
+button.dock-stack-list-item:hover label {
+    color: #ffffff;
+}
+
+.dock-stack-list-chevron {
+    color: alpha(@window_fg_color, 0.45);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+/* Elementos de Abanico (Fan) dentro de la burbuja */
+button.dock-stack-fan-item {
+    background: transparent;
+    border: none;
+    border-radius: 12px;
+    padding: 6px 8px;
+    box-shadow: none;
+    color: @window_fg_color;
+}
+
+button.dock-stack-fan-item:hover {
+    background-color: alpha(@window_fg_color, 0.10);
+}
+
+.dock-stack-fan-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: @window_fg_color;
+}
+
+.dock-stack-empty-label {
+    font-size: 12.5px;
+    color: alpha(@window_fg_color, 0.55);
+}

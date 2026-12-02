@@ -5,6 +5,7 @@ use smithay::utils::{Physical, Rectangle, Size};
 use std::time::Duration;
 
 const DOCK_POPOVER_SHADOW_GUTTER: f64 = 32.0;
+const DOCK_SUBMENU_SHADOW_GUTTER: f64 = 18.0;
 /// Radio squircle lógico (en píxeles 1x, n=4.2) para menús emergentes y popups del compositor,
 /// calibrado para enmarcar el resaltado squircle interior (~14 px) sin recortes ni huecos excesivos.
 pub(super) const POPUP_MENU_CORNER_RADIUS_LOGICAL: f64 = 20.0;
@@ -13,13 +14,35 @@ pub(super) const POPUP_MENU_CORNER_RADIUS_LOGICAL: f64 = 20.0;
 pub(super) const TOPBAR_TRAY_POPOVER_CORNER_RADIUS_LOGICAL: f64 = 32.0;
 /// Radio squircle lógico (en píxeles 1x, n=4.2) para los menús contextuales del Dock.
 pub(super) const DOCK_POPOVER_CORNER_RADIUS_LOGICAL: f64 = 22.0;
+/// Radio squircle lógico (en píxeles 1x, n=4.2) para las burbujas en cuadrícula de carpetas del Dock.
+pub(super) const DOCK_FOLDER_GRID_CORNER_RADIUS_LOGICAL: f64 = 56.0;
+/// Ancho lógico mínimo del cuerpo de una burbuja de Dock para considerarla cuadrícula de carpeta.
+pub(super) const DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL: f64 = 340.0;
+/// Radio squircle lógico (en píxeles 1x, n=4.2) para los submenús laterales del Dock (ej. «Opciones ›»).
+pub(super) const DOCK_SUBMENU_CORNER_RADIUS_LOGICAL: f64 = 16.0;
 
 pub(super) fn dock_popover_corner_radius(
     blur_rect: Rectangle<i32, Physical>,
     scale: f64,
 ) -> f32 {
     let scale = scale.max(1.0);
-    ((DOCK_POPOVER_CORNER_RADIUS_LOGICAL * scale) as f32)
+    let logical_w = blur_rect.size.w as f64 / scale;
+    let base = if logical_w >= DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL {
+        DOCK_FOLDER_GRID_CORNER_RADIUS_LOGICAL
+    } else {
+        DOCK_POPOVER_CORNER_RADIUS_LOGICAL
+    };
+    ((base * scale) as f32)
+        .min(blur_rect.size.w as f32 * 0.5)
+        .min(blur_rect.size.h as f32 * 0.5)
+}
+
+pub(super) fn dock_submenu_corner_radius(
+    blur_rect: Rectangle<i32, Physical>,
+    scale: f64,
+) -> f32 {
+    let scale = scale.max(1.0);
+    ((DOCK_SUBMENU_CORNER_RADIUS_LOGICAL * scale) as f32)
         .min(blur_rect.size.w as f32 * 0.5)
         .min(blur_rect.size.h as f32 * 0.5)
 }
@@ -149,6 +172,71 @@ pub fn dock_popover_blur_rect(
     clipped.size.w = (geometry.size.w - shadow_gutter * 2).max(0);
     clipped.size.h = (geometry.size.h - shadow_gutter * 2 - bottom_inset).max(0);
     clipped
+}
+
+/// Rectángulo de blur para submenús anidados del Dock (ej. «Opciones ›» en carpetas):
+/// superficie simétrica sin cola con gutter de sombra de 18 px lógicos por lado.
+pub fn dock_submenu_blur_rect(
+    geometry: Rectangle<i32, Physical>,
+    scale: f64,
+) -> Rectangle<i32, Physical> {
+    let scale = scale.max(f64::EPSILON);
+    let gutter = (DOCK_SUBMENU_SHADOW_GUTTER * scale).round() as i32;
+    let mut clipped = geometry;
+    clipped.loc.x += gutter;
+    clipped.loc.y += gutter;
+    clipped.size.w = (geometry.size.w - gutter * 2).max(0);
+    clipped.size.h = (geometry.size.h - gutter * 2).max(0);
+    clipped
+}
+
+/// Duración simétrica (ms) de la animación de apertura y cierre de la burbuja de carpeta del Dock.
+pub(super) const DOCK_STACK_ANIM_DURATION_MS: f64 = 210.0;
+
+/// Evalúa `(scale, extra_shift_logical)` para la burbuja de carpeta del Dock en `t_open ∈ [0.0, 1.0]`
+/// (`0.0` = colapsada dentro del icono del Dock, `1.0` = abierta por completo).
+/// La apertura evalúa `t_open: 0.0 -> 1.0` y el cierre evalúa exactamente la inversa `1.0 -> 0.0`.
+pub fn dock_stack_anim_state(t_open: f64) -> (f64, f64) {
+    let t = t_open.clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let scale = 0.56 + 0.44 * ease;
+    let extra_shift = (1.0 - ease) * 18.0;
+    (scale, extra_shift)
+}
+
+/// Escala el rectángulo de blur de una burbuja de carpeta del Dock anclada al borde del Dock
+/// para sincronizar el desenfoque del compositor con la animación de apertura y cierre.
+pub fn animate_dock_stack_blur_rect(
+    blur_rect: Rectangle<i32, Physical>,
+    scale_factor: f64,
+    extra_shift_px: f64,
+    position: malus_de_common::config::DockPosition,
+) -> Rectangle<i32, Physical> {
+    let s = scale_factor.clamp(0.15, 1.05);
+    let orig_w = f64::from(blur_rect.size.w.max(1));
+    let orig_h = f64::from(blur_rect.size.h.max(1));
+    let new_w = (orig_w * s).round().max(1.0) as i32;
+    let new_h = (orig_h * s).round().max(1.0) as i32;
+    let shift = extra_shift_px.round() as i32;
+
+    let (x, y) = match position {
+        malus_de_common::config::DockPosition::Bottom => {
+            let cx = blur_rect.loc.x + blur_rect.size.w / 2;
+            let bottom = blur_rect.loc.y + blur_rect.size.h;
+            (cx - new_w / 2, bottom - new_h + shift)
+        }
+        malus_de_common::config::DockPosition::Left => {
+            let cy = blur_rect.loc.y + blur_rect.size.h / 2;
+            (blur_rect.loc.x - shift, cy - new_h / 2)
+        }
+        malus_de_common::config::DockPosition::Right => {
+            let right = blur_rect.loc.x + blur_rect.size.w;
+            let cy = blur_rect.loc.y + blur_rect.size.h / 2;
+            (right - new_w + shift, cy - new_h / 2)
+        }
+    };
+
+    Rectangle::new((x, y).into(), (new_w, new_h).into())
 }
 
 pub fn canopy_component_blur_rect(
@@ -529,6 +617,44 @@ mod tests {
         let clipped = dock_popover_blur_rect(geometry, 1.0);
 
         assert_eq!(clipped.size, (36, 0).into());
+    }
+
+    #[test]
+    fn dock_submenu_blur_keeps_full_body_without_tail_inset() {
+        let geometry = Rectangle::new((100, 200).into(), (216, 108).into());
+        let clipped = dock_submenu_blur_rect(geometry, 1.0);
+        assert_eq!(clipped.loc, (118, 218).into());
+        assert_eq!(clipped.size, (180, 72).into());
+        assert_eq!(dock_submenu_corner_radius(clipped, 1.0), 16.0);
+    }
+
+    #[test]
+    fn dock_popover_corner_radius_uses_larger_radius_for_folder_grid() {
+        let ctx_rect = Rectangle::new((0, 0).into(), (240, 300).into());
+        let grid_rect = Rectangle::new((0, 0).into(), (510, 420).into());
+        assert_eq!(dock_popover_corner_radius(ctx_rect, 1.0), 22.0);
+        assert_eq!(dock_popover_corner_radius(grid_rect, 1.0), 56.0);
+    }
+
+    #[test]
+    fn dock_stack_blur_rect_animates_anchored_to_bottom_center() {
+        let base = Rectangle::new((100, 100).into(), (400, 300).into());
+        let half = animate_dock_stack_blur_rect(
+            base,
+            0.5,
+            10.0,
+            malus_de_common::config::DockPosition::Bottom,
+        );
+        assert_eq!(half.size, (200, 150).into());
+        assert_eq!(half.loc, (200, 260).into());
+
+        // Apertura (t) y cierre (1 - t) recorren exactamente los mismos estados en orden inverso
+        assert_eq!(dock_stack_anim_state(0.0), (0.56, 18.0));
+        assert_eq!(dock_stack_anim_state(1.0), (1.0, 0.0));
+        let open_at_30 = dock_stack_anim_state(0.3);
+        let close_at_70 = dock_stack_anim_state(1.0 - 0.7);
+        assert!((open_at_30.0 - close_at_70.0).abs() < 1e-9);
+        assert!((open_at_30.1 - close_at_70.1).abs() < 1e-9);
     }
 
     #[test]

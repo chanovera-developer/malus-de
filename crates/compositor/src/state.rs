@@ -465,6 +465,8 @@ pub struct MalusState {
     pub popup_grab: Option<PopupGrab<MalusState>>,
     /// Superficies layer-shell pertenecientes a `malus-top-bar` (cacheadas para consulta O(1) sin bloquear `LayerMap`).
     pub topbar_layer_surfaces: Vec<WlSurface>,
+    /// Superficies layer-shell pertenecientes a `malus-dock` (cacheadas para consulta O(1)).
+    pub dock_layer_surfaces: Vec<WlSurface>,
     /// Ventana regular que permanece visual y lógicamente activa mientras se interactúa con menús de la barra superior.
     pub topbar_preserved_window: Option<WlSurface>,
     pub window_restore_geometries: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
@@ -512,6 +514,8 @@ pub struct MalusState {
     pub secondary_window_anchors: HashMap<WlSurface, Point<i32, Logical>>,
     pub toplevel_return_layer_focus: HashMap<WlSurface, WlSurface>,
     pub dock_blur_headroom: i32,
+    pub dock_folder_popup_open: bool,
+    pub dock_folder_popup_closing: Option<(Instant, Duration)>,
     pub pending_screenshot_requests:
         std::collections::VecDeque<(std::path::PathBuf, Option<String>)>,
     pub pending_window_screenshot_requests:
@@ -2063,6 +2067,7 @@ impl MalusState {
             active_popups: Vec::new(),
             popup_grab: None,
             topbar_layer_surfaces: Vec::new(),
+            dock_layer_surfaces: Vec::new(),
             topbar_preserved_window: None,
             window_restore_geometries: HashMap::new(),
             centered_transient_windows: HashMap::new(),
@@ -2098,6 +2103,8 @@ impl MalusState {
             secondary_window_anchors: HashMap::new(),
             toplevel_return_layer_focus: HashMap::new(),
             dock_blur_headroom,
+            dock_folder_popup_open: false,
+            dock_folder_popup_closing: None,
             pending_screenshot_requests: std::collections::VecDeque::new(),
             pending_window_screenshot_requests: std::collections::VecDeque::new(),
             pending_theme_transition_capture: None,
@@ -3159,6 +3166,24 @@ impl MalusState {
                     let loc = self.seat.get_pointer().map(|p| p.current_location());
                     self.canopy.end_dock_icon_drag(poof, loc);
                 }
+                IpcMessage::DockFolderPopupState { open } => {
+                    self.dock_folder_popup_open = open;
+                    if open {
+                        self.dock_folder_popup_closing = None;
+                    }
+                }
+                IpcMessage::DockFolderPopupClosing { duration_ms } => {
+                    self.dock_folder_popup_open = false;
+                    let already_closing_recently = self
+                        .dock_folder_popup_closing
+                        .is_some_and(|(start, _)| start.elapsed() < Duration::from_millis(80));
+                    if !already_closing_recently {
+                        self.dock_folder_popup_closing = Some((
+                            Instant::now(),
+                            Duration::from_millis(u64::from(duration_ms.clamp(60, 400))),
+                        ));
+                    }
+                }
                 _ => {}
             }
         }
@@ -3658,12 +3683,44 @@ impl MalusState {
             return;
         }
         tracing::info!("🧹 Descartando {} popups activos", self.active_popups.len());
+        let closing_in_grace = self
+            .dock_folder_popup_closing
+            .is_some_and(|(start, dur)| start.elapsed() < dur + Duration::from_millis(120));
+        let mut keep_for_animated_close: Vec<PopupSurface> = Vec::new();
+        let mut notify_dock_folder_close = false;
+        let mut force_notify_dock_cleanup = false;
         for popup in self.active_popups.drain(..).rev() {
+            let is_dock_popup = find_popup_root_surface(&PopupKind::Xdg(popup.clone()))
+                .is_ok_and(|root| self.dock_layer_surfaces.iter().any(|s| s == &root));
+            if is_dock_popup && (self.dock_folder_popup_open || closing_in_grace) {
+                if self.dock_folder_popup_open {
+                    notify_dock_folder_close = true;
+                }
+                keep_for_animated_close.push(popup);
+                continue;
+            }
+            if is_dock_popup && self.dock_folder_popup_closing.is_some() {
+                self.dock_folder_popup_closing = None;
+                force_notify_dock_cleanup = true;
+            }
             let _ = popup.send_popup_done();
             if let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) {
                 let _ = PopupManager::dismiss_popup(&root, &PopupKind::Xdg(popup));
             }
         }
+        if notify_dock_folder_close {
+            self.dock_folder_popup_open = false;
+            self.dock_folder_popup_closing =
+                Some((Instant::now(), Duration::from_millis(210)));
+            self.ipc_broadcaster
+                .broadcast(&IpcMessage::DismissDockFolderPopup);
+        } else if force_notify_dock_cleanup {
+            self.dock_folder_popup_open = false;
+            self.ipc_broadcaster
+                .broadcast(&IpcMessage::DismissDockFolderPopup);
+        }
+        keep_for_animated_close.reverse();
+        self.active_popups = keep_for_animated_close;
         self.popups.cleanup();
     }
 
@@ -9019,8 +9076,21 @@ impl XdgShellHandler for MalusState {
         tracing::info!("🗑️ [XdgShell] Popup surface destruida");
         let surf = surface.wl_surface();
         self.active_popups.retain(|p| p.wl_surface() != surf);
+        let was_dock_popup = find_popup_root_surface(&PopupKind::Xdg(surface.clone()))
+            .is_ok_and(|root| self.dock_layer_surfaces.iter().any(|s| s == &root));
         if let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(surface.clone())) {
             let _ = PopupManager::dismiss_popup(&root, &PopupKind::Xdg(surface));
+        }
+        if was_dock_popup {
+            let still_has_dock_popup = self.active_popups.iter().any(|p| {
+                p.alive()
+                    && find_popup_root_surface(&PopupKind::Xdg(p.clone()))
+                        .is_ok_and(|root| self.dock_layer_surfaces.iter().any(|s| s == &root))
+            });
+            if !still_has_dock_popup {
+                self.dock_folder_popup_open = false;
+                self.dock_folder_popup_closing = None;
+            }
         }
         self.popups.cleanup();
         self.refresh_popup_grab();
@@ -9734,6 +9804,7 @@ impl WlrLayerShellHandler for MalusState {
             });
             let is_malus_lock = namespace == "malus-lock";
             let is_top_bar = namespace == "malus-top-bar";
+            let is_dock = namespace == "malus-dock";
             let desktop_surface = smithay::desktop::LayerSurface::new(surface, namespace);
             if is_malus_lock {
                 self.malus_lock_layers
@@ -9743,6 +9814,12 @@ impl WlrLayerShellHandler for MalusState {
                 let topbar_wl = desktop_surface.wl_surface().clone();
                 if !self.topbar_layer_surfaces.iter().any(|s| s == &topbar_wl) {
                     self.topbar_layer_surfaces.push(topbar_wl);
+                }
+            }
+            if is_dock {
+                let dock_wl = desktop_surface.wl_surface().clone();
+                if !self.dock_layer_surfaces.iter().any(|s| s == &dock_wl) {
+                    self.dock_layer_surfaces.push(dock_wl);
                 }
             }
             let mut map = layer_map_for_output(&output);
@@ -9819,6 +9896,8 @@ impl WlrLayerShellHandler for MalusState {
         self.malus_lock_layers
             .retain(|(_, layer)| layer.layer_surface() != &surface && layer.alive());
         self.topbar_layer_surfaces
+            .retain(|wl| wl != &destroyed_wl && wl.alive());
+        self.dock_layer_surfaces
             .retain(|wl| wl != &destroyed_wl && wl.alive());
         self.session_locked_flag
             .store(self.is_session_locked(), Ordering::SeqCst);

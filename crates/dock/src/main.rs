@@ -23,6 +23,7 @@ use tracing::{error, info, warn};
 static DOCK_RESTARTING_FOR_LANG: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+mod folders;
 mod progress;
 
 fn dock_headroom_height(config: &DockConfig) -> i32 {
@@ -40,6 +41,7 @@ struct DockLayoutRefs {
     recent_apps_revealer: gtk4::Revealer,
     recent_apps_box: GtkBox,
     separator: Separator,
+    folders_box: GtkBox,
     minimized_box: GtkBox,
     dock_highlights: DrawingArea,
     trash_widget: GtkBox,
@@ -135,8 +137,10 @@ enum DockPopoverEdgeAlign {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum DockPopoverTailAnchor {
-    /// Centrada en la burbuja.
+    /// Centrada respecto al botón ancla (puede desplazarse si el popover se reubica cerca del borde).
     Center,
+    /// Estrictamente centrada en el eje de la burbuja del popover.
+    ExactCenter,
     /// Distancia exacta desde el borde inicial (izquierdo/superior) de la superficie del popover.
     FromStart(f64),
     /// Distancia exacta desde el borde final (derecho/inferior) de la superficie del popover.
@@ -414,7 +418,10 @@ fn sync_dock_item_child_alignment(widget: &gtk4::Widget, position: DockPosition)
     let (cross_h, cross_v) = dock_item_cross_alignment(position);
     if widget.is::<Button>()
         || widget.is::<Overlay>()
+        || widget.is::<gtk4::Stack>()
         || widget.has_css_class("dock-icon-shadow")
+        || widget.has_css_class("dock-folder-open-chevron")
+        || widget.has_css_class("dock-folder-stack-front-icon")
         || widget.has_css_class("dock-progress-overlay")
         || widget.has_css_class("dock-window-card")
         || widget.has_css_class("dock-primary-icon")
@@ -516,6 +523,13 @@ fn sync_all_dock_items_geometry(refs: &DockLayoutRefs, position: DockPosition) {
             });
         }
         recent_child = c.next_sibling();
+    }
+    let mut folder_child = refs.folders_box.first_child();
+    while let Some(c) = folder_child {
+        if let Ok(item) = c.clone().downcast::<GtkBox>() {
+            apply_dock_item_geometry(&item, position);
+        }
+        folder_child = c.next_sibling();
     }
     let mut min_child = refs.minimized_box.first_child();
     while let Some(c) = min_child {
@@ -707,6 +721,29 @@ fn apply_dock_layout_config(
         refs.separator.set_valign(gtk4::Align::Center);
     }
 
+    refs.folders_box.set_orientation(if is_horizontal {
+        Orientation::Horizontal
+    } else {
+        Orientation::Vertical
+    });
+    refs.folders_box.set_spacing(edge_pad);
+    match cfg.position {
+        DockPosition::Bottom => {
+            refs.folders_box.set_halign(gtk4::Align::Center);
+            refs.folders_box.set_valign(gtk4::Align::End);
+        }
+        DockPosition::Left => {
+            refs.folders_box.set_halign(gtk4::Align::Start);
+            refs.folders_box.set_valign(gtk4::Align::Center);
+        }
+        DockPosition::Right => {
+            refs.folders_box.set_halign(gtk4::Align::End);
+            refs.folders_box.set_valign(gtk4::Align::Center);
+        }
+    }
+    refs.folders_box
+        .set_visible(!cfg.folders.is_empty() || refs.folders_box.first_child().is_some());
+
     refs.minimized_box.set_orientation(if is_horizontal {
         Orientation::Horizontal
     } else {
@@ -775,6 +812,11 @@ fn apply_dock_icons_size_in_place(
     while let Some(c) = recent_child {
         update_icon_size_recursive(&c, base_size, base_size, pos);
         recent_child = c.next_sibling();
+    }
+    let mut folder_child = refs.folders_box.first_child();
+    while let Some(c) = folder_child {
+        update_icon_size_recursive(&c, base_size, base_size, pos);
+        folder_child = c.next_sibling();
     }
     let mut min_child = refs.minimized_box.first_child();
     while let Some(c) = min_child {
@@ -1200,6 +1242,7 @@ fn load_css() {
 enum TahoeBubbleKind {
     TooltipPill,
     ContextMenu,
+    FolderStack,
 }
 
 const POPOVER_BODY_BOTTOM_INSET: f64 = 34.5;
@@ -1326,6 +1369,7 @@ fn find_dock_button_at_point(
     apps_box: &GtkBox,
     recent_apps_revealer: &gtk4::Revealer,
     recent_apps_box: &GtkBox,
+    folders_box: &GtkBox,
     trash_widget: &GtkBox,
     x: f64,
     y: f64,
@@ -1406,6 +1450,15 @@ fn find_dock_button_at_point(
                 check_item(&c);
             }
             recent_child = c.next_sibling();
+        }
+    }
+    if folders_box.is_visible() {
+        let mut folder_child = folders_box.first_child();
+        while let Some(c) = folder_child {
+            if !c.is::<Separator>() {
+                check_item(&c);
+            }
+            folder_child = c.next_sibling();
         }
     }
     check_item(trash_widget.upcast_ref());
@@ -1618,17 +1671,25 @@ fn draw_tahoe_bubble_surface(
     let radius = match kind {
         TahoeBubbleKind::TooltipPill => (bh * 0.5).min(bw * 0.5),
         TahoeBubbleKind::ContextMenu => 22.0_f64.min(bw * 0.5).min(bh * 0.5),
+        TahoeBubbleKind::FolderStack => {
+            let base: f64 = if bw >= 340.0 { 56.0 } else { 22.0 };
+            base.min(bw * 0.5).min(bh * 0.5)
+        }
     };
     let (tw, th) = match kind {
         TahoeBubbleKind::TooltipPill => (22.0, 8.5),
-        TahoeBubbleKind::ContextMenu => (24.0, 9.5),
+        TahoeBubbleKind::ContextMenu | TahoeBubbleKind::FolderStack => (24.0, 9.5),
     };
     let default_center = match pos {
         DockPosition::Bottom => bx_center(g, bw),
         DockPosition::Left | DockPosition::Right => g + bh * 0.5,
     };
-    let tail_center = if kind == TahoeBubbleKind::ContextMenu {
+    let tail_center = if matches!(
+        kind,
+        TahoeBubbleKind::ContextMenu | TahoeBubbleKind::FolderStack
+    ) {
         match tail_anchor {
+            DockPopoverTailAnchor::ExactCenter => default_center,
             DockPopoverTailAnchor::FromStart(dist) => dist,
             DockPopoverTailAnchor::FromEnd(dist) => match pos {
                 DockPosition::Bottom => w - dist,
@@ -1778,6 +1839,33 @@ fn create_popover_surface(
     anchor: Option<&gtk4::Widget>,
     tail_anchor_cell: Option<Rc<Cell<DockPopoverTailAnchor>>>,
 ) -> Overlay {
+    create_popover_surface_with_kind(
+        menu_box,
+        anchor,
+        tail_anchor_cell,
+        TahoeBubbleKind::ContextMenu,
+    )
+}
+
+fn create_folder_stack_surface(
+    menu_box: &GtkBox,
+    anchor: Option<&gtk4::Widget>,
+    tail_anchor_cell: Option<Rc<Cell<DockPopoverTailAnchor>>>,
+) -> Overlay {
+    create_popover_surface_with_kind(
+        menu_box,
+        anchor,
+        tail_anchor_cell,
+        TahoeBubbleKind::FolderStack,
+    )
+}
+
+fn create_popover_surface_with_kind(
+    menu_box: &GtkBox,
+    anchor: Option<&gtk4::Widget>,
+    tail_anchor_cell: Option<Rc<Cell<DockPopoverTailAnchor>>>,
+    kind: TahoeBubbleKind,
+) -> Overlay {
     let overlay = Overlay::new();
     overlay.add_css_class("popover-surface");
     overlay.set_vexpand(false);
@@ -1804,7 +1892,7 @@ fn create_popover_surface(
             cr,
             width,
             height,
-            TahoeBubbleKind::ContextMenu,
+            kind,
             anchor_ref.as_ref(),
             tail_anchor,
         );
@@ -1823,6 +1911,127 @@ fn create_popover_surface(
     menu_box.set_margin_bottom(40 + POPOVER_SHADOW_GUTTER);
 
     overlay
+}
+
+/// Restringe la `input_region` Wayland de un popover del Dock estrictamente al cuerpo visible
+/// de la burbuja (excluyendo el gutter transparente de sombra y cola), para que la franja inferior
+/// transparente que solapa el icono del Dock nunca intercepte hover ni clics sobre los iconos.
+pub(crate) fn apply_dock_popover_input_region(
+    popover: &Popover,
+    gutter: i32,
+    bottom_inset: i32,
+) {
+    let apply_now = move |surface: &gdk::Surface, w: i32, h: i32| {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let body_w = (w - gutter * 2).max(1);
+        let body_h = (h - gutter * 2 - bottom_inset).max(1);
+        let region = gtk4::cairo::Region::create_rectangle(&gtk4::cairo::RectangleInt::new(
+            gutter, gutter, body_w, body_h,
+        ));
+        surface.set_input_region(&region);
+    };
+    let last_committed = Rc::new(Cell::new((0i32, 0i32)));
+    {
+        let last_c = last_committed.clone();
+        popover.connect_realize(move |pop| {
+            if let Some(surface) = pop.surface() {
+                let last_l = last_c.clone();
+                surface.connect_layout(move |surf, w, h| {
+                    apply_now(surf, w, h);
+                    let surf_idle = surf.clone();
+                    let last_i = last_l.clone();
+                    glib::idle_add_local_once(move || {
+                        let cw = surf_idle.width();
+                        let ch = surf_idle.height();
+                        apply_now(&surf_idle, cw, ch);
+                        if last_i.replace((cw, ch)) != (cw, ch) {
+                            surf_idle.queue_render();
+                        }
+                    });
+                });
+            }
+        });
+    }
+    {
+        let last_m = last_committed;
+        popover.connect_map(move |pop| {
+            last_m.set((0, 0));
+            if let Some(surface) = pop.surface() {
+                let w = surface.width();
+                let h = surface.height();
+                apply_now(&surface, w, h);
+                let surf_idle = surface.clone();
+                let last_i = last_m.clone();
+                glib::idle_add_local_once(move || {
+                    let cw = surf_idle.width();
+                    let ch = surf_idle.height();
+                    apply_now(&surf_idle, cw, ch);
+                    if last_i.replace((cw, ch)) != (cw, ch) {
+                        surf_idle.queue_render();
+                    }
+                });
+            }
+        });
+    }
+}
+
+pub(crate) fn apply_dock_popover_body_input_region(popover: &Popover) {
+    apply_dock_popover_input_region(
+        popover,
+        POPOVER_SHADOW_GUTTER,
+        POPOVER_BODY_BOTTOM_INSET.round() as i32,
+    );
+}
+
+/// Hace que un popover puramente visual (como el tooltip de nombre de app) tenga `input_region`
+/// completamente vacía en cada layout/map para no robar hover ni clics de la parte superior de los iconos.
+fn apply_empty_popover_input_region(popover: &Popover) {
+    let apply_empty = |surface: &gdk::Surface| {
+        let empty = gtk4::cairo::Region::create();
+        surface.set_input_region(&empty);
+    };
+    let last_committed = Rc::new(Cell::new((0i32, 0i32)));
+    {
+        let last_c = last_committed.clone();
+        popover.connect_realize(move |pop| {
+            if let Some(surface) = pop.surface() {
+                apply_empty(&surface);
+                let last_l = last_c.clone();
+                surface.connect_layout(move |surf, w, h| {
+                    apply_empty(surf);
+                    let surf_idle = surf.clone();
+                    let last_i = last_l.clone();
+                    glib::idle_add_local_once(move || {
+                        apply_empty(&surf_idle);
+                        if last_i.replace((w, h)) != (w, h) {
+                            surf_idle.queue_render();
+                        }
+                    });
+                });
+            }
+        });
+    }
+    {
+        let last_m = last_committed;
+        popover.connect_map(move |pop| {
+            last_m.set((0, 0));
+            if let Some(surface) = pop.surface() {
+                apply_empty(&surface);
+                let surf_idle = surface.clone();
+                let last_i = last_m.clone();
+                glib::idle_add_local_once(move || {
+                    apply_empty(&surf_idle);
+                    let cw = surf_idle.width();
+                    let ch = surf_idle.height();
+                    if last_i.replace((cw, ch)) != (cw, ch) {
+                        surf_idle.queue_render();
+                    }
+                });
+            }
+        });
+    }
 }
 
 /// Crea y adjunta un popover píldora con cola curva estilo macOS Tahoe para el nombre de la app al pasar el cursor.
@@ -1884,14 +2093,7 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
 
     tooltip.set_child(Some(&overlay));
     tooltip.set_parent(anchor);
-    let clear_input_region = |pop: &Popover| {
-        if let Some(surface) = pop.surface() {
-            let empty = gtk4::cairo::Region::create();
-            surface.set_input_region(&empty);
-        }
-    };
-    tooltip.connect_realize(clear_input_region);
-    tooltip.connect_map(clear_input_region);
+    apply_empty_popover_input_region(&tooltip);
 
     let tip_unroot = tooltip.clone();
     anchor.connect_unrealize(move |_| {
@@ -3005,6 +3207,16 @@ fn build_dock_ui(app: &Application) {
     separator.set_valign(gtk4::Align::End);
     dock_content.append(&separator);
 
+    // Contenedor de carpetas/pilas ancladas en el Dock (estilo macOS Tahoe Stacks)
+    let folders_box = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(4)
+        .valign(gtk4::Align::End)
+        .build();
+    folders_box.set_overflow(gtk4::Overflow::Visible);
+    folders_box.set_visible(!initial_cfg.folders.is_empty());
+    dock_content.append(&folders_box);
+
     // Contenedor dinámico de miniaturas de ventanas minimizadas (Bloque Derecho)
     let minimized_box = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -3045,6 +3257,7 @@ fn build_dock_ui(app: &Application) {
         recent_apps_revealer: recent_apps_revealer.clone(),
         recent_apps_box: recent_apps_box.clone(),
         separator: separator.clone(),
+        folders_box: folders_box.clone(),
         minimized_box: minimized_box.clone(),
         dock_highlights: highlights.clone(),
         trash_widget: trash_widget.clone(),
@@ -3125,7 +3338,7 @@ fn build_dock_ui(app: &Application) {
         let _ = running_tx.send_blocking(false);
     });
 
-    // Render inicial de aplicaciones desde dock.toml
+    // Render inicial de aplicaciones y carpetas desde dock.toml
     render_dock_apps(
         &apps_box,
         &recent_apps_revealer,
@@ -3143,6 +3356,7 @@ fn build_dock_ui(app: &Application) {
         true,
         false,
     );
+    folders::render_dock_folders(&folders_box, &dock_config, &on_refresh);
     sync_dock_apps_placeholder(&apps_box, &apps_placeholder);
     let placeholder_width_animation = Rc::new(RefCell::new(DockPlaceholderWidthAnimation {
         current_width: apps_placeholder.width_request().max(0) as f64,
@@ -3161,6 +3375,7 @@ fn build_dock_ui(app: &Application) {
 
     // Loop de refresco reactivo de las aplicaciones
     let apps_box_rf = apps_box.clone();
+    let folders_box_rf = folders_box.clone();
     let recent_rev_rf = recent_apps_revealer.clone();
     let recent_box_rf = recent_apps_box.clone();
     let recent_state_rf = recent_apps_state.clone();
@@ -3180,22 +3395,27 @@ fn build_dock_ui(app: &Application) {
     let drop_placeholder: Rc<RefCell<Option<GtkBox>>> = Rc::new(RefCell::new(None));
     let drop_placeholder_ipc = drop_placeholder.clone();
     let drop_placeholder_rf = drop_placeholder.clone();
+    let folder_drop_placeholder: Rc<RefCell<Option<GtkBox>>> = Rc::new(RefCell::new(None));
+    let folder_drop_placeholder_rf = folder_drop_placeholder.clone();
 
     attach_dock_drop_target(
         &window,
         &dock_root,
         &dock_bar,
         &apps_box,
+        &folders_box,
         &trash_widget,
         &trash_img,
         &dock_config,
         &drop_placeholder,
+        &folder_drop_placeholder,
         &on_refresh,
     );
 
     glib::spawn_future_local(async move {
         while let Ok(refresh_pinned) = refresh_rx.recv().await {
             *drop_placeholder_rf.borrow_mut() = None;
+            *folder_drop_placeholder_rf.borrow_mut() = None;
             render_dock_apps(
                 &apps_box_rf,
                 &recent_rev_rf,
@@ -3213,6 +3433,9 @@ fn build_dock_ui(app: &Application) {
                 refresh_pinned,
                 true,
             );
+            if refresh_pinned {
+                folders::render_dock_folders(&folders_box_rf, &dock_cfg_rf, &on_rf_loop);
+            }
             start_dock_placeholder_width_animation(
                 &placeholder_animation_rf,
                 &placeholder_animation_running_rf,
@@ -3274,6 +3497,7 @@ fn build_dock_ui(app: &Application) {
                 info!("🔄 dock.toml modificado externamente en disco. Recargando...");
                 let base_size = new_cfg.icon_size as i32;
                 let rebuild_pinned_needed = old_cfg.apps != new_cfg.apps
+                    || old_cfg.folders != new_cfg.folders
                     || old_cfg.indicator_style != new_cfg.indicator_style;
                 let recent_changed = old_cfg.show_recent_apps != new_cfg.show_recent_apps;
                 if !new_cfg.auto_hide {
@@ -3406,6 +3630,7 @@ fn build_dock_ui(app: &Application) {
         let apps_box_ptr = apps_box.clone();
         let recent_rev_ptr = recent_apps_revealer.clone();
         let recent_box_ptr = recent_apps_box.clone();
+        let folders_box_ptr = folders_box.clone();
         let min_box_ptr = minimized_box.clone();
         let trash_widget_ptr = trash_widget.clone();
         let dock_bar_ptr = dock_bar.clone();
@@ -3441,6 +3666,7 @@ fn build_dock_ui(app: &Application) {
                 &apps_box_ptr,
                 &recent_rev_ptr,
                 &recent_box_ptr,
+                &folders_box_ptr,
                 &trash_widget_ptr,
                 x,
                 y,
@@ -3521,8 +3747,18 @@ fn build_dock_ui(app: &Application) {
                 }
             }
 
-            // Separador principal entre apps y papelera/miniaturas
+            // Separador principal entre apps y carpetas/miniaturas/papelera
             cursor_pos += sep_step;
+
+            if folders_box_ptr.is_visible() {
+                let mut folder_child = folders_box_ptr.first_child();
+                while let Some(c) = folder_child {
+                    let center = cursor_pos + base_size * 0.5;
+                    items.push((c.clone(), center));
+                    cursor_pos += item_step;
+                    folder_child = c.next_sibling();
+                }
+            }
 
             if min_box_ptr.is_visible() {
                 let mut min_child = min_box_ptr.first_child();
@@ -3668,6 +3904,7 @@ fn build_dock_ui(app: &Application) {
     let apps_clk = apps_box.clone();
     let recent_rev_clk = recent_apps_revealer.clone();
     let recent_box_clk = recent_apps_box.clone();
+    let folders_clk = folders_box.clone();
     let trash_clk = trash_widget.clone();
     dock_click_forward.connect_pressed(move |gesture, _, x, y| {
         let button = gesture.current_button();
@@ -3685,6 +3922,7 @@ fn build_dock_ui(app: &Application) {
             &apps_clk,
             &recent_rev_clk,
             &recent_box_clk,
+            &folders_clk,
             &trash_clk,
             x,
             y,
@@ -3700,6 +3938,7 @@ fn build_dock_ui(app: &Application) {
     });
     dock_root.add_controller(dock_click_forward);
     setup_dock_apps_drag_controller(&apps_box, &dock_config, &on_refresh);
+    folders::setup_dock_folders_drag_controller(&folders_box, &dock_config, &on_refresh);
 
     // Escucha de eventos IPC del compositor
     let (tx, rx) = async_channel::unbounded::<IpcMessage>();
@@ -3803,6 +4042,15 @@ fn build_dock_ui(app: &Application) {
                             apps_box_ipc.remove(&placeholder);
                         }
                     }
+                    if let Some(folder_path) = folders::extract_branches_folder_path(&command) {
+                        let mut cfg = cfg_ipc.borrow_mut();
+                        if cfg.pin_folder_at(&folder_path, None) {
+                            let _ = cfg.save();
+                            drop(cfg);
+                            on_rf_ipc();
+                        }
+                        continue;
+                    }
                     let app_cfg = DockAppConfig {
                         name,
                         icon,
@@ -3858,10 +4106,15 @@ fn build_dock_ui(app: &Application) {
                         clear_dock_drop_placeholder(&apps_box_ipc, &drop_placeholder_ipc);
                     }
                 }
+                IpcMessage::DismissDockFolderPopup => {
+                    folders::close_open_folder_stack_animated();
+                }
                 IpcMessage::UnpinAppFromDock { name } => {
                     info!("📌 IPC UnpinAppFromDock recibido para: {}", name);
                     let mut cfg = cfg_ipc.borrow_mut();
-                    if cfg.unpin_app(&name) {
+                    let removed_app = cfg.unpin_app(&name);
+                    let removed_folder = cfg.unpin_folder(&name);
+                    if removed_app || removed_folder {
                         let _ = cfg.save();
                         drop(cfg);
                         on_rf_ipc();
@@ -3873,6 +4126,7 @@ fn build_dock_ui(app: &Application) {
                     let old_cfg = cfg_ipc.borrow().clone();
                     let base_size = new_cfg.icon_size as i32;
                     let rebuild_pinned_needed = old_cfg.apps != new_cfg.apps
+                        || old_cfg.folders != new_cfg.folders
                         || old_cfg.indicator_style != new_cfg.indicator_style;
                     let recent_changed = old_cfg.show_recent_apps != new_cfg.show_recent_apps;
                     if !new_cfg.auto_hide {
@@ -4457,16 +4711,51 @@ fn trash_dropped_paths(paths: &[PathBuf]) -> usize {
     trashed
 }
 
+fn update_dock_folder_drop_placeholder(
+    folders_box: &GtkBox,
+    drop_placeholder: &Rc<RefCell<Option<GtkBox>>>,
+    dock_config: &Rc<RefCell<DockConfig>>,
+    local_coord: Option<f64>,
+) {
+    let mut placeholder_guard = drop_placeholder.borrow_mut();
+    let cfg = dock_config.borrow();
+    let total_folders = cfg.folders.len();
+    let icon_size = cfg.icon_size as i32;
+    let target_idx = local_coord
+        .map(|coord| {
+            compute_pinned_insert_index(
+                folders_box,
+                placeholder_guard
+                    .as_ref()
+                    .map(|w| w.upcast_ref::<gtk4::Widget>()),
+                total_folders,
+                coord,
+            )
+        })
+        .unwrap_or(total_folders);
+    drop(cfg);
+
+    if let Some(ref placeholder) = *placeholder_guard {
+        insert_or_reorder_box_child(folders_box, placeholder.upcast_ref(), target_idx);
+    } else {
+        let placeholder = create_drop_placeholder(icon_size);
+        insert_or_reorder_box_child(folders_box, placeholder.upcast_ref(), target_idx);
+        *placeholder_guard = Some(placeholder);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn attach_dock_drop_target(
     window: &ApplicationWindow,
     dock_root: &GtkBox,
     dock_bar: &Overlay,
     apps_box: &GtkBox,
+    folders_box: &GtkBox,
     trash_widget: &GtkBox,
     trash_img: &Image,
     dock_config: &Rc<RefCell<DockConfig>>,
     drop_placeholder: &Rc<RefCell<Option<GtkBox>>>,
+    folder_drop_placeholder: &Rc<RefCell<Option<GtkBox>>>,
     on_refresh: &Rc<dyn Fn()>,
 ) {
     let drop_target = gtk4::DropTarget::new(
@@ -4481,12 +4770,16 @@ fn attach_dock_drop_target(
         let dock_root = dock_root.clone();
         let dock_bar = dock_bar.clone();
         let apps_box = apps_box.clone();
+        let folders_box = folders_box.clone();
         let trash_widget = trash_widget.clone();
         let dock_config = dock_config.clone();
         let drop_placeholder = drop_placeholder.clone();
+        let folder_drop_placeholder = folder_drop_placeholder.clone();
         move |target: &gtk4::DropTarget, x: f64, y: f64| -> gdk::DragAction {
             if is_point_over_trash(&dock_root, &trash_widget, x, y) {
                 clear_dock_drop_placeholder(&apps_box, &drop_placeholder);
+                clear_dock_drop_placeholder(&folders_box, &folder_drop_placeholder);
+                folders_box.set_visible(!dock_config.borrow().folders.is_empty());
                 queue_dock_resize(&window, &dock_root, &dock_bar);
                 if drop_has_trashable_file(target) == Some(false) {
                     trash_widget.remove_css_class("dock-trash-drop-hover");
@@ -4497,7 +4790,40 @@ fn attach_dock_drop_target(
             }
 
             trash_widget.remove_css_class("dock-trash-drop-hover");
-            if drop_has_desktop_file(target) == Some(false) {
+
+            let has_desktop = drop_has_desktop_file(target);
+            let has_folder = folders::drop_has_folder(target);
+
+            // Carpetas arrastradas al Dock (cuando no son archivos .desktop)
+            if has_desktop != Some(true) && has_folder == Some(true) {
+                clear_dock_drop_placeholder(&apps_box, &drop_placeholder);
+                folders_box.set_visible(true);
+                let local_coord = dock_root
+                    .compute_point(
+                        &folders_box,
+                        &gtk4::graphene::Point::new(x as f32, y as f32),
+                    )
+                    .map(|p| {
+                        if folders_box.orientation() == Orientation::Horizontal {
+                            p.x() as f64
+                        } else {
+                            p.y() as f64
+                        }
+                    });
+                update_dock_folder_drop_placeholder(
+                    &folders_box,
+                    &folder_drop_placeholder,
+                    &dock_config,
+                    local_coord,
+                );
+                queue_dock_resize(&window, &dock_root, &dock_bar);
+                return gdk::DragAction::COPY;
+            }
+
+            clear_dock_drop_placeholder(&folders_box, &folder_drop_placeholder);
+            folders_box.set_visible(!dock_config.borrow().folders.is_empty());
+
+            if has_desktop == Some(false) {
                 clear_dock_drop_placeholder(&apps_box, &drop_placeholder);
                 queue_dock_resize(&window, &dock_root, &dock_bar);
                 return gdk::DragAction::empty();
@@ -4524,29 +4850,39 @@ fn attach_dock_drop_target(
     let dock_root_leave = dock_root.clone();
     let dock_bar_leave = dock_bar.clone();
     let apps_box_leave = apps_box.clone();
+    let folders_box_leave = folders_box.clone();
     let trash_widget_leave = trash_widget.clone();
+    let cfg_leave = dock_config.clone();
     let placeholder_leave = drop_placeholder.clone();
+    let folder_placeholder_leave = folder_drop_placeholder.clone();
     drop_target.connect_leave(move |_| {
         trash_widget_leave.remove_css_class("dock-trash-drop-hover");
         clear_dock_drop_placeholder(&apps_box_leave, &placeholder_leave);
+        clear_dock_drop_placeholder(&folders_box_leave, &folder_placeholder_leave);
+        folders_box_leave.set_visible(!cfg_leave.borrow().folders.is_empty());
         queue_dock_resize(&window_leave, &dock_root_leave, &dock_bar_leave);
     });
 
     let dock_root_drop = dock_root.clone();
     let apps_box_drop = apps_box.clone();
+    let folders_box_drop = folders_box.clone();
     let trash_widget_drop = trash_widget.clone();
     let trash_img_drop = trash_img.clone();
     let cfg_drop = dock_config.clone();
     let placeholder_drop = drop_placeholder.clone();
+    let folder_placeholder_drop = folder_drop_placeholder.clone();
     let on_refresh_drop = on_refresh.clone();
     drop_target.connect_drop(move |_, value, x, y| {
         trash_widget_drop.remove_css_class("dock-trash-drop-hover");
         clear_dock_drop_placeholder(&apps_box_drop, &placeholder_drop);
+        clear_dock_drop_placeholder(&folders_box_drop, &folder_placeholder_drop);
         let Ok(file_list) = value.get::<gdk::FileList>() else {
+            folders_box_drop.set_visible(!cfg_drop.borrow().folders.is_empty());
             return false;
         };
 
         if is_point_over_trash(&dock_root_drop, &trash_widget_drop, x, y) {
+            folders_box_drop.set_visible(!cfg_drop.borrow().folders.is_empty());
             let paths = extract_trashable_paths(&file_list);
             if paths.is_empty() {
                 return false;
@@ -4565,15 +4901,62 @@ fn attach_dock_drop_target(
         }
 
         let apps = extract_dropped_desktop_apps(&file_list);
+        if apps.is_empty() {
+            let dropped_folders = folders::extract_dropped_folders(&file_list);
+            if !dropped_folders.is_empty() {
+                info!(
+                    "📁 [Dock DnD] Drop de {} carpetas recibido en ({:.1}, {:.1})",
+                    dropped_folders.len(),
+                    x,
+                    y
+                );
+                let mut cfg = cfg_drop.borrow_mut();
+                let mut target_idx = dock_root_drop
+                    .compute_point(
+                        &folders_box_drop,
+                        &gtk4::graphene::Point::new(x as f32, y as f32),
+                    )
+                    .map(|pt| {
+                        let coord = if folders_box_drop.orientation() == Orientation::Horizontal {
+                            pt.x() as f64
+                        } else {
+                            pt.y() as f64
+                        };
+                        compute_pinned_insert_index(
+                            &folders_box_drop,
+                            None,
+                            cfg.folders.len(),
+                            coord,
+                        )
+                    })
+                    .unwrap_or(cfg.folders.len());
+                let mut changed = false;
+                for dir in dropped_folders {
+                    if cfg.pin_folder_at(&dir, Some(target_idx)) {
+                        changed = true;
+                        target_idx = target_idx.saturating_add(1).min(cfg.folders.len());
+                    }
+                }
+                if changed {
+                    let _ = cfg.save();
+                    drop(cfg);
+                    on_refresh_drop();
+                } else {
+                    folders_box_drop.set_visible(!cfg.folders.is_empty());
+                }
+                return true;
+            }
+            folders_box_drop.set_visible(!cfg_drop.borrow().folders.is_empty());
+            return false;
+        }
+
+        folders_box_drop.set_visible(!cfg_drop.borrow().folders.is_empty());
         info!(
             "📥 [Dock DnD] Drop recibido en ({:.1}, {:.1}) con {} apps .desktop",
             x,
             y,
             apps.len()
         );
-        if apps.is_empty() {
-            return false;
-        }
 
         let mut cfg = cfg_drop.borrow_mut();
         let target_idx = dock_root_drop
@@ -5772,7 +6155,8 @@ fn update_icon_size_recursive(
             changed = true;
         }
     }
-    if widget.has_css_class("dock-icon-shadow")
+    if (widget.has_css_class("dock-icon-shadow")
+        || widget.has_css_class("dock-folder-open-chevron"))
         && (widget.width_request() != size || widget.height_request() != size)
     {
         widget.set_size_request(size, size);
@@ -5787,7 +6171,13 @@ fn update_icon_size_recursive(
     }
     if let Ok(img) = widget.clone().downcast::<Image>() {
         // Solo ajustar iconos principales del dock, preservando insignias secundarias
-        if img.has_css_class("dock-primary-icon") || img.pixel_size() >= (base_size - 10) {
+        if img.has_css_class("dock-folder-stack-front-icon") {
+            let target_size = ((size as f64) * 0.56).round().max(20.0) as i32;
+            if img.pixel_size() != target_size {
+                img.set_pixel_size(target_size);
+                changed = true;
+            }
+        } else if img.has_css_class("dock-primary-icon") || img.pixel_size() >= (base_size - 10) {
             let target_size = (size
                 + if img.has_css_class("dock-icon-inset") {
                     -10
@@ -6309,7 +6699,10 @@ fn queue_dock_icon_backgrounds(widget: &gtk4::Widget) {
         return;
     }
     if let Ok(area) = widget.clone().downcast::<DrawingArea>() {
-        if area.has_css_class("dock-icon-shadow") || area.has_css_class("dock-progress-overlay") {
+        if area.has_css_class("dock-icon-shadow")
+            || area.has_css_class("dock-progress-overlay")
+            || area.has_css_class("dock-folder-stack-canvas")
+        {
             area.queue_draw();
         }
     }
@@ -6684,6 +7077,66 @@ fn make_dock_menu_button_with_gutter(
     btn
 }
 
+fn attach_squircle_menu_hover_for_folder(btn: &Button) {
+    let Some(content_widget) = btn.child() else {
+        return;
+    };
+    btn.set_child(None::<&gtk4::Widget>);
+
+    let bg = DrawingArea::new();
+    bg.set_can_target(false);
+    bg.set_hexpand(true);
+    bg.set_vexpand(false);
+
+    let btn_weak = btn.downgrade();
+    bg.set_draw_func(move |_, cr, w, h| {
+        let width = w as f64;
+        let height = h as f64;
+        if width <= 2.0 || height <= 2.0 {
+            return;
+        }
+        let Some(b) = btn_weak.upgrade() else {
+            return;
+        };
+        let flags = b.state_flags();
+        if flags.contains(gtk4::StateFlags::INSENSITIVE) {
+            return;
+        }
+        let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
+        let active = flags.contains(gtk4::StateFlags::ACTIVE);
+        if !hovered && !active {
+            return;
+        }
+        let _ = cr.save();
+        squircle_path(cr, width, height, 14.0);
+        let (red, green, blue) = malus_de_common::config::load_accent_color();
+        if active {
+            cr.set_source_rgba(red * 0.82, green * 0.82, blue * 0.82, 0.94);
+        } else {
+            cr.set_source_rgba(red, green, blue, 0.90);
+        }
+        let _ = cr.fill();
+        let _ = cr.restore();
+    });
+
+    let bg_state = bg.clone();
+    btn.connect_state_flags_changed(move |_, _| {
+        bg_state.queue_draw();
+    });
+
+    let overlay = Overlay::builder()
+        .hexpand(true)
+        .vexpand(false)
+        .valign(gtk4::Align::Center)
+        .build();
+    overlay.set_child(Some(&bg));
+    overlay.add_overlay(&content_widget);
+    overlay.set_measure_overlay(&content_widget, true);
+    btn.set_vexpand(false);
+    btn.set_valign(gtk4::Align::Start);
+    btn.set_child(Some(&overlay));
+}
+
 fn create_minimized_window_item(info: &MinimizedWindowInfo, icon_size: i32) -> (gtk4::Widget, u64) {
     let window_id = info.window_id;
 
@@ -6997,6 +7450,7 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
     );
     popover.set_child(Some(&popover_surface));
     popover.set_parent(&btn);
+    apply_dock_popover_body_input_region(&popover);
     let btn_show = btn.clone();
     let surf_show = popover_surface.clone();
     popover.connect_show(move |_| {
@@ -7171,7 +7625,7 @@ fn populate_branches_dock_menu_box(
 ) {
     menu_box.set_size_request(224, -1);
 
-    // 1. Ventanas minimizadas de Branches o acceso superior `◇ Recientes` (estilo Finder)
+    // 1. Ventanas minimizadas de Branches (solo si hay ventanas minimizadas, sin duplicar Recientes)
     let app_minimized: Vec<malus_de_common::ipc::MinimizedWindowInfo> = minimized_cache
         .borrow()
         .iter()
@@ -7194,21 +7648,8 @@ fn populate_branches_dock_menu_box(
             });
             menu_box.append(&btn_win);
         }
-    } else {
-        let btn_recents = make_dock_menu_button_with_gutter(
-            Some("◇"),
-            t("dock.branches_recents"),
-            false,
-            true,
-        );
-        let p_rec = popover.clone();
-        btn_recents.connect_clicked(move |_| {
-            p_rec.popdown();
-            spawn_dock_app("Branches", "malus-de-branches", &["recents://"]);
-        });
-        menu_box.append(&btn_recents);
+        append_dock_menu_separator(menu_box);
     }
-    append_dock_menu_separator(menu_box);
 
     // 2. Acciones principales de Branches
     for (label_key, arg) in [
@@ -7322,19 +7763,7 @@ fn populate_dock_app_menu_box(
         return;
     }
 
-    // 1. Título de la app en la cabecera
-    let header = Label::builder()
-        .label(dock_app_display_name(app_cfg))
-        .css_classes(["popover-menu-header"])
-        .halign(gtk4::Align::Start)
-        .build();
-    menu_box.append(&header);
-
-    let sep1 = Separator::new(Orientation::Horizontal);
-    sep1.add_css_class("popover-separator");
-    menu_box.append(&sep1);
-
-    // 2. Acción Abrir / Traer al frente
+    // 1. Acción Abrir / Traer al frente
     let btn_open = make_dock_menu_button(
         if is_running {
             t("dock.menu_bring_to_front")
@@ -7700,6 +8129,7 @@ fn create_dock_item(
     );
     popover.set_child(Some(&popover_surface));
     popover.set_parent(&btn);
+    apply_dock_popover_body_input_region(&popover);
     let btn_show = btn.clone();
     let surf_show = popover_surface.clone();
     popover.connect_show(move |_| {

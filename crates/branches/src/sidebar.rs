@@ -1698,9 +1698,24 @@ fn is_folder_pinned_in_dock(
     cfg: &malus_de_common::config::DockConfig,
     app: &malus_de_common::config::DockAppConfig,
 ) -> bool {
-    cfg.apps
+    let in_apps = cfg
+        .apps
         .iter()
-        .any(|existing| !existing.command.is_empty() && existing.command == app.command)
+        .any(|existing| !existing.command.is_empty() && existing.command == app.command);
+    if in_apps {
+        return true;
+    }
+    if let Some(uri) = app.command.strip_prefix("malus-de-branches ") {
+        if let Some(path) = crate::fs_backend::percent_decode_file_uri(uri.trim()) {
+            let norm = path.to_string_lossy();
+            let norm_trimmed = norm.trim_end_matches('/');
+            return cfg
+                .folders
+                .iter()
+                .any(|f| f.path.trim_end_matches('/') == norm_trimmed);
+        }
+    }
+    false
 }
 
 fn set_folder_pinned_in_dock(app: malus_de_common::config::DockAppConfig, pin: bool) {

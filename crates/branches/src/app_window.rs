@@ -351,11 +351,13 @@ pub fn background_menu_state_for_widget(
 pub struct BranchesWindow {
     window: ApplicationWindow,
     root_overlay: Overlay,
-    left_pane: GtkBox,
+    sidebar_revealer: gtk4::Revealer,
+    toolbar_traffic_revealer: gtk4::Revealer,
     header_handle: WindowHandle,
     sidebar: Rc<Sidebar>,
     path_bar: Rc<PathBar>,
     status_bar: Rc<StatusBar>,
+    show_sidebar: Rc<Cell<bool>>,
     force_show_tab_bar: Rc<Cell<bool>>,
     show_path_bar: Rc<Cell<bool>>,
     show_status_bar: Rc<Cell<bool>>,
@@ -823,26 +825,15 @@ impl BranchesWindow {
         right_header_box.append(job_ui.pill_widget());
         right_header_box.append(&search_container);
 
-        // 9. Paned principal (Sidebar a la izquierda y Contenido a la derecha)
-        // Mantener la barra lateral acotada a 212 px lógicos (región exacta del blur del compositor)
-        // evitando que crezca al maximizar o al arrastrar el separador.
-        const MAX_SIDEBAR_WIDTH: i32 = 212;
-        let hpaned = Paned::builder()
+        // 9. Contenedor principal horizontal (Sidebar animada con Revealer + Contenido)
+        // Mantener la barra lateral acotada a 210 px lógicos (región exacta del blur del compositor).
+        const SIDEBAR_WIDTH: i32 = 210;
+        let main_hbox = GtkBox::builder()
             .orientation(Orientation::Horizontal)
-            .position(210)
-            .resize_start_child(false)
-            .resize_end_child(true)
-            .shrink_start_child(false)
-            .shrink_end_child(false)
+            .spacing(0)
             .hexpand(true)
             .vexpand(true)
-            .css_classes(["branches-main-paned"])
             .build();
-        hpaned.connect_position_notify(|paned| {
-            if paned.position() > MAX_SIDEBAR_WIDTH {
-                paned.set_position(MAX_SIDEBAR_WIDTH);
-            }
-        });
 
         // Barras inferiores
         let initial_icon_size = malus_de_common::config::BranchesConfig::load().icon_size;
@@ -990,16 +981,21 @@ impl BranchesWindow {
             .vexpand(true)
             .build();
 
+        let initial_cfg = malus_de_common::config::BranchesConfig::load();
+
         // ==========================================
-        // ENSAMBLAJE DEL PANEL IZQUIERDO (SIDEBAR ACRÍLICA)
+        // ENSAMBLAJE DEL PANEL IZQUIERDO (SIDEBAR ACRÍLICA ANIMADA)
         // ==========================================
         let left_pane = GtkBox::builder()
             .orientation(Orientation::Vertical)
+            .width_request(SIDEBAR_WIDTH)
             .css_classes(["branches-sidebar-pane"])
             .hexpand(false)
             .vexpand(true)
             .build();
 
+        // El semáforo flotante queda anclado arriba a la izquierda en `root_overlay` para
+        // mantenerse quieto y visible antes de las flechas `< >` al ocultar la barra lateral.
         let window_controls_start = WindowControls::builder()
             .side(PackType::Start)
             .valign(Align::Center)
@@ -1012,12 +1008,34 @@ impl BranchesWindow {
             .build();
         controls_box.append(&window_controls_start);
 
-        let traffic_handle = WindowHandle::builder().child(&controls_box).build();
-        left_pane.append(&traffic_handle);
+        let traffic_handle = WindowHandle::builder()
+            .halign(Align::Start)
+            .valign(Align::Start)
+            .child(&controls_box)
+            .build();
+
+        // Espaciador superior de la barra lateral para arrastrar ventana bajo el semáforo
+        let sidebar_top_spacer = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .css_classes(["branches-sidebar-windowcontrols"])
+            .build();
+        let sidebar_top_handle = WindowHandle::builder()
+            .child(&sidebar_top_spacer)
+            .build();
+        left_pane.append(&sidebar_top_handle);
 
         sidebar.widget().set_vexpand(true);
         sidebar.widget().set_hexpand(true);
         left_pane.append(sidebar.widget());
+
+        let sidebar_revealer = gtk4::Revealer::builder()
+            .transition_type(gtk4::RevealerTransitionType::SlideRight)
+            .transition_duration(240)
+            .reveal_child(initial_cfg.show_sidebar)
+            .hexpand(false)
+            .vexpand(true)
+            .child(&left_pane)
+            .build();
 
         // ==========================================
         // ENSAMBLAJE DEL PANEL DERECHO (CONTENIDO OPACO)
@@ -1036,6 +1054,42 @@ impl BranchesWindow {
             .valign(Align::Center)
             .build();
 
+        // Espaciador animado antes de las flechas `< >` para acomodar el semáforo cuando
+        // se oculta la barra lateral (solo cuando los botones de ventana están a la izquierda).
+        let toolbar_traffic_spacer = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .width_request(62)
+            .margin_end(10)
+            .build();
+        let toolbar_traffic_revealer = gtk4::Revealer::builder()
+            .transition_type(gtk4::RevealerTransitionType::SlideRight)
+            .transition_duration(240)
+            .reveal_child(!initial_cfg.show_sidebar)
+            .valign(Align::Center)
+            .child(&toolbar_traffic_spacer)
+            .build();
+
+        let has_start_controls = !window_controls_start.is_empty();
+        traffic_handle.set_visible(has_start_controls);
+        toolbar_traffic_revealer.set_visible(has_start_controls);
+        {
+            let traffic_h = traffic_handle.clone();
+            let toolbar_rev = toolbar_traffic_revealer.clone();
+            window_controls_start.connect_empty_notify(move |wc| {
+                let visible = !wc.is_empty();
+                traffic_h.set_visible(visible);
+                toolbar_rev.set_visible(visible);
+            });
+        }
+
+        let toolbar_left_wrap = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(0)
+            .valign(Align::Center)
+            .build();
+        toolbar_left_wrap.append(&toolbar_traffic_revealer);
+        toolbar_left_wrap.append(&left_header_box);
+
         let window_controls_end = WindowControls::builder()
             .side(PackType::End)
             .valign(Align::Center)
@@ -1045,7 +1099,7 @@ impl BranchesWindow {
             wc.set_visible(!wc.is_empty());
         });
 
-        header_toolbar.append(&left_header_box);
+        header_toolbar.append(&toolbar_left_wrap);
         header_toolbar.append(&center_spacer);
         header_toolbar.append(&right_header_box);
         header_toolbar.append(&window_controls_end);
@@ -1165,11 +1219,12 @@ impl BranchesWindow {
         right_pane.append(path_bar.widget());
         right_pane.append(status_bar.widget());
 
-        hpaned.set_start_child(Some(&left_pane));
-        hpaned.set_end_child(Some(&right_pane));
+        main_hbox.append(&sidebar_revealer);
+        main_hbox.append(&right_pane);
 
         let root_overlay = Overlay::new();
-        root_overlay.set_child(Some(&hpaned));
+        root_overlay.set_child(Some(&main_hbox));
+        root_overlay.add_overlay(&traffic_handle);
         window.set_child(Some(&root_overlay));
 
         let config_file =
@@ -1191,8 +1246,6 @@ impl BranchesWindow {
         let search_recursive_action =
             gio::SimpleAction::new_stateful("search_recursive", None, &false.to_variant());
 
-        let initial_cfg = malus_de_common::config::BranchesConfig::load();
-        left_pane.set_visible(initial_cfg.show_sidebar);
         header_handle.set_visible(initial_cfg.show_toolbar);
         path_bar.widget().set_visible(initial_cfg.show_path_bar);
         status_bar.widget().set_visible(initial_cfg.show_status_bar);
@@ -1200,11 +1253,13 @@ impl BranchesWindow {
         let branches_window = Rc::new(Self {
             window,
             root_overlay,
-            left_pane,
+            sidebar_revealer,
+            toolbar_traffic_revealer,
             header_handle,
             sidebar,
             path_bar,
             status_bar,
+            show_sidebar: Rc::new(Cell::new(initial_cfg.show_sidebar)),
             force_show_tab_bar: Rc::new(Cell::new(initial_cfg.show_tab_bar)),
             show_path_bar: Rc::new(Cell::new(initial_cfg.show_path_bar)),
             show_status_bar: Rc::new(Cell::new(initial_cfg.show_status_bar)),
@@ -1432,13 +1487,19 @@ impl BranchesWindow {
         self.window.present();
     }
 
+    fn set_sidebar_visible(&self, visible: bool) {
+        self.show_sidebar.set(visible);
+        self.sidebar_revealer.set_reveal_child(visible);
+        self.toolbar_traffic_revealer.set_reveal_child(!visible);
+    }
+
     pub fn apply_branches_config(&self, cfg: &malus_de_common::config::BranchesConfig) {
         if self.force_show_tab_bar.get() != cfg.show_tab_bar {
             self.force_show_tab_bar.set(cfg.show_tab_bar);
             self.refresh_tab_bar_visibility();
         }
-        if self.left_pane.is_visible() != cfg.show_sidebar {
-            self.left_pane.set_visible(cfg.show_sidebar);
+        if self.show_sidebar.get() != cfg.show_sidebar {
+            self.set_sidebar_visible(cfg.show_sidebar);
         }
         if self.header_handle.is_visible() != cfg.show_toolbar {
             self.header_handle.set_visible(cfg.show_toolbar);
@@ -4191,7 +4252,7 @@ impl BranchesWindow {
             view_mode: pane.view_mode(),
             sort_by: sort_by.as_str().to_string(),
             use_groups: pane.use_groups(),
-            sidebar_visible: self.left_pane.is_visible(),
+            sidebar_visible: self.show_sidebar.get(),
             path_bar_visible: self.show_path_bar.get(),
             status_bar_visible: self.show_status_bar.get(),
             tab_bar_visible: self.tab_bar_box.is_visible(),
@@ -4345,8 +4406,8 @@ impl BranchesWindow {
                 let _ = cfg.save();
             }
             "toggle_sidebar" => {
-                let next = !self.left_pane.is_visible();
-                self.left_pane.set_visible(next);
+                let next = !self.show_sidebar.get();
+                self.set_sidebar_visible(next);
                 let mut cfg = malus_de_common::config::BranchesConfig::load();
                 cfg.show_sidebar = next;
                 let _ = cfg.save();
@@ -4438,11 +4499,13 @@ impl BranchesWindow {
         Rc::new(Self {
             window: self.window.clone(),
             root_overlay: self.root_overlay.clone(),
-            left_pane: self.left_pane.clone(),
+            sidebar_revealer: self.sidebar_revealer.clone(),
+            toolbar_traffic_revealer: self.toolbar_traffic_revealer.clone(),
             header_handle: self.header_handle.clone(),
             sidebar: self.sidebar.clone(),
             path_bar: self.path_bar.clone(),
             status_bar: self.status_bar.clone(),
+            show_sidebar: self.show_sidebar.clone(),
             force_show_tab_bar: self.force_show_tab_bar.clone(),
             show_path_bar: self.show_path_bar.clone(),
             show_status_bar: self.show_status_bar.clone(),

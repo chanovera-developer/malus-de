@@ -69,6 +69,11 @@ use smithay::render_elements;
 render_elements! {
     pub MalusDrmElement<='a, GlesRenderer>;
     Wayland = &'a WaylandSurfaceRenderElement<GlesRenderer>,
+    WaylandScaled = smithay::backend::renderer::element::utils::RelocateRenderElement<
+        smithay::backend::renderer::element::utils::RescaleRenderElement<
+            &'a WaylandSurfaceRenderElement<GlesRenderer>,
+        >,
+    >,
     WaylandSquircle = crate::window_corners::SquircleSurfaceRenderElement<'a>,
     Memory = &'a MemoryRenderBufferRenderElement<GlesRenderer>,
     MemorySquircle = crate::window_corners::SquircleMemoryRenderElement<'a>,
@@ -580,6 +585,8 @@ struct DrmOutputSurface {
             smithay::backend::renderer::utils::CommitCounter,
         ),
     >,
+    dock_stack_popup_opened_at:
+        std::collections::HashMap<smithay::backend::renderer::element::Id, Instant>,
     last_popup_count: usize,
     last_dock_rect: Option<Rectangle<i32, Physical>>,
     dock_redraw_buffers: usize,
@@ -1157,6 +1164,7 @@ fn create_drm_output_surface_for_connector(
         last_window_logical_geoms: std::collections::HashMap::new(),
         window_redraw_shadow_blur: std::collections::HashMap::new(),
         popup_effect_ids: std::collections::HashMap::new(),
+        dock_stack_popup_opened_at: std::collections::HashMap::new(),
         last_popup_count: 0,
         last_dock_rect: None,
         dock_redraw_buffers: if ENABLE_DAMAGE_TRACKING { 3 } else { 0 },
@@ -4014,6 +4022,7 @@ pub fn run_drm() -> Result<()> {
             || state.pending_theme_transition_capture.is_some()
             || state.workspace_transition.is_some()
             || state.pending_workspace_switch.is_some()
+            || state.dock_folder_popup_closing.is_some()
             || state.shake_cursor.is_animating(Instant::now());
         let has_ready_output = if let Ok(mut surfs) = shared_surfaces.lock() {
             surfs.iter_mut().any(|s| {
@@ -4022,7 +4031,12 @@ pub fn run_drm() -> Result<()> {
                     return false;
                 }
                 let out_name = s.output.name();
+                let dock_stack_opening = s
+                    .dock_stack_popup_opened_at
+                    .values()
+                    .any(|opened| opened.elapsed() < Duration::from_millis(240));
                 compositor_anim_active
+                    || dock_stack_opening
                     || state.active_screen_recording.as_ref().is_some_and(|rec| {
                         rec.matches_output(&out_name) && rec.needs_render_wakeup(Instant::now())
                     })
@@ -4168,7 +4182,12 @@ pub fn run_drm() -> Result<()> {
                         || state.screenshot_ui.should_render_on_output(&out_name)
                         || state.snap_layouts.should_render_on_output(&out_name)
                         || state.media_keys.should_render_on_output(&out_name)
-                        || state.deck_should_render_on_output(&out_name);
+                        || state.deck_should_render_on_output(&out_name)
+                        || state.dock_folder_popup_closing.is_some()
+                        || out_surface
+                            .dock_stack_popup_opened_at
+                            .values()
+                            .any(|opened| opened.elapsed() < Duration::from_millis(240));
 
                     if !quick_has_effects {
                         // Verificar rápidamente si cambiaron popups o geometrías/foco de ventanas en este monitor
@@ -4490,11 +4509,12 @@ pub fn run_drm() -> Result<()> {
                                 }
                             } else if surface.namespace() == "malus-dock" {
                                 if !has_fullscreen_window {
+                                    let is_submenu = super::popup_nesting_depth(&popup) > 0;
                                     let popup_rect = Rectangle::new(
                                         layer_loc + offset,
                                         popup_geometry.size.to_physical_precise_round(scale),
                                     );
-                                    dock_popups.push((elems, popup_rect));
+                                    dock_popups.push((elems, popup_rect, is_submenu));
                                 }
                             } else if matches!(
                                 surface.namespace(),
@@ -5091,44 +5111,151 @@ pub fn run_drm() -> Result<()> {
                             tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
                         }
                     }
-                    for (popups, popup_rect) in dock_popups.iter().rev() {
-                        let blur_rect = super::dock_popover_blur_rect(*popup_rect, scale);
-                        let dock_popup_radius =
-                            super::dock_popover_corner_radius(blur_rect, scale);
+                    for (popups, popup_rect, is_submenu) in dock_popups.iter().rev() {
+                        let base_blur_rect = if *is_submenu {
+                            super::dock_submenu_blur_rect(*popup_rect, scale)
+                        } else {
+                            super::dock_popover_blur_rect(*popup_rect, scale)
+                        };
                         let popup_key = popups
                             .first()
                             .map(|elem| elem.id().clone())
                             .unwrap_or_else(smithay::backend::renderer::element::Id::new);
                         live_popup_keys.insert(popup_key.clone());
+
+                        let logical_blur_w = base_blur_rect.size.w as f64 / scale.max(1.0);
+                        let is_wide_stack =
+                            !*is_submenu && logical_blur_w >= super::DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL;
+                        let is_folder_stack = !*is_submenu
+                            && (is_wide_stack
+                                || state.dock_folder_popup_open
+                                || state.dock_folder_popup_closing.is_some());
+                        let (blur_rect, shadow_rect, anim_transform, show_popup) = if is_folder_stack {
+                            let anim_t_open = if let Some((close_start, close_dur)) =
+                                state.dock_folder_popup_closing
+                            {
+                                let t_close = (close_start.elapsed().as_secs_f64()
+                                    / close_dur.as_secs_f64().max(0.05))
+                                    .clamp(0.0, 1.0);
+                                Some(1.0 - t_close)
+                            } else {
+                                let opened_at = *out_surface
+                                    .dock_stack_popup_opened_at
+                                    .entry(popup_key.clone())
+                                    .or_insert_with(Instant::now);
+                                let t_open = (opened_at.elapsed().as_secs_f64() * 1000.0
+                                    / super::DOCK_STACK_ANIM_DURATION_MS)
+                                    .clamp(0.0, 1.0);
+                                if t_open < 1.0 {
+                                    Some(t_open)
+                                } else {
+                                    None
+                                }
+                            };
+
+                            if let Some(t_open) = anim_t_open {
+                                let (s, shift_logical) = super::dock_stack_anim_state(t_open);
+                                let shift_px = shift_logical * scale;
+                                let shift_i = shift_px.round() as i32;
+                                let (anchor_phys, delta_phys) = match state.dock_cfg.position {
+                                    malus_de_common::config::DockPosition::Bottom => (
+                                        smithay::utils::Point::from((
+                                            base_blur_rect.loc.x + base_blur_rect.size.w / 2,
+                                            base_blur_rect.loc.y + base_blur_rect.size.h,
+                                        )),
+                                        smithay::utils::Point::from((0, shift_i)),
+                                    ),
+                                    malus_de_common::config::DockPosition::Left => (
+                                        smithay::utils::Point::from((
+                                            base_blur_rect.loc.x,
+                                            base_blur_rect.loc.y + base_blur_rect.size.h / 2,
+                                        )),
+                                        smithay::utils::Point::from((-shift_i, 0)),
+                                    ),
+                                    malus_de_common::config::DockPosition::Right => (
+                                        smithay::utils::Point::from((
+                                            base_blur_rect.loc.x + base_blur_rect.size.w,
+                                            base_blur_rect.loc.y + base_blur_rect.size.h / 2,
+                                        )),
+                                        smithay::utils::Point::from((shift_i, 0)),
+                                    ),
+                                };
+                                let anim_rect = super::animate_dock_stack_blur_rect(
+                                    base_blur_rect,
+                                    s,
+                                    shift_px,
+                                    state.dock_cfg.position,
+                                );
+                                (
+                                    anim_rect,
+                                    anim_rect,
+                                    Some((anchor_phys, s, delta_phys)),
+                                    t_open >= 0.03,
+                                )
+                            } else {
+                                (base_blur_rect, *popup_rect, None, true)
+                            }
+                        } else {
+                            (base_blur_rect, *popup_rect, None, true)
+                        };
+
+                        let dock_popup_radius = if *is_submenu {
+                            super::dock_submenu_corner_radius(blur_rect, scale)
+                        } else if is_wide_stack {
+                            let ratio = (blur_rect.size.w as f64
+                                / base_blur_rect.size.w.max(1) as f64)
+                                .clamp(0.4, 1.05);
+                            ((super::DOCK_FOLDER_GRID_CORNER_RADIUS_LOGICAL * ratio * scale) as f32)
+                                .min(blur_rect.size.w as f32 * 0.5)
+                                .min(blur_rect.size.h as f32 * 0.5)
+                        } else {
+                            super::dock_popover_corner_radius(blur_rect, scale)
+                        };
                         let (blur_id, shadow_id, effect_commit) = popup_effect_ids_for(
                             &mut out_surface.popup_effect_ids,
                             popup_key,
-                            *popup_rect,
+                            blur_rect,
                         );
-                        for elem in popups {
-                            tracker_elements.push(MalusDrmElement::Wayland(elem));
-                        }
-                        if let Some(blur) = blur_pipeline.as_ref() {
-                            let menu_blur = crate::blur::BlurRenderElement::for_popup(
-                                blur_id,
-                                effect_commit,
-                                blur.clone(),
-                                blur_rect,
-                                dock_popup_radius.round(),
-                                out_surface.size,
-                            );
-                            tracker_elements.push(MalusDrmElement::Blur(menu_blur));
-                        }
-                        if let Some(pipeline) = shadow_pipeline.as_ref() {
-                            let menu_shadow = crate::shadow::MenuShadowRenderElement::new(
-                                shadow_id,
-                                effect_commit,
-                                pipeline.clone(),
-                                *popup_rect,
-                                dock_popup_radius,
-                                scale,
-                            );
-                            tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
+                        if show_popup {
+                            for elem in popups {
+                                if let Some((anchor_phys, s, delta_phys)) = anim_transform {
+                                    let rescaled = smithay::backend::renderer::element::utils::RescaleRenderElement::from_element(
+                                        elem,
+                                        anchor_phys,
+                                        smithay::utils::Scale::from(s),
+                                    );
+                                    let relocated = smithay::backend::renderer::element::utils::RelocateRenderElement::from_element(
+                                        rescaled,
+                                        delta_phys,
+                                        smithay::backend::renderer::element::utils::Relocate::Relative,
+                                    );
+                                    tracker_elements.push(MalusDrmElement::WaylandScaled(relocated));
+                                } else {
+                                    tracker_elements.push(MalusDrmElement::Wayland(elem));
+                                }
+                            }
+                            if let Some(blur) = blur_pipeline.as_ref() {
+                                let menu_blur = crate::blur::BlurRenderElement::for_popup(
+                                    blur_id,
+                                    effect_commit,
+                                    blur.clone(),
+                                    blur_rect,
+                                    dock_popup_radius.round(),
+                                    out_surface.size,
+                                );
+                                tracker_elements.push(MalusDrmElement::Blur(menu_blur));
+                            }
+                            if let Some(pipeline) = shadow_pipeline.as_ref() {
+                                let menu_shadow = crate::shadow::MenuShadowRenderElement::new(
+                                    shadow_id,
+                                    effect_commit,
+                                    pipeline.clone(),
+                                    shadow_rect,
+                                    dock_popup_radius,
+                                    scale,
+                                );
+                                tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
+                            }
                         }
                     }
                     for (popups, popup_rect) in wallpaper_popups.iter().rev() {
@@ -5170,6 +5297,9 @@ pub fn run_drm() -> Result<()> {
                     }
                     out_surface
                         .popup_effect_ids
+                        .retain(|k, _| live_popup_keys.contains(k));
+                    out_surface
+                        .dock_stack_popup_opened_at
                         .retain(|k, _| live_popup_keys.contains(k));
                     for elem in &upper_elements {
                         let dock_rect = dock_clip_roots
@@ -6092,7 +6222,7 @@ pub fn run_drm() -> Result<()> {
                         (popup_rect.size.w + pad * 2, popup_rect.size.h + pad * 2).into(),
                     ));
                 }
-                for (_, popup_rect) in &dock_popups {
+                for (_, popup_rect, _) in &dock_popups {
                     let pad = (32.0 * scale).round() as i32;
                     this_frame_extra_damage.push(Rectangle::new(
                         (popup_rect.loc.x - pad, popup_rect.loc.y - pad).into(),
@@ -7390,17 +7520,125 @@ pub fn run_drm() -> Result<()> {
                                 }
                             }
 
-                            for (popup_elems, popup_rect) in &dock_popups {
+                            let mut live_dock_stack_keys = std::collections::HashSet::new();
+                            for (popup_elems, popup_rect, is_submenu) in &dock_popups {
+                                let popup_key = popup_elems
+                                    .first()
+                                    .map(|elem| elem.id().clone())
+                                    .unwrap_or_else(smithay::backend::renderer::element::Id::new);
+                                live_dock_stack_keys.insert(popup_key.clone());
+
                                 if !damage.iter().any(|d| d.overlaps(*popup_rect)) {
                                     continue;
                                 }
+
+                                let base_blur_rect = if *is_submenu {
+                                    super::dock_submenu_blur_rect(*popup_rect, scale)
+                                } else {
+                                    super::dock_popover_blur_rect(*popup_rect, scale)
+                                };
+                                let logical_blur_w = base_blur_rect.size.w as f64 / scale.max(1.0);
+                                let is_wide_stack = !*is_submenu
+                                    && logical_blur_w >= super::DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL;
+                                let is_folder_stack = !*is_submenu
+                                    && (is_wide_stack
+                                        || state.dock_folder_popup_open
+                                        || state.dock_folder_popup_closing.is_some());
+
+                                let (blur_rect, anim_transform, show_popup) = if is_folder_stack {
+                                    let anim_t_open = if let Some((close_start, close_dur)) =
+                                        state.dock_folder_popup_closing
+                                    {
+                                        let t_close = (close_start.elapsed().as_secs_f64()
+                                            / close_dur.as_secs_f64().max(0.05))
+                                            .clamp(0.0, 1.0);
+                                        Some(1.0 - t_close)
+                                    } else {
+                                        let opened_at = *out_surface
+                                            .dock_stack_popup_opened_at
+                                            .entry(popup_key.clone())
+                                            .or_insert_with(Instant::now);
+                                        let t_open = (opened_at.elapsed().as_secs_f64() * 1000.0
+                                            / super::DOCK_STACK_ANIM_DURATION_MS)
+                                            .clamp(0.0, 1.0);
+                                        if t_open < 1.0 {
+                                            Some(t_open)
+                                        } else {
+                                            None
+                                        }
+                                    };
+
+                                    if let Some(t_open) = anim_t_open {
+                                        let (s, shift_logical) =
+                                            super::dock_stack_anim_state(t_open);
+                                        let shift_px = shift_logical * scale;
+                                        let shift_i = shift_px.round() as i32;
+                                        let (anchor_phys, delta_phys) = match state.dock_cfg.position
+                                        {
+                                            malus_de_common::config::DockPosition::Bottom => (
+                                                smithay::utils::Point::from((
+                                                    base_blur_rect.loc.x
+                                                        + base_blur_rect.size.w / 2,
+                                                    base_blur_rect.loc.y + base_blur_rect.size.h,
+                                                )),
+                                                smithay::utils::Point::from((0, shift_i)),
+                                            ),
+                                            malus_de_common::config::DockPosition::Left => (
+                                                smithay::utils::Point::from((
+                                                    base_blur_rect.loc.x,
+                                                    base_blur_rect.loc.y
+                                                        + base_blur_rect.size.h / 2,
+                                                )),
+                                                smithay::utils::Point::from((-shift_i, 0)),
+                                            ),
+                                            malus_de_common::config::DockPosition::Right => (
+                                                smithay::utils::Point::from((
+                                                    base_blur_rect.loc.x + base_blur_rect.size.w,
+                                                    base_blur_rect.loc.y
+                                                        + base_blur_rect.size.h / 2,
+                                                )),
+                                                smithay::utils::Point::from((shift_i, 0)),
+                                            ),
+                                        };
+                                        let anim_rect = super::animate_dock_stack_blur_rect(
+                                            base_blur_rect,
+                                            s,
+                                            shift_px,
+                                            state.dock_cfg.position,
+                                        );
+                                        (
+                                            anim_rect,
+                                            Some((anchor_phys, s, delta_phys)),
+                                            t_open >= 0.03,
+                                        )
+                                    } else {
+                                        (base_blur_rect, None, true)
+                                    }
+                                } else {
+                                    (base_blur_rect, None, true)
+                                };
+
+                                if !show_popup {
+                                    continue;
+                                }
+
+                                let dock_popup_radius = if *is_submenu {
+                                    super::dock_submenu_corner_radius(blur_rect, scale)
+                                } else if is_wide_stack {
+                                    let ratio = (blur_rect.size.w as f64
+                                        / base_blur_rect.size.w.max(1) as f64)
+                                        .clamp(0.4, 1.05);
+                                    ((super::DOCK_FOLDER_GRID_CORNER_RADIUS_LOGICAL * ratio * scale)
+                                        as f32)
+                                        .min(blur_rect.size.w as f32 * 0.5)
+                                        .min(blur_rect.size.h as f32 * 0.5)
+                                } else {
+                                    super::dock_popover_corner_radius(blur_rect, scale)
+                                };
+
                                 if let Some(mut blur) =
                                     blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                 {
-                                    let blur_rect =
-                                        super::dock_popover_blur_rect(*popup_rect, scale);
-                                    let dock_popup_radius =
-                                        super::dock_popover_corner_radius(blur_rect, scale);
                                     let _ = frame.with_context(|gl| {
                                         blur.capture_background_region(
                                             gl,
@@ -7419,26 +7657,48 @@ pub fn run_drm() -> Result<()> {
                                 }
 
                                 for elem in popup_elems.iter().rev() {
-                                    if let Some(shader) = window_squircle_shader.as_ref() {
-                                        let elem_geo =
-                                            elem.geometry(smithay::utils::Scale::from(scale));
-                                        shader.apply_clip_to_frame(
-                                            &mut frame,
-                                            elem_geo.size,
-                                            popup_rect.loc - elem_geo.loc,
-                                            popup_rect.size,
-                                            (8.0 * scale).round() as i32,
+                                    if let Some((anchor_phys, s, delta_phys)) = anim_transform {
+                                        let rescaled = smithay::backend::renderer::element::utils::RescaleRenderElement::from_element(
+                                            elem,
+                                            anchor_phys,
+                                            smithay::utils::Scale::from(s),
                                         );
+                                        let relocated = smithay::backend::renderer::element::utils::RelocateRenderElement::from_element(
+                                            rescaled,
+                                            delta_phys,
+                                            smithay::backend::renderer::element::utils::Relocate::Relative,
+                                        );
+                                        let _ = draw_render_elements(
+                                            &mut frame,
+                                            scale,
+                                            std::slice::from_ref(&relocated),
+                                            damage,
+                                        );
+                                    } else {
+                                        if let Some(shader) = window_squircle_shader.as_ref() {
+                                            let elem_geo =
+                                                elem.geometry(smithay::utils::Scale::from(scale));
+                                            shader.apply_clip_to_frame(
+                                                &mut frame,
+                                                elem_geo.size,
+                                                popup_rect.loc - elem_geo.loc,
+                                                popup_rect.size,
+                                                (8.0 * scale).round() as i32,
+                                            );
+                                        }
+                                        let _ = draw_render_elements(
+                                            &mut frame,
+                                            scale,
+                                            std::slice::from_ref(elem),
+                                            damage,
+                                        );
+                                        frame.clear_tex_program_override();
                                     }
-                                    let _ = draw_render_elements(
-                                        &mut frame,
-                                        scale,
-                                        std::slice::from_ref(elem),
-                                        damage,
-                                    );
-                                    frame.clear_tex_program_override();
                                 }
                             }
+                            out_surface
+                                .dock_stack_popup_opened_at
+                                .retain(|k, _| live_dock_stack_keys.contains(k));
 
                             for (popup_elems, popup_rect) in &topbar_popups {
                                 if !damage.iter().any(|d| d.overlaps(*popup_rect)) {
@@ -7678,11 +7938,16 @@ pub fn run_drm() -> Result<()> {
                             )) = snap_layouts_frame
                             {
                                 if let Some(shadow) = shadow_pipeline.as_ref() {
+                                    let shadow_rect = crate::snap_layouts::shadow_body_rect(
+                                        snap_rect,
+                                        state.snap_layouts.active_tail_on_top(),
+                                        scale,
+                                    );
                                     let _ = frame.with_context(|gl| {
                                         shadow.render_menu_shadow_alpha(
                                             gl,
                                             &projection,
-                                            snap_rect,
+                                            shadow_rect,
                                             (crate::snap_layouts::POPUP_CORNER_RADIUS * scale)
                                                 as f32,
                                             scale,

@@ -1514,11 +1514,12 @@ pub fn run_winit() -> Result<()> {
                                 }
                             } else if surface.namespace() == "malus-dock" {
                                 if !has_fullscreen_window {
+                                    let is_submenu = super::popup_nesting_depth(&popup) > 0;
                                     let popup_rect = Rectangle::new(
                                         layer_loc + offset,
                                         popup_geometry.size.to_physical_precise_round(1.0),
                                     );
-                                    dock_popups.push((elems, popup_rect));
+                                    dock_popups.push((elems, popup_rect, is_submenu));
                                 }
                             } else if matches!(
                                 surface.namespace(),
@@ -2824,11 +2825,18 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        for (popup_elems, popup_rect) in &dock_popups {
+                        for (popup_elems, popup_rect, is_submenu) in &dock_popups {
                             if let Some(blur) = blur_pipeline.as_mut() {
-                                let blur_rect = super::dock_popover_blur_rect(*popup_rect, 1.0);
-                                let dock_popup_radius =
-                                    super::dock_popover_corner_radius(blur_rect, 1.0);
+                                let blur_rect = if *is_submenu {
+                                    super::dock_submenu_blur_rect(*popup_rect, 1.0)
+                                } else {
+                                    super::dock_popover_blur_rect(*popup_rect, 1.0)
+                                };
+                                let dock_popup_radius = if *is_submenu {
+                                    super::dock_submenu_corner_radius(blur_rect, 1.0)
+                                } else {
+                                    super::dock_popover_corner_radius(blur_rect, 1.0)
+                                };
                                 let _ = frame.with_context(|gl| {
                                     blur.render_blur(
                                         gl,
@@ -3064,11 +3072,16 @@ pub fn run_winit() -> Result<()> {
                         )) = snap_layouts_frame
                         {
                             if let Some(shadow) = shadow_pipeline.as_ref() {
+                                let shadow_rect = crate::snap_layouts::shadow_body_rect(
+                                    snap_rect,
+                                    state.snap_layouts.active_tail_on_top(),
+                                    1.0,
+                                );
                                 let _ = frame.with_context(|gl| {
                                     shadow.render_menu_shadow_alpha(
                                         gl,
                                         &projection,
-                                        snap_rect,
+                                        shadow_rect,
                                         crate::snap_layouts::POPUP_CORNER_RADIUS as f32,
                                         1.0,
                                         snap_alpha,

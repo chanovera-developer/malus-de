@@ -2150,6 +2150,66 @@ pub enum DockIconAppearance {
     Native,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockFolderSortBy {
+    Name,
+    #[default]
+    DateAdded,
+    DateModified,
+    DateCreated,
+    Kind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockFolderDisplayAs {
+    Folder,
+    #[default]
+    Stack,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockFolderViewAs {
+    Fan,
+    Grid,
+    List,
+    #[default]
+    Automatic,
+}
+
+/// Configuración de una carpeta (Pila / Stack) anclada en la sección derecha del Dock.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DockFolderConfig {
+    pub path: String,
+    #[serde(default)]
+    pub sort_by: DockFolderSortBy,
+    #[serde(default)]
+    pub display_as: DockFolderDisplayAs,
+    #[serde(default)]
+    pub view_as: DockFolderViewAs,
+}
+
+impl DockFolderConfig {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            sort_by: DockFolderSortBy::default(),
+            display_as: DockFolderDisplayAs::default(),
+            view_as: DockFolderViewAs::default(),
+        }
+    }
+
+    pub fn display_name(&self) -> String {
+        let p = Path::new(&self.path);
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| self.path.clone())
+    }
+}
+
 impl DockAppConfig {
     pub fn matches(&self, identifier: &str) -> bool {
         let id_lower = identifier.to_lowercase();
@@ -2187,6 +2247,8 @@ pub struct DockConfig {
     pub minimize_to_app_icon: bool,
     pub titlebar_double_click_action: u8,
     pub apps: Vec<DockAppConfig>,
+    #[serde(default)]
+    pub folders: Vec<DockFolderConfig>,
 }
 
 /// Estilo visual del selector de aplicaciones (`Alt+Tab` / `Super+Tab`).
@@ -2307,6 +2369,7 @@ impl Default for DockConfig {
                     icon_appearance: DockIconAppearance::Auto,
                 },
             ],
+            folders: Vec::new(),
         }
     }
 }
@@ -2420,6 +2483,80 @@ impl DockConfig {
         if from_idx < self.apps.len() && to_idx < self.apps.len() && from_idx != to_idx {
             let item = self.apps.remove(from_idx);
             self.apps.insert(to_idx, item);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ancla una carpeta en la sección derecha del Dock (o la reubica si ya estaba anclada).
+    pub fn pin_folder_at(&mut self, path: &Path, index: Option<usize>) -> bool {
+        let normalized = path
+            .to_string_lossy()
+            .trim_end_matches('/')
+            .to_string();
+        let canonical = if normalized.is_empty() {
+            "/".to_string()
+        } else {
+            normalized
+        };
+        if let Some(existing_idx) = self.folders.iter().position(|f| {
+            let f_norm = f.path.trim_end_matches('/');
+            let f_key = if f_norm.is_empty() { "/" } else { f_norm };
+            f_key == canonical
+        }) {
+            if let Some(target) = index {
+                let clamped = target.min(self.folders.len().saturating_sub(1));
+                return self.move_folder(existing_idx, clamped);
+            }
+            return false;
+        }
+        let folder_cfg = DockFolderConfig::new(canonical);
+        match index {
+            Some(target) => {
+                let insert_idx = target.min(self.folders.len());
+                self.folders.insert(insert_idx, folder_cfg);
+            }
+            None => self.folders.push(folder_cfg),
+        }
+        true
+    }
+
+    /// Elimina una carpeta anclada del Dock por su ruta (o por nombre visible si coincide).
+    pub fn unpin_folder(&mut self, path_or_name: &str) -> bool {
+        let prev_len = self.folders.len();
+        let needle = path_or_name.trim_end_matches('/');
+        self.folders.retain(|f| {
+            let f_norm = f.path.trim_end_matches('/');
+            f_norm != needle && !f.display_name().eq_ignore_ascii_case(path_or_name)
+        });
+        self.folders.len() < prev_len
+    }
+
+    /// Reordena una carpeta anclada dentro de la sección de carpetas del Dock.
+    pub fn move_folder(&mut self, from_idx: usize, to_idx: usize) -> bool {
+        if from_idx < self.folders.len() && to_idx < self.folders.len() && from_idx != to_idx {
+            let item = self.folders.remove(from_idx);
+            self.folders.insert(to_idx, item);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Actualiza las opciones de orden/visualización de una carpeta anclada.
+    pub fn update_folder(
+        &mut self,
+        path: &str,
+        mutate: impl FnOnce(&mut DockFolderConfig),
+    ) -> bool {
+        let needle = path.trim_end_matches('/');
+        if let Some(folder) = self
+            .folders
+            .iter_mut()
+            .find(|f| f.path.trim_end_matches('/') == needle)
+        {
+            mutate(folder);
             true
         } else {
             false
@@ -8458,5 +8595,46 @@ apps = []
         assert!(!cc_edit.is_cell_occupied(1, 1));
         assert!(cc_edit.is_cell_occupied(0, 6));
         assert!(cc_edit.is_cell_occupied(1, 6));
+    }
+
+    #[test]
+    fn dock_folder_config_pin_reorder_update_and_roundtrip() {
+        let mut cfg = DockConfig::default();
+        assert!(cfg.folders.is_empty());
+
+        assert!(cfg.pin_folder_at(Path::new("/home/user/Descargas/"), None));
+        assert!(cfg.pin_folder_at(Path::new("/home/user/Documentos"), Some(0)));
+        // Duplicado (con o sin barra final) no se vuelve a insertar
+        assert!(!cfg.pin_folder_at(Path::new("/home/user/Descargas"), None));
+        assert_eq!(cfg.folders.len(), 2);
+        assert_eq!(cfg.folders[0].path, "/home/user/Documentos");
+        assert_eq!(cfg.folders[1].path, "/home/user/Descargas");
+        assert_eq!(cfg.folders[1].display_name(), "Descargas");
+
+        // Reordenar
+        assert!(cfg.move_folder(0, 1));
+        assert_eq!(cfg.folders[0].path, "/home/user/Descargas");
+        assert_eq!(cfg.folders[1].path, "/home/user/Documentos");
+
+        // Actualizar preferencias de visualización
+        assert!(cfg.update_folder("/home/user/Descargas", |f| {
+            f.sort_by = DockFolderSortBy::Name;
+            f.display_as = DockFolderDisplayAs::Folder;
+            f.view_as = DockFolderViewAs::Grid;
+        }));
+        assert_eq!(cfg.folders[0].sort_by, DockFolderSortBy::Name);
+        assert_eq!(cfg.folders[0].display_as, DockFolderDisplayAs::Folder);
+        assert_eq!(cfg.folders[0].view_as, DockFolderViewAs::Grid);
+
+        // Roundtrip TOML
+        let raw = toml::to_string(&cfg).expect("serializar DockConfig con folders");
+        let parsed: DockConfig = toml::from_str(&raw).expect("deserializar DockConfig con folders");
+        assert_eq!(parsed.folders, cfg.folders);
+
+        // Desanclar por ruta o nombre
+        assert!(cfg.unpin_folder("/home/user/Documentos/"));
+        assert_eq!(cfg.folders.len(), 1);
+        assert!(cfg.unpin_folder("Descargas"));
+        assert!(cfg.folders.is_empty());
     }
 }
