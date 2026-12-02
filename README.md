@@ -58,12 +58,12 @@ curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/a
 
 ## Qué incluye
 
-- Compositor Wayland nativo con Smithay y auto-tiling inteligente multi-monitor.
-- Decoraciones de ventanas estilo macOS, barra superior, dock flotante y switcher de apps.
+- Compositor Wayland nativo con Smithay, auto-tiling inteligente multi-monitor y menú flotante **Snap Layouts** estilo globo Liquid Glass al pasar el cursor sobre el botón de maximizar.
+- Decoraciones de ventanas estilo macOS, barra superior de `24 px`, dock flotante con carpetas/pilas (*Stacks*) y switcher de apps.
 - Espacios virtuales, exposé/mission control y soporte multi-monitor.
-- Efectos visuales GPU: esquinas squircle, sombra procedural y desenfoque Dual-Kawase.
-- Canopy (buscador rápido), portapapeles, captura/grabación arrastrable con OCR (`Super + Shift + T`), fondo de escritorio y configuración nativa.
-- Explorador de archivos tipo Finder (Branches), Quick Look Liquid Glass unificado con **Texto en vivo (Live Text)** y servicios de sesión propios.
+- Efectos visuales GPU: esquinas squircle, sombra procedural, desenfoque Dual-Kawase y animaciones sincronizadas en un solo pase.
+- Canopy (buscador rápido), portapapeles, captura/grabación arrastrable con OCR (`Super + Shift + T`), fondo de escritorio y configuración nativa bilingüe (`es`/`en`).
+- Explorador de archivos nativo (**Branches**) con 4 vistas (Iconos, Lista, Columnas y Galería), pestañas, Split View, Quick Look Liquid Glass con **Texto en vivo (Live Text)** y servicios de sesión propios.
 
 ## Estado actual
 
@@ -82,9 +82,9 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 
 | Hito | Módulo | Estado | Nota |
 | :--- | :--- | :---: | :--- |
-| M1 | Compositor base | ✅ | Smithay, DRM/KMS, XWayland, auto-tiling multi-monitor, sincronización de foco/semáforo, sombras, popups squircle (`32px` en bandeja y Dock) y efecto Black Hole. |
-| M2 | Dock flotante | ✅ | Estilo Tahoe: lupa estable, tooltips con cola curva, menús contextuales squircle `32px`, apps recientes animadas, globos push y progreso de descargas (Chromium/Brave pendiente, ver ADR 0013). |
-| M3 | Menú global y Apple | ✅ | Menú completo, submenús en cascada y diálogos de energía/cierre de sesión estilo Tahoe. |
+| M1 | Compositor base | ✅ | Smithay, DRM/KMS, XWayland, auto-tiling multi-monitor, **Snap Layouts** en globo Liquid Glass con cola curva sobre el botón de maximizar, animación GPU en un solo pase para pilas del Dock, posicionamiento adyacente de ventanas secundarias, popups/modales squircle y efecto Black Hole restringido a cierres reales. |
+| M2 | Dock flotante | ✅ | Estilo Tahoe: lupa estable, **carpetas/pilas (*Stacks*)** con vistas Automático/Abanico/Cuadrícula/Lista, árbol de directorios interactivo, submenú `Opciones ›` difuminado y animación simétrica GPU, tooltips con cola curva, menús contextuales squircle, apps recientes, globos push y progreso de descargas (pendientes para Beta en [ADR 0013](./docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md) y [ADR 0014](./docs/decisiones/0014-dock-beta-pendiente.md)). |
+| M3 | Menú global y Apple | ✅ | Barra de `24 px`, icono principal rediseñado adaptativo al fondo de barra, menús contextuales y submenús confinados al escritorio y diálogos de energía/cierre de sesión estilo Tahoe. |
 | M4 | Centro de control | ✅ | D-Bus, menús de bandeja Tahoe (Wi-Fi, Bluetooth, Sonido con mezclador por app) y controles del sistema. |
 | M5 | Animación Genie | ✅ | Animaciones Genie/escala, minimizado al ícono de app y efecto Black Hole al cerrar ventanas. |
 | M6 | Integración móvil / Link | 🟡 | Base de protocolo y backend en desarrollo. |
@@ -92,8 +92,8 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M8 | Multi-monitor 4K y teclado | ✅ | Soporte dual 4K, hotplug sin desconexión, brillo por pantalla vía LUT gamma CRTC y XKB latam. |
 | M9 | Portapapeles | ✅ | Historial persistente con búsqueda y fijados. |
 | M10 | Captura y grabación | ✅ | Barra interactiva arrastrable (`Super + Shift + 5`), captura completa/área/ventana aislada RGBA transparente (`Espacio`), grabación MP4 H.264/Lossless, OCR de región (`Super + Shift + T`) y Quick Look Liquid Glass unificado con Texto en vivo (Live Text). |
-| M11 | Explorador de archivos | 🟡 | Branches casi completo (vistas, etiquetas, *type-ahead*, Quick Look con Texto en vivo y paridad de menús); faltan ventanas de configuración y vista de galería. |
-| M12 | Ajustes del sistema | ✅ | App nativa con carga diferida; paneles de Apariencia, Pantallas, Fondo, Escritorio y Dock, Barra de menús, Sonido, Notificaciones, Pip/Canopy, Red, Wi-Fi, Bluetooth, VPN, Batería, Accesibilidad y General. |
+| M11 | Explorador de archivos | 🟡 | **Branches** completo en su núcleo: 4 vistas (incluyendo **Galería**), ventana de **Configuración** de 4 pestañas, pestañas y Split View, operaciones asíncronas con conflictos y `Deshacer`, Papelera completa, compresión/extracción, `Obtener Información`, etiquetas xattr, red `SMB`/`SFTP`/`NFS` y Quick Look con Texto en vivo; pendientes hacia Beta en [ADR 0006](./docs/decisiones/0006-branches-pendiente.md) y [ADR 0015](./docs/decisiones/0015-branches-beta-pendiente.md). |
+| M12 | Ajustes del sistema | ✅ | App nativa bilingüe (`es`/`en`) con carga diferida y modales squircle; paneles de Apariencia, Pantallas, Fondo, Escritorio y Dock, Barra de menús, Sonido, Notificaciones, Canopy, Red, Wi-Fi, Bluetooth, VPN, Batería, Accesibilidad, Trackpad, Mouse, Teclado, Usuarios/Biometría, Impresoras, Privacidad y General. |
 | M13 | Motor gráfico nativo | 🟡 | Infraestructura lista, migración progresiva en marcha. |
 | M14 | Optimización DRM | ✅ | Idle sleep, caché de fondos/miniaturas y ajustes de rendimiento ya aplicados. |
 | M15 | Canopy reactivo | ✅ | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano para directorios `.desktop` (incluyendo Flatpak y carpetas creadas después del arranque) y archivos de usuario con *debounce* y apertura de Canopy sin I/O síncrono. |
@@ -104,7 +104,7 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M20 | ScreenCast PipeWire | 📋 | Compartición de pantalla/ventana vía `xdg-desktop-portal` para navegadores y OBS. |
 | M21 | IME, Emojis y Juegos | 📋 | `text-input-v3`/Fcitx5, selector de emojis y `pointer-constraints`/`relative-pointer`. |
 | M22 | Concentración (DND) y Avisos | ✅ | Modo Enfoque real multiperfil con horarios, apps permitidas y selector desde Centro de Control y barra superior; `malus-de-notifications` con agrupación por app (pilas `+N más`), botones de acción, miniaturas `image-data`/`image-path`, `expire_timeout`, privacidad `WhenUnlocked` y Centro de Notificaciones desplegable al pulsar el reloj o esquina activa. |
-| M23 | Ajustes completos y Polkit | 🟡 | Paneles de Red, Wi-Fi, Bluetooth, VPN, Batería, Sonido y Notificaciones operativos; pendientes Trackpad, Usuarios/Huella, Polkit nativo e indicadores de cámara/mic. |
+| M23 | Ajustes completos y Polkit | 🟡 | Paneles de Red, Wi-Fi, Bluetooth, VPN, Batería, Sonido, Notificaciones, Trackpad/Mouse y Usuarios/Biometría operativos; pendientes agente Polkit nativo e indicadores de cámara/mic. |
 | M24 | Accesibilidad y Mezclador | 🟡 | Mezclador PipeWire por app (enrutamiento, balance L/R y sonidos), panel de Accesibilidad, reducir transparencia real en el compositor y soporte Orca/`spd-say`; faltan zoom GPU de pantalla y aplicar reducir movimiento en compositor/shell. |
 | M25 | Navegador web nativo | 📋 | Navegador estilo Safari Tahoe en Rust + GTK4 + CEF (OSR) con `corner-shape: squircle` nativo, `adblock-rust`, H.264/AAC, Widevine L3 bajo demanda e integración completa con Malus DE. |
 
@@ -164,6 +164,10 @@ La documentación de instalación y soporte para Fedora está en:
 - [prd_entorno_escritorio.md](./prd_entorno_escritorio.md): especificación más detallada del entorno y módulos.
 - [docs/DEVLOG.md](./docs/DEVLOG.md): registro de avances y soluciones técnicas.
 - [docs/THEME_DEVELOPMENT_GUIDE.md](./docs/THEME_DEVELOPMENT_GUIDE.md): guía para temas visuales y estilos.
+- Decisiones y checklists de pendientes en [docs/decisiones/](./docs/decisiones/):
+  - [ADR 0013 — Progreso de descargas Chromium/Brave en el Dock](./docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md)
+  - [ADR 0014 — Pendientes del Dock para Beta](./docs/decisiones/0014-dock-beta-pendiente.md)
+  - [ADR 0015 — Pendientes de Branches para Beta](./docs/decisiones/0015-branches-beta-pendiente.md)
 
 ## Licencia
 
