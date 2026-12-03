@@ -7126,13 +7126,11 @@ pub fn run_drm() -> Result<()> {
                                                                 is_canopy_comp,
                                                                 shadow_kind,
                                                             ));
-                                                            if shadow_kind == 1 {
-                                                                layer_glass_highlights.push((
-                                                                    phys_rect,
-                                                                    effective_radius,
-                                                                    crate::media_keys::NOTIFICATION_CORNER_EXPONENT as f32,
-                                                                ));
-                                                            } else if shadow_kind == 2
+                                                            // El brillo (reflejo de cristal) de las notificaciones lo pinta el
+                                                            // propio cliente recortado a la silueta squircle de la tarjeta:
+                                                            // el rect de la capa incluye el relleno inferior de las tarjetas
+                                                            // apiladas y el brillo se asomaba fuera del globo de texto.
+                                                            if shadow_kind == 2
                                                                 || ns == "malus-app-switcher"
                                                             {
                                                                 layer_glass_highlights.push((
