@@ -305,6 +305,7 @@ fn resolve_panel_id(raw: &str) -> &str {
         "firewall" => "network-firewall",
         "bateria" | "batería" => "battery",
         "general" => "about",
+        "general-warranty" => "about",
         "idioma" | "idioma y region" | "idioma y región" | "language" | "locale"
         | "language-region" => "general-locale",
         "accesibilidad" => "accessibility",

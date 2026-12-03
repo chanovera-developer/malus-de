@@ -29,9 +29,6 @@ const ORANGE_TOP: (f64, f64, f64) = (0.99, 0.58, 0.13);
 const ORANGE_BOT: (f64, f64, f64) = (0.94, 0.46, 0.04);
 const PURPLE_TOP: (f64, f64, f64) = (0.56, 0.38, 0.94);
 const PURPLE_BOT: (f64, f64, f64) = (0.44, 0.27, 0.84);
-const RED_TOP: (f64, f64, f64) = (0.98, 0.32, 0.28);
-const RED_BOT: (f64, f64, f64) = (0.86, 0.20, 0.18);
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeneralPreferences {
     pub auto_updates_enabled: bool,
@@ -186,7 +183,6 @@ pub fn is_general_subpanel(id: &str) -> bool {
             | "general-info"
             | "general-update"
             | "general-storage"
-            | "general-warranty"
             | "general-airdrop"
             | "general-autofill"
             | "general-sharing"
@@ -206,7 +202,6 @@ pub fn general_subpanel_title(id: &str) -> Option<&'static str> {
         "general-info" => Some(t("settings_general.subpanel_info")),
         "general-update" => Some(t("settings_general.subpanel_update")),
         "general-storage" => Some(t("settings_general.subpanel_storage")),
-        "general-warranty" => Some(t("settings_general.subpanel_warranty")),
         "general-airdrop" => Some(t("settings_general.subpanel_airdrop")),
         "general-autofill" => Some(t("settings_general.subpanel_autofill")),
         "general-sharing" => Some(t("settings_general.subpanel_sharing")),
@@ -221,7 +216,7 @@ pub fn general_subpanel_title(id: &str) -> Option<&'static str> {
     }
 }
 
-/// Devuelve un cargador bajo demanda para `General` (`"about"`) y sus 14 subvistas.
+/// Devuelve un cargador bajo demanda para `General` (`"about"`) y sus 13 subvistas.
 /// Cada subvista se construye una sola vez al visitarla, queda conservada en el `Stack`,
 /// y al volver a entrar únicamente refresca sus datos vivos.
 pub fn create_general_pane_loader(
@@ -265,17 +260,6 @@ pub fn create_general_pane_loader(
                     let (p, r) = build_storage_subpane(&win, &prefs, &sys_snap);
                     Some((p, Some(r)))
                 }
-                "general-warranty" => Some((
-                    build_pending_feature_subpane(
-                        "emblem-favorite-symbolic",
-                        RED_TOP,
-                        RED_BOT,
-                        t("settings_general.warranty_title"),
-                        t("settings_general.warranty_desc"),
-                        t("settings_general.warranty_note"),
-                    ),
-                    None,
-                )),
                 "general-airdrop" => Some((build_airdrop_subpane(&win, &prefs), None)),
                 "general-autofill" => Some((build_autofill_subpane(&win, &prefs), None)),
                 "general-sharing" => {
@@ -503,25 +487,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     ));
     pane.append(&wrap_squircle_card(&g1, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Grupo 2: AppleCare y garantía
-    let g2 = GtkBox::builder().orientation(Orientation::Vertical).build();
-    g2.append(&build_hub_nav_row(
-        make_squircle_colored_badge(
-            28,
-            "emblem-favorite-symbolic",
-            15,
-            WIFI_BADGE_SQUIRCLE_RADIUS,
-            RED_TOP,
-            RED_BOT,
-        ),
-        t("settings_general.subpanel_warranty"),
-        true,
-        "general-warranty",
-        navigate,
-    ));
-    pane.append(&wrap_squircle_card(&g2, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    // Grupo 3: AirDrop y continuidad
+    // Grupo 2: AirDrop y continuidad
     let g3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g3.append(&build_hub_nav_row(
         make_squircle_badge(
@@ -702,25 +668,6 @@ fn build_info_subpane(
     let (r_mem, val_mem) = info_kv_row(t("settings_general.info_memory"), "—");
     let (r_ser, val_ser) = info_kv_row(t("settings_general.info_serial"), "—");
 
-    let cov_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    cov_row.append(
-        &Label::builder()
-            .label(t("settings_general.info_warranty"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .build(),
-    );
-    cov_row.append(&make_pending_badge());
-    let (cov_btn_wrap, cov_btn) = make_squircle_button(t("settings_general.info_details_btn"), false, None);
-    let nav_cov = navigate.clone();
-    cov_btn.connect_clicked(move |_| nav_cov("general-warranty"));
-    cov_row.append(&cov_btn_wrap);
-
     hw_card.append(&r_name);
     hw_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     hw_card.append(&r_chip);
@@ -728,8 +675,6 @@ fn build_info_subpane(
     hw_card.append(&r_mem);
     hw_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     hw_card.append(&r_ser);
-    hw_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    hw_card.append(&cov_row);
     pane.append(&wrap_squircle_card(&hw_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Sección Sistema Operativo
