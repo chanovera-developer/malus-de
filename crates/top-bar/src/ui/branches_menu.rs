@@ -549,7 +549,7 @@ thread_local! {
 }
 
 fn about_branches_copy() -> (String, String, String, String) {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = malus_de_common::BRANCHES_VERSION;
     (
         "Branches".to_string(),
         t("branches_menu.about_tagline").to_string(),
@@ -2109,6 +2109,23 @@ fn build_view_menu(title: &str) -> MenuButton {
     }
     menu_box.append(&status_bar_btn);
 
+    let terminal_btn = create_menu_item(
+        None,
+        t("branches_menu.view_toggle_terminal"),
+        Some("⌃`"),
+        false,
+        true,
+    );
+    close_submenus_on_hover(&terminal_btn, &submenus);
+    {
+        let pop = popover.clone();
+        terminal_btn.connect_clicked(move |_| {
+            pop.popdown();
+            send_branches_action("toggle_terminal", None);
+        });
+    }
+    menu_box.append(&terminal_btn);
+
     menu_box.append(&create_divider());
 
     let customize_toolbar_btn = create_menu_item(
@@ -2822,7 +2839,7 @@ mod tests {
         let (title, tagline, version, copyright) = about_branches_copy();
         assert_eq!(title, "Branches");
         assert!(!tagline.is_empty());
-        assert!(version.contains(env!("CARGO_PKG_VERSION")));
+        assert!(version.contains(malus_de_common::BRANCHES_VERSION));
         assert!(copyright.contains("Malus DE"));
     }
 }

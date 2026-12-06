@@ -686,6 +686,17 @@ send_failed = "Failed to send"
 choose_files_title = "Choose files to send via Malus Link"
 drop_hint = "Drop files here or click to send"
 
+[branches.terminal]
+open_in_branches = "Show Here"
+open_in_branches_tooltip = "Open the terminal's current directory in Branches"
+clear_tooltip = "Clear Terminal"
+external_tooltip = "Open in External Terminal"
+close_tooltip = "Hide Terminal (Ctrl+`)"
+menu_copy = "Copy"
+menu_paste = "Paste"
+menu_clear = "Clear"
+menu_open_external = "Open in External Terminal"
+
 
 
 

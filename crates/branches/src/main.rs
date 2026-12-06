@@ -16,6 +16,8 @@ mod settings_window;
 mod sidebar;
 mod state;
 mod status_bar;
+mod terminal_drawer;
+mod terminal_emu;
 mod toolbar_customizer;
 mod view_options;
 mod views;

@@ -24,6 +24,9 @@ pub mod theme;
 pub mod video_thumb;
 pub mod wayland;
 
+/// Versión actual de Branches (compartida con el cuadro «Acerca de Branches» en la barra superior).
+pub const BRANCHES_VERSION: &str = "0.2.0-beta.1";
+
 /// Detecta si el idioma activo de Malus DE corresponde a español (`es`).
 pub fn is_spanish_locale() -> bool {
     i18n::current_language() == i18n::Language::Es

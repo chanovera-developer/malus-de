@@ -903,6 +903,7 @@ pub struct BranchesWindow {
     sidebar: Rc<Sidebar>,
     path_bar: Rc<PathBar>,
     status_bar: Rc<StatusBar>,
+    terminal_drawer: Rc<crate::terminal_drawer::TerminalDrawer>,
     show_sidebar: Rc<Cell<bool>>,
     force_show_tab_bar: Rc<Cell<bool>>,
     show_path_bar: Rc<Cell<bool>>,
@@ -2289,11 +2290,36 @@ impl BranchesWindow {
         }
         search_criteria_bar.append(&criteria_close_btn);
 
+        let terminal_drawer = crate::terminal_drawer::TerminalDrawer::new(
+            initial_path.clone(),
+            {
+                let bw_w = win_weak_holder.clone();
+                Rc::new(move |open| {
+                    if let Some(bw) = bw_w.borrow().upgrade() {
+                        if open {
+                            bw.toolbar_pool.terminal_btn.add_css_class("active");
+                        } else {
+                            bw.toolbar_pool.terminal_btn.remove_css_class("active");
+                        }
+                    }
+                })
+            },
+            {
+                let bw_w = win_weak_holder.clone();
+                Rc::new(move |path| {
+                    if let Some(bw) = bw_w.borrow().upgrade() {
+                        bw.active_pane().navigate_to(path);
+                    }
+                })
+            },
+        );
+
         right_pane.append(&header_slot);
         right_pane.append(&tab_bar_box);
         right_pane.append(&trash_banner_box);
         right_pane.append(&search_criteria_bar);
         right_pane.append(&tab_stack);
+        right_pane.append(terminal_drawer.widget());
         right_pane.append(path_bar.widget());
         right_pane.append(status_bar.widget());
 
@@ -2408,6 +2434,7 @@ impl BranchesWindow {
             sidebar,
             path_bar,
             status_bar,
+            terminal_drawer,
             show_sidebar: Rc::new(Cell::new(initial_cfg.show_sidebar)),
             force_show_tab_bar: Rc::new(Cell::new(initial_cfg.show_tab_bar)),
             show_path_bar: Rc::new(Cell::new(initial_cfg.show_path_bar)),
@@ -2581,6 +2608,14 @@ impl BranchesWindow {
         // Aplicar margen de barra lateral antes de crear la primera pestaña
         branches_window.apply_sidebar_inset(initial_cfg.show_sidebar);
 
+        {
+            let td_close = branches_window.terminal_drawer.clone();
+            branches_window.window.connect_close_request(move |_| {
+                td_close.shutdown();
+                glib::Propagation::Proceed
+            });
+        }
+
         // Crear la primera pestaña con la ruta inicial
         branches_window.open_new_tab(Some(initial_path));
 
@@ -2620,6 +2655,7 @@ impl BranchesWindow {
         self.tab_bar_box.set_margin_start(inset);
         self.trash_banner_box.set_margin_start(inset);
         self.search_criteria_bar.set_margin_start(inset);
+        self.terminal_drawer.set_sidebar_inset(inset);
         self.path_bar.widget().set_margin_start(inset);
         self.status_bar.widget().set_margin_start(inset);
 
@@ -4837,6 +4873,19 @@ impl BranchesWindow {
                             {
                                 w.sync_path_bar_for_active_pane();
                             }
+                            if pane.view_mode() == "columns" {
+                                if let Some(item) = pane.get_selected_item() {
+                                    let col_dir = if item.is_dir {
+                                        item.path.clone()
+                                    } else {
+                                        item.path
+                                            .parent()
+                                            .map(std::path::Path::to_path_buf)
+                                            .unwrap_or_else(|| path.clone())
+                                    };
+                                    w.terminal_drawer.sync_to_branches_folder(&col_dir);
+                                }
+                            }
                             if ql_for_sel.is_open() {
                                 if let Some(item) = w.active_pane().get_selected_item() {
                                     ql_for_sel.update_if_open(&item);
@@ -5766,6 +5815,7 @@ impl BranchesWindow {
 
         self.path_bar.widget().set_visible(self.show_path_bar.get());
         self.path_bar.update_path(path);
+        self.terminal_drawer.sync_to_branches_folder(path);
         self.sidebar.highlight_path(path);
         self.trash_banner_box
             .set_visible(crate::operations::is_in_trash_dir(path));
@@ -6212,8 +6262,7 @@ impl BranchesWindow {
         let bw_term = self.clone_ref();
         let act_term = gio::SimpleAction::new("open_terminal", None);
         act_term.connect_activate(move |_, _| {
-            let p = bw_term.active_pane().current_path();
-            crate::fs_backend::open_in_terminal(&p);
+            bw_term.toggle_terminal_drawer();
         });
         actions.add_action(&act_term);
 
@@ -6936,6 +6985,20 @@ impl BranchesWindow {
                 state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK);
             let is_shift = state.contains(gdk::ModifierType::SHIFT_MASK);
 
+            if is_ctrl
+                && !is_alt
+                && !is_shift
+                && !is_command
+                && matches!(keyval, gdk::Key::grave | gdk::Key::asciitilde)
+            {
+                bw.toggle_terminal_drawer();
+                return glib::Propagation::Stop;
+            }
+
+            if bw.terminal_drawer.is_focused() {
+                return glib::Propagation::Proceed;
+            }
+
             if bw.quick_look.is_open() {
                 if (is_ctrl || is_command)
                     && matches!(keyval, gdk::Key::c | gdk::Key::C)
@@ -7637,6 +7700,9 @@ impl BranchesWindow {
                 cfg.show_status_bar = next;
                 let _ = cfg.save();
             }
+            "toggle_terminal" => {
+                self.toggle_terminal_drawer();
+            }
             "toggle_split_view" => {
                 self.toggle_split_view();
             }
@@ -7717,6 +7783,11 @@ impl BranchesWindow {
         self.active_pane().show_malus_link();
         self.sync_active_tab_ui();
         self.publish_menu_state(false);
+    }
+
+    pub fn toggle_terminal_drawer(&self) {
+        let cwd = self.active_pane().current_path();
+        self.terminal_drawer.toggle(&cwd);
     }
 
     fn show_title_hierarchy_popover(&self, anchor: &GtkBox) {
@@ -8133,6 +8204,7 @@ impl BranchesWindow {
             sidebar: self.sidebar.clone(),
             path_bar: self.path_bar.clone(),
             status_bar: self.status_bar.clone(),
+            terminal_drawer: self.terminal_drawer.clone(),
             show_sidebar: self.show_sidebar.clone(),
             force_show_tab_bar: self.force_show_tab_bar.clone(),
             show_path_bar: self.show_path_bar.clone(),

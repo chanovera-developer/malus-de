@@ -3832,6 +3832,8 @@ pub struct BranchesConfig {
     pub spring_loaded_folders: bool,
     /// Retardo en milisegundos para abrir carpetas al arrastrar encima (default: 600 ms)
     pub spring_loaded_delay_ms: u32,
+    /// Altura persistida en píxeles del panel de terminal incrustada (120..=560)
+    pub terminal_drawer_height: u32,
 }
 
 impl Default for BranchesConfig {
@@ -3916,6 +3918,7 @@ impl Default for BranchesConfig {
             gallery_show_filename: false,
             spring_loaded_folders: true,
             spring_loaded_delay_ms: 600,
+            terminal_drawer_height: 240,
         }
     }
 }
