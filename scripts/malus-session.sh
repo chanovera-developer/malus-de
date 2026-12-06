@@ -11,6 +11,7 @@ fi
 # Aislar configuración de usuario de GNOME/GTK para Malus DE (macOS: botones a la izquierda)
 HOST_XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_CONFIG_HOME="$HOME/.config/malus-de"
+MALUS_LOCALE_PREF="system"
 if [ -f "$XDG_CONFIG_HOME/locale.toml" ]; then
     MALUS_LOCALE_PREF="$(grep -E '^[[:space:]]*language[[:space:]]*=' "$XDG_CONFIG_HOME/locale.toml" 2>/dev/null | head -n 1 | sed -E 's/.*=[[:space:]]*"?([^"[:space:]#]+)"?.*/\1/' || true)"
     case "$MALUS_LOCALE_PREF" in
@@ -54,34 +55,8 @@ if [ ! -f "$USER_DIRS_FILE" ] && [ -f "$HOST_USER_DIRS_FILE" ]; then
 fi
 touch "$USER_DIRS_FILE"
 
-USER_DIR_PATHS=()
-
-ensure_user_dir() {
-    key="$1"
-    default_dir="$2"
-    path="$(sed -n "s/^${key}=\"\\(.*\\)\"$/\\1/p" "$USER_DIRS_FILE" | head -n 1)"
-    if [ -z "$path" ]; then
-        printf '%s="$HOME/%s"\n' "$key" "$default_dir" >> "$USER_DIRS_FILE"
-        path="$HOME/$default_dir"
-    else
-        case "$path" in
-            '$HOME/'*) path="$HOME/${path#\$HOME/}" ;;
-            /*) ;;
-            *) return 0 ;;
-        esac
-    fi
-    mkdir -p "$path"
-    USER_DIR_PATHS+=("$path")
-}
-
-ensure_user_dir XDG_DESKTOP_DIR Escritorio
-ensure_user_dir XDG_DOWNLOAD_DIR Downloads
-ensure_user_dir XDG_TEMPLATES_DIR Templates
-ensure_user_dir XDG_PUBLICSHARE_DIR Public
-ensure_user_dir XDG_DOCUMENTS_DIR Documents
-ensure_user_dir XDG_MUSIC_DIR Music
-ensure_user_dir XDG_PICTURES_DIR Pictures
-ensure_user_dir XDG_VIDEOS_DIR Videos
+USER_DIRS_OUTPUT="$(python3 "$DIR/scripts/update_user_dirs.py" "$MALUS_LOCALE_PREF")"
+mapfile -t USER_DIR_PATHS <<< "$USER_DIRS_OUTPUT"
 
 # TODO: Revisar por qué Nautilus no muestra sus ubicaciones nativas en la sidebar,
 # más allá de los marcadores importados o añadidos aquí.

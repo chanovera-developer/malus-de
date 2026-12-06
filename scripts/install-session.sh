@@ -190,6 +190,9 @@ fi
 cp -f "$SCRIPT_DIR/malus-session" "/usr/local/bin/malus-session"
 chmod 755 "/usr/local/bin/malus-session"
 echo "   ✔ /usr/local/bin/malus-session"
+cp -f "$SCRIPT_DIR/update_user_dirs.py" "/usr/local/bin/malus-user-dirs"
+chmod 755 "/usr/local/bin/malus-user-dirs"
+echo "   ✔ /usr/local/bin/malus-user-dirs"
 
 # Instalar wrapper universal para editores Electron (Antigravity IDE, VS Code, etc.)
 if [ -f "$SCRIPT_DIR/malus-ide-wrapper" ]; then

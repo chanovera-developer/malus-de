@@ -221,7 +221,7 @@ datetime_tz_city = "Closest city"
 # Language & Region subpane
 malus_lang_section = "Malus DE Language"
 malus_lang_row = "Interface language"
-malus_lang_notice = "Changing the Malus DE language immediately updates the desktop shell, apps, and System Settings."
+malus_lang_notice = "Changing the Malus DE language immediately updates the desktop shell, apps, and System Settings. Standard user folder names follow the new language after you sign in again."
 locale_preferred_section = "Preferred Languages"
 locale_region = "Region"
 region_mx = "Mexico"

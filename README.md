@@ -64,6 +64,7 @@ curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/a
 - Efectos visuales GPU: esquinas squircle, sombra procedural, desenfoque Dual-Kawase y animaciones sincronizadas en un solo pase.
 - Canopy (buscador rápido), portapapeles, captura/grabación arrastrable con OCR (`Super + Shift + T`), fondo de escritorio y configuración nativa bilingüe (`es`/`en`).
 - Explorador de archivos nativo (**Branches**) con 4 vistas (Iconos, Lista, Columnas y Galería), pestañas, Split View, Quick Look Liquid Glass con **Texto en vivo (Live Text)** y servicios de sesión propios.
+- Los nombres de las carpetas personales XDG estándar siguen el idioma de la interfaz y se actualizan en el siguiente inicio de sesión tras cambiarlo desde **Ajustes → General → Idioma y región**; se conservan las ubicaciones personalizadas y las carpetas existentes si hay conflictos de nombre.
 
 ## Estado actual
 

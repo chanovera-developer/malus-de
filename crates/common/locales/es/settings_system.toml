@@ -221,7 +221,7 @@ datetime_tz_city = "Ciudad de la zona horaria"
 # Language & Region subpane
 malus_lang_section = "Idioma de Malus DE"
 malus_lang_row = "Idioma de la interfaz"
-malus_lang_notice = "Al cambiar el idioma de Malus DE se actualizarán inmediatamente el escritorio, las aplicaciones y Ajustes del Sistema."
+malus_lang_notice = "Al cambiar el idioma de Malus DE se actualizarán inmediatamente el escritorio, las aplicaciones y Ajustes del Sistema. Los nombres de las carpetas personales estándar seguirán el nuevo idioma al iniciar sesión de nuevo."
 locale_preferred_section = "Idiomas preferidos"
 locale_region = "Región"
 region_mx = "México"
