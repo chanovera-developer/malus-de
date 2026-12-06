@@ -5366,36 +5366,40 @@ pub fn run_drm() -> Result<()> {
                         ) in window_render_data.iter().rev()
                         {
                             for (popup_elems, popup_rect, popup_effects) in popups.iter().rev() {
+                                let win_popup_r = super::window_popup_corner_radius(
+                                    *popup_rect,
+                                    win_phys_r,
+                                    scale,
+                                );
                                 for elem in popup_elems {
                                     tracker_elements.push(MalusDrmElement::Wayland(elem));
                                 }
                                 if *popup_effects {
                                     if let Some(blur) = blur_pipeline.as_ref() {
                                         let menu_blur = crate::blur::BlurRenderElement::for_popup(
-                                    smithay::backend::renderer::element::Id::new(),
-                                    smithay::backend::renderer::utils::CommitCounter::default(),
-                                    blur.clone(),
-                                    *popup_rect,
-                                    popup_corner_radius.round(),
-                                    out_surface.size,
-                                );
+                                            smithay::backend::renderer::element::Id::new(),
+                                            smithay::backend::renderer::utils::CommitCounter::default(),
+                                            blur.clone(),
+                                            *popup_rect,
+                                            win_popup_r.round(),
+                                            out_surface.size,
+                                        );
                                         tracker_elements.push(MalusDrmElement::Blur(menu_blur));
+                                    }
+                                    if let Some(pipeline) = shadow_pipeline.as_ref() {
+                                        let menu_shadow = crate::shadow::MenuShadowRenderElement::new(
+                                            smithay::backend::renderer::element::Id::new(),
+                                            smithay::backend::renderer::utils::CommitCounter::default(),
+                                            pipeline.clone(),
+                                            *popup_rect,
+                                            win_popup_r,
+                                            scale,
+                                        );
+                                        tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
                                     }
                                 }
                             }
-                            if let Some(pipeline) = shadow_pipeline.as_ref() {
-                                for popup_rect in popup_shadow_rects {
-                                    let menu_shadow = crate::shadow::MenuShadowRenderElement::new(
-                                        smithay::backend::renderer::element::Id::new(),
-                                        smithay::backend::renderer::utils::CommitCounter::default(),
-                                        pipeline.clone(),
-                                        *popup_rect,
-                                        popup_corner_radius,
-                                        scale,
-                                    );
-                                    tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
-                                }
-                            }
+                            let _ = popup_shadow_rects;
 
                             if let Some(ssd) = ssd_elem {
                                 if *should_round && (*is_firefox || ssd_elem.is_some()) {
@@ -7330,28 +7334,9 @@ pub fn run_drm() -> Result<()> {
                                     });
                                 }
 
-                                // 3. Renderizar menús contextuales y popups de ventanas (siempre ENCIMA de las superficies de ventana)
-                                for (idx, (_, _, _, popup_shadow_rects, ..)) in
-                                    window_render_data.iter().enumerate()
-                                {
-                                    if app_switcher_deck_frame.is_some() || body_occluded[idx] {
-                                        continue;
-                                    }
-                                    if let Some(shadow) = shadow_pipeline.as_ref() {
-                                        for popup_rect in popup_shadow_rects {
-                                            let _ = frame.with_context(|gl| {
-                                                shadow.render_menu_shadow(
-                                                    gl,
-                                                    &projection,
-                                                    *popup_rect,
-                                                    menu_radius as f32,
-                                                    scale,
-                                                );
-                                            });
-                                        }
-                                    }
-                                }
-
+                                // 3. Renderizar menús contextuales y popups de ventanas en orden back-to-front
+                                // (cada popup dibuja su propia sombra justo antes de su blur y cuerpo para que
+                                // los submenús proyecten sombra sobre su menú padre y queden claramente por delante).
                                 for (idx, (_, _, popups, ..)) in
                                     window_render_data.iter().enumerate()
                                 {
@@ -7362,6 +7347,12 @@ pub fn run_drm() -> Result<()> {
                                         if !damage.iter().any(|d| d.overlaps(*popup_rect)) {
                                             continue;
                                         }
+                                        let popup_r = super::window_popup_corner_radius(
+                                            *popup_rect,
+                                            win_phys_r,
+                                            scale,
+                                        );
+                                        let popup_r_i32 = popup_r.round() as i32;
                                         if *popup_effects_enabled {
                                             if let Some(mut blur) =
                                                 blur_pipeline.as_ref().and_then(|b| b.lock().ok())
@@ -7378,14 +7369,27 @@ pub fn run_drm() -> Result<()> {
                                                         &projection,
                                                         out_surface.size,
                                                         *popup_rect,
-                                                        menu_radius as f32,
+                                                        popup_r,
+                                                    );
+                                                });
+                                            }
+                                            if let Some(shadow) = shadow_pipeline.as_ref() {
+                                                let _ = frame.with_context(|gl| {
+                                                    shadow.render_menu_shadow(
+                                                        gl,
+                                                        &projection,
+                                                        *popup_rect,
+                                                        popup_r,
+                                                        scale,
                                                     );
                                                 });
                                             }
                                         }
 
                                         for elem in popup_elems.iter().rev() {
-                                            if *popup_effects_enabled {
+                                            let apply_clip =
+                                                *popup_effects_enabled && popup_r_i32 > 0;
+                                            if apply_clip {
                                                 if let Some(shader) =
                                                     window_squircle_shader.as_ref()
                                                 {
@@ -7397,7 +7401,7 @@ pub fn run_drm() -> Result<()> {
                                                         elem_geo.size,
                                                         popup_rect.loc - elem_geo.loc,
                                                         popup_rect.size,
-                                                        menu_radius,
+                                                        popup_r_i32,
                                                     );
                                                 }
                                             }
@@ -7407,7 +7411,7 @@ pub fn run_drm() -> Result<()> {
                                                 std::slice::from_ref(elem),
                                                 damage,
                                             );
-                                            if *popup_effects_enabled {
+                                            if apply_clip {
                                                 frame.clear_tex_program_override();
                                             }
                                         }
@@ -7421,7 +7425,7 @@ pub fn run_drm() -> Result<()> {
                                                         &projection,
                                                         out_surface.size,
                                                         *popup_rect,
-                                                        menu_radius as f32,
+                                                        popup_r,
                                                         4.2,
                                                         scale,
                                                         is_dark_theme,

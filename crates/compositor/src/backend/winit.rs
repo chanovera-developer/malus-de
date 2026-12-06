@@ -2671,37 +2671,19 @@ pub fn run_winit() -> Result<()> {
                             });
                         }
 
-                        // 3. Renderizar menús contextuales y popups de ventanas (siempre ENCIMA de las superficies de ventana)
+                        // 3. Renderizar menús contextuales y popups de ventanas en orden back-to-front
+                        // con su propia sombra antes de cada popup para que los submenús queden por delante.
                         let menu_radius = super::POPUP_MENU_CORNER_RADIUS_LOGICAL.round() as i32;
-                        for (idx, (_, _, _, popup_shadow_rects, _, is_active, ..)) in
+                        for (idx, (_, _, popups, ..)) in
                             window_render_data.iter().enumerate()
                         {
                             if app_switcher_deck_frame.is_some() || body_occluded[idx] {
                                 continue;
                             }
-                            if let (Some(radius), Some(shadow)) =
-                                (win_phys_r, shadow_pipeline.as_ref())
-                            {
-                                for popup_rect in popup_shadow_rects {
-                                    let _ = frame.with_context(|gl| {
-                                        shadow.render_shadow(
-                                            gl,
-                                            &projection,
-                                            *popup_rect,
-                                            radius as f32,
-                                            *is_active,
-                                            1.0,
-                                        );
-                                    });
-                                }
-                            }
-                        }
-
-                        for (idx, (_, _, popups, ..)) in window_render_data.iter().enumerate() {
-                            if app_switcher_deck_frame.is_some() || body_occluded[idx] {
-                                continue;
-                            }
                             for (popup_elems, popup_rect, popup_effects_enabled) in popups {
+                                let popup_r =
+                                    super::window_popup_corner_radius(*popup_rect, win_phys_r, 1.0);
+                                let popup_r_i32 = popup_r.round() as i32;
                                 if *popup_effects_enabled {
                                     if let Some(blur) = blur_pipeline.as_mut() {
                                         let _ = frame.with_context(|gl| {
@@ -2710,14 +2692,26 @@ pub fn run_winit() -> Result<()> {
                                                 &projection,
                                                 size,
                                                 *popup_rect,
-                                                menu_radius as f32,
+                                                popup_r,
+                                            );
+                                        });
+                                    }
+                                    if let Some(shadow) = shadow_pipeline.as_ref() {
+                                        let _ = frame.with_context(|gl| {
+                                            shadow.render_menu_shadow(
+                                                gl,
+                                                &projection,
+                                                *popup_rect,
+                                                popup_r,
+                                                1.0,
                                             );
                                         });
                                     }
                                 }
 
                                 for elem in popup_elems.iter().rev() {
-                                    if *popup_effects_enabled {
+                                    let apply_clip = *popup_effects_enabled && popup_r_i32 > 0;
+                                    if apply_clip {
                                         if let Some(shader) = window_squircle_shader.as_ref() {
                                             let elem_geo = elem.geometry(Scale::from(1.0));
                                             shader.apply_clip_to_frame(
@@ -2725,7 +2719,7 @@ pub fn run_winit() -> Result<()> {
                                                 elem_geo.size,
                                                 popup_rect.loc - elem_geo.loc,
                                                 popup_rect.size,
-                                                menu_radius,
+                                                popup_r_i32,
                                             );
                                         }
                                     }
@@ -2735,7 +2729,7 @@ pub fn run_winit() -> Result<()> {
                                         std::slice::from_ref(elem),
                                         &[damage],
                                     );
-                                    if *popup_effects_enabled {
+                                    if apply_clip {
                                         frame.clear_tex_program_override();
                                     }
                                 }
@@ -2747,7 +2741,7 @@ pub fn run_winit() -> Result<()> {
                                                 &projection,
                                                 size,
                                                 *popup_rect,
-                                                menu_radius as f32,
+                                                popup_r,
                                                 4.2,
                                                 1.0,
                                                 is_dark_theme,

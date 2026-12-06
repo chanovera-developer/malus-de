@@ -3675,9 +3675,30 @@ impl MalusState {
         }
     }
 
+    /// Indica si `popup` es una hoja modal persistente anclada a una ventana (como
+    /// «Personalizar barra de herramientas…» en Branches) que no debe cerrarse automáticamente
+    /// al hacer clic fuera de ella, sino únicamente cuando la propia aplicación la cierra.
+    fn is_persistent_modal_sheet_popup(&self, popup: &PopupSurface) -> bool {
+        let geo = popup.with_pending_state(|s| s.geometry);
+        if geo.size.w < crate::backend::WINDOW_MODAL_SHEET_POPUP_MIN_WIDTH_LOGICAL as i32 {
+            return false;
+        }
+        let kind = PopupKind::Xdg(popup.clone());
+        let is_top_level_popup = crate::backend::popup_nesting_depth(&kind) == 0;
+        let root_is_window = find_popup_root_surface(&kind)
+            .is_ok_and(|root| self.window_for_surface(&root).is_some());
+        is_top_level_popup && root_is_window
+    }
+
     pub fn dismiss_all_popups(&mut self) {
+        let has_persistent_sheet = self
+            .active_popups
+            .iter()
+            .any(|p| self.is_persistent_modal_sheet_popup(p));
         if let Some(mut grab) = self.popup_grab.take() {
-            let _ = grab.ungrab(smithay::desktop::PopupUngrabStrategy::All);
+            if !has_persistent_sheet {
+                let _ = grab.ungrab(smithay::desktop::PopupUngrabStrategy::All);
+            }
         }
         if self.active_popups.is_empty() {
             return;
@@ -3686,17 +3707,22 @@ impl MalusState {
         let closing_in_grace = self
             .dock_folder_popup_closing
             .is_some_and(|(start, dur)| start.elapsed() < dur + Duration::from_millis(120));
-        let mut keep_for_animated_close: Vec<PopupSurface> = Vec::new();
+        let mut keep_popups: Vec<PopupSurface> = Vec::new();
         let mut notify_dock_folder_close = false;
         let mut force_notify_dock_cleanup = false;
-        for popup in self.active_popups.drain(..).rev() {
+        let active = std::mem::take(&mut self.active_popups);
+        for popup in active.into_iter().rev() {
+            if self.is_persistent_modal_sheet_popup(&popup) {
+                keep_popups.push(popup);
+                continue;
+            }
             let is_dock_popup = find_popup_root_surface(&PopupKind::Xdg(popup.clone()))
                 .is_ok_and(|root| self.dock_layer_surfaces.iter().any(|s| s == &root));
             if is_dock_popup && (self.dock_folder_popup_open || closing_in_grace) {
                 if self.dock_folder_popup_open {
                     notify_dock_folder_close = true;
                 }
-                keep_for_animated_close.push(popup);
+                keep_popups.push(popup);
                 continue;
             }
             if is_dock_popup && self.dock_folder_popup_closing.is_some() {
@@ -3719,8 +3745,8 @@ impl MalusState {
             self.ipc_broadcaster
                 .broadcast(&IpcMessage::DismissDockFolderPopup);
         }
-        keep_for_animated_close.reverse();
-        self.active_popups = keep_for_animated_close;
+        keep_popups.reverse();
+        self.active_popups = keep_popups;
         self.popups.cleanup();
     }
 

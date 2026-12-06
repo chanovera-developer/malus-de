@@ -20,6 +20,26 @@ pub(super) const DOCK_FOLDER_GRID_CORNER_RADIUS_LOGICAL: f64 = 56.0;
 pub(super) const DOCK_FOLDER_GRID_MIN_WIDTH_LOGICAL: f64 = 340.0;
 /// Radio squircle lógico (en píxeles 1x, n=4.2) para los submenús laterales del Dock (ej. «Opciones ›»).
 pub(super) const DOCK_SUBMENU_CORNER_RADIUS_LOGICAL: f64 = 16.0;
+/// Ancho lógico mínimo a partir del cual un popup de ventana se trata como hoja modal
+/// (p. ej. «Personalizar barra de herramientas…» en Branches) cuyo radio squircle se
+/// sincroniza con el `window_corner_radius` de su ventana padre.
+pub(super) const WINDOW_MODAL_SHEET_POPUP_MIN_WIDTH_LOGICAL: f64 = 520.0;
+
+pub(super) fn window_popup_corner_radius(
+    popup_rect: Rectangle<i32, Physical>,
+    win_phys_r: Option<i32>,
+    scale: f64,
+) -> f32 {
+    let scale = scale.max(1.0);
+    let logical_w = popup_rect.size.w as f64 / scale;
+    let base = if logical_w >= WINDOW_MODAL_SHEET_POPUP_MIN_WIDTH_LOGICAL {
+        win_phys_r.unwrap_or(0) as f32
+    } else {
+        (POPUP_MENU_CORNER_RADIUS_LOGICAL * scale) as f32
+    };
+    base.min(popup_rect.size.w as f32 * 0.5)
+        .min(popup_rect.size.h as f32 * 0.5)
+}
 
 pub(super) fn dock_popover_corner_radius(
     blur_rect: Rectangle<i32, Physical>,
@@ -812,5 +832,18 @@ mod tests {
             ordered,
             vec![("a", 0), ("b", 0), ("a_sub", 1), ("b_sub", 1)]
         );
+    }
+
+    #[test]
+    fn window_popup_corner_radius_syncs_wide_modal_sheets_with_parent_window() {
+        let menu = Rectangle::new((0, 0).into(), (240, 320).into());
+        assert_eq!(window_popup_corner_radius(menu, Some(32), 1.0), 20.0);
+        assert_eq!(window_popup_corner_radius(menu, None, 1.0), 20.0);
+
+        let sheet = Rectangle::new((0, 0).into(), (720, 460).into());
+        assert_eq!(window_popup_corner_radius(sheet, Some(32), 1.0), 32.0);
+        let sheet_hidpi = Rectangle::new((0, 0).into(), (1080, 690).into());
+        assert_eq!(window_popup_corner_radius(sheet_hidpi, Some(48), 1.5), 48.0);
+        assert_eq!(window_popup_corner_radius(sheet, None, 1.0), 0.0);
     }
 }
