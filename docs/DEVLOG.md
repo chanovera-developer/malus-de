@@ -4,6 +4,33 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-06] — Motor Nativo LocalSend v2.1 en Malus Link (Sin Cortar Wi-Fi) y Paridad macOS Tahoe Finder en Branches
+
+Se incorpora el protocolo abierto **LocalSend v2.1** 100 % en Rust dentro de `malus-de-link` como transporte principal sobre Wi-Fi/Ethernet (dejando AirDrop/AWDL como compatibilidad opcional para no desconectar el Wi-Fi), junto con la vista integrada de **Malus Link** y un paquete completo de paridad macOS Tahoe Finder en **Branches**.
+
+### Cambios Clave
+- **Malus Link — Protocolo LocalSend v2.1 nativo ([`crates/link/src/localsend.rs`](../crates/link/src/localsend.rs), [`crates/link/src/main.rs`](../crates/link/src/main.rs))**:
+  - Descubrimiento automático vía **UDP Multicast** (`224.0.0.167:53317`) con `SO_REUSEADDR` y registro recíproco (`POST /api/localsend/v2/register`), interoperable con otros equipos Malus DE, Linux, Windows, macOS, Android e iOS con LocalSend.
+  - Servidor y cliente dual **HTTPS/HTTP** en el puerto `53317` usando TLS nativo de GIO/GnuTLS con certificado autofirmado y huella SHA-256 persistentes (`~/.local/share/malus-de/link/`), detectando automáticamente clientes TLS (`0x16`) y HTTP plano en el mismo puerto.
+  - Implementación completa de `/api/localsend/v2/{info,register,prepare-upload,upload,cancel}` con transferencia en *streaming* (bloques de 64 KB, `Content-Length` y `Transfer-Encoding: chunked`), saneamiento de nombres contra *path traversal* y guardado sin sobrescritura en `~/Descargas` / `~/Downloads`.
+  - Visibilidad unificada (*Todos*, *Solo contactos* con lista persistente `trusted_peers.json`, y *Nadie* que rechaza recepciones con `403` permitiendo igualmente descubrir y enviar).
+  - Compatibilidad **Apple AirDrop (AWDL/`owly`)** desacoplada mediante `GetAwdlEnabled` / `SetAwdlEnabled` (desactivada por defecto para preservar la conexión Wi-Fi) y conmutador dedicado en el Centro de Control y bandeja superior ([`status_tray.rs`](../crates/top-bar/src/ui/status_tray.rs), [`control_center.rs`](../crates/top-bar/src/ui/control_center.rs)).
+- **Branches — Vista integrada de Malus Link ([`crates/branches/src/malus_link_view.rs`](../crates/branches/src/malus_link_view.rs), [`folder_pane.rs`](../crates/branches/src/folder_pane.rs), [`sidebar.rs`](../crates/branches/src/sidebar.rs), [`app_window.rs`](../crates/branches/src/app_window.rs))**:
+  - Vista integrada `VirtualFolder::MalusLink` estilo AirDrop de macOS Finder: cabecera de identidad con avatar circular (AccountsService / `~/.face` / iniciales), insignia azul de Malus Link y nombre completo GECOS, área central de descubrimiento con *Drag & Drop* y clic para enviar archivos, y pie con selector de visibilidad sincronizado por D-Bus.
+  - Accesible desde la barra lateral (*Ubicaciones → Malus Link*), el menú global *Ir → Malus Link* (`⇧⌘R`) y el botón de herramienta sin selección, atenuando controles no aplicables en la barra de herramientas.
+- **Branches — Diseño Tahoe y Paridad macOS Finder ([`crates/branches/src/`](../crates/branches/src/), [`branches.css`](../crates/branches/src/styles/branches.css), [`view_options.rs`](../crates/branches/src/view_options.rs), [`toolbar_customizer.rs`](../crates/branches/src/toolbar_customizer.rs))**:
+  - **Barra lateral translúcida y secciones colapsables**: desplazamiento horizontal del contenido bajo vidrio esmerilado (`BranchesSplitBox` + `set_sidebar_inset`), secciones colapsables con chevron animado en *hover* y `Revealer`, y altura compacta preservada.
+  - **Opciones de visualización y Personalización de barra**: inspector flotante animado (`GtkStack` + `interpolate_size`), miniaturas de fondo de pantalla en vivo, limpieza de reglas CSS huérfanas y enlace completo de todas las preferencias de `BranchesConfig` (`crates/common/src/config.rs`).
+  - **Navegación y vistas avanzadas**: árbol desplegable animado en Vista como lista (`›`/`⌄` + `Revealer` + sincronización de cebreado + menú contextual de columnas), redimensionado manual de columnas Miller con `Alt` y doble clic autoajuste, vista dedicada **«Todas las etiquetas…»**, **Carpetas inteligentes guardables** en SQLite (`smart_folders`), **carpetas *spring-loaded*** al arrastrar, icono proxy arrastrable y menú jerárquico en el título de la ventana, y menú contextual en la barra de ruta.
+  - **Acciones rápidas y gestión de ventanas 100 % Rust**: *Mostrar original* para enlaces simbólicos, *Fusionar todas las ventanas*, *Crear PDF* (generador PDF 1.4 puro en Rust) y *Convertir imagen…* (PNG/JPEG/WebP con escalado).
+
+### Verificación
+- `cargo test -p malus-de-link`: **10 passed, 0 failed** (incluyendo transferencia *end-to-end* por HTTP y HTTPS/TLS de 128 KB verificada byte a byte).
+- `cargo test -p malus-de-branches` (suite headless): **41 passed, 0 failed**.
+- `cargo build --release -p malus-de-link -p malus-de-branches -p malus-de-top-bar`: 0 warnings.
+
+---
+
 ## [2026-11-20] — Enlace Global en Vivo de «Liquid Glass» con Menús, Branches, Ajustes, Dock y Canopy
 
 Se enlaza el deslizador de transparencia **Liquid Glass** de `Ajustes → Aspecto` (`~/.config/malus-de/appearance-settings.toml`) con todas las superficies translúcidas del entorno de escritorio y el mensaje IPC `IpcMessage::LiquidGlassOpacityChanged`.
