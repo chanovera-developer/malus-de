@@ -1944,6 +1944,41 @@ fn create_link_tray_button() -> MenuButton {
     actions_row.append(&send_btn);
     popover_box.append(&actions_row);
 
+    // Conmutador opcional de compatibilidad Apple AirDrop (AWDL)
+    let awdl_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
+        .margin_top(4)
+        .build();
+    let awdl_text = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(1)
+        .hexpand(true)
+        .build();
+    awdl_text.append(
+        &Label::builder()
+            .label(t("tray.airdrop_awdl_toggle"))
+            .css_classes(["cc-item-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    awdl_text.append(
+        &Label::builder()
+            .label(t("tray.airdrop_awdl_toggle_sub"))
+            .css_classes(["cc-item-subtitle"])
+            .xalign(0.0)
+            .wrap(true)
+            .build(),
+    );
+    let awdl_switch = gtk4::Switch::builder()
+        .valign(Align::Center)
+        .active(false)
+        .build();
+    awdl_row.append(&awdl_text);
+    awdl_row.append(&awdl_switch);
+    popover_box.append(&awdl_row);
+    let syncing_awdl = Rc::new(Cell::new(false));
+
     // Footer
     let sep = Separator::new(Orientation::Horizontal);
     let down_btn = Button::builder()
@@ -2045,15 +2080,25 @@ fn create_link_tray_button() -> MenuButton {
         let st_lbl = status_lbl.clone();
         let pb = peers_box.clone();
         let pop_r = popover.clone();
+        let awdl_sw = awdl_switch.clone();
+        let sync_awdl = syncing_awdl.clone();
         Rc::new(move || {
             let u = u_mode.clone();
             let s = st_lbl.clone();
             let p = pb.clone();
             let pop_inner = pop_r.clone();
+            let sw = awdl_sw.clone();
+            let sync_flag = sync_awdl.clone();
             glib::MainContext::default().spawn_local(async move {
                 if let Some(v) = get_airdrop_status_json_dbus().await {
                     let mode = v["mode"].as_str().unwrap_or("off");
                     u(mode);
+                    let awdl_on = v["awdl_enabled"].as_bool().unwrap_or(false);
+                    if sw.is_active() != awdl_on {
+                        sync_flag.set(true);
+                        sw.set_active(awdl_on);
+                        sync_flag.set(false);
+                    }
                     s.set_label(&format_airdrop_status_text(&v));
                     let peers: Vec<(String, String, String)> = v["peers"]
                         .as_array()
@@ -2094,12 +2139,41 @@ fn create_link_tray_button() -> MenuButton {
         set_link_mode_dbus_and_refresh("contacts", ref_cont.clone());
     });
 
+    {
+        let sync_awdl = syncing_awdl.clone();
+        let ref_awdl = refresh_status.clone();
+        awdl_switch.connect_state_set(move |_, enabled| {
+            if sync_awdl.get() {
+                return glib::Propagation::Proceed;
+            }
+            let r = ref_awdl.clone();
+            glib::MainContext::default().spawn_local(async move {
+                if let Ok(conn) = zbus::Connection::session().await {
+                    let _ = conn
+                        .call_method(
+                            Some("org.malus_de.Link"),
+                            "/org/malus_de/Link",
+                            Some("org.malus_de.Link"),
+                            "SetAwdlEnabled",
+                            &(enabled,),
+                        )
+                        .await;
+                }
+                r();
+            });
+            glib::Propagation::Proceed
+        });
+    }
+
     let u_every = update_ui_mode.clone();
     let ref_every = refresh_status.clone();
     let st_every = status_lbl.clone();
+    let sw_every = awdl_switch.clone();
     row_everyone.connect_clicked(move |_| {
         u_every("everyone");
-        st_every.set_label(t("tray.airdrop_starting_radio"));
+        if sw_every.is_active() {
+            st_every.set_label(t("tray.airdrop_starting_radio"));
+        }
         set_link_mode_dbus_and_refresh("everyone", ref_every.clone());
     });
 
@@ -2136,6 +2210,19 @@ fn format_airdrop_status_text(v: &serde_json::Value) -> String {
         }
     }
     match radio_state {
+        "localsend_active" => {
+            let name = v["device_name"].as_str().unwrap_or("Malus DE");
+            let port = v["localsend_port"].as_u64().unwrap_or(53317).to_string();
+            tf(
+                "tray.airdrop_status_localsend_active",
+                &[("name", name), ("port", &port)],
+            )
+        }
+        "localsend_contacts" => {
+            let name = v["device_name"].as_str().unwrap_or("Malus DE");
+            tf("tray.airdrop_status_localsend_contacts", &[("name", name)])
+        }
+        "localsend_off" => t("tray.airdrop_status_localsend_off").to_string(),
         "starting" => tf("tray.airdrop_status_starting", &[("station", station)]),
         "active" => {
             let name = v["device_name"].as_str().unwrap_or("Malus DE");
@@ -2187,6 +2274,8 @@ fn populate_airdrop_peers_list(
     for (id, name, addr) in peers {
         let subtitle = if addr.is_empty() {
             t("tray.airdrop_send_via").to_string()
+        } else if addr.starts_with("LocalSend") {
+            addr.clone()
         } else {
             format!("AWDL · {}", addr)
         };

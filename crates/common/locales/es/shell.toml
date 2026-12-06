@@ -314,6 +314,14 @@ err_awdl0_link_local = "La interfaz awdl0 no obtuvo dirección IPv6 link-local a
 notif_received_title = "AirDrop recibido"
 notif_received_body = "'{file}' guardado en {dir}"
 apple_device_addr = "Dispositivo Apple ({addr})"
+localsend_sending_title = "Malus Link: enviando"
+localsend_sending_body = "Enviando '{label}' a {target}…"
+localsend_sent_title = "Malus Link: enviado"
+localsend_sent_ok = "'{label}' enviado a {target} por LocalSend."
+localsend_received_title = "Malus Link de {sender}"
+localsend_err_rejected = "{target} rechazó la transferencia."
+localsend_err_busy = "{target} está ocupado con otra transferencia."
+localsend_err_peer_not_found = "No se encontró ningún equipo LocalSend cercano."
 
 [canopy]
 app_name = "Canopy"

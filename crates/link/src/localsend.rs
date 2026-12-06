@@ -1,0 +1,1954 @@
+use crate::airdrop::{notify_airdrop, AirDropMode};
+use gio::prelude::*;
+use malus_de_common::i18n::{t, tf};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::os::fd::IntoRawFd;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tracing::{info, warn};
+
+pub const LOCALSEND_MULTICAST_V4: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
+pub const LOCALSEND_DEFAULT_PORT: u16 = 53317;
+pub const LOCALSEND_PROTOCOL_VERSION: &str = "2.1";
+pub const LOCALSEND_PEER_PREFIX: &str = "localsend:";
+const PEER_TTL_SECS: u64 = 55;
+const SESSION_TTL_SECS: u64 = 1800;
+
+fn default_version() -> String {
+    LOCALSEND_PROTOCOL_VERSION.to_string()
+}
+
+fn default_port() -> u16 {
+    LOCALSEND_DEFAULT_PORT
+}
+
+fn default_protocol() -> String {
+    "https".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnouncementDto {
+    pub alias: String,
+    #[serde(default = "default_version")]
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_type: Option<String>,
+    pub fingerprint: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
+    #[serde(default)]
+    pub download: bool,
+    #[serde(default)]
+    pub announce: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InfoResponseDto {
+    pub alias: String,
+    pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_type: Option<String>,
+    pub fingerprint: String,
+    pub download: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDto {
+    pub id: String,
+    pub file_name: String,
+    pub size: u64,
+    pub file_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareUploadRequest {
+    pub info: AnnouncementDto,
+    pub files: HashMap<String, FileDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareUploadResponse {
+    pub session_id: String,
+    pub files: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalSendPeer {
+    pub id: String,
+    pub fingerprint: String,
+    pub alias: String,
+    pub device_model: String,
+    pub device_type: String,
+    pub ip: IpAddr,
+    pub port: u16,
+    pub protocol: String,
+    pub last_seen: Instant,
+}
+
+impl LocalSendPeer {
+    pub fn display_subtitle(&self) -> String {
+        let model = if !self.device_model.is_empty() {
+            self.device_model.as_str()
+        } else if !self.device_type.is_empty() {
+            self.device_type.as_str()
+        } else {
+            "LocalSend"
+        };
+        format!("LocalSend · {}", model)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PendingFile {
+    file_name: String,
+    token: String,
+    received: bool,
+}
+
+#[derive(Debug, Clone)]
+struct IncomingSession {
+    sender_alias: String,
+    created_at: Instant,
+    files: HashMap<String, PendingFile>,
+}
+
+struct LocalSendShared {
+    mode: AirDropMode,
+    alias: String,
+    device_model: String,
+    fingerprint: String,
+    port: u16,
+    protocol: String,
+    downloads_dir: PathBuf,
+    cert_path: Option<PathBuf>,
+    key_path: Option<PathBuf>,
+    peers: HashMap<String, LocalSendPeer>,
+    sessions: HashMap<String, IncomingSession>,
+    trusted_fingerprints: HashSet<String>,
+    last_received_files: Vec<String>,
+    last_error: Option<String>,
+}
+
+pub struct LocalSendEngine {
+    shared: Arc<Mutex<LocalSendShared>>,
+    running: Arc<AtomicBool>,
+}
+
+impl LocalSendEngine {
+    pub fn start(
+        alias: String,
+        downloads_dir: PathBuf,
+        running: Arc<AtomicBool>,
+    ) -> Arc<Self> {
+        let _ = fs::create_dir_all(&downloads_dir);
+        let data_dir = resolve_link_data_dir();
+        let _ = fs::create_dir_all(&data_dir);
+
+        let (fingerprint, cert_path, key_path, protocol) = ensure_tls_identity(&data_dir);
+        let trusted_fingerprints = load_trusted_peers(&data_dir);
+
+        // Bind del servidor TCP LocalSend (53317 o puerto efímero si ya está ocupado)
+        let listener = TcpListener::bind(("0.0.0.0", LOCALSEND_DEFAULT_PORT))
+            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)));
+        let (listener_opt, bound_port) = match listener {
+            Ok(l) => {
+                let p = l
+                    .local_addr()
+                    .map(|a| a.port())
+                    .unwrap_or(LOCALSEND_DEFAULT_PORT);
+                let _ = l.set_nonblocking(true);
+                (Some(l), p)
+            }
+            Err(err) => {
+                warn!("⚠️ [LocalSend] No se pudo abrir servidor TCP: {}", err);
+                (None, LOCALSEND_DEFAULT_PORT)
+            }
+        };
+
+        let shared = Arc::new(Mutex::new(LocalSendShared {
+            mode: AirDropMode::Everyone,
+            alias,
+            device_model: "Malus DE".to_string(),
+            fingerprint: fingerprint.clone(),
+            port: bound_port,
+            protocol: protocol.clone(),
+            downloads_dir,
+            cert_path,
+            key_path,
+            peers: HashMap::new(),
+            sessions: HashMap::new(),
+            trusted_fingerprints,
+            last_received_files: Vec::new(),
+            last_error: None,
+        }));
+
+        let engine = Arc::new(Self {
+            shared: Arc::clone(&shared),
+            running: Arc::clone(&running),
+        });
+
+        info!(
+            "📡 [LocalSend] Motor v{} iniciado en {}://0.0.0.0:{} (fingerprint={}…)",
+            LOCALSEND_PROTOCOL_VERSION,
+            protocol,
+            bound_port,
+            &fingerprint[..fingerprint.len().min(12)]
+        );
+
+        // 1. Hilo servidor HTTP/HTTPS (acepta ambos protocolos en el mismo puerto)
+        if let Some(tcp_listener) = listener_opt {
+            let shared_srv = Arc::clone(&shared);
+            let run_srv = Arc::clone(&running);
+            std::thread::spawn(move || {
+                run_http_server(tcp_listener, shared_srv, run_srv);
+            });
+        }
+
+        // 2. Hilo escucha UDP Multicast 224.0.0.167:53317
+        {
+            let shared_mcast = Arc::clone(&shared);
+            let run_mcast = Arc::clone(&running);
+            std::thread::spawn(move || {
+                run_multicast_listener(shared_mcast, run_mcast);
+            });
+        }
+
+        // 3. Hilo anunciador periódico y limpieza de pares expirados
+        {
+            let shared_ann = Arc::clone(&shared);
+            let run_ann = Arc::clone(&running);
+            std::thread::spawn(move || {
+                // Anuncio inicial rápido
+                std::thread::sleep(Duration::from_millis(350));
+                send_multicast_announcement(&shared_ann, true, false);
+                let mut tick: u64 = 0;
+                while run_ann.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_secs(2));
+                    tick = tick.wrapping_add(1);
+                    prune_stale_state(&shared_ann);
+                    if tick % 6 == 0 {
+                        let visible = {
+                            let st = shared_ann.lock().unwrap();
+                            st.mode != AirDropMode::Off
+                        };
+                        if visible {
+                            send_multicast_announcement(&shared_ann, true, false);
+                        }
+                    }
+                }
+            });
+        }
+
+        engine
+    }
+
+    pub fn mode(&self) -> AirDropMode {
+        self.shared.lock().unwrap().mode
+    }
+
+    pub fn set_mode(&self, mode: AirDropMode) {
+        {
+            let mut st = self.shared.lock().unwrap();
+            st.mode = mode;
+            st.last_error = None;
+        }
+        if mode != AirDropMode::Off {
+            let shared_ref = Arc::clone(&self.shared);
+            std::thread::spawn(move || {
+                send_multicast_announcement(&shared_ref, true, false);
+            });
+        }
+    }
+
+    pub fn port(&self) -> u16 {
+        self.shared.lock().unwrap().port
+    }
+
+    pub fn protocol(&self) -> String {
+        self.shared.lock().unwrap().protocol.clone()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    pub fn peers(&self) -> Vec<LocalSendPeer> {
+        prune_stale_state(&self.shared);
+        let st = self.shared.lock().unwrap();
+        let mut list: Vec<LocalSendPeer> = st.peers.values().cloned().collect();
+        list.sort_by(|a, b| a.alias.to_lowercase().cmp(&b.alias.to_lowercase()));
+        list
+    }
+
+    pub fn last_received_files(&self) -> Vec<String> {
+        self.shared.lock().unwrap().last_received_files.clone()
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.shared.lock().unwrap().last_error.clone()
+    }
+
+    /// Envía un anuncio multicast de descubrimiento (incluso si estamos en modo Off,
+    /// para descubrir otros equipos que sí están visibles) y espera brevemente respuestas.
+    pub fn scan_peers(&self, wait_seconds: u32) -> Vec<LocalSendPeer> {
+        send_multicast_announcement(&self.shared, true, true);
+        let wait_ms = (wait_seconds.clamp(1, 5) as u64) * 450;
+        let step = 150;
+        let mut waited = 0;
+        while waited < wait_ms && self.running.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(step));
+            waited += step;
+            if waited == 450 {
+                send_multicast_announcement(&self.shared, true, true);
+            }
+        }
+        self.peers()
+    }
+
+    pub fn has_peer(&self, target_id: &str) -> bool {
+        let st = self.shared.lock().unwrap();
+        st.peers.contains_key(target_id)
+    }
+
+    pub fn send_file(&self, target_id: &str, file_path: &str) -> Result<String, String> {
+        let path = PathBuf::from(file_path);
+        if !path.is_file() {
+            return Err(tf("link.err_file_missing", &[("path", file_path)]));
+        }
+
+        let peer = self.resolve_target_peer(target_id)?;
+        let our_info = build_our_announcement(&self.shared, false);
+
+        // Al enviar explícitamente a un equipo, lo marcamos como confiable para "Solo contactos"
+        self.mark_peer_trusted(&peer.fingerprint);
+
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
+        let file_size = meta.len();
+        let mime = guess_mime_type(&path);
+        let file_id = random_hex(12);
+
+        let mut files_map = HashMap::new();
+        files_map.insert(
+            file_id.clone(),
+            FileDto {
+                id: file_id.clone(),
+                file_name: file_name.clone(),
+                size: file_size,
+                file_type: mime,
+                sha256: None,
+                preview: None,
+            },
+        );
+
+        let prep_req = PrepareUploadRequest {
+            info: our_info,
+            files: files_map,
+        };
+        let prep_body = serde_json::to_vec(&prep_req).map_err(|e| e.to_string())?;
+
+        info!(
+            "📤 [LocalSend] Preparando envío de '{}' ({} B) hacia '{}' ({}://{}:{})",
+            file_name, file_size, peer.alias, peer.protocol, peer.ip, peer.port
+        );
+        notify_airdrop(
+            t("link.localsend_sending_title"),
+            &tf(
+                "link.localsend_sending_body",
+                &[("label", &file_name), ("target", &peer.alias)],
+            ),
+        );
+
+        let (status, resp_body) = http_post_json(
+            peer.ip,
+            peer.port,
+            &peer.protocol,
+            "/api/localsend/v2/prepare-upload",
+            &prep_body,
+        )?;
+
+        if status == 204 {
+            let msg = tf(
+                "link.localsend_sent_ok",
+                &[("label", &file_name), ("target", &peer.alias)],
+            );
+            notify_airdrop(t("link.localsend_sent_title"), &msg);
+            return Ok(msg);
+        }
+        if status == 403 {
+            return Err(tf(
+                "link.localsend_err_rejected",
+                &[("target", &peer.alias)],
+            ));
+        }
+        if status == 409 {
+            return Err(tf("link.localsend_err_busy", &[("target", &peer.alias)]));
+        }
+        if status < 200 || status >= 300 {
+            return Err(format!(
+                "LocalSend prepare-upload HTTP {} ({})",
+                status,
+                String::from_utf8_lossy(&resp_body).trim()
+            ));
+        }
+
+        let prep_resp: PrepareUploadResponse =
+            serde_json::from_slice(&resp_body).map_err(|e| {
+                format!("Respuesta prepare-upload inválida: {}", e)
+            })?;
+
+        let Some(token) = prep_resp.files.get(&file_id) else {
+            // El receptor omitió este archivo (por ejemplo ya aceptado/saltado)
+            let msg = tf(
+                "link.localsend_sent_ok",
+                &[("label", &file_name), ("target", &peer.alias)],
+            );
+            return Ok(msg);
+        };
+
+        let upload_path = format!(
+            "/api/localsend/v2/upload?sessionId={}&fileId={}&token={}",
+            url_encode(&prep_resp.session_id),
+            url_encode(&file_id),
+            url_encode(token),
+        );
+
+        let (up_status, up_body) = http_post_file_stream(
+            peer.ip,
+            peer.port,
+            &peer.protocol,
+            &upload_path,
+            &path,
+            file_size,
+        )?;
+
+        if (200..300).contains(&up_status) {
+            let msg = tf(
+                "link.localsend_sent_ok",
+                &[("label", &file_name), ("target", &peer.alias)],
+            );
+            info!("✅ [LocalSend] {}", msg);
+            notify_airdrop(t("link.localsend_sent_title"), &msg);
+            Ok(msg)
+        } else {
+            let err = format!(
+                "LocalSend upload HTTP {} ({})",
+                up_status,
+                String::from_utf8_lossy(&up_body).trim()
+            );
+            warn!("⚠️ [LocalSend] {}", err);
+            Err(err)
+        }
+    }
+
+    pub fn send_text_or_url(&self, target_id: &str, text: &str) -> Result<String, String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err(t("link.err_empty_url").to_string());
+        }
+        let peer = self.resolve_target_peer(target_id)?;
+        let our_info = build_our_announcement(&self.shared, false);
+        self.mark_peer_trusted(&peer.fingerprint);
+
+        let file_id = random_hex(12);
+        let bytes = trimmed.as_bytes();
+        let mut files_map = HashMap::new();
+        files_map.insert(
+            file_id.clone(),
+            FileDto {
+                id: file_id.clone(),
+                file_name: "message.txt".to_string(),
+                size: bytes.len() as u64,
+                file_type: "text/plain".to_string(),
+                sha256: None,
+                preview: Some(trimmed.to_string()),
+            },
+        );
+        let prep_req = PrepareUploadRequest {
+            info: our_info,
+            files: files_map,
+        };
+        let prep_body = serde_json::to_vec(&prep_req).map_err(|e| e.to_string())?;
+        let (status, resp_body) = http_post_json(
+            peer.ip,
+            peer.port,
+            &peer.protocol,
+            "/api/localsend/v2/prepare-upload",
+            &prep_body,
+        )?;
+
+        if status == 204 {
+            let msg = tf(
+                "link.localsend_sent_ok",
+                &[("label", trimmed), ("target", &peer.alias)],
+            );
+            notify_airdrop(t("link.localsend_sent_title"), &msg);
+            return Ok(msg);
+        }
+        if status == 403 {
+            return Err(tf(
+                "link.localsend_err_rejected",
+                &[("target", &peer.alias)],
+            ));
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("LocalSend prepare-upload HTTP {}", status));
+        }
+        if let Ok(prep_resp) = serde_json::from_slice::<PrepareUploadResponse>(&resp_body) {
+            if let Some(token) = prep_resp.files.get(&file_id) {
+                let upload_path = format!(
+                    "/api/localsend/v2/upload?sessionId={}&fileId={}&token={}",
+                    url_encode(&prep_resp.session_id),
+                    url_encode(&file_id),
+                    url_encode(token),
+                );
+                let _ = http_post_bytes(
+                    peer.ip,
+                    peer.port,
+                    &peer.protocol,
+                    &upload_path,
+                    "text/plain; charset=utf-8",
+                    bytes,
+                )?;
+            }
+        }
+        let msg = tf(
+            "link.localsend_sent_ok",
+            &[("label", trimmed), ("target", &peer.alias)],
+        );
+        notify_airdrop(t("link.localsend_sent_title"), &msg);
+        Ok(msg)
+    }
+
+    fn resolve_target_peer(&self, target_id: &str) -> Result<LocalSendPeer, String> {
+        let trimmed = target_id.trim();
+        let st = self.shared.lock().unwrap();
+        if let Some(p) = st.peers.get(trimmed) {
+            return Ok(p.clone());
+        }
+        if trimmed.is_empty() || trimmed == "auto" {
+            if let Some(p) = st.peers.values().next() {
+                return Ok(p.clone());
+            }
+        }
+        // Coincidencia por fingerprint directo o alias
+        if let Some(p) = st
+            .peers
+            .values()
+            .find(|p| p.fingerprint == trimmed || p.alias.eq_ignore_ascii_case(trimmed))
+        {
+            return Ok(p.clone());
+        }
+        Err(t("link.localsend_err_peer_not_found").to_string())
+    }
+
+    fn mark_peer_trusted(&self, fingerprint: &str) {
+        if fingerprint.is_empty() {
+            return;
+        }
+        let mut st = self.shared.lock().unwrap();
+        if st.trusted_fingerprints.insert(fingerprint.to_string()) {
+            let list: Vec<String> = st.trusted_fingerprints.iter().cloned().collect();
+            drop(st);
+            save_trusted_peers(&resolve_link_data_dir(), &list);
+        }
+    }
+}
+
+// =========================================================================
+// Capa de transporte dual (HTTP plano + HTTPS vía GIO/GnuTLS)
+// =========================================================================
+
+enum LinkStream {
+    Plain(TcpStream),
+    Tls(gio::TlsConnection),
+}
+
+impl Read for LinkStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            LinkStream::Plain(s) => s.read(buf),
+            LinkStream::Tls(t) => t
+                .input_stream()
+                .read(buf, gio::Cancellable::NONE)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string())),
+        }
+    }
+}
+
+impl Write for LinkStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            LinkStream::Plain(s) => s.write(buf),
+            LinkStream::Tls(t) => t
+                .output_stream()
+                .write(buf, gio::Cancellable::NONE)
+                .map(|n| n.max(0) as usize)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string())),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            LinkStream::Plain(s) => s.flush(),
+            LinkStream::Tls(t) => t
+                .output_stream()
+                .flush(gio::Cancellable::NONE)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string())),
+        }
+    }
+}
+
+fn connect_peer_stream(ip: IpAddr, port: u16, protocol: &str) -> Result<LinkStream, String> {
+    if protocol.eq_ignore_ascii_case("https") {
+        let client = gio::SocketClient::new();
+        client.set_timeout(12);
+        let target = format!("{}:{}", ip, port);
+        let conn = client
+            .connect_to_host(&target, port, gio::Cancellable::NONE)
+            .map_err(|e| format!("Conexión TLS a {} falló: {}", target, e))?;
+        let tls = gio::TlsClientConnection::new(&conn, None::<&gio::SocketConnectable>)
+            .map_err(|e| format!("No se pudo crear cliente TLS: {}", e))?;
+        // LocalSend usa certificados autofirmados por dispositivo
+        tls.connect_accept_certificate(|_, _, _| true);
+        tls.handshake(gio::Cancellable::NONE)
+            .map_err(|e| format!("Handshake TLS con {} falló: {}", target, e))?;
+        Ok(LinkStream::Tls(tls.upcast()))
+    } else {
+        let addr = SocketAddr::new(ip, port);
+        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(6))
+            .map_err(|e| format!("Conexión HTTP a {} falló: {}", addr, e))?;
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+        Ok(LinkStream::Plain(stream))
+    }
+}
+
+fn wrap_incoming_stream(
+    tcp: TcpStream,
+    cert_paths: Option<(PathBuf, PathBuf)>,
+) -> Result<LinkStream, String> {
+    let _ = tcp.set_nonblocking(false);
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_secs(30)));
+
+    let mut first = [0u8; 1];
+    let n = tcp
+        .peek(&mut first)
+        .map_err(|e| format!("Error leyendo inicio de conexión: {}", e))?;
+    if n == 1 && first[0] == 0x16 {
+        let Some((cert_path, key_path)) = cert_paths else {
+            return Err("Cliente TLS recibido sin certificado configurado".to_string());
+        };
+        let cert = gio::TlsCertificate::from_files(&cert_path, &key_path)
+            .map_err(|e| format!("Error cargando certificado TLS: {}", e))?;
+        let raw_fd = tcp.into_raw_fd();
+        let socket = unsafe {
+            gio::Socket::from_fd(raw_fd)
+                .map_err(|e| format!("Error envolviendo socket TCP: {}", e))?
+        };
+        socket.set_timeout(30);
+        let conn = socket.connection_factory_create_connection();
+        let tls = gio::TlsServerConnection::new(&conn, Some(&cert))
+            .map_err(|e| format!("Error creando servidor TLS: {}", e))?;
+        tls.handshake(gio::Cancellable::NONE)
+            .map_err(|e| format!("Handshake TLS entrante falló: {}", e))?;
+        Ok(LinkStream::Tls(tls.upcast()))
+    } else {
+        Ok(LinkStream::Plain(tcp))
+    }
+}
+
+// =========================================================================
+// Descubrimiento UDP Multicast (224.0.0.167:53317)
+// =========================================================================
+
+fn run_multicast_listener(shared: Arc<Mutex<LocalSendShared>>, running: Arc<AtomicBool>) {
+    let socket = match gio::Socket::new(
+        gio::SocketFamily::Ipv4,
+        gio::SocketType::Datagram,
+        gio::SocketProtocol::Udp,
+    ) {
+        Ok(s) => s,
+        Err(err) => {
+            warn!("⚠️ [LocalSend] No se pudo crear socket UDP multicast: {}", err);
+            return;
+        }
+    };
+
+    let any_addr = gio::InetAddress::new_any(gio::SocketFamily::Ipv4);
+    let bind_addr = gio::InetSocketAddress::new(&any_addr, LOCALSEND_DEFAULT_PORT);
+    if let Err(err) = socket.bind(&bind_addr, true) {
+        warn!(
+            "⚠️ [LocalSend] No se pudo enlazar UDP :{}: {}",
+            LOCALSEND_DEFAULT_PORT, err
+        );
+        return;
+    }
+
+    let mcast_addr = gio::InetAddress::from_string(&LOCALSEND_MULTICAST_V4.to_string())
+        .expect("multicast IPv4 válida");
+    if let Err(err) = socket.join_multicast_group(&mcast_addr, false, None) {
+        warn!(
+            "⚠️ [LocalSend] No se pudo unir al grupo multicast {}: {}",
+            LOCALSEND_MULTICAST_V4, err
+        );
+    }
+    socket.set_timeout(1);
+
+    let mut buf = [0u8; 8192];
+    while running.load(Ordering::SeqCst) {
+        match socket.receive_from(&mut buf, gio::Cancellable::NONE) {
+            Ok((len, src_addr)) => {
+                if len == 0 {
+                    continue;
+                }
+                let Some(inet_sock) = src_addr.downcast_ref::<gio::InetSocketAddress>() else {
+                    continue;
+                };
+                let ip_str = inet_sock.address().to_string();
+                let Ok(src_ip) = ip_str.parse::<IpAddr>() else {
+                    continue;
+                };
+                if let Ok(dto) = serde_json::from_slice::<AnnouncementDto>(&buf[..len]) {
+                    handle_discovered_announcement(&shared, dto, src_ip);
+                }
+            }
+            Err(_) => {
+                // Timeout normal de 1s para revisar `running`
+            }
+        }
+    }
+}
+
+fn handle_discovered_announcement(
+    shared: &Arc<Mutex<LocalSendShared>>,
+    dto: AnnouncementDto,
+    src_ip: IpAddr,
+) {
+    let (is_self, should_respond, our_info) = {
+        let mut st = shared.lock().unwrap();
+        if dto.fingerprint.is_empty() || dto.fingerprint == st.fingerprint {
+            return;
+        }
+        let peer_id = format!("{}{}", LOCALSEND_PEER_PREFIX, dto.fingerprint);
+        let is_new = !st.peers.contains_key(&peer_id);
+        let peer = LocalSendPeer {
+            id: peer_id.clone(),
+            fingerprint: dto.fingerprint.clone(),
+            alias: dto.alias.clone(),
+            device_model: dto.device_model.clone().unwrap_or_default(),
+            device_type: dto.device_type.clone().unwrap_or_default(),
+            ip: src_ip,
+            port: dto.port,
+            protocol: if dto.protocol.eq_ignore_ascii_case("http") {
+                "http".to_string()
+            } else {
+                "https".to_string()
+            },
+            last_seen: Instant::now(),
+        };
+        if is_new {
+            info!(
+                "📡 [LocalSend] Equipo descubierto: '{}' ({}) en {}://{}:{}",
+                peer.alias, peer.device_model, peer.protocol, peer.ip, peer.port
+            );
+        }
+        st.peers.insert(peer_id, peer);
+        let respond = dto.announce && st.mode != AirDropMode::Off;
+        let info_dto = AnnouncementDto {
+            alias: st.alias.clone(),
+            version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+            device_model: Some(st.device_model.clone()),
+            device_type: Some("desktop".to_string()),
+            fingerprint: st.fingerprint.clone(),
+            port: st.port,
+            protocol: st.protocol.clone(),
+            download: false,
+            announce: false,
+        };
+        (false, respond, info_dto)
+    };
+
+    if is_self || !should_respond {
+        return;
+    }
+
+    // Responder por HTTP/HTTPS /api/localsend/v2/register + respaldo UDP multicast (spec v2.1 §3.1)
+    let peer_port = dto.port;
+    let peer_proto = dto.protocol;
+    let shared_fallback = Arc::clone(shared);
+    std::thread::spawn(move || {
+        if let Ok(payload) = serde_json::to_vec(&our_info) {
+            let res = http_post_json(
+                src_ip,
+                peer_port,
+                &peer_proto,
+                "/api/localsend/v2/register",
+                &payload,
+            );
+            if res.is_err() {
+                send_multicast_announcement(&shared_fallback, false, false);
+            }
+        }
+    });
+}
+
+fn send_multicast_announcement(
+    shared: &Arc<Mutex<LocalSendShared>>,
+    announce: bool,
+    allow_when_off: bool,
+) {
+    let dto = {
+        let st = shared.lock().unwrap();
+        if st.mode == AirDropMode::Off && !allow_when_off {
+            return;
+        }
+        AnnouncementDto {
+            alias: st.alias.clone(),
+            version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+            device_model: Some(st.device_model.clone()),
+            device_type: Some("desktop".to_string()),
+            fingerprint: st.fingerprint.clone(),
+            port: st.port,
+            protocol: st.protocol.clone(),
+            download: false,
+            announce,
+        }
+    };
+    let Ok(payload) = serde_json::to_vec(&dto) else {
+        return;
+    };
+    let target = SocketAddr::new(IpAddr::V4(LOCALSEND_MULTICAST_V4), LOCALSEND_DEFAULT_PORT);
+    if let Ok(sock) = UdpSocket::bind(("0.0.0.0", 0)) {
+        let _ = sock.set_multicast_ttl_v4(4);
+        let _ = sock.set_multicast_loop_v4(true);
+        let _ = sock.send_to(&payload, target);
+    }
+}
+
+fn build_our_announcement(shared: &Arc<Mutex<LocalSendShared>>, announce: bool) -> AnnouncementDto {
+    let st = shared.lock().unwrap();
+    AnnouncementDto {
+        alias: st.alias.clone(),
+        version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+        device_model: Some(st.device_model.clone()),
+        device_type: Some("desktop".to_string()),
+        fingerprint: st.fingerprint.clone(),
+        port: st.port,
+        protocol: st.protocol.clone(),
+        download: false,
+        announce,
+    }
+}
+
+fn prune_stale_state(shared: &Arc<Mutex<LocalSendShared>>) {
+    let mut st = shared.lock().unwrap();
+    let peer_ttl = Duration::from_secs(PEER_TTL_SECS);
+    st.peers.retain(|_, p| p.last_seen.elapsed() < peer_ttl);
+    let sess_ttl = Duration::from_secs(SESSION_TTL_SECS);
+    st.sessions
+        .retain(|_, s| s.created_at.elapsed() < sess_ttl);
+}
+
+// =========================================================================
+// Servidor HTTP/1.1 + LocalSend v2.1 API
+// =========================================================================
+
+fn run_http_server(
+    listener: TcpListener,
+    shared: Arc<Mutex<LocalSendShared>>,
+    running: Arc<AtomicBool>,
+) {
+    while running.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, peer_addr)) => {
+                let shared_conn = Arc::clone(&shared);
+                std::thread::spawn(move || {
+                    let cert_paths = {
+                        let st = shared_conn.lock().unwrap();
+                        st.cert_path.clone().zip(st.key_path.clone())
+                    };
+                    match wrap_incoming_stream(stream, cert_paths) {
+                        Ok(link_stream) => {
+                            handle_http_connection(link_stream, peer_addr.ip(), &shared_conn);
+                        }
+                        Err(err) => {
+                            warn!("⚠️ [LocalSend] Conexión entrante descartada ({}): {}", peer_addr, err);
+                        }
+                    }
+                });
+            }
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(35));
+            }
+            Err(err) => {
+                warn!("⚠️ [LocalSend] Error aceptando TCP: {}", err);
+                std::thread::sleep(Duration::from_millis(120));
+            }
+        }
+    }
+}
+
+fn handle_http_connection(
+    stream: LinkStream,
+    peer_ip: IpAddr,
+    shared: &Arc<Mutex<LocalSendShared>>,
+) {
+    let mut reader = BufReader::new(stream);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let parts: Vec<&str> = request_line.trim().split_whitespace().collect();
+    if parts.len() < 2 {
+        return;
+    }
+    let method = parts[0].to_ascii_uppercase();
+    let target = parts[1].to_string();
+    let (path, query_str) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (target, String::new()),
+    };
+
+    let mut headers: HashMap<String, String> = HashMap::new();
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = trimmed.split_once(':') {
+                    headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                }
+            }
+        }
+    }
+
+    let content_length: Option<u64> = headers
+        .get("content-length")
+        .and_then(|v| v.parse::<u64>().ok());
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .map(|v| v.to_ascii_lowercase().contains("chunked"))
+        .unwrap_or(false);
+
+    match (method.as_str(), path.as_str()) {
+        ("GET", "/api/localsend/v2/info") => {
+            let dto = build_info_response(shared);
+            let body = serde_json::to_vec(&dto).unwrap_or_default();
+            let _ = write_http_response(reader.get_mut(), 200, "OK", "application/json", &body);
+        }
+        ("POST", "/api/localsend/v2/register") => {
+            let body = read_small_body(&mut reader, content_length, is_chunked, 256 * 1024);
+            if let Ok(mut dto) = serde_json::from_slice::<AnnouncementDto>(&body) {
+                dto.announce = false;
+                handle_discovered_announcement(shared, dto, peer_ip);
+            }
+            let resp = build_info_response(shared);
+            let out = serde_json::to_vec(&resp).unwrap_or_default();
+            let _ = write_http_response(reader.get_mut(), 200, "OK", "application/json", &out);
+        }
+        ("POST", "/api/localsend/v2/prepare-upload") => {
+            let body = read_small_body(&mut reader, content_length, is_chunked, 4 * 1024 * 1024);
+            handle_prepare_upload(reader.get_mut(), shared, peer_ip, &body);
+        }
+        ("POST", "/api/localsend/v2/upload") => {
+            let params = parse_query_params(&query_str);
+            handle_upload_stream(&mut reader, shared, &params, content_length, is_chunked);
+        }
+        ("POST", "/api/localsend/v2/cancel") => {
+            let params = parse_query_params(&query_str);
+            if let Some(sid) = params.get("sessionId") {
+                shared.lock().unwrap().sessions.remove(sid);
+            }
+            let _ = write_http_response(reader.get_mut(), 200, "OK", "text/plain", b"");
+        }
+        _ => {
+            let _ = write_http_response(reader.get_mut(), 404, "Not Found", "text/plain", b"");
+        }
+    }
+}
+
+fn build_info_response(shared: &Arc<Mutex<LocalSendShared>>) -> InfoResponseDto {
+    let st = shared.lock().unwrap();
+    InfoResponseDto {
+        alias: st.alias.clone(),
+        version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+        device_model: Some(st.device_model.clone()),
+        device_type: Some("desktop".to_string()),
+        fingerprint: st.fingerprint.clone(),
+        download: false,
+    }
+}
+
+fn handle_prepare_upload(
+    stream: &mut LinkStream,
+    shared: &Arc<Mutex<LocalSendShared>>,
+    peer_ip: IpAddr,
+    body: &[u8],
+) {
+    let Ok(req) = serde_json::from_slice::<PrepareUploadRequest>(body) else {
+        let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"Invalid JSON");
+        return;
+    };
+
+    // Actualizar el par en nuestra lista de descubiertos también
+    let mut peer_dto = req.info.clone();
+    peer_dto.announce = false;
+    handle_discovered_announcement(shared, peer_dto, peer_ip);
+
+    let mut st = shared.lock().unwrap();
+    match st.mode {
+        AirDropMode::Off => {
+            let _ = write_http_response(stream, 403, "Forbidden", "text/plain", b"Receiving off");
+            return;
+        }
+        AirDropMode::ContactsOnly => {
+            if !st.trusted_fingerprints.contains(&req.info.fingerprint) {
+                info!(
+                    "🔒 [LocalSend] Solicitud rechazada en 'Solo contactos' de '{}' ({})",
+                    req.info.alias, peer_ip
+                );
+                let _ = write_http_response(
+                    stream,
+                    403,
+                    "Forbidden",
+                    "text/plain",
+                    b"Trusted contacts only",
+                );
+                return;
+            }
+        }
+        AirDropMode::Everyone => {}
+    }
+
+    if req.files.is_empty() {
+        let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"No files");
+        return;
+    }
+
+    // Si solo llega texto/enlace con `preview` y tamaño pequeño, guardamos o notificamos
+    let session_id = random_hex(16);
+    let mut token_map = HashMap::new();
+    let mut pending = HashMap::new();
+    for (fid, fdto) in &req.files {
+        let tok = random_hex(16);
+        token_map.insert(fid.clone(), tok.clone());
+        pending.insert(
+            fid.clone(),
+            PendingFile {
+                file_name: fdto.file_name.clone(),
+                token: tok,
+                received: false,
+            },
+        );
+    }
+
+    st.sessions.insert(
+        session_id.clone(),
+        IncomingSession {
+            sender_alias: req.info.alias.clone(),
+            created_at: Instant::now(),
+            files: pending,
+        },
+    );
+    drop(st);
+
+    info!(
+        "📥 [LocalSend] Aceptando {} archivo(s) de '{}' (session={}…)",
+        req.files.len(),
+        req.info.alias,
+        &session_id[..session_id.len().min(8)]
+    );
+
+    let resp = PrepareUploadResponse {
+        session_id,
+        files: token_map,
+    };
+    let out = serde_json::to_vec(&resp).unwrap_or_default();
+    let _ = write_http_response(stream, 200, "OK", "application/json", &out);
+}
+
+fn handle_upload_stream(
+    reader: &mut BufReader<LinkStream>,
+    shared: &Arc<Mutex<LocalSendShared>>,
+    params: &HashMap<String, String>,
+    content_length: Option<u64>,
+    is_chunked: bool,
+) {
+    let (Some(session_id), Some(file_id), Some(token)) = (
+        params.get("sessionId"),
+        params.get("fileId"),
+        params.get("token"),
+    ) else {
+        let _ = write_http_response(
+            reader.get_mut(),
+            400,
+            "Bad Request",
+            "text/plain",
+            b"Missing query params",
+        );
+        return;
+    };
+
+    let (downloads_dir, raw_file_name, sender_alias) = {
+        let st = shared.lock().unwrap();
+        let Some(sess) = st.sessions.get(session_id) else {
+            let _ = write_http_response(
+                reader.get_mut(),
+                403,
+                "Forbidden",
+                "text/plain",
+                b"Invalid session",
+            );
+            return;
+        };
+        let Some(pf) = sess.files.get(file_id) else {
+            let _ = write_http_response(
+                reader.get_mut(),
+                403,
+                "Forbidden",
+                "text/plain",
+                b"Invalid fileId",
+            );
+            return;
+        };
+        if pf.token != *token {
+            let _ = write_http_response(
+                reader.get_mut(),
+                403,
+                "Forbidden",
+                "text/plain",
+                b"Invalid token",
+            );
+            return;
+        }
+        (
+            st.downloads_dir.clone(),
+            pf.file_name.clone(),
+            sess.sender_alias.clone(),
+        )
+    };
+
+    let rel_path = sanitize_relative_filename(&raw_file_name, file_id);
+    let final_path = unique_destination_path(&downloads_dir, &rel_path);
+    if let Some(parent) = final_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp_path = downloads_dir.join(format!(".localsend-{}-{}.part", session_id, file_id));
+
+    let write_res = (|| -> io::Result<u64> {
+        let mut out_file = File::create(&tmp_path)?;
+        let written = if is_chunked {
+            copy_chunked_body(reader, &mut out_file)?
+        } else if let Some(len) = content_length {
+            copy_exact_body(reader, &mut out_file, len)?
+        } else {
+            io::copy(reader, &mut out_file)?
+        };
+        out_file.flush()?;
+        Ok(written)
+    })();
+
+    match write_res {
+        Ok(bytes) => {
+            if let Err(err) = fs::rename(&tmp_path, &final_path) {
+                let _ = fs::remove_file(&tmp_path);
+                warn!("⚠️ [LocalSend] Error guardando archivo final: {}", err);
+                let _ = write_http_response(
+                    reader.get_mut(),
+                    500,
+                    "Internal Server Error",
+                    "text/plain",
+                    b"Save failed",
+                );
+                return;
+            }
+            let display_name = final_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&raw_file_name)
+                .to_string();
+
+            {
+                let mut st = shared.lock().unwrap();
+                if let Some(sess) = st.sessions.get_mut(session_id) {
+                    if let Some(pf) = sess.files.get_mut(file_id) {
+                        pf.received = true;
+                    }
+                    if sess.files.values().all(|f| f.received) {
+                        st.sessions.remove(session_id);
+                    }
+                }
+                st.last_received_files.insert(0, display_name.clone());
+                st.last_received_files.truncate(12);
+            }
+
+            info!(
+                "✅ [LocalSend] Recibido '{}' ({} B) desde '{}' en {:?}",
+                display_name, bytes, sender_alias, final_path
+            );
+            notify_airdrop(
+                &tf("link.localsend_received_title", &[("sender", &sender_alias)]),
+                &tf(
+                    "link.notif_received_body",
+                    &[
+                        ("file", &display_name),
+                        ("dir", &downloads_dir.display().to_string()),
+                    ],
+                ),
+            );
+            let _ = write_http_response(reader.get_mut(), 200, "OK", "text/plain", b"");
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&tmp_path);
+            warn!("⚠️ [LocalSend] Fallo recibiendo archivo: {}", err);
+            let _ = write_http_response(
+                reader.get_mut(),
+                500,
+                "Internal Server Error",
+                "text/plain",
+                b"Stream failed",
+            );
+        }
+    }
+}
+
+// =========================================================================
+// Cliente HTTP/1.1 saliente (streaming para archivos grandes)
+// =========================================================================
+
+fn http_post_json(
+    ip: IpAddr,
+    port: u16,
+    protocol: &str,
+    path: &str,
+    body: &[u8],
+) -> Result<(u16, Vec<u8>), String> {
+    http_post_bytes(ip, port, protocol, path, "application/json; charset=utf-8", body)
+}
+
+fn http_post_bytes(
+    ip: IpAddr,
+    port: u16,
+    protocol: &str,
+    path: &str,
+    content_type: &str,
+    body: &[u8],
+) -> Result<(u16, Vec<u8>), String> {
+    let mut stream = connect_peer_stream(ip, port, protocol)?;
+    let header = format!(
+        "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        path,
+        ip,
+        port,
+        content_type,
+        body.len()
+    );
+    stream
+        .write_all(header.as_bytes())
+        .map_err(|e| format!("Error enviando cabecera HTTP: {}", e))?;
+    stream
+        .write_all(body)
+        .map_err(|e| format!("Error enviando cuerpo HTTP: {}", e))?;
+    stream.flush().ok();
+    read_http_response(stream)
+}
+
+fn http_post_file_stream(
+    ip: IpAddr,
+    port: u16,
+    protocol: &str,
+    path: &str,
+    file_path: &Path,
+    file_size: u64,
+) -> Result<(u16, Vec<u8>), String> {
+    let mut stream = connect_peer_stream(ip, port, protocol)?;
+    let header = format!(
+        "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        path, ip, port, file_size
+    );
+    stream
+        .write_all(header.as_bytes())
+        .map_err(|e| format!("Error enviando cabecera upload: {}", e))?;
+
+    let mut file = File::open(file_path).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        stream
+            .write_all(&buf[..n])
+            .map_err(|e| format!("Error transmitiendo archivo: {}", e))?;
+    }
+    stream.flush().ok();
+    read_http_response(stream)
+}
+
+fn read_http_response(stream: LinkStream) -> Result<(u16, Vec<u8>), String> {
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader
+        .read_line(&mut status_line)
+        .map_err(|e| format!("Error leyendo respuesta HTTP: {}", e))?;
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| format!("Respuesta HTTP inválida: '{}'", status_line.trim()))?;
+
+    let mut headers: HashMap<String, String> = HashMap::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+
+    let content_length = headers
+        .get("content-length")
+        .and_then(|v| v.parse::<u64>().ok());
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .map(|v| v.to_ascii_lowercase().contains("chunked"))
+        .unwrap_or(false);
+
+    let body = if status == 204 {
+        Vec::new()
+    } else {
+        read_small_body(&mut reader, content_length, is_chunked, 4 * 1024 * 1024)
+    };
+    Ok((status, body))
+}
+
+fn write_http_response(
+    stream: &mut LinkStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &[u8],
+) -> io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status,
+        reason,
+        content_type,
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    if !body.is_empty() {
+        stream.write_all(body)?;
+    }
+    stream.flush()
+}
+
+fn read_small_body<R: BufRead>(
+    reader: &mut R,
+    content_length: Option<u64>,
+    is_chunked: bool,
+    max_bytes: usize,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    if is_chunked {
+        let _ = copy_chunked_body_limited(reader, &mut out, max_bytes);
+    } else if let Some(len) = content_length {
+        let to_read = (len as usize).min(max_bytes);
+        out.resize(to_read, 0);
+        if reader.read_exact(&mut out).is_err() {
+            out.clear();
+        }
+    } else {
+        let mut limited = reader.take(max_bytes as u64);
+        let _ = limited.read_to_end(&mut out);
+    }
+    out
+}
+
+fn copy_exact_body<R: Read, W: Write>(reader: &mut R, writer: &mut W, len: u64) -> io::Result<u64> {
+    let mut remaining = len;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    while remaining > 0 {
+        let want = (remaining as usize).min(buf.len());
+        let n = reader.read(&mut buf[..want])?;
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "EOF antes de completar Content-Length",
+            ));
+        }
+        writer.write_all(&buf[..n])?;
+        remaining -= n as u64;
+        total += n as u64;
+    }
+    Ok(total)
+}
+
+fn copy_chunked_body<R: BufRead, W: Write>(reader: &mut R, writer: &mut W) -> io::Result<u64> {
+    let mut total = 0u64;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let mut size_line = String::new();
+        if reader.read_line(&mut size_line)? == 0 {
+            break;
+        }
+        let hex = size_line
+            .trim()
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        if hex.is_empty() {
+            continue;
+        }
+        let chunk_len = usize::from_str_radix(hex, 16)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Tamaño de chunk inválido"))?;
+        if chunk_len == 0 {
+            let mut crlf = String::new();
+            let _ = reader.read_line(&mut crlf);
+            break;
+        }
+        let mut rem = chunk_len;
+        while rem > 0 {
+            let want = rem.min(buf.len());
+            let n = reader.read(&mut buf[..want])?;
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "EOF en chunk HTTP",
+                ));
+            }
+            writer.write_all(&buf[..n])?;
+            rem -= n;
+            total += n as u64;
+        }
+        let mut crlf = [0u8; 2];
+        let _ = reader.read_exact(&mut crlf);
+    }
+    Ok(total)
+}
+
+fn copy_chunked_body_limited<R: BufRead>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    max_bytes: usize,
+) -> io::Result<()> {
+    let mut tmp = Vec::new();
+    let _ = copy_chunked_body(reader, &mut tmp)?;
+    if tmp.len() > max_bytes {
+        tmp.truncate(max_bytes);
+    }
+    out.extend_from_slice(&tmp);
+    Ok(())
+}
+
+// =========================================================================
+// Identidad TLS autofirmada, saneamiento de rutas y utilidades
+// =========================================================================
+
+fn resolve_link_data_dir() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.trim().is_empty() {
+            return PathBuf::from(xdg).join("malus-de/link");
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    PathBuf::from(home).join(".local/share/malus-de/link")
+}
+
+fn ensure_tls_identity(data_dir: &Path) -> (String, Option<PathBuf>, Option<PathBuf>, String) {
+    let cert_path = data_dir.join("cert.pem");
+    let key_path = data_dir.join("key.pem");
+
+    if !cert_path.is_file() || !key_path.is_file() {
+        let status = Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                &key_path.to_string_lossy(),
+                "-out",
+                &cert_path.to_string_lossy(),
+                "-days",
+                "3650",
+                "-nodes",
+                "-subj",
+                "/CN=MalusLink",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if status.map(|s| s.success()).unwrap_or(false) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+
+    if cert_path.is_file()
+        && key_path.is_file()
+        && gio::TlsCertificate::from_files(&cert_path, &key_path).is_ok()
+    {
+        if let Some(fp) = extract_cert_sha256_fingerprint(&cert_path) {
+            return (fp, Some(cert_path), Some(key_path), "https".to_string());
+        }
+    }
+
+    // Respaldo seguro en HTTP plano si openssl o TLS no están disponibles
+    let fp_file = data_dir.join("fingerprint");
+    let fp = fs::read_to_string(&fp_file)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16)
+        .unwrap_or_else(|| {
+            let gen = random_hex(32);
+            let _ = fs::write(&fp_file, &gen);
+            gen
+        });
+    (fp, None, None, "http".to_string())
+}
+
+fn extract_cert_sha256_fingerprint(cert_path: &Path) -> Option<String> {
+    let out = Command::new("openssl")
+        .args([
+            "x509",
+            "-in",
+            &cert_path.to_string_lossy(),
+            "-noout",
+            "-fingerprint",
+            "-sha256",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let hex_part = text.split('=').nth(1)?;
+    let cleaned: String = hex_part
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect::<String>()
+        .to_uppercase();
+    if cleaned.len() == 64 {
+        Some(cleaned)
+    } else {
+        None
+    }
+}
+
+fn load_trusted_peers(data_dir: &Path) -> HashSet<String> {
+    let path = data_dir.join("trusted_peers.json");
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn save_trusted_peers(data_dir: &Path, list: &[String]) {
+    let _ = fs::create_dir_all(data_dir);
+    let path = data_dir.join("trusted_peers.json");
+    if let Ok(json) = serde_json::to_string_pretty(list) {
+        let _ = fs::write(path, json);
+    }
+}
+
+pub(crate) fn sanitize_relative_filename(raw: &str, fallback_id: &str) -> PathBuf {
+    let normalized = raw.replace('\\', "/");
+    let mut clean = PathBuf::new();
+    for comp in Path::new(&normalized).components() {
+        if let Component::Normal(seg) = comp {
+            let s = seg.to_string_lossy();
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && trimmed != "." && trimmed != ".." {
+                clean.push(trimmed);
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        PathBuf::from(format!("localsend-{}", fallback_id))
+    } else {
+        clean
+    }
+}
+
+pub(crate) fn unique_destination_path(base_dir: &Path, rel: &Path) -> PathBuf {
+    let candidate = base_dir.join(rel);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let parent = candidate.parent().unwrap_or(base_dir);
+    let stem = candidate
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let ext = candidate.extension().and_then(|s| s.to_str());
+    for n in 2..=9999 {
+        let name = match ext {
+            Some(e) => format!("{} ({}).{}", stem, n, e),
+            None => format!("{} ({})", stem, n),
+        };
+        let next = parent.join(name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    parent.join(format!("{}-{}", stem, random_hex(6)))
+}
+
+pub(crate) fn parse_query_params(query: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = pair.split_once('=') {
+            map.insert(url_decode(k), url_decode(v));
+        }
+    }
+    map
+}
+
+pub(crate) fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+pub(crate) fn url_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(val) = u8::from_str_radix(
+                std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""),
+                16,
+            ) {
+                out.push(val);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn guess_mime_type(path: &Path) -> String {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        Some("txt" | "md" | "rs" | "toml" | "json") => "text/plain",
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("mkv") => "video/x-matroska",
+        Some("mp3") => "audio/mpeg",
+        Some("flac") => "audio/flac",
+        Some("zip") => "application/zip",
+        Some("tar" | "gz" | "xz") => "application/gzip",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+fn random_hex(num_bytes: usize) -> String {
+    let mut bytes = vec![0u8; num_bytes];
+    if let Ok(mut urandom) = File::open("/dev/urandom") {
+        if urandom.read_exact(&mut bytes).is_ok() {
+            return bytes.iter().map(|b| format!("{:02x}", b)).collect();
+        }
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{:032x}", nanos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_relative_filename_blocks_traversal() {
+        assert_eq!(
+            sanitize_relative_filename("../../etc/passwd", "f1"),
+            PathBuf::from("etc/passwd")
+        );
+        assert_eq!(
+            sanitize_relative_filename("/abs/dir\\photo.png", "f2"),
+            PathBuf::from("abs/dir/photo.png")
+        );
+        assert_eq!(
+            sanitize_relative_filename("../../../", "f3"),
+            PathBuf::from("localsend-f3")
+        );
+    }
+
+    #[test]
+    fn query_params_and_url_roundtrip() {
+        let enc = url_encode("a b/c+d");
+        assert_eq!(url_decode(&enc), "a b/c+d");
+        let parsed = parse_query_params("sessionId=abc123&fileId=f%201&token=xyz%2B9");
+        assert_eq!(parsed.get("sessionId").map(String::as_str), Some("abc123"));
+        assert_eq!(parsed.get("fileId").map(String::as_str), Some("f 1"));
+        assert_eq!(parsed.get("token").map(String::as_str), Some("xyz+9"));
+    }
+
+    #[test]
+    fn unique_destination_avoids_overwriting() {
+        let tmp = std::env::temp_dir().join(format!("malus-localsend-test-{}", random_hex(6)));
+        let _ = fs::create_dir_all(&tmp);
+        let first = tmp.join("doc.txt");
+        fs::write(&first, b"hello").unwrap();
+        let second = unique_destination_path(&tmp, Path::new("doc.txt"));
+        assert_eq!(second, tmp.join("doc (2).txt"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn localsend_http_loopback_end_to_end_transfer() {
+        let tmp = std::env::temp_dir().join(format!("malus-localsend-e2e-{}", random_hex(6)));
+        let dl_dir = tmp.join("downloads");
+        let src_dir = tmp.join("src");
+        fs::create_dir_all(&dl_dir).unwrap();
+        fs::create_dir_all(&src_dir).unwrap();
+
+        let src_file = src_dir.join("saludo.txt");
+        let payload = b"Hola desde LocalSend Malus DE!";
+        fs::write(&src_file, payload).unwrap();
+
+        // Arrancar servidor local en puerto efímero en modo HTTP plano para probar el flujo completo
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+
+        let shared = Arc::new(Mutex::new(LocalSendShared {
+            mode: AirDropMode::Everyone,
+            alias: "Receptor Malus".to_string(),
+            device_model: "Malus DE".to_string(),
+            fingerprint: "RECVFP1234567890".to_string(),
+            port,
+            protocol: "http".to_string(),
+            downloads_dir: dl_dir.clone(),
+            cert_path: None,
+            key_path: None,
+            peers: HashMap::new(),
+            sessions: HashMap::new(),
+            trusted_fingerprints: HashSet::new(),
+            last_received_files: Vec::new(),
+            last_error: None,
+        }));
+        let running = Arc::new(AtomicBool::new(true));
+        let srv_shared = Arc::clone(&shared);
+        let srv_run = Arc::clone(&running);
+        let srv_handle = std::thread::spawn(move || {
+            run_http_server(listener, srv_shared, srv_run);
+        });
+
+        // Simular emisor con el receptor registrado en `peers`
+        let sender_shared = Arc::new(Mutex::new(LocalSendShared {
+            mode: AirDropMode::Everyone,
+            alias: "Emisor Malus".to_string(),
+            device_model: "Malus DE".to_string(),
+            fingerprint: "SENDFP0987654321".to_string(),
+            port: 53318,
+            protocol: "http".to_string(),
+            downloads_dir: src_dir.clone(),
+            cert_path: None,
+            key_path: None,
+            peers: HashMap::from([(
+                "localsend:RECVFP1234567890".to_string(),
+                LocalSendPeer {
+                    id: "localsend:RECVFP1234567890".to_string(),
+                    fingerprint: "RECVFP1234567890".to_string(),
+                    alias: "Receptor Malus".to_string(),
+                    device_model: "Malus DE".to_string(),
+                    device_type: "desktop".to_string(),
+                    ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    port,
+                    protocol: "http".to_string(),
+                    last_seen: Instant::now(),
+                },
+            )]),
+            sessions: HashMap::new(),
+            trusted_fingerprints: HashSet::new(),
+            last_received_files: Vec::new(),
+            last_error: None,
+        }));
+        let sender = LocalSendEngine {
+            shared: sender_shared,
+            running: Arc::clone(&running),
+        };
+
+        let send_res = sender.send_file("localsend:RECVFP1234567890", src_file.to_str().unwrap());
+        assert!(send_res.is_ok(), "envío LocalSend falló: {:?}", send_res);
+
+        let received_file = dl_dir.join("saludo.txt");
+        assert!(received_file.is_file(), "archivo recibido no existe");
+        assert_eq!(fs::read(&received_file).unwrap(), payload);
+
+        running.store(false, Ordering::SeqCst);
+        let _ = srv_handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn localsend_https_tls_loopback_end_to_end_transfer() {
+        let tmp = std::env::temp_dir().join(format!("malus-localsend-tls-{}", random_hex(6)));
+        let data_dir = tmp.join("data");
+        let dl_dir = tmp.join("downloads");
+        let src_dir = tmp.join("src");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&dl_dir).unwrap();
+        fs::create_dir_all(&src_dir).unwrap();
+
+        let (fp, cert_path, key_path, proto) = ensure_tls_identity(&data_dir);
+        assert_eq!(proto, "https", "TLS debe estar disponible con openssl + gio-gnutls");
+        assert!(cert_path.is_some() && key_path.is_some());
+
+        let src_file = src_dir.join("cifrado.bin");
+        let payload: Vec<u8> = (0..131_072).map(|i| (i % 251) as u8).collect();
+        fs::write(&src_file, &payload).unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+
+        let shared = Arc::new(Mutex::new(LocalSendShared {
+            mode: AirDropMode::Everyone,
+            alias: "Receptor TLS".to_string(),
+            device_model: "Malus DE".to_string(),
+            fingerprint: fp.clone(),
+            port,
+            protocol: "https".to_string(),
+            downloads_dir: dl_dir.clone(),
+            cert_path,
+            key_path,
+            peers: HashMap::new(),
+            sessions: HashMap::new(),
+            trusted_fingerprints: HashSet::new(),
+            last_received_files: Vec::new(),
+            last_error: None,
+        }));
+        let running = Arc::new(AtomicBool::new(true));
+        let srv_shared = Arc::clone(&shared);
+        let srv_run = Arc::clone(&running);
+        let srv_handle = std::thread::spawn(move || {
+            run_http_server(listener, srv_shared, srv_run);
+        });
+
+        let peer_id = format!("{}{}", LOCALSEND_PEER_PREFIX, fp);
+        let sender_shared = Arc::new(Mutex::new(LocalSendShared {
+            mode: AirDropMode::Everyone,
+            alias: "Emisor TLS".to_string(),
+            device_model: "Malus DE".to_string(),
+            fingerprint: "SENDTLSFP1234567890".to_string(),
+            port: 53319,
+            protocol: "https".to_string(),
+            downloads_dir: src_dir.clone(),
+            cert_path: None,
+            key_path: None,
+            peers: HashMap::from([(
+                peer_id.clone(),
+                LocalSendPeer {
+                    id: peer_id.clone(),
+                    fingerprint: fp,
+                    alias: "Receptor TLS".to_string(),
+                    device_model: "Malus DE".to_string(),
+                    device_type: "desktop".to_string(),
+                    ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    port,
+                    protocol: "https".to_string(),
+                    last_seen: Instant::now(),
+                },
+            )]),
+            sessions: HashMap::new(),
+            trusted_fingerprints: HashSet::new(),
+            last_received_files: Vec::new(),
+            last_error: None,
+        }));
+        let sender = LocalSendEngine {
+            shared: sender_shared,
+            running: Arc::clone(&running),
+        };
+
+        let send_res = sender.send_file(&peer_id, src_file.to_str().unwrap());
+        assert!(send_res.is_ok(), "envío LocalSend HTTPS/TLS falló: {:?}", send_res);
+
+        let received_file = dl_dir.join("cifrado.bin");
+        assert!(received_file.is_file(), "archivo cifrado recibido no existe");
+        assert_eq!(fs::read(&received_file).unwrap(), payload);
+
+        running.store(false, Ordering::SeqCst);
+        let _ = srv_handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

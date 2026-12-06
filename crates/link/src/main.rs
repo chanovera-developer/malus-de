@@ -12,12 +12,14 @@ use tracing::{info, warn};
 use zbus::interface;
 
 mod airdrop;
+mod localsend;
 mod protocol;
 
 use airdrop::{
     scan_airdrop_peers, send_airdrop_file, send_airdrop_url, set_airdrop_mode, AirDropEngine,
-    AirDropMode,
+    AirDropMode, AirDropPeer,
 };
+use localsend::{LocalSendEngine, LOCALSEND_PEER_PREFIX};
 use protocol::NetworkPacket;
 
 const KDE_CONNECT_PORT: u16 = 1716;
@@ -25,6 +27,8 @@ const KDE_CONNECT_PORT: u16 = 1716;
 #[derive(Clone)]
 pub struct LinkServer {
     pub airdrop: Arc<Mutex<AirDropEngine>>,
+    pub localsend: Arc<LocalSendEngine>,
+    pub awdl_enabled: Arc<AtomicBool>,
     #[allow(dead_code)]
     pub is_running: Arc<AtomicBool>,
 }
@@ -33,25 +37,72 @@ pub struct LinkServer {
 impl LinkServer {
     #[zbus(name = "GetAirDropMode")]
     async fn get_airdrop_mode(&self) -> String {
-        let mut st = self.airdrop.lock().unwrap();
-        st.refresh_expiration_if_needed();
-        st.mode.as_str().to_string()
+        if self.awdl_enabled.load(Ordering::SeqCst) {
+            let mut st = self.airdrop.lock().unwrap();
+            st.refresh_expiration_if_needed();
+        }
+        self.localsend.mode().as_str().to_string()
     }
 
     #[zbus(name = "SetAirDropMode")]
     async fn set_airdrop_mode(&self, mode: String) -> bool {
         let parsed = AirDropMode::from_str(&mode);
+        // 1. Siempre aplicar en LocalSend (Wi-Fi/LAN sin cortar nunca la conexión)
+        self.localsend.set_mode(parsed);
+
+        // 2. Solo tocar el radio AWDL/owly si el usuario activó compatibilidad Apple AirDrop
+        let use_awdl = self.awdl_enabled.load(Ordering::SeqCst);
         let engine = Arc::clone(&self.airdrop);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let ok = set_airdrop_mode(&engine, parsed);
+            let ok = if use_awdl {
+                set_airdrop_mode(&engine, parsed)
+            } else {
+                let st = engine.lock().unwrap();
+                if st.radio_state != "off" || st.mode != AirDropMode::Off {
+                    drop(st);
+                    let _ = set_airdrop_mode(&engine, AirDropMode::Off);
+                }
+                true
+            };
             let _ = tx.send_blocking(ok);
         });
-        rx.recv().await.unwrap_or(false)
+        rx.recv().await.unwrap_or(true)
+    }
+
+    #[zbus(name = "GetAwdlEnabled")]
+    async fn get_awdl_enabled(&self) -> bool {
+        self.awdl_enabled.load(Ordering::SeqCst)
+    }
+
+    #[zbus(name = "SetAwdlEnabled")]
+    async fn set_awdl_enabled(&self, enabled: bool) -> bool {
+        let prev = self.awdl_enabled.swap(enabled, Ordering::SeqCst);
+        let current_mode = self.localsend.mode();
+        let engine = Arc::clone(&self.airdrop);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let ok = if enabled {
+                if current_mode == AirDropMode::Everyone {
+                    set_airdrop_mode(&engine, AirDropMode::Everyone)
+                } else {
+                    true
+                }
+            } else if prev {
+                set_airdrop_mode(&engine, AirDropMode::Off)
+            } else {
+                true
+            };
+            let _ = tx.send_blocking(ok);
+        });
+        rx.recv().await.unwrap_or(true)
     }
 
     #[zbus(name = "GetAirDropRemainingSeconds")]
     async fn get_airdrop_remaining_seconds(&self) -> u32 {
+        if !self.awdl_enabled.load(Ordering::SeqCst) {
+            return 0;
+        }
         let mut st = self.airdrop.lock().unwrap();
         st.refresh_expiration_if_needed();
         st.remaining_seconds()
@@ -60,13 +111,61 @@ impl LinkServer {
     #[zbus(name = "GetAirDropStatusJson")]
     async fn get_airdrop_status_json(&self) -> String {
         let engine = Arc::clone(&self.airdrop);
+        let ls = Arc::clone(&self.localsend);
+        let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let snapshot = {
+            let ls_mode = ls.mode();
+            let ls_peers = ls.peers();
+            let ls_received = ls.last_received_files();
+
+            let mut snapshot = {
                 let mut st = engine.lock().unwrap();
                 st.status_snapshot(false)
             };
-            let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| "{}".to_string());
+
+            // Unificar estado: LocalSend es el motor principal (Wi-Fi intacto)
+            snapshot.mode = ls_mode.as_str().to_string();
+            if !awdl_on {
+                snapshot.hardware_ready = true;
+                snapshot.remaining_seconds = 0;
+                snapshot.last_error = ls.last_error();
+                snapshot.radio_state = match ls_mode {
+                    AirDropMode::Off => "localsend_off".to_string(),
+                    AirDropMode::ContactsOnly => "localsend_contacts".to_string(),
+                    AirDropMode::Everyone => "localsend_active".to_string(),
+                };
+            }
+
+            // Combinar pares LocalSend primero + pares AWDL
+            let mut merged_peers: Vec<AirDropPeer> = ls_peers
+                .into_iter()
+                .map(|p| AirDropPeer {
+                    id: p.id.clone(),
+                    name: p.alias.clone(),
+                    model: p.device_model.clone(),
+                    address: p.display_subtitle(),
+                    via_discover: true,
+                })
+                .collect();
+            if awdl_on {
+                merged_peers.extend(snapshot.peers.into_iter());
+            }
+            snapshot.peers = merged_peers;
+
+            let mut merged_received = ls_received;
+            merged_received.extend(snapshot.last_received_files.into_iter());
+            merged_received.truncate(16);
+            snapshot.last_received_files = merged_received;
+
+            let mut val = serde_json::to_value(&snapshot).unwrap_or_else(|_| serde_json::json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("localsend_active".to_string(), serde_json::json!(ls.is_running()));
+                obj.insert("localsend_port".to_string(), serde_json::json!(ls.port()));
+                obj.insert("localsend_protocol".to_string(), serde_json::json!(ls.protocol()));
+                obj.insert("awdl_enabled".to_string(), serde_json::json!(awdl_on));
+            }
+            let json = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
             let _ = tx.send_blocking(json);
         });
         rx.recv().await.unwrap_or_else(|_| "{}".to_string())
@@ -75,11 +174,25 @@ impl LinkServer {
     #[zbus(name = "ScanAirDropPeers")]
     async fn scan_airdrop_peers(&self, seconds: u32) -> Vec<(String, String, String)> {
         let engine = Arc::clone(&self.airdrop);
+        let ls = Arc::clone(&self.localsend);
+        let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let res = scan_airdrop_peers(&engine, seconds).unwrap_or_default();
-            let list: Vec<(String, String, String)> =
-                res.into_iter().map(|p| (p.id, p.name, p.address)).collect();
+            let mut list: Vec<(String, String, String)> = ls
+                .scan_peers(seconds)
+                .into_iter()
+                .map(|p| {
+                    let sub = p.display_subtitle();
+                    (p.id, p.alias, sub)
+                })
+                .collect();
+            if awdl_on {
+                if let Ok(awdl_peers) = scan_airdrop_peers(&engine, seconds) {
+                    for p in awdl_peers {
+                        list.push((p.id, p.name, p.address));
+                    }
+                }
+            }
             let _ = tx.send_blocking(list);
         });
         rx.recv().await.unwrap_or_default()
@@ -88,11 +201,24 @@ impl LinkServer {
     #[zbus(name = "SendAirDropFile")]
     async fn send_airdrop_file(&self, target: String, path: String) -> (bool, String) {
         let engine = Arc::clone(&self.airdrop);
+        let ls = Arc::clone(&self.localsend);
+        let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let result = match send_airdrop_file(&engine, &target, &path) {
-                Ok(msg) => (true, msg),
-                Err(err) => (false, err),
+            let use_localsend = target.starts_with(LOCALSEND_PEER_PREFIX)
+                || ls.has_peer(&target)
+                || ((target.trim().is_empty() || target.trim() == "auto") && !ls.peers().is_empty())
+                || !awdl_on;
+            let result = if use_localsend {
+                match ls.send_file(&target, &path) {
+                    Ok(msg) => (true, msg),
+                    Err(err) => (false, err),
+                }
+            } else {
+                match send_airdrop_file(&engine, &target, &path) {
+                    Ok(msg) => (true, msg),
+                    Err(err) => (false, err),
+                }
             };
             let _ = tx.send_blocking(result);
         });
@@ -104,11 +230,24 @@ impl LinkServer {
     #[zbus(name = "SendAirDropUrl")]
     async fn send_airdrop_url(&self, target: String, url: String) -> (bool, String) {
         let engine = Arc::clone(&self.airdrop);
+        let ls = Arc::clone(&self.localsend);
+        let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let result = match send_airdrop_url(&engine, &target, &url) {
-                Ok(msg) => (true, msg),
-                Err(err) => (false, err),
+            let use_localsend = target.starts_with(LOCALSEND_PEER_PREFIX)
+                || ls.has_peer(&target)
+                || ((target.trim().is_empty() || target.trim() == "auto") && !ls.peers().is_empty())
+                || !awdl_on;
+            let result = if use_localsend {
+                match ls.send_text_or_url(&target, &url) {
+                    Ok(msg) => (true, msg),
+                    Err(err) => (false, err),
+                }
+            } else {
+                match send_airdrop_url(&engine, &target, &url) {
+                    Ok(msg) => (true, msg),
+                    Err(err) => (false, err),
+                }
             };
             let _ = tx.send_blocking(result);
         });
@@ -120,7 +259,7 @@ impl LinkServer {
     #[zbus(name = "SimulateAirDropReceive")]
     async fn simulate_airdrop_receive(&self, sender_name: String, file_name: String) -> bool {
         info!(
-            "📲 [AirDrop] Notificación de prueba '{}' desde '{}'...",
+            "📲 [Link] Notificación de prueba '{}' desde '{}'...",
             file_name, sender_name
         );
         let summary = tf("link.simulate_summary", &[("sender", &sender_name)]);
@@ -130,19 +269,33 @@ impl LinkServer {
     }
 
     async fn get_connected_devices(&self) -> Vec<(String, String, u32)> {
-        let mut st = self.airdrop.lock().unwrap();
-        st.refresh_expiration_if_needed();
-        st.discovered_peers
-            .iter()
+        let mut out: Vec<(String, String, u32)> = self
+            .localsend
+            .peers()
+            .into_iter()
             .map(|p| {
+                let display = if p.device_model.is_empty() {
+                    format!("{} (LocalSend)", p.alias)
+                } else {
+                    format!("{} ({})", p.alias, p.device_model)
+                };
+                (p.id, display, 0)
+            })
+            .collect();
+
+        if self.awdl_enabled.load(Ordering::SeqCst) {
+            let mut st = self.airdrop.lock().unwrap();
+            st.refresh_expiration_if_needed();
+            for p in &st.discovered_peers {
                 let display = if p.model.is_empty() {
                     p.name.clone()
                 } else {
                     format!("{} ({})", p.name, p.model)
                 };
-                (p.id.clone(), display, 0)
-            })
-            .collect()
+                out.push((p.id.clone(), display, 0));
+            }
+        }
+        out
     }
 
     async fn ring_device(&self, device_id: String) {
@@ -150,13 +303,23 @@ impl LinkServer {
     }
 
     async fn share_file(&self, device_id: String, path: String) {
-        info!(
-            "📤 [AirDrop] Compartiendo archivo '{}' con '{}' vía AWDL/owly...",
-            path, device_id
-        );
+        let ls = Arc::clone(&self.localsend);
         let engine = Arc::clone(&self.airdrop);
+        let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         std::thread::spawn(move || {
-            if let Err(err) = send_airdrop_file(&engine, &device_id, &path) {
+            let use_localsend = device_id.starts_with(LOCALSEND_PEER_PREFIX)
+                || ls.has_peer(&device_id)
+                || ((device_id.trim().is_empty() || device_id.trim() == "auto")
+                    && !ls.peers().is_empty())
+                || !awdl_on;
+            if use_localsend {
+                if let Err(err) = ls.send_file(&device_id, &path) {
+                    warn!(
+                        "⚠️ [LocalSend] Fallo en ShareFile('{}', '{}'): {}",
+                        device_id, path, err
+                    );
+                }
+            } else if let Err(err) = send_airdrop_file(&engine, &device_id, &path) {
                 warn!(
                     "⚠️ [AirDrop] Fallo en ShareFile('{}', '{}'): {}",
                     device_id, path, err
@@ -176,7 +339,7 @@ impl LinkServer {
 fn main() -> Result<()> {
     init_logging("malus_de_link");
     let _ = malus_de_common::i18n::init();
-    info!("Iniciando Malus Link Daemon (Motor AirDrop AWDL/owly & Mobile Integration)...");
+    info!("Iniciando Malus Link Daemon (LocalSend v2.1 Wi-Fi/LAN + AirDrop AWDL opcional)...");
 
     std::thread::spawn(|| loop {
         if let Ok(stream) = UnixStream::connect(ipc_socket_path()) {
@@ -194,20 +357,14 @@ fn main() -> Result<()> {
 
     let is_running = Arc::new(AtomicBool::new(true));
     let airdrop_engine = Arc::new(Mutex::new(AirDropEngine::new()));
+    let (device_name, downloads_dir) = {
+        let st = airdrop_engine.lock().unwrap();
+        (st.device_name.clone(), st.downloads_dir.clone())
+    };
 
-    // Diagnóstico inicial no invasivo del hardware AWDL (sin activar el radio al arranque)
-    {
-        let mut st = airdrop_engine.lock().unwrap();
-        let snap = st.status_snapshot(true);
-        info!(
-            "📡 [AirDrop] Backend owly={}, hardware_ready={}, modo={:?}, estación={:?}, carpeta={}",
-            snap.backend_installed,
-            snap.hardware_ready,
-            snap.radio_mode,
-            snap.station,
-            snap.downloads_dir
-        );
-    }
+    // Motor LocalSend v2.1 siempre listo sobre Wi-Fi/Ethernet (sin desconectar el Wi-Fi)
+    let localsend_engine =
+        LocalSendEngine::start(device_name.clone(), downloads_dir.clone(), is_running.clone());
 
     // Descubrimiento UDP en puerto 1716 (KDE Connect)
     let run_udp = is_running.clone();
@@ -242,6 +399,8 @@ fn main() -> Result<()> {
     // Publicar servicio D-Bus org.malus_de.Link
     let s_server = LinkServer {
         airdrop: airdrop_engine.clone(),
+        localsend: localsend_engine,
+        awdl_enabled: Arc::new(AtomicBool::new(false)),
         is_running: is_running.clone(),
     };
 
@@ -252,7 +411,7 @@ fn main() -> Result<()> {
             .build()
             .await?;
 
-        info!("Servicio D-Bus org.malus_de.Link listo y escuchando solicitudes.");
+        info!("Servicio D-Bus org.malus_de.Link listo (LocalSend v2.1 activo, AWDL opcional).");
         std::future::pending::<()>().await;
         Ok::<(), zbus::Error>(())
     })?;
