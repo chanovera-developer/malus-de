@@ -368,7 +368,6 @@ improve_search_desc = "Ayuda a mejorar Buscar al permitir recopilar estadística
 system_results_title = "Resultados del sistema"
 system_results_desc = "Permite que los elementos y su contenido se muestren en Canopy."
 item_apps = "Apps"
-item_phone_apps = "Apps para teléfono"
 item_files = "Archivos"
 item_folders = "Carpetas"
 item_menu_items = "Elementos de menú"

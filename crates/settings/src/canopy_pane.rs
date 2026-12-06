@@ -160,11 +160,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     sys_card.append(&apps_row);
     sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    // 5.2 Apps para teléfono (por implementar)
-    sys_card.append(&make_pending_switch_row(t("settings_canopy.item_phone_apps")));
-    sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 5.3 Archivos (real + botón circular de información)
+    // 5.2 Archivos (real + botón circular de información)
     let files_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(10)
@@ -197,7 +193,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     sys_card.append(&files_row);
     sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    // 5.4 Carpetas (real)
+    // 5.3 Carpetas (real)
     let (folders_row, folders_sw) =
         make_working_switch_row(t("settings_canopy.item_folders"), cfg.borrow().show_folders, {
             let c = cfg.clone();
@@ -209,7 +205,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     sys_card.append(&folders_row);
     sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    // 5.5 Elementos de menú (por implementar)
+    // 5.4 Elementos de menú (por implementar)
     sys_card.append(&make_pending_switch_row(t("settings_canopy.item_menu_items")));
     pane.append(&wrap_squircle_card(&sys_card, WIFI_CARD_SQUIRCLE_RADIUS));
 

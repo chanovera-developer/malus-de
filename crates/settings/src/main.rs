@@ -52,7 +52,6 @@ const SIDEBAR_SEARCH_MAX_HEIGHT: i32 = 36;
 const SIDEBAR_SEARCH_HEIGHT: i32 = 34;
 // Con superelipse n=4.2, r=17 px iguala la profundidad visual de esquina (~2.6 px) de `border-radius: 9px`.
 const SIDEBAR_SEARCH_SQUIRCLE_RADIUS: f64 = 17.0;
-const SETTINGS_MODAL_SQUIRCLE_RADIUS: f64 = 32.0;
 const SQUIRCLE_EXPONENT: f64 = 4.2;
 const SQUIRCLE_SEGMENTS: usize = 20;
 
@@ -516,7 +515,11 @@ fn load_macos_settings_css() {
 }
 
 pub(crate) fn squircle_path(context: &gtk4::cairo::Context, width: f64, height: f64, radius: f64) {
-    let radius = radius.min(width / 2.0).min(height / 2.0).max(1.0);
+    if radius <= 0.5 {
+        context.rectangle(0.0, 0.0, width, height);
+        return;
+    }
+    let radius = radius.min(width / 2.0).min(height / 2.0);
     let power = 2.0 / SQUIRCLE_EXPONENT;
     let quarter_turn = std::f64::consts::FRAC_PI_2;
 
@@ -1771,14 +1774,11 @@ fn draw_settings_modal_surface(
         .lookup_color("window_fg_color")
         .unwrap_or_else(|| style.color());
 
+    let radius = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
+
     let _ = cr.save();
     cr.translate(0.5, 0.5);
-    squircle_path(
-        cr,
-        width - 1.0,
-        height - 1.0,
-        SETTINGS_MODAL_SQUIRCLE_RADIUS,
-    );
+    squircle_path(cr, width - 1.0, height - 1.0, radius);
     cr.set_source_rgba(
         surface.red() as f64,
         surface.green() as f64,

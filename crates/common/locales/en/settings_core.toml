@@ -368,7 +368,6 @@ improve_search_desc = "Help improve Search by allowing anonymous usage statistic
 system_results_title = "Results from System"
 system_results_desc = "Allow items and their content to appear in Canopy."
 item_apps = "Apps"
-item_phone_apps = "Phone Apps"
 item_files = "Files"
 item_folders = "Folders"
 item_menu_items = "Menu Items"
