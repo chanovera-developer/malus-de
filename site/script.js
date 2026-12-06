@@ -3,6 +3,29 @@
 
   var T = {
     es: {
+      "meta.title": "Malus DE — El escritorio de macOS. Libre. Para Linux.",
+      "meta.desc": "Malus DE es una reimplementación libre del entorno de escritorio de macOS para Linux, construida sobre Wayland y Rust.",
+      "nav.menu": "Abrir menú de navegación",
+      "lb.close": "Cerrar vista ampliada",
+      "alt.hero": "Escritorio de Malus DE",
+      "alt.genie": "Efecto Genie",
+      "alt.bh": "Efecto Black Hole",
+      "alt.dark": "Transición de modo claro a oscuro",
+      "alt.canopy": "Canopy",
+      "alt.br.split": "Vista dividida de Branches",
+      "alt.br.columns": "Columnas Miller de Branches",
+      "alt.br.gallery": "Galería de Branches",
+      "alt.br.tags": "Etiquetas de color en Branches",
+      "alt.br.quicklook": "Quick Look Liquid Glass en Branches",
+      "alt.br.livetext": "Texto en vivo en Branches",
+      "alt.br.terminal": "Terminal integrada en Branches",
+      "alt.ap.theme": "Selector de tema en Ajustes del Sistema",
+      "alt.ap.accent": "Color de acento aplicado a la barra lateral",
+      "alt.ap.sidebar": "Tintado de la barra lateral con el color de acento",
+      "alt.ap.glass": "Control de opacidad Liquid Glass",
+      "alt.ap.icons": "Opciones de estilo de iconos",
+      "alt.ap.corners": "Controles para ajustar la curvatura de ventanas y escritorio",
+      "alt.ap.buttons": "Opción para cambiar la posición de los botones de ventana",
       "nav.overview": "Resumen", "nav.highlights": "Destacados", "nav.branches": "Branches", "nav.features": "Funciones",
       "nav.install": "Instalar", "nav.roadmap": "Progreso", "nav.specs": "Especificaciones", "nav.get": "Instalar",
       "hero.eyebrow": "Prototipo en desarrollo activo",
@@ -33,6 +56,7 @@
       "br.carousel.go.tags": "Ir a etiquetas de color",
       "br.carousel.go.quicklook": "Ir a Quick Look",
       "br.carousel.go.livetext": "Ir a Texto en vivo",
+      "br.carousel.go.terminal": "Ir a terminal integrada",
       "br.slide.split.title": "Vista dividida",
       "br.slide.split.text": "Trabaja con dos ubicaciones lado a lado en una misma ventana.",
       "br.slide.columns.title": "Columnas Miller",
@@ -45,13 +69,15 @@
       "br.slide.quicklook.text": "Previsualiza archivos en una ventana rápida.",
       "br.slide.livetext.title": "Texto en vivo",
       "br.slide.livetext.text": "Copia texto directamente desde tus imágenes.",
+      "br.slide.terminal.title": "Terminal integrada",
+      "br.slide.terminal.text": "Ejecuta comandos sin salir de Branches con seguimiento automático de carpeta.",
       "perf.title": "Rust de punta a punta.<br><span class=\"grad\">Rápido por naturaleza.</span>",
       "perf.s1": "crates especializados en un monorepo",
       "perf.s2": "de GPU en reposo con idle sleeping DRM/KMS",
       "perf.s3": "animaciones fluidas a la tasa de tu pantalla",
       "perf.s4": "esquinas squircle reales en cada ventana",
-      "br.eyebrow": "Branches", "br.title": "Tus archivos.<br>Como en un Finder.",
-      "br.text": "Vista dividida, Columnas Miller, galería, etiquetas de color, Quick Look y Texto en vivo para copiar texto directamente desde imágenes.",
+      "br.eyebrow": "Branches · Beta v0.2.0-beta.1", "br.title": "Tus archivos.<br>Mejor que en Finder.",
+      "br.text": "Vista dividida, Columnas Miller, galería, etiquetas de color, Quick Look, Texto en vivo, Malus Link y terminal integrada que sigue automáticamente tu carpeta.",
       "ap.eyebrow": "Ajustes del Sistema", "ap.title": "Tu escritorio.<br>A tu manera.",
       "ap.text": "Tema claro, oscuro o automático, color de acento, opacidad Liquid Glass, curvatura de ventanas y escritorio, y posición de los botones de ventana.",
       "ap.carousel.label": "Opciones de aspecto",
@@ -79,10 +105,10 @@
       "ap.slide.buttons.title": "Posición de los botones de ventana",
       "ap.slide.buttons.text": "Mueve los botones de cerrar, minimizar y maximizar al lado que prefieras.",
       "ft.title": "Todo lo que esperas.<br>Y un poco más.",
-      "ft.1.t": "Compositor Wayland", "ft.1.d": "Smithay, DRM/KMS, XWayland y auto-tiling multi-monitor.",
+      "ft.1.t": "Compositor Wayland", "ft.1.d": "Smithay, DRM/KMS, XWayland, Snap Layouts y auto-tiling multi-monitor.",
       "ft.2.t": "Menú global", "ft.2.d": "Menús de aplicación en la barra superior vía D-Bus.",
-      "ft.3.t": "Dock flotante", "ft.3.d": "Ampliación, miniaturas de ventanas y Papelera.",
-      "ft.4.t": "Centro de Control", "ft.4.d": "Wi-Fi, Bluetooth, sonido, pantallas y Enfoque.",
+      "ft.3.t": "Dock flotante", "ft.3.d": "Ampliación, Pilas de carpetas, miniaturas de ventanas y Papelera.",
+      "ft.4.t": "Centro de Control y Malus Link", "ft.4.d": "Wi-Fi, Bluetooth, sonido, Enfoque y envío de archivos LocalSend v2.1.",
       "ft.5.t": "Enfoque", "ft.5.d": "Perfiles con horarios y notificaciones agrupadas.",
       "ft.6.t": "Captura y grabación", "ft.6.d": "Áreas, ventanas aisladas, MP4 y extractor OCR.",
       "ft.7.t": "Portapapeles", "ft.7.d": "Historial persistente con búsqueda y fijados.",
@@ -97,15 +123,40 @@
       "rm.done": "Hecho", "rm.wip": "En progreso", "rm.plan": "Planificado",
       "rm.1.t": "Compositor, Dock, Menú global y Centro de Control",
       "rm.2.t": "Portapapeles, captura y Ajustes nativos",
-      "rm.3.t": "Gestos, Enfoque y notificaciones enriquecidas",
-      "rm.4.t": "Branches, motor GPU, Accesibilidad y Ajustes completos",
+      "rm.3.tag": "Beta",
+      "rm.3.t": "Branches v0.2.0-beta.1, Gestos, Enfoque y notificaciones",
+      "rm.4.t": "Malus Link, motor GPU, Accesibilidad y Ajustes completos",
       "rm.5.t": "Navegador web nativo estilo Safari",
       "rm.link": "Leer la hoja de ruta completa",
+      "rm.devlog": "Ver diario de desarrollo",
       "final.title": "Pruébalo hoy.", "final.star": "Danos una estrella en GitHub",
       "ft.note": "Malus DE es un prototipo funcional en desarrollo activo. No está pensado como alpha pública ni como reemplazo estable de tu escritorio. Malus DE no está afiliado, asociado ni respaldado por Apple Inc. macOS y Finder son marcas de Apple Inc.",
       "ft.license": "Licencia GPL-3.0 o posterior. Iconos Colloid (GPL-3.0), Phosphor (MIT), cursores macOS (GPL-3.0), fondo por defecto (Pexels License)."
     },
     en: {
+      "meta.title": "Malus DE — The macOS desktop. Free. For Linux.",
+      "meta.desc": "Malus DE is a free reimplementation of the macOS desktop environment for Linux, built on Wayland and Rust.",
+      "nav.menu": "Toggle navigation menu",
+      "lb.close": "Close enlarged view",
+      "alt.hero": "Malus DE desktop",
+      "alt.genie": "Genie effect",
+      "alt.bh": "Black Hole effect",
+      "alt.dark": "Light to dark mode transition",
+      "alt.canopy": "Canopy search",
+      "alt.br.split": "Branches split view",
+      "alt.br.columns": "Branches Miller columns",
+      "alt.br.gallery": "Branches gallery view",
+      "alt.br.tags": "Color tags in Branches",
+      "alt.br.quicklook": "Liquid Glass Quick Look in Branches",
+      "alt.br.livetext": "Live Text in Branches",
+      "alt.br.terminal": "Integrated terminal in Branches",
+      "alt.ap.theme": "Theme selector in System Settings",
+      "alt.ap.accent": "Accent color applied to sidebar",
+      "alt.ap.sidebar": "Sidebar tint with accent color",
+      "alt.ap.glass": "Liquid Glass opacity control",
+      "alt.ap.icons": "Icon style options",
+      "alt.ap.corners": "Window and desktop corner radius controls",
+      "alt.ap.buttons": "Window button position setting",
       "nav.overview": "Overview", "nav.highlights": "Highlights", "nav.branches": "Branches", "nav.features": "Features",
       "nav.install": "Install", "nav.roadmap": "Progress", "nav.specs": "Specs", "nav.get": "Install",
       "hero.eyebrow": "Prototype under active development",
@@ -136,6 +187,7 @@
       "br.carousel.go.tags": "Go to color tags",
       "br.carousel.go.quicklook": "Go to Quick Look",
       "br.carousel.go.livetext": "Go to Live Text",
+      "br.carousel.go.terminal": "Go to integrated terminal",
       "br.slide.split.title": "Split view",
       "br.slide.split.text": "Work with two locations side by side in one window.",
       "br.slide.columns.title": "Miller columns",
@@ -148,13 +200,15 @@
       "br.slide.quicklook.text": "Preview files in a quick window.",
       "br.slide.livetext.title": "Live Text",
       "br.slide.livetext.text": "Copy text directly from your images.",
+      "br.slide.terminal.title": "Integrated terminal",
+      "br.slide.terminal.text": "Run commands right inside Branches with automatic folder syncing.",
       "perf.title": "Rust, end to end.<br><span class=\"grad\">Fast by nature.</span>",
       "perf.s1": "specialized crates in one monorepo",
       "perf.s2": "GPU usage at idle with DRM/KMS idle sleeping",
       "perf.s3": "smooth animations at your display's refresh rate",
       "perf.s4": "true squircle corners on every window",
-      "br.eyebrow": "Branches", "br.title": "Your files.<br>Finder-style.",
-      "br.text": "Split view, Miller columns, gallery, color tags, Liquid Glass Quick Look and Live Text to copy text right out of images.",
+      "br.eyebrow": "Branches · Beta v0.2.0-beta.1", "br.title": "Your files.<br>Better than Finder.",
+      "br.text": "Split view, Miller columns, gallery, color tags, Liquid Glass Quick Look, Live Text, Malus Link and an integrated terminal that automatically follows your folder.",
       "ap.eyebrow": "System Settings", "ap.title": "Your desktop.<br>Your way.",
       "ap.text": "Light, dark or automatic theme, accent color, Liquid Glass opacity, window and desktop corner radius, and window button placement.",
       "ap.carousel.label": "Appearance options",
@@ -182,10 +236,10 @@
       "ap.slide.buttons.title": "Window button placement",
       "ap.slide.buttons.text": "Move the close, minimize and maximize buttons to your preferred side.",
       "ft.title": "Everything you expect.<br>And then some.",
-      "ft.1.t": "Wayland compositor", "ft.1.d": "Smithay, DRM/KMS, XWayland and multi-monitor auto-tiling.",
+      "ft.1.t": "Wayland compositor", "ft.1.d": "Smithay, DRM/KMS, XWayland, Snap Layouts and multi-monitor auto-tiling.",
       "ft.2.t": "Global menu", "ft.2.d": "App menus in the top bar over D-Bus.",
-      "ft.3.t": "Floating Dock", "ft.3.d": "Magnification, window thumbnails and Trash.",
-      "ft.4.t": "Control Center", "ft.4.d": "Wi-Fi, Bluetooth, sound, displays and Focus.",
+      "ft.3.t": "Floating Dock", "ft.3.d": "Magnification, folder Stacks, window thumbnails and Trash.",
+      "ft.4.t": "Control Center & Malus Link", "ft.4.d": "Wi-Fi, Bluetooth, sound, Focus and LocalSend v2.1 file sharing.",
       "ft.5.t": "Focus", "ft.5.d": "Scheduled profiles and grouped notifications.",
       "ft.6.t": "Capture & recording", "ft.6.d": "Areas, isolated windows, MP4 and OCR extractor.",
       "ft.7.t": "Clipboard", "ft.7.d": "Persistent history with search and pinning.",
@@ -200,10 +254,12 @@
       "rm.done": "Done", "rm.wip": "In progress", "rm.plan": "Planned",
       "rm.1.t": "Compositor, Dock, Global menu and Control Center",
       "rm.2.t": "Clipboard, capture and native Settings",
-      "rm.3.t": "Gestures, Focus and rich notifications",
-      "rm.4.t": "Branches, GPU engine, Accessibility and full Settings",
+      "rm.3.tag": "Beta",
+      "rm.3.t": "Branches v0.2.0-beta.1, Gestures, Focus and notifications",
+      "rm.4.t": "Malus Link, GPU engine, Accessibility and full Settings",
       "rm.5.t": "Native Safari-style web browser",
       "rm.link": "Read the full roadmap",
+      "rm.devlog": "Read development log",
       "final.title": "Try it today.", "final.star": "Star us on GitHub",
       "ft.note": "Malus DE is a working prototype under active development. It is not intended as a public alpha or a stable replacement for your desktop. Malus DE is not affiliated with, associated with or endorsed by Apple Inc. macOS and Finder are trademarks of Apple Inc.",
       "ft.license": "GPL-3.0-or-later license. Colloid icons (GPL-3.0), Phosphor (MIT), macOS cursors (GPL-3.0), default wallpaper (Pexels License)."
@@ -220,6 +276,13 @@
 
   function applyLang() {
     root.lang = lang;
+    if (T[lang]["meta.title"]) {
+      document.title = T[lang]["meta.title"];
+    }
+    var metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc && T[lang]["meta.desc"]) {
+      metaDesc.setAttribute("content", T[lang]["meta.desc"]);
+    }
     document.querySelectorAll("[data-i18n]").forEach(function (el) {
       var v = T[lang][el.getAttribute("data-i18n")];
       if (v !== undefined) { el.innerHTML = v; }
@@ -227,6 +290,10 @@
     document.querySelectorAll("[data-i18n-aria-label]").forEach(function (el) {
       var v = T[lang][el.getAttribute("data-i18n-aria-label")];
       if (v !== undefined) { el.setAttribute("aria-label", v); }
+    });
+    document.querySelectorAll("[data-i18n-alt]").forEach(function (el) {
+      var v = T[lang][el.getAttribute("data-i18n-alt")];
+      if (v !== undefined) { el.setAttribute("alt", v); }
     });
     document.getElementById("lang").textContent = lang === "es" ? "EN" : "ES";
   }
@@ -350,7 +417,13 @@
     });
     slides.forEach(function (slide, i) {
       slide.addEventListener("focusin", function () { scrollToSlide(i); });
-      slide.addEventListener("click", function () { scrollToSlide(i); });
+      slide.addEventListener("click", function (event) {
+        if (i === activeIndex && event.target && event.target.matches && event.target.matches("img[data-zoomable]")) {
+          openLightbox(event.target, slide);
+          return;
+        }
+        scrollToSlide(i);
+      });
     });
     dots.forEach(function (dot) {
       dot.addEventListener("click", function () {
@@ -396,22 +469,61 @@
   }, { passive: true });
   window.addEventListener("resize", onScroll);
 
+  // Menú móvil
+  var menuToggle = document.getElementById("menuToggle");
+  var mobileNav = document.getElementById("mobileNav");
+  function setMobileMenu(open) {
+    if (!menuToggle || !mobileNav) { return; }
+    menuToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    mobileNav.hidden = !open;
+  }
+  if (menuToggle && mobileNav) {
+    menuToggle.addEventListener("click", function () {
+      setMobileMenu(mobileNav.hidden);
+    });
+    mobileNav.querySelectorAll("a").forEach(function (link) {
+      link.addEventListener("click", function () { setMobileMenu(false); });
+    });
+  }
+
+  // Lightbox para ampliar capturas activas
+  var lightbox = document.getElementById("lightbox");
+  var lightboxImg = document.getElementById("lightboxImg");
+  var lightboxCaption = document.getElementById("lightboxCaption");
+  var lightboxClose = document.getElementById("lightboxClose");
+  function openLightbox(img, slide) {
+    if (!lightbox || !lightboxImg) { return; }
+    lightboxImg.src = img.currentSrc || img.src;
+    lightboxImg.alt = img.alt || "";
+    var titleEl = slide ? slide.querySelector("h3") : null;
+    if (lightboxCaption) {
+      lightboxCaption.textContent = titleEl ? titleEl.textContent : (img.alt || "");
+    }
+    lightbox.hidden = false;
+    document.body.style.overflow = "hidden";
+    if (lightboxClose) { lightboxClose.focus(); }
+  }
+  function closeLightbox() {
+    if (!lightbox || lightbox.hidden) { return; }
+    lightbox.hidden = true;
+    document.body.style.overflow = "";
+  }
+  if (lightbox) {
+    lightbox.addEventListener("click", function (e) {
+      if (e.target === lightbox) { closeLightbox(); }
+    });
+  }
+  if (lightboxClose) {
+    lightboxClose.addEventListener("click", closeLightbox);
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      closeLightbox();
+      setMobileMenu(false);
+    }
+  });
+
   applyLang();
   initCarousels();
   onScroll();
 })();
-
-// Chromium Detection for Squircle Styling
-function applyChromiumSquircle() {
-  if (typeof storiesAjax !== 'undefined' && (storiesAjax.enable_is_chromium == 0 || storiesAjax.enable_is_chromium === false || storiesAjax.enable_is_chromium === '0')) {
-    return;
-  }
-
-  const ua = navigator.userAgent.toLowerCase();
-  const isChromium = (!!window.chrome || /crios/i.test(ua)) && /chrome|crios|crmo|edg|brave|opera|opr|vivaldi/i.test(ua);
-  if (!isChromium) return;
-
-  document.body.classList.add('is-chromium');
-}
-
-applyChromiumSquircle();

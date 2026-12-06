@@ -1156,10 +1156,240 @@ impl ListView {
         });
         scrolled.add_controller(bg_click);
 
+        // Ancla para selección por rango con Shift+Clic y estado del rectángulo elástico (marquee)
+        let selection_anchor: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
+        {
+            let shift_click = GestureClick::new();
+            shift_click.set_button(gdk::BUTTON_PRIMARY);
+            shift_click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            let lb_s = list_box.clone();
+            let anchor_s = selection_anchor.clone();
+            shift_click.connect_pressed(move |g, n_press, x, y| {
+                if n_press != 1 {
+                    return;
+                }
+                if let Some(picked) = lb_s.pick(x, y, gtk4::PickFlags::DEFAULT) {
+                    if widget_or_ancestor_has_class(&picked, "branches-list-disclosure") {
+                        return;
+                    }
+                }
+                let mods = g.current_event_state();
+                let target_row = lb_s.row_at_y(y.round() as i32);
+                let Some(row) = target_row else {
+                    if !crate::views::is_multi_select_modifier(mods) {
+                        lb_s.unselect_all();
+                        anchor_s.set(None);
+                    }
+                    return;
+                };
+                let Some(idx) = row_item_index(&row) else {
+                    return;
+                };
+                if mods.contains(gdk::ModifierType::SHIFT_MASK) {
+                    let anchor = anchor_s.get().or_else(|| first_selected_item_index(&lb_s));
+                    if let Some(a) = anchor {
+                        g.set_state(gtk4::EventSequenceState::Claimed);
+                        if !mods.intersects(
+                            gdk::ModifierType::CONTROL_MASK
+                                | gdk::ModifierType::SUPER_MASK
+                                | gdk::ModifierType::META_MASK,
+                        ) {
+                            lb_s.unselect_all();
+                        }
+                        for i in crate::views::inclusive_range(a, idx) {
+                            if let Some(r) = row_for_item_index(&lb_s, i) {
+                                lb_s.select_row(Some(&r));
+                            }
+                        }
+                        anchor_s.set(Some(a));
+                        row.grab_focus();
+                        return;
+                    }
+                }
+                anchor_s.set(Some(idx));
+            });
+            list_box.add_controller(shift_click);
+        }
+
+        // Capa de rectángulo elástico (marquee) para selección múltiple arrastrando el cursor
+        let marquee_rect: Rc<Cell<Option<(f64, f64, f64, f64)>>> = Rc::new(Cell::new(None));
+        let marquee_layer = DrawingArea::new();
+        marquee_layer.set_can_target(false);
+        marquee_layer.set_hexpand(true);
+        marquee_layer.set_vexpand(true);
+        {
+            let rect_draw = marquee_rect.clone();
+            marquee_layer.set_draw_func(move |_, cr, _w, _h| {
+                let Some((x, y, rw, rh)) = rect_draw.get() else {
+                    return;
+                };
+                if rw < 2.0 && rh < 2.0 {
+                    return;
+                }
+                let (ar, ag, ab) = malus_de_common::config::load_accent_color();
+                let rad = 3.0f64.min(rw * 0.5).min(rh * 0.5);
+                let pi = std::f64::consts::PI;
+                cr.new_sub_path();
+                cr.arc(x + rw - rad, y + rad, rad, -0.5 * pi, 0.0);
+                cr.arc(x + rw - rad, y + rh - rad, rad, 0.0, 0.5 * pi);
+                cr.arc(x + rad, y + rh - rad, rad, 0.5 * pi, pi);
+                cr.arc(x + rad, y + rad, rad, pi, 1.5 * pi);
+                cr.close_path();
+                cr.set_source_rgba(ar, ag, ab, 0.16);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgba(ar, ag, ab, 0.62);
+                cr.set_line_width(1.0);
+                let _ = cr.stroke();
+            });
+        }
+
+        {
+            let marquee_drag = gtk4::GestureDrag::new();
+            marquee_drag.set_button(gdk::BUTTON_PRIMARY);
+            marquee_drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
+
+            let drag_start: Rc<Cell<Option<(f64, f64, f64)>>> = Rc::new(Cell::new(None));
+            let drag_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let drag_additive: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let drag_base: Rc<RefCell<std::collections::HashSet<usize>>> =
+                Rc::new(RefCell::new(std::collections::HashSet::new()));
+
+            {
+                let sc_b = scrolled.clone();
+                let lb_b = list_box.clone();
+                let start_b = drag_start.clone();
+                let active_b = drag_active.clone();
+                let add_b = drag_additive.clone();
+                let base_b = drag_base.clone();
+                marquee_drag.connect_drag_begin(move |g, x, y| {
+                    active_b.set(false);
+                    if should_defer_to_row_or_scrollbar(&sc_b, x, y) {
+                        start_b.set(None);
+                        g.set_state(gtk4::EventSequenceState::Denied);
+                        return;
+                    }
+                    let mods = g.current_event_state();
+                    let additive = crate::views::is_multi_select_modifier(mods);
+                    add_b.set(additive);
+                    let mut base = std::collections::HashSet::new();
+                    if additive {
+                        for r in lb_b.selected_rows() {
+                            if let Some(i) = row_item_index(&r) {
+                                base.insert(i);
+                            }
+                        }
+                    }
+                    *base_b.borrow_mut() = base;
+                    let vscroll = sc_b.vadjustment().value();
+                    start_b.set(Some((x, y, vscroll)));
+                });
+            }
+            {
+                let sc_u = scrolled.clone();
+                let lb_u = list_box.clone();
+                let start_u = drag_start.clone();
+                let active_u = drag_active.clone();
+                let add_u = drag_additive.clone();
+                let base_u = drag_base.clone();
+                let rect_u = marquee_rect.clone();
+                let layer_u = marquee_layer.clone();
+                let anchor_u = selection_anchor.clone();
+                marquee_drag.connect_drag_update(move |g, dx, dy| {
+                    let Some((sx, sy, start_vscroll)) = start_u.get() else {
+                        return;
+                    };
+                    if !active_u.get() {
+                        if dx.hypot(dy) < 4.0 {
+                            return;
+                        }
+                        active_u.set(true);
+                        g.set_state(gtk4::EventSequenceState::Claimed);
+                    }
+
+                    // Auto-scroll suave si el cursor se acerca al borde superior o inferior
+                    let vadj = sc_u.vadjustment();
+                    let cur_x = sx + dx;
+                    let cur_y = sy + dy;
+                    let view_h = sc_u.height() as f64;
+                    if cur_y < 22.0 && vadj.value() > vadj.lower() {
+                        vadj.set_value((vadj.value() - 10.0).max(vadj.lower()));
+                    } else if cur_y > view_h - 22.0 {
+                        let max_v = (vadj.upper() - vadj.page_size()).max(vadj.lower());
+                        if vadj.value() < max_v {
+                            vadj.set_value((vadj.value() + 10.0).min(max_v));
+                        }
+                    }
+
+                    // Ajustar el origen vertical por si hubo auto-scroll durante el arrastre
+                    let sy_adj = sy - (vadj.value() - start_vscroll);
+                    let x1 = sx.min(cur_x);
+                    let y1 = sy_adj.min(cur_y);
+                    let x2 = sx.max(cur_x);
+                    let y2 = sy_adj.max(cur_y);
+                    rect_u.set(Some((x1, y1, (x2 - x1).max(1.0), (y2 - y1).max(1.0))));
+                    layer_u.queue_draw();
+
+                    let additive = add_u.get();
+                    let base = base_u.borrow();
+                    let mut first_hit: Option<usize> = None;
+                    let mut child = lb_u.first_child();
+                    while let Some(w) = child {
+                        if let Ok(row) = w.clone().downcast::<ListBoxRow>() {
+                            if row.is_visible() {
+                                if let Some(idx) = row_item_index(&row) {
+                                    let hit = row
+                                        .compute_bounds(&sc_u)
+                                        .map(|b| {
+                                            let rtop = b.y() as f64;
+                                            let rbot = (b.y() + b.height()) as f64;
+                                            rbot >= y1 && rtop <= y2
+                                        })
+                                        .unwrap_or(false);
+                                    let want_sel = if additive {
+                                        base.contains(&idx) ^ hit
+                                    } else {
+                                        hit
+                                    };
+                                    if want_sel {
+                                        if first_hit.is_none() {
+                                            first_hit = Some(idx);
+                                        }
+                                        if !row.is_selected() {
+                                            lb_u.select_row(Some(&row));
+                                        }
+                                    } else if row.is_selected() {
+                                        lb_u.unselect_row(&row);
+                                    }
+                                }
+                            }
+                        }
+                        child = w.next_sibling();
+                    }
+                    if let Some(first) = first_hit {
+                        anchor_u.set(Some(first));
+                    }
+                });
+            }
+            {
+                let start_e = drag_start.clone();
+                let active_e = drag_active.clone();
+                let rect_e = marquee_rect.clone();
+                let layer_e = marquee_layer.clone();
+                marquee_drag.connect_drag_end(move |_, _, _| {
+                    start_e.set(None);
+                    active_e.set(false);
+                    rect_e.set(None);
+                    layer_e.queue_draw();
+                });
+            }
+            scrolled.add_controller(marquee_drag);
+        }
+
         let body = Overlay::new();
         body.set_vexpand(true);
         body.set_child(Some(&zebra_bg));
         body.add_overlay(&scrolled);
+        body.add_overlay(&marquee_layer);
         container.append(&body);
 
         Self {
@@ -1678,6 +1908,85 @@ fn update_header_titles(hbox: &GtkBox, state: Option<(SortCol, bool)>) {
             label.set_label(&format!("{title}{arrow}"));
         }
     }
+}
+
+fn row_item_index(row: &ListBoxRow) -> Option<usize> {
+    unsafe { row.data::<usize>("list_item_idx").map(|p| *p.as_ref()) }
+}
+
+fn first_selected_item_index(list_box: &ListBox) -> Option<usize> {
+    list_box
+        .selected_rows()
+        .into_iter()
+        .filter_map(|r| row_item_index(&r))
+        .min()
+}
+
+fn widget_or_ancestor_has_class(widget: &gtk4::Widget, class_name: &str) -> bool {
+    let mut cur = Some(widget.clone());
+    while let Some(w) = cur {
+        if w.has_css_class(class_name) {
+            return true;
+        }
+        cur = w.parent();
+    }
+    false
+}
+
+fn point_on_row_drag_handle(
+    row: &ListBoxRow,
+    icon: &gtk4::Image,
+    label: &Label,
+    x: f64,
+    y: f64,
+) -> bool {
+    let in_bounds = |w: &gtk4::Widget| -> bool {
+        w.compute_bounds(row)
+            .map(|b| {
+                let bx = b.x() as f64;
+                let by = b.y() as f64;
+                let bw = b.width() as f64;
+                let bh = b.height() as f64;
+                x >= bx - 4.0 && x <= bx + bw + 8.0 && y >= by - 4.0 && y <= by + bh + 4.0
+            })
+            .unwrap_or(false)
+    };
+    in_bounds(icon.upcast_ref()) || in_bounds(label.upcast_ref())
+}
+
+/// Determina si un arrastre iniciado en `(x, y)` de `scrolled` debe dejarse pasar al
+/// Scrollbar, chevron desplegable o al `DragSource` de un archivo (fila ya seleccionada
+/// o directamente sobre el icono/nombre del archivo), en lugar de abrir la selección elástica.
+fn should_defer_to_row_or_scrollbar(scrolled: &ScrolledWindow, x: f64, y: f64) -> bool {
+    let Some(picked) = scrolled.pick(x, y, gtk4::PickFlags::DEFAULT) else {
+        return false;
+    };
+    let mut cur = Some(picked.clone());
+    let mut hit_name_or_icon = false;
+    let mut hit_row: Option<ListBoxRow> = None;
+    while let Some(w) = cur {
+        if w.is::<gtk4::Scrollbar>() || w.has_css_class("branches-list-disclosure") {
+            return true;
+        }
+        if w.has_css_class("branches-list-name-label")
+            || w.has_css_class("branches-row-thumb")
+            || w.is::<gtk4::Image>()
+        {
+            hit_name_or_icon = true;
+        }
+        if let Ok(r) = w.clone().downcast::<ListBoxRow>() {
+            hit_row = Some(r);
+            break;
+        }
+        if &w == scrolled.upcast_ref::<gtk4::Widget>() {
+            break;
+        }
+        cur = w.parent();
+    }
+    if let Some(row) = hit_row {
+        return row.is_selected() || hit_name_or_icon;
+    }
+    false
 }
 
 fn create_list_header(
@@ -2336,11 +2645,20 @@ fn create_list_row(
     row.add_controller(gesture);
 
     // Arrastrar archivo (Drag & Drop con soporte múltiple estilo macOS Finder)
+    // Solo se activa si la fila ya está seleccionada o si el usuario agarra el icono/nombre,
+    // dejando libre el espacio en blanco de las columnas para selección elástica por rango.
     let drag_source = gtk4::DragSource::new();
     drag_source.set_actions(gdk::DragAction::MOVE | gdk::DragAction::COPY);
     let path_for_drag = item.path.clone();
     let row_for_drag = row.clone();
-    drag_source.connect_prepare(move |_, _x, _y| {
+    let icon_for_drag = icon.clone();
+    let label_for_drag = label_name.clone();
+    drag_source.connect_prepare(move |_, x, y| {
+        if !row_for_drag.is_selected()
+            && !point_on_row_drag_handle(&row_for_drag, &icon_for_drag, &label_for_drag, x, y)
+        {
+            return None;
+        }
         Some(crate::views::prepare_list_row_drag(
             &row_for_drag,
             &path_for_drag,

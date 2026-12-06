@@ -422,6 +422,83 @@ pub fn tinted_folder_glyph_texture(
     render_tinted_folder_by_names(&names, pixel_size, target_hex)
 }
 
+fn resolve_standalone_glyph_svg_path(glyph_icon: &str) -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        roots.push(home.join(".local/share/icons"));
+    }
+    roots.push(PathBuf::from("/usr/share/icons"));
+
+    let themes = ["Colloid-Light", "Colloid", "Colloid-Dark", "Adwaita"];
+    let rel_candidates = [
+        format!("places/16/{glyph_icon}.svg"),
+        format!("places/symbolic/{glyph_icon}-symbolic.svg"),
+        format!("symbolic/places/{glyph_icon}-symbolic.svg"),
+    ];
+
+    for rel in &rel_candidates {
+        for root in &roots {
+            for theme in &themes {
+                let p = root.join(theme).join(rel);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Renderiza únicamente el glifo monocromo de carpeta (sin la silueta de carpeta)
+/// tintado con `color_hex`, ideal para el selector visual de «Personalizar carpeta».
+pub fn standalone_folder_glyph_texture(
+    glyph_icon: &str,
+    color_hex: &str,
+    pixel_size: i32,
+) -> Option<gdk::Texture> {
+    let target_hex = normalize_hex_color(color_hex)?;
+    let render_px = (pixel_size.max(12) * 2).clamp(24, 128);
+
+    thread_local! {
+        static GLYPH_TEX_CACHE: RefCell<HashMap<(String, i32, String), Option<gdk::Texture>>> =
+            RefCell::new(HashMap::new());
+    }
+
+    let key = (glyph_icon.to_string(), render_px, target_hex.clone());
+    if let Some(hit) = GLYPH_TEX_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return hit;
+    }
+
+    let svg_path = resolve_standalone_glyph_svg_path(glyph_icon);
+    let rendered = svg_path.and_then(|p| {
+        let raw = load_raw_svg_cached(&p)?;
+        let tinted = raw
+            .replace("currentColor", &target_hex)
+            .replace("#363636", &target_hex)
+            .replace("#333333", &target_hex)
+            .replace("#dedede", &target_hex)
+            .replace("#222222", &target_hex)
+            .replace("#2e3436", &target_hex)
+            .replace("\"#000\"", &format!("\"{target_hex}\""))
+            .replace("#000000", &target_hex);
+        let loader = gdk_pixbuf::PixbufLoader::with_type("svg").ok()?;
+        loader.set_size(render_px, render_px);
+        loader.write(tinted.as_bytes()).ok()?;
+        loader.close().ok()?;
+        let pixbuf = loader.pixbuf()?;
+        Some(gdk::Texture::for_pixbuf(&pixbuf))
+    });
+
+    GLYPH_TEX_CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() >= MAX_FOLDER_TEX_CACHE {
+            map.clear();
+        }
+        map.insert(key, rendered.clone());
+    });
+    rendered
+}
+
 /// Resuelve y renderiza un ícono de carpeta tintado según `folder_color_idx` y `accent_color_idx`.
 pub fn tinted_folder_texture(gicon: &gio::Icon, pixel_size: i32) -> Option<gdk::Texture> {
     tinted_folder_texture_with_overrides(gicon, pixel_size, None, None)
@@ -480,6 +557,16 @@ mod tests {
         assert!(is_folder_themed_name("user-desktop"));
         assert!(!is_folder_themed_name("user-trash"));
         assert!(!is_folder_themed_name("application-x-executable"));
+    }
+
+    #[test]
+    fn standalone_glyph_svg_exists_for_catalog_entries() {
+        for &(glyph_name, _, _) in FOLDER_GLYPH_CATALOG {
+            assert!(
+                resolve_standalone_glyph_svg_path(glyph_name).is_some(),
+                "falta SVG de glifo independiente para '{glyph_name}'"
+            );
+        }
     }
 
     #[test]

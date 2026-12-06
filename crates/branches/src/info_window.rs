@@ -1530,16 +1530,27 @@ fn show_get_info_impl(
                 }
 
                 let active_glyph = st.glyph_icon.as_deref().unwrap_or(def_glyph.as_str());
+                let is_dark = libadwaita::StyleManager::default().is_dark();
+                let idle_hex = if is_dark { "#e5e5ea" } else { "#2c2c2e" };
+                let (ar, ag, ab) = malus_de_common::config::load_accent_color();
+                let accent_hex = format!(
+                    "#{:02x}{:02x}{:02x}",
+                    (ar.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (ag.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (ab.clamp(0.0, 1.0) * 255.0).round() as u8,
+                );
+                let active_hex = st.color_hex.as_deref().unwrap_or(&accent_hex);
+
                 for (g_name, btn, img) in glyphs_ref.borrow().iter() {
-                    if let Some(tex) = folder_icon::tinted_folder_glyph_texture(
-                        g_name,
-                        st.color_hex.as_deref(),
-                        24,
-                    ) {
+                    let is_active = g_name == active_glyph;
+                    let glyph_hex = if is_active { active_hex } else { idle_hex };
+                    if let Some(tex) =
+                        folder_icon::standalone_folder_glyph_texture(g_name, glyph_hex, 18)
+                    {
                         img.set_paintable(Some(&tex));
-                        img.set_pixel_size(24);
+                        img.set_pixel_size(18);
                     }
-                    if g_name == active_glyph {
+                    if is_active {
                         btn.add_css_class("active");
                     } else {
                         btn.remove_css_class("active");
@@ -1655,20 +1666,37 @@ fn show_get_info_impl(
             .glyph_icon
             .as_deref()
             .unwrap_or(default_glyph_name.as_str());
+        let is_dark_init = libadwaita::StyleManager::default().is_dark();
+        let idle_hex_init = if is_dark_init { "#e5e5ea" } else { "#2c2c2e" };
+        let (ar0, ag0, ab0) = malus_de_common::config::load_accent_color();
+        let accent_hex_init = format!(
+            "#{:02x}{:02x}{:02x}",
+            (ar0.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (ag0.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (ab0.clamp(0.0, 1.0) * 255.0).round() as u8,
+        );
+        let active_hex_init = initial_style
+            .color_hex
+            .as_deref()
+            .unwrap_or(&accent_hex_init);
 
         for &(icon_name, lbl_es, lbl_en) in FOLDER_GLYPH_CATALOG {
+            let is_active = icon_name == active_initial_glyph;
+            let glyph_hex = if is_active {
+                active_hex_init
+            } else {
+                idle_hex_init
+            };
             let img = Image::new();
-            if let Some(tex) = folder_icon::tinted_folder_glyph_texture(
-                icon_name,
-                initial_style.color_hex.as_deref(),
-                24,
-            ) {
+            if let Some(tex) =
+                folder_icon::standalone_folder_glyph_texture(icon_name, glyph_hex, 18)
+            {
                 img.set_paintable(Some(&tex));
             } else {
                 img.set_icon_name(Some(icon_name));
             }
-            img.set_pixel_size(24);
-            img.set_size_request(24, 24);
+            img.set_pixel_size(18);
+            img.set_size_request(18, 18);
 
             let btn = Button::builder()
                 .child(&img)
@@ -1676,7 +1704,7 @@ fn show_get_info_impl(
                 .tooltip_text(if es { lbl_es } else { lbl_en })
                 .css_classes(["branches-info-glyph-btn"])
                 .build();
-            if icon_name == active_initial_glyph {
+            if is_active {
                 btn.add_css_class("active");
             }
 
@@ -1699,6 +1727,42 @@ fn show_get_info_impl(
             glyph_flow.insert(&btn, -1);
         }
         cust_body.append(&glyph_flow);
+
+        // Re-tintar glifos si cambia el tema claro/oscuro con la ventana abierta
+        {
+            let glyphs_theme = glyph_entries.clone();
+            let st_theme = style_state.clone();
+            let def_theme = default_glyph_name.clone();
+            let win_weak = win.downgrade();
+            libadwaita::StyleManager::default().connect_dark_notify(move |sm| {
+                if win_weak.upgrade().is_none() {
+                    return;
+                }
+                let st = st_theme.borrow();
+                let active_glyph = st.glyph_icon.as_deref().unwrap_or(def_theme.as_str());
+                let idle_hex = if sm.is_dark() { "#e5e5ea" } else { "#2c2c2e" };
+                let (ar, ag, ab) = malus_de_common::config::load_accent_color();
+                let accent_hex = format!(
+                    "#{:02x}{:02x}{:02x}",
+                    (ar.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (ag.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (ab.clamp(0.0, 1.0) * 255.0).round() as u8,
+                );
+                let active_hex = st.color_hex.as_deref().unwrap_or(&accent_hex);
+                for (g_name, _, img) in glyphs_theme.borrow().iter() {
+                    let glyph_hex = if g_name == active_glyph {
+                        active_hex
+                    } else {
+                        idle_hex
+                    };
+                    if let Some(tex) =
+                        folder_icon::standalone_folder_glyph_texture(g_name, glyph_hex, 18)
+                    {
+                        img.set_paintable(Some(&tex));
+                    }
+                }
+            });
+        }
 
         // Botón Restablecer
         {

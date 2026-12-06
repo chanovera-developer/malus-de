@@ -18,10 +18,12 @@
   --container-max-width: min(100% - 2rem, 1366px);
 }
 
-body.is-chromium {
-  --card-border-radius: 2.25rem;
-  --badge-border-radius: 1.25rem;
-  --minibadge-border-radius: 0.75rem;
+@supports (corner-shape: squircle) {
+  :root {
+    --card-border-radius: 2.25rem;
+    --badge-border-radius: 1.25rem;
+    --minibadge-border-radius: 0.75rem;
+  }
 }
 
 * {
@@ -1102,4 +1104,147 @@ a:hover {
     flex-direction: column;
     align-items: stretch
   }
+
+  .gn-menu-btn {
+    display: inline-flex;
+  }
+}
+
+/* ---------- Acciones nav, menú móvil, enlaces y Lightbox ---------- */
+.gn-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gn-menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, .86);
+  cursor: pointer;
+}
+
+.gn-menu-btn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.mobile-nav {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 24px 18px;
+  gap: 10px;
+  background: rgba(22, 22, 23, .96);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid rgba(255, 255, 255, .1);
+  z-index: 40;
+}
+
+.mobile-nav[hidden] {
+  display: none;
+}
+
+.mobile-nav a {
+  font-size: 16px;
+  padding: 6px 0;
+  color: rgba(255, 255, 255, .88);
+}
+
+.roadmap-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.footer-links {
+  display: flex;
+  gap: 18px;
+}
+
+.highlight-slide.is-active .highlight-media img[data-zoomable] {
+  cursor: zoom-in;
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+  background: rgba(12, 12, 14, .88);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+.lightbox[hidden] {
+  display: none;
+}
+
+.lightbox-close {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .12);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.lightbox-close:hover {
+  background: rgba(255, 255, 255, .24);
+}
+
+.lightbox-close svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.lightbox-figure {
+  max-width: min(94vw, 1360px);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.lightbox-figure img {
+  max-width: 100%;
+  max-height: calc(90vh - 48px);
+  width: auto;
+  height: auto;
+  border-radius: 16px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .55);
+}
+
+.lightbox-figure figcaption {
+  color: rgba(255, 255, 255, .86);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: center;
 }
