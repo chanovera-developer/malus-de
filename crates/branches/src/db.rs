@@ -203,6 +203,16 @@ pub fn open_db() -> Result<Connection, rusqlite::Error> {
             CREATE TABLE IF NOT EXISTS file_comments (
                 file_path TEXT PRIMARY KEY,
                 comment TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS smart_folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                query TEXT NOT NULL DEFAULT '',
+                kind_filter TEXT NOT NULL DEFAULT '',
+                scope TEXT NOT NULL DEFAULT 'current_folder',
+                recursive INTEGER NOT NULL DEFAULT 1,
+                root_path TEXT NOT NULL DEFAULT '',
+                pinned_sidebar INTEGER NOT NULL DEFAULT 1
             );",
         )?;
 
@@ -217,6 +227,10 @@ pub fn open_db() -> Result<Connection, rusqlite::Error> {
         );
         let _ = conn.execute(
             "ALTER TABLE folder_settings ADD COLUMN group_by TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE folder_settings ADD COLUMN always_open_view TEXT NOT NULL DEFAULT ''",
             [],
         );
         let _ = conn.execute(
@@ -462,6 +476,37 @@ pub fn set_group_by(
            SET use_groups = excluded.use_groups,
                group_by = excluded.group_by",
         params![folder_str, val, group_by.as_str()],
+    )?;
+    Ok(())
+}
+
+/// Lee el modo de visualización fijo (`always_open_view`) guardado para una carpeta concreta.
+pub fn get_folder_always_open_view(conn: &Connection, folder: &Path) -> Option<String> {
+    let folder_str = folder.to_string_lossy();
+    let mut stmt = conn
+        .prepare("SELECT always_open_view FROM folder_settings WHERE folder_path = ?1")
+        .ok()?;
+    let raw: String = stmt.query_row(params![folder_str], |row| row.get(0)).ok()?;
+    let trimmed = raw.trim();
+    match trimmed {
+        "icons" | "list" | "columns" | "gallery" => Some(trimmed.to_string()),
+        _ => None,
+    }
+}
+
+/// Guarda o limpia (`None`) el modo de visualización fijo para una carpeta en `folder_settings`.
+pub fn set_folder_always_open_view(
+    conn: &Connection,
+    folder: &Path,
+    view_mode: Option<&str>,
+) -> Result<(), rusqlite::Error> {
+    let folder_str = folder.to_string_lossy();
+    let val = view_mode.unwrap_or("");
+    conn.execute(
+        "INSERT INTO folder_settings (folder_path, always_open_view)
+         VALUES (?1, ?2)
+         ON CONFLICT(folder_path) DO UPDATE SET always_open_view = excluded.always_open_view",
+        params![folder_str, val],
     )?;
     Ok(())
 }
@@ -1310,6 +1355,82 @@ pub fn set_file_comment(
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmartFolder {
+    pub id: i64,
+    pub name: String,
+    pub query: String,
+    pub kind_filter: Option<String>,
+    pub scope: String,
+    pub recursive: bool,
+    pub root_path: PathBuf,
+    pub pinned_sidebar: bool,
+}
+
+pub fn save_smart_folder(
+    conn: &Connection,
+    name: &str,
+    query: &str,
+    kind_filter: Option<&str>,
+    scope: &str,
+    recursive: bool,
+    root_path: &Path,
+    pinned_sidebar: bool,
+) -> Result<i64, rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO smart_folders (name, query, kind_filter, scope, recursive, root_path, pinned_sidebar)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            name.trim(),
+            query,
+            kind_filter.unwrap_or(""),
+            scope,
+            if recursive { 1i32 } else { 0i32 },
+            root_path.to_string_lossy().as_ref(),
+            if pinned_sidebar { 1i32 } else { 0i32 },
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn list_smart_folders(conn: &Connection) -> Vec<SmartFolder> {
+    let mut stmt = match conn.prepare(
+        "SELECT id, name, query, kind_filter, scope, recursive, root_path, pinned_sidebar
+         FROM smart_folders
+         ORDER BY id ASC",
+    ) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let rows = stmt.query_map([], |row| {
+        let kf: String = row.get(3)?;
+        let root_s: String = row.get(6)?;
+        Ok(SmartFolder {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            query: row.get(2)?,
+            kind_filter: if kf.trim().is_empty() { None } else { Some(kf) },
+            scope: row.get(4)?,
+            recursive: row.get::<_, i32>(5)? != 0,
+            root_path: PathBuf::from(root_s),
+            pinned_sidebar: row.get::<_, i32>(7)? != 0,
+        })
+    });
+    match rows {
+        Ok(iter) => iter.filter_map(Result::ok).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub fn get_smart_folder(conn: &Connection, id: i64) -> Option<SmartFolder> {
+    list_smart_folders(conn).into_iter().find(|sf| sf.id == id)
+}
+
+pub fn delete_smart_folder(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
+    conn.execute("DELETE FROM smart_folders WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1657,5 +1778,45 @@ mod tests {
                 "/home/u/Downloads",
             ]
         );
+    }
+
+    #[test]
+    fn smart_folders_crud_roundtrip() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE smart_folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                query TEXT NOT NULL DEFAULT '',
+                kind_filter TEXT NOT NULL DEFAULT '',
+                scope TEXT NOT NULL DEFAULT 'current_folder',
+                recursive INTEGER NOT NULL DEFAULT 1,
+                root_path TEXT NOT NULL DEFAULT '',
+                pinned_sidebar INTEGER NOT NULL DEFAULT 1
+            );",
+        )
+        .unwrap();
+
+        let id = super::save_smart_folder(
+            &conn,
+            "Imágenes recientes",
+            "captura",
+            Some("images"),
+            "computer",
+            true,
+            Path::new("/home/u/Desktop"),
+            true,
+        )
+        .unwrap();
+        let loaded = super::get_smart_folder(&conn, id).expect("smart folder debe existir");
+        assert_eq!(loaded.name, "Imágenes recientes");
+        assert_eq!(loaded.query, "captura");
+        assert_eq!(loaded.kind_filter.as_deref(), Some("images"));
+        assert_eq!(loaded.scope, "computer");
+        assert!(loaded.recursive);
+        assert!(loaded.pinned_sidebar);
+
+        super::delete_smart_folder(&conn, id).unwrap();
+        assert!(super::get_smart_folder(&conn, id).is_none());
     }
 }

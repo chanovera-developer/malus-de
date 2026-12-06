@@ -56,6 +56,7 @@ pub enum GroupBy {
     None,
     Name,
     Kind,
+    Application,
     DateLastOpened,
     DateAdded,
     DateModified,
@@ -70,6 +71,7 @@ impl GroupBy {
             GroupBy::None => "none",
             GroupBy::Name => "name",
             GroupBy::Kind => "kind",
+            GroupBy::Application => "application",
             GroupBy::DateLastOpened => "date_last_opened",
             GroupBy::DateAdded => "date_added",
             GroupBy::DateModified => "date",
@@ -83,6 +85,7 @@ impl GroupBy {
         match s {
             "name" => GroupBy::Name,
             "kind" => GroupBy::Kind,
+            "application" => GroupBy::Application,
             "date_last_opened" => GroupBy::DateLastOpened,
             "date_added" => GroupBy::DateAdded,
             "date" | "date_modified" => GroupBy::DateModified,
@@ -95,7 +98,7 @@ impl GroupBy {
 
     pub fn to_sort_by(self) -> Option<SortBy> {
         match self {
-            GroupBy::None => None,
+            GroupBy::None | GroupBy::Application => None,
             GroupBy::Name => Some(SortBy::Name),
             GroupBy::Kind => Some(SortBy::Kind),
             GroupBy::DateLastOpened => Some(SortBy::DateLastOpened),

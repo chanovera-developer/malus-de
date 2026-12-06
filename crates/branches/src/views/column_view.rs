@@ -57,6 +57,10 @@ struct ColumnViewInner {
     show_hidden: RefCell<bool>,
     sort_by: RefCell<SortBy>,
     sort_order: RefCell<SortOrder>,
+    show_icons: Cell<bool>,
+    show_icon_preview: Cell<bool>,
+    show_preview_column: Cell<bool>,
+    auto_resize_columns: Cell<bool>,
     on_navigate: NavigateCallback,
     on_selection_changed: SelectionCallback,
 }
@@ -79,10 +83,12 @@ impl ColumnView {
     }
 
     pub fn new(on_navigate: NavigateCallback, on_selection_changed: SelectionCallback) -> Self {
+        let cfg = malus_de_common::config::BranchesConfig::load();
         let root_box = GtkBox::new(Orientation::Horizontal, 0);
         root_box.add_css_class("branches-column-view");
         root_box.set_hexpand(true);
         root_box.set_vexpand(true);
+        crate::views::apply_text_size_css_class(&root_box, cfg.column_text_size);
 
         let columns_box = GtkBox::new(Orientation::Horizontal, 0);
         columns_box.add_css_class("branches-columns-box");
@@ -114,6 +120,10 @@ impl ColumnView {
             show_hidden: RefCell::new(false),
             sort_by: RefCell::new(SortBy::Name),
             sort_order: RefCell::new(SortOrder::Ascending),
+            show_icons: Cell::new(cfg.column_show_icons),
+            show_icon_preview: Cell::new(cfg.column_show_icon_preview),
+            show_preview_column: Cell::new(cfg.column_show_preview_column),
+            auto_resize_columns: Cell::new(cfg.column_auto_resize),
             on_navigate,
             on_selection_changed,
         });
@@ -123,6 +133,95 @@ impl ColumnView {
 
     pub fn widget(&self) -> &GtkBox {
         &self.inner.root_box
+    }
+
+    pub fn set_sidebar_inset(&self, inset: i32) {
+        self.inner.columns_box.set_margin_start(inset.max(0));
+    }
+
+    pub fn set_view_options(&self, cfg: &malus_de_common::config::BranchesConfig) {
+        crate::views::apply_text_size_css_class(&self.inner.root_box, cfg.column_text_size);
+        let prev_icons = self.inner.show_icons.replace(cfg.column_show_icons);
+        let prev_preview_icon = self
+            .inner
+            .show_icon_preview
+            .replace(cfg.column_show_icon_preview);
+        let prev_preview_col = self
+            .inner
+            .show_preview_column
+            .replace(cfg.column_show_preview_column);
+        let prev_auto_resize = self
+            .inner
+            .auto_resize_columns
+            .replace(cfg.column_auto_resize);
+
+        if prev_preview_col != cfg.column_show_preview_column {
+            if !cfg.column_show_preview_column {
+                if let Some(prev) = self.inner.preview_box.borrow_mut().take() {
+                    self.inner.root_box.remove(&prev);
+                }
+            } else {
+                let selected = self.get_selected_items();
+                let col_idx = self
+                    .inner
+                    .active_col_idx
+                    .get()
+                    .unwrap_or(0);
+                if selected.len() == 1 && !selected[0].is_dir {
+                    self.inner.on_item_selected(col_idx, &selected[0]);
+                } else if selected.len() > 1 {
+                    self.inner.on_multiple_items_selected(col_idx, &selected);
+                }
+            }
+        }
+
+        if prev_auto_resize != cfg.column_auto_resize {
+            for col in self.inner.columns.borrow().iter() {
+                let w = if cfg.column_auto_resize {
+                    compute_auto_column_width(&col.items)
+                } else {
+                    240
+                };
+                col.container.set_size_request(w, -1);
+            }
+        }
+
+        if prev_icons != cfg.column_show_icons || prev_preview_icon != cfg.column_show_icon_preview
+        {
+            for col in self.inner.columns.borrow().iter() {
+                for (idx, item) in col.items.iter().enumerate() {
+                    if let Some(row) = col.list_box.row_at_index(idx as i32) {
+                        if let Some(child) = row.child() {
+                            let content = child
+                                .downcast_ref::<Overlay>()
+                                .and_then(|ov| ov.last_child())
+                                .unwrap_or(child);
+                            if let Some(hbox) = content.downcast_ref::<GtkBox>() {
+                                if let Some(img) = hbox
+                                    .first_child()
+                                    .and_then(|c| c.downcast::<Image>().ok())
+                                {
+                                    img.set_visible(cfg.column_show_icons);
+                                    if !cfg.column_show_icon_preview {
+                                        img.set_from_gicon(&item.gicon);
+                                        img.set_pixel_size(16);
+                                        img.remove_css_class("branches-row-thumb");
+                                        img.set_widget_name("thumb:pending");
+                                    } else if cfg.column_show_icons {
+                                        crate::views::request_item_image_thumbnail_if_needed(
+                                            &img,
+                                            item,
+                                            16,
+                                            Some("branches-row-thumb"),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn set_current_folder(&self, folder: Option<&Path>) {
@@ -383,8 +482,65 @@ impl ColumnViewInner {
     ) -> (GtkBox, ListBox, Rc<dyn Fn(usize)>) {
         let col_box = GtkBox::new(Orientation::Vertical, 0);
         col_box.add_css_class("branches-column");
-        col_box.set_size_request(240, -1);
+        let col_w = if self.auto_resize_columns.get() {
+            compute_auto_column_width(&items_rc)
+        } else {
+            240
+        };
+        col_box.set_size_request(col_w, -1);
         col_box.set_vexpand(true);
+
+        let col_overlay = gtk4::Overlay::new();
+        col_overlay.set_vexpand(true);
+        col_overlay.set_hexpand(true);
+
+        // Asa arrastrable en el borde derecho para redimensionar manualmente cada columna Miller
+        // (Alt+arrastre sincroniza todas las columnas; doble clic autoajusta al texto más largo)
+        let resize_handle = GtkBox::new(Orientation::Vertical, 0);
+        resize_handle.set_size_request(6, -1);
+        resize_handle.set_halign(Align::End);
+        resize_handle.set_valign(Align::Fill);
+        resize_handle.set_cursor_from_name(Some("col-resize"));
+        resize_handle.add_css_class("branches-column-resize-handle");
+        {
+            let drag = gtk4::GestureDrag::new();
+            drag.set_button(gdk::BUTTON_PRIMARY);
+            let start_w = Rc::new(Cell::new(col_w));
+            let col_w_ref = col_box.downgrade();
+            let start_b = start_w.clone();
+            drag.connect_drag_begin(move |_, _, _| {
+                if let Some(cb) = col_w_ref.upgrade() {
+                    start_b.set(cb.width().max(150));
+                }
+            });
+            let col_u_ref = col_box.downgrade();
+            let self_u = self.clone();
+            drag.connect_drag_update(move |g, dx, _| {
+                let next_w = (start_w.get() + dx.round() as i32).clamp(150, 520);
+                let sync_all = g.current_event_state().contains(gdk::ModifierType::ALT_MASK);
+                if sync_all {
+                    for col in self_u.columns.borrow().iter() {
+                        col.container.set_size_request(next_w, -1);
+                    }
+                } else if let Some(cb) = col_u_ref.upgrade() {
+                    cb.set_size_request(next_w, -1);
+                }
+            });
+            resize_handle.add_controller(drag);
+
+            let dbl = GestureClick::new();
+            dbl.set_button(gdk::BUTTON_PRIMARY);
+            let col_d_ref = col_box.downgrade();
+            let items_d = items_rc.clone();
+            dbl.connect_pressed(move |_, n_press, _, _| {
+                if n_press == 2 {
+                    if let Some(cb) = col_d_ref.upgrade() {
+                        cb.set_size_request(compute_auto_column_width(&items_d), -1);
+                    }
+                }
+            });
+            resize_handle.add_controller(dbl);
+        }
 
         let list_box = ListBox::builder()
             .selection_mode(gtk4::SelectionMode::Multiple)
@@ -415,6 +571,8 @@ impl ColumnViewInner {
             let tags_app = tags_map.clone();
             let on_nav_app = self.on_navigate.clone();
             let state_app = col_state.clone();
+            let show_icons_flag = self.show_icons.get();
+            let show_preview_flag = self.show_icon_preview.get();
             Rc::new(move |max_count: usize| {
                 let (start, end) = {
                     let st = state_app.borrow();
@@ -430,6 +588,8 @@ impl ColumnViewInner {
                         &items_app[idx],
                         items_app.clone(),
                         &tags_app,
+                        show_icons_flag,
+                        show_preview_flag,
                         &on_nav_app,
                     );
                     list_box_app.append(&row);
@@ -447,7 +607,11 @@ impl ColumnViewInner {
             let scrolled_th = scrolled.clone();
             let items_th = items_rc.clone();
             let state_th = col_state.clone();
+            let self_weak = Rc::downgrade(self);
             Rc::new(move || {
+                let Some(this) = self_weak.upgrade() else {
+                    return;
+                };
                 let st = state_th.borrow();
                 if st.row_images.is_empty() {
                     return;
@@ -459,14 +623,17 @@ impl ColumnViewInner {
                 let first_idx = ((scroll_y / est_row_h).floor().max(0.0) as usize).saturating_sub(6);
                 let last_idx = (((scroll_y + page_h) / est_row_h).ceil().max(0.0) as usize + 10)
                     .min(st.row_images.len());
-                for i in first_idx..last_idx {
-                    if let Some(item) = items_th.get(i) {
-                        crate::views::request_item_image_thumbnail_if_needed(
-                            &st.row_images[i],
-                            item,
-                            16,
-                            Some("branches-row-thumb"),
-                        );
+                let show_preview = this.show_icon_preview.get() && this.show_icons.get();
+                if show_preview {
+                    for i in first_idx..last_idx {
+                        if let Some(item) = items_th.get(i) {
+                            crate::views::request_item_image_thumbnail_if_needed(
+                                &st.row_images[i],
+                                item,
+                                16,
+                                Some("branches-row-thumb"),
+                            );
+                        }
                     }
                 }
             })
@@ -610,8 +777,6 @@ impl ColumnViewInner {
         });
         scrolled.add_controller(bg_click);
 
-        col_box.append(&scrolled);
-
         // Controlador de selección de filas (soporta selección múltiple y rango)
         let self_for_sel = self.clone();
         let items_for_sel = items_rc.clone();
@@ -695,6 +860,9 @@ impl ColumnViewInner {
         });
         list_box.add_controller(key_controller);
 
+        col_overlay.set_child(Some(&scrolled));
+        col_overlay.add_overlay(&resize_handle);
+        col_box.append(&col_overlay);
         (col_box, list_box, ensure_materialized)
     }
 
@@ -748,7 +916,7 @@ impl ColumnViewInner {
                     Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 }
             });
-        } else {
+        } else if self.show_preview_column.get() {
             let preview = self.create_preview_pane(item);
             self.root_box.append(&preview);
             fade_in_widget(&preview);
@@ -830,11 +998,13 @@ impl ColumnViewInner {
         self.prune_after(col_idx);
         (self.on_selection_changed)(items.len());
 
-        let preview = self.create_multi_preview_pane(items);
-        self.root_box.append(&preview);
-        fade_in_widget(&preview);
-        *self.preview_box.borrow_mut() = Some(preview);
-        self.scroll_to_end();
+        if self.show_preview_column.get() {
+            let preview = self.create_multi_preview_pane(items);
+            self.root_box.append(&preview);
+            fade_in_widget(&preview);
+            *self.preview_box.borrow_mut() = Some(preview);
+            self.scroll_to_end();
+        }
     }
 
     fn create_multi_preview_pane(self: &Rc<Self>, items: &[FileItem]) -> GtkBox {
@@ -1672,6 +1842,21 @@ impl ColumnViewInner {
                 let _ = open_file(&path_markup);
             });
             actions_inner.append(&markup_btn);
+
+            // Acción 3: Crear PDF desde la imagen
+            let pdf_btn = make_quick_action_button(
+                "x-office-document-symbolic",
+                t("branches.finder_extra.quick_action_create_pdf"),
+            );
+            let path_pdf = item.path.clone();
+            let pdf_anchor = actions_inner.clone();
+            pdf_btn.connect_clicked(move |_| {
+                let _ = pdf_anchor.activate_action(
+                    "win.create_pdf",
+                    Some(&path_pdf.to_string_lossy().to_variant()),
+                );
+            });
+            actions_inner.append(&pdf_btn);
         } else {
             // Acción 1 (no-imagen): Abrir
             let open_btn =
@@ -1924,10 +2109,21 @@ fn redraw_all_column_row_bgs(list_box: &ListBox) {
     }
 }
 
+fn compute_auto_column_width(items: &[FileItem]) -> i32 {
+    let max_chars = items
+        .iter()
+        .map(|it| it.name.chars().count())
+        .max()
+        .unwrap_or(16);
+    ((max_chars as f64 * 7.6) + 74.0).round().clamp(200.0, 400.0) as i32
+}
+
 fn create_column_row(
     item: &FileItem,
     col_items: Rc<Vec<FileItem>>,
     tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
+    show_icons: bool,
+    show_icon_preview: bool,
     on_navigate: &NavigateCallback,
 ) -> (ListBoxRow, Image) {
     let row = ListBoxRow::new();
@@ -1945,14 +2141,26 @@ fn create_column_row(
     hbox.set_margin_start(10);
     hbox.set_margin_end(10);
 
-    let icon = crate::views::create_item_image_lazy(item, 16, Some("branches-row-thumb"));
+    let icon = if show_icon_preview {
+        crate::views::create_item_image_lazy(item, 16, Some("branches-row-thumb"))
+    } else {
+        let img = Image::from_gicon(&item.gicon);
+        img.set_pixel_size(16);
+        img
+    };
     icon.set_size_request(16, 16);
     icon.set_halign(Align::Center);
     icon.set_valign(Align::Center);
+    icon.set_visible(show_icons);
     hbox.append(&icon);
 
+    let display_name = crate::operations::display_item_name(
+        &item.name,
+        item.is_dir,
+        crate::views::show_all_filename_extensions_enabled(),
+    );
     let label = Label::builder()
-        .label(&item.name)
+        .label(&display_name)
         .halign(Align::Start)
         .hexpand(true)
         .ellipsize(pango::EllipsizeMode::End)

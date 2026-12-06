@@ -197,6 +197,8 @@ enum VirtualFolder {
     Recents,
     Applications,
     Tag(String),
+    AllTags,
+    MalusLink,
 }
 
 struct DirectoryErrorView {
@@ -219,6 +221,9 @@ pub struct FolderPane {
     container: GtkBox,
     view_stack: Stack,
     error_view: DirectoryErrorView,
+    all_tags_scroll: gtk4::ScrolledWindow,
+    all_tags_box: GtkBox,
+    malus_link_view: Rc<crate::malus_link_view::MalusLinkView>,
     icon_view: Rc<IconView>,
     list_view: Rc<ListView>,
     pub column_view: Rc<ColumnView>,
@@ -237,6 +242,7 @@ pub struct FolderPane {
     pending_sync: Rc<Cell<Option<glib::SourceId>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
     search_gen: Rc<Cell<u64>>,
+    search_computer_scope: Cell<bool>,
     on_activated: Rc<dyn Fn(PaneId)>,
     on_path_changed: Rc<dyn Fn(PaneId, PathBuf)>,
     on_selection_changed: Rc<dyn Fn(PaneId, usize, usize, PathBuf)>,
@@ -441,6 +447,31 @@ impl FolderPane {
         error_root.append(&error_card);
         container.append(&error_root);
 
+        // Vista dedicada «Todas las etiquetas» (estilo macOS Finder)
+        let all_tags_box = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(10)
+            .margin_top(16)
+            .margin_bottom(16)
+            .margin_start(20)
+            .margin_end(20)
+            .hexpand(true)
+            .build();
+        let all_tags_scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .vscrollbar_policy(gtk4::PolicyType::Automatic)
+            .vexpand(true)
+            .hexpand(true)
+            .visible(false)
+            .child(&all_tags_box)
+            .css_classes(["branches-all-tags-view"])
+            .build();
+        container.append(&all_tags_scroll);
+
+        // Vista integrada Malus Link (estilo AirDrop de macOS Finder)
+        let malus_link_view = crate::malus_link_view::MalusLinkView::new();
+        container.append(malus_link_view.widget());
+
         let error_current_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         {
             let self_for_back = self_weak.clone();
@@ -528,6 +559,9 @@ impl FolderPane {
             container,
             view_stack,
             error_view,
+            all_tags_scroll,
+            all_tags_box,
+            malus_link_view,
             icon_view,
             list_view,
             column_view,
@@ -546,6 +580,10 @@ impl FolderPane {
             pending_sync: Rc::new(Cell::new(None)),
             search_cancel: RefCell::new(None),
             search_gen: Rc::new(Cell::new(0)),
+            search_computer_scope: Cell::new(
+                malus_de_common::config::BranchesConfig::load().search_scope
+                    == malus_de_common::config::BranchesConfig::SEARCH_SCOPE_COMPUTER,
+            ),
             on_activated,
             on_path_changed,
             on_selection_changed,
@@ -698,6 +736,17 @@ impl FolderPane {
         )
     }
 
+    pub fn is_all_tags(&self) -> bool {
+        matches!(&*self.virtual_folder.borrow(), Some(VirtualFolder::AllTags))
+    }
+
+    pub fn is_malus_link(&self) -> bool {
+        matches!(
+            &*self.virtual_folder.borrow(),
+            Some(VirtualFolder::MalusLink)
+        )
+    }
+
     pub fn active_tag(&self) -> Option<String> {
         match &*self.virtual_folder.borrow() {
             Some(VirtualFolder::Tag(tag_id)) => Some(tag_id.clone()),
@@ -705,7 +754,7 @@ impl FolderPane {
         }
     }
 
-    /// Aplica cambios de configuración de Branches en vivo (tamaño de carpetas/iconos y espaciado).
+    /// Aplica cambios de configuración de Branches en vivo en todas las vistas (Iconos, Lista, Columnas, Galería).
     pub fn apply_branches_config(&self, cfg: &malus_de_common::config::BranchesConfig) {
         let icon_size = cfg.clamped_icon_size();
         let grid_spacing = cfg.clamped_grid_spacing();
@@ -714,10 +763,39 @@ impl FolderPane {
             s.icon_size = icon_size;
             s.grid_spacing = grid_spacing;
         }
-        self.icon_view
-            .set_layout_preferences(icon_size, grid_spacing);
-        self.icon_view.set_show_item_info(cfg.show_item_info);
-        self.list_view.set_icon_size(cfg.clamped_list_icon_size());
+        self.icon_view.set_view_options(cfg);
+        self.list_view.set_view_options(cfg);
+        self.column_view.set_view_options(cfg);
+        self.gallery_view.set_view_options(cfg);
+    }
+
+    /// Ajusta el desplazamiento izquierdo del contenido bajo la barra lateral translúcida
+    /// para que los archivos puedan desplazarse horizontalmente detrás del vidrio esmerilado.
+    pub fn set_sidebar_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        self.icon_view.set_sidebar_inset(next);
+        self.list_view.set_sidebar_inset(next);
+        self.column_view.set_sidebar_inset(next);
+        self.gallery_view.set_sidebar_inset(next);
+        self.all_tags_scroll.set_margin_start(next);
+        self.malus_link_view.set_sidebar_inset(next);
+    }
+
+    fn apply_saved_view_mode_for_folder(&self, target: &Path) {
+        if let Ok(conn) = crate::db::open_db() {
+            if let Some(pinned) = crate::db::get_folder_always_open_view(&conn, target) {
+                if self.view_mode() != pinned {
+                    self.view_stack.set_visible_child_name(&pinned);
+                }
+                return;
+            }
+        }
+        let browse = malus_de_common::config::BranchesConfig::load().browse_in_view_mode;
+        if matches!(browse.as_str(), "icons" | "list" | "columns" | "gallery")
+            && self.view_mode() != browse
+        {
+            self.view_stack.set_visible_child_name(&browse);
+        }
     }
 
     pub fn navigate_to(&self, target: PathBuf) {
@@ -733,6 +811,7 @@ impl FolderPane {
                 self.last_active_group_by.set(saved);
             }
         }
+        self.apply_saved_view_mode_for_folder(&target);
         if changed || was_virtual {
             (self.on_activated)(self.id);
             self.reload();
@@ -755,12 +834,21 @@ impl FolderPane {
                 self.last_active_group_by.set(saved);
             }
         }
+        self.apply_saved_view_mode_for_folder(&path);
         self.reload();
         (self.on_path_changed)(self.id, path);
         true
     }
 
     pub fn go_back(&self) -> bool {
+        if self.is_malus_link() {
+            *self.virtual_folder.borrow_mut() = None;
+            self.malus_link_view.deactivate();
+            let curr = self.current_path();
+            self.reload();
+            (self.on_path_changed)(self.id, curr);
+            return true;
+        }
         // Soltar el RefMut antes de reload() y callbacks para evitar RefCell already mutably borrowed.
         let prev = self.state.borrow_mut().go_back();
         self.step_history(prev)
@@ -882,6 +970,7 @@ impl FolderPane {
         self.icon_view.align_to_grid();
     }
 
+    #[allow(dead_code)]
     pub fn rearrange_icon_grid(&self) {
         self.icon_view.rearrange_grid();
     }
@@ -964,6 +1053,20 @@ impl FolderPane {
         }
     }
 
+    pub fn search_computer_scope(&self) -> bool {
+        self.search_computer_scope.get()
+    }
+
+    pub fn set_search_computer_scope(&self, computer: bool) {
+        self.search_computer_scope.set(computer);
+        if computer {
+            self.state.borrow_mut().search_recursive = true;
+        }
+        if !self.state.borrow().search_query.trim().is_empty() {
+            self.reload();
+        }
+    }
+
     pub fn items_snapshot(&self) -> Vec<FileItem> {
         self.items_cache.borrow().clone()
     }
@@ -997,13 +1100,25 @@ impl FolderPane {
         self.error_view.info_btn.set_visible(show_info);
 
         self.view_stack.set_visible(false);
+        self.all_tags_scroll.set_visible(false);
+        self.malus_link_view.deactivate();
         self.error_view.root.set_visible(true);
         (self.on_selection_changed)(self.id, 0, 0, path.to_path_buf());
     }
 
     fn hide_directory_error(&self) {
+        let hide_all_tags = !self.is_all_tags();
+        let hide_malus_link = !self.is_malus_link();
         if self.error_view.root.is_visible() {
             self.error_view.root.set_visible(false);
+        }
+        if hide_all_tags && self.all_tags_scroll.is_visible() {
+            self.all_tags_scroll.set_visible(false);
+        }
+        if hide_malus_link && self.malus_link_view.is_visible() {
+            self.malus_link_view.deactivate();
+        }
+        if hide_all_tags && hide_malus_link && !self.view_stack.is_visible() {
             self.view_stack.set_visible(true);
         }
         *self.error_view.current_path.borrow_mut() = None;
@@ -1037,6 +1152,16 @@ impl FolderPane {
                 self.reload_tag_filter(&tag_id);
                 return;
             }
+            Some(VirtualFolder::AllTags) => {
+                self.clear_directory_monitor();
+                self.reload_all_tags_view();
+                return;
+            }
+            Some(VirtualFolder::MalusLink) => {
+                self.clear_directory_monitor();
+                self.reload_malus_link_view();
+                return;
+            }
             None => {}
         }
 
@@ -1064,11 +1189,23 @@ impl FolderPane {
         };
         self.pane_title.set_label(&folder_name);
 
-        if search_recursive && !search_query.trim().is_empty() {
+        let search_computer = self.search_computer_scope.get();
+        if (search_recursive || search_computer) && !search_query.trim().is_empty() {
             let cancel_flag = Arc::new(AtomicBool::new(false));
             *self.search_cancel.borrow_mut() = Some(cancel_flag.clone());
             let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
-            let root = current_path.clone();
+            let root = if search_computer {
+                let home = std::env::var("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| PathBuf::from("/"));
+                if current_path.starts_with(&home) {
+                    home
+                } else {
+                    PathBuf::from("/")
+                }
+            } else {
+                current_path.clone()
+            };
             std::thread::spawn(move || {
                 let paths = crate::fs_backend::search_paths_recursive(
                     &root,
@@ -1350,7 +1487,7 @@ impl FolderPane {
     }
 
     pub fn can_go_back(&self) -> bool {
-        self.state.borrow().can_go_back()
+        self.is_malus_link() || self.state.borrow().can_go_back()
     }
 
     pub fn can_go_forward(&self) -> bool {
@@ -1715,6 +1852,204 @@ impl FolderPane {
         self.clear_directory_monitor();
         self.set_view_mode("list");
         self.reload_tag_filter(&canonical);
+    }
+
+    pub fn show_all_tags(&self) {
+        *self.virtual_folder.borrow_mut() = Some(VirtualFolder::AllTags);
+        self.clear_directory_monitor();
+        self.reload_all_tags_view();
+    }
+
+    pub fn show_malus_link(&self) {
+        *self.virtual_folder.borrow_mut() = Some(VirtualFolder::MalusLink);
+        self.clear_directory_monitor();
+        self.reload_malus_link_view();
+    }
+
+    fn reload_malus_link_view(&self) {
+        self.error_view.root.set_visible(false);
+        self.view_stack.set_visible(false);
+        self.all_tags_scroll.set_visible(false);
+        self.pane_title.set_label(t("branches.malus_link_view.title"));
+        self.malus_link_view.activate();
+    }
+
+    fn reload_all_tags_view(&self) {
+        self.error_view.root.set_visible(false);
+        self.view_stack.set_visible(false);
+        self.malus_link_view.deactivate();
+        self.all_tags_scroll.set_visible(true);
+        self.pane_title.set_label(t("branches.finder_extra.all_tags_title"));
+
+        while let Some(child) = self.all_tags_box.first_child() {
+            self.all_tags_box.remove(&child);
+        }
+
+        let header = GtkBox::new(Orientation::Horizontal, 10);
+        let title_lbl = Label::builder()
+            .label(t("branches.finder_extra.all_tags_title"))
+            .halign(Align::Start)
+            .hexpand(true)
+            .css_classes(["branches-group-title"])
+            .build();
+        let filter_entry = gtk4::SearchEntry::builder()
+            .placeholder_text(t("branches.finder_extra.all_tags_search"))
+            .width_request(200)
+            .build();
+        let new_tag_btn = Button::builder()
+            .label(t("branches.finder_extra.all_tags_new_btn"))
+            .build();
+        header.append(&title_lbl);
+        header.append(&filter_entry);
+        header.append(&new_tag_btn);
+        self.all_tags_box.append(&header);
+
+        let list = gtk4::ListBox::builder()
+            .selection_mode(gtk4::SelectionMode::None)
+            .css_classes(["branches-all-tags-list"])
+            .build();
+        self.all_tags_box.append(&list);
+
+        let weak_self = self.self_weak_ref.borrow().clone();
+        let populate_list: Rc<dyn Fn(&str)> = {
+            let list_ref = list.clone();
+            let weak_s = weak_self.clone();
+            Rc::new(move |filter_str: &str| {
+                while let Some(c) = list_ref.first_child() {
+                    list_ref.remove(&c);
+                }
+                let es = malus_de_common::is_spanish_locale();
+                let filter_low = filter_str.trim().to_lowercase();
+                let (tags, counts) = if let Ok(conn) = crate::db::open_db() {
+                    let all = crate::db::get_all_configured_tags(&conn, es);
+                    let cnts: Vec<usize> = all
+                        .iter()
+                        .map(|tm| crate::db::get_files_by_tag(&conn, &tm.tag_id).len())
+                        .collect();
+                    (all, cnts)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+
+                for (tm, count) in tags.into_iter().zip(counts.into_iter()) {
+                    if !filter_low.is_empty()
+                        && !tm.label.to_lowercase().contains(&filter_low)
+                        && !tm.tag_id.to_lowercase().contains(&filter_low)
+                    {
+                        continue;
+                    }
+                    let row_box = GtkBox::builder()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(10)
+                        .margin_top(6)
+                        .margin_bottom(6)
+                        .margin_start(10)
+                        .margin_end(10)
+                        .build();
+                    let dot = gtk4::DrawingArea::builder()
+                        .content_width(12)
+                        .content_height(12)
+                        .valign(Align::Center)
+                        .build();
+                    let hex = crate::db::tag_color_hex(&tm.color_id).to_string();
+                    dot.set_draw_func(move |_, cr, w, h| {
+                        let c = hex.trim_start_matches('#');
+                        let (r, g, b) = if c.len() == 6 {
+                            (
+                                u8::from_str_radix(&c[0..2], 16).unwrap_or(142) as f64 / 255.0,
+                                u8::from_str_radix(&c[2..4], 16).unwrap_or(142) as f64 / 255.0,
+                                u8::from_str_radix(&c[4..6], 16).unwrap_or(147) as f64 / 255.0,
+                            )
+                        } else {
+                            (0.56, 0.56, 0.58)
+                        };
+                        cr.set_source_rgb(r, g, b);
+                        cr.arc(
+                            w as f64 * 0.5,
+                            h as f64 * 0.5,
+                            (w.min(h) as f64) * 0.44,
+                            0.0,
+                            std::f64::consts::TAU,
+                        );
+                        let _ = cr.fill();
+                    });
+                    let name_lbl = Label::builder()
+                        .label(&tm.label)
+                        .halign(Align::Start)
+                        .hexpand(true)
+                        .build();
+                    let count_txt = if count == 0 {
+                        t("branches.finder_extra.all_tags_empty").to_string()
+                    } else if count == 1 {
+                        t("branches.finder_extra.all_tags_one_item").to_string()
+                    } else {
+                        malus_de_common::i18n::tf(
+                            "branches.finder_extra.all_tags_items_count",
+                            &[("count", &count.to_string())],
+                        )
+                    };
+                    let count_lbl = Label::builder()
+                        .label(&count_txt)
+                        .css_classes(["branches-list-meta-cell"])
+                        .build();
+                    row_box.append(&dot);
+                    row_box.append(&name_lbl);
+                    row_box.append(&count_lbl);
+
+                    let row = gtk4::ListBoxRow::builder()
+                        .activatable(true)
+                        .child(&row_box)
+                        .css_classes(["branches-all-tags-row"])
+                        .build();
+                    let click = GestureClick::new();
+                    click.set_button(gdk::BUTTON_PRIMARY);
+                    let ws_c = weak_s.clone();
+                    let tid_c = tm.tag_id.clone();
+                    click.connect_released(move |_, _, _, _| {
+                        if let Some(pane) = ws_c.upgrade() {
+                            pane.show_tag_filter(&tid_c);
+                            (pane.on_path_changed)(pane.id, pane.current_path());
+                        }
+                    });
+                    row.add_controller(click);
+                    list_ref.append(&row);
+                }
+            })
+        };
+
+        populate_list("");
+        {
+            let pop_s = populate_list.clone();
+            filter_entry.connect_search_changed(move |e| {
+                pop_s(&e.text());
+            });
+        }
+        {
+            let pop_n = populate_list.clone();
+            let entry_n = filter_entry.clone();
+            let anchor = self.all_tags_box.clone();
+            new_tag_btn.connect_clicked(move |_| {
+                let raw = entry_n.text().trim().to_string();
+                let name = if raw.is_empty() {
+                    if malus_de_common::is_spanish_locale() {
+                        "Nueva etiqueta".to_string()
+                    } else {
+                        "New Tag".to_string()
+                    }
+                } else {
+                    raw
+                };
+                if let Ok(conn) = crate::db::open_db() {
+                    let _ = crate::db::create_custom_tag(&conn, &name, "blue");
+                }
+                crate::sidebar::refresh_all_sidebars();
+                entry_n.set_text("");
+                pop_n("");
+                let _ = anchor.activate_action("win.reload", None);
+            });
+        }
+
+        (self.on_selection_changed)(self.id, 0, 0, self.current_path());
     }
 
     fn reload_tag_filter(&self, tag_name: &str) {

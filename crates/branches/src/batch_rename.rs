@@ -12,8 +12,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-const BATCH_MODAL_SQUIRCLE_RADIUS: f64 = 32.0;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchRenameMode {
     ReplaceText,
@@ -299,10 +297,11 @@ fn draw_batch_modal_surface(
     let border = style
         .lookup_color("window_fg_color")
         .unwrap_or_else(|| style.color());
+    let radius = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
 
     let _ = cr.save();
     cr.translate(0.5, 0.5);
-    crate::app_window::squircle_path(cr, w - 1.0, h - 1.0, BATCH_MODAL_SQUIRCLE_RADIUS);
+    crate::app_window::squircle_path(cr, w - 1.0, h - 1.0, radius);
     cr.set_source_rgba(
         surface.red() as f64,
         surface.green() as f64,

@@ -122,9 +122,7 @@ pub fn quicklook_close_anim_state(
 }
 
 pub fn quicklook_card_squircle_radius() -> f64 {
-    malus_de_common::config::DisplaysConfig::load()
-        .window_corner_radius
-        .clamp(0.0, 48.0)
+    malus_de_common::config::DisplaysConfig::current_window_corner_radius()
 }
 
 pub fn quicklook_concentric_inner_radius(outer_radius: f64, inset: f64) -> f64 {

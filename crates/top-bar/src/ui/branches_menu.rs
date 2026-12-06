@@ -45,6 +45,7 @@ pub struct BranchesLiveState {
     pub can_undo: bool,
     pub tab_count: usize,
     pub is_fullscreen: bool,
+    pub view_options_visible: bool,
 }
 
 impl Default for BranchesLiveState {
@@ -66,6 +67,7 @@ impl Default for BranchesLiveState {
             can_undo: false,
             tab_count: 1,
             is_fullscreen: false,
+            view_options_visible: false,
         }
     }
 }
@@ -1424,13 +1426,27 @@ fn build_file_menu(title: &str) -> MenuButton {
 
     menu_box.append(&create_divider());
 
-    menu_box.append(&create_menu_item(
+    let show_orig_btn = create_menu_item(
         None,
         t("branches_menu.file_show_original"),
         Some("⌘R"),
         false,
         false,
-    ));
+    );
+    {
+        let p = popover.clone();
+        show_orig_btn.connect_clicked(move |_| {
+            p.popdown();
+            send_branches_action("show_original", None);
+        });
+        let w = show_orig_btn.downgrade();
+        register_branches_state_refresher(move |st| {
+            if let Some(b) = w.upgrade() {
+                b.set_sensitive(st.has_selection);
+            }
+        });
+    }
+    menu_box.append(&show_orig_btn);
     menu_box.append(&create_menu_item(
         None,
         t("branches_menu.file_add_to_dock"),
@@ -2095,17 +2111,32 @@ fn build_view_menu(title: &str) -> MenuButton {
 
     menu_box.append(&create_divider());
 
-    menu_box.append(&create_menu_item(
+    let customize_toolbar_btn = create_menu_item(
         None,
         t("branches_menu.view_customize_toolbar"),
         None,
         false,
-        false,
-    ));
+        true,
+    );
+    close_submenus_on_hover(&customize_toolbar_btn, &submenus);
+    {
+        let pop = popover.clone();
+        customize_toolbar_btn.connect_clicked(move |_| {
+            pop.popdown();
+            send_branches_action("customize_toolbar", None);
+        });
+        let btn_w = customize_toolbar_btn.downgrade();
+        register_branches_state_refresher(move |st| {
+            if let Some(b) = btn_w.upgrade() {
+                b.set_sensitive(st.toolbar_visible);
+            }
+        });
+    }
+    menu_box.append(&customize_toolbar_btn);
 
     menu_box.append(&create_divider());
 
-    let view_opts_btn = create_menu_item(
+    let (view_opts_btn, view_opts_lbl) = create_menu_item_with_label(
         None,
         t("branches_menu.view_show_view_options"),
         Some("⌘J"),
@@ -2117,7 +2148,20 @@ fn build_view_menu(title: &str) -> MenuButton {
         let pop = popover.clone();
         view_opts_btn.connect_clicked(move |_| {
             pop.popdown();
+            mutate_live_branches_state(|st| {
+                st.view_options_visible = !st.view_options_visible;
+            });
             send_branches_action("show_view_options", None);
+        });
+        let lbl_w = view_opts_lbl.downgrade();
+        register_branches_state_refresher(move |st| {
+            if let Some(lbl) = lbl_w.upgrade() {
+                lbl.set_label(if st.view_options_visible {
+                    t("branches_menu.view_hide_view_options")
+                } else {
+                    t("branches_menu.view_show_view_options")
+                });
+            }
         });
     }
     menu_box.append(&view_opts_btn);
@@ -2290,8 +2334,8 @@ fn build_go_menu(title: &str) -> MenuButton {
             "network-wireless-symbolic",
             "branches_menu.go_airdrop",
             "⇧⌘R",
-            "go_path",
-            Some(home.to_string_lossy().to_string()),
+            "go_malus_link",
+            None,
         ),
         (
             "network-workgroup-symbolic",
@@ -2645,13 +2689,21 @@ fn build_window_menu(title: &str) -> MenuButton {
         false,
         false,
     ));
-    menu_box.append(&create_menu_item(
+    let merge_win_btn = create_menu_item(
         None,
         t("branches_menu.win_merge_all_windows"),
         None,
+        true,
         false,
-        false,
-    ));
+    );
+    {
+        let p = popover.clone();
+        merge_win_btn.connect_clicked(move |_| {
+            p.popdown();
+            send_branches_action("merge_all_windows", None);
+        });
+    }
+    menu_box.append(&merge_win_btn);
 
     menu_box.append(&create_divider());
 

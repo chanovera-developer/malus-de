@@ -7,6 +7,7 @@ mod fs_backend;
 mod info_window;
 mod job_ui;
 mod jobs;
+mod malus_link_view;
 mod network;
 mod operations;
 mod path_bar;
@@ -15,6 +16,8 @@ mod settings_window;
 mod sidebar;
 mod state;
 mod status_bar;
+mod toolbar_customizer;
+mod view_options;
 mod views;
 
 use app_window::BranchesWindow;
@@ -459,7 +462,14 @@ fn apply_branches_folder_color(index: usize) {
     });
 }
 
+pub(crate) static BRANCHES_REDUCE_TRANSPARENCY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) fn apply_branches_liquid_glass_opacity(opacity: f64) {
+    BRANCHES_REDUCE_TRANSPARENCY.store(
+        malus_de_common::config::load_reduce_transparency(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
     let side_a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.12, 0.96);
     let pop_dark_a = malus_de_common::config::scaled_liquid_glass_alpha(0.78, scale, 0.14, 0.96);
@@ -505,7 +515,7 @@ pub(crate) fn apply_branches_liquid_glass_opacity(opacity: f64) {
 
 fn load_custom_css() {
     let provider = CssProvider::new();
-    let css = include_str!("styles/macos-branches.css");
+    let css = include_str!("styles/branches.css");
     provider.load_from_string(css);
     let glass_provider = CssProvider::new();
     let accent_provider = CssProvider::new();
@@ -647,7 +657,7 @@ fn load_custom_css() {
 mod tests {
     #[test]
     fn test_branches_macos_drag_and_drop_styles() {
-        let css = include_str!("styles/macos-branches.css");
+        let css = include_str!("styles/branches.css");
         assert!(css.contains(".branches-icon-dragging"));
         assert!(css.contains("opacity: 0.0;"));
         assert!(css.contains("transition: none;"));
@@ -673,7 +683,7 @@ mod tests {
 
     #[test]
     fn test_branches_finder_sidebar_and_toolbar_pills() {
-        let css = include_str!("styles/macos-branches.css");
+        let css = include_str!("styles/branches.css");
         // Secciones de barra lateral en Title Case (sin text-transform: uppercase)
         let title_block = css
             .split(".branches-sidebar-section-title")
@@ -782,7 +792,7 @@ mod tests {
 
     #[test]
     fn test_branches_tab_bar_styles_and_context_menu_wiring() {
-        let css = include_str!("styles/macos-branches.css");
+        let css = include_str!("styles/branches.css");
         assert!(css.contains(".branches-hidden-item"));
         assert!(css.contains(".branches-cut-item"));
         assert!(css.contains(".branches-tab-bar"));
@@ -848,7 +858,7 @@ mod tests {
 
     #[test]
     fn test_branches_split_pane_squircle_border_and_left_close_button() {
-        let css = include_str!("styles/macos-branches.css");
+        let css = include_str!("styles/branches.css");
         let pane_close_block = css
             .split("button.branches-pane-close-btn {")
             .nth(1)
@@ -890,7 +900,7 @@ mod tests {
 
     #[test]
     fn test_branches_get_info_macos_design_and_folder_customization() {
-        let css = include_str!("styles/macos-branches.css");
+        let css = include_str!("styles/branches.css");
         assert!(css.contains(".branches-info-titlebar"));
         assert!(css.contains(".branches-info-titlebar windowcontrols.start"));
         assert!(css.contains(".branches-info-tags-box"));

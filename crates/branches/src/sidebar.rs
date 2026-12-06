@@ -75,7 +75,9 @@ enum SidebarConfigSlot {
     Videos,
     Projects,
     Home,
+    CloudStorage,
     Computer,
+    MalusLink,
     Network,
     Trash,
 }
@@ -93,11 +95,89 @@ impl SidebarConfigSlot {
             Self::Music => cfg.sidebar_show_music,
             Self::Videos => cfg.sidebar_show_videos,
             Self::Projects => true,
+            Self::CloudStorage => cfg.sidebar_show_cloud_storage,
             Self::Home => cfg.sidebar_show_home,
             Self::Computer => cfg.sidebar_show_computer || cfg.sidebar_show_hard_disks,
+            Self::MalusLink => cfg.sidebar_show_malus_link,
             Self::Network => cfg.sidebar_show_local_network,
             Self::Trash => cfg.sidebar_show_trash,
         }
+    }
+    fn is_location(self) -> bool {
+        matches!(
+            self,
+            Self::CloudStorage
+                | Self::Home
+                | Self::Computer
+                | Self::MalusLink
+                | Self::Network
+                | Self::Trash
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidebarSection {
+    Favorites = 0,
+    Locations = 1,
+    Tags = 2,
+}
+
+#[derive(Clone)]
+struct SectionChevronControl {
+    row: ListBoxRow,
+    chevron: DrawingArea,
+    angle: Rc<Cell<f64>>,
+    anim_gen: Rc<Cell<u64>>,
+}
+
+impl SectionChevronControl {
+    fn animate_to(&self, collapsed: bool) {
+        if collapsed {
+            self.row.add_css_class("collapsed");
+        } else {
+            self.row.remove_css_class("collapsed");
+        }
+        let target = if collapsed {
+            -std::f64::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+        let start_angle = self.angle.get();
+        if (target - start_angle).abs() < 0.001 || self.chevron.root().is_none() {
+            self.angle.set(target);
+            self.chevron.queue_draw();
+            return;
+        }
+        let gen = self.anim_gen.get().wrapping_add(1);
+        self.anim_gen.set(gen);
+        let angle_cell = self.angle.clone();
+        let gen_cell = self.anim_gen.clone();
+        let start_us: Rc<Cell<Option<i64>>> = Rc::new(Cell::new(None));
+        let duration_us = 180_000.0;
+        self.chevron.add_tick_callback(move |area, clock| {
+            if gen_cell.get() != gen {
+                return glib::ControlFlow::Break;
+            }
+            let now = clock.frame_time();
+            let t0 = match start_us.get() {
+                Some(v) => v,
+                None => {
+                    start_us.set(Some(now));
+                    now
+                }
+            };
+            let raw = ((now - t0) as f64 / duration_us).clamp(0.0, 1.0);
+            let eased = 1.0 - (1.0 - raw).powi(3);
+            angle_cell.set(start_angle + (target - start_angle) * eased);
+            area.queue_draw();
+            if raw >= 1.0 {
+                angle_cell.set(target);
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
     }
 }
 
@@ -176,6 +256,9 @@ struct SidebarInner {
     insertion_state: Rc<RefCell<InsertionIndicatorState>>,
     default_removable_rows: Vec<(SidebarConfigSlot, PathBuf, ListBoxRow)>,
     favorites_header: ListBoxRow,
+    section_chevrons: [SectionChevronControl; 3],
+    section_collapsed: Rc<Cell<[bool; 3]>>,
+    section_anim_gen: Rc<Cell<[u64; 3]>>,
     builtin_favorites: Vec<FavoriteBlueprint>,
     favorite_rows: RefCell<Vec<FavoriteRowMeta>>,
     devices_anchor: ListBoxRow,
@@ -308,7 +391,8 @@ impl Sidebar {
         default_removable_rows.push((SidebarConfigSlot::Shared, shared_path, shared_row));
 
         // 1. Sección Favoritos (unificada: favoritos predeterminados + carpetas ancladas, reordenables)
-        let favorites_header = add_section_title(&list_box, t("branches.sidebar.section_favorites"));
+        let (favorites_header, favorites_chevron) =
+            add_section_title(&list_box, t("branches.sidebar.section_favorites"));
         let apps_title = t("branches.sidebar.applications").to_string();
 
         let desktop_path = resolve_user_dir(&home, "XDG_DESKTOP_DIR", "Escritorio", "Desktop");
@@ -367,14 +451,23 @@ impl Sidebar {
         ];
 
         // 2. Sección Ubicaciones (estilo macOS Finder: usuario, equipo, red, papelera)
-        let locations_header =
+        let (locations_header, locations_chevron) =
             add_section_title(&list_box, t("branches.sidebar.section_locations"));
         let home_label = home
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| t("branches.sidebar.home").to_string());
+        let cloud_path = crate::operations::cloud_storage_dir();
         let locations = [
+            (
+                SidebarConfigSlot::CloudStorage,
+                SidebarEntry {
+                    title: t("branches.settings.sidebar_cloud_storage").to_string(),
+                    icon_name: "folder-remote-symbolic",
+                    path: cloud_path.clone(),
+                },
+            ),
             (
                 SidebarConfigSlot::Home,
                 SidebarEntry {
@@ -389,6 +482,14 @@ impl Sidebar {
                     title: t("branches.sidebar.this_computer").to_string(),
                     icon_name: "drive-harddisk-symbolic",
                     path: PathBuf::from("/"),
+                },
+            ),
+            (
+                SidebarConfigSlot::MalusLink,
+                SidebarEntry {
+                    title: t("branches.settings.sidebar_malus_link").to_string(),
+                    icon_name: "network-wireless-symbolic",
+                    path: PathBuf::from("@malus-link"),
                 },
             ),
             (
@@ -411,10 +512,43 @@ impl Sidebar {
 
         let mut devices_anchor: Option<ListBoxRow> = None;
         for (slot, entry) in locations {
-            let is_network_entry = entry.icon_name == "network-workgroup-symbolic";
+            let is_network_entry = slot == SidebarConfigSlot::Network;
+            let is_malus_link_entry = slot == SidebarConfigSlot::MalusLink;
+            let is_cloud_entry = slot == SidebarConfigSlot::CloudStorage;
             let is_trash_entry = entry.path.ends_with("Trash/files");
             let row = create_sidebar_row(&entry.title, entry.icon_name, entry.path.clone(), false);
-            if is_network_entry {
+            if is_malus_link_entry {
+                unsafe {
+                    row.set_data("target_malus_link", true);
+                }
+                let click = GestureClick::new();
+                click.set_button(gdk::BUTTON_PRIMARY);
+                let row_ref = row.clone();
+                click.connect_released(move |_, _, _, _| {
+                    let _ = row_ref.activate_action("win.show_malus_link", None);
+                });
+                row.add_controller(click);
+                default_removable_rows.push((slot, PathBuf::from("@malus-link"), row.clone()));
+            } else if is_cloud_entry {
+                unsafe {
+                    row.set_data("target_cloud", entry.path.clone());
+                }
+                let click = GestureClick::new();
+                click.set_button(gdk::BUTTON_PRIMARY);
+                let nav_cb = on_navigate.clone();
+                let target_cloud = entry.path.clone();
+                click.connect_released(move |_, _, _, _| {
+                    let _ = std::fs::create_dir_all(&target_cloud);
+                    let cfg = malus_de_common::config::BranchesConfig::load();
+                    crate::operations::sync_desktop_and_documents_links(
+                        cfg.sync_desktop_and_documents,
+                    );
+                    nav_cb(target_cloud.clone());
+                });
+                row.add_controller(click);
+                attach_folder_drop_target(&row, entry.path.clone(), &on_files_dropped);
+                default_removable_rows.push((slot, PathBuf::from("@cloud"), row.clone()));
+            } else if is_network_entry {
                 unsafe {
                     row.set_data("target_network", true);
                 }
@@ -460,7 +594,8 @@ impl Sidebar {
         let devices_anchor = devices_anchor.expect("locations no vacío");
 
         // 3. Sección Etiquetas (Tags)
-        let tags_header = add_section_title(&list_box, t("branches.sidebar.section_tags"));
+        let (tags_header, tags_chevron) =
+            add_section_title(&list_box, t("branches.sidebar.section_tags"));
 
         // Manejador centralizado de activación de filas del ListBox
         let nav_for_lb = on_navigate.clone();
@@ -473,6 +608,21 @@ impl Sidebar {
                 recents_for_lb();
             } else if unsafe { row.data::<bool>("target_applications") }.is_some() {
                 apps_for_lb();
+            } else if unsafe { row.data::<bool>("target_malus_link") }.is_some() {
+                let _ = row.activate_action("win.show_malus_link", None);
+            } else if unsafe { row.data::<bool>("target_all_tags") }.is_some() {
+                let _ = row.activate_action("win.show_all_tags", None);
+            } else if let Some(sf_id_ptr) = unsafe { row.data::<i64>("smart_folder_id") } {
+                let sf_id = unsafe { *sf_id_ptr.as_ref() };
+                let _ = row.activate_action("win.open_smart_folder", Some(&sf_id.to_variant()));
+            } else if let Some(cloud_obj) = unsafe { row.data::<PathBuf>("target_cloud") } {
+                let p = unsafe { cloud_obj.as_ref() }.clone();
+                let _ = std::fs::create_dir_all(&p);
+                let cfg = malus_de_common::config::BranchesConfig::load();
+                crate::operations::sync_desktop_and_documents_links(
+                    cfg.sync_desktop_and_documents,
+                );
+                nav_for_lb(p);
             } else if unsafe { row.data::<bool>("target_network") }.is_some() {
                 let win = lb_for_net.root().and_downcast::<gtk4::Window>();
                 let cb = nav_for_lb.clone();
@@ -595,11 +745,18 @@ impl Sidebar {
             insertion_state,
             default_removable_rows,
             favorites_header: favorites_header.clone(),
+            section_chevrons: [
+                favorites_chevron.clone(),
+                locations_chevron.clone(),
+                tags_chevron.clone(),
+            ],
+            section_collapsed: Rc::new(Cell::new([false; 3])),
+            section_anim_gen: Rc::new(Cell::new([0; 3])),
             builtin_favorites,
             favorite_rows: RefCell::new(Vec::new()),
             devices_anchor,
             device_rows: RefCell::new(Vec::new()),
-            tags_header,
+            tags_header: tags_header.clone(),
             tag_rows: RefCell::new(Vec::new()),
             volume_monitor: gio::VolumeMonitor::get(),
             signal_ids: RefCell::new(Vec::new()),
@@ -610,6 +767,22 @@ impl Sidebar {
             self_weak: RefCell::new(Weak::new()),
         });
         *inner.self_weak.borrow_mut() = Rc::downgrade(&inner);
+
+        for (section, header_row) in [
+            (SidebarSection::Favorites, &favorites_header),
+            (SidebarSection::Locations, &locations_header),
+            (SidebarSection::Tags, &tags_header),
+        ] {
+            let click = GestureClick::new();
+            click.set_button(gdk::BUTTON_PRIMARY);
+            let inner_w = Rc::downgrade(&inner);
+            click.connect_released(move |_, _, _, _| {
+                if let Some(s) = inner_w.upgrade() {
+                    s.toggle_section(section);
+                }
+            });
+            header_row.add_controller(click);
+        }
 
         attach_favorites_boundary_drop_target(&favorites_header, &inner, true);
         attach_favorites_boundary_drop_target(&locations_header, &inner, false);
@@ -784,6 +957,44 @@ fn eject_or_unmount(mount: &gio::Mount, parent: Option<gtk4::Window>) {
     }
 }
 
+/// Busca el montaje expulsable o desmontable más específico que contiene `path`.
+pub fn find_ejectable_mount_for_path(path: &Path) -> Option<gio::Mount> {
+    let monitor = gio::VolumeMonitor::get();
+    let mut best: Option<(usize, gio::Mount)> = None;
+    for mount in monitor.mounts() {
+        if mount.is_shadowed() || !(mount.can_eject() || mount.can_unmount()) {
+            continue;
+        }
+        let Some(root) = mount
+            .root()
+            .path()
+            .or_else(|| mount.default_location().path())
+        else {
+            continue;
+        };
+        let is_network = crate::network::is_network_gio_mount(&mount);
+        if !is_network && is_system_mount_path(&root) {
+            continue;
+        }
+        if path.starts_with(&root) {
+            let depth = root.components().count();
+            if best.as_ref().is_none_or(|(d, _)| depth > *d) {
+                best = Some((depth, mount));
+            }
+        }
+    }
+    best.map(|(_, m)| m)
+}
+
+/// Expulsa o desmonta el volumen asociado a `path` si corresponde a un montaje removible o de red.
+pub fn eject_mount_for_path(path: &Path, parent: Option<gtk4::Window>) -> bool {
+    if let Some(mount) = find_ejectable_mount_for_path(path) {
+        eject_or_unmount(&mount, parent);
+        return true;
+    }
+    false
+}
+
 fn eject_volume(volume: &gio::Volume, parent: Option<gtk4::Window>) {
     let op = gtk4::MountOperation::new(parent.as_ref());
     volume.eject_with_operation(
@@ -807,19 +1018,124 @@ fn add_eject_button(row: &ListBoxRow, on_click: impl Fn() + 'static) {
         .css_classes(["branches-sidebar-eject-btn"])
         .build();
     btn.connect_clicked(move |_| on_click());
-    if let Some(hbox) = row.child().and_then(|c| c.downcast::<GtkBox>().ok()) {
+    if let Some(hbox) = sidebar_row_content_box(row) {
         hbox.append(&btn);
     }
 }
 
 impl SidebarInner {
+    fn is_section_collapsed(&self, section: SidebarSection) -> bool {
+        self.section_collapsed.get()[section as usize]
+    }
+
+    fn toggle_section(self: &Rc<Self>, section: SidebarSection) {
+        let next = !self.is_section_collapsed(section);
+        self.set_section_collapsed(section, next);
+    }
+
+    fn collect_section_rows(&self, section: SidebarSection) -> Vec<ListBoxRow> {
+        match section {
+            SidebarSection::Favorites => self
+                .favorite_rows
+                .borrow()
+                .iter()
+                .map(|m| m.row.clone())
+                .collect(),
+            SidebarSection::Locations => {
+                let cfg = malus_de_common::config::BranchesConfig::load();
+                let hidden = crate::db::open_db()
+                    .map(|conn| crate::db::get_hidden_sidebar_paths(&conn))
+                    .unwrap_or_default();
+                let mut rows: Vec<ListBoxRow> = self
+                    .default_removable_rows
+                    .iter()
+                    .filter(|(slot, path, _)| {
+                        slot.is_location() && slot.is_enabled_in(&cfg) && !hidden.contains(path)
+                    })
+                    .map(|(_, _, r)| r.clone())
+                    .collect();
+                rows.extend(self.device_rows.borrow().iter().cloned());
+                rows
+            }
+            SidebarSection::Tags => self.tag_rows.borrow().iter().cloned().collect(),
+        }
+    }
+
+    fn set_section_collapsed(self: &Rc<Self>, section: SidebarSection, collapsed: bool) {
+        let idx = section as usize;
+        let mut states = self.section_collapsed.get();
+        if states[idx] == collapsed {
+            return;
+        }
+        states[idx] = collapsed;
+        self.section_collapsed.set(states);
+
+        let mut gens = self.section_anim_gen.get();
+        gens[idx] = gens[idx].wrapping_add(1);
+        let expected_gen = gens[idx];
+        self.section_anim_gen.set(gens);
+
+        self.section_chevrons[idx].animate_to(collapsed);
+
+        let rows = self.collect_section_rows(section);
+        if collapsed {
+            for row in &rows {
+                row.add_css_class("branches-sidebar-row-collapsing");
+                if let Some(rev) = sidebar_row_revealer(row) {
+                    rev.set_reveal_child(false);
+                }
+            }
+            let gens_ref = self.section_anim_gen.clone();
+            let states_ref = self.section_collapsed.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
+                if gens_ref.get()[idx] == expected_gen && states_ref.get()[idx] {
+                    for row in rows {
+                        row.set_visible(false);
+                    }
+                }
+            });
+        } else {
+            for row in &rows {
+                if !row.is_visible() {
+                    if let Some(rev) = sidebar_row_revealer(row) {
+                        rev.set_transition_duration(0);
+                        rev.set_reveal_child(false);
+                        rev.set_transition_duration(190);
+                    }
+                    row.add_css_class("branches-sidebar-row-collapsing");
+                    row.set_visible(true);
+                }
+            }
+            let gens_ref = self.section_anim_gen.clone();
+            let states_ref = self.section_collapsed.clone();
+            glib::idle_add_local_once(move || {
+                if gens_ref.get()[idx] == expected_gen && !states_ref.get()[idx] {
+                    for row in rows {
+                        row.remove_css_class("branches-sidebar-row-collapsing");
+                        if let Some(rev) = sidebar_row_revealer(&row) {
+                            rev.set_reveal_child(true);
+                        }
+                    }
+                }
+            });
+        }
+    }
+
     fn sync_default_rows_visibility(&self) {
         let cfg = malus_de_common::config::BranchesConfig::load();
         let hidden = crate::db::open_db()
             .map(|conn| crate::db::get_hidden_sidebar_paths(&conn))
             .unwrap_or_default();
+        let locations_collapsed = self.is_section_collapsed(SidebarSection::Locations);
         for (slot, path, row) in &self.default_removable_rows {
-            row.set_visible(slot.is_enabled_in(&cfg) && !hidden.contains(path));
+            let enabled = slot.is_enabled_in(&cfg) && !hidden.contains(path);
+            if slot.is_location() && locations_collapsed {
+                set_row_collapsed_instant(row, true);
+            } else if enabled {
+                set_row_collapsed_instant(row, false);
+            } else {
+                row.set_visible(false);
+            }
         }
     }
 
@@ -1040,7 +1356,11 @@ impl SidebarInner {
         }
         }
 
+        let locations_collapsed = self.is_section_collapsed(SidebarSection::Locations);
         for (i, row) in rows.iter().enumerate() {
+            if locations_collapsed {
+                set_row_collapsed_instant(row, true);
+            }
             self.list_box.insert(row, base_idx + 1 + i as i32);
         }
         if let Some(sel) = selected_path {
@@ -1353,6 +1673,9 @@ impl SidebarInner {
                 });
             }
 
+            if just_pinned.is_none() && self.is_section_collapsed(SidebarSection::Favorites) {
+                set_row_collapsed_instant(&row, true);
+            }
             self.list_box.insert(&row, base_idx + 1 + offset as i32);
             if selected_fav_key.as_deref() == Some(key.as_str()) {
                 self.list_box.select_row(Some(&row));
@@ -1366,6 +1689,89 @@ impl SidebarInner {
         }
 
         *self.favorite_rows.borrow_mut() = rows_meta;
+
+        // Carpetas Inteligentes guardadas ancladas a Favoritos
+        let smart_folders = crate::db::open_db()
+            .map(|conn| crate::db::list_smart_folders(&conn))
+            .unwrap_or_default();
+        let fav_count = self.favorite_rows.borrow().len();
+        let mut smart_offset = 0usize;
+        for sf in smart_folders.into_iter().filter(|s| s.pinned_sidebar) {
+            let row = create_virtual_row(
+                &sf.name,
+                "folder-saved-search-symbolic",
+                "target_smart_folder",
+            );
+            unsafe {
+                row.set_data("smart_folder_id", sf.id);
+            }
+            let click = GestureClick::new();
+            click.set_button(gdk::BUTTON_PRIMARY);
+            let row_c = row.downgrade();
+            let sf_id = sf.id;
+            click.connect_released(move |_, _, _, _| {
+                if let Some(r) = row_c.upgrade() {
+                    let _ = r.activate_action("win.open_smart_folder", Some(&sf_id.to_variant()));
+                }
+            });
+            row.add_controller(click);
+
+            let rc = GestureClick::new();
+            rc.set_button(gdk::BUTTON_SECONDARY);
+            let row_rc = row.downgrade();
+            let sf_id_rc = sf.id;
+            rc.connect_pressed(move |g, _n, x, y| {
+                let Some(r) = row_rc.upgrade() else { return };
+                g.set_state(gtk4::EventSequenceState::Claimed);
+                let pop = Popover::builder()
+                    .has_arrow(false)
+                    .css_classes(["malus-popover-menu"])
+                    .build();
+                pop.set_parent(&r);
+                let rect = gdk::Rectangle::new(x.round() as i32, y.round() as i32, 1, 1);
+                pop.set_pointing_to(Some(&rect));
+                pop.connect_closed(|p| p.unparent());
+                let vbox = GtkBox::new(Orientation::Vertical, 2);
+                let del_btn =
+                    make_sidebar_menu_item(t("branches.finder_extra.smart_folder_delete"));
+                let pop_d = pop.downgrade();
+                del_btn.connect_clicked(move |_| {
+                    if let Some(p) = pop_d.upgrade() {
+                        p.popdown();
+                    }
+                    if let Ok(conn) = crate::db::open_db() {
+                        let _ = crate::db::delete_smart_folder(&conn, sf_id_rc);
+                    }
+                    refresh_all_sidebars();
+                });
+                vbox.append(&del_btn);
+                pop.set_child(Some(&vbox));
+                pop.popup();
+            });
+            row.add_controller(rc);
+
+            if self.is_section_collapsed(SidebarSection::Favorites) {
+                set_row_collapsed_instant(&row, true);
+            }
+            self.list_box
+                .insert(&row, base_idx + 1 + (fav_count + smart_offset) as i32);
+            self.favorite_rows.borrow_mut().push(FavoriteRowMeta {
+                key: format!("@smart:{}", sf.id),
+                title: sf.name,
+                icon_name: "folder-saved-search-symbolic",
+                row,
+            });
+            smart_offset += 1;
+        }
+        if smart_offset > 0 {
+            self.favorites_header.set_visible(true);
+        }
+
+        if just_pinned.is_some() && self.is_section_collapsed(SidebarSection::Favorites) {
+            if let Some(inner) = self.self_weak.borrow().upgrade() {
+                inner.set_section_collapsed(SidebarSection::Favorites, false);
+            }
+        }
     }
 
     fn rebuild_tags(&self) {
@@ -1440,9 +1846,33 @@ impl SidebarInner {
                 meta.color_id,
                 &self.on_files_dropped,
             );
+            if self.is_section_collapsed(SidebarSection::Tags) {
+                set_row_collapsed_instant(&row, true);
+            }
             self.list_box.insert(&row, base_idx + 1 + offset as i32);
             rows.push(row);
         }
+
+        // Entrada final «Todas las etiquetas…» estilo macOS Finder
+        if !rows.is_empty() {
+            let all_tags_row = create_all_tags_row();
+            let click = GestureClick::new();
+            click.set_button(gdk::BUTTON_PRIMARY);
+            let row_c = all_tags_row.downgrade();
+            click.connect_released(move |_, _, _, _| {
+                if let Some(r) = row_c.upgrade() {
+                    let _ = r.activate_action("win.show_all_tags", None);
+                }
+            });
+            all_tags_row.add_controller(click);
+            if self.is_section_collapsed(SidebarSection::Tags) {
+                set_row_collapsed_instant(&all_tags_row, true);
+            }
+            self.list_box
+                .insert(&all_tags_row, base_idx + 1 + rows.len() as i32);
+            rows.push(all_tags_row);
+        }
+
         *self.tag_rows.borrow_mut() = rows;
     }
 }
@@ -1454,21 +1884,132 @@ fn can_bookmark_path(path: &Path) -> bool {
         && (path.is_dir() || path.is_file())
 }
 
-fn add_section_title(list_box: &ListBox, title: &str) -> ListBoxRow {
+fn add_section_title(list_box: &ListBox, title: &str) -> (ListBoxRow, SectionChevronControl) {
     let label = Label::builder()
         .label(title)
         .halign(Align::Start)
+        .hexpand(true)
         .css_classes(["branches-sidebar-section-title"])
         .build();
+
+    let angle = Rc::new(Cell::new(0.0_f64));
+    let chevron = DrawingArea::builder()
+        .content_width(16)
+        .content_height(16)
+        .halign(Align::End)
+        .valign(Align::Center)
+        .css_classes(["branches-sidebar-section-chevron"])
+        .build();
+    {
+        let angle_draw = angle.clone();
+        chevron.set_draw_func(move |area, cr, w, h| {
+            let wf = w as f64;
+            let hf = h as f64;
+            if wf <= 1.0 || hf <= 1.0 {
+                return;
+            }
+            let col = area.color();
+            let _ = cr.save();
+            cr.translate(wf * 0.5, hf * 0.5);
+            cr.rotate(angle_draw.get());
+            cr.set_source_rgba(
+                col.red() as f64,
+                col.green() as f64,
+                col.blue() as f64,
+                col.alpha() as f64,
+            );
+            cr.set_line_width(1.35);
+            cr.set_line_cap(gtk4::cairo::LineCap::Round);
+            cr.set_line_join(gtk4::cairo::LineJoin::Round);
+            cr.move_to(-3.5, -1.6);
+            cr.line_to(0.0, 1.9);
+            cr.line_to(3.5, -1.6);
+            let _ = cr.stroke();
+            let _ = cr.restore();
+        });
+    }
+
+    let header_box = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(4)
+        .hexpand(true)
+        .css_classes(["branches-sidebar-section-header"])
+        .build();
+    header_box.append(&label);
+    header_box.append(&chevron);
 
     let row = ListBoxRow::builder()
         .activatable(false)
         .selectable(false)
-        .child(&label)
+        .css_classes(["branches-sidebar-section-header-row"])
+        .child(&header_box)
         .build();
 
+    let motion = gtk4::EventControllerMotion::new();
+    {
+        let r_enter = row.downgrade();
+        motion.connect_enter(move |_, _, _| {
+            if let Some(r) = r_enter.upgrade() {
+                r.add_css_class("hovered");
+            }
+        });
+        let r_leave = row.downgrade();
+        motion.connect_leave(move |_| {
+            if let Some(r) = r_leave.upgrade() {
+                r.remove_css_class("hovered");
+            }
+        });
+    }
+    row.add_controller(motion);
+
     list_box.append(&row);
-    row
+    let ctrl = SectionChevronControl {
+        row: row.clone(),
+        chevron,
+        angle,
+        anim_gen: Rc::new(Cell::new(0)),
+    };
+    (row, ctrl)
+}
+
+fn sidebar_row_revealer(row: &ListBoxRow) -> Option<gtk4::Revealer> {
+    row.child().and_then(|c| c.downcast::<gtk4::Revealer>().ok())
+}
+
+fn sidebar_row_content_box(row: &ListBoxRow) -> Option<GtkBox> {
+    let child = row.child()?;
+    if let Ok(rev) = child.clone().downcast::<gtk4::Revealer>() {
+        rev.child().and_then(|c| c.downcast::<GtkBox>().ok())
+    } else {
+        child.downcast::<GtkBox>().ok()
+    }
+}
+
+fn wrap_row_in_revealer(hbox: &GtkBox) -> gtk4::Revealer {
+    hbox.add_css_class("branches-sidebar-row-content");
+    malus_de_common::sidebar_style::register_sidebar_row(hbox);
+    gtk4::Revealer::builder()
+        .transition_type(gtk4::RevealerTransitionType::SlideDown)
+        .transition_duration(190)
+        .reveal_child(true)
+        .child(hbox)
+        .build()
+}
+
+fn set_row_collapsed_instant(row: &ListBoxRow, collapsed: bool) {
+    if let Some(rev) = sidebar_row_revealer(row) {
+        let prev = rev.transition_duration();
+        rev.set_transition_duration(0);
+        rev.set_reveal_child(!collapsed);
+        rev.set_transition_duration(prev);
+    }
+    if collapsed {
+        row.add_css_class("branches-sidebar-row-collapsing");
+        row.set_visible(false);
+    } else {
+        row.remove_css_class("branches-sidebar-row-collapsing");
+        row.set_visible(true);
+    }
 }
 
 fn show_add_bookmark_popover(
@@ -2680,8 +3221,7 @@ fn show_rename_bookmark_popover(
     let anchor_widget = anchor.as_ref();
     let Some(hbox) = anchor_widget
         .downcast_ref::<ListBoxRow>()
-        .and_then(|r| r.child())
-        .and_then(|c| c.downcast::<GtkBox>().ok())
+        .and_then(sidebar_row_content_box)
     else {
         return;
     };
@@ -3137,13 +3677,13 @@ fn create_virtual_row(title: &str, icon_name: &str, data_key: &'static str) -> L
     hbox.append(&icon);
     hbox.append(&label);
 
+    let rev = wrap_row_in_revealer(&hbox);
     let row = ListBoxRow::builder()
-        .child(&hbox)
+        .child(&rev)
         .activatable(true)
         .selectable(true)
         .css_classes(["branches-sidebar-row", "branches-sidebar-row-favorite"])
         .build();
-    malus_de_common::sidebar_style::register_sidebar_row(&row);
 
     unsafe {
         row.set_data(data_key, true);
@@ -3177,8 +3717,9 @@ fn create_sidebar_row(
     hbox.append(&icon);
     hbox.append(&label);
 
+    let rev = wrap_row_in_revealer(&hbox);
     let row = ListBoxRow::builder()
-        .child(&hbox)
+        .child(&rev)
         .activatable(true)
         .selectable(true)
         .css_classes([
@@ -3190,7 +3731,6 @@ fn create_sidebar_row(
             },
         ])
         .build();
-    malus_de_common::sidebar_style::register_sidebar_row(&row);
 
     unsafe {
         row.set_data("target_path", path);
@@ -3644,6 +4184,59 @@ fn attach_tag_context_menu(
     row.add_controller(right_click);
 }
 
+fn create_all_tags_row() -> ListBoxRow {
+    let hbox = GtkBox::new(Orientation::Horizontal, 8);
+    hbox.set_margin_start(4);
+    hbox.set_margin_end(4);
+
+    // Icono de círculos superpuestos estilo macOS Finder para «Todas las etiquetas…»
+    let icon = DrawingArea::builder()
+        .content_width(14)
+        .content_height(14)
+        .valign(Align::Center)
+        .halign(Align::Center)
+        .build();
+    icon.set_draw_func(|da, cr, w, h| {
+        let col = da.color();
+        let cy = h as f64 * 0.5;
+        let r = 3.8;
+        cr.set_source_rgba(
+            col.red() as f64,
+            col.green() as f64,
+            col.blue() as f64,
+            0.55 * col.alpha() as f64,
+        );
+        cr.set_line_width(1.25);
+        cr.arc(w as f64 * 0.36, cy, r, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+        cr.arc(w as f64 * 0.64, cy, r, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+    });
+
+    let label = Label::builder()
+        .label(t("branches.finder_extra.all_tags_sidebar"))
+        .halign(Align::Start)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["branches-sidebar-label", "malus-sidebar-label"])
+        .build();
+
+    hbox.append(&icon);
+    hbox.append(&label);
+
+    let rev = wrap_row_in_revealer(&hbox);
+    let row = ListBoxRow::builder()
+        .child(&rev)
+        .activatable(true)
+        .selectable(true)
+        .css_classes(["branches-sidebar-row", "branches-sidebar-row-location"])
+        .build();
+    unsafe {
+        row.set_data("target_all_tags", true);
+    }
+    row
+}
+
 fn create_tag_row(tag_id: &str, color_id: &str, title: &str) -> ListBoxRow {
     let hbox = GtkBox::new(Orientation::Horizontal, 8);
     hbox.set_margin_start(4);
@@ -3662,13 +4255,13 @@ fn create_tag_row(tag_id: &str, color_id: &str, title: &str) -> ListBoxRow {
     hbox.append(&dot);
     hbox.append(&label);
 
+    let rev = wrap_row_in_revealer(&hbox);
     let row = ListBoxRow::builder()
-        .child(&hbox)
+        .child(&rev)
         .activatable(true)
         .selectable(true)
         .css_classes(["branches-sidebar-row"])
         .build();
-    malus_de_common::sidebar_style::register_sidebar_row(&row);
 
     unsafe {
         row.set_data("target_tag", tag_id.to_string());

@@ -148,6 +148,10 @@ impl StatusBar {
         self.status_label
             .set_label(&format_status_text(total_items, selected_items, free_space_str));
     }
+
+    pub fn set_custom_text(&self, text: &str) {
+        self.status_label.set_label(text);
+    }
 }
 
 #[cfg(test)]

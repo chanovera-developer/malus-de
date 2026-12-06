@@ -278,6 +278,8 @@ pub enum IpcMessage {
         can_undo: bool,
         tab_count: usize,
         is_fullscreen: bool,
+        #[serde(default)]
+        view_options_visible: bool,
     },
 }
 
@@ -698,6 +700,7 @@ mod tests {
             can_undo: true,
             tab_count: 2,
             is_fullscreen: false,
+            view_options_visible: true,
         };
         let serialized = serde_json::to_string(&state).expect("Debe serializar");
         assert!(matches!(

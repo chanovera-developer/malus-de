@@ -853,6 +853,493 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Directorio base de almacenamiento en la nube del usuario.
+/// Reutiliza una carpeta de nube existente en `$HOME` o crea/usa `$HOME/Malus Cloud`.
+pub fn cloud_storage_dir() -> PathBuf {
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/"));
+    for candidate in [
+        "Malus Cloud",
+        "Nextcloud",
+        "Dropbox",
+        "OneDrive",
+        "Google Drive",
+        "iCloud Drive",
+        "Cloud",
+    ] {
+        let p = home.join(candidate);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    home.join("Malus Cloud")
+}
+
+fn user_desktop_and_documents_dirs() -> Vec<PathBuf> {
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/"));
+    let mut out = Vec::new();
+    let desktop = glib::user_special_dir(glib::UserDirectory::Desktop).unwrap_or_else(|| {
+        if home.join("Escritorio").is_dir() {
+            home.join("Escritorio")
+        } else {
+            home.join("Desktop")
+        }
+    });
+    let documents = glib::user_special_dir(glib::UserDirectory::Documents).unwrap_or_else(|| {
+        if home.join("Documentos").is_dir() {
+            home.join("Documentos")
+        } else {
+            home.join("Documents")
+        }
+    });
+    out.push(desktop);
+    out.push(documents);
+    out
+}
+
+/// Sincroniza (crea o retira enlaces simbólicos seguros) de Escritorio y Documentos dentro
+/// de la carpeta de almacenamiento en la nube cuando cambia `sync_desktop_and_documents`.
+pub fn sync_desktop_and_documents_links(enabled: bool) {
+    let cloud = cloud_storage_dir();
+    let synced_dirs = user_desktop_and_documents_dirs();
+    if enabled {
+        if fs::create_dir_all(&cloud).is_err() {
+            return;
+        }
+        for dir in synced_dirs {
+            if !dir.is_dir() {
+                continue;
+            }
+            let Some(name) = dir.file_name() else {
+                continue;
+            };
+            let link_path = cloud.join(name);
+            if link_path.symlink_metadata().is_err() {
+                let _ = std::os::unix::fs::symlink(&dir, &link_path);
+            }
+        }
+    } else if cloud.is_dir() {
+        for dir in synced_dirs {
+            let Some(name) = dir.file_name() else {
+                continue;
+            };
+            let link_path = cloud.join(name);
+            if let Ok(meta) = link_path.symlink_metadata() {
+                if meta.file_type().is_symlink() {
+                    if let Ok(target) = fs::read_link(&link_path) {
+                        if target == dir {
+                            let _ = fs::remove_file(&link_path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Indica si una ruta pertenece al almacenamiento en la nube o a Escritorio/Documentos
+/// cuando la sincronización en la nube está habilitada.
+pub fn is_cloud_managed_path(
+    path: &Path,
+    cfg: &malus_de_common::config::BranchesConfig,
+) -> bool {
+    let cloud = cloud_storage_dir();
+    if path == cloud || path.starts_with(&cloud) {
+        return true;
+    }
+    if cfg.sync_desktop_and_documents {
+        for dir in user_desktop_and_documents_dirs() {
+            if path == dir || path.starts_with(&dir) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Parsea una fecha ISO-8601 `YYYY-MM-DDTHH:MM:SS` de FreeDesktop `.trashinfo` a segundos UNIX.
+pub fn parse_trash_deletion_unix_secs(raw: &str) -> Option<i64> {
+    let trimmed = raw.trim();
+    let (date_part, time_part) = trimmed.split_once('T')?;
+    let mut d = date_part.split('-');
+    let year: i64 = d.next()?.parse().ok()?;
+    let month: i64 = d.next()?.parse().ok()?;
+    let day: i64 = d.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let time_clean = time_part.split(['.', 'Z', '+', '-']).next()?;
+    let mut t = time_clean.split(':');
+    let hour: i64 = t.next()?.parse().ok()?;
+    let min: i64 = t.next()?.parse().ok()?;
+    let sec: i64 = t.next().unwrap_or("0").parse().ok()?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3_600 + min * 60 + sec)
+}
+
+/// Elimina permanentemente elementos de una papelera FreeDesktop con más de `max_age_days` días.
+pub fn purge_expired_trash_items_in(
+    trash_base: &Path,
+    now_unix_secs: i64,
+    max_age_days: u64,
+) -> usize {
+    let files_dir = trash_base.join("files");
+    let info_dir = trash_base.join("info");
+    let Ok(entries) = fs::read_dir(&files_dir) else {
+        return 0;
+    };
+    let max_age_secs = (max_age_days as i64).saturating_mul(86_400);
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let item_path = entry.path();
+        let Some(info) = parse_trash_info_in(trash_base, &item_path) else {
+            continue;
+        };
+        let Some(del_str) = info.deletion_date.as_deref() else {
+            continue;
+        };
+        let Some(del_ts) = parse_trash_deletion_unix_secs(del_str) else {
+            continue;
+        };
+        if now_unix_secs.saturating_sub(del_ts) >= max_age_secs {
+            let ok = if item_path
+                .symlink_metadata()
+                .map(|m| m.is_dir())
+                .unwrap_or(false)
+            {
+                fs::remove_dir_all(&item_path).is_ok()
+            } else {
+                fs::remove_file(&item_path).is_ok()
+            };
+            if ok {
+                if let Some(name) = item_path.file_name() {
+                    let info_file = info_dir.join(format!("{}.trashinfo", name.to_string_lossy()));
+                    let _ = fs::remove_file(info_file);
+                }
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+/// Purga elementos expirados en la papelera del usuario (`remove_trash_after_30_days`).
+pub fn purge_expired_trash_items(max_age_days: u64) -> usize {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if now_secs <= 0 {
+        return 0;
+    }
+    purge_expired_trash_items_in(&trash_base_dir(), now_secs, max_age_days)
+}
+
+fn split_filename_extension(name: &str) -> Option<(&str, &str)> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    if stem.is_empty() || ext.is_empty() || ext.len() > 12 {
+        return None;
+    }
+    if !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some((stem, ext))
+}
+
+/// Devuelve el nombre visible de un elemento respetando `show_all_filename_extensions`.
+pub fn display_item_name(name: &str, is_dir: bool, show_all_extensions: bool) -> String {
+    if is_dir || show_all_extensions {
+        return name.to_string();
+    }
+    if let Some((stem, _ext)) = split_filename_extension(name) {
+        stem.to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Detecta si un renombrado cambia o elimina la extensión de un archivo.
+/// Devuelve `Some((ext_anterior, nueva_ext_opcional))` cuando hay cambio de extensión.
+pub fn detect_extension_change(
+    old_name: &str,
+    new_name: &str,
+    is_dir: bool,
+) -> Option<(String, Option<String>)> {
+    if is_dir {
+        return None;
+    }
+    let (_, old_ext) = split_filename_extension(old_name)?;
+    let new_ext = split_filename_extension(new_name.trim()).map(|(_, e)| e);
+    match new_ext {
+        Some(ne) if ne.eq_ignore_ascii_case(old_ext) => None,
+        Some(ne) => Some((old_ext.to_string(), Some(ne.to_string()))),
+        None => Some((old_ext.to_string(), None)),
+    }
+}
+
+/// Sugiere una compleción de nombre de archivo basada en nombres hermanos del mismo directorio
+/// (cuando `suggest_file_names` está habilitado).
+pub fn suggest_filename_completion(
+    folder: &Path,
+    current_text: &str,
+    exclude_name: &str,
+) -> Option<String> {
+    let query = current_text.trim();
+    if query.chars().count() < 2 {
+        return None;
+    }
+    let query_lower = query.to_lowercase();
+    let Ok(entries) = fs::read_dir(folder) else {
+        return None;
+    };
+    let mut sibling_names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with('.') && n != exclude_name)
+        .collect();
+    sibling_names.sort_by_key(|a| a.to_lowercase());
+
+    let existing_lower: std::collections::HashSet<String> =
+        sibling_names.iter().map(|s| s.to_lowercase()).collect();
+    for sib in &sibling_names {
+        let sib_lower = sib.to_lowercase();
+        if sib_lower.starts_with(&query_lower) && sib_lower != query_lower {
+            let (stem, ext) = split_filename_extension(sib)
+                .map(|(s, e)| (s.to_string(), Some(e.to_string())))
+                .unwrap_or_else(|| (sib.clone(), None));
+            let base_root = stem.trim_end_matches(|c: char| {
+                c.is_ascii_digit() || c == ' ' || c == '_' || c == '-'
+            });
+            if !base_root.is_empty() && base_root.len() >= query.len() {
+                for idx in 2..=99 {
+                    let candidate = match &ext {
+                        Some(e) => format!("{base_root} {idx}.{e}"),
+                        None => format!("{base_root} {idx}"),
+                    };
+                    if !existing_lower.contains(&candidate.to_lowercase()) {
+                        return Some(candidate);
+                    }
+                }
+            }
+            return Some(sib.clone());
+        }
+    }
+    None
+}
+
+/// Resuelve el archivo o carpeta original al que apunta un enlace simbólico / alias.
+pub fn resolve_original_target(path: &Path) -> Result<PathBuf, String> {
+    let target = fs::canonicalize(path)
+        .map_err(|_| t("branches.finder_extra.show_original_broken_detail").to_string())?;
+    if !target.exists() {
+        return Err(t("branches.finder_extra.show_original_broken_detail").to_string());
+    }
+    Ok(target)
+}
+
+/// Genera un documento PDF multipágina válido (PDF 1.4 con imágenes `/DCTDecode`) a partir de
+/// una o más imágenes seleccionadas, en 100 % Rust sin dependencias C adicionales.
+pub fn create_pdf_from_images(image_paths: &[PathBuf]) -> Result<PathBuf, String> {
+    if image_paths.is_empty() {
+        return Err("No hay imágenes seleccionadas".to_string());
+    }
+    let first = &image_paths[0];
+    let parent = first
+        .parent()
+        .ok_or_else(|| t("branches.jobs.err_no_parent_dir").to_string())?;
+    let base_stem = first
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Documento".to_string());
+
+    let mut out_path = parent.join(format!("{base_stem}.pdf"));
+    let mut counter = 2usize;
+    while out_path.exists() {
+        out_path = parent.join(format!("{base_stem} {counter}.pdf"));
+        counter += 1;
+    }
+
+    let mut pages: Vec<(u32, u32, Vec<u8>)> = Vec::new();
+    for img_path in image_paths {
+        let Ok(pb) = gdk_pixbuf::Pixbuf::from_file(img_path) else {
+            continue;
+        };
+        let pb = pb.apply_embedded_orientation().unwrap_or(pb);
+        let w = pb.width().max(1) as u32;
+        let h = pb.height().max(1) as u32;
+        if let Ok(jpeg_bytes) = pb.save_to_bufferv("jpeg", &[("quality", "92")]) {
+            pages.push((w, h, jpeg_bytes));
+        }
+    }
+    if pages.is_empty() {
+        return Err("No se pudieron leer las imágenes seleccionadas".to_string());
+    }
+
+    // Estructura PDF 1.4:
+    // 1 = Catalog, 2 = Pages, por cada página i: (3 + 3*i) = Page, (4 + 3*i) = Content, (5 + 3*i) = Image XObject
+    let mut pdf = Vec::<u8>::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    let mut offsets: Vec<usize> = vec![0]; // objeto 0 libre
+
+    let write_obj = |buf: &mut Vec<u8>, offs: &mut Vec<usize>, obj_id: usize, body: &[u8]| {
+        offs.push(buf.len());
+        buf.extend_from_slice(format!("{obj_id} 0 obj\n").as_bytes());
+        buf.extend_from_slice(body);
+        buf.extend_from_slice(b"\nendobj\n");
+    };
+
+    // Obj 1: Catalog
+    write_obj(
+        &mut pdf,
+        &mut offsets,
+        1,
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+    );
+
+    // Obj 2: Pages
+    let kids: Vec<String> = (0..pages.len())
+        .map(|i| format!("{} 0 R", 3 + i * 3))
+        .collect();
+    let pages_dict = format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kids.join(" "),
+        pages.len()
+    );
+    write_obj(&mut pdf, &mut offsets, 2, pages_dict.as_bytes());
+
+    for (i, (w, h, jpeg)) in pages.iter().enumerate() {
+        let page_id = 3 + i * 3;
+        let content_id = 4 + i * 3;
+        let img_id = 5 + i * 3;
+        // Escalar a puntos PDF manteniendo relación de aspecto (máx 612×792 pt o tamaño real si menor)
+        let wf = *w as f64;
+        let hf = *h as f64;
+        let max_pt = 792.0;
+        let scale = if wf.max(hf) > max_pt {
+            max_pt / wf.max(hf)
+        } else {
+            1.0
+        };
+        let pw = (wf * scale).max(1.0);
+        let ph = (hf * scale).max(1.0);
+
+        let page_body = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 {img_id} 0 R >> >> /Contents {content_id} 0 R >>"
+        );
+        write_obj(&mut pdf, &mut offsets, page_id, page_body.as_bytes());
+
+        let content_stream = format!("q\n{pw:.2} 0 0 {ph:.2} 0 0 cm\n/Im0 Do\nQ\n");
+        let content_body = format!(
+            "<< /Length {} >>\nstream\n{}endstream",
+            content_stream.len(),
+            content_stream
+        );
+        write_obj(&mut pdf, &mut offsets, content_id, content_body.as_bytes());
+
+        let mut img_body = Vec::with_capacity(jpeg.len() + 180);
+        img_body.extend_from_slice(
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+                jpeg.len()
+            )
+            .as_bytes(),
+        );
+        img_body.extend_from_slice(jpeg);
+        img_body.extend_from_slice(b"\nendstream");
+        write_obj(&mut pdf, &mut offsets, img_id, &img_body);
+    }
+
+    let xref_offset = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len()).as_bytes());
+    for off in offsets.iter().skip(1) {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            offsets.len()
+        )
+        .as_bytes(),
+    );
+
+    fs::write(&out_path, pdf).map_err(|e| format!("Error al escribir PDF: {e}"))?;
+    Ok(out_path)
+}
+
+/// Convierte una imagen al formato solicitado (`png`, `jpeg`, `bmp`) con escalado opcional.
+pub fn convert_image_file(
+    src: &Path,
+    target_format: &str,
+    max_dim: Option<i32>,
+) -> Result<PathBuf, String> {
+    let pb = gdk_pixbuf::Pixbuf::from_file(src)
+        .map_err(|e| format!("No se pudo abrir la imagen: {e}"))?;
+    let mut pb = pb.apply_embedded_orientation().unwrap_or(pb);
+
+    if let Some(limit) = max_dim {
+        let w = pb.width();
+        let h = pb.height();
+        let longest = w.max(h);
+        if longest > limit && limit > 0 {
+            let scale = limit as f64 / longest as f64;
+            let nw = ((w as f64 * scale).round() as i32).max(1);
+            let nh = ((h as f64 * scale).round() as i32).max(1);
+            if let Some(scaled) = pb.scale_simple(nw, nh, gdk_pixbuf::InterpType::Bilinear) {
+                pb = scaled;
+            }
+        }
+    }
+
+    let (ext, gdk_type, opts): (&str, &str, &[(&str, &str)]) = match target_format {
+        "jpeg" | "jpg" => ("jpg", "jpeg", &[("quality", "92")]),
+        "bmp" => ("bmp", "bmp", &[]),
+        _ => ("png", "png", &[]),
+    };
+
+    let parent = src
+        .parent()
+        .ok_or_else(|| t("branches.jobs.err_no_parent_dir").to_string())?;
+    let stem = src
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "imagen".to_string());
+
+    let mut out = parent.join(format!("{stem}.{ext}"));
+    if out == src || out.exists() {
+        let mut idx = 2usize;
+        loop {
+            let cand = parent.join(format!("{stem} {idx}.{ext}"));
+            if !cand.exists() {
+                out = cand;
+                break;
+            }
+            idx += 1;
+        }
+    }
+
+    pb.savev(&out, gdk_type, opts)
+        .map_err(|e| format!("Error al convertir imagen: {e}"))?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -870,6 +1357,127 @@ mod tests {
         assert_eq!(rename_selection_end(".gitignore", false), 10);
         assert_eq!(rename_selection_end("Mi Carpeta.v1", true), 13);
         assert_eq!(rename_selection_end("Makefile", false), 8);
+    }
+
+    #[test]
+    fn filename_extension_display_and_change_detection_work() {
+        assert_eq!(
+            super::display_item_name("Informe.pdf", false, true),
+            "Informe.pdf"
+        );
+        assert_eq!(
+            super::display_item_name("Informe.pdf", false, false),
+            "Informe"
+        );
+        assert_eq!(
+            super::display_item_name("Carpeta.d", true, false),
+            "Carpeta.d"
+        );
+        assert_eq!(
+            super::display_item_name(".bashrc", false, false),
+            ".bashrc"
+        );
+        assert_eq!(
+            super::detect_extension_change("foto.png", "foto.jpg", false),
+            Some(("png".to_string(), Some("jpg".to_string())))
+        );
+        assert_eq!(
+            super::detect_extension_change("foto.png", "foto", false),
+            Some(("png".to_string(), None))
+        );
+        assert_eq!(
+            super::detect_extension_change("foto.PNG", "nueva.png", false),
+            None
+        );
+        assert_eq!(
+            super::detect_extension_change("Carpeta.app", "Carpeta", true),
+            None
+        );
+    }
+
+    #[test]
+    fn purge_expired_trash_items_removes_only_items_older_than_30_days() {
+        let base = std::env::temp_dir().join(format!(
+            "malus-branches-trash-expire-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let files = base.join("files");
+        let info = base.join("info");
+        fs::create_dir_all(&files).unwrap();
+        fs::create_dir_all(&info).unwrap();
+
+        fs::write(files.join("old.txt"), b"old").unwrap();
+        fs::write(
+            info.join("old.txt.trashinfo"),
+            "[Trash Info]\nPath=/tmp/old.txt\nDeletionDate=2026-01-01T10:00:00\n",
+        )
+        .unwrap();
+
+        fs::write(files.join("recent.txt"), b"new").unwrap();
+        fs::write(
+            info.join("recent.txt.trashinfo"),
+            "[Trash Info]\nPath=/tmp/recent.txt\nDeletionDate=2026-03-01T10:00:00\n",
+        )
+        .unwrap();
+
+        let now = super::parse_trash_deletion_unix_secs("2026-03-10T10:00:00").unwrap();
+        let removed = super::purge_expired_trash_items_in(&base, now, 30);
+        assert_eq!(removed, 1);
+        assert!(!files.join("old.txt").exists());
+        assert!(!info.join("old.txt.trashinfo").exists());
+        assert!(files.join("recent.txt").exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn suggest_filename_completion_proposes_next_sequential_sibling() {
+        let dir = std::env::temp_dir().join(format!(
+            "malus-branches-suggest-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Reporte 1.pdf"), b"1").unwrap();
+        fs::write(dir.join("Reporte 2.pdf"), b"2").unwrap();
+
+        let suggestion = super::suggest_filename_completion(&dir, "Rep", "actual.pdf");
+        assert_eq!(suggestion.as_deref(), Some("Reporte 3.pdf"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn create_pdf_convert_image_and_resolve_original_work() {
+        let dir = std::env::temp_dir().join(format!(
+            "malus-branches-quick-actions-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let img_path = dir.join("sample.png");
+        let pb = gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, false, 8, 64, 48).unwrap();
+        pb.fill(0x336699ff);
+        pb.savev(&img_path, "png", &[]).unwrap();
+
+        let pdf_path = super::create_pdf_from_images(&[img_path.clone()]).unwrap();
+        let pdf_bytes = fs::read(&pdf_path).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.4"));
+        assert!(pdf_bytes.windows(5).any(|w| w == b"%%EOF"));
+
+        let jpg_path = super::convert_image_file(&img_path, "jpeg", Some(32)).unwrap();
+        assert_eq!(jpg_path.extension().and_then(|e| e.to_str()), Some("jpg"));
+        let conv_pb = gdk_pixbuf::Pixbuf::from_file(&jpg_path).unwrap();
+        assert_eq!(conv_pb.width(), 32);
+        assert_eq!(conv_pb.height(), 24);
+
+        let link_path = dir.join("sample_alias.png");
+        std::os::unix::fs::symlink(&img_path, &link_path).unwrap();
+        let resolved = super::resolve_original_target(&link_path).unwrap();
+        assert_eq!(resolved, fs::canonicalize(&img_path).unwrap());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

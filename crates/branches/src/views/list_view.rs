@@ -12,15 +12,47 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// Anchos (px) de las columnas redimensionables: fecha, tamaño y clase.
-type ColumnWidths = Rc<Cell<[i32; 3]>>;
+/// Anchos (px) de las 7 columnas configurables:
+/// 0: Fecha mod., 1: Fecha creación, 2: Última apertura, 3: Fecha agregado, 4: Tamaño, 5: Clase, 6: Etiquetas.
+type ColumnWidths = Rc<Cell<[i32; 7]>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ListViewOptions {
+    col_visible: [bool; 7],
+    use_relative_dates: bool,
+    calculate_all_sizes: bool,
+    show_icon_preview: bool,
+}
+
+impl ListViewOptions {
+    fn from_config(cfg: &BranchesConfig) -> Self {
+        Self {
+            col_visible: [
+                cfg.list_col_date_modified,
+                cfg.list_col_date_created,
+                cfg.list_col_date_last_opened,
+                cfg.list_col_date_added,
+                cfg.list_col_size,
+                cfg.list_col_kind,
+                cfg.list_col_tags,
+            ],
+            use_relative_dates: cfg.list_use_relative_dates,
+            calculate_all_sizes: cfg.list_calculate_all_sizes,
+            show_icon_preview: cfg.list_show_icon_preview,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SortCol {
     Name,
-    Date,
+    DateModified,
+    DateCreated,
+    DateLastOpened,
+    DateAdded,
     Size,
     Kind,
+    Tags,
 }
 
 /// Orden elegido por el usuario al pulsar una cabecera: (columna, ascendente).
@@ -57,13 +89,29 @@ fn sort_items(items: &mut [FileItem], state: Option<(SortCol, bool)>) {
         let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
         let ord = match col {
             SortCol::Name => b.is_dir.cmp(&a.is_dir).then_with(by_name),
-            SortCol::Date => a.modified.cmp(&b.modified).then_with(by_name),
+            SortCol::DateModified => a.modified.cmp(&b.modified).then_with(by_name),
+            SortCol::DateCreated => a
+                .created
+                .or(a.modified)
+                .cmp(&b.created.or(b.modified))
+                .then_with(by_name),
+            SortCol::DateLastOpened => a
+                .accessed
+                .or(a.modified)
+                .cmp(&b.accessed.or(b.modified))
+                .then_with(by_name),
+            SortCol::DateAdded => a
+                .added
+                .or(a.modified)
+                .cmp(&b.added.or(b.modified))
+                .then_with(by_name),
             SortCol::Size => a.size.cmp(&b.size).then_with(by_name),
             SortCol::Kind => a
                 .kind_str
                 .to_lowercase()
                 .cmp(&b.kind_str.to_lowercase())
                 .then_with(by_name),
+            SortCol::Tags => by_name(),
         };
         if asc || (col == SortCol::Name && a.is_dir != b.is_dir) {
             ord
@@ -87,7 +135,13 @@ struct ListPopulateState {
     groups: Rc<RefCell<Option<Vec<String>>>>,
     icon_size: Rc<Cell<i32>>,
     col_widths: ColumnWidths,
+    options: Rc<Cell<ListViewOptions>>,
+    dir_size_cache: Rc<RefCell<std::collections::HashMap<PathBuf, u64>>>,
+    dir_size_gen: Rc<Cell<u64>>,
     on_navigate: NavigateCallback,
+    item_depths: Rc<RefCell<Vec<u8>>>,
+    expanded_dirs: Rc<RefCell<std::collections::HashSet<PathBuf>>>,
+    on_toggle_expand: Rc<RefCell<Option<Rc<dyn Fn(PathBuf)>>>>,
     populate_gen: Rc<Cell<u64>>,
     materialized_count: Rc<Cell<usize>>,
     target_limit: Rc<Cell<usize>>,
@@ -110,6 +164,11 @@ impl ListPopulateState {
         }
         let icon_px = self.icon_size.get();
         let widths = self.col_widths.get();
+        let opts = self.options.get();
+        let dir_sizes = self.dir_size_cache.borrow();
+        let depths_guard = self.item_depths.borrow();
+        let expanded_guard = self.expanded_dirs.borrow();
+        let toggle_cb = self.on_toggle_expand.borrow().clone();
         let mut last_group = self.last_group_rendered.borrow_mut();
         let mut row_imgs = self.row_images.borrow_mut();
 
@@ -159,13 +218,20 @@ impl ListPopulateState {
                     self.list_box.append(&hdr_row);
                 }
             }
+            let depth = depths_guard.get(idx).copied().unwrap_or(0);
+            let is_expanded = item.is_dir && expanded_guard.contains(&item.path);
             let (row, img) = create_list_row(
                 item,
                 self.items.clone(),
                 icon_px,
                 widths,
+                opts,
+                &dir_sizes,
                 &tags_guard,
                 self.on_navigate.clone(),
+                depth,
+                is_expanded,
+                toggle_cb.clone(),
             );
             unsafe {
                 row.set_data("list_item_idx", idx);
@@ -177,6 +243,9 @@ impl ListPopulateState {
     }
 
     fn request_visible_thumbnails(&self) {
+        if !self.options.get().show_icon_preview {
+            return;
+        }
         let row_imgs = self.row_images.borrow();
         if row_imgs.is_empty() {
             return;
@@ -278,6 +347,97 @@ impl ListPopulateState {
         self.zebra_bg.queue_draw();
         self.schedule_visible_thumbnails();
         self.schedule_chunk_pump();
+        self.schedule_dir_size_calculation();
+    }
+
+    fn schedule_dir_size_calculation(&self) {
+        let next_gen = self.dir_size_gen.get().wrapping_add(1);
+        self.dir_size_gen.set(next_gen);
+        let opts = self.options.get();
+        if !opts.calculate_all_sizes || !opts.col_visible[4] {
+            return;
+        }
+        let dirs: Vec<PathBuf> = {
+            let cache = self.dir_size_cache.borrow();
+            self.items
+                .borrow()
+                .iter()
+                .filter(|it| it.is_dir && !cache.contains_key(&it.path))
+                .take(64)
+                .map(|it| it.path.clone())
+                .collect()
+        };
+        if dirs.is_empty() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, u64)>();
+        std::thread::spawn(move || {
+            for dir in dirs {
+                let bytes = crate::fs_backend::calculate_dir_size_bounded(&dir, 4000);
+                if tx.send((dir, bytes)).is_err() {
+                    break;
+                }
+            }
+        });
+        let st = self.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+            if st.dir_size_gen.get() != next_gen || !st.options.get().calculate_all_sizes {
+                return glib::ControlFlow::Break;
+            }
+            let mut updated = Vec::new();
+            loop {
+                match rx.try_recv() {
+                    Ok(pair) => updated.push(pair),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        if !updated.is_empty() {
+                            st.apply_calculated_dir_sizes(updated);
+                        }
+                        return glib::ControlFlow::Break;
+                    }
+                }
+            }
+            if !updated.is_empty() {
+                st.apply_calculated_dir_sizes(updated);
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    fn apply_calculated_dir_sizes(&self, pairs: Vec<(PathBuf, u64)>) {
+        {
+            let mut cache = self.dir_size_cache.borrow_mut();
+            for (p, sz) in &pairs {
+                cache.insert(p.clone(), *sz);
+            }
+        }
+        let items = self.items.borrow();
+        let mut child = self.list_box.first_child();
+        while let Some(w) = child {
+            if let Some(row) = w.downcast_ref::<ListBoxRow>() {
+                if let Some(idx) =
+                    unsafe { row.data::<usize>("list_item_idx").map(|p| *p.as_ref()) }
+                {
+                    if let Some(it) = items.get(idx) {
+                        if let Some((_, bytes)) = pairs.iter().find(|(p, _)| *p == it.path) {
+                            let text = crate::fs_backend::format_size(*bytes);
+                            if let Some(hbox) = row_content_box(row) {
+                                // Columna 5 es Tamaño (0=Nombre, 1..4=Fechas, 5=Tamaño)
+                                let mut c = hbox.first_child();
+                                for _ in 0..5 {
+                                    c = c.and_then(|n| n.next_sibling());
+                                }
+                                if let Some(lbl) = c.and_then(|n| n.downcast::<Label>().ok()) {
+                                    lbl.set_label(&text);
+                                    lbl.set_tooltip_text(Some(&text));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            child = w.next_sibling();
+        }
     }
 
     fn ensure_materialized_up_to(&self, count: usize) {
@@ -322,7 +482,7 @@ fn row_for_item_index(list_box: &ListBox, target_idx: usize) -> Option<ListBoxRo
     None
 }
 
-const DEFAULT_COLUMN_WIDTHS: [i32; 3] = [170, 90, 150];
+const DEFAULT_COLUMN_WIDTHS: [i32; 7] = [160, 160, 160, 160, 92, 145, 130];
 const MIN_COLUMN_WIDTH: i32 = 50;
 const MAX_COLUMN_WIDTH: i32 = 600;
 const LIST_ROW_INSET_X: f64 = 10.0;
@@ -333,18 +493,118 @@ fn selection_squircle_corners(prev_selected: bool, next_selected: bool) -> (bool
     (!prev_selected, !next_selected)
 }
 
-fn row_content_box(row: &ListBoxRow) -> Option<GtkBox> {
+fn row_revealer(row: &ListBoxRow) -> Option<gtk4::Revealer> {
+    row.child()?.downcast::<gtk4::Revealer>().ok()
+}
+
+fn row_overlay(row: &ListBoxRow) -> Option<Overlay> {
     let child = row.child()?;
-    if let Some(ov) = child.downcast_ref::<Overlay>() {
+    if let Ok(rev) = child.clone().downcast::<gtk4::Revealer>() {
+        rev.child()?.downcast::<Overlay>().ok()
+    } else {
+        child.downcast::<Overlay>().ok()
+    }
+}
+
+fn row_content_box(row: &ListBoxRow) -> Option<GtkBox> {
+    if let Some(ov) = row_overlay(row) {
         ov.last_child()?.downcast::<GtkBox>().ok()
     } else {
-        child.downcast::<GtkBox>().ok()
+        row.child()?.downcast::<GtkBox>().ok()
     }
 }
 
 fn row_bg_area(row: &ListBoxRow) -> Option<DrawingArea> {
-    let ov = row.child()?.downcast::<Overlay>().ok()?;
+    let ov = row_overlay(row)?;
     ov.first_child()?.downcast::<DrawingArea>().ok()
+}
+
+fn row_disclosure_chevron(row: &ListBoxRow) -> Option<DrawingArea> {
+    let hbox = row_content_box(row)?;
+    let name_box = hbox.first_child()?.downcast::<GtkBox>().ok()?;
+    let first = name_box.first_child()?;
+    if first.has_css_class("branches-list-disclosure") {
+        first.downcast::<DrawingArea>().ok()
+    } else {
+        None
+    }
+}
+
+fn animate_list_chevron(row: &ListBoxRow, from_angle: f64, to_angle: f64) {
+    let Some(area) = row_disclosure_chevron(row) else {
+        return;
+    };
+    let Some(angle_ptr) = (unsafe { area.data::<Rc<Cell<f64>>>("chevron_angle") }) else {
+        return;
+    };
+    let angle_cell = unsafe { angle_ptr.as_ref() }.clone();
+    let Some(gen_ptr) = (unsafe { area.data::<Rc<Cell<u64>>>("chevron_anim_gen") }) else {
+        return;
+    };
+    let gen_cell = unsafe { gen_ptr.as_ref() }.clone();
+    let next_gen = gen_cell.get().wrapping_add(1);
+    gen_cell.set(next_gen);
+    angle_cell.set(from_angle);
+    area.queue_draw();
+
+    if area.root().is_none() || (to_angle - from_angle).abs() < 0.001 {
+        angle_cell.set(to_angle);
+        area.queue_draw();
+        return;
+    }
+
+    let start_us: Rc<Cell<Option<i64>>> = Rc::new(Cell::new(None));
+    let duration_us = 180_000.0;
+    area.add_tick_callback(move |da, clock| {
+        if gen_cell.get() != next_gen {
+            return glib::ControlFlow::Break;
+        }
+        let now = clock.frame_time();
+        let t0 = match start_us.get() {
+            Some(v) => v,
+            None => {
+                start_us.set(Some(now));
+                now
+            }
+        };
+        let raw = ((now - t0) as f64 / duration_us).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - raw).powi(3);
+        angle_cell.set(from_angle + (to_angle - from_angle) * eased);
+        da.queue_draw();
+        if raw >= 1.0 {
+            angle_cell.set(to_angle);
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
+}
+
+fn start_zebra_sync_anim(list_box: &ListBox, zebra_bg: &DrawingArea) {
+    if list_box.root().is_none() {
+        zebra_bg.queue_draw();
+        return;
+    }
+    let zebra_c = zebra_bg.downgrade();
+    let start_us: Rc<Cell<Option<i64>>> = Rc::new(Cell::new(None));
+    list_box.add_tick_callback(move |_, clock| {
+        let now = clock.frame_time();
+        let t0 = match start_us.get() {
+            Some(v) => v,
+            None => {
+                start_us.set(Some(now));
+                now
+            }
+        };
+        if let Some(z) = zebra_c.upgrade() {
+            z.queue_draw();
+        }
+        if (now - t0) >= 220_000 {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
 }
 
 fn redraw_all_list_row_bgs(list_box: &ListBox) {
@@ -366,12 +626,19 @@ pub struct ListView {
     list_box: ListBox,
     zebra_bg: DrawingArea,
     items: Rc<RefCell<Vec<FileItem>>>,
+    root_items: Rc<RefCell<Vec<FileItem>>>,
+    root_groups: Rc<RefCell<Option<Vec<String>>>>,
     groups: Rc<RefCell<Option<Vec<String>>>>,
+    item_depths: Rc<RefCell<Vec<u8>>>,
+    expanded_dirs: Rc<RefCell<std::collections::HashSet<PathBuf>>>,
+    expanded_children_cache: Rc<RefCell<std::collections::HashMap<PathBuf, Vec<FileItem>>>>,
     current_folder: Rc<RefCell<Option<PathBuf>>>,
     pending_select_name: Rc<RefCell<Option<String>>>,
     icon_size: Rc<Cell<i32>>,
+    sidebar_inset: Rc<Cell<i32>>,
     #[allow(dead_code)]
     col_widths: ColumnWidths,
+    options: Rc<Cell<ListViewOptions>>,
     sort_state: SortState,
     populate: ListPopulateState,
     #[allow(dead_code)]
@@ -382,9 +649,15 @@ pub struct ListView {
 
 impl ListView {
     pub fn new(on_navigate: NavigateCallback, on_selection_changed: SelectionCallback) -> Self {
-        let icon_size = Rc::new(Cell::new(BranchesConfig::load().clamped_list_icon_size()));
+        let cfg = BranchesConfig::load();
+        let icon_size = Rc::new(Cell::new(cfg.clamped_list_icon_size()));
+        let sidebar_inset = Rc::new(Cell::new(0i32));
+        let options = Rc::new(Cell::new(ListViewOptions::from_config(&cfg)));
+        let dir_size_cache = Rc::new(RefCell::new(std::collections::HashMap::<PathBuf, u64>::new()));
+        let dir_size_gen = Rc::new(Cell::new(0u64));
         let container = GtkBox::new(Orientation::Vertical, 0);
         container.add_css_class("branches-list-view");
+        crate::views::apply_text_size_css_class(&container, cfg.list_text_size);
 
         let col_widths: ColumnWidths = Rc::new(Cell::new(DEFAULT_COLUMN_WIDTHS));
 
@@ -408,7 +681,15 @@ impl ListView {
 
         let current_folder = Rc::new(RefCell::new(None::<PathBuf>));
         let items = Rc::new(RefCell::new(Vec::<FileItem>::new()));
+        let root_items = Rc::new(RefCell::new(Vec::<FileItem>::new()));
+        let root_groups = Rc::new(RefCell::new(None::<Vec<String>>));
         let groups = Rc::new(RefCell::new(None::<Vec<String>>));
+        let item_depths = Rc::new(RefCell::new(Vec::<u8>::new()));
+        let expanded_dirs = Rc::new(RefCell::new(std::collections::HashSet::<PathBuf>::new()));
+        let expanded_children_cache =
+            Rc::new(RefCell::new(std::collections::HashMap::<PathBuf, Vec<FileItem>>::new()));
+        let on_toggle_expand: Rc<RefCell<Option<Rc<dyn Fn(PathBuf)>>>> =
+            Rc::new(RefCell::new(None));
         let pending_select_name = Rc::new(RefCell::new(None::<String>));
 
         let scrolled = ScrolledWindow::builder()
@@ -439,10 +720,12 @@ impl ListView {
         {
             let lb_weak = list_box.downgrade();
             let vadj = scrolled.vadjustment();
+            let inset_z = sidebar_inset.clone();
             zebra_bg.set_draw_func(move |area, cr, w, h| {
                 let width = w as f64;
                 let height = h as f64;
-                if width <= LIST_ROW_INSET_X * 2.0 + 4.0 || height <= 2.0 {
+                let inset_f = inset_z.get().max(0) as f64;
+                if width <= inset_f + LIST_ROW_INSET_X * 2.0 + 4.0 || height <= 2.0 {
                     return;
                 }
                 let Some(lb) = lb_weak.upgrade() else {
@@ -476,7 +759,8 @@ impl ListView {
                     return;
                 }
                 let fg = area.color();
-                let draw_w = width - LIST_ROW_INSET_X * 2.0;
+                let draw_x = inset_f + LIST_ROW_INSET_X;
+                let draw_w = width - inset_f - LIST_ROW_INSET_X * 2.0;
                 let radius = (row_h * 0.38).clamp(7.0, 11.0);
                 let mut idx = row_count;
                 let mut y = start_y;
@@ -485,7 +769,7 @@ impl ListView {
                         let _ = cr.save();
                         crate::app_window::squircle_path_corners(
                             cr,
-                            LIST_ROW_INSET_X,
+                            draw_x,
                             y,
                             draw_w,
                             row_h,
@@ -516,7 +800,13 @@ impl ListView {
             groups: groups.clone(),
             icon_size: icon_size.clone(),
             col_widths: col_widths.clone(),
+            options: options.clone(),
+            dir_size_cache: dir_size_cache.clone(),
+            dir_size_gen: dir_size_gen.clone(),
             on_navigate: on_navigate.clone(),
+            item_depths: item_depths.clone(),
+            expanded_dirs: expanded_dirs.clone(),
+            on_toggle_expand: on_toggle_expand.clone(),
             populate_gen: Rc::new(Cell::new(0)),
             materialized_count: Rc::new(Cell::new(0)),
             target_limit: Rc::new(Cell::new(0)),
@@ -534,12 +824,281 @@ impl ListView {
             });
         }
 
+        // Reconstruir árbol aplanado al expandir/contraer subcarpetas (chevron o teclas → / ←)
+        let rebuild_tree_cb: Rc<dyn Fn(Option<PathBuf>)> = {
+            let list_box = list_box.clone();
+            let scrolled = scrolled.clone();
+            let zebra_bg = zebra_bg.clone();
+            let items = items.clone();
+            let root_items = root_items.clone();
+            let root_groups = root_groups.clone();
+            let groups = groups.clone();
+            let item_depths = item_depths.clone();
+            let expanded_dirs = expanded_dirs.clone();
+            let cache = expanded_children_cache.clone();
+            let sort_state = sort_state.clone();
+            let pop = populate.clone();
+            Rc::new(move |focus_path: Option<PathBuf>| {
+                let saved_scroll_y = scrolled.vadjustment().value();
+                let selected_paths: std::collections::HashSet<PathBuf> =
+                    crate::views::list_box_selected_items(&list_box, &items.borrow())
+                        .into_iter()
+                        .map(|i| i.path)
+                        .collect();
+                let (flat_items, flat_depths, flat_groups) = flatten_list_tree(
+                    &root_items.borrow(),
+                    root_groups.borrow().as_deref(),
+                    &expanded_dirs.borrow(),
+                    &cache.borrow(),
+                    sort_state.get(),
+                );
+                *items.borrow_mut() = flat_items;
+                *item_depths.borrow_mut() = flat_depths;
+                *groups.borrow_mut() = flat_groups;
+                let prev_mat = pop.materialized_count.get();
+                pop.reset_and_populate(prev_mat.max(80));
+
+                let items_ref = items.borrow();
+                for (idx, it) in items_ref.iter().enumerate() {
+                    if focus_path.as_ref() == Some(&it.path) || selected_paths.contains(&it.path) {
+                        if let Some(row) = row_for_item_index(&list_box, idx) {
+                            list_box.select_row(Some(&row));
+                            if focus_path.as_ref() == Some(&it.path) {
+                                row.grab_focus();
+                            }
+                        }
+                    }
+                }
+                let scrolled_c = scrolled.clone();
+                let zebra_c = zebra_bg.clone();
+                glib::idle_add_local_once(move || {
+                    let vadj = scrolled_c.vadjustment();
+                    let max_y = (vadj.upper() - vadj.page_size()).max(vadj.lower());
+                    vadj.set_value(saved_scroll_y.clamp(vadj.lower(), max_y));
+                    zebra_c.queue_draw();
+                });
+            })
+        };
+
+        let tree_anim_gen = Rc::new(Cell::new(0u64));
+        let toggle_expand_fn: Rc<dyn Fn(PathBuf)> = {
+            let list_box = list_box.clone();
+            let zebra_bg = zebra_bg.clone();
+            let items = items.clone();
+            let item_depths = item_depths.clone();
+            let expanded_dirs = expanded_dirs.clone();
+            let cache = expanded_children_cache.clone();
+            let rebuild_tree = rebuild_tree_cb.clone();
+            let anim_gen = tree_anim_gen.clone();
+            Rc::new(move |dir_path: PathBuf| {
+                let my_gen = anim_gen.get().wrapping_add(1);
+                anim_gen.set(my_gen);
+                let already_open = expanded_dirs.borrow().contains(&dir_path);
+
+                if already_open {
+                    expanded_dirs.borrow_mut().remove(&dir_path);
+                    let (parent_idx_opt, desc_indices) = {
+                        let items_ref = items.borrow();
+                        let depths_ref = item_depths.borrow();
+                        if let Some(p_idx) = items_ref.iter().position(|it| it.path == dir_path) {
+                            let p_depth = depths_ref.get(p_idx).copied().unwrap_or(0);
+                            let mut descs = Vec::new();
+                            for k in (p_idx + 1)..items_ref.len() {
+                                if depths_ref.get(k).copied().unwrap_or(0) > p_depth {
+                                    descs.push(k);
+                                } else {
+                                    break;
+                                }
+                            }
+                            (Some(p_idx), descs)
+                        } else {
+                            (None, Vec::new())
+                        }
+                    };
+
+                    if let Some(p_idx) = parent_idx_opt {
+                        if let Some(p_row) = row_for_item_index(&list_box, p_idx) {
+                            animate_list_chevron(&p_row, 0.0, -std::f64::consts::FRAC_PI_2);
+                        }
+                    }
+
+                    let mut animated_any = false;
+                    for d_idx in desc_indices {
+                        if let Some(d_row) = row_for_item_index(&list_box, d_idx) {
+                            d_row.add_css_class("branches-list-row-anim-hidden");
+                            if let Some(rev) = row_revealer(&d_row) {
+                                rev.set_reveal_child(false);
+                                animated_any = true;
+                            }
+                        }
+                    }
+
+                    if animated_any {
+                        start_zebra_sync_anim(&list_box, &zebra_bg);
+                        let gen_c = anim_gen.clone();
+                        let rebuild_c = rebuild_tree.clone();
+                        let dir_c = dir_path.clone();
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(195),
+                            move || {
+                                if gen_c.get() == my_gen {
+                                    rebuild_c(Some(dir_c));
+                                }
+                            },
+                        );
+                    } else {
+                        rebuild_tree(Some(dir_path));
+                    }
+                } else {
+                    expanded_dirs.borrow_mut().insert(dir_path.clone());
+                    let show_hidden = BranchesConfig::load().show_hidden;
+                    let children = crate::fs_backend::load_directory(
+                        &dir_path,
+                        show_hidden,
+                        crate::state::SortBy::Name,
+                        crate::state::SortOrder::Ascending,
+                        "",
+                    )
+                    .unwrap_or_default();
+                    cache.borrow_mut().insert(dir_path.clone(), children);
+                    rebuild_tree(Some(dir_path.clone()));
+
+                    let (parent_idx_opt, desc_indices) = {
+                        let items_ref = items.borrow();
+                        let depths_ref = item_depths.borrow();
+                        if let Some(p_idx) = items_ref.iter().position(|it| it.path == dir_path) {
+                            let p_depth = depths_ref.get(p_idx).copied().unwrap_or(0);
+                            let mut descs = Vec::new();
+                            for k in (p_idx + 1)..items_ref.len() {
+                                if depths_ref.get(k).copied().unwrap_or(0) > p_depth {
+                                    descs.push(k);
+                                } else {
+                                    break;
+                                }
+                            }
+                            (Some(p_idx), descs)
+                        } else {
+                            (None, Vec::new())
+                        }
+                    };
+
+                    if let Some(p_idx) = parent_idx_opt {
+                        if let Some(p_row) = row_for_item_index(&list_box, p_idx) {
+                            animate_list_chevron(&p_row, -std::f64::consts::FRAC_PI_2, 0.0);
+                        }
+                    }
+
+                    let mut desc_rows = Vec::with_capacity(desc_indices.len());
+                    for d_idx in desc_indices {
+                        if let Some(d_row) = row_for_item_index(&list_box, d_idx) {
+                            if let Some(rev) = row_revealer(&d_row) {
+                                rev.set_transition_duration(0);
+                                rev.set_reveal_child(false);
+                                rev.set_transition_duration(190);
+                            }
+                            d_row.add_css_class("branches-list-row-anim-hidden");
+                            desc_rows.push(d_row);
+                        }
+                    }
+
+                    if !desc_rows.is_empty() {
+                        start_zebra_sync_anim(&list_box, &zebra_bg);
+                        let gen_c = anim_gen.clone();
+                        glib::idle_add_local_once(move || {
+                            if gen_c.get() != my_gen {
+                                return;
+                            }
+                            for d_row in desc_rows {
+                                d_row.remove_css_class("branches-list-row-anim-hidden");
+                                if let Some(rev) = row_revealer(&d_row) {
+                                    rev.set_reveal_child(true);
+                                }
+                            }
+                        });
+                    }
+                }
+            })
+        };
+        *on_toggle_expand.borrow_mut() = Some(toggle_expand_fn.clone());
+
+        // Teclas → / ← para expandir/contraer carpetas en árbol (estilo macOS Finder)
+        {
+            let key_ctrl = gtk4::EventControllerKey::new();
+            let lb_k = list_box.clone();
+            let items_k = items.clone();
+            let depths_k = item_depths.clone();
+            let expanded_k = expanded_dirs.clone();
+            let toggle_k = toggle_expand_fn.clone();
+            key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+                if mods.intersects(
+                    gdk::ModifierType::CONTROL_MASK
+                        | gdk::ModifierType::ALT_MASK
+                        | gdk::ModifierType::SUPER_MASK
+                        | gdk::ModifierType::META_MASK,
+                ) {
+                    return glib::Propagation::Proceed;
+                }
+                let Some(sel_row) = lb_k.selected_row() else {
+                    return glib::Propagation::Proceed;
+                };
+                let Some(idx) =
+                    (unsafe { sel_row.data::<usize>("list_item_idx").map(|p| *p.as_ref()) })
+                else {
+                    return glib::Propagation::Proceed;
+                };
+                let (item_path, is_dir, depth) = {
+                    let items_ref = items_k.borrow();
+                    let Some(it) = items_ref.get(idx) else {
+                        return glib::Propagation::Proceed;
+                    };
+                    let d = depths_k.borrow().get(idx).copied().unwrap_or(0);
+                    (it.path.clone(), it.is_dir, d)
+                };
+                if key == gdk::Key::Right && is_dir {
+                    if !expanded_k.borrow().contains(&item_path) {
+                        toggle_k(item_path);
+                    } else if let Some(next_row) = row_for_item_index(&lb_k, idx + 1) {
+                        lb_k.unselect_all();
+                        lb_k.select_row(Some(&next_row));
+                        next_row.grab_focus();
+                    }
+                    return glib::Propagation::Stop;
+                }
+                if key == gdk::Key::Left {
+                    if is_dir && expanded_k.borrow().contains(&item_path) {
+                        toggle_k(item_path);
+                        return glib::Propagation::Stop;
+                    }
+                    if depth > 0 {
+                        let depths_ref = depths_k.borrow();
+                        if let Some(parent_idx) = (0..idx).rev().find(|&i| {
+                            depths_ref.get(i).copied().unwrap_or(0) < depth
+                        }) {
+                            if let Some(p_row) = row_for_item_index(&lb_k, parent_idx) {
+                                lb_k.unselect_all();
+                                lb_k.select_row(Some(&p_row));
+                                p_row.grab_focus();
+                                return glib::Propagation::Stop;
+                            }
+                        }
+                    }
+                }
+                glib::Propagation::Proceed
+            });
+            list_box.add_controller(key_ctrl);
+        }
+
         // Reordenar al pulsar el nombre de una columna
         let on_sort: Rc<dyn Fn()> = {
             let list_box = list_box.clone();
             let zebra_bg = zebra_bg.clone();
             let items = items.clone();
+            let root_items = root_items.clone();
+            let root_groups = root_groups.clone();
             let groups = groups.clone();
+            let item_depths = item_depths.clone();
+            let expanded_dirs = expanded_dirs.clone();
+            let cache = expanded_children_cache.clone();
             let state = sort_state.clone();
             let pop_sort = populate.clone();
             Rc::new(move || {
@@ -548,10 +1107,20 @@ impl ListView {
                     .map(|i| i.path)
                     .collect::<Vec<_>>();
                 {
-                    let mut items_mut = items.borrow_mut();
-                    let groups_ref = groups.borrow();
-                    sort_items_preserving_groups(&mut items_mut, groups_ref.as_deref(), state.get());
+                    let mut roots_mut = root_items.borrow_mut();
+                    let rg_ref = root_groups.borrow();
+                    sort_items_preserving_groups(&mut roots_mut, rg_ref.as_deref(), state.get());
                 }
+                let (flat_items, flat_depths, flat_groups) = flatten_list_tree(
+                    &root_items.borrow(),
+                    root_groups.borrow().as_deref(),
+                    &expanded_dirs.borrow(),
+                    &cache.borrow(),
+                    state.get(),
+                );
+                *items.borrow_mut() = flat_items;
+                *item_depths.borrow_mut() = flat_depths;
+                *groups.borrow_mut() = flat_groups;
                 crate::views::bump_thumbnail_epoch();
                 pop_sort.reset_and_populate(0);
                 for (idx, item) in items.borrow().iter().enumerate() {
@@ -565,9 +1134,18 @@ impl ListView {
             })
         };
 
-        // Cabecera de columnas (redimensionable y ordenable)
-        let header = create_list_header(&col_widths, &list_box, &sort_state, on_sort);
-        container.append(&header);
+        // Cabecera de columnas (redimensionable y ordenable) sincronizada horizontalmente con el scroll
+        let header = create_list_header(&col_widths, &options, &list_box, &sort_state, on_sort);
+        let header_scroll = ScrolledWindow::builder()
+            .hscrollbar_policy(PolicyType::External)
+            .vscrollbar_policy(PolicyType::Never)
+            .propagate_natural_height(true)
+            .hexpand(true)
+            .vexpand(false)
+            .hadjustment(&scrolled.hadjustment())
+            .child(&header)
+            .build();
+        container.append(&header_scroll);
 
         let bg_click = GestureClick::new();
         bg_click.set_button(gdk::BUTTON_SECONDARY);
@@ -591,11 +1169,18 @@ impl ListView {
             list_box,
             zebra_bg,
             items,
+            root_items,
+            root_groups,
             groups,
+            item_depths,
+            expanded_dirs,
+            expanded_children_cache,
             current_folder,
             pending_select_name,
             icon_size,
+            sidebar_inset,
             col_widths,
+            options,
             sort_state,
             populate,
             on_navigate,
@@ -604,15 +1189,71 @@ impl ListView {
     }
 
     pub fn set_current_folder(&self, folder: Option<&Path>) {
-        *self.current_folder.borrow_mut() = folder.map(Path::to_path_buf);
+        let next = folder.map(Path::to_path_buf);
+        if *self.current_folder.borrow() != next {
+            *self.current_folder.borrow_mut() = next;
+            self.expanded_dirs.borrow_mut().clear();
+            self.expanded_children_cache.borrow_mut().clear();
+        }
     }
 
+    pub fn set_sidebar_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        if self.sidebar_inset.replace(next) == next {
+            return;
+        }
+        self.header.set_margin_start(next);
+        self.list_box.set_margin_start(next);
+        self.zebra_bg.queue_draw();
+    }
+
+    #[allow(dead_code)]
     pub fn set_icon_size(&self, size: i32) {
         let clamped = size.clamp(
             BranchesConfig::MIN_LIST_ICON_SIZE as i32,
             BranchesConfig::MAX_LIST_ICON_SIZE as i32,
         );
         self.icon_size.set(clamped);
+    }
+
+    pub fn set_view_options(&self, cfg: &BranchesConfig) {
+        crate::views::apply_text_size_css_class(&self.container, cfg.list_text_size);
+        let new_icon_size = cfg.clamped_list_icon_size();
+        let prev_icon_size = self.icon_size.replace(new_icon_size);
+        let new_opts = ListViewOptions::from_config(cfg);
+        let prev_opts = self.options.replace(new_opts);
+
+        if prev_opts.col_visible != new_opts.col_visible {
+            apply_column_layout(
+                &self.header,
+                &self.list_box,
+                self.col_widths.get(),
+                new_opts.col_visible,
+            );
+        }
+
+        let needs_rebuild = prev_icon_size != new_icon_size
+            || prev_opts.use_relative_dates != new_opts.use_relative_dates
+            || prev_opts.calculate_all_sizes != new_opts.calculate_all_sizes
+            || prev_opts.show_icon_preview != new_opts.show_icon_preview;
+        if needs_rebuild && !self.items.borrow().is_empty() {
+            let selected: Vec<PathBuf> =
+                crate::views::list_box_selected_items(&self.list_box, &self.items.borrow())
+                    .into_iter()
+                    .map(|i| i.path)
+                    .collect();
+            self.populate.reset_and_populate(0);
+            for (idx, item) in self.items.borrow().iter().enumerate() {
+                if selected.contains(&item.path) {
+                    if let Some(row) = row_for_item_index(&self.list_box, idx) {
+                        self.list_box.select_row(Some(&row));
+                    }
+                }
+            }
+            self.zebra_bg.queue_draw();
+        } else if new_opts.calculate_all_sizes && new_opts.col_visible[4] {
+            self.populate.schedule_dir_size_calculation();
+        }
     }
 
     pub fn widget(&self) -> &GtkBox {
@@ -673,8 +1314,18 @@ impl ListView {
         if self.sort_state.get().is_some() {
             sort_items_preserving_groups(&mut sorted, active_groups.as_deref(), self.sort_state.get());
         }
-        *self.items.borrow_mut() = sorted;
-        *self.groups.borrow_mut() = active_groups;
+        *self.root_items.borrow_mut() = sorted;
+        *self.root_groups.borrow_mut() = active_groups;
+        let (flat_items, flat_depths, flat_groups) = flatten_list_tree(
+            &self.root_items.borrow(),
+            self.root_groups.borrow().as_deref(),
+            &self.expanded_dirs.borrow(),
+            &self.expanded_children_cache.borrow(),
+            self.sort_state.get(),
+        );
+        *self.items.borrow_mut() = flat_items;
+        *self.item_depths.borrow_mut() = flat_depths;
+        *self.groups.borrow_mut() = flat_groups;
         let pending_target = self.pending_select_name.borrow_mut().take();
         let pending_idx = pending_target.as_deref().and_then(|target_name| {
             self.items
@@ -703,9 +1354,9 @@ impl ListView {
             sort_items_preserving_groups(&mut sorted, active_groups.as_deref(), self.sort_state.get());
         }
 
-        // Ruta rápida sin recrear filas: si las rutas y grupos coinciden exactamente,
+        // Ruta rápida sin recrear filas: si las rutas y grupos coinciden exactamente y no hay subcarpetas expandidas,
         // actualizar solo las celdas de metadatos (fecha, tamaño, clase y miniatura) in-place.
-        let same_structure = {
+        let same_structure = self.expanded_dirs.borrow().is_empty() && {
             let prev_items = self.items.borrow();
             let prev_groups = self.groups.borrow();
             rows_match_in_place(&prev_items, &sorted, prev_groups.as_deref(), active_groups.as_deref())
@@ -713,6 +1364,7 @@ impl ListView {
         if same_structure {
             let icon_size = self.icon_size.get();
             let prev_items = self.items.borrow().clone();
+            *self.root_items.borrow_mut() = sorted.clone();
             *self.items.borrow_mut() = sorted.clone();
             let mut child = self.list_box.first_child();
             while let Some(widget) = child {
@@ -728,7 +1380,7 @@ impl ListView {
                                 || old_it.size_str != new_it.size_str
                                 || old_it.kind_str != new_it.kind_str
                             {
-                                update_list_row_metadata(row, new_it, icon_size);
+                                update_list_row_metadata(row, new_it, icon_size, self.options.get());
                             }
                         }
                     }
@@ -755,8 +1407,18 @@ impl ListView {
             });
         let saved_scroll_y = self.scrolled.vadjustment().value();
 
-        *self.items.borrow_mut() = sorted;
-        *self.groups.borrow_mut() = active_groups;
+        *self.root_items.borrow_mut() = sorted;
+        *self.root_groups.borrow_mut() = active_groups;
+        let (flat_items, flat_depths, flat_groups) = flatten_list_tree(
+            &self.root_items.borrow(),
+            self.root_groups.borrow().as_deref(),
+            &self.expanded_dirs.borrow(),
+            &self.expanded_children_cache.borrow(),
+            self.sort_state.get(),
+        );
+        *self.items.borrow_mut() = flat_items;
+        *self.item_depths.borrow_mut() = flat_depths;
+        *self.groups.borrow_mut() = flat_groups;
         let prev_mat = self.populate.materialized_count.get();
         let pending_name = self.pending_select_name.borrow_mut().take();
         let pending_idx = pending_name.as_deref().and_then(|target_name| {
@@ -835,7 +1497,12 @@ fn rows_match_in_place(
 }
 
 /// Actualiza fecha, tamaño, clase y miniatura de una fila existente sin reconstruir el `ListBoxRow`.
-fn update_list_row_metadata(row: &ListBoxRow, item: &FileItem, icon_size: i32) {
+fn update_list_row_metadata(
+    row: &ListBoxRow,
+    item: &FileItem,
+    icon_size: i32,
+    opts: ListViewOptions,
+) {
     let Some(hbox) = row_content_box(row) else {
         return;
     };
@@ -849,28 +1516,64 @@ fn update_list_row_metadata(row: &ListBoxRow, item: &FileItem, icon_size: i32) {
                         .first_child()
                         .and_then(|c| c.downcast::<gtk4::Image>().ok())
                     {
-                        crate::views::update_item_image_thumbnail(
-                            &img,
-                            item,
-                            icon_size,
-                            Some("branches-row-thumb"),
-                        );
+                        if opts.show_icon_preview {
+                            crate::views::update_item_image_thumbnail(
+                                &img,
+                                item,
+                                icon_size,
+                                Some("branches-row-thumb"),
+                            );
+                        }
                     }
                 }
             }
             1 => {
                 if let Some(lbl) = w.downcast_ref::<Label>() {
-                    lbl.set_label(&item.modified_str);
-                    lbl.set_tooltip_text(Some(&item.modified_str));
+                    let s = crate::fs_backend::format_timestamp_opt(
+                        item.modified,
+                        opts.use_relative_dates,
+                    );
+                    lbl.set_label(&s);
+                    lbl.set_tooltip_text(Some(&s));
                 }
             }
             2 => {
+                if let Some(lbl) = w.downcast_ref::<Label>() {
+                    let s = crate::fs_backend::format_timestamp_opt(
+                        item.created.or(item.modified),
+                        opts.use_relative_dates,
+                    );
+                    lbl.set_label(&s);
+                    lbl.set_tooltip_text(Some(&s));
+                }
+            }
+            3 => {
+                if let Some(lbl) = w.downcast_ref::<Label>() {
+                    let s = crate::fs_backend::format_timestamp_opt(
+                        item.accessed.or(item.modified),
+                        opts.use_relative_dates,
+                    );
+                    lbl.set_label(&s);
+                    lbl.set_tooltip_text(Some(&s));
+                }
+            }
+            4 => {
+                if let Some(lbl) = w.downcast_ref::<Label>() {
+                    let s = crate::fs_backend::format_timestamp_opt(
+                        item.added.or(item.modified),
+                        opts.use_relative_dates,
+                    );
+                    lbl.set_label(&s);
+                    lbl.set_tooltip_text(Some(&s));
+                }
+            }
+            5 => {
                 if let Some(lbl) = w.downcast_ref::<Label>() {
                     lbl.set_label(&item.size_str);
                     lbl.set_tooltip_text(Some(&item.size_str));
                 }
             }
-            3 => {
+            6 => {
                 if let Some(lbl) = w.downcast_ref::<Label>() {
                     lbl.set_label(&item.kind_str);
                     lbl.set_tooltip_text(Some(&item.kind_str));
@@ -883,26 +1586,33 @@ fn update_list_row_metadata(row: &ListBoxRow, item: &FileItem, icon_size: i32) {
     }
 }
 
-/// Aplica `widths` a las columnas 2..4 de un `GtkBox` de fila o cabecera.
-fn apply_widths_to_box(hbox: &GtkBox, widths: [i32; 3]) {
+/// Aplica `widths` y visibilidad `visible` a las columnas 1..=7 de un `GtkBox` de fila o cabecera.
+fn apply_layout_to_box(hbox: &GtkBox, widths: [i32; 7], visible: [bool; 7]) {
     let mut child = hbox.first_child();
     let mut idx = 0usize;
     while let Some(w) = child {
-        if (1..=3).contains(&idx) {
-            w.set_size_request(widths[idx - 1], -1);
+        if (1..=7).contains(&idx) {
+            let col_i = idx - 1;
+            w.set_size_request(widths[col_i], -1);
+            w.set_visible(visible[col_i]);
         }
         child = w.next_sibling();
         idx += 1;
     }
 }
 
-fn apply_column_widths(header: &GtkBox, list_box: &ListBox, widths: [i32; 3]) {
-    apply_widths_to_box(header, widths);
+fn apply_column_layout(
+    header: &GtkBox,
+    list_box: &ListBox,
+    widths: [i32; 7],
+    visible: [bool; 7],
+) {
+    apply_layout_to_box(header, widths, visible);
     let mut child = list_box.first_child();
     while let Some(w) = child {
         if let Some(row) = w.downcast_ref::<ListBoxRow>() {
             if let Some(hbox) = row_content_box(row) {
-                apply_widths_to_box(&hbox, widths);
+                apply_layout_to_box(&hbox, widths, visible);
             }
         }
         child = w.next_sibling();
@@ -923,11 +1633,15 @@ fn create_cell_label(text: &str, align_end: bool) -> Label {
         .build()
 }
 
-const HEADER_TITLES: [(&str, SortCol); 4] = [
+const HEADER_TITLES: [(&str, SortCol); 8] = [
     ("branches.views.col_name", SortCol::Name),
-    ("branches.views.col_date_modified", SortCol::Date),
+    ("branches.views.col_date_modified", SortCol::DateModified),
+    ("branches.view_options.col_date_created", SortCol::DateCreated),
+    ("branches.view_options.col_date_last_opened", SortCol::DateLastOpened),
+    ("branches.view_options.col_date_added", SortCol::DateAdded),
     ("branches.views.col_size", SortCol::Size),
     ("branches.views.col_kind", SortCol::Kind),
+    ("branches.view_options.col_tags", SortCol::Tags),
 ];
 
 fn header_label(hbox: &GtkBox, idx: usize) -> Option<Label> {
@@ -968,6 +1682,7 @@ fn update_header_titles(hbox: &GtkBox, state: Option<(SortCol, bool)>) {
 
 fn create_list_header(
     widths: &ColumnWidths,
+    options: &Rc<Cell<ListViewOptions>>,
     list_box: &ListBox,
     sort_state: &SortState,
     on_sort: Rc<dyn Fn()>,
@@ -986,7 +1701,7 @@ fn create_list_header(
     let mut click_targets: Vec<(gtk4::Widget, SortCol)> =
         vec![(col_name.clone().upcast(), SortCol::Name)];
 
-    for i in 0..3 {
+    for i in 0..7 {
         let (title_key, col) = HEADER_TITLES[i + 1];
         let overlay = Overlay::new();
         overlay.set_child(Some(&create_cell_label(t(title_key), col == SortCol::Size)));
@@ -1043,6 +1758,7 @@ fn create_list_header(
         {
             let active = active.clone();
             let widths = widths.clone();
+            let options = options.clone();
             let list_box = list_box.clone();
             drag.connect_drag_update(move |_, dx, _| {
                 let Some(i) = active.get() else { return };
@@ -1055,7 +1771,7 @@ fn create_list_header(
                 if w[i] != new_w {
                     w[i] = new_w;
                     widths.set(w);
-                    apply_column_widths(&header, &list_box, w);
+                    apply_column_layout(&header, &list_box, w, options.get().col_visible);
                 }
             });
         }
@@ -1087,17 +1803,240 @@ fn create_list_header(
         widget.add_controller(click);
     }
 
-    apply_widths_to_box(&hbox, widths.get());
+    // Clic derecho en la cabecera: mostrar/ocultar columnas de la Vista como lista al instante
+    {
+        let right_click = GestureClick::new();
+        right_click.set_button(gdk::BUTTON_SECONDARY);
+        let weak_header = hbox.downgrade();
+        let widths_c = widths.clone();
+        let options_c = options.clone();
+        let list_box_c = list_box.clone();
+        right_click.connect_pressed(move |g, _n, x, y| {
+            let Some(header) = weak_header.upgrade() else {
+                return;
+            };
+            g.set_state(gtk4::EventSequenceState::Claimed);
+            let pop = gtk4::Popover::builder()
+                .has_arrow(false)
+                .autohide(true)
+                .css_classes(["malus-popover-menu"])
+                .build();
+            pop.set_parent(&header);
+            let rect = gdk::Rectangle::new(x.round() as i32, y.round() as i32, 1, 1);
+            pop.set_pointing_to(Some(&rect));
+            pop.connect_closed(|p| p.unparent());
+
+            let menu_box = GtkBox::new(Orientation::Vertical, 2);
+            let col_specs: [(usize, &str, fn(&mut BranchesConfig, bool)); 7] = [
+                (0, "branches.view_options.col_date_modified", |c, v| c.list_col_date_modified = v),
+                (1, "branches.view_options.col_date_created", |c, v| c.list_col_date_created = v),
+                (2, "branches.view_options.col_date_last_opened", |c, v| c.list_col_date_last_opened = v),
+                (3, "branches.view_options.col_date_added", |c, v| c.list_col_date_added = v),
+                (4, "branches.view_options.col_size", |c, v| c.list_col_size = v),
+                (5, "branches.view_options.col_kind", |c, v| c.list_col_kind = v),
+                (6, "branches.view_options.col_tags", |c, v| c.list_col_tags = v),
+            ];
+            let curr_vis = options_c.get().col_visible;
+            for (idx, key, setter) in col_specs {
+                let checked = curr_vis[idx];
+                let row = GtkBox::new(Orientation::Horizontal, 8);
+                let chk = Label::builder()
+                    .label(if checked { "✓" } else { "" })
+                    .width_request(14)
+                    .xalign(0.5)
+                    .build();
+                let lbl = Label::builder()
+                    .label(t(key))
+                    .halign(Align::Start)
+                    .hexpand(true)
+                    .build();
+                row.append(&chk);
+                row.append(&lbl);
+                let btn = gtk4::Button::builder()
+                    .has_frame(false)
+                    .child(&row)
+                    .build();
+                let pop_c = pop.downgrade();
+                let h_c = header.downgrade();
+                let lb_c = list_box_c.clone();
+                let w_c = widths_c.clone();
+                let o_c = options_c.clone();
+                btn.connect_clicked(move |_| {
+                    if let Some(p) = pop_c.upgrade() {
+                        p.popdown();
+                    }
+                    let mut cfg = BranchesConfig::load();
+                    setter(&mut cfg, !checked);
+                    let _ = cfg.save();
+                    let next_opts = ListViewOptions::from_config(&cfg);
+                    o_c.set(next_opts);
+                    if let Some(h) = h_c.upgrade() {
+                        apply_column_layout(&h, &lb_c, w_c.get(), next_opts.col_visible);
+                    }
+                });
+                menu_box.append(&btn);
+            }
+            pop.set_child(Some(&menu_box));
+            pop.popup();
+        });
+        hbox.add_controller(right_click);
+    }
+
+    apply_layout_to_box(&hbox, widths.get(), options.get().col_visible);
     hbox
 }
 
+fn flatten_list_tree(
+    roots: &[FileItem],
+    root_groups: Option<&[String]>,
+    expanded: &std::collections::HashSet<PathBuf>,
+    cache: &std::collections::HashMap<PathBuf, Vec<FileItem>>,
+    sort_state: Option<(SortCol, bool)>,
+) -> (Vec<FileItem>, Vec<u8>, Option<Vec<String>>) {
+    let mut out_items = Vec::with_capacity(roots.len());
+    let mut out_depths = Vec::with_capacity(roots.len());
+    let mut out_groups = root_groups.map(|_| Vec::with_capacity(roots.len()));
+    let mut visited = std::collections::HashSet::<PathBuf>::new();
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_children(
+        dir_path: &Path,
+        depth: u8,
+        parent_group: Option<&str>,
+        expanded: &std::collections::HashSet<PathBuf>,
+        cache: &std::collections::HashMap<PathBuf, Vec<FileItem>>,
+        sort_state: Option<(SortCol, bool)>,
+        visited: &mut std::collections::HashSet<PathBuf>,
+        out_items: &mut Vec<FileItem>,
+        out_depths: &mut Vec<u8>,
+        out_groups: &mut Option<Vec<String>>,
+    ) {
+        if depth > 8 || !visited.insert(dir_path.to_path_buf()) {
+            return;
+        }
+        if let Some(raw_children) = cache.get(dir_path) {
+            let mut children = raw_children.clone();
+            if sort_state.is_some() {
+                sort_items_preserving_groups(&mut children, None, sort_state);
+            }
+            for child in children {
+                let child_path = child.path.clone();
+                let child_is_dir = child.is_dir;
+                out_items.push(child);
+                out_depths.push(depth);
+                if let (Some(gvec), Some(g)) = (out_groups.as_mut(), parent_group) {
+                    gvec.push(g.to_string());
+                }
+                if child_is_dir && expanded.contains(&child_path) {
+                    push_children(
+                        &child_path,
+                        depth + 1,
+                        parent_group,
+                        expanded,
+                        cache,
+                        sort_state,
+                        visited,
+                        out_items,
+                        out_depths,
+                        out_groups,
+                    );
+                }
+            }
+        }
+        visited.remove(dir_path);
+    }
+
+    for (idx, item) in roots.iter().enumerate() {
+        let grp = root_groups.and_then(|g| g.get(idx)).map(|s| s.as_str());
+        let p = item.path.clone();
+        let is_dir = item.is_dir;
+        out_items.push(item.clone());
+        out_depths.push(0);
+        if let (Some(gvec), Some(g)) = (out_groups.as_mut(), grp) {
+            gvec.push(g.to_string());
+        }
+        if is_dir && expanded.contains(&p) {
+            push_children(
+                &p,
+                1,
+                grp,
+                expanded,
+                cache,
+                sort_state,
+                &mut visited,
+                &mut out_items,
+                &mut out_depths,
+                &mut out_groups,
+            );
+        }
+    }
+
+    (out_items, out_depths, out_groups)
+}
+
+fn create_disclosure_chevron(expanded: bool, dir_path: PathBuf, on_toggle: Rc<dyn Fn(PathBuf)>) -> DrawingArea {
+    let initial_angle = if expanded {
+        0.0
+    } else {
+        -std::f64::consts::FRAC_PI_2
+    };
+    let angle = Rc::new(Cell::new(initial_angle));
+    let anim_gen = Rc::new(Cell::new(0u64));
+    let area = DrawingArea::builder()
+        .content_width(14)
+        .content_height(14)
+        .valign(Align::Center)
+        .halign(Align::Center)
+        .css_classes(["branches-list-disclosure"])
+        .build();
+    unsafe {
+        area.set_data("chevron_angle", angle.clone());
+        area.set_data("chevron_anim_gen", anim_gen);
+    }
+    area.set_draw_func(move |da, cr, w, h| {
+        let col = da.color();
+        let _ = cr.save();
+        cr.translate(w as f64 * 0.5, h as f64 * 0.5);
+        cr.rotate(angle.get());
+        cr.set_source_rgba(
+            col.red() as f64,
+            col.green() as f64,
+            col.blue() as f64,
+            0.65 * col.alpha() as f64,
+        );
+        cr.set_line_width(1.3);
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        cr.set_line_join(gtk4::cairo::LineJoin::Round);
+        cr.move_to(-3.0, -1.5);
+        cr.line_to(0.0, 1.7);
+        cr.line_to(3.0, -1.5);
+        let _ = cr.stroke();
+        let _ = cr.restore();
+    });
+    let click = GestureClick::new();
+    click.set_button(gdk::BUTTON_PRIMARY);
+    click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    click.connect_pressed(move |g, _n, _x, _y| {
+        g.set_state(gtk4::EventSequenceState::Claimed);
+        on_toggle(dir_path.clone());
+    });
+    area.add_controller(click);
+    area
+}
+
+#[allow(clippy::too_many_arguments)]
 fn create_list_row(
     item: &FileItem,
     items_ref: Rc<RefCell<Vec<FileItem>>>,
     icon_size: i32,
-    widths: [i32; 3],
+    widths: [i32; 7],
+    opts: ListViewOptions,
+    dir_sizes: &std::collections::HashMap<PathBuf, u64>,
     tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
     on_navigate: NavigateCallback,
+    depth: u8,
+    is_expanded: bool,
+    on_toggle_expand: Option<Rc<dyn Fn(PathBuf)>>,
 ) -> (ListBoxRow, gtk4::Image) {
     let hbox = GtkBox::new(Orientation::Horizontal, 0);
     hbox.add_css_class("branches-list-row-content");
@@ -1110,20 +2049,43 @@ fn create_list_row(
         hbox.add_css_class("branches-cut-item");
     }
 
-    // Columna 1: Icono + Nombre
-    let name_box = GtkBox::new(Orientation::Horizontal, 8);
+    // Columna 0: Sangría de árbol + Chevron desplegable + Icono + Nombre
+    let name_box = GtkBox::new(Orientation::Horizontal, 6);
     name_box.set_hexpand(true);
     name_box.set_halign(Align::Fill);
+    name_box.set_margin_start(depth as i32 * 18);
     name_box.add_css_class("branches-list-cell");
 
-    let icon = crate::views::create_item_image_lazy(item, icon_size, Some("branches-row-thumb"));
+    if item.is_dir {
+        if let Some(toggle_cb) = on_toggle_expand {
+            let disc = create_disclosure_chevron(is_expanded, item.path.clone(), toggle_cb);
+            name_box.append(&disc);
+        }
+    } else {
+        let spacer = GtkBox::new(Orientation::Horizontal, 0);
+        spacer.set_size_request(14, 14);
+        name_box.append(&spacer);
+    }
+
+    let icon = if opts.show_icon_preview {
+        crate::views::create_item_image_lazy(item, icon_size, Some("branches-row-thumb"))
+    } else {
+        let img = gtk4::Image::from_gicon(&item.gicon);
+        img.set_pixel_size(icon_size);
+        img
+    };
     icon.set_size_request(icon_size, icon_size);
     icon.set_halign(Align::Center);
     icon.set_valign(Align::Center);
     name_box.append(&icon);
 
+    let display_name = crate::operations::display_item_name(
+        &item.name,
+        item.is_dir,
+        crate::views::show_all_filename_extensions_enabled(),
+    );
     let label_name = Label::builder()
-        .label(&item.name)
+        .label(&display_name)
         .halign(Align::Start)
         .ellipsize(gtk4::pango::EllipsizeMode::Middle)
         .css_classes(["branches-list-name-label"])
@@ -1133,19 +2095,67 @@ fn create_list_row(
         name_box.append(&tag_dots);
     }
 
-    // Columnas 2-4: fecha, tamaño y clase (ancho fijo compartido con la cabecera)
-    let label_date = create_cell_label(&item.modified_str, false);
-    label_date.add_css_class("branches-list-meta-cell");
-    let label_size = create_cell_label(&item.size_str, true);
+    // Columnas 1..7: fechas (mod, creación, última apertura, agregado), tamaño, clase y etiquetas
+    let date_mod = crate::fs_backend::format_timestamp_opt(item.modified, opts.use_relative_dates);
+    let date_cre = crate::fs_backend::format_timestamp_opt(
+        item.created.or(item.modified),
+        opts.use_relative_dates,
+    );
+    let date_acc = crate::fs_backend::format_timestamp_opt(
+        item.accessed.or(item.modified),
+        opts.use_relative_dates,
+    );
+    let date_add = crate::fs_backend::format_timestamp_opt(
+        item.added.or(item.modified),
+        opts.use_relative_dates,
+    );
+    let size_text = if item.is_dir && opts.calculate_all_sizes {
+        dir_sizes
+            .get(&item.path)
+            .map(|b| crate::fs_backend::format_size(*b))
+            .unwrap_or_else(|| item.size_str.clone())
+    } else {
+        item.size_str.clone()
+    };
+    let tags_text = tags_map
+        .get(&item.path)
+        .map(|tags| {
+            let lang = malus_de_common::i18n::current_language();
+            tags.iter()
+                .map(|(id, _)| {
+                    crate::db::tag_definition(id)
+                        .map(|d| d.label_for(lang).to_string())
+                        .unwrap_or_else(|| id.clone())
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+
+    let label_mod = create_cell_label(&date_mod, false);
+    label_mod.add_css_class("branches-list-meta-cell");
+    let label_cre = create_cell_label(&date_cre, false);
+    label_cre.add_css_class("branches-list-meta-cell");
+    let label_acc = create_cell_label(&date_acc, false);
+    label_acc.add_css_class("branches-list-meta-cell");
+    let label_add = create_cell_label(&date_add, false);
+    label_add.add_css_class("branches-list-meta-cell");
+    let label_size = create_cell_label(&size_text, true);
     label_size.add_css_class("branches-list-meta-cell");
     let label_kind = create_cell_label(&item.kind_str, false);
     label_kind.add_css_class("branches-list-meta-cell");
+    let label_tags = create_cell_label(if tags_text.is_empty() { "--" } else { &tags_text }, false);
+    label_tags.add_css_class("branches-list-meta-cell");
 
     hbox.append(&name_box);
-    hbox.append(&label_date);
+    hbox.append(&label_mod);
+    hbox.append(&label_cre);
+    hbox.append(&label_acc);
+    hbox.append(&label_add);
     hbox.append(&label_size);
     hbox.append(&label_kind);
-    apply_widths_to_box(&hbox, widths);
+    hbox.append(&label_tags);
+    apply_layout_to_box(&hbox, widths, opts.col_visible);
 
     let row = ListBoxRow::builder()
         .css_classes(["branches-list-row"])
@@ -1229,7 +2239,13 @@ fn create_list_row(
     overlay.set_child(Some(&bg));
     overlay.add_overlay(&hbox);
     overlay.set_measure_overlay(&hbox, true);
-    row.set_child(Some(&overlay));
+    let revealer = gtk4::Revealer::builder()
+        .transition_type(gtk4::RevealerTransitionType::SlideDown)
+        .transition_duration(190)
+        .reveal_child(true)
+        .child(&overlay)
+        .build();
+    row.set_child(Some(&revealer));
 
     // Gestos: Doble clic, segundo clic lento para renombrar (estilo Finder) y Clic derecho
     let gesture = GestureClick::new();
@@ -1378,23 +2394,32 @@ fn create_list_row(
             gdk::FileList::static_type(),
             gdk::DragAction::COPY | gdk::DragAction::MOVE,
         );
+        let spring = crate::views::SpringLoadedState::new();
         let row_hover = row.clone();
+        let spring_enter = spring.clone();
+        let spring_dest = item.path.clone();
+        let spring_nav = on_navigate.clone();
         folder_drop.connect_enter(move |_, _, _| {
             row_hover.add_css_class("folder-drop-hover");
+            spring_enter.arm(&row_hover, spring_dest.clone(), spring_nav.clone());
             gdk::DragAction::MOVE
         });
         folder_drop.connect_motion(move |_, _, _| gdk::DragAction::MOVE);
 
         let row_leave = row.clone();
+        let spring_leave = spring.clone();
         folder_drop.connect_leave(move |_| {
             row_leave.remove_css_class("folder-drop-hover");
+            spring_leave.cancel(&row_leave);
         });
 
         let row_drop = row.clone();
         let target_dir = item.path.clone();
         let on_nav_reload = on_navigate.clone();
+        let spring_drop = spring;
         folder_drop.connect_drop(move |_, value, _, _| {
             row_drop.remove_css_class("folder-drop-hover");
+            spring_drop.cancel(&row_drop);
             if let Ok(file_list) = value.get::<gdk::FileList>() {
                 let mut moved = false;
                 for file in file_list.files() {

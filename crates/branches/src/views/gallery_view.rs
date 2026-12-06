@@ -131,6 +131,9 @@ pub struct GalleryView {
     carousel_pump_gen: Cell<u64>,
     carousel_pump_scheduled: Cell<bool>,
     carousel_thumb_debounce: RefCell<Option<glib::SourceId>>,
+    thumb_dims: Cell<(i32, i32)>,
+    show_icon_preview: Cell<bool>,
+    show_filename: Cell<bool>,
     on_navigate: NavigateCallback,
     on_selection_changed: SelectionCallback,
 }
@@ -188,11 +191,15 @@ impl GalleryView {
         carousel_box.set_margin_start(14);
         carousel_box.set_margin_end(14);
 
+        let cfg = malus_de_common::config::BranchesConfig::load();
+        let initial_dims = gallery_thumb_dims(&cfg.gallery_thumb_size);
+        let initial_extra_h = if cfg.gallery_show_filename { 40 } else { 22 };
+
         let carousel_scrolled = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Automatic)
             .vscrollbar_policy(PolicyType::Never)
             .css_classes(["branches-gallery-scrolled"])
-            .min_content_height(66)
+            .min_content_height(initial_dims.1 + initial_extra_h)
             .hexpand(true)
             .vexpand(false)
             .child(&carousel_box)
@@ -207,6 +214,7 @@ impl GalleryView {
         inspector_holder.set_size_request(GALLERY_INSPECTOR_WIDTH, -1);
         inspector_holder.set_hexpand(false);
         inspector_holder.set_vexpand(true);
+        inspector_holder.set_visible(cfg.gallery_show_preview_column);
         container.append(&inspector_holder);
 
         let gallery = Rc::new(Self {
@@ -234,6 +242,9 @@ impl GalleryView {
             carousel_pump_gen: Cell::new(0),
             carousel_pump_scheduled: Cell::new(false),
             carousel_thumb_debounce: RefCell::new(None),
+            thumb_dims: Cell::new(initial_dims),
+            show_icon_preview: Cell::new(cfg.gallery_show_icon_preview),
+            show_filename: Cell::new(cfg.gallery_show_filename),
             on_navigate,
             on_selection_changed,
         });
@@ -401,6 +412,54 @@ impl GalleryView {
 
     pub fn set_current_folder(&self, folder: Option<&Path>) {
         *self.current_folder.borrow_mut() = folder.map(Path::to_path_buf);
+    }
+
+    pub fn set_sidebar_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        self.coverflow_area.set_margin_start(next);
+        self.empty_box.set_margin_start(next);
+        self.carousel_box.set_margin_start(next + 14);
+    }
+
+    pub fn set_view_options(
+        self: &Rc<Self>,
+        cfg: &malus_de_common::config::BranchesConfig,
+    ) {
+        self.inspector_holder
+            .set_visible(cfg.gallery_show_preview_column);
+        let next_dims = gallery_thumb_dims(&cfg.gallery_thumb_size);
+        let prev_dims = self.thumb_dims.replace(next_dims);
+        let prev_preview = self
+            .show_icon_preview
+            .replace(cfg.gallery_show_icon_preview);
+        let prev_filename = self.show_filename.replace(cfg.gallery_show_filename);
+
+        let extra_h = if cfg.gallery_show_filename { 40 } else { 22 };
+        self.carousel_scrolled
+            .set_min_content_height(next_dims.1 + extra_h);
+
+        if prev_preview != cfg.gallery_show_icon_preview {
+            self.cover_cache.borrow_mut().clear();
+            self.coverflow_area.queue_draw();
+        }
+
+        if prev_dims != next_dims
+            || prev_preview != cfg.gallery_show_icon_preview
+            || prev_filename != cfg.gallery_show_filename
+        {
+            let snapshot = self.items.borrow().clone();
+            if !snapshot.is_empty() {
+                let current_name = self
+                    .current_index
+                    .get()
+                    .and_then(|i| snapshot.get(i))
+                    .map(|it| it.name.clone());
+                if let Some(name) = current_name {
+                    *self.pending_select_name.borrow_mut() = Some(name);
+                }
+                self.set_items(&snapshot);
+            }
+        }
     }
 
     pub fn get_selected_item_and_widget(&self) -> Option<(FileItem, gtk4::Widget)> {
@@ -622,15 +681,19 @@ impl GalleryView {
     }
 
     fn request_visible_carousel_thumbs(&self) {
+        if !self.show_icon_preview.get() {
+            return;
+        }
         let images = self.carousel_images.borrow();
         if images.is_empty() {
             return;
         }
+        let (thumb_w, thumb_h) = self.thumb_dims.get();
         let items = self.items.borrow();
         let hadj = self.carousel_scrolled.hadjustment();
         let scroll_x = hadj.value();
         let page_w = hadj.page_size().max(700.0);
-        let est_card_w = (FILMSTRIP_THUMB_W + 12) as f64;
+        let est_card_w = (thumb_w + 12) as f64;
         let first_idx = ((scroll_x / est_card_w).floor().max(0.0) as usize).saturating_sub(4);
         let last_idx = (((scroll_x + page_w) / est_card_w).ceil().max(0.0) as usize + 8)
             .min(images.len())
@@ -639,7 +702,7 @@ impl GalleryView {
             crate::views::request_item_image_thumbnail_if_needed(
                 &images[i],
                 &items[i],
-                FILMSTRIP_THUMB_H,
+                thumb_h,
                 Some("branches-carousel-thumb"),
             );
         }
@@ -650,7 +713,7 @@ impl GalleryView {
                 crate::views::request_item_image_thumbnail_if_needed(
                     &images[i],
                     &items[i],
-                    FILMSTRIP_THUMB_H,
+                    thumb_h,
                     Some("branches-carousel-thumb"),
                 );
             }
@@ -859,9 +922,10 @@ impl GalleryView {
         let hi = (center + COVERFLOW_VISIBLE_RADIUS as usize + 1).min(items.len() - 1);
         let mut cache = self.cover_cache.borrow_mut();
         cache.retain(|&idx, _| idx.abs_diff(center) <= COVERFLOW_CACHE_KEEP_RADIUS);
+        let show_preview = self.show_icon_preview.get();
         for idx in lo..=hi {
             if !cache.contains_key(&idx) {
-                if let Some(surface) = render_cover_surface(&items[idx]) {
+                if let Some(surface) = render_cover_surface(&items[idx], show_preview) {
                     cache.insert(idx, surface);
                 }
             }
@@ -1231,6 +1295,20 @@ impl GalleryView {
                 let _ = open_file(&path_m);
             });
             actions_inner.append(&markup_btn);
+
+            let pdf_btn = make_quick_action_button(
+                "x-office-document-symbolic",
+                t("branches.finder_extra.quick_action_create_pdf"),
+            );
+            let path_pdf = item.path.clone();
+            let pdf_anchor = actions_inner.clone();
+            pdf_btn.connect_clicked(move |_| {
+                let _ = pdf_anchor.activate_action(
+                    "win.create_pdf",
+                    Some(&path_pdf.to_string_lossy().to_variant()),
+                );
+            });
+            actions_inner.append(&pdf_btn);
         } else {
             let open_btn = make_quick_action_button(
                 "document-open-symbolic",
@@ -1448,23 +1526,48 @@ impl GalleryView {
         }
         card.set_valign(Align::Center);
 
+        let (thumb_w, thumb_h) = self.thumb_dims.get();
         let thumb_frame = GtkBox::new(Orientation::Vertical, 0);
         thumb_frame.add_css_class("branches-carousel-thumb-frame");
         thumb_frame.set_overflow(gtk4::Overflow::Hidden);
-        thumb_frame.set_size_request(FILMSTRIP_THUMB_W, FILMSTRIP_THUMB_H);
+        thumb_frame.set_size_request(thumb_w, thumb_h);
         thumb_frame.set_halign(Align::Center);
         thumb_frame.set_valign(Align::Center);
 
-        let img = crate::views::create_item_image_lazy(
-            item,
-            FILMSTRIP_THUMB_H,
-            Some("branches-carousel-thumb"),
-        );
-        img.set_size_request(FILMSTRIP_THUMB_W, FILMSTRIP_THUMB_H);
+        let img = if self.show_icon_preview.get() {
+            crate::views::create_item_image_lazy(
+                item,
+                thumb_h,
+                Some("branches-carousel-thumb"),
+            )
+        } else {
+            let ic = Image::from_gicon(&item.gicon);
+            ic.set_pixel_size((thumb_h - 8).max(20));
+            ic
+        };
+        img.set_size_request(thumb_w, thumb_h);
         img.set_halign(Align::Center);
         img.set_valign(Align::Center);
         thumb_frame.append(&img);
         card.append(&thumb_frame);
+
+        if self.show_filename.get() {
+            let display_name = crate::operations::display_item_name(
+                &item.name,
+                item.is_dir,
+                crate::views::show_all_filename_extensions_enabled(),
+            );
+            let name_lbl = Label::builder()
+                .label(&display_name)
+                .ellipsize(pango::EllipsizeMode::Middle)
+                .max_width_chars((thumb_w / 6).clamp(8, 15))
+                .single_line_mode(true)
+                .halign(Align::Center)
+                .margin_top(3)
+                .css_classes(["branches-carousel-filename"])
+                .build();
+            card.append(&name_lbl);
+        }
 
         let click = GestureClick::new();
         click.set_button(0);
@@ -1844,16 +1947,24 @@ fn draw_perspective_wing_cover(
     (min_x, min_y, max_x, max_y)
 }
 
+fn gallery_thumb_dims(size_id: &str) -> (i32, i32) {
+    match size_id {
+        "small" => (42, 32),
+        "large" => (76, 60),
+        _ => (FILMSTRIP_THUMB_W, FILMSTRIP_THUMB_H),
+    }
+}
+
 /// Construye la superficie Cairo en caché para una portada de Cover Flow (imagen, texto o icono).
-fn render_cover_surface(item: &FileItem) -> Option<CoverSurface> {
-    if !item.is_dir && is_preview_image_path(&item.path) {
+fn render_cover_surface(item: &FileItem, show_icon_preview: bool) -> Option<CoverSurface> {
+    if show_icon_preview && !item.is_dir && is_preview_image_path(&item.path) {
         if let Ok(pb) = Pixbuf::from_file_at_scale(&item.path, 760, 560, true) {
             return pixbuf_to_cover_surface(&pb);
         }
     }
 
     // Miniatura de video si ya existe en caché (sin bloquear el hilo UI)
-    if !item.is_dir && malus_de_common::video_thumb::is_video_path(&item.path) {
+    if show_icon_preview && !item.is_dir && malus_de_common::video_thumb::is_video_path(&item.path) {
         let mod_secs = item
             .modified
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())

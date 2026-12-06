@@ -28,12 +28,30 @@ fn icon_metrics_with_info(
     icon_size: i32,
     grid_spacing: i32,
     show_item_info: bool,
+    label_right: bool,
 ) -> IconGridMetrics {
     let mut m = IconGridMetrics::from_icon_size(icon_size, grid_spacing);
-    if show_item_info {
+    if label_right {
+        m.box_width = (icon_size + 124).max(176);
+        m.box_height = (icon_size + if show_item_info { 24 } else { 16 }).max(52);
+    } else if show_item_info {
         m.box_height += ITEM_INFO_EXTRA_HEIGHT;
     }
     m
+}
+
+fn parse_hex_rgb(hex: &str) -> (f64, f64, f64) {
+    let cleaned = hex.trim().trim_start_matches('#');
+    if cleaned.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&cleaned[0..2], 16),
+            u8::from_str_radix(&cleaned[2..4], 16),
+            u8::from_str_radix(&cleaned[4..6], 16),
+        ) {
+            return (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+        }
+    }
+    (1.0, 1.0, 1.0)
 }
 
 #[inline]
@@ -410,8 +428,19 @@ impl Default for IconPopulateState {
     }
 }
 
+#[derive(Clone, Default)]
+struct IconBgState {
+    mode: String,
+    color_hex: String,
+    image_path: String,
+    pixbuf: Option<gdk_pixbuf::Pixbuf>,
+}
+
 #[derive(Clone)]
 pub struct IconView {
+    root_overlay: gtk4::Overlay,
+    bg_area: gtk4::DrawingArea,
+    bg_state: Rc<RefCell<IconBgState>>,
     container: ScrolledWindow,
     fixed_canvas: Fixed,
     current_folder: Rc<RefCell<PathBuf>>,
@@ -422,6 +451,9 @@ pub struct IconView {
     active_icon_size: Rc<Cell<i32>>,
     grid_spacing: Rc<Cell<i32>>,
     show_item_info: Rc<Cell<bool>>,
+    label_position_right: Rc<Cell<bool>>,
+    show_icon_preview: Rc<Cell<bool>>,
+    sidebar_inset: Rc<Cell<i32>>,
     folder_icon_override: Rc<Cell<Option<i32>>>,
     last_auto_cols: Rc<Cell<i32>>,
     anim_gen: Rc<Cell<u64>>,
@@ -445,6 +477,8 @@ impl IconView {
         let initial_icon_size = cfg.clamped_icon_size();
         let initial_spacing = cfg.clamped_grid_spacing();
         let initial_show_item_info = cfg.show_item_info;
+        let initial_label_right = cfg.icon_label_position == "right";
+        let initial_show_preview = cfg.icon_show_preview;
 
         let fixed_canvas = Fixed::builder()
             .hexpand(true)
@@ -456,9 +490,79 @@ impl IconView {
         let container = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Automatic)
             .vscrollbar_policy(PolicyType::Automatic)
+            .hexpand(true)
+            .vexpand(true)
             .css_classes(["branches-icon-view"])
             .child(&fixed_canvas)
             .build();
+
+        let bg_state = Rc::new(RefCell::new(IconBgState {
+            mode: cfg.icon_bg_mode.clone(),
+            color_hex: cfg.icon_bg_color.clone(),
+            image_path: cfg.icon_bg_image.clone(),
+            pixbuf: if cfg.icon_bg_mode == "image" && !cfg.icon_bg_image.is_empty() {
+                gdk_pixbuf::Pixbuf::from_file(&cfg.icon_bg_image).ok()
+            } else {
+                None
+            },
+        }));
+
+        let sidebar_inset = Rc::new(Cell::new(0i32));
+        let bg_area = gtk4::DrawingArea::new();
+        bg_area.set_hexpand(true);
+        bg_area.set_vexpand(true);
+        bg_area.set_can_target(false);
+        {
+            let bg_st = bg_state.clone();
+            let inset_bg = sidebar_inset.clone();
+            bg_area.set_draw_func(move |_, cr, w, h| {
+                let st = bg_st.borrow();
+                let x0 = inset_bg.get().max(0) as f64;
+                let bw = (w as f64 - x0).max(0.0);
+                if bw <= 0.0 || h <= 0 {
+                    return;
+                }
+                if st.mode == "color" {
+                    let (r, g, b) = parse_hex_rgb(&st.color_hex);
+                    cr.set_source_rgb(r, g, b);
+                    cr.rectangle(x0, 0.0, bw, h as f64);
+                    let _ = cr.fill();
+                } else if st.mode == "image" {
+                    if let Some(ref pb) = st.pixbuf {
+                        let pw = pb.width() as f64;
+                        let ph = pb.height() as f64;
+                        if pw > 0.0 && ph > 0.0 {
+                            let sx = bw / pw;
+                            let sy = h as f64 / ph;
+                            let scale = sx.max(sy);
+                            let dw = pw * scale;
+                            let dh = ph * scale;
+                            let ox = x0 + (bw - dw) * 0.5;
+                            let oy = (h as f64 - dh) * 0.5;
+                            let _ = cr.save();
+                            cr.rectangle(x0, 0.0, bw, h as f64);
+                            cr.clip();
+                            cr.translate(ox, oy);
+                            cr.scale(scale, scale);
+                            gtk4::prelude::GdkCairoContextExt::set_source_pixbuf(cr, pb, 0.0, 0.0);
+                            let _ = cr.paint();
+                            let _ = cr.restore();
+                        }
+                    }
+                }
+            });
+        }
+
+        let root_overlay = gtk4::Overlay::new();
+        root_overlay.set_hexpand(true);
+        root_overlay.set_vexpand(true);
+        root_overlay.set_child(Some(&bg_area));
+        root_overlay.add_overlay(&container);
+        crate::views::apply_text_size_css_class(&root_overlay, cfg.text_size);
+        if cfg.icon_bg_mode == "color" || (cfg.icon_bg_mode == "image" && !cfg.icon_bg_image.is_empty()) {
+            container.add_css_class("has-custom-bg");
+            fixed_canvas.add_css_class("has-custom-bg");
+        }
 
         let current_folder = Rc::new(RefCell::new(PathBuf::from("/")));
         let is_virtual = Rc::new(Cell::new(false));
@@ -468,6 +572,8 @@ impl IconView {
         let active_icon_size = Rc::new(Cell::new(initial_icon_size));
         let grid_spacing = Rc::new(Cell::new(initial_spacing));
         let show_item_info = Rc::new(Cell::new(initial_show_item_info));
+        let label_position_right = Rc::new(Cell::new(initial_label_right));
+        let show_icon_preview = Rc::new(Cell::new(initial_show_preview));
         let folder_icon_override = Rc::new(Cell::new(None));
         let last_auto_cols = Rc::new(Cell::new(0));
         let anim_gen = Rc::new(Cell::new(0));
@@ -483,6 +589,9 @@ impl IconView {
         let populate = Rc::new(RefCell::new(IconPopulateState::default()));
 
         let view = Self {
+            root_overlay,
+            bg_area,
+            bg_state,
             container,
             fixed_canvas,
             current_folder,
@@ -493,6 +602,9 @@ impl IconView {
             active_icon_size,
             grid_spacing,
             show_item_info,
+            label_position_right,
+            show_icon_preview,
+            sidebar_inset,
             folder_icon_override,
             last_auto_cols,
             anim_gen,
@@ -752,9 +864,10 @@ impl IconView {
         let hadj = self.container.hadjustment();
         let left = hadj.value();
         let hpage = hadj.page_size();
-        if hpage > 0.0 {
+        let inset = self.sidebar_inset.get().max(0) as f64;
+        if hpage > inset {
             let item_left = (px - MARGIN_LEFT).max(0) as f64;
-            let item_right = px as f64 + cell_w + 16.0;
+            let item_right = inset + px as f64 + cell_w + 16.0;
             if item_left < left {
                 hadj.set_value(item_left);
             } else if item_right > left + hpage {
@@ -823,10 +936,31 @@ impl IconView {
 
     fn viewport_width(&self) -> i32 {
         let page_w = self.container.hadjustment().page_size().floor() as i32;
-        if page_w > 0 {
+        let raw = if page_w > 0 {
             page_w
         } else {
             self.container.width()
+        };
+        if raw > 0 {
+            (raw - self.sidebar_inset.get().max(0)).max(1)
+        } else {
+            0
+        }
+    }
+
+    pub fn set_sidebar_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        if self.sidebar_inset.replace(next) == next {
+            return;
+        }
+        self.fixed_canvas.set_margin_start(next);
+        self.bg_area.queue_draw();
+        let vw = self.viewport_width();
+        if vw > 0 && *self.layout_mode.borrow() == LayoutMode::Auto {
+            let metrics = self.current_metrics();
+            let new_cols = columns_for_width(vw, metrics.cell_width());
+            self.last_auto_cols.set(new_cols);
+            self.make_weak().relayout_auto_grid_with_width(vw, false);
         }
     }
 
@@ -834,16 +968,19 @@ impl IconView {
         let weak_helper = self.make_weak();
         let hadj = self.container.hadjustment();
         hadj.connect_page_size_notify(move |adj| {
-            let new_width = adj.page_size().floor() as i32;
-            if new_width <= 0 {
+            let raw_width = adj.page_size().floor() as i32;
+            if raw_width <= 0 {
                 return;
             }
+            let new_width = (raw_width - weak_helper.sidebar_inset.get().max(0)).max(1);
             if *weak_helper.layout_mode.borrow() != LayoutMode::Auto {
                 return;
             }
-            let metrics = IconGridMetrics::from_icon_size(
+            let metrics = icon_metrics_with_info(
                 weak_helper.active_icon_size.get(),
                 weak_helper.grid_spacing.get(),
+                weak_helper.show_item_info.get(),
+                weak_helper.label_position_right.get(),
             );
             let new_cols = columns_for_width(new_width, metrics.cell_width());
             let prev_cols = weak_helper.last_auto_cols.get();
@@ -912,6 +1049,7 @@ impl IconView {
         let max_y = scroll_y + page_h * 1.6;
         let icon_size = self.active_icon_size.get();
         let show_info = self.show_item_info.get();
+        let show_preview = self.show_icon_preview.get();
 
         let widgets = self.item_widgets.borrow();
         for data_rc in widgets.values() {
@@ -919,12 +1057,14 @@ impl IconView {
             let (_, py) = d.pos.get();
             let y_f = py as f64;
             if y_f >= min_y && y_f <= max_y {
-                crate::views::request_item_image_thumbnail_if_needed(
-                    &d.image,
-                    &d.item,
-                    icon_size,
-                    Some("branches-item-thumb"),
-                );
+                if show_preview {
+                    crate::views::request_item_image_thumbnail_if_needed(
+                        &d.image,
+                        &d.item,
+                        icon_size,
+                        Some("branches-item-thumb"),
+                    );
+                }
                 if show_info {
                     crate::views::request_item_info_if_needed(&d.info_label, &d.item);
                 }
@@ -1190,6 +1330,8 @@ impl IconView {
             active_icon_size: self.active_icon_size.clone(),
             grid_spacing: self.grid_spacing.clone(),
             show_item_info: self.show_item_info.clone(),
+            label_position_right: self.label_position_right.clone(),
+            sidebar_inset: self.sidebar_inset.clone(),
             last_auto_cols: self.last_auto_cols.clone(),
             anim_gen: self.anim_gen.clone(),
             is_animating: self.is_animating.clone(),
@@ -1249,6 +1391,7 @@ impl IconView {
         }
     }
 
+    #[allow(dead_code)]
     pub fn rearrange_grid(&self) {
         self.make_weak().rearrange(false);
     }
@@ -1258,7 +1401,86 @@ impl IconView {
             self.active_icon_size.get(),
             self.grid_spacing.get(),
             self.show_item_info.get(),
+            self.label_position_right.get(),
         )
+    }
+
+    pub fn set_view_options(&self, cfg: &BranchesConfig) {
+        crate::views::apply_text_size_css_class(&self.root_overlay, cfg.text_size);
+        self.set_layout_preferences(cfg.clamped_icon_size(), cfg.clamped_grid_spacing());
+        self.set_show_item_info(cfg.show_item_info);
+
+        // Mostrar ícono de vista previa
+        let prev_preview = self.show_icon_preview.replace(cfg.icon_show_preview);
+        if prev_preview != cfg.icon_show_preview {
+            let icon_px = self.active_icon_size.get();
+            if !cfg.icon_show_preview {
+                for data_rc in self.item_widgets.borrow().values() {
+                    let d = data_rc.borrow();
+                    d.image.set_from_gicon(&d.item.gicon);
+                    d.image.set_pixel_size(icon_px);
+                    d.image.remove_css_class("branches-item-thumb");
+                    d.image.set_widget_name("thumb:pending");
+                }
+            } else {
+                self.schedule_visible_thumbnails();
+            }
+        }
+
+        // Fondo de la vista de íconos (Predeterminado / Color / Imagen)
+        {
+            let mut st = self.bg_state.borrow_mut();
+            let img_changed = st.image_path != cfg.icon_bg_image || st.mode != cfg.icon_bg_mode;
+            st.mode = cfg.icon_bg_mode.clone();
+            st.color_hex = cfg.icon_bg_color.clone();
+            st.image_path = cfg.icon_bg_image.clone();
+            if st.mode == "image" && !st.image_path.is_empty() {
+                if img_changed || st.pixbuf.is_none() {
+                    st.pixbuf = gdk_pixbuf::Pixbuf::from_file(&st.image_path).ok();
+                }
+            } else {
+                st.pixbuf = None;
+            }
+            let has_custom = st.mode == "color" || (st.mode == "image" && st.pixbuf.is_some());
+            if has_custom {
+                self.container.add_css_class("has-custom-bg");
+                self.fixed_canvas.add_css_class("has-custom-bg");
+            } else {
+                self.container.remove_css_class("has-custom-bg");
+                self.fixed_canvas.remove_css_class("has-custom-bg");
+            }
+        }
+        self.bg_area.queue_draw();
+
+        // Refrescar visibilidad de extensiones en las etiquetas existentes
+        for data_rc in self.item_widgets.borrow().values() {
+            let d = data_rc.borrow();
+            if let Some(lbl) = crate::views::find_item_label_widget(
+                d.widget.upcast_ref(),
+                &d.item.name,
+            ) {
+                let display_name = crate::operations::display_item_name(
+                    &d.item.name,
+                    d.item.is_dir,
+                    cfg.show_all_filename_extensions,
+                );
+                if lbl.label().as_str() != display_name {
+                    lbl.set_label(&display_name);
+                }
+            }
+        }
+
+        // Posición de la etiqueta (Abajo / Derecha)
+        let want_right = cfg.icon_label_position == "right";
+        if self.label_position_right.replace(want_right) != want_right {
+            let (items_clone, groups_clone) = {
+                let pop = self.populate.borrow();
+                (pop.items.clone(), pop.groups.clone())
+            };
+            if !items_clone.is_empty() {
+                self.set_items_grouped(&items_clone, groups_clone.as_deref());
+            }
+        }
     }
 
     /// Activa o desactiva la línea azul de información extra bajo los iconos (dimensiones, tamaño o elementos).
@@ -1426,8 +1648,8 @@ impl IconView {
         }
     }
 
-    pub fn widget(&self) -> &ScrolledWindow {
-        &self.container
+    pub fn widget(&self) -> &gtk4::Overlay {
+        &self.root_overlay
     }
 
     #[allow(dead_code)]
@@ -1940,11 +2162,16 @@ impl IconView {
         metrics: IconGridMetrics,
         tags_map: &HashMap<PathBuf, Vec<(String, String)>>,
     ) -> (GtkBox, Image, Label) {
+        let label_right = self.label_position_right.get();
         let vbox = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(4)
-            .halign(Align::Center)
-            .valign(Align::Start)
+            .orientation(if label_right {
+                Orientation::Horizontal
+            } else {
+                Orientation::Vertical
+            })
+            .spacing(if label_right { 8 } else { 4 })
+            .halign(if label_right { Align::Start } else { Align::Center })
+            .valign(if label_right { Align::Center } else { Align::Start })
             .width_request(metrics.box_width)
             .height_request(metrics.box_height)
             .css_classes(["branches-icon-item"])
@@ -1962,16 +2189,25 @@ impl IconView {
             Some("branches-item-thumb"),
         );
 
+        let display_name = crate::operations::display_item_name(
+            &item.name,
+            item.is_dir,
+            crate::views::show_all_filename_extensions_enabled(),
+        );
         let label = Label::builder()
-            .label(&item.name)
+            .label(&display_name)
             .ellipsize(gtk4::pango::EllipsizeMode::Middle)
-            .max_width_chars(12)
+            .max_width_chars(if label_right { 15 } else { 12 })
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
             .lines(2)
-            .justify(gtk4::Justification::Center)
-            .halign(Align::Center)
-            .xalign(0.5)
+            .justify(if label_right {
+                gtk4::Justification::Left
+            } else {
+                gtk4::Justification::Center
+            })
+            .halign(if label_right { Align::Start } else { Align::Center })
+            .xalign(if label_right { 0.0 } else { 0.5 })
             .css_classes(["branches-icon-label"])
             .build();
 
@@ -1981,9 +2217,13 @@ impl IconView {
             .ellipsize(gtk4::pango::EllipsizeMode::End)
             .max_width_chars(15)
             .single_line_mode(true)
-            .justify(gtk4::Justification::Center)
-            .halign(Align::Center)
-            .xalign(0.5)
+            .justify(if label_right {
+                gtk4::Justification::Left
+            } else {
+                gtk4::Justification::Center
+            })
+            .halign(if label_right { Align::Start } else { Align::Center })
+            .xalign(if label_right { 0.0 } else { 0.5 })
             .visible(self.show_item_info.get())
             .css_classes(["branches-icon-info"])
             .build();
@@ -1995,20 +2235,40 @@ impl IconView {
         let extra_box = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .spacing(2)
-            .halign(Align::Center)
+            .halign(if label_right { Align::Start } else { Align::Center })
             .build();
         extra_box.append(&info_label);
         if let Some(tag_dots) = tag_dots_opt {
             extra_box.append(&tag_dots);
         }
-        malus_de_common::icon_selection::populate_icon_with_macos_selection(
-            &vbox,
-            &media_widget,
-            metrics.icon_size,
-            &label,
-            Some(extra_box.upcast_ref()),
-            malus_de_common::icon_selection::IconSelectionTheme::WindowCanvas,
-        );
+        if label_right {
+            let icon_col = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .halign(Align::Center)
+                .valign(Align::Center)
+                .build();
+            let text_col = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .spacing(2)
+                .halign(Align::Start)
+                .valign(Align::Center)
+                .hexpand(true)
+                .build();
+            icon_col.append(&media_widget);
+            text_col.append(&label);
+            text_col.append(&extra_box);
+            vbox.append(&icon_col);
+            vbox.append(&text_col);
+        } else {
+            malus_de_common::icon_selection::populate_icon_with_macos_selection(
+                &vbox,
+                &media_widget,
+                metrics.icon_size,
+                &label,
+                Some(extra_box.upcast_ref()),
+                malus_de_common::icon_selection::IconSelectionTheme::WindowCanvas,
+            );
+        }
 
         // 1. Doble clic para abrir, segundo clic lento sobre etiqueta para renombrar (estilo Finder)
         // y Clic derecho para menú contextual
@@ -2397,16 +2657,23 @@ impl IconView {
                 gdk::FileList::static_type(),
                 gdk::DragAction::COPY | gdk::DragAction::MOVE,
             );
+            let spring = crate::views::SpringLoadedState::new();
             let vbox_hover = vbox.clone();
+            let spring_enter = spring.clone();
+            let spring_dest = item.path.clone();
+            let spring_nav = self.on_navigate.clone();
             folder_drop.connect_enter(move |_, _x, _y| {
                 vbox_hover.add_css_class("folder-drop-hover");
+                spring_enter.arm(&vbox_hover, spring_dest.clone(), spring_nav.clone());
                 gdk::DragAction::MOVE
             });
             folder_drop.connect_motion(move |_, _x, _y| gdk::DragAction::MOVE);
 
             let vbox_leave = vbox.clone();
+            let spring_leave = spring.clone();
             folder_drop.connect_leave(move |_| {
                 vbox_leave.remove_css_class("folder-drop-hover");
+                spring_leave.cancel(&vbox_leave);
             });
 
             let vbox_drop = vbox.clone();
@@ -2416,8 +2683,10 @@ impl IconView {
             let order_folder_drop = self.item_order.clone();
             let sel_folder_drop = self.selected_items.clone();
             let on_sel_folder_drop = self.on_selection_changed.clone();
+            let spring_drop = spring;
             folder_drop.connect_drop(move |_, value, _, _| {
                 vbox_drop.remove_css_class("folder-drop-hover");
+                spring_drop.cancel(&vbox_drop);
                 if let Ok(file_list) = value.get::<gdk::FileList>() {
                     if crate::operations::drop_files_into_folder(&file_list.files(), &dest_dir) {
                         let missing_names: Vec<(String, GtkBox)> = {
@@ -2615,7 +2884,6 @@ impl IconView {
         canvas_drop.connect_motion(move |_, _x, _y| gdk::DragAction::MOVE);
         let folder_drop_ref = self.current_folder.clone();
         let layout_drop_ref = self.layout_mode.clone();
-        let container_drop_ref = self.container.clone();
         let fixed_drop_canvas = self.fixed_canvas.clone();
         let active_drag_drop_ref = self.active_drag_offset.clone();
         let widgets_drop_map = self.item_widgets.clone();
@@ -2686,8 +2954,7 @@ impl IconView {
                                     max_x = max_x.max(px + cell_w);
                                     max_y = max_y.max(py + cell_h);
                                 }
-                                let vw =
-                                    container_drop_ref.hadjustment().page_size().floor() as i32;
+                                let vw = view_drop.viewport_width();
                                 let min_w = if vw > 0 && max_x <= vw { 1 } else { max_x + 24 };
                                 fixed_drop_canvas.set_size_request(min_w, max_y + 80);
                                 moved_internal = true;
@@ -2796,7 +3063,7 @@ impl IconView {
                         max_x = max_x.max(px + cell_w);
                         max_y = max_y.max(py + cell_h);
                     }
-                    let vw = container_drop_ref.hadjustment().page_size().floor() as i32;
+                    let vw = view_drop.viewport_width();
                     let min_w = if vw > 0 && max_x <= vw { 1 } else { max_x + 24 };
                     view_drop.fixed_canvas.set_size_request(min_w, max_y + 80);
                     view_drop.schedule_visible_thumbnails();
@@ -2830,6 +3097,8 @@ struct IconViewWeak {
     active_icon_size: Rc<Cell<i32>>,
     grid_spacing: Rc<Cell<i32>>,
     show_item_info: Rc<Cell<bool>>,
+    label_position_right: Rc<Cell<bool>>,
+    sidebar_inset: Rc<Cell<i32>>,
     last_auto_cols: Rc<Cell<i32>>,
     anim_gen: Rc<Cell<u64>>,
     is_animating: Rc<Cell<bool>>,
@@ -2847,10 +3116,15 @@ struct IconViewWeak {
 impl IconViewWeak {
     fn viewport_width(&self) -> i32 {
         let page_w = self.container.hadjustment().page_size().floor() as i32;
-        if page_w > 0 {
+        let raw = if page_w > 0 {
             page_w
         } else {
             self.container.width()
+        };
+        if raw > 0 {
+            (raw - self.sidebar_inset.get().max(0)).max(1)
+        } else {
+            0
         }
     }
 
@@ -2859,6 +3133,7 @@ impl IconViewWeak {
             self.active_icon_size.get(),
             self.grid_spacing.get(),
             self.show_item_info.get(),
+            self.label_position_right.get(),
         );
         let cell_w = metrics.cell_width();
         let cell_h = metrics.cell_height();
@@ -2974,6 +3249,7 @@ impl IconViewWeak {
             self.active_icon_size.get(),
             self.grid_spacing.get(),
             self.show_item_info.get(),
+            self.label_position_right.get(),
         );
         let cell_w = metrics.cell_width();
         let cell_h = metrics.cell_height();
@@ -3033,6 +3309,7 @@ impl IconViewWeak {
         }
     }
 
+    #[allow(dead_code)]
     fn rearrange(&self, by_name: bool) {
         let mut list: Vec<_> = if by_name {
             self.item_widgets.borrow().values().cloned().collect()
@@ -3063,6 +3340,7 @@ impl IconViewWeak {
             self.active_icon_size.get(),
             self.grid_spacing.get(),
             self.show_item_info.get(),
+            self.label_position_right.get(),
         );
         let cell_w = metrics.cell_width();
         let cell_h = metrics.cell_height();

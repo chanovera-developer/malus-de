@@ -1155,22 +1155,106 @@ fn show_get_info_impl(
                 err_ref.set_visible(false);
                 return;
             }
-            match crate::operations::rename_item(&old_path, &new_name) {
-                Ok(new_path) => {
-                    *cur_path_ref.borrow_mut() = new_path;
-                    let new_win_title =
-                        tf("branches.info.window_title", &[("name", &new_name)]);
-                    win_ref.set_title(Some(&new_win_title));
-                    title_lbl_ref.set_label(&new_win_title);
-                    name_lbl_ref.set_label(&new_name);
-                    err_ref.set_visible(false);
-                    cb_ref();
+            let apply_rename = {
+                let cur_path_r = cur_path_ref.clone();
+                let win_r = win_ref.clone();
+                let title_lbl_r = title_lbl_ref.clone();
+                let name_lbl_r = name_lbl_ref.clone();
+                let err_r = err_ref.clone();
+                let cb_r = cb_ref.clone();
+                move |old_p: PathBuf, target_name: String| match crate::operations::rename_item(
+                    &old_p,
+                    &target_name,
+                ) {
+                    Ok(new_path) => {
+                        *cur_path_r.borrow_mut() = new_path;
+                        let new_win_title =
+                            tf("branches.info.window_title", &[("name", &target_name)]);
+                        win_r.set_title(Some(&new_win_title));
+                        title_lbl_r.set_label(&new_win_title);
+                        name_lbl_r.set_label(&target_name);
+                        err_r.set_visible(false);
+                        cb_r();
+                    }
+                    Err(e) => {
+                        err_r.set_label(&e);
+                        err_r.set_visible(true);
+                    }
                 }
-                Err(e) => {
-                    err_ref.set_label(&e);
-                    err_ref.set_visible(true);
+            };
+
+            let cfg = malus_de_common::config::BranchesConfig::load();
+            if cfg.warn_before_changing_extension {
+                if let Some((old_ext, new_ext_opt)) = crate::operations::detect_extension_change(
+                    &old_name,
+                    &new_name,
+                    old_path.is_dir(),
+                ) {
+                    let es = malus_de_common::is_spanish_locale();
+                    let (msg, keep_btn, use_btn) = match new_ext_opt {
+                        Some(ref new_ext) => {
+                            if es {
+                                (
+                                    format!("¿Seguro que quieres cambiar la extensión de «.{old_ext}» a «.{new_ext}»?"),
+                                    format!("Conservar .{old_ext}"),
+                                    format!("Usar .{new_ext}"),
+                                )
+                            } else {
+                                (
+                                    format!("Are you sure you want to change the extension from \".{old_ext}\" to \".{new_ext}\"?"),
+                                    format!("Keep .{old_ext}"),
+                                    format!("Use .{new_ext}"),
+                                )
+                            }
+                        }
+                        None => {
+                            if es {
+                                (
+                                    format!("¿Seguro que quieres eliminar la extensión «.{old_ext}»?"),
+                                    format!("Conservar .{old_ext}"),
+                                    "Eliminar extensión".to_string(),
+                                )
+                            } else {
+                                (
+                                    format!("Are you sure you want to remove the extension \".{old_ext}\"?"),
+                                    format!("Keep .{old_ext}"),
+                                    "Remove Extension".to_string(),
+                                )
+                            }
+                        }
+                    };
+                    let detail = if es {
+                        "Si realizas este cambio, es posible que el archivo se abra con una aplicación distinta."
+                    } else {
+                        "If you make this change, your document may open in a different application."
+                    };
+                    let dialog = gtk4::AlertDialog::builder()
+                        .modal(true)
+                        .message(&msg)
+                        .detail(detail)
+                        .buttons([keep_btn.as_str(), use_btn.as_str()])
+                        .cancel_button(0)
+                        .default_button(1)
+                        .build();
+                    let entry_revert = entry.clone();
+                    let old_name_revert = old_name.clone();
+                    let old_p = old_path.clone();
+                    let target_nm = new_name.clone();
+                    dialog.choose(
+                        Some(&win_ref),
+                        gio::Cancellable::NONE,
+                        move |res| {
+                            if res == Ok(1) {
+                                apply_rename(old_p, target_nm);
+                            } else {
+                                entry_revert.set_text(&old_name_revert);
+                            }
+                        },
+                    );
+                    return;
                 }
             }
+            apply_rename(old_path, new_name);
         })
     };
     {

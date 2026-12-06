@@ -427,6 +427,55 @@ fn item_group_key(
     }
 }
 
+fn application_group_key_uncached(item: &FileItem, es: bool) -> (u8, String) {
+    let lang = if es { Language::Es } else { Language::En };
+    if item.is_dir {
+        return (0, t_for(lang, "branches.views.group_folders").to_string());
+    }
+    let (content_type, _uncertain) = gio::content_type_guess(Some(&item.name), &[]);
+    if let Some(app) = gio::AppInfo::default_for_type(&content_type, false) {
+        let name = app.name().to_string();
+        if !name.trim().is_empty() {
+            return (1, name);
+        }
+    }
+    (2, t_for(lang, "branches.views.group_other").to_string())
+}
+
+fn item_group_key_for(
+    item: &FileItem,
+    group_by: crate::state::GroupBy,
+    tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
+    now: SystemTime,
+    es: bool,
+    app_cache: Option<&std::collections::HashMap<String, (u8, String)>>,
+) -> Option<(u8, String)> {
+    match group_by {
+        crate::state::GroupBy::None => None,
+        crate::state::GroupBy::Application => {
+            if item.is_dir {
+                let lang = if es { Language::Es } else { Language::En };
+                return Some((0, t_for(lang, "branches.views.group_folders").to_string()));
+            }
+            if let Some(cache) = app_cache {
+                let cache_key = item
+                    .path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_else(|| item.name.to_ascii_lowercase());
+                if let Some(found) = cache.get(&cache_key) {
+                    return Some(found.clone());
+                }
+            }
+            Some(application_group_key_uncached(item, es))
+        }
+        other => other
+            .to_sort_by()
+            .map(|gs| item_group_key(item, gs, tags_map, now, es)),
+    }
+}
+
 #[allow(dead_code)]
 pub fn item_group_label(
     item: &FileItem,
@@ -443,8 +492,7 @@ pub fn item_group_label_for(
     tags_map: &std::collections::HashMap<PathBuf, Vec<(String, String)>>,
     es: bool,
 ) -> Option<String> {
-    let group_sort = group_by.to_sort_by()?;
-    Some(item_group_key(item, group_sort, tags_map, SystemTime::now(), es).1)
+    item_group_key_for(item, group_by, tags_map, SystemTime::now(), es, None).map(|(_, lbl)| lbl)
 }
 
 pub fn item_matches_kind_filter(item: &FileItem, kind_filter: Option<&str>) -> bool {
@@ -547,13 +595,34 @@ pub fn sort_file_items_with_group(
 ) {
     let now = SystemTime::now();
     let es = malus_de_common::is_spanish_locale();
-    let group_sort = group_by.to_sort_by();
+    let app_cache: Option<std::collections::HashMap<String, (u8, String)>> =
+        if group_by == crate::state::GroupBy::Application {
+            let mut cache = std::collections::HashMap::new();
+            for item in items.iter() {
+                if item.is_dir {
+                    continue;
+                }
+                let cache_key = item
+                    .path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_else(|| item.name.to_ascii_lowercase());
+                cache
+                    .entry(cache_key)
+                    .or_insert_with(|| application_group_key_uncached(item, es));
+            }
+            Some(cache)
+        } else {
+            None
+        };
     let keep_folders_top = sort_by != SortBy::Name
         || malus_de_common::config::BranchesConfig::load().keep_folders_on_top_in_windows;
     items.sort_by(|a, b| {
-        if let Some(gs) = group_sort {
-            let ga = item_group_key(a, gs, tags_map, now, es);
-            let gb = item_group_key(b, gs, tags_map, now, es);
+        if let (Some(ga), Some(gb)) = (
+            item_group_key_for(a, group_by, tags_map, now, es, app_cache.as_ref()),
+            item_group_key_for(b, group_by, tags_map, now, es, app_cache.as_ref()),
+        ) {
             if ga != gb {
                 return ga.cmp(&gb);
             }
@@ -750,6 +819,56 @@ fn format_modified_with_now(time: SystemTime, now: &glib::DateTime) -> String {
 pub fn format_modified(time: SystemTime) -> String {
     let now = glib::DateTime::now_local().unwrap();
     format_modified_with_now(time, &now)
+}
+
+/// Formatea un sello de tiempo opcional como fecha relativa («Hoy», «Ayer») o fecha absoluta (`dd/mm/yy, HH:MM`).
+pub fn format_timestamp_opt(time: Option<SystemTime>, relative: bool) -> String {
+    let Some(t) = time else {
+        return "--".to_string();
+    };
+    if relative {
+        return format_modified(t);
+    }
+    let Ok(dur) = t.duration_since(std::time::UNIX_EPOCH) else {
+        return "--".to_string();
+    };
+    let Ok(dt) = glib::DateTime::from_unix_local(dur.as_secs() as i64) else {
+        return "--".to_string();
+    };
+    dt.format("%d/%m/%y, %H:%M")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|_| "--".to_string())
+}
+
+/// Calcula el tamaño recursivo de una carpeta de forma acotada (sin seguir enlaces simbólicos)
+/// para la opción «Calcular todos los tamaños» de la vista como lista.
+pub fn calculate_dir_size_bounded(root: &Path, max_entries: usize) -> u64 {
+    let mut total = 0u64;
+    let mut visited = 0usize;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > max_entries {
+                return total;
+            }
+            let Ok(meta) = entry.path().symlink_metadata() else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
 }
 
 pub fn get_free_space(path: &Path) -> String {
@@ -1131,6 +1250,17 @@ pub fn load_recent_files(home: &Path, search_dirs: &[PathBuf], limit: usize) -> 
     });
     items.truncate(limit);
     items
+}
+
+/// Indica si la ruta corresponde a un formato de imagen habitual por su extensión.
+pub fn is_image_path(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "avif" | "svg"
+    )
 }
 
 #[cfg(test)]
@@ -1623,5 +1753,60 @@ mod tests {
         let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
         // Carpetas primero (grupo 0), luego Imagen PNG ordenada por tamaño descendente
         assert_eq!(names, vec!["carpeta_b", "carpeta_a", "large.png", "small.png"]);
+    }
+
+    #[test]
+    fn group_by_application_places_folders_first_and_labels_files() {
+        let mk = |name: &str, is_dir: bool| FileItem {
+            name: name.to_string(),
+            path: PathBuf::from(format!("/tmp/{name}")),
+            is_dir,
+            is_hidden: false,
+            is_symlink: false,
+            size: 128,
+            size_str: "128 B".to_string(),
+            modified: Some(SystemTime::now()),
+            accessed: None,
+            added: None,
+            created: None,
+            modified_str: "Hoy".to_string(),
+            kind_str: if is_dir { "Carpeta" } else { "Archivo" }.to_string(),
+            gicon: gio::ThemedIcon::new("text-x-generic").upcast(),
+        };
+
+        assert_eq!(
+            crate::state::GroupBy::from_str("application"),
+            crate::state::GroupBy::Application
+        );
+        assert!(crate::state::GroupBy::Application.is_active());
+
+        let folder = mk("Docs", true);
+        let unknown = mk("archivo.malus_ext_desconocida_xyz", false);
+        let empty_tags = std::collections::HashMap::new();
+        assert_eq!(
+            item_group_label_for(&folder, crate::state::GroupBy::Application, &empty_tags, true)
+                .as_deref(),
+            Some("Carpetas")
+        );
+        assert_eq!(
+            item_group_label_for(
+                &unknown,
+                crate::state::GroupBy::Application,
+                &empty_tags,
+                true
+            )
+            .as_deref(),
+            Some("Otras")
+        );
+
+        let mut items = vec![unknown, folder];
+        sort_file_items_with_group(
+            &mut items,
+            crate::state::GroupBy::Application,
+            SortBy::Name,
+            SortOrder::Ascending,
+            &empty_tags,
+        );
+        assert_eq!(items[0].name, "Docs");
     }
 }

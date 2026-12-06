@@ -412,8 +412,11 @@ pub fn sidebar_icon_size_css(index: usize) -> String {
         ".malus-sidebar-pane {{ \
              background-image: {tint}; \
          }} \
-         .malus-sidebar-row, .branches-sidebar-row, .sidebar-btn {{ \
+         .malus-sidebar-row, .branches-sidebar-row-content, .sidebar-btn {{ \
              font-size: {fp}px; min-height: {mh}px; padding: {pv}px 10px; \
+         }} \
+         list.branches-sidebar > row.branches-sidebar-row {{ \
+             padding: 0; min-height: 0; \
          }} \
          .malus-sidebar-icon, .branches-sidebar-icon, .settings-sidebar-icon {{ \
              -gtk-icon-size: {ip}px; min-width: {ip}px; min-height: {ip}px; \
@@ -3775,6 +3778,60 @@ pub struct BranchesConfig {
     pub show_toolbar: bool,
     /// Mostrar información extra en texto azul bajo los elementos en Vista de Iconos (estilo macOS Finder)
     pub show_item_info: bool,
+    /// Orden y conjunto personalizado de elementos de la barra de herramientas de Branches
+    pub toolbar_items: Vec<String>,
+    /// Modo de visualización de la barra de herramientas: `"icon_only"`, `"icon_and_text"` o `"text_only"`
+    pub toolbar_display_mode: String,
+    /// Modo preferido al explorar subcarpetas (`""`, `"icons"`, `"list"`, `"columns"`, `"gallery"`)
+    pub browse_in_view_mode: String,
+    /// Posición de la etiqueta en Vista como íconos: `"bottom"` o `"right"`
+    pub icon_label_position: String,
+    /// Mostrar miniaturas de vista previa en Vista como íconos
+    pub icon_show_preview: bool,
+    /// Fondo de Vista como íconos: `"default"`, `"color"` o `"image"`
+    pub icon_bg_mode: String,
+    /// Color de fondo hexadecimal para Vista como íconos cuando `icon_bg_mode == "color"`
+    pub icon_bg_color: String,
+    /// Ruta de imagen de fondo para Vista como íconos cuando `icon_bg_mode == "image"`
+    pub icon_bg_image: String,
+    /// Tamaño del texto en Vista como lista (10..=16)
+    pub list_text_size: u32,
+    /// Columnas visibles en Vista como lista
+    pub list_col_date_modified: bool,
+    pub list_col_date_created: bool,
+    pub list_col_date_last_opened: bool,
+    pub list_col_date_added: bool,
+    pub list_col_size: bool,
+    pub list_col_kind: bool,
+    pub list_col_tags: bool,
+    /// Usar fechas relativas («Hoy», «Ayer») en Vista como lista
+    pub list_use_relative_dates: bool,
+    /// Calcular el tamaño total recursivo de carpetas en Vista como lista
+    pub list_calculate_all_sizes: bool,
+    /// Mostrar miniaturas de vista previa en Vista como lista
+    pub list_show_icon_preview: bool,
+    /// Tamaño del texto en Vista como columnas (10..=16)
+    pub column_text_size: u32,
+    /// Mostrar iconos junto a los nombres en Vista como columnas
+    pub column_show_icons: bool,
+    /// Mostrar miniaturas de vista previa en Vista como columnas
+    pub column_show_icon_preview: bool,
+    /// Mostrar la columna derecha de vista previa en Vista como columnas
+    pub column_show_preview_column: bool,
+    /// Ajustar automáticamente el ancho de cada columna al nombre de los archivos
+    pub column_auto_resize: bool,
+    /// Tamaño de miniatura en Vista como galería: `"small"`, `"medium"` o `"large"`
+    pub gallery_thumb_size: String,
+    /// Mostrar la columna derecha de vista previa en Vista como galería
+    pub gallery_show_preview_column: bool,
+    /// Mostrar miniaturas de vista previa en Vista como galería
+    pub gallery_show_icon_preview: bool,
+    /// Mostrar el nombre de archivo bajo cada miniatura en la tira de Vista como galería
+    pub gallery_show_filename: bool,
+    /// Abrir carpetas automáticamente al mantener archivos arrastrados sobre ellas (Spring-loaded folders)
+    pub spring_loaded_folders: bool,
+    /// Retardo en milisegundos para abrir carpetas al arrastrar encima (default: 600 ms)
+    pub spring_loaded_delay_ms: u32,
 }
 
 impl Default for BranchesConfig {
@@ -3829,6 +3886,36 @@ impl Default for BranchesConfig {
             show_tab_bar: false,
             show_toolbar: true,
             show_item_info: true,
+            toolbar_items: Self::default_toolbar_items(),
+            toolbar_display_mode: Self::TOOLBAR_DISPLAY_ICON_ONLY.to_string(),
+            browse_in_view_mode: String::new(),
+            icon_label_position: "bottom".to_string(),
+            icon_show_preview: true,
+            icon_bg_mode: "default".to_string(),
+            icon_bg_color: "#ffffff".to_string(),
+            icon_bg_image: String::new(),
+            list_text_size: 13,
+            list_col_date_modified: true,
+            list_col_date_created: false,
+            list_col_date_last_opened: false,
+            list_col_date_added: false,
+            list_col_size: true,
+            list_col_kind: true,
+            list_col_tags: false,
+            list_use_relative_dates: true,
+            list_calculate_all_sizes: false,
+            list_show_icon_preview: true,
+            column_text_size: 13,
+            column_show_icons: true,
+            column_show_icon_preview: true,
+            column_show_preview_column: true,
+            column_auto_resize: false,
+            gallery_thumb_size: "medium".to_string(),
+            gallery_show_preview_column: true,
+            gallery_show_icon_preview: true,
+            gallery_show_filename: false,
+            spring_loaded_folders: true,
+            spring_loaded_delay_ms: 600,
         }
     }
 }
@@ -3855,6 +3942,93 @@ impl BranchesConfig {
     pub const SEARCH_SCOPE_COMPUTER: &'static str = "computer";
     pub const SEARCH_SCOPE_CURRENT_FOLDER: &'static str = "current_folder";
     pub const SEARCH_SCOPE_PREVIOUS: &'static str = "previous_scope";
+
+    pub const TOOLBAR_DISPLAY_ICON_ONLY: &'static str = "icon_only";
+    pub const TOOLBAR_DISPLAY_ICON_AND_TEXT: &'static str = "icon_and_text";
+    pub const TOOLBAR_DISPLAY_TEXT_ONLY: &'static str = "text_only";
+
+    pub const KNOWN_TOOLBAR_ITEM_IDS: &'static [&'static str] = &[
+        "back_forward",
+        "title",
+        "path",
+        "group",
+        "view",
+        "split",
+        "action",
+        "eject",
+        "space",
+        "flexible_space",
+        "new_folder",
+        "delete",
+        "connect",
+        "get_info",
+        "search",
+        "quick_look",
+        "share",
+        "tags",
+        "malus_link",
+        "terminal",
+        "hidden_files",
+        "new_tab",
+    ];
+
+    pub fn default_toolbar_items() -> Vec<String> {
+        vec![
+            "back_forward".to_string(),
+            "title".to_string(),
+            "flexible_space".to_string(),
+            "view".to_string(),
+            "group".to_string(),
+            "split".to_string(),
+            "share".to_string(),
+            "tags".to_string(),
+            "action".to_string(),
+            "search".to_string(),
+        ]
+    }
+
+    pub fn is_known_toolbar_item_id(id: &str) -> bool {
+        Self::KNOWN_TOOLBAR_ITEM_IDS.contains(&id)
+    }
+
+    pub fn is_repeatable_toolbar_item_id(id: &str) -> bool {
+        matches!(id, "space" | "flexible_space")
+    }
+
+    pub fn normalized_toolbar_items(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for raw in &self.toolbar_items {
+            let id = raw.trim();
+            if !Self::is_known_toolbar_item_id(id) {
+                continue;
+            }
+            if !Self::is_repeatable_toolbar_item_id(id) && out.iter().any(|existing| existing == id)
+            {
+                continue;
+            }
+            out.push(id.to_string());
+        }
+        if out.is_empty() {
+            return Self::default_toolbar_items();
+        }
+        if !out.iter().any(|id| id == "title") {
+            let insert_at = if out.first().is_some_and(|id| id == "back_forward") {
+                1
+            } else {
+                0
+            };
+            out.insert(insert_at, "title".to_string());
+        }
+        out
+    }
+
+    pub fn normalized_toolbar_display_mode(&self) -> &'static str {
+        match self.toolbar_display_mode.trim() {
+            Self::TOOLBAR_DISPLAY_ICON_AND_TEXT => Self::TOOLBAR_DISPLAY_ICON_AND_TEXT,
+            Self::TOOLBAR_DISPLAY_TEXT_ONLY => Self::TOOLBAR_DISPLAY_TEXT_ONLY,
+            _ => Self::TOOLBAR_DISPLAY_ICON_ONLY,
+        }
+    }
 
     pub fn default_favorite_tags() -> Vec<String> {
         vec![
@@ -4934,7 +5108,56 @@ impl Default for DisplaysConfig {
     }
 }
 
+static WINDOW_CORNER_RADIUS_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<(std::time::Instant, f64)>,
+> = std::sync::OnceLock::new();
+
 impl DisplaysConfig {
+    pub const DEFAULT_WINDOW_CORNER_RADIUS: f64 = 32.0;
+    pub const MIN_WINDOW_CORNER_RADIUS: f64 = 0.0;
+    pub const MAX_WINDOW_CORNER_RADIUS: f64 = 48.0;
+
+    /// Devuelve el radio squircle activo de las ventanas (en puntos lógicos, `0.0..=48.0`),
+    /// sincronizado con `monitors.toml` mediante una caché ligera en memoria (~150 ms) para
+    /// que los modales y hojas ancladas igualen siempre la curvatura de su ventana padre.
+    pub fn current_window_corner_radius() -> f64 {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+
+        let ttl = Duration::from_millis(150);
+        if let Some(mutex) = WINDOW_CORNER_RADIUS_CACHE.get() {
+            if let Ok(guard) = mutex.lock() {
+                if guard.0.elapsed() < ttl {
+                    return guard.1;
+                }
+            }
+        }
+
+        let radius = Self::load()
+            .window_corner_radius
+            .clamp(Self::MIN_WINDOW_CORNER_RADIUS, Self::MAX_WINDOW_CORNER_RADIUS);
+        let now = Instant::now();
+        let mutex = WINDOW_CORNER_RADIUS_CACHE.get_or_init(|| Mutex::new((now, radius)));
+        if let Ok(mut guard) = mutex.lock() {
+            *guard = (now, radius);
+        }
+        radius
+    }
+
+    /// Actualiza inmediatamente el radio squircle en caché (usado al guardar desde Ajustes).
+    pub fn cache_window_corner_radius(radius: f64) {
+        use std::sync::Mutex;
+        use std::time::Instant;
+
+        let clamped =
+            radius.clamp(Self::MIN_WINDOW_CORNER_RADIUS, Self::MAX_WINDOW_CORNER_RADIUS);
+        let now = Instant::now();
+        let mutex = WINDOW_CORNER_RADIUS_CACHE.get_or_init(|| Mutex::new((now, clamped)));
+        if let Ok(mut guard) = mutex.lock() {
+            *guard = (now, clamped);
+        }
+    }
+
     /// Carga la configuración de monitores desde `~/.config/malus-de/monitors.toml`,
     /// o como fallback parsea `~/.config/monitors.xml` de GNOME.
     pub fn load() -> Self {
@@ -5219,7 +5442,9 @@ impl DisplaysConfig {
         let toml_str = toml::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
         let header = "# Configuración de Pantallas y Monitores para Malus DE\n# Soporte nativo para múltiples pantallas 4K con Enlace Físico 1:1.\n\n";
-        std::fs::write(toml_path, format!("{}{}", header, toml_str))
+        std::fs::write(toml_path, format!("{}{}", header, toml_str))?;
+        Self::cache_window_corner_radius(self.window_corner_radius);
+        Ok(())
     }
 
     /// Parsea la configuración de pantallas desde el formato XML de GNOME
@@ -7380,6 +7605,19 @@ mod tests {
         assert!(cfg.outputs.is_empty());
         assert_eq!(cfg.screen_corner_radius, 32.0);
         assert_eq!(cfg.window_corner_radius, 32.0);
+        DisplaysConfig::cache_window_corner_radius(18.0);
+        assert_eq!(DisplaysConfig::current_window_corner_radius(), 18.0);
+        DisplaysConfig::cache_window_corner_radius(99.0);
+        assert_eq!(
+            DisplaysConfig::current_window_corner_radius(),
+            DisplaysConfig::MAX_WINDOW_CORNER_RADIUS
+        );
+        DisplaysConfig::cache_window_corner_radius(-5.0);
+        assert_eq!(
+            DisplaysConfig::current_window_corner_radius(),
+            DisplaysConfig::MIN_WINDOW_CORNER_RADIUS
+        );
+        DisplaysConfig::cache_window_corner_radius(DisplaysConfig::DEFAULT_WINDOW_CORNER_RADIUS);
     }
 
     #[test]
@@ -7920,6 +8158,58 @@ apps = []
         assert_eq!(
             custom.clamped_list_icon_size(),
             BranchesConfig::MIN_LIST_ICON_SIZE as i32
+        );
+    }
+
+    #[test]
+    fn branches_toolbar_config_normalizes_items_and_display_mode() {
+        let def = BranchesConfig::default();
+        assert_eq!(def.normalized_toolbar_items(), BranchesConfig::default_toolbar_items());
+        assert_eq!(
+            def.normalized_toolbar_display_mode(),
+            BranchesConfig::TOOLBAR_DISPLAY_ICON_ONLY
+        );
+
+        let custom = BranchesConfig {
+            toolbar_items: vec![
+                "back_forward".to_string(),
+                "unknown_widget".to_string(),
+                "space".to_string(),
+                "space".to_string(),
+                "eject".to_string(),
+                "eject".to_string(),
+                "flexible_space".to_string(),
+                "flexible_space".to_string(),
+            ],
+            toolbar_display_mode: "icon_and_text".to_string(),
+            ..BranchesConfig::default()
+        };
+        assert_eq!(
+            custom.normalized_toolbar_items(),
+            vec![
+                "back_forward",
+                "title",
+                "space",
+                "space",
+                "eject",
+                "flexible_space",
+                "flexible_space",
+            ]
+        );
+        assert_eq!(
+            custom.normalized_toolbar_display_mode(),
+            BranchesConfig::TOOLBAR_DISPLAY_ICON_AND_TEXT
+        );
+
+        let empty = BranchesConfig {
+            toolbar_items: vec![],
+            toolbar_display_mode: "invalid".to_string(),
+            ..BranchesConfig::default()
+        };
+        assert_eq!(empty.normalized_toolbar_items(), BranchesConfig::default_toolbar_items());
+        assert_eq!(
+            empty.normalized_toolbar_display_mode(),
+            BranchesConfig::TOOLBAR_DISPLAY_ICON_ONLY
         );
     }
 

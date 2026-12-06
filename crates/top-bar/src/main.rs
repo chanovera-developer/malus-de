@@ -417,6 +417,7 @@ fn build_ui(app: &Application) {
                     can_undo,
                     tab_count,
                     is_fullscreen,
+                    view_options_visible,
                 } => {
                     ui::branches_menu::update_live_branches_state(
                         ui::branches_menu::BranchesLiveState {
@@ -435,6 +436,7 @@ fn build_ui(app: &Application) {
                             can_undo,
                             tab_count,
                             is_fullscreen,
+                            view_options_visible,
                         },
                     );
                 }

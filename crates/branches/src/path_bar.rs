@@ -127,26 +127,160 @@ impl PathBar {
                 cb(target.clone());
             });
 
+            // Menú contextual (clic derecho) sobre cualquier segmento de la barra de ruta
+            {
+                let rc = gtk4::GestureClick::new();
+                rc.set_button(gdk::BUTTON_SECONDARY);
+                let seg_path = ancestor.clone();
+                let btn_rc = btn.downgrade();
+                let nav_rc = self.on_navigate.clone();
+                rc.connect_pressed(move |g, _n, x, y| {
+                    let Some(anchor) = btn_rc.upgrade() else {
+                        return;
+                    };
+                    g.set_state(gtk4::EventSequenceState::Claimed);
+                    let pop = gtk4::Popover::builder()
+                        .has_arrow(false)
+                        .autohide(true)
+                        .css_classes(["malus-popover-menu"])
+                        .build();
+                    pop.set_parent(&anchor);
+                    let rect = gdk::Rectangle::new(x.round() as i32, y.round() as i32, 1, 1);
+                    pop.set_pointing_to(Some(&rect));
+                    pop.connect_closed(|p| p.unparent());
+
+                    let menu_box = GtkBox::new(Orientation::Vertical, 2);
+                    let mk_item = |label: &str| {
+                        let lbl = Label::builder()
+                            .label(label)
+                            .halign(gtk4::Align::Start)
+                            .hexpand(true)
+                            .build();
+                        Button::builder().has_frame(false).child(&lbl).build()
+                    };
+
+                    // Abrir en pestaña nueva
+                    let b_tab = mk_item(t("branches.menu.open_in_new_tab"));
+                    {
+                        let p_c = pop.downgrade();
+                        let a_c = anchor.downgrade();
+                        let target_s = seg_path.to_string_lossy().to_string();
+                        b_tab.connect_clicked(move |_| {
+                            if let Some(p) = p_c.upgrade() {
+                                p.popdown();
+                            }
+                            if let Some(a) = a_c.upgrade() {
+                                let _ = a.activate_action(
+                                    "win.open_in_new_tab",
+                                    Some(&target_s.to_variant()),
+                                );
+                            }
+                        });
+                    }
+                    menu_box.append(&b_tab);
+
+                    // Mostrar en la carpeta contenedora
+                    if let Some(parent_dir) = seg_path.parent().map(Path::to_path_buf) {
+                        let b_parent = mk_item(t("branches.finder_extra.pathbar_show_enclosing"));
+                        let p_c = pop.downgrade();
+                        let nav_c = nav_rc.clone();
+                        b_parent.connect_clicked(move |_| {
+                            if let Some(p) = p_c.upgrade() {
+                                p.popdown();
+                            }
+                            nav_c(parent_dir.clone());
+                        });
+                        menu_box.append(&b_parent);
+                    }
+
+                    // Abrir en Terminal
+                    let b_term = mk_item(t("branches.finder_extra.pathbar_open_terminal"));
+                    {
+                        let p_c = pop.downgrade();
+                        let seg_c = seg_path.clone();
+                        b_term.connect_clicked(move |_| {
+                            if let Some(p) = p_c.upgrade() {
+                                p.popdown();
+                            }
+                            crate::fs_backend::open_in_terminal(&seg_c);
+                        });
+                    }
+                    menu_box.append(&b_term);
+
+                    menu_box.append(&gtk4::Separator::new(Orientation::Horizontal));
+
+                    // Copiar ruta
+                    let b_copy = mk_item(t("branches.finder_extra.pathbar_copy_path"));
+                    {
+                        let p_c = pop.downgrade();
+                        let seg_s = seg_path.to_string_lossy().to_string();
+                        b_copy.connect_clicked(move |_| {
+                            if let Some(p) = p_c.upgrade() {
+                                p.popdown();
+                            }
+                            if let Some(display) = gdk::Display::default() {
+                                display.clipboard().set_text(&seg_s);
+                            }
+                        });
+                    }
+                    menu_box.append(&b_copy);
+
+                    // Obtener información
+                    let b_info = mk_item(t("branches.menu.get_info"));
+                    {
+                        let p_c = pop.downgrade();
+                        let a_c = anchor.downgrade();
+                        let target_s = seg_path.to_string_lossy().to_string();
+                        b_info.connect_clicked(move |_| {
+                            if let Some(p) = p_c.upgrade() {
+                                p.popdown();
+                            }
+                            if let Some(a) = a_c.upgrade() {
+                                let _ = a.activate_action(
+                                    "win.get_info_path",
+                                    Some(&target_s.to_variant()),
+                                );
+                            }
+                        });
+                    }
+                    menu_box.append(&b_info);
+
+                    pop.set_child(Some(&menu_box));
+                    pop.popup();
+                });
+                btn.add_controller(rc);
+            }
+
             // Permitir arrastrar archivos/carpetas hacia cualquier carpeta padre de la barra de ruta
+            // (con apertura automática spring-loaded al mantener el arrastre encima)
             let drop_target = DropTarget::new(
                 gdk::FileList::static_type(),
                 gdk::DragAction::MOVE | gdk::DragAction::COPY,
             );
+            let spring = crate::views::SpringLoadedState::new();
             let btn_enter = btn.clone();
+            let spring_enter = spring.clone();
+            let dest_spring = ancestor.clone();
+            let nav_spring = self.on_navigate.clone();
             drop_target.connect_enter(move |_, _, _| {
                 btn_enter.add_css_class("folder-drop-hover");
+                spring_enter.arm(&btn_enter, dest_spring.clone(), nav_spring.clone());
                 gdk::DragAction::MOVE
             });
             drop_target.connect_motion(move |_, _, _| gdk::DragAction::MOVE);
             let btn_leave = btn.clone();
+            let spring_leave = spring.clone();
             drop_target.connect_leave(move |_| {
                 btn_leave.remove_css_class("folder-drop-hover");
+                spring_leave.cancel(&btn_leave);
             });
             let btn_drop = btn.clone();
             let dest_dir = ancestor.clone();
             let nav_drop = self.on_navigate.clone();
+            let spring_drop = spring;
             drop_target.connect_drop(move |drop, value, _, _| {
                 btn_drop.remove_css_class("folder-drop-hover");
+                spring_drop.cancel(&btn_drop);
                 if let Ok(file_list) = value.get::<gdk::FileList>() {
                     let paths: Vec<PathBuf> = file_list
                         .files()

@@ -5,6 +5,86 @@ pub mod list_view;
 
 use malus_de_common::i18n::{t, tf};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static SHOW_ALL_FILENAME_EXTENSIONS: AtomicBool = AtomicBool::new(true);
+static SHOW_ALL_FILENAME_EXTENSIONS_INIT: AtomicBool = AtomicBool::new(false);
+
+pub fn show_all_filename_extensions_enabled() -> bool {
+    if !SHOW_ALL_FILENAME_EXTENSIONS_INIT.swap(true, Ordering::Relaxed) {
+        let initial = malus_de_common::config::BranchesConfig::load().show_all_filename_extensions;
+        SHOW_ALL_FILENAME_EXTENSIONS.store(initial, Ordering::Relaxed);
+    }
+    SHOW_ALL_FILENAME_EXTENSIONS.load(Ordering::Relaxed)
+}
+
+pub fn set_show_all_filename_extensions(show: bool) -> bool {
+    SHOW_ALL_FILENAME_EXTENSIONS_INIT.store(true, Ordering::Relaxed);
+    SHOW_ALL_FILENAME_EXTENSIONS.swap(show, Ordering::Relaxed) != show
+}
+
+/// Estado reutilizable para apertura automática de carpetas al mantener un arrastre encima
+/// (*Spring-loaded folders*, estilo macOS Finder).
+#[derive(Clone)]
+pub struct SpringLoadedState {
+    timer: std::rc::Rc<std::cell::Cell<Option<glib::SourceId>>>,
+    gen: std::rc::Rc<std::cell::Cell<u64>>,
+}
+
+impl SpringLoadedState {
+    pub fn new() -> Self {
+        Self {
+            timer: std::rc::Rc::new(std::cell::Cell::new(None)),
+            gen: std::rc::Rc::new(std::cell::Cell::new(0)),
+        }
+    }
+
+    pub fn arm(
+        &self,
+        widget: &impl gtk4::prelude::IsA<gtk4::Widget>,
+        folder_path: PathBuf,
+        on_open: std::rc::Rc<dyn Fn(PathBuf)>,
+    ) {
+        use gtk4::prelude::*;
+        self.cancel(widget);
+        let cfg = malus_de_common::config::BranchesConfig::load();
+        if !cfg.spring_loaded_folders {
+            return;
+        }
+        let delay = u64::from(cfg.spring_loaded_delay_ms.clamp(250, 2000));
+        let next_gen = self.gen.get().wrapping_add(1);
+        self.gen.set(next_gen);
+        let gen_ref = self.gen.clone();
+        let timer_ref = self.timer.clone();
+        let w_weak = widget.as_ref().downgrade();
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+            timer_ref.set(None);
+            if gen_ref.get() != next_gen {
+                return;
+            }
+            if let Some(w) = w_weak.upgrade() {
+                w.add_css_class("folder-spring-flash");
+                let w_unflash = w.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
+                    if let Some(w2) = w_unflash.upgrade() {
+                        w2.remove_css_class("folder-spring-flash");
+                    }
+                    on_open(folder_path);
+                });
+            }
+        });
+        self.timer.set(Some(id));
+    }
+
+    pub fn cancel(&self, widget: &impl gtk4::prelude::IsA<gtk4::Widget>) {
+        use gtk4::prelude::*;
+        self.gen.set(self.gen.get().wrapping_add(1));
+        if let Some(prev) = self.timer.take() {
+            prev.remove();
+        }
+        widget.as_ref().remove_css_class("folder-spring-flash");
+    }
+}
 
 pub type NavigateCallback = std::rc::Rc<dyn Fn(PathBuf)>;
 pub type SelectionCallback = std::rc::Rc<dyn Fn(usize)>;
@@ -354,6 +434,7 @@ fn attach_cascading_submenu(
         .build();
     sub_pop.set_vexpand(false);
     sub_pop.set_valign(gtk4::Align::Start);
+    sub_pop.set_offset(-5, -6);
     sub_pop.set_child(Some(submenu_content));
     sub_pop.set_parent(trigger_btn);
 
@@ -399,7 +480,24 @@ fn attach_cascading_submenu(
     });
 }
 
-fn is_desktop_picture_candidate(path: &std::path::Path) -> bool {
+/// Aplica la clase CSS de tamaño de texto (`branches-text-size-10..16`) al contenedor de vista.
+pub(crate) fn apply_text_size_css_class(
+    widget: &impl gtk4::prelude::IsA<gtk4::Widget>,
+    size: u32,
+) {
+    use gtk4::prelude::*;
+    let clamped = size.clamp(10, 16);
+    for s in 10..=16 {
+        let cls = format!("branches-text-size-{s}");
+        if s == clamped {
+            widget.add_css_class(&cls);
+        } else {
+            widget.remove_css_class(&cls);
+        }
+    }
+}
+
+pub(crate) fn is_desktop_picture_candidate(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| {
@@ -410,7 +508,7 @@ fn is_desktop_picture_candidate(path: &std::path::Path) -> bool {
         })
 }
 
-fn set_desktop_picture(path: &std::path::Path) {
+pub(crate) fn set_desktop_picture(path: &std::path::Path) {
     let mut cfg = malus_de_common::config::WallpaperConfig::load();
     cfg.mode = malus_de_common::config::WallpaperMode::Image;
     cfg.image_path = Some(path.to_string_lossy().into_owned());
@@ -732,10 +830,14 @@ pub(super) fn show_background_context_menu(
 
     let group_by_trigger = make_context_menu_icon_button(t("branches.menu.group_by"), None, true);
     let group_by_sub = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-    for (group_variant, key) in [
+    for (idx, (group_variant, key)) in [
         (crate::state::GroupBy::None, "branches.menu.group_none"),
         (crate::state::GroupBy::Name, "branches.menu.sort_name"),
         (crate::state::GroupBy::Kind, "branches.menu.sort_kind"),
+        (
+            crate::state::GroupBy::Application,
+            "branches.menu.sort_application",
+        ),
         (
             crate::state::GroupBy::DateLastOpened,
             "branches.menu.sort_date_last_opened",
@@ -754,7 +856,15 @@ pub(super) fn show_background_context_menu(
         ),
         (crate::state::GroupBy::Size, "branches.menu.sort_size"),
         (crate::state::GroupBy::Tags, "branches.menu.sort_tags"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if idx == 1 {
+            let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
+            sep.add_css_class("menu-separator");
+            group_by_sub.append(&sep);
+        }
         let item_btn = make_check_menu_button(t(key), state.group_by == group_variant, false);
         let id = group_variant.as_str();
         let pop = popover.downgrade();
@@ -830,8 +940,13 @@ pub(super) fn show_background_context_menu(
         main_box.append(&btn_align);
     }
 
-    // 5. Mostrar opciones de visualización
-    let btn_options = make_context_menu_button(t("branches.menu.show_view_options"));
+    // 5. Mostrar / Ocultar opciones de visualización
+    let vo_label = if state.view_options_open {
+        t("branches.menu.hide_view_options")
+    } else {
+        t("branches.menu.show_view_options")
+    };
+    let btn_options = make_context_menu_button(vo_label);
     {
         let pop = popover.downgrade();
         let aw = anchor_widget.downgrade();
@@ -850,7 +965,7 @@ pub(super) fn show_background_context_menu(
     popover.popup();
 }
 
-fn find_item_label_widget(root: &gtk4::Widget, expected_name: &str) -> Option<gtk4::Label> {
+pub(crate) fn find_item_label_widget(root: &gtk4::Widget, expected_name: &str) -> Option<gtk4::Label> {
     use gtk4::prelude::*;
 
     const TARGET_CLASSES: &[&str] = &[
@@ -858,6 +973,7 @@ fn find_item_label_widget(root: &gtk4::Widget, expected_name: &str) -> Option<gt
         "branches-list-name-label",
         "branches-column-name-label",
         "branches-carousel-label",
+        "branches-carousel-filename",
     ];
 
     if let Some(lbl) = root.downcast_ref::<gtk4::Label>() {
@@ -985,23 +1101,109 @@ pub(crate) fn show_rename_popover(
                 return;
             }
 
-            if let Ok(new_path) = crate::operations::rename_item(&old_path, trimmed) {
-                if new_path != old_path {
-                    let old_str = old_path.to_string_lossy().to_string();
-                    let new_str = new_path.to_string_lossy().to_string();
-                    let _ = label_ref.activate_action(
-                        "win.record_undo_rename",
-                        Some(&(old_str, new_str).to_variant()),
-                    );
-                    if let Some(new_name) = new_path.file_name() {
-                        label_ref.set_label(&new_name.to_string_lossy());
-                    }
-                    crate::sidebar::refresh_all_sidebars();
-                    if let Some(ref cb) = on_renamed {
-                        cb(new_path);
+            let execute_rename = |old_p: PathBuf,
+                                  new_nm: String,
+                                  lbl: gtk4::Label,
+                                  cb_opt: Option<Rc<dyn Fn(PathBuf)>>| {
+                if let Ok(new_path) = crate::operations::rename_item(&old_p, &new_nm) {
+                    if new_path != old_p {
+                        let old_str = old_p.to_string_lossy().to_string();
+                        let new_str = new_path.to_string_lossy().to_string();
+                        let _ = lbl.activate_action(
+                            "win.record_undo_rename",
+                            Some(&(old_str, new_str).to_variant()),
+                        );
+                        if let Some(new_name) = new_path.file_name() {
+                            let disp = crate::operations::display_item_name(
+                                &new_name.to_string_lossy(),
+                                new_path.is_dir(),
+                                show_all_filename_extensions_enabled(),
+                            );
+                            lbl.set_label(&disp);
+                        }
+                        crate::sidebar::refresh_all_sidebars();
+                        if let Some(ref cb) = cb_opt {
+                            cb(new_path);
+                        }
                     }
                 }
+            };
+
+            let cfg = malus_de_common::config::BranchesConfig::load();
+            if cfg.warn_before_changing_extension {
+                if let Some((old_ext, new_ext_opt)) =
+                    crate::operations::detect_extension_change(&initial, trimmed, old_path.is_dir())
+                {
+                    let es = malus_de_common::is_spanish_locale();
+                    let (msg, keep_btn, use_btn) = match new_ext_opt {
+                        Some(ref new_ext) => {
+                            if es {
+                                (
+                                    format!("¿Seguro que quieres cambiar la extensión de «.{old_ext}» a «.{new_ext}»?"),
+                                    format!("Conservar .{old_ext}"),
+                                    format!("Usar .{new_ext}"),
+                                )
+                            } else {
+                                (
+                                    format!("Are you sure you want to change the extension from \".{old_ext}\" to \".{new_ext}\"?"),
+                                    format!("Keep .{old_ext}"),
+                                    format!("Use .{new_ext}"),
+                                )
+                            }
+                        }
+                        None => {
+                            if es {
+                                (
+                                    format!("¿Seguro que quieres eliminar la extensión «.{old_ext}»?"),
+                                    format!("Conservar .{old_ext}"),
+                                    "Eliminar extensión".to_string(),
+                                )
+                            } else {
+                                (
+                                    format!("Are you sure you want to remove the extension \".{old_ext}\"?"),
+                                    format!("Keep .{old_ext}"),
+                                    "Remove Extension".to_string(),
+                                )
+                            }
+                        }
+                    };
+                    let detail = if es {
+                        "Si realizas este cambio, es posible que el archivo se abra con una aplicación distinta."
+                    } else {
+                        "If you make this change, your document may open in a different application."
+                    };
+                    let dialog = gtk4::AlertDialog::builder()
+                        .modal(true)
+                        .message(&msg)
+                        .detail(detail)
+                        .buttons([keep_btn.as_str(), use_btn.as_str()])
+                        .cancel_button(0)
+                        .default_button(1)
+                        .build();
+                    let parent_win = label_ref.root().and_downcast::<gtk4::Window>();
+                    let old_p = old_path.clone();
+                    let new_nm = trimmed.to_string();
+                    let lbl_c = label_ref.clone();
+                    let cb_c = on_renamed.clone();
+                    dialog.choose(
+                        parent_win.as_ref(),
+                        gio::Cancellable::NONE,
+                        move |res| {
+                            if res == Ok(1) {
+                                execute_rename(old_p, new_nm, lbl_c, cb_c);
+                            }
+                        },
+                    );
+                    return;
+                }
             }
+
+            execute_rename(
+                old_path.clone(),
+                trimmed.to_string(),
+                label_ref.clone(),
+                on_renamed.clone(),
+            );
         })
     };
 
@@ -1013,10 +1215,13 @@ pub(crate) fn show_rename_popover(
         });
     }
 
-    // Cancelar con Escape o detener propagación de teclas hacia la lista/ventana
+    // Cancelar con Escape, autocompletar con Tab (si `suggest_file_names` está activo) o confirmar con Enter
     {
         let key_ctrl = gtk4::EventControllerKey::new();
         let finish = finish_edit.clone();
+        let entry_tab = entry.clone();
+        let path_tab = path.clone();
+        let initial_tab = initial_name.clone();
         key_ctrl.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape {
                 finish(false);
@@ -1028,6 +1233,24 @@ pub(crate) fn show_rename_popover(
             ) {
                 finish(true);
                 return glib::Propagation::Stop;
+            }
+            if matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab)
+                && malus_de_common::config::BranchesConfig::load().suggest_file_names
+            {
+                if let Some(parent_dir) = path_tab.parent() {
+                    let current = entry_tab.text().to_string();
+                    let typed_len = current.chars().count() as i32;
+                    if let Some(suggested) = crate::operations::suggest_filename_completion(
+                        parent_dir,
+                        &current,
+                        &initial_tab,
+                    ) {
+                        entry_tab.set_text(&suggested);
+                        let end_pos = suggested.chars().count() as i32;
+                        entry_tab.select_region(typed_len.min(end_pos), end_pos);
+                        return glib::Propagation::Stop;
+                    }
+                }
             }
             glib::Propagation::Proceed
         });
@@ -1364,6 +1587,42 @@ pub(super) fn show_item_context_menu(
             "win.make_alias_item",
             &target_str,
         ));
+
+        // 8b. Mostrar original (solo si es enlace simbólico / alias)
+        if path
+            .symlink_metadata()
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            vbox.append(&make_context_action_button(
+                t("branches.finder_extra.show_original"),
+                None,
+                &popover,
+                &anchor_widget,
+                "win.show_original",
+                &target_str,
+            ));
+        }
+
+        // 8c. Acciones rápidas para imágenes (Crear PDF / Convertir imagen…)
+        if !is_dir && crate::fs_backend::is_image_path(path) {
+            vbox.append(&make_context_action_button(
+                t("branches.finder_extra.quick_action_create_pdf"),
+                None,
+                &popover,
+                &anchor_widget,
+                "win.create_pdf",
+                &target_str,
+            ));
+            vbox.append(&make_context_action_button(
+                t("branches.finder_extra.quick_action_convert_image"),
+                None,
+                &popover,
+                &anchor_widget,
+                "win.convert_images",
+                &target_str,
+            ));
+        }
     }
 
     // 9. Vista rápida

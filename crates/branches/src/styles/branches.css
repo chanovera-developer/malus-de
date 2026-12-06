@@ -47,16 +47,6 @@ window.branches-window popover.malus-popover-menu button:not(:hover):not(:active
     min-width: 200px;
 }
 
-/* Divisor principal entre barra lateral y contenido: unión continua sin rendija */
-paned.branches-main-paned > separator,
-paned:not(.branches-split-paned) > separator {
-    min-width: 0px;
-    margin: 0px;
-    padding: 0px;
-    background: transparent;
-    border: none;
-}
-
 .branches-sidebar-windowcontrols {
     min-height: 52px;
     padding: 0 4px 0 6px;
@@ -80,29 +70,45 @@ paned:not(.branches-split-paned) > separator {
     border: none;
 }
 
+row.branches-sidebar-section-header-row {
+    padding: 0;
+    margin: 0;
+    min-height: 0;
+    background: transparent;
+}
+
+row.branches-sidebar-section-header-row:hover {
+    background: transparent;
+}
+
+.branches-sidebar-section-header {
+    margin-top: 12px;
+    margin-bottom: 3px;
+    padding-left: 10px;
+    padding-right: 10px;
+}
+
 .branches-sidebar-section-title {
     font-size: 11.5px;
     font-weight: 600;
     color: alpha(@window_fg_color, 0.52);
     letter-spacing: 0px;
-    margin-top: 12px;
-    margin-bottom: 3px;
-    margin-left: 10px;
+    margin: 0;
 }
 
-.branches-sidebar-add-btn {
-    min-width: 20px;
-    min-height: 20px;
-    padding: 2px;
-    margin-top: 8px;
-    margin-right: 6px;
-    border-radius: 6px;
-    color: alpha(@window_fg_color, 0.55);
+.branches-sidebar-section-chevron {
+    opacity: 0.0;
+    color: alpha(@window_fg_color, 0.52);
+    transition: opacity 150ms ease, color 120ms ease;
 }
 
-.branches-sidebar-add-btn:hover {
-    background-color: alpha(@window_fg_color, 0.08);
-    color: @window_fg_color;
+row.branches-sidebar-section-header-row.hovered .branches-sidebar-section-chevron,
+row.branches-sidebar-section-header-row.collapsed .branches-sidebar-section-chevron {
+    opacity: 1.0;
+}
+
+row.branches-sidebar-section-header-row.hovered .branches-sidebar-section-chevron:hover {
+    color: alpha(@window_fg_color, 0.84);
 }
 
 .branches-sidebar-eject-btn {
@@ -127,14 +133,32 @@ paned:not(.branches-split-paned) > separator {
 
 .branches-sidebar-row {
     border-radius: 9px;
-    padding: 5px 10px;
+    padding: 0;
     margin: 1px 6px;
-    min-height: 22px;
+    min-height: 0;
     font-size: 13px;
     font-weight: 400;
-    transition: background-color 140ms ease-in-out;
+    transition: background-color 140ms ease-in-out,
+                margin 190ms cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 160ms ease;
     color: alpha(@window_fg_color, 0.88);
     background-color: transparent;
+}
+
+list.branches-sidebar > row.branches-sidebar-row {
+    padding: 0;
+    min-height: 0;
+}
+
+list.branches-sidebar > row.branches-sidebar-row.branches-sidebar-row-collapsing {
+    margin-top: 0;
+    margin-bottom: 0;
+    opacity: 0.0;
+}
+
+.branches-sidebar-row-content {
+    padding: 5px 10px;
+    min-height: 22px;
 }
 
 .branches-sidebar-row:hover {
@@ -235,13 +259,6 @@ paned:not(.branches-split-paned) > separator {
     color: @accent_bg_color;
 }
 
-.branches-tag-dot {
-    min-width: 9px;
-    min-height: 9px;
-    border-radius: 50%;
-    margin-right: 8px;
-}
-
 /* ========================================================= */
 /* PANEL DERECHO (Contenido de archivos) - SÓLIDO Y OPACO    */
 /* ========================================================= */
@@ -249,6 +266,49 @@ paned:not(.branches-split-paned) > separator {
 .branches-content-pane {
     background-color: @view_bg_color;
     color: @view_fg_color;
+}
+
+/* Barra lateral translúcida flotante: [0..210px] queda transparente para mostrar el blur
+   del fondo de pantalla y los archivos desplazados detrás del sidebar (desenfocados por
+   BranchesSplitBox), mientras [210px..w] mantiene el fondo sólido @view_bg_color. */
+.branches-content-pane.sidebar-visible {
+    background-color: transparent;
+    background-image: linear-gradient(to right, transparent 210px, @view_bg_color 210px);
+}
+
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-folder-pane-inner,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-content-area,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-view-stack,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-view,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-view viewport,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-canvas,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-canvas:focus,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-view,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-view viewport,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-view list,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-view listview,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-header,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-bands,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-column-view,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-column-view viewport,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-columns-box,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-column,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-view,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-left-pane,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-canvas,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-scrolled,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-scrolled viewport {
+    background-color: transparent;
+    background: transparent;
+}
+
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-canvas,
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-canvas:focus {
+    min-width: 0;
+}
+
+.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) scrollbar.horizontal {
+    margin-left: 210px;
 }
 
 /* ========================================================= */
@@ -461,6 +521,11 @@ menubutton.branches-tool-btn:checked {
     color: @window_fg_color;
 }
 
+.branches-toolbar-pill button.branches-tool-btn:disabled,
+.branches-toolbar-pill menubutton:disabled > button {
+    opacity: 0.34;
+}
+
 /* Botón squircle de búsqueda y campo expandible estilo Malus DE */
 .branches-search-container {
     margin-left: 0px;
@@ -647,10 +712,6 @@ searchentry.branches-search-entry:focus,
     transition: background-color 120ms ease, box-shadow 120ms ease;
 }
 
-.branches-sidebar-section-drop-hover .branches-sidebar-section-title {
-    color: @accent_bg_color;
-}
-
 .branches-icon-item.landing,
 .branches-list-row.landing {
     animation: macos-drop-landing 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
@@ -675,10 +736,8 @@ searchentry.branches-search-entry:focus,
 .branches-view-stack,
 .branches-icon-view,
 .branches-list-view,
-.branches-placeholder-view,
 .branches-icon-view viewport,
 .branches-list-view viewport,
-.branches-icon-grid,
 .branches-list-view list,
 .branches-list-view listview {
     background-color: @view_bg_color;
@@ -776,12 +835,7 @@ searchentry.branches-search-entry:focus,
     background-color: #f4f4f6;
 }
 
-/* Vista de iconos (Grid / FlowBox) */
-.branches-icon-grid {
-    padding: 16px;
-    background-color: @view_bg_color;
-}
-
+/* Vista de iconos */
 .branches-icon-item {
     border-radius: 10px;
     border: none;
@@ -946,14 +1000,6 @@ list > row.branches-list-row:selected .branches-list-meta-cell {
     color: alpha(@accent_fg_color, 0.88);
 }
 
-.branches-list-col-even {
-    background-color: alpha(@window_fg_color, 0.035);
-}
-
-row:selected .branches-list-col-even {
-    background-color: transparent;
-}
-
 /* Asa de redimensionado de columnas */
 .branches-list-col-handle {
     border-left: 1px solid alpha(@borders, 0.35);
@@ -962,36 +1008,6 @@ row:selected .branches-list-col-even {
 
 .branches-list-col-handle:hover {
     border-left-color: alpha(@window_fg_color, 0.6);
-}
-
-/* Selector segmentado de vista en contenedor squircle Liquid Glass */
-.branches-view-toggle {
-    border-radius: 8px;
-    padding: 2px;
-}
-
-.branches-view-toggle button {
-    min-height: 26px;
-    min-width: 30px;
-    padding: 0 7px;
-    border-radius: 5px;
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    color: alpha(@window_fg_color, 0.78);
-    transition: all 120ms ease;
-}
-
-.branches-view-toggle button:hover {
-    background-color: alpha(@window_fg_color, 0.07);
-    color: @window_fg_color;
-}
-
-.branches-view-toggle button:checked,
-.branches-view-toggle button.active {
-    background-color: alpha(@window_fg_color, 0.13);
-    color: @window_fg_color;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 /* ========================================================= */
@@ -1714,13 +1730,6 @@ button.branches-job-cancel-btn {
     margin: 0 2px;
 }
 
-.branches-item-tag-dot {
-    min-width: 7px;
-    min-height: 7px;
-    border-radius: 50%;
-    border: 1px solid rgba(0, 0, 0, 0.14);
-}
-
 .branches-tag-color-red,
 window.branches-window popover.malus-popover-menu .branches-tag-color-red,
 window.branches-window popover.malus-popover-menu button.branches-context-tag-btn.branches-tag-color-red,
@@ -1803,13 +1812,6 @@ window.branches-window popover.malus-popover-menu button.flat.branches-context-t
     transform: scale(1.18);
 }
 
-window.branches-window popover.malus-popover-menu .branches-tag-dot {
-    min-width: 10px;
-    min-height: 10px;
-    margin-right: 0;
-    border-radius: 50%;
-}
-
 button.branches-context-tag-btn,
 window.branches-window popover.malus-popover-menu button.branches-context-tag-btn {
     min-width: 16px;
@@ -1824,14 +1826,6 @@ window.branches-window popover.malus-popover-menu button.branches-context-tag-bt
 button.branches-context-tag-btn:hover,
 window.branches-window popover.malus-popover-menu button.branches-context-tag-btn:hover:not(:disabled) {
     transform: scale(1.16);
-}
-
-button.branches-context-tag-clear-btn {
-    min-width: 18px;
-    min-height: 18px;
-    padding: 0;
-    margin-left: 2px;
-    border-radius: 50%;
 }
 
 /* ========================================================= */
@@ -1908,21 +1902,6 @@ row.branches-list-group-row:hover {
 .branches-list-group-label {
     font-size: 12.5px;
     font-weight: 700;
-    color: alpha(@window_fg_color, 0.78);
-}
-
-window.branches-view-options-window {
-    background-color: @window_bg_color;
-    color: @window_fg_color;
-}
-
-.branches-view-options-box {
-    padding: 14px 16px;
-}
-
-.branches-view-options-section {
-    font-size: 12px;
-    font-weight: 600;
     color: alpha(@window_fg_color, 0.78);
 }
 
@@ -2852,4 +2831,858 @@ dropdown.branches-batch-dropdown > button {
 
 .branches-batch-preview.branches-batch-preview-error {
     color: #ff3b30;
+}
+
+/* ========================================================= */
+/* PERSONALIZAR BARRA DE HERRAMIENTAS (MACOS FINDER SHEET)   */
+/* ========================================================= */
+
+.branches-toolbar-slot {
+    padding: 0;
+    margin: 0;
+    transition: opacity 140ms ease;
+}
+
+.branches-toolbar-slot.dragging-origin {
+    opacity: 0.28;
+}
+
+.branches-toolbar-slot-caption {
+    font-size: 10px;
+    font-weight: 500;
+    color: alpha(@window_fg_color, 0.72);
+    margin-top: 1px;
+}
+
+.branches-tool-inline-label {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 0 4px;
+    color: alpha(@window_fg_color, 0.88);
+}
+
+.branches-header-toolbar.toolbar-mode-text-only .branches-search-btn {
+    padding: 0 8px;
+}
+
+.branches-toolbar-drop-indicator {
+    background-color: @accent_bg_color;
+    border-radius: 2px;
+    min-width: 3px;
+    min-height: 28px;
+    box-shadow: 0 0 6px alpha(@accent_bg_color, 0.55);
+}
+
+.branches-toolbar-space {
+    min-width: 24px;
+    min-height: 24px;
+}
+
+.branches-toolbar-space.customizing {
+    border: 1.5px dashed alpha(@window_fg_color, 0.34);
+    border-radius: 6px;
+    background-color: alpha(@window_fg_color, 0.04);
+}
+
+.branches-toolbar-flex-space.customizing {
+    border: 1.5px dashed alpha(@window_fg_color, 0.30);
+    border-radius: 6px;
+    background-color: alpha(@window_fg_color, 0.03);
+    min-width: 48px;
+}
+
+.branches-toolbar-drag-shield {
+    border-radius: 8px;
+    background: transparent;
+    transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.branches-toolbar-drag-shield:hover {
+    background-color: alpha(@accent_bg_color, 0.09);
+    box-shadow: inset 0 0 0 1px alpha(@accent_bg_color, 0.35);
+}
+
+.branches-toolbar-drag-shield.anchored:hover {
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.branches-toolbar-items-box.drop-default-highlight {
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.65);
+    background-color: alpha(@accent_bg_color, 0.07);
+}
+
+.branches-toolbar-sheet-backdrop {
+    padding: 0;
+    transition: background-color 160ms ease;
+}
+
+.branches-toolbar-sheet-backdrop.drop-remove-active {
+    background-color: rgba(255, 59, 48, 0.14);
+}
+
+popover.branches-toolbar-sheet-popover,
+popover.branches-toolbar-sheet-popover > contents {
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.branches-toolbar-sheet-card {
+    background: transparent;
+}
+
+.branches-toolbar-sheet-card.drop-remove-active .branches-toolbar-sheet {
+    background-color: rgba(255, 59, 48, 0.06);
+}
+
+.branches-toolbar-sheet {
+    min-width: 680px;
+    max-width: 840px;
+    padding: 20px 24px 18px 24px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.branches-customizer-heading {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: @window_fg_color;
+}
+
+.branches-customizer-palette {
+    padding: 4px 2px 6px 2px;
+}
+
+.branches-customizer-tile {
+    padding: 6px 4px;
+    border-radius: 10px;
+    transition: background-color 120ms ease, opacity 150ms ease;
+}
+
+.branches-customizer-tile:hover {
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+.branches-customizer-tile.in-toolbar {
+    opacity: 0.36;
+}
+
+.branches-customizer-pill {
+    padding: 5px 10px;
+    min-height: 20px;
+    border-radius: 999px;
+    background-color: alpha(@view_bg_color, 0.92);
+    border: 1px solid alpha(@borders, 0.36);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    color: alpha(@window_fg_color, 0.88);
+}
+
+.branches-customizer-pill.solo {
+    min-width: 20px;
+    padding: 6px 9px;
+}
+
+.branches-customizer-pill.compact {
+    padding: 4px 7px;
+    min-height: 16px;
+}
+
+.branches-customizer-search-pill {
+    padding: 5px 12px;
+    min-height: 20px;
+    min-width: 78px;
+    border-radius: 999px;
+    background-color: alpha(@view_bg_color, 0.94);
+    border: 1px solid alpha(@borders, 0.38);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.07);
+    color: alpha(@window_fg_color, 0.72);
+}
+
+.branches-customizer-search-pill.compact {
+    min-width: 60px;
+    padding: 4px 9px;
+    min-height: 16px;
+}
+
+.branches-customizer-search-placeholder {
+    font-size: 11.5px;
+    color: alpha(@window_fg_color, 0.58);
+}
+
+.branches-customizer-space-box {
+    border: 1.5px dashed alpha(@window_fg_color, 0.34);
+    border-radius: 5px;
+    background-color: alpha(@window_fg_color, 0.03);
+}
+
+.branches-customizer-caption {
+    font-size: 11px;
+    font-weight: 500;
+    color: alpha(@window_fg_color, 0.84);
+}
+
+.branches-customizer-default-strip {
+    padding: 10px 14px;
+    border-radius: 12px;
+    background-color: alpha(@window_fg_color, 0.045);
+    border: 1px solid alpha(@borders, 0.30);
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.branches-customizer-default-strip:hover {
+    background-color: alpha(@window_fg_color, 0.075);
+    border-color: alpha(@accent_bg_color, 0.45);
+}
+
+.branches-customizer-default-strip.dragging-preview {
+    background-color: alpha(@window_bg_color, 0.96);
+    border: 1px solid alpha(@accent_bg_color, 0.55);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+}
+
+.branches-customizer-default-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: @window_fg_color;
+}
+
+.branches-customizer-mini-caption {
+    font-size: 9.5px;
+    color: alpha(@window_fg_color, 0.66);
+}
+
+.branches-customizer-show-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: alpha(@window_fg_color, 0.86);
+}
+
+dropdown.branches-customizer-dropdown > button {
+    min-height: 26px;
+    padding: 2px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+}
+
+button.branches-customizer-ok-btn,
+button.branches-customizer-ok-btn:hover,
+button.branches-customizer-ok-btn:active {
+    min-height: 26px;
+    min-width: 64px;
+    padding: 0px 18px;
+    border-radius: 0px;
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: @accent_fg_color;
+}
+
+.branches-customizer-drag-ghost {
+    padding: 4px;
+}
+
+.branches-customizer-plus-badge {
+    min-width: 17px;
+    min-height: 17px;
+    border-radius: 999px;
+    background-color: #34c759;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 800;
+    padding: 0 4px;
+    margin-bottom: -3px;
+    margin-right: -3px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.30);
+}
+
+@media (prefers-color-scheme: dark) {
+    .branches-customizer-pill,
+    .branches-customizer-search-pill {
+        background-color: rgba(255, 255, 255, 0.10);
+        border-color: rgba(255, 255, 255, 0.16);
+    }
+
+    .branches-customizer-default-strip {
+        background-color: rgba(255, 255, 255, 0.06);
+        border-color: rgba(255, 255, 255, 0.12);
+    }
+}
+
+/* ========================================================= */
+/* POPOVERS DE COMPARTIR, ETIQUETAS Y ACCIÓN (MACOS FINDER)  */
+/* ========================================================= */
+
+.branches-share-thumb {
+    border-radius: 7px;
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+.branches-share-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: @window_fg_color;
+}
+
+.branches-share-subtitle {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.58);
+}
+
+.branches-share-app-badge {
+    border-radius: 5px;
+    color: #ffffff;
+}
+
+.branches-share-app-badge.badge-blue {
+    background-color: #007aff;
+}
+
+.branches-share-app-badge.badge-sky {
+    background-color: #32ade6;
+}
+
+.branches-share-app-badge.badge-green {
+    background-color: #34c759;
+}
+
+.branches-tags-popover-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.72);
+}
+
+entry.branches-tags-popover-entry {
+    min-height: 26px;
+    padding: 2px 8px;
+    border-radius: 7px;
+    font-size: 12.5px;
+}
+
+button.branches-action-tag-dot-btn {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 2px;
+    margin: 0;
+    border-radius: 999px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+button.branches-action-tag-dot-btn:hover {
+    background-color: alpha(@window_fg_color, 0.10);
+}
+
+/* =====================================================================
+ * Opciones de visualización (Ventana inspectora flotante estilo Finder)
+ * ===================================================================== */
+
+window.branches-view-options-window {
+    background-color: @view_bg_color;
+    color: @window_fg_color;
+}
+
+.branches-vo-titlebar {
+    background-color: alpha(@headerbar_bg_color, 0.96);
+    border-bottom: 1px solid alpha(@borders, 0.35);
+    min-height: 28px;
+}
+
+.branches-vo-header {
+    padding: 5px 10px;
+}
+
+button.branches-vo-close-dot {
+    min-width: 12px;
+    min-height: 12px;
+    padding: 0;
+    margin: 0;
+    border-radius: 999px;
+    background-color: #ff5f57;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    box-shadow: none;
+}
+
+window.branches-view-options-window:backdrop button.branches-vo-close-dot {
+    background-color: alpha(@window_fg_color, 0.16);
+    border-color: alpha(@window_fg_color, 0.12);
+}
+
+button.branches-vo-close-dot:hover {
+    background-color: #ff3b30;
+}
+
+.branches-vo-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.72);
+}
+
+.branches-vo-body {
+    background-color: @view_bg_color;
+}
+
+.branches-vo-page {
+    background-color: @view_bg_color;
+}
+
+.branches-vo-section {
+    padding: 9px 14px;
+}
+
+.branches-vo-section-bottom {
+    padding-bottom: 16px;
+}
+
+separator.branches-vo-divider {
+    min-height: 1px;
+    background-color: alpha(@borders, 0.32);
+    margin: 0;
+}
+
+.branches-vo-label {
+    font-size: 12px;
+    font-weight: 400;
+    color: @window_fg_color;
+}
+
+.branches-vo-value {
+    font-size: 12px;
+    font-weight: 400;
+    color: alpha(@window_fg_color, 0.80);
+}
+
+/* Selectores compactos estilo panel utilitario macOS Tahoe (NSControlSizeSmall ~13×13 px) */
+window.branches-view-options-window checkbutton.branches-vo-check,
+window.branches-view-options-window checkbutton.branches-vo-radio {
+    min-height: 17px;
+    border-spacing: 0;
+    padding: 0;
+    margin: 0;
+    font-size: 12px;
+    font-weight: 400;
+    color: @window_fg_color;
+}
+
+window.branches-view-options-window checkbutton.branches-vo-check > label,
+window.branches-view-options-window checkbutton.branches-vo-radio > label {
+    font-size: 12px;
+    font-weight: 400;
+    color: @window_fg_color;
+    padding: 0;
+    margin: 0;
+}
+
+window.branches-view-options-window checkbutton.branches-vo-check check {
+    min-width: 13px;
+    min-height: 13px;
+    padding: 0;
+    margin: 0 7px 0 0;
+    border-radius: 3.5px;
+    -gtk-icon-size: 9px;
+    border: 1px solid alpha(@window_fg_color, 0.16);
+    background-color: alpha(@window_fg_color, 0.07);
+    background-image: none;
+    box-shadow: none;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+window.branches-view-options-window checkbutton.branches-vo-check:hover check:not(:checked) {
+    background-color: alpha(@window_fg_color, 0.13);
+}
+
+window.branches-view-options-window checkbutton.branches-vo-check:checked check,
+window.branches-view-options-window checkbutton.branches-vo-check check:checked {
+    background-color: @accent_bg_color;
+    border-color: @accent_bg_color;
+    color: #ffffff;
+    box-shadow: none;
+}
+
+window.branches-view-options-window:backdrop checkbutton.branches-vo-check:checked check,
+window.branches-view-options-window:backdrop checkbutton.branches-vo-check check:checked {
+    background-color: alpha(@window_fg_color, 0.18);
+    border-color: alpha(@window_fg_color, 0.12);
+    color: alpha(@window_fg_color, 0.78);
+}
+
+window.branches-view-options-window checkbutton.branches-vo-radio radio {
+    min-width: 13px;
+    min-height: 13px;
+    padding: 0;
+    margin: 0 7px 0 0;
+    border-radius: 999px;
+    border: none;
+    background-color: alpha(@window_fg_color, 0.13);
+    background-image: none;
+    box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.10);
+    color: transparent;
+    -gtk-icon-source: none;
+    transition: background-color 120ms ease;
+}
+
+window.branches-view-options-window checkbutton.branches-vo-radio.no-label radio {
+    margin: 0;
+}
+
+window.branches-view-options-window checkbutton.branches-vo-radio:hover radio:not(:checked) {
+    background-color: alpha(@window_fg_color, 0.20);
+}
+
+window.branches-view-options-window checkbutton.branches-vo-radio:checked radio,
+window.branches-view-options-window checkbutton.branches-vo-radio radio:checked {
+    background-color: @accent_bg_color;
+    background-image: radial-gradient(circle, #ffffff 0%, #ffffff 33%, transparent 39%);
+    box-shadow: none;
+    color: transparent;
+    -gtk-icon-source: none;
+}
+
+window.branches-view-options-window:backdrop checkbutton.branches-vo-radio:checked radio,
+window.branches-view-options-window:backdrop checkbutton.branches-vo-radio radio:checked {
+    background-color: alpha(@window_fg_color, 0.18);
+    background-image: radial-gradient(circle, alpha(@window_fg_color, 0.72) 0%, alpha(@window_fg_color, 0.72) 33%, transparent 39%);
+    box-shadow: none;
+}
+
+dropdown.branches-vo-dropdown > button {
+    min-height: 22px;
+    padding: 1px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+dropdown.branches-vo-dropdown.compact > button {
+    min-width: 52px;
+}
+
+scale.branches-vo-slider {
+    padding: 2px 0;
+    min-height: 18px;
+}
+
+scale.branches-vo-slider trough {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.14);
+    border: none;
+}
+
+scale.branches-vo-slider highlight {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: @accent_bg_color;
+    border: none;
+}
+
+scale.branches-vo-slider slider {
+    min-width: 14px;
+    min-height: 14px;
+    border-radius: 999px;
+    background-color: #ffffff;
+    border: 1px solid alpha(#000000, 0.14);
+    box-shadow: 0 1px 2px alpha(#000000, 0.18);
+    margin: -6px 0;
+}
+
+button.branches-vo-swatch-btn {
+    padding: 0;
+    margin: 0;
+    min-width: 28px;
+    min-height: 18px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+button.branches-vo-mini-btn {
+    min-height: 21px;
+    padding: 1px 9px;
+    border-radius: 6px;
+    font-size: 11.5px;
+}
+
+.branches-vo-footer {
+    padding: 9px 14px 11px 14px;
+}
+
+button.branches-vo-defaults-btn {
+    min-height: 24px;
+    padding: 2px 14px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: alpha(@window_fg_color, 0.08);
+    border: 1px solid alpha(@borders, 0.24);
+    box-shadow: none;
+}
+
+button.branches-vo-defaults-btn:hover:not(:disabled) {
+    background-color: alpha(@window_fg_color, 0.13);
+}
+
+button.branches-vo-defaults-btn:disabled {
+    opacity: 0.48;
+}
+
+/* Fondo personalizado en Vista como íconos */
+.branches-icon-view.has-custom-bg,
+.branches-icon-view.has-custom-bg > viewport,
+.branches-icon-canvas.has-custom-bg {
+    background: transparent;
+    background-color: transparent;
+}
+
+/* Nombre de archivo bajo miniaturas en Vista como galería */
+.branches-carousel-filename {
+    font-size: 10.5px;
+    color: alpha(@window_fg_color, 0.82);
+}
+
+/* Tamaños de texto configurables por vista (10 px – 16 px) */
+.branches-text-size-10 .branches-icon-label,
+.branches-text-size-10 .branches-list-name-label,
+.branches-text-size-10 .branches-list-meta-cell,
+.branches-text-size-10 .branches-column-name-label { font-size: 10px; }
+
+.branches-text-size-11 .branches-icon-label,
+.branches-text-size-11 .branches-list-name-label,
+.branches-text-size-11 .branches-list-meta-cell,
+.branches-text-size-11 .branches-column-name-label { font-size: 11px; }
+
+.branches-text-size-12 .branches-icon-label,
+.branches-text-size-12 .branches-list-name-label,
+.branches-text-size-12 .branches-list-meta-cell,
+.branches-text-size-12 .branches-column-name-label { font-size: 12px; }
+
+.branches-text-size-13 .branches-icon-label,
+.branches-text-size-13 .branches-list-name-label,
+.branches-text-size-13 .branches-list-meta-cell,
+.branches-text-size-13 .branches-column-name-label { font-size: 13px; }
+
+.branches-text-size-14 .branches-icon-label,
+.branches-text-size-14 .branches-list-name-label,
+.branches-text-size-14 .branches-list-meta-cell,
+.branches-text-size-14 .branches-column-name-label { font-size: 14px; }
+
+.branches-text-size-15 .branches-icon-label,
+.branches-text-size-15 .branches-list-name-label,
+.branches-text-size-15 .branches-list-meta-cell,
+.branches-text-size-15 .branches-column-name-label { font-size: 15px; }
+
+.branches-text-size-16 .branches-icon-label,
+.branches-text-size-16 .branches-list-name-label,
+.branches-text-size-16 .branches-list-meta-cell,
+.branches-text-size-16 .branches-column-name-label { font-size: 16px; }
+
+/* Icono proxy arrastrable en el título de la barra de herramientas */
+.branches-title-proxy-icon {
+    opacity: 0.0;
+    color: @accent_bg_color;
+    transition: opacity 140ms ease;
+}
+
+.branches-header-title-box.hovered .branches-title-proxy-icon {
+    opacity: 0.92;
+}
+
+/* Destello visual al abrir carpeta automáticamente durante arrastre (spring-loaded) */
+.folder-spring-flash {
+    background-color: alpha(@accent_bg_color, 0.34);
+    box-shadow: 0 0 0 2px @accent_bg_color;
+}
+
+/* Botón Guardar carpeta inteligente en la barra de criterios */
+button.branches-criteria-save-btn {
+    min-height: 22px;
+    padding: 1px 10px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+/* Chevron desplegable en árbol de Vista como lista */
+.branches-list-disclosure {
+    color: @window_fg_color;
+}
+
+list > row.branches-list-row {
+    transition: opacity 160ms ease;
+}
+
+list > row.branches-list-row.branches-list-row-anim-hidden {
+    opacity: 0.0;
+}
+
+/* Asa de redimensionado manual en columnas Miller */
+.branches-column-resize-handle {
+    background: transparent;
+}
+
+.branches-column-resize-handle:hover {
+    background-color: alpha(@accent_bg_color, 0.25);
+}
+
+/* Vista dedicada «Todas las etiquetas» */
+.branches-all-tags-view {
+    background: transparent;
+}
+
+.branches-all-tags-list {
+    background: transparent;
+}
+
+row.branches-all-tags-row {
+    border-radius: 8px;
+    margin: 1px 0;
+    transition: background-color 120ms ease;
+}
+
+row.branches-all-tags-row:hover {
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+/* =====================================================================
+ * Vista integrada Malus Link (estilo AirDrop de macOS Finder)
+ * ===================================================================== */
+
+.branches-link-view {
+    background-color: @view_bg_color;
+    border-top: 1px solid alpha(@window_fg_color, 0.08);
+}
+
+.branches-link-header {
+    padding: 18px 24px 16px 24px;
+}
+
+.branches-link-subtitle {
+    font-size: 12.5px;
+    font-weight: 400;
+    color: alpha(@window_fg_color, 0.56);
+}
+
+.branches-link-username {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: @window_fg_color;
+}
+
+.branches-link-divider {
+    min-height: 1px;
+    margin: 0 24px;
+    background-color: alpha(@window_fg_color, 0.08);
+}
+
+.branches-link-empty {
+    padding: 24px;
+}
+
+.branches-link-empty-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: @window_fg_color;
+}
+
+.branches-link-empty-sub {
+    font-size: 12px;
+    font-weight: 400;
+    color: alpha(@window_fg_color, 0.55);
+}
+
+.branches-link-peers-scroll {
+    background: transparent;
+}
+
+.branches-link-peers-flow {
+    padding: 24px;
+    background: transparent;
+}
+
+.branches-link-peer-card {
+    padding: 12px 14px;
+    border-radius: 12px;
+    transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.branches-link-peer-card:hover {
+    background-color: alpha(@window_fg_color, 0.05);
+}
+
+.branches-link-peer-card.drop-hover {
+    background-color: alpha(@accent_bg_color, 0.16);
+    box-shadow: 0 0 0 2px @accent_bg_color;
+}
+
+.branches-link-peer-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: @window_fg_color;
+}
+
+.branches-link-peer-sub {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: alpha(@window_fg_color, 0.56);
+}
+
+.branches-link-footer {
+    padding: 14px 20px 14px 20px;
+    border-top: 1px solid alpha(@window_fg_color, 0.09);
+}
+
+.branches-link-footer-desc {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.88);
+}
+
+.branches-link-discover-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: @accent_bg_color;
+}
+
+dropdown.branches-link-mode-dropdown > button {
+    min-height: 22px;
+    min-width: 118px;
+    padding: 1px 8px;
+    border-radius: 6px;
+    background-color: alpha(@accent_bg_color, 0.09);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    color: @accent_bg_color;
+    font-size: 12.5px;
+    font-weight: 500;
+    transition: background-color 120ms ease;
+}
+
+dropdown.branches-link-mode-dropdown > button:hover {
+    background-color: alpha(@accent_bg_color, 0.15);
+}
+
+dropdown.branches-link-mode-dropdown > button:active,
+dropdown.branches-link-mode-dropdown > button:checked {
+    background-color: alpha(@accent_bg_color, 0.20);
+}
+
+dropdown.branches-link-mode-dropdown > button > box > label {
+    color: @accent_bg_color;
+}
+
+dropdown.branches-link-mode-dropdown > button arrow {
+    color: @accent_bg_color;
+    -gtk-icon-size: 12px;
 }
