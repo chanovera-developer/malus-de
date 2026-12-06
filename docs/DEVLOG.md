@@ -4,6 +4,31 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-06] — Terminal Incrustada 100 % Rust y Graduación de Branches a Beta (`v0.2.0-beta.1`)
+
+Se implementa la **Terminal Incrustada** dentro de Branches en Rust puro (Fase 1 del PRD, sin dependencias externas de VTE) y, con los 5 criterios de [`ADR 0015`](decisiones/0015-branches-beta-pendiente.md) completados, se promociona oficialmente **Branches** a etapa **Beta** con numeración **`0.2.0-beta.1`**.
+
+### Cambios Clave
+- **Motor PTY + Emulador VT100/ANSI/TrueColor ([`crates/branches/src/terminal_emu.rs`](../crates/branches/src/terminal_emu.rs))**:
+  - Sesión PTY POSIX nativa vía `libc::openpty` / `setsid` / `TIOCSWINSZ` / `SIGWINCH`, lectura no bloqueante, detección de proceso en primer plano (`tcgetpgrp` + `/proc/<pgrp>/comm`), resolución de directorio vía `/proc/<pid>/cwd` y OSC 7, detección de rama Git (`.git/HEAD`) y cierre limpio (`SIGHUP` + `waitpid` sin procesos zombis).
+  - Emulador `TerminalGrid` con UTF-8, ANSI 16/256/24-bit TrueColor, atributos (negrita, cursiva, subrayado, inverso, tachado), scrollback de 3,000 líneas, pantalla alternativa (`?1049h/l`), *bracketed paste* (`?2004h/l`) y respuestas DSR.
+  - Prompt minimalista con solo **`$ `** (conservando `~/.bashrc`, `~/.zshrc`, `PATH`, alias y autocompletado en `bash`, `zsh` y `fish`, activando `ignorespace` para no contaminar el historial).
+- **Panel deslizable Tahoe y seguimiento silencioso de carpeta ([`crates/branches/src/terminal_drawer.rs`](../crates/branches/src/terminal_drawer.rs), [`branches.css`](../crates/branches/src/styles/branches.css))**:
+  - Despliegue animado (`GtkRevealer`, `SlideUp`, `200 ms`) respetando `set_sidebar_inset` del vidrio translúcido de la barra lateral, asa superior con píldora centrada y redimensionado vertical en coordenadas estacionarias de ventana (sin temblor) persistido en `BranchesConfig::terminal_drawer_height`.
+  - Cabecera compacta con ruta padre atenuada + carpeta activa en negrita, píldora automática de rama Git (`⎇`), píldora de proceso activo, botón rápido *«Ir aquí»*, *Limpiar*, *Abrir en ventana externa* y *Ocultar*.
+  - **Seguimiento automático y silencioso de carpeta**: al navegar en cualquier vista (incluyendo Vista como columnas), pestaña o panel dividido, sincroniza el directorio del shell suprimiendo el eco del `cd` mediante centinela OSC (`\x1b]1337;MalusSyncDone\x07`) y reemplazando únicamente la línea del prompt *in situ*.
+  - Renderizado Cairo + Pango con tipografía monoespaciada (`JetBrains Mono / Adwaita Mono / Monospace`), paleta adaptable claro/oscuro, cursor de barra vertical redondeada con `@accent_bg_color`, selección con ratón, portapapeles (`Ctrl+Shift+C`/`V`), menú contextual y **Drag & Drop** de archivos con rutas escapadas para shell.
+- **Integración y promoción a Beta `v0.2.0-beta.1` ([`crates/branches/Cargo.toml`](../crates/branches/Cargo.toml), [`crates/common/src/lib.rs`](../crates/common/src/lib.rs), [`crates/top-bar/src/ui/branches_menu.rs`](../crates/top-bar/src/ui/branches_menu.rs), [`README.md`](../README.md), [`ADR 0015`](decisiones/0015-branches-beta-pendiente.md))**:
+  - Botón **Terminal** de la barra de herramientas, atajo `Ctrl+\`` y entrada *Ver → Mostrar u ocultar terminal* (`⌃\``) conectados al panel embebido.
+  - Versión de `malus-de-branches` y constante `BRANCHES_VERSION` actualizadas a **`0.2.0-beta.1`** (reflejado en el binario y en *Acerca de Branches*), `M11` promovido a ✅ Beta en `README.md` y `ADR 0015` marcado como completado (`5/5`).
+
+### Verificación
+- `cargo test -p malus-de-branches` (suite headless): **46 passed, 0 failed** (incluyendo `terminal_emu::tests`).
+- `cargo test -p malus-de-top-bar -- about_branches_copy`: **passed**.
+- `cargo build --release -p malus-de-branches -p malus-de-top-bar`: 0 warnings.
+
+---
+
 ## [2026-12-06] — Motor Nativo LocalSend v2.1 en Malus Link (Sin Cortar Wi-Fi) y Paridad macOS Tahoe Finder en Branches
 
 Se incorpora el protocolo abierto **LocalSend v2.1** 100 % en Rust dentro de `malus-de-link` como transporte principal sobre Wi-Fi/Ethernet (dejando AirDrop/AWDL como compatibilidad opcional para no desconectar el Wi-Fi), junto con la vista integrada de **Malus Link** y un paquete completo de paridad macOS Tahoe Finder en **Branches**.

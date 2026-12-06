@@ -1,7 +1,7 @@
 # ADR 0015 — Pendientes de Branches para considerar versión Beta
 
 **Fecha:** 2026-12-02  
-**Estado:** Pendiente  
+**Estado:** Completado — Branches marcado como Beta (`v0.2.0-beta.1`, 2026-12-06)  
 **Módulos afectados:** `crates/branches/src/main.rs`, `crates/branches/src/app_window.rs`, `crates/branches/src/folder_pane.rs`, `crates/branches/src/fs_backend.rs`, `crates/branches/src/jobs.rs`, `crates/branches/src/views/icon_view.rs`, `crates/branches/src/views/list_view.rs`, `scripts/install-session.sh`  
 **Relacionado con:** [`0006-branches-pendiente.md`](0006-branches-pendiente.md), [`0007-preview-app-pendiente.md`](0007-preview-app-pendiente.md)
 
@@ -36,7 +36,7 @@
     - Incorporar pila `Redo` (`Ctrl/Cmd+Shift+Z`) emparejada con la pila `UndoEntry` existente.
     - Mostrar diálogo de renombrado por lotes (reemplazar texto, añadir prefijo/sufijo, o formato con numeración y vista previa en vivo) al invocar renombrar con múltiples archivos seleccionados.
 
-- [ ] **5. Carpetas Inteligentes guardables (*Smart Folders*)**
+- [x] **5. Carpetas Inteligentes guardables (*Smart Folders*)** *(Completado)*
   - **Archivos:** `crates/branches/src/app_window.rs` (`open_smart_folder_search`), `crates/branches/src/db.rs`, `crates/branches/src/sidebar.rs`
   - **Objetivo:** Permitir guardar los criterios de búsqueda actuales como carpeta inteligente persistente en SQLite y fijarla en la barra lateral para re-ejecutar el filtro con un clic.
 
