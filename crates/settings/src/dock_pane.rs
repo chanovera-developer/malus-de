@@ -563,6 +563,287 @@ pub fn create_dock_pane(
     dock_card1.append(&lens_row);
     dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
+    // Radio de esquinas del Dock (0..52 px) con subsección expandible para arriba y abajo
+    let (init_r_top, init_r_bot) = {
+        let (t_r, b_r) = dock_cfg.borrow().dock_corner_radii();
+        (t_r.round().clamp(0.0, 52.0), b_r.round().clamp(0.0, 52.0))
+    };
+    let format_radius_summary = |top: f64, bot: f64| -> String {
+        if (top - bot).abs() < 0.5 {
+            format!("{top:.0} px")
+        } else {
+            format!("{top:.0} / {bot:.0} px")
+        }
+    };
+
+    let radius_row = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
+        .build();
+
+    let radius_header = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(6)
+        .build();
+    let radius_title = Label::builder()
+        .label(t("settings_dock.corner_radius_label"))
+        .xalign(0.0)
+        .hexpand(true)
+        .css_classes(["wifi-row-title"])
+        .build();
+    let radius_val_lbl = Label::builder()
+        .label(format_radius_summary(init_r_top as f64, init_r_bot as f64))
+        .xalign(1.0)
+        .css_classes(["dock-slider-value"])
+        .build();
+    let radius_expand_icon = gtk4::Image::builder()
+        .icon_name("go-next-symbolic")
+        .pixel_size(12)
+        .css_classes(["dock-radius-chevron"])
+        .build();
+    let radius_expand_btn = gtk4::Button::builder()
+        .child(&radius_expand_icon)
+        .tooltip_text(t("settings_dock.corner_radius_expand_tip"))
+        .css_classes(["flat", "dock-radius-expand-btn"])
+        .valign(Align::Center)
+        .build();
+    radius_header.append(&radius_title);
+    radius_header.append(&radius_val_lbl);
+    radius_header.append(&radius_expand_btn);
+    radius_row.append(&radius_header);
+
+    let init_r_main = ((init_r_top + init_r_bot) * 0.5).round() as f64;
+    let radius_main_adj = Adjustment::new(init_r_main, 0.0, 52.0, 1.0, 4.0, 0.0);
+    let radius_main_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&radius_main_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    radius_main_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
+    radius_main_slider.add_mark(16.0, gtk4::PositionType::Bottom, None);
+    radius_main_slider.add_mark(36.0, gtk4::PositionType::Bottom, None);
+    radius_main_slider.add_mark(52.0, gtk4::PositionType::Bottom, None);
+    radius_row.append(&radius_main_slider);
+    radius_row.append(&make_range_marks(
+        t("settings_dock.corner_radius_square"),
+        t("settings_dock.corner_radius_round"),
+    ));
+
+    // Subsección expandible: esquinas superiores e inferiores independientes
+    let radius_sub_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(10)
+        .css_classes(["dock-radius-subpanel"])
+        .build();
+
+    let (top_r_header, top_r_val_lbl) = make_range_header(
+        t("settings_dock.corner_radius_top_label"),
+        &format!("{init_r_top:.0} px"),
+    );
+    let top_r_adj = Adjustment::new(init_r_top as f64, 0.0, 52.0, 1.0, 4.0, 0.0);
+    let top_r_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&top_r_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    top_r_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
+    top_r_slider.add_mark(16.0, gtk4::PositionType::Bottom, None);
+    top_r_slider.add_mark(36.0, gtk4::PositionType::Bottom, None);
+    top_r_slider.add_mark(52.0, gtk4::PositionType::Bottom, None);
+    let top_r_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(4)
+        .build();
+    top_r_col.append(&top_r_header);
+    top_r_col.append(&top_r_slider);
+
+    let (bot_r_header, bot_r_val_lbl) = make_range_header(
+        t("settings_dock.corner_radius_bottom_label"),
+        &format!("{init_r_bot:.0} px"),
+    );
+    let bot_r_adj = Adjustment::new(init_r_bot as f64, 0.0, 52.0, 1.0, 4.0, 0.0);
+    let bot_r_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&bot_r_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    bot_r_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
+    bot_r_slider.add_mark(16.0, gtk4::PositionType::Bottom, None);
+    bot_r_slider.add_mark(36.0, gtk4::PositionType::Bottom, None);
+    bot_r_slider.add_mark(52.0, gtk4::PositionType::Bottom, None);
+    let bot_r_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(4)
+        .build();
+    bot_r_col.append(&bot_r_header);
+    bot_r_col.append(&bot_r_slider);
+
+    radius_sub_box.append(&top_r_col);
+    radius_sub_box.append(&bot_r_col);
+
+    let init_split_expanded = (init_r_top - init_r_bot).abs() >= 0.5;
+    if init_split_expanded {
+        radius_expand_btn.add_css_class("expanded");
+    }
+    let radius_revealer = gtk4::Revealer::builder()
+        .transition_type(gtk4::RevealerTransitionType::SlideDown)
+        .transition_duration(180)
+        .reveal_child(init_split_expanded)
+        .child(&radius_sub_box)
+        .build();
+    radius_row.append(&radius_revealer);
+
+    {
+        let rev = radius_revealer.clone();
+        radius_expand_btn.connect_clicked(move |btn| {
+            let next = !rev.reveals_child();
+            rev.set_reveal_child(next);
+            if next {
+                btn.add_css_class("expanded");
+            } else {
+                btn.remove_css_class("expanded");
+            }
+        });
+    }
+
+    {
+        let dc = dock_cfg.clone();
+        let sc = syncing.clone();
+        let main_lbl = radius_val_lbl.clone();
+        let t_lbl = top_r_val_lbl.clone();
+        let b_lbl = bot_r_val_lbl.clone();
+        let t_sld = top_r_slider.clone();
+        let b_sld = bot_r_slider.clone();
+        radius_main_slider.connect_value_changed(move |s| {
+            let v = s.value().round().clamp(0.0, 52.0);
+            if sc.get() {
+                return;
+            }
+            sc.set(true);
+            t_sld.set_value(v);
+            b_sld.set_value(v);
+            sc.set(false);
+            main_lbl.set_label(&format!("{v:.0} px"));
+            t_lbl.set_label(&format!("{v:.0} px"));
+            b_lbl.set_label(&format!("{v:.0} px"));
+            let mut b = dc.borrow_mut();
+            let vu = v as u32;
+            b.corner_radius = vu;
+            b.corner_radius_top = Some(vu);
+            b.corner_radius_bottom = Some(vu);
+            save_dock_and_reload(&b);
+        });
+    }
+
+    {
+        let dc = dock_cfg.clone();
+        let sc = syncing.clone();
+        let main_lbl = radius_val_lbl.clone();
+        let main_sld = radius_main_slider.clone();
+        let t_lbl = top_r_val_lbl.clone();
+        let b_sld = bot_r_slider.clone();
+        top_r_slider.connect_value_changed(move |s| {
+            let top = s.value().round().clamp(0.0, 52.0);
+            t_lbl.set_label(&format!("{top:.0} px"));
+            if sc.get() {
+                return;
+            }
+            let bot = b_sld.value().round().clamp(0.0, 52.0);
+            main_lbl.set_label(&format_radius_summary(top, bot));
+            sc.set(true);
+            main_sld.set_value(((top + bot) * 0.5).round());
+            sc.set(false);
+            let mut b = dc.borrow_mut();
+            b.corner_radius_top = Some(top as u32);
+            if b.corner_radius_bottom.is_none() {
+                b.corner_radius_bottom = Some(bot as u32);
+            }
+            save_dock_and_reload(&b);
+        });
+    }
+
+    {
+        let dc = dock_cfg.clone();
+        let sc = syncing.clone();
+        let main_lbl = radius_val_lbl.clone();
+        let main_sld = radius_main_slider.clone();
+        let b_lbl = bot_r_val_lbl.clone();
+        let t_sld = top_r_slider.clone();
+        bot_r_slider.connect_value_changed(move |s| {
+            let bot = s.value().round().clamp(0.0, 52.0);
+            b_lbl.set_label(&format!("{bot:.0} px"));
+            if sc.get() {
+                return;
+            }
+            let top = t_sld.value().round().clamp(0.0, 52.0);
+            main_lbl.set_label(&format_radius_summary(top, bot));
+            sc.set(true);
+            main_sld.set_value(((top + bot) * 0.5).round());
+            sc.set(false);
+            let mut b = dc.borrow_mut();
+            b.corner_radius_bottom = Some(bot as u32);
+            if b.corner_radius_top.is_none() {
+                b.corner_radius_top = Some(top as u32);
+            }
+            save_dock_and_reload(&b);
+        });
+    }
+
+    {
+        let main_lbl = radius_val_lbl.clone();
+        let main_sld = radius_main_slider.clone();
+        let t_lbl = top_r_val_lbl.clone();
+        let b_lbl = bot_r_val_lbl.clone();
+        let t_sld = top_r_slider.clone();
+        let b_sld = bot_r_slider.clone();
+        dock_hooks.borrow_mut().push(Box::new(move |c| {
+            let (t_r, b_r) = c.dock_corner_radii();
+            let top = t_r.round().clamp(0.0, 52.0) as f64;
+            let bot = b_r.round().clamp(0.0, 52.0) as f64;
+            main_sld.set_value(((top + bot) * 0.5).round());
+            t_sld.set_value(top);
+            b_sld.set_value(bot);
+            main_lbl.set_label(&format_radius_summary(top, bot));
+            t_lbl.set_label(&format!("{top:.0} px"));
+            b_lbl.set_label(&format!("{bot:.0} px"));
+        }));
+    }
+
+    dock_card1.append(&radius_row);
+    dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
+    // Interruptor para quitar el margen flotante del borde (estilo Mac OS X clásico)
+    let initial_flush_edge = dock_cfg.borrow().floating_gap == 0;
+    let (flush_edge_row, flush_edge_sw) = build_switch_row(
+        t("settings_dock.flush_edge_label"),
+        Some(t("settings_dock.flush_edge_sub")),
+        initial_flush_edge,
+        {
+            let dc = dock_cfg.clone();
+            let sc = syncing.clone();
+            move |active| {
+                if sc.get() {
+                    return;
+                }
+                let mut b = dc.borrow_mut();
+                b.floating_gap = if active { 0 } else { 4 };
+                save_dock_and_reload(&b);
+            }
+        },
+    );
+    dock_hooks.borrow_mut().push(Box::new(move |c| {
+        flush_edge_sw.set_active(c.floating_gap == 0);
+    }));
+    dock_card1.append(&flush_edge_row);
+    dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
     // Posición del Dock
     let pos_idx = position_to_idx(dock_cfg.borrow().position);
     let pos_opts = localized_options(&POSITION_OPTION_KEYS);
@@ -788,9 +1069,6 @@ pub fn create_dock_pane(
         dock_hooks.borrow_mut().push(Box::new(move |c| {
             sw.set_active(getter(c));
         }));
-        if idx == 0 {
-            row.insert_child_after(&make_pending_badge(), row.first_child().as_ref());
-        }
         dock_card2.append(&row);
     }
     pane.append(&wrap_squircle_card(&dock_card2, WIFI_CARD_SQUIRCLE_RADIUS));

@@ -636,6 +636,7 @@ pub enum NotificationEvent {
     ThemeChanged(bool),
     RunningAppsChanged(Vec<String>),
     ToggleCenter,
+    HideCenter,
     SessionLockChanged(bool),
     LanguageChanged,
 }
@@ -1164,6 +1165,9 @@ fn main() -> Result<()> {
                         IpcMessage::ToggleNotificationCenter => {
                             let _ = ipc_tx.send_blocking(NotificationEvent::ToggleCenter);
                         }
+                        IpcMessage::HideNotificationCenter => {
+                            let _ = ipc_tx.send_blocking(NotificationEvent::HideCenter);
+                        }
                         IpcMessage::SessionLockChanged { locked } => {
                             let _ =
                                 ipc_tx.send_blocking(NotificationEvent::SessionLockChanged(locked));
@@ -1268,6 +1272,9 @@ fn main() -> Result<()> {
                 }
                 NotificationEvent::ToggleCenter => {
                     toggle_notification_center(&app_handle, None);
+                }
+                NotificationEvent::HideCenter => {
+                    hide_notification_center();
                 }
                 NotificationEvent::SessionLockChanged(locked) => {
                     SESSION_LOCKED.with(|c| c.set(locked));

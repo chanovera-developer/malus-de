@@ -2515,7 +2515,7 @@ pub fn run_winit() -> Result<()> {
                                             }
                                             _ => 0.0,
                                         };
-                                        if radius > 0.0 {
+                                        if radius > 0.0 || ns == "malus-dock" {
                                             let is_canopy_comp = matches!(
                                                 ns.as_ref(),
                                                 "malus-canopy-controls"
@@ -2715,25 +2715,29 @@ pub fn run_winit() -> Result<()> {
                                                 radius,
                                             );
                                         } else if shadow_kind == 3 {
+                                            let (dock_r_top, dock_r_bot) =
+                                                state.dock_cfg.dock_corner_radii();
                                             if state.dock_cfg.effective_refraction_enabled() {
-                                                blur.render_dock_refraction_blur(
+                                                blur.render_dock_refraction_blur_with_radii(
                                                     gl,
                                                     &projection,
                                                     screen_size,
                                                     phys_rect,
-                                                    radius,
+                                                    dock_r_top,
+                                                    dock_r_bot,
                                                     malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
                                                     1.0,
                                                     state.dock_cfg.clamped_refraction_intensity(),
                                                     true,
                                                 );
                                             } else {
-                                                blur.render_blur_with_exponent(
+                                                blur.render_blur_with_radii(
                                                     gl,
                                                     &projection,
                                                     screen_size,
                                                     phys_rect,
-                                                    radius,
+                                                    dock_r_top,
+                                                    dock_r_bot,
                                                     malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
                                                     true,
                                                 );
@@ -2935,16 +2939,18 @@ pub fn run_winit() -> Result<()> {
                                     .iter()
                                     .find(|(root_id, _)| *elem.id() == *root_id)
                                     .map(|(_, rect)| *rect);
-                                let dock_radius = state.dock_cfg.dock_corner_radius();
+                                let (dock_r_top, dock_r_bot) =
+                                    state.dock_cfg.dock_corner_radii();
                                 if let (Some(rect), Some(shadow)) =
                                     (dock_rect, shadow_pipeline.as_ref())
                                 {
                                     let _ = frame.with_context(|gl| {
-                                        shadow.render_dock_shadow(
+                                        shadow.render_dock_shadow_radii(
                                             gl,
                                             &projection,
                                             rect,
-                                            dock_radius,
+                                            dock_r_top,
+                                            dock_r_bot,
                                             1.0,
                                         );
                                     });
@@ -2952,12 +2958,13 @@ pub fn run_winit() -> Result<()> {
                                 if let Some(rect) = dock_rect {
                                     let elem_geo = elem.geometry(Scale::from(1.0));
                                     if let Some(shader) = window_squircle_shader.as_ref() {
-                                        shader.apply_dock_clip_to_frame(
+                                        shader.apply_dock_clip_to_frame_with_radii(
                                             &mut frame,
                                             elem_geo.size,
                                             rect.loc - elem_geo.loc,
                                             rect.size,
-                                            dock_radius.round() as i32,
+                                            dock_r_top.round() as i32,
+                                            dock_r_bot.round() as i32,
                                         );
                                     }
                                 }
@@ -3798,6 +3805,7 @@ pub fn run_winit() -> Result<()> {
         }
 
         state.process_ipc_messages();
+        state.refresh_dock_auto_hide_state();
         display.dispatch_clients(&mut state)?;
         state.process_pending_dmabuf_imports(backend.renderer());
         state.space.refresh();

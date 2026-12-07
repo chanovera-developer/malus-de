@@ -9,7 +9,7 @@ use gtk4::{
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
 use malus_de_common::config::{DockAppConfig, DockConfig, DockIconAppearance, DockPosition};
-use malus_de_common::i18n::{t, tf};
+use malus_de_common::i18n::t;
 use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, IpcMessage, MinimizedWindowInfo};
 use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
@@ -46,7 +46,7 @@ struct DockLayoutRefs {
     minimized_box: GtkBox,
     dock_highlights: DrawingArea,
     trash_widget: GtkBox,
-    dock_corner_radius: Rc<Cell<f64>>,
+    dock_corner_radii: Rc<Cell<(f64, f64)>>,
 }
 
 struct RecentAppsUiState {
@@ -560,11 +560,266 @@ fn sync_all_dock_items_geometry(refs: &DockLayoutRefs, position: DockPosition) {
     apply_dock_item_geometry(&refs.trash_widget, position);
 }
 
+const DOCK_AUTO_HIDE_ANIM_SPEED_IN: f64 = 16.5;
+const DOCK_AUTO_HIDE_ANIM_SPEED_OUT: f64 = 15.5;
+const DOCK_AUTO_HIDE_EPSILON_PX: f64 = 0.6;
+const DOCK_AUTO_HIDE_SHADOW_CLEARANCE_PX: i32 = 30;
+
+struct DockAutoHideAnimState {
+    position: DockPosition,
+    current_margin: f64,
+    target_margin: f64,
+    shown_margin: f64,
+    hidden_margin: f64,
+    last_applied_margin: i32,
+    target_revealed: bool,
+    collapsed: bool,
+    running: bool,
+    last_tick: Option<Instant>,
+}
+
+impl Default for DockAutoHideAnimState {
+    fn default() -> Self {
+        Self {
+            position: DockPosition::Bottom,
+            current_margin: 6.0,
+            target_margin: 6.0,
+            shown_margin: 6.0,
+            hidden_margin: -110.0,
+            last_applied_margin: 6,
+            target_revealed: true,
+            collapsed: false,
+            running: false,
+            last_tick: None,
+        }
+    }
+}
+
+thread_local! {
+    static DOCK_AUTO_HIDE_ANIM: RefCell<DockAutoHideAnimState> =
+        RefCell::new(DockAutoHideAnimState::default());
+    static DOCK_AUTO_HIDE_HIDE_GEN: Cell<u64> = const { Cell::new(0) };
+}
+
+fn dock_auto_hide_layer_edge(position: DockPosition) -> Edge {
+    match position {
+        DockPosition::Bottom => Edge::Bottom,
+        DockPosition::Left => Edge::Left,
+        DockPosition::Right => Edge::Right,
+    }
+}
+
+fn dock_auto_hide_hidden_margin(cfg: &DockConfig) -> f64 {
+    let cross = dock_bar_cross_size(cfg);
+    -((cross + cfg.floating_gap as i32 + DOCK_AUTO_HIDE_SHADOW_CLEARANCE_PX) as f64)
+}
+
+fn step_dock_auto_hide_margin(current: f64, target: f64, dt_secs: f64, speed: f64) -> f64 {
+    let diff = target - current;
+    if diff.abs() <= DOCK_AUTO_HIDE_EPSILON_PX {
+        return target;
+    }
+    let alpha = 1.0 - (-dt_secs.clamp(0.004, 0.05) * speed).exp();
+    let next = current + diff * alpha;
+    if (target - next).abs() <= DOCK_AUTO_HIDE_EPSILON_PX {
+        target
+    } else {
+        next
+    }
+}
+
+fn dock_auto_hide_opacity(current_margin: f64, shown_margin: f64, hidden_margin: f64) -> f64 {
+    let span = (shown_margin - hidden_margin).max(1.0);
+    let progress = ((current_margin - hidden_margin) / span).clamp(0.0, 1.0);
+    if progress >= 0.22 {
+        1.0
+    } else {
+        (progress / 0.22).clamp(0.0, 1.0)
+    }
+}
+
+fn collapse_dock_hidden_surface(refs: &DockLayoutRefs) {
+    refs.dock_bar.set_visible(false);
+    refs.magnification_headroom.set_visible(false);
+    refs.window.set_opacity(0.0);
+    update_dock_surface_input_region(&refs.window, false, 1, 1);
+    refs.window.set_default_size(1, 1);
+    refs.window.queue_resize();
+}
+
+fn ensure_dock_auto_hide_animation_loop(refs: &Rc<DockLayoutRefs>) {
+    let should_start = DOCK_AUTO_HIDE_ANIM.with(|cell| {
+        let mut st = cell.borrow_mut();
+        if st.running {
+            false
+        } else {
+            st.running = true;
+            st.last_tick = Some(Instant::now());
+            true
+        }
+    });
+    if !should_start {
+        return;
+    }
+
+    let refs_loop = refs.clone();
+    glib::timeout_add_local(Duration::from_millis(16), move || {
+        let now = Instant::now();
+        let supported = gtk4_layer_shell::is_supported();
+        let mut apply_margin: Option<(Edge, i32)> = None;
+        let mut apply_opacity: Option<f64> = None;
+        let mut finish_revealed = false;
+        let mut finish_collapsed = false;
+        let mut keep_running = false;
+
+        DOCK_AUTO_HIDE_ANIM.with(|cell| {
+            let mut st = cell.borrow_mut();
+            if !st.running {
+                return;
+            }
+            let prev = st.last_tick.replace(now).unwrap_or(now);
+            let dt = now
+                .saturating_duration_since(prev)
+                .as_secs_f64()
+                .clamp(0.004, 0.05);
+            let speed = if st.target_revealed {
+                DOCK_AUTO_HIDE_ANIM_SPEED_IN
+            } else {
+                DOCK_AUTO_HIDE_ANIM_SPEED_OUT
+            };
+            st.current_margin =
+                step_dock_auto_hide_margin(st.current_margin, st.target_margin, dt, speed);
+            let desired_margin = st.current_margin.round() as i32;
+            if supported && desired_margin != st.last_applied_margin {
+                st.last_applied_margin = desired_margin;
+                apply_margin = Some((dock_auto_hide_layer_edge(st.position), desired_margin));
+            }
+            let settled = (st.current_margin - st.target_margin).abs() <= DOCK_AUTO_HIDE_EPSILON_PX;
+            if settled {
+                st.current_margin = st.target_margin;
+                let final_margin = st.target_margin.round() as i32;
+                if supported && final_margin != st.last_applied_margin {
+                    st.last_applied_margin = final_margin;
+                    apply_margin = Some((dock_auto_hide_layer_edge(st.position), final_margin));
+                }
+                st.running = false;
+                st.last_tick = None;
+                if st.target_revealed {
+                    st.collapsed = false;
+                    apply_opacity = Some(1.0);
+                    finish_revealed = true;
+                } else {
+                    st.collapsed = true;
+                    apply_opacity = Some(0.0);
+                    finish_collapsed = true;
+                }
+            } else {
+                apply_opacity = Some(dock_auto_hide_opacity(
+                    st.current_margin,
+                    st.shown_margin,
+                    st.hidden_margin,
+                ));
+                keep_running = true;
+            }
+        });
+
+        if let Some((edge, margin)) = apply_margin {
+            refs_loop.window.set_margin(edge, margin);
+        }
+        if let Some(opacity) = apply_opacity {
+            refs_loop.window.set_opacity(opacity);
+        }
+        if finish_revealed {
+            queue_dock_resize_mode(
+                &refs_loop.window,
+                &refs_loop.dock_root,
+                &refs_loop.dock_bar,
+                true,
+            );
+        } else if finish_collapsed {
+            collapse_dock_hidden_surface(&refs_loop);
+        }
+
+        if keep_running {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+fn set_dock_auto_hide_visibility(
+    refs: &Rc<DockLayoutRefs>,
+    cfg: &DockConfig,
+    target_revealed: bool,
+) {
+    if target_revealed {
+        DOCK_AUTO_HIDE_HIDE_GEN.with(|g| g.set(g.get().wrapping_add(1)));
+    }
+    let shown_margin = cfg.floating_gap as f64;
+    let hidden_margin = dock_auto_hide_hidden_margin(cfg);
+    let edge = dock_auto_hide_layer_edge(cfg.position);
+    let supported = gtk4_layer_shell::is_supported();
+
+    enum Transition {
+        Noop,
+        ExpandAndAnimate(i32),
+        Animate,
+    }
+
+    let transition = DOCK_AUTO_HIDE_ANIM.with(|cell| {
+        let mut st = cell.borrow_mut();
+        st.position = cfg.position;
+        st.shown_margin = shown_margin;
+        st.hidden_margin = hidden_margin;
+        if target_revealed {
+            st.target_revealed = true;
+            st.target_margin = shown_margin;
+            if st.collapsed || !refs.dock_bar.is_visible() {
+                st.collapsed = false;
+                st.current_margin = hidden_margin;
+                st.last_applied_margin = hidden_margin.round() as i32;
+                Transition::ExpandAndAnimate(st.last_applied_margin)
+            } else if (st.current_margin - shown_margin).abs() > DOCK_AUTO_HIDE_EPSILON_PX {
+                Transition::Animate
+            } else {
+                Transition::Noop
+            }
+        } else {
+            st.target_revealed = false;
+            st.target_margin = hidden_margin;
+            if st.collapsed && !refs.dock_bar.is_visible() {
+                Transition::Noop
+            } else {
+                Transition::Animate
+            }
+        }
+    });
+
+    match transition {
+        Transition::Noop => {}
+        Transition::ExpandAndAnimate(start_margin) => {
+            if supported {
+                refs.window.set_margin(edge, start_margin);
+            }
+            refs.magnification_headroom.set_visible(true);
+            refs.dock_bar.set_visible(true);
+            refs.window.set_opacity(0.0);
+            queue_dock_resize_mode(&refs.window, &refs.dock_root, &refs.dock_bar, true);
+            ensure_dock_auto_hide_animation_loop(refs);
+        }
+        Transition::Animate => {
+            ensure_dock_auto_hide_animation_loop(refs);
+        }
+    }
+}
+
 fn apply_dock_layout_config(
-    refs: &DockLayoutRefs,
+    refs: &Rc<DockLayoutRefs>,
     cfg: &DockConfig,
     auto_hide_revealed: bool,
     has_minimized_windows: bool,
+    animate_visibility: bool,
 ) {
     let is_horizontal = cfg.position == DockPosition::Bottom;
     let is_revealed = !cfg.auto_hide || auto_hide_revealed;
@@ -573,7 +828,8 @@ fn apply_dock_layout_config(
 
     DOCK_CURRENT_POSITION.set(cfg.position);
     apply_dock_scale_css(cfg);
-    refs.dock_corner_radius.set(cfg.dock_corner_radius() as f64);
+    let (r_top, r_bot) = cfg.dock_corner_radii();
+    refs.dock_corner_radii.set((r_top as f64, r_bot as f64));
     refs.dock_highlights.queue_draw();
 
     if gtk4_layer_shell::is_supported() {
@@ -653,7 +909,7 @@ fn apply_dock_layout_config(
                 .reorder_child_after(&refs.edge_sensor, Some(&refs.dock_bar));
         }
     }
-    refs.magnification_headroom.set_visible(is_revealed);
+    refs.magnification_headroom.set_visible(is_revealed || animate_visibility);
 
     match cfg.position {
         DockPosition::Bottom => {
@@ -794,20 +1050,85 @@ fn apply_dock_layout_config(
 
     sync_all_dock_items_geometry(refs, cfg.position);
 
-    refs.dock_bar.set_visible(is_revealed);
     refs.edge_sensor.set_size_request(0, 0);
     refs.edge_sensor.set_visible(false);
-    refs.window.set_opacity(if is_revealed { 1.0 } else { 0.0 });
 
-    if is_revealed {
-        queue_dock_resize_mode(&refs.window, &refs.dock_root, &refs.dock_bar, true);
-    } else {
-        if let Some(surface) = refs.window.surface() {
-            let empty = gtk4::cairo::Region::create();
-            surface.set_input_region(&empty);
+    let shown_margin = cfg.floating_gap as f64;
+    let hidden_margin = dock_auto_hide_hidden_margin(cfg);
+    if animate_visibility {
+        // Preservar visibilidad actual y deslizar suavemente hacia el nuevo estado
+        let currently_collapsed = DOCK_AUTO_HIDE_ANIM.with(|cell| cell.borrow().collapsed);
+        if is_revealed && !currently_collapsed {
+            refs.magnification_headroom.set_visible(true);
+            refs.dock_bar.set_visible(true);
+            refs.window.set_opacity(1.0);
+            DOCK_AUTO_HIDE_ANIM.with(|cell| {
+                let mut st = cell.borrow_mut();
+                st.position = cfg.position;
+                st.shown_margin = shown_margin;
+                st.hidden_margin = hidden_margin;
+                st.current_margin = shown_margin;
+                st.target_margin = shown_margin;
+                st.last_applied_margin = shown_margin.round() as i32;
+                st.target_revealed = true;
+                st.collapsed = false;
+                st.running = false;
+                st.last_tick = None;
+            });
+            queue_dock_resize_mode(&refs.window, &refs.dock_root, &refs.dock_bar, true);
+        } else {
+            // Restaurar el margen actual antes de iniciar el deslizamiento para evitar saltos
+            let current_edge_margin = DOCK_AUTO_HIDE_ANIM.with(|cell| {
+                let st = cell.borrow();
+                if st.position == cfg.position {
+                    st.current_margin.round() as i32
+                } else if is_revealed {
+                    shown_margin.round() as i32
+                } else {
+                    hidden_margin.round() as i32
+                }
+            });
+            if gtk4_layer_shell::is_supported() {
+                refs.window
+                    .set_margin(dock_auto_hide_layer_edge(cfg.position), current_edge_margin);
+            }
+            set_dock_auto_hide_visibility(refs, cfg, is_revealed);
         }
-        refs.window.set_default_size(1, 1);
-        refs.window.queue_resize();
+    } else {
+        DOCK_AUTO_HIDE_ANIM.with(|cell| {
+            let mut st = cell.borrow_mut();
+            st.position = cfg.position;
+            st.shown_margin = shown_margin;
+            st.hidden_margin = hidden_margin;
+            st.target_revealed = is_revealed;
+            st.running = false;
+            st.last_tick = None;
+            if is_revealed {
+                st.current_margin = shown_margin;
+                st.target_margin = shown_margin;
+                st.last_applied_margin = shown_margin.round() as i32;
+                st.collapsed = false;
+            } else {
+                st.current_margin = hidden_margin;
+                st.target_margin = hidden_margin;
+                st.last_applied_margin = hidden_margin.round() as i32;
+                st.collapsed = true;
+            }
+        });
+        if is_revealed {
+            refs.magnification_headroom.set_visible(true);
+            refs.dock_bar.set_visible(true);
+            refs.window.set_opacity(1.0);
+            queue_dock_resize_mode(&refs.window, &refs.dock_root, &refs.dock_bar, true);
+        } else {
+            if gtk4_layer_shell::is_supported() {
+                refs.window.set_margin(
+                    dock_auto_hide_layer_edge(cfg.position),
+                    hidden_margin.round() as i32,
+                );
+            }
+            collapse_dock_hidden_surface(refs);
+        }
     }
 }
 
@@ -1144,8 +1465,13 @@ fn apply_dock_scale_css(cfg: &DockConfig) {
             "2px 0px",
         ),
     };
+    let max_dock_r = (dock_bar_cross_size(cfg) as f32 * 0.5).max(0.0);
+    let (r_top_raw, r_bot_raw) = cfg.dock_corner_radii();
+    let r_top = r_top_raw.min(max_dock_r);
+    let r_bot = r_bot_raw.min(max_dock_r);
     let css = format!(
-        ".dock-items {{ padding: {items_pad}; }}\n\
+        ".dock-container {{ border-radius: {r_top:.1}px {r_top:.1}px {r_bot:.1}px {r_bot:.1}px; }}\n\
+         .dock-items {{ padding: {items_pad}; }}\n\
          .dock-item-box {{ padding: 0px; }}\n\
          .dock-item-btn {{ padding: 0px; border-radius: {btn_radius}px; }}\n\
          .dock-separator-hit {{ {sep_hit_rule} }}\n\
@@ -2406,12 +2732,22 @@ fn schedule_auto_hide_check(
     min_cache_check: Rc<RefCell<Vec<malus_de_common::ipc::MinimizedWindowInfo>>>,
     dock_content_check: GtkBox,
 ) {
+    let my_gen = DOCK_AUTO_HIDE_HIDE_GEN.with(|g| {
+        let next = g.get().wrapping_add(1);
+        g.set(next);
+        next
+    });
     glib::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
+        if DOCK_AUTO_HIDE_HIDE_GEN.with(Cell::get) != my_gen {
+            return;
+        }
         let cfg = cfg_check.borrow();
         if !cfg.auto_hide || hovered_check.get() || edge_check.get() || !auto_hide_check.get() {
             return;
         }
-        if has_visible_dock_popover(dock_content_check.upcast_ref()) {
+        if DOCK_CONTEXT_MENU_OPEN.get()
+            || has_visible_dock_popover(dock_content_check.upcast_ref())
+        {
             drop(cfg);
             schedule_auto_hide_check(
                 150,
@@ -2426,12 +2762,7 @@ fn schedule_auto_hide_check(
             return;
         }
         auto_hide_check.set(false);
-        apply_dock_layout_config(
-            &layout_check,
-            &cfg,
-            false,
-            !min_cache_check.borrow().is_empty(),
-        );
+        set_dock_auto_hide_visibility(&layout_check, &cfg, false);
     });
 }
 
@@ -2497,7 +2828,7 @@ fn draw_dock_edge_highlights(
     context: &gtk4::cairo::Context,
     width: i32,
     height: i32,
-    corner_radius: f64,
+    corner_radii: (f64, f64),
     position: DockPosition,
 ) {
     if width <= 4 || height <= 4 {
@@ -2507,12 +2838,14 @@ fn draw_dock_edge_highlights(
     let w = width as f64;
     let h = height as f64;
     let exponent = malus_de_common::config::DOCK_SQUIRCLE_EXPONENT as f64;
-    let effective_radius = corner_radius.min(w * 0.5).min(h * 0.5);
+    let max_r = (w * 0.5).min(h * 0.5);
+    let r_top = corner_radii.0.clamp(0.0, max_r);
+    let r_bot = corner_radii.1.clamp(0.0, max_r);
     let is_dark = malus_de_common::config::is_dark_mode_active();
     let reduce_transparency = malus_de_common::config::load_reduce_transparency();
 
     let _ = context.save();
-    squircle_path_with_exponent(context, 0.0, 0.0, w, h, effective_radius, exponent);
+    squircle_path_with_top_bottom_radii(context, 0.0, 0.0, w, h, r_top, r_bot, exponent);
     let _ = context.clip();
 
     // 1. Velo interior muy sutil en los bordes largos para profundidad de cristal
@@ -2569,13 +2902,24 @@ fn draw_dock_edge_highlights(
         if w <= inset * 2.0 + 2.0 || h <= inset * 2.0 + 2.0 {
             continue;
         }
-        squircle_path_with_exponent(
+        let inset_r_top = if r_top > 0.5 {
+            (r_top - inset).max(0.0)
+        } else {
+            0.0
+        };
+        let inset_r_bot = if r_bot > 0.5 {
+            (r_bot - inset).max(0.0)
+        } else {
+            0.0
+        };
+        squircle_path_with_top_bottom_radii(
             context,
             inset,
             inset,
             w - inset * 2.0,
             h - inset * 2.0,
-            (effective_radius - inset).max(1.0),
+            inset_r_top,
+            inset_r_bot,
             exponent,
         );
         let grad = match position {
@@ -3288,19 +3632,20 @@ fn build_dock_ui(app: &Application) {
         .build();
     dock_bg_box.set_overflow(gtk4::Overflow::Visible);
 
-    let dock_corner_radius = Rc::new(Cell::new(initial_cfg.dock_corner_radius() as f64));
+    let (init_r_top, init_r_bot) = initial_cfg.dock_corner_radii();
+    let dock_corner_radii = Rc::new(Cell::new((init_r_top as f64, init_r_bot as f64)));
     let highlights = DrawingArea::new();
     highlights.set_can_target(false);
     highlights.set_hexpand(true);
     highlights.set_vexpand(true);
     {
-        let radius_draw = dock_corner_radius.clone();
+        let radii_draw = dock_corner_radii.clone();
         highlights.set_draw_func(move |_, context, width, height| {
             draw_dock_edge_highlights(
                 context,
                 width,
                 height,
-                radius_draw.get(),
+                radii_draw.get(),
                 DOCK_CURRENT_POSITION.get(),
             );
         });
@@ -3408,8 +3753,8 @@ fn build_dock_ui(app: &Application) {
     dock_root.append(&edge_sensor);
 
     let dock_hovered = Rc::new(Cell::new(false));
-    let dock_edge_active = Rc::new(Cell::new(false));
-    let auto_hide_revealed = Rc::new(Cell::new(!initial_cfg.auto_hide));
+    let dock_edge_active = Rc::new(Cell::new(true));
+    let auto_hide_revealed = Rc::new(Cell::new(true));
     let icon_size_animations = Rc::new(RefCell::new(Vec::<IconSizeAnimation>::new()));
     let icon_size_animation_running = Rc::new(Cell::new(false));
     let layout_refs = Rc::new(DockLayoutRefs {
@@ -3428,12 +3773,13 @@ fn build_dock_ui(app: &Application) {
         minimized_box: minimized_box.clone(),
         dock_highlights: highlights.clone(),
         trash_widget: trash_widget.clone(),
-        dock_corner_radius,
+        dock_corner_radii,
     });
     apply_dock_layout_config(
         &layout_refs,
         &initial_cfg,
         auto_hide_revealed.get(),
+        false,
         false,
     );
 
@@ -3678,11 +4024,14 @@ fn build_dock_ui(app: &Application) {
                     auto_hide_mon.set(hovered_mon.get() || edge_mon.get());
                 }
                 let min_to_icon = new_cfg.minimize_to_app_icon;
+                let animate_ah = old_cfg.position == new_cfg.position
+                    && old_cfg.auto_hide != new_cfg.auto_hide;
                 apply_dock_layout_config(
                     &layout_mon,
                     &new_cfg,
                     auto_hide_mon.get(),
                     !min_cache_mon.borrow().is_empty(),
+                    animate_ah,
                 );
                 if old_cfg.position != new_cfg.position {
                     anims_mon.borrow_mut().clear();
@@ -3797,7 +4146,6 @@ fn build_dock_ui(app: &Application) {
         let leave_gen_ptr = leave_gen.clone();
         let auto_hide_ptr = auto_hide_revealed.clone();
         let layout_ptr = layout_refs.clone();
-        let min_cache_ptr = minimized_cache.clone();
         let cfg_ptr = dock_config.clone();
         let apps_box_ptr = apps_box.clone();
         let recent_rev_ptr = recent_apps_revealer.clone();
@@ -3818,12 +4166,7 @@ fn build_dock_ui(app: &Application) {
             let cfg = cfg_ptr.borrow();
             if cfg.auto_hide && !auto_hide_ptr.get() {
                 auto_hide_ptr.set(true);
-                apply_dock_layout_config(
-                    &layout_ptr,
-                    &cfg,
-                    true,
-                    !min_cache_ptr.borrow().is_empty(),
-                );
+                set_dock_auto_hide_visibility(&layout_ptr, &cfg, true);
             }
             if DOCK_CONTEXT_MENU_OPEN.get() {
                 return;
@@ -4148,17 +4491,14 @@ fn build_dock_ui(app: &Application) {
                     edge_ipc.set(active);
                     let cfg = cfg_ipc.borrow();
                     if cfg.auto_hide {
-                        if active && !auto_hide_ipc.get() {
-                            auto_hide_ipc.set(true);
-                            apply_dock_layout_config(
-                                &layout_ipc,
-                                &cfg,
-                                true,
-                                !minimized_ipc.borrow().is_empty(),
-                            );
-                        } else if !active && auto_hide_ipc.get() && !hovered_ipc.get() {
+                        if active {
+                            if !auto_hide_ipc.get() {
+                                auto_hide_ipc.set(true);
+                            }
+                            set_dock_auto_hide_visibility(&layout_ipc, &cfg, true);
+                        } else if auto_hide_ipc.get() && !hovered_ipc.get() {
                             schedule_auto_hide_check(
-                                260,
+                                220,
                                 hovered_ipc.clone(),
                                 edge_ipc.clone(),
                                 auto_hide_ipc.clone(),
@@ -4170,11 +4510,21 @@ fn build_dock_ui(app: &Application) {
                         }
                     }
                 }
-                IpcMessage::ActiveAppChanged { app_id, title, .. } => {
+                IpcMessage::ActiveAppChanged {
+                    app_id,
+                    title,
+                    window_id,
+                } => {
+                    ACTIVE_WINDOW_ID.with(|cell| cell.set(window_id));
                     let mut active_app = active_app_ipc.borrow_mut();
                     active_app.clear();
                     active_app.extend(app_id.into_iter().chain(title));
                     progress::notify_active_app_changed(&active_app);
+                }
+                IpcMessage::OpenWindowsChanged { windows } => {
+                    OPEN_WINDOWS_CACHE.with(|cell| {
+                        *cell.borrow_mut() = windows;
+                    });
                 }
                 IpcMessage::RunningAppsChanged { running_apps } => {
                     let prev_apps = cache_ipc.borrow().clone();
@@ -4303,10 +4653,18 @@ fn build_dock_ui(app: &Application) {
                         cmp_old.blur_enabled = new_cfg.blur_enabled;
                         cmp_old.refraction_enabled = new_cfg.refraction_enabled;
                         cmp_old.refraction_intensity = new_cfg.refraction_intensity;
+                        cmp_old.corner_radius_top = new_cfg.corner_radius_top;
+                        cmp_old.corner_radius_bottom = new_cfg.corner_radius_bottom;
                         cmp_old == new_cfg
                     };
                     if only_visual_effect_changed {
+                        let (r_top, r_bot) = new_cfg.dock_corner_radii();
+                        layout_ipc
+                            .dock_corner_radii
+                            .set((r_top as f64, r_bot as f64));
+                        apply_dock_scale_css(&new_cfg);
                         *cfg_ipc.borrow_mut() = new_cfg;
+                        layout_ipc.dock_highlights.queue_draw();
                         dock_bar_ref.queue_draw();
                         dock_root_ref.queue_draw();
                         win_ref.queue_draw();
@@ -4324,9 +4682,16 @@ fn build_dock_ui(app: &Application) {
                     }
                     let has_min = !minimized_ipc.borrow().is_empty();
                     let position_changed = old_cfg.position != new_cfg.position;
+                    let animate_ah = !position_changed && old_cfg.auto_hide != new_cfg.auto_hide;
                     let new_pos = new_cfg.position;
                     let min_to_icon = new_cfg.minimize_to_app_icon;
-                    apply_dock_layout_config(&layout_ipc, &new_cfg, auto_hide_ipc.get(), has_min);
+                    apply_dock_layout_config(
+                        &layout_ipc,
+                        &new_cfg,
+                        auto_hide_ipc.get(),
+                        has_min,
+                        animate_ah,
+                    );
                     if position_changed {
                         anims_ipc.borrow_mut().clear();
                     }
@@ -5966,6 +6331,9 @@ const MAX_VISIBLE_RECENT_APPS: usize = 3;
 
 thread_local! {
     static RECENT_UNPINNED_APPS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static OPEN_WINDOWS_CACHE: RefCell<Vec<malus_de_common::ipc::AppSwitcherItem>> =
+        const { RefCell::new(Vec::new()) };
+    static ACTIVE_WINDOW_ID: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 fn resolve_dock_app_config(identifier: &str) -> DockAppConfig {
@@ -7116,6 +7484,72 @@ fn squircle_path(context: &gtk4::cairo::Context, width: f64, height: f64, radius
     squircle_path_with_exponent(context, 0.0, 0.0, width, height, radius, SQUIRCLE_EXPONENT);
 }
 
+fn squircle_path_with_top_bottom_radii(
+    context: &gtk4::cairo::Context,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius_top: f64,
+    radius_bottom: f64,
+    exponent: f64,
+) {
+    let max_r = (width / 2.0).min(height / 2.0);
+    let r_top = radius_top.clamp(0.0, max_r);
+    let r_bot = radius_bottom.clamp(0.0, max_r);
+    let power = 2.0 / exponent;
+    let quarter_turn = std::f64::consts::FRAC_PI_2;
+    let segments = SQUIRCLE_SEGMENTS.max(36);
+
+    context.new_sub_path();
+    context.move_to(x + r_top, y);
+    context.line_to(x + width - r_top, y);
+
+    if r_top > 0.5 {
+        for step in 1..=segments {
+            let angle = quarter_turn * step as f64 / segments as f64;
+            context.line_to(
+                x + width - r_top + r_top * angle.sin().powf(power),
+                y + r_top - r_top * angle.cos().powf(power),
+            );
+        }
+    }
+    context.line_to(x + width, y + height - r_bot);
+
+    if r_bot > 0.5 {
+        for step in 1..=segments {
+            let angle = quarter_turn * step as f64 / segments as f64;
+            context.line_to(
+                x + width - r_bot + r_bot * angle.cos().powf(power),
+                y + height - r_bot + r_bot * angle.sin().powf(power),
+            );
+        }
+    }
+    context.line_to(x + r_bot, y + height);
+
+    if r_bot > 0.5 {
+        for step in 1..=segments {
+            let angle = quarter_turn * step as f64 / segments as f64;
+            context.line_to(
+                x + r_bot - r_bot * angle.sin().powf(power),
+                y + height - r_bot + r_bot * angle.cos().powf(power),
+            );
+        }
+    }
+    context.line_to(x, y + r_top);
+
+    if r_top > 0.5 {
+        for step in 1..=segments {
+            let angle = quarter_turn * step as f64 / segments as f64;
+            context.line_to(
+                x + r_top - r_top * angle.cos().powf(power),
+                y + r_top - r_top * angle.sin().powf(power),
+            );
+        }
+    }
+    context.close_path();
+}
+
 fn squircle_path_with_exponent(
     context: &gtk4::cairo::Context,
     x: f64,
@@ -8170,6 +8604,230 @@ fn append_dock_menu_separator(menu_box: &GtkBox) {
     menu_box.append(&sep);
 }
 
+fn should_app_icon_accept_dropped_paths(paths: &[PathBuf]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let all_desktop = paths.iter().all(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("desktop"))
+    });
+    !all_desktop
+}
+
+fn open_files_with_dock_app(app_cfg: &DockAppConfig, paths: &[PathBuf]) -> bool {
+    if !should_app_icon_accept_dropped_paths(paths) {
+        return false;
+    }
+    let string_args: Vec<String> = paths
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let arg_refs: Vec<&str> = string_args.iter().map(String::as_str).collect();
+    info!(
+        "📂 Abriendo {} archivo(s) con {} (`{}`)",
+        arg_refs.len(),
+        app_cfg.name,
+        app_cfg.command
+    );
+    spawn_dock_app(&app_cfg.name, &app_cfg.command, &arg_refs);
+    true
+}
+
+fn autostart_slug_for_app(app_cfg: &DockAppConfig) -> String {
+    let raw = app_cfg
+        .matchers
+        .first()
+        .map(String::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            split_command_args(&app_cfg.command)
+                .into_iter()
+                .next()
+                .and_then(|exe| {
+                    Path::new(&exe)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                })
+                .map(|_| app_cfg.name.as_str())
+        })
+        .unwrap_or(app_cfg.name.as_str());
+    let mut slug = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "app".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn default_autostart_dir() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.trim().is_empty() {
+            return PathBuf::from(xdg).join("autostart");
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    PathBuf::from(home).join(".config").join("autostart")
+}
+
+fn autostart_desktop_path_in_dir(autostart_dir: &Path, app_cfg: &DockAppConfig) -> PathBuf {
+    let slug = autostart_slug_for_app(app_cfg);
+    autostart_dir.join(format!("malus-dock-{slug}.desktop"))
+}
+
+fn is_app_open_at_login_in_dir(autostart_dir: &Path, app_cfg: &DockAppConfig) -> bool {
+    autostart_desktop_path_in_dir(autostart_dir, app_cfg).is_file()
+}
+
+fn set_app_open_at_login_in_dir(
+    autostart_dir: &Path,
+    app_cfg: &DockAppConfig,
+    enabled: bool,
+) -> std::io::Result<()> {
+    let path = autostart_desktop_path_in_dir(autostart_dir, app_cfg);
+    if !enabled {
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+        }
+        return Ok(());
+    }
+    std::fs::create_dir_all(autostart_dir)?;
+    let icon_name = resolve_dock_app_icon_name(app_cfg);
+    let content = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nIcon={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-Malus-Dock-Autostart=true\n",
+        app_cfg.name.replace('\n', " "),
+        app_cfg.command.replace('\n', " "),
+        icon_name.replace('\n', " "),
+    );
+    std::fs::write(&path, content)
+}
+
+fn is_app_open_at_login(app_cfg: &DockAppConfig) -> bool {
+    is_app_open_at_login_in_dir(&default_autostart_dir(), app_cfg)
+}
+
+fn set_app_open_at_login(app_cfg: &DockAppConfig, enabled: bool) -> std::io::Result<()> {
+    set_app_open_at_login_in_dir(&default_autostart_dir(), app_cfg, enabled)
+}
+
+fn resolve_app_show_in_branches_dir(app_cfg: &DockAppConfig) -> PathBuf {
+    let mut id_candidates: Vec<String> = Vec::new();
+    for matcher in &app_cfg.matchers {
+        let trimmed = matcher.trim();
+        if !trimmed.is_empty() {
+            id_candidates.push(format!("{trimmed}.desktop"));
+            id_candidates.push(format!("{}.desktop", trimmed.to_ascii_lowercase()));
+        }
+    }
+    if !app_cfg.icon.trim().is_empty() && !app_cfg.icon.starts_with('/') {
+        id_candidates.push(format!("{}.desktop", app_cfg.icon.trim()));
+    }
+    for cand in &id_candidates {
+        if let Some(info) = gtk4::gio::DesktopAppInfo::new(cand) {
+            if let Some(file) = info.filename() {
+                if let Some(parent) = file.parent() {
+                    if parent.is_dir() {
+                        return parent.to_path_buf();
+                    }
+                }
+            }
+        }
+    }
+
+    let parts = split_command_args(&app_cfg.command);
+    if let Some((exe, _)) = parts.split_first() {
+        let exe_path = Path::new(exe);
+        if exe_path.is_absolute() && exe_path.exists() {
+            if let Some(parent) = exe_path.parent() {
+                return parent.to_path_buf();
+            }
+        }
+        if let Ok(path_var) = std::env::var("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                let cand = dir.join(exe);
+                if cand.is_file() {
+                    return dir;
+                }
+            }
+        }
+    }
+
+    let apps_dir = PathBuf::from("/usr/share/applications");
+    if apps_dir.is_dir() {
+        apps_dir
+    } else {
+        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".to_string()))
+    }
+}
+
+fn open_windows_for_dock_app(
+    app_cfg: &DockAppConfig,
+    minimized_cache: &Rc<RefCell<Vec<malus_de_common::ipc::MinimizedWindowInfo>>>,
+) -> Vec<malus_de_common::ipc::AppSwitcherItem> {
+    let mut windows: Vec<malus_de_common::ipc::AppSwitcherItem> = OPEN_WINDOWS_CACHE.with(|cell| {
+        cell.borrow()
+            .iter()
+            .filter(|w| {
+                matches_dock_app(&app_cfg.matchers, &app_cfg.name, &w.app_id)
+                    || matches_dock_app(&app_cfg.matchers, &app_cfg.name, &w.title)
+            })
+            .cloned()
+            .collect()
+    });
+
+    for min in minimized_cache.borrow().iter() {
+        if window_matches_app(&app_cfg.matchers, &app_cfg.name, min)
+            && !windows.iter().any(|w| w.window_id == min.window_id)
+        {
+            windows.push(malus_de_common::ipc::AppSwitcherItem {
+                window_id: min.window_id,
+                app_id: min.app_id.clone(),
+                title: min.title.clone(),
+                icon_name: None,
+                is_minimized: true,
+            });
+        }
+    }
+    windows
+}
+
+fn resolve_app_ipc_target_id(
+    app_cfg: &DockAppConfig,
+    running_cache: &Rc<RefCell<Vec<String>>>,
+) -> String {
+    if let Some(running) =
+        find_matching_running_app(&running_cache.borrow(), &app_cfg.matchers, &app_cfg.name)
+    {
+        return running;
+    }
+    if let Some(open_id) = OPEN_WINDOWS_CACHE.with(|cell| {
+        cell.borrow()
+            .iter()
+            .find(|w| {
+                matches_dock_app(&app_cfg.matchers, &app_cfg.name, &w.app_id)
+                    || matches_dock_app(&app_cfg.matchers, &app_cfg.name, &w.title)
+            })
+            .map(|w| w.app_id.clone())
+    }) {
+        return open_id;
+    }
+    app_cfg
+        .matchers
+        .first()
+        .cloned()
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| app_cfg.name.clone())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn populate_branches_dock_menu_box(
     menu_box: &GtkBox,
@@ -8181,26 +8839,34 @@ fn populate_branches_dock_menu_box(
 ) {
     menu_box.set_size_request(224, -1);
 
-    // 1. Ventanas minimizadas de Branches (solo si hay ventanas minimizadas, sin duplicar Recientes)
-    let app_minimized: Vec<malus_de_common::ipc::MinimizedWindowInfo> = minimized_cache
-        .borrow()
-        .iter()
-        .filter(|w| window_matches_app(&app_cfg.matchers, &app_cfg.name, w))
-        .cloned()
-        .collect();
-    if !app_minimized.is_empty() {
-        for win in &app_minimized {
+    // 1. Ventanas abiertas y minimizadas de Branches
+    let app_windows = open_windows_for_dock_app(app_cfg, minimized_cache);
+    let active_win_id = ACTIVE_WINDOW_ID.with(Cell::get);
+    if !app_windows.is_empty() {
+        for win in &app_windows {
             let title = if win.title.trim().is_empty() {
                 t("dock.branches_recents").to_string()
             } else {
                 win.title.clone()
             };
-            let btn_win = make_dock_menu_button_with_gutter(Some("◇"), &title, false, true);
+            let glyph = if win.is_minimized {
+                Some("◇")
+            } else if active_win_id == Some(win.window_id) {
+                Some("✓")
+            } else {
+                None
+            };
+            let btn_win = make_dock_menu_button_with_gutter(glyph, &title, false, true);
             let p_win = popover.clone();
             let win_id = win.window_id;
+            let is_min = win.is_minimized;
             btn_win.connect_clicked(move |_| {
                 p_win.popdown();
-                let _ = send_ipc_message(&IpcMessage::AnimateRestore { window_id: win_id });
+                if is_min {
+                    let _ = send_ipc_message(&IpcMessage::AnimateRestore { window_id: win_id });
+                } else {
+                    let _ = send_ipc_message(&IpcMessage::SwitchToWindow { window_id: win_id });
+                }
             });
             menu_box.append(&btn_win);
         }
@@ -8262,7 +8928,11 @@ fn populate_branches_dock_menu_box(
     );
     {
         let p = popover.clone();
-        let min_ids: Vec<u64> = app_minimized.iter().map(|w| w.window_id).collect();
+        let min_ids: Vec<u64> = app_windows
+            .iter()
+            .filter(|w| w.is_minimized)
+            .map(|w| w.window_id)
+            .collect();
         let act = activate_or_spawn.clone();
         btn_show_all.connect_clicked(move |_| {
             p.popdown();
@@ -8293,16 +8963,24 @@ fn populate_branches_dock_menu_box(
 fn populate_dock_app_menu_box(
     menu_box: &GtkBox,
     popover: &Popover,
+    active_submenus: &Rc<RefCell<Vec<Popover>>>,
     app_cfg: &DockAppConfig,
     is_pinned: bool,
     idx: usize,
     total_pinned: usize,
     is_running: bool,
     activate_or_spawn: &Rc<dyn Fn()>,
+    running_cache: &Rc<RefCell<Vec<String>>>,
     minimized_cache: &Rc<RefCell<Vec<malus_de_common::ipc::MinimizedWindowInfo>>>,
     dock_config: &Rc<RefCell<DockConfig>>,
     on_refresh: &Rc<dyn Fn()>,
 ) {
+    for sub in active_submenus.borrow_mut().drain(..) {
+        if sub.is_visible() {
+            sub.popdown();
+        }
+        sub.unparent();
+    }
     while let Some(child) = menu_box.first_child() {
         menu_box.remove(&child);
     }
@@ -8319,7 +8997,64 @@ fn populate_dock_app_menu_box(
         return;
     }
 
-    // 1. Acción Abrir / Traer al frente
+    let close_all_submenus: Rc<dyn Fn(Option<&Popover>)> = {
+        let subs_hide = active_submenus.clone();
+        Rc::new(move |keep: Option<&Popover>| {
+            for sub in subs_hide.borrow().iter() {
+                if keep.is_some_and(|k| k == sub) {
+                    continue;
+                }
+                if sub.is_visible() {
+                    sub.popdown();
+                }
+            }
+        })
+    };
+    let attach_hover_close = |btn: &Button| {
+        let mot = EventControllerMotion::new();
+        let close_s = close_all_submenus.clone();
+        mot.connect_enter(move |_, _, _| close_s(None));
+        btn.add_controller(mot);
+    };
+
+    // 1. Ventanas abiertas y minimizadas de esta app
+    let app_windows = open_windows_for_dock_app(app_cfg, minimized_cache);
+    let active_win_id = ACTIVE_WINDOW_ID.with(Cell::get);
+    if !app_windows.is_empty() {
+        for win in &app_windows {
+            let title = if win.title.trim().is_empty() {
+                dock_app_display_name(app_cfg).to_string()
+            } else {
+                win.title.clone()
+            };
+            let glyph = if win.is_minimized {
+                Some("◇")
+            } else if active_win_id == Some(win.window_id) {
+                Some("✓")
+            } else {
+                None
+            };
+            let btn_win = make_dock_menu_button_with_gutter(glyph, &title, false, true);
+            let p_win = popover.clone();
+            let close_win = close_all_submenus.clone();
+            let win_id = win.window_id;
+            let is_min = win.is_minimized;
+            btn_win.connect_clicked(move |_| {
+                close_win(None);
+                p_win.popdown();
+                if is_min {
+                    let _ = send_ipc_message(&IpcMessage::AnimateRestore { window_id: win_id });
+                } else {
+                    let _ = send_ipc_message(&IpcMessage::SwitchToWindow { window_id: win_id });
+                }
+            });
+            attach_hover_close(&btn_win);
+            menu_box.append(&btn_win);
+        }
+        append_dock_menu_separator(menu_box);
+    }
+
+    // 2. Acción Abrir / Traer al frente + acciones propias de la app
     let btn_open = make_dock_menu_button(
         if is_running {
             t("dock.menu_bring_to_front")
@@ -8328,93 +9063,72 @@ fn populate_dock_app_menu_box(
         },
         false,
     );
-    let p_open = popover.clone();
-    let act_open = activate_or_spawn.clone();
-    btn_open.connect_clicked(move |_| {
-        p_open.popdown();
-        act_open();
-    });
+    {
+        let p_open = popover.clone();
+        let close_open = close_all_submenus.clone();
+        let act_open = activate_or_spawn.clone();
+        btn_open.connect_clicked(move |_| {
+            close_open(None);
+            p_open.popdown();
+            act_open();
+        });
+        attach_hover_close(&btn_open);
+    }
     menu_box.append(&btn_open);
 
     for (label, args) in dock_app_context_actions(app_cfg, is_running) {
         let btn_action = make_dock_menu_button(label, false);
         let p_action = popover.clone();
+        let close_act = close_all_submenus.clone();
         let action_name = app_cfg.name.clone();
         let action_command = app_cfg.command.clone();
         btn_action.connect_clicked(move |_| {
+            close_act(None);
             p_action.popdown();
             spawn_dock_app(&action_name, &action_command, args);
         });
+        attach_hover_close(&btn_action);
         menu_box.append(&btn_action);
     }
 
-    // 2b. Ventanas minimizadas en el icono de la app
-    let app_minimized: Vec<malus_de_common::ipc::MinimizedWindowInfo> = minimized_cache
-        .borrow()
-        .iter()
-        .filter(|w| window_matches_app(&app_cfg.matchers, &app_cfg.name, w))
-        .cloned()
-        .collect();
-    if !app_minimized.is_empty() && dock_config.borrow().minimize_to_app_icon {
-        let sep_min = Separator::new(Orientation::Horizontal);
-        sep_min.add_css_class("popover-separator");
-        menu_box.append(&sep_min);
+    // 3. Submenú «Opciones ›» estilo macOS Tahoe
+    append_dock_menu_separator(menu_box);
 
-        for win in app_minimized {
-            let label_txt = tf("dock.menu_show_window", &[("title", &win.title)]);
-            let btn_win = make_dock_menu_button(&label_txt, false);
-            let p_win = popover.clone();
-            let win_id = win.window_id;
-            btn_win.connect_clicked(move |_| {
-                p_win.popdown();
-                let _ = send_ipc_message(&IpcMessage::AnimateRestore { window_id: win_id });
-            });
-            menu_box.append(&btn_win);
-        }
-    }
+    let sub_side = if DOCK_CURRENT_POSITION.get() == DockPosition::Right {
+        gtk4::PositionType::Left
+    } else {
+        gtk4::PositionType::Right
+    };
+    let sub_offset_x = if sub_side == gtk4::PositionType::Left {
+        14
+    } else {
+        -14
+    };
 
-    // 3. Opciones de anclado / organización
+    let options_btn = make_dock_submenu_trigger_button(t("dock.menu_options"));
+    let options_sub = Popover::builder()
+        .css_classes(["malus-popover-menu"])
+        .has_arrow(false)
+        .autohide(false)
+        .position(sub_side)
+        .build();
+    options_sub.set_offset(sub_offset_x, 0);
+    let options_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(1)
+        .build();
+
+    // 3a. Mantener en el Dock / Eliminar del Dock
     if is_pinned {
-        if idx > 0 {
-            let btn_move_left = make_dock_menu_button(t("dock.menu_move_left"), false);
-            let p_mv_l = popover.clone();
-            let cfg_mv_l = dock_config.clone();
-            let on_rf_mv_l = on_refresh.clone();
-            btn_move_left.connect_clicked(move |_| {
-                p_mv_l.popdown();
-                let mut cfg = cfg_mv_l.borrow_mut();
-                if cfg.move_app(idx, idx - 1) {
-                    let _ = cfg.save();
-                    drop(cfg);
-                    on_rf_mv_l();
-                }
-            });
-            menu_box.append(&btn_move_left);
-        }
-
-        if idx + 1 < total_pinned {
-            let btn_move_right = make_dock_menu_button(t("dock.menu_move_right"), false);
-            let p_mv_r = popover.clone();
-            let cfg_mv_r = dock_config.clone();
-            let on_rf_mv_r = on_refresh.clone();
-            btn_move_right.connect_clicked(move |_| {
-                p_mv_r.popdown();
-                let mut cfg = cfg_mv_r.borrow_mut();
-                if cfg.move_app(idx, idx + 1) {
-                    let _ = cfg.save();
-                    drop(cfg);
-                    on_rf_mv_r();
-                }
-            });
-            menu_box.append(&btn_move_right);
-        }
-
-        let btn_unpin = make_dock_menu_button(t("dock.menu_remove_from_dock"), false);
+        let btn_unpin =
+            make_dock_menu_button_with_gutter(None, t("dock.menu_remove_from_dock"), false, true);
         let p_unpin = popover.clone();
+        let close_u = close_all_submenus.clone();
         let cfg_unpin = dock_config.clone();
         let name_unpin = app_cfg.name.clone();
         let on_rf_unpin = on_refresh.clone();
         btn_unpin.connect_clicked(move |_| {
+            close_u(None);
             p_unpin.popdown();
             let mut cfg = cfg_unpin.borrow_mut();
             if cfg.unpin_app(&name_unpin) {
@@ -8423,14 +9137,17 @@ fn populate_dock_app_menu_box(
                 on_rf_unpin();
             }
         });
-        menu_box.append(&btn_unpin);
+        options_box.append(&btn_unpin);
     } else {
-        let btn_pin = make_dock_menu_button(t("dock.menu_keep_in_dock"), false);
+        let btn_pin =
+            make_dock_menu_button_with_gutter(None, t("dock.menu_keep_in_dock"), false, true);
         let p_pin = popover.clone();
+        let close_p = close_all_submenus.clone();
         let cfg_pin = dock_config.clone();
         let app_to_pin = app_cfg.clone();
         let on_rf_pin = on_refresh.clone();
         btn_pin.connect_clicked(move |_| {
+            close_p(None);
             p_pin.popdown();
             let mut cfg = cfg_pin.borrow_mut();
             if cfg.pin_app(app_to_pin.clone()) {
@@ -8439,33 +9156,179 @@ fn populate_dock_app_menu_box(
                 on_rf_pin();
             }
         });
-        menu_box.append(&btn_pin);
+        options_box.append(&btn_pin);
     }
+
+    // 3b. Abrir al iniciar sesión (XDG autostart)
+    let open_at_login_enabled = is_app_open_at_login(app_cfg);
+    let btn_autostart = make_dock_menu_button_with_gutter(
+        if open_at_login_enabled { Some("✓") } else { None },
+        t("dock.menu_open_at_login"),
+        false,
+        true,
+    );
+    {
+        let p_auto = popover.clone();
+        let close_a = close_all_submenus.clone();
+        let app_auto = app_cfg.clone();
+        let next_enabled = !open_at_login_enabled;
+        btn_autostart.connect_clicked(move |_| {
+            close_a(None);
+            p_auto.popdown();
+            if let Err(err) = set_app_open_at_login(&app_auto, next_enabled) {
+                warn!(
+                    "No se pudo actualizar autostart para {}: {}",
+                    app_auto.name, err
+                );
+            }
+        });
+    }
+    options_box.append(&btn_autostart);
+
+    // 3c. Mostrar en Branches
+    let btn_show_branches =
+        make_dock_menu_button_with_gutter(None, t("dock.menu_show_in_branches"), false, true);
+    {
+        let p_br = popover.clone();
+        let close_b = close_all_submenus.clone();
+        let app_br = app_cfg.clone();
+        btn_show_branches.connect_clicked(move |_| {
+            close_b(None);
+            p_br.popdown();
+            let target_dir = resolve_app_show_in_branches_dir(&app_br);
+            let arg = target_dir.to_string_lossy().into_owned();
+            spawn_dock_app("Branches", "malus-de-branches", &[arg.as_str()]);
+        });
+    }
+    options_box.append(&btn_show_branches);
+
+    // 3d. Reordenar dentro del Dock si está fijada
+    if is_pinned && (idx > 0 || idx + 1 < total_pinned) {
+        append_dock_menu_separator(&options_box);
+        if idx > 0 {
+            let btn_move_left =
+                make_dock_menu_button_with_gutter(None, t("dock.menu_move_left"), false, true);
+            let p_mv_l = popover.clone();
+            let close_l = close_all_submenus.clone();
+            let cfg_mv_l = dock_config.clone();
+            let on_rf_mv_l = on_refresh.clone();
+            btn_move_left.connect_clicked(move |_| {
+                close_l(None);
+                p_mv_l.popdown();
+                let mut cfg = cfg_mv_l.borrow_mut();
+                if cfg.move_app(idx, idx - 1) {
+                    let _ = cfg.save();
+                    drop(cfg);
+                    on_rf_mv_l();
+                }
+            });
+            options_box.append(&btn_move_left);
+        }
+        if idx + 1 < total_pinned {
+            let btn_move_right =
+                make_dock_menu_button_with_gutter(None, t("dock.menu_move_right"), false, true);
+            let p_mv_r = popover.clone();
+            let close_r = close_all_submenus.clone();
+            let cfg_mv_r = dock_config.clone();
+            let on_rf_mv_r = on_refresh.clone();
+            btn_move_right.connect_clicked(move |_| {
+                close_r(None);
+                p_mv_r.popdown();
+                let mut cfg = cfg_mv_r.borrow_mut();
+                if cfg.move_app(idx, idx + 1) {
+                    let _ = cfg.save();
+                    drop(cfg);
+                    on_rf_mv_r();
+                }
+            });
+            options_box.append(&btn_move_right);
+        }
+    }
+
+    let options_sub_surf = create_dock_submenu_surface(&options_box);
+    options_sub.set_child(Some(&options_sub_surf));
+    options_sub.set_parent(&options_btn);
+    apply_dock_popover_input_region(&options_sub, POPOVER_SUBMENU_SHADOW_GUTTER, 0);
+    active_submenus.borrow_mut().push(options_sub.clone());
+    {
+        let open_opt_sub = {
+            let s = options_sub.clone();
+            let close_other = close_all_submenus.clone();
+            Rc::new(move || {
+                close_other(Some(&s));
+                if !s.is_visible() {
+                    s.popup();
+                }
+            })
+        };
+        let mot = EventControllerMotion::new();
+        let open_h = open_opt_sub.clone();
+        mot.connect_enter(move |_, _, _| open_h());
+        options_btn.add_controller(mot);
+        options_btn.connect_clicked(move |_| open_opt_sub());
+    }
+    menu_box.append(&options_btn);
 
     // 3.5. Limpiar globo de notificaciones push si la app tiene contador activo
     if progress::badge_count_for_dock_app(app_cfg) > 0 {
         let btn_clear_badge = make_dock_menu_button(t("dock.menu_clear_badge"), false);
         let p_cb = popover.clone();
+        let close_cb = close_all_submenus.clone();
         let app_cb = app_cfg.clone();
         btn_clear_badge.connect_clicked(move |_| {
+            close_cb(None);
             p_cb.popdown();
             progress::clear_push_badges_for_dock_app(&app_cb);
         });
+        attach_hover_close(&btn_clear_badge);
         menu_box.append(&btn_clear_badge);
     }
 
-    // 4. Forzar salida si está en ejecución
+    // 4. Ocultar, Salir y Forzar salida si está en ejecución
     if is_running {
-        let sep2 = Separator::new(Orientation::Horizontal);
-        sep2.add_css_class("popover-separator");
-        menu_box.append(&sep2);
+        append_dock_menu_separator(menu_box);
+        let ipc_target_id = resolve_app_ipc_target_id(app_cfg, running_cache);
+
+        let btn_hide = make_dock_menu_button(t("dock.menu_hide"), false);
+        {
+            let p_hide = popover.clone();
+            let close_h = close_all_submenus.clone();
+            let target_hide = ipc_target_id.clone();
+            btn_hide.connect_clicked(move |_| {
+                close_h(None);
+                p_hide.popdown();
+                let _ = send_ipc_message(&IpcMessage::HideApp {
+                    app_id: target_hide.clone(),
+                });
+            });
+            attach_hover_close(&btn_hide);
+        }
+        menu_box.append(&btn_hide);
+
+        let btn_quit = make_dock_menu_button(t("dock.menu_quit"), false);
+        {
+            let p_quit = popover.clone();
+            let close_q = close_all_submenus.clone();
+            let target_quit = ipc_target_id;
+            btn_quit.connect_clicked(move |_| {
+                close_q(None);
+                p_quit.popdown();
+                let _ = send_ipc_message(&IpcMessage::QuitApp {
+                    app_id: target_quit.clone(),
+                });
+            });
+            attach_hover_close(&btn_quit);
+        }
+        menu_box.append(&btn_quit);
 
         let btn_force_quit = make_dock_menu_button(t("dock.menu_force_quit"), true);
         let p_fq = popover.clone();
+        let close_fq = close_all_submenus;
         let matchers_fq = app_cfg.matchers.clone();
         let cmd_fq = app_cfg.command.clone();
         let app_name_fq = app_cfg.name.clone();
         btn_force_quit.connect_clicked(move |_| {
+            close_fq(None);
             p_fq.popdown();
             info!("🛑 Forzando salida de {}", app_name_fq);
             for m in &matchers_fq {
@@ -8490,6 +9353,18 @@ fn populate_dock_app_menu_box(
                 }
             }
         });
+        {
+            let mot = EventControllerMotion::new();
+            let subs_fq = active_submenus.clone();
+            mot.connect_enter(move |_, _, _| {
+                for sub in subs_fq.borrow().iter() {
+                    if sub.is_visible() {
+                        sub.popdown();
+                    }
+                }
+            });
+            btn_force_quit.add_controller(mot);
+        }
         menu_box.append(&btn_force_quit);
     }
 }
@@ -8662,16 +9537,19 @@ fn create_dock_item(
         .spacing(1)
         .build();
 
+    let active_submenus: Rc<RefCell<Vec<Popover>>> = Rc::new(RefCell::new(Vec::new()));
     let app_cfg_menu = app_cfg.clone();
     populate_dock_app_menu_box(
         &menu_box,
         &popover,
+        &active_submenus,
         &app_cfg_menu,
         is_pinned,
         idx,
         total_pinned,
         is_running,
         &activate_or_spawn,
+        &cache,
         &minimized_cache,
         &dock_config,
         &on_refresh,
@@ -8699,18 +9577,32 @@ fn create_dock_item(
         });
     });
     let btn_closed = btn.clone();
+    let subs_closed = active_submenus.clone();
     popover.connect_closed(move |_| {
+        for sub in subs_closed.borrow().iter() {
+            if sub.is_visible() {
+                sub.popdown();
+            }
+        }
         DOCK_CONTEXT_MENU_OPEN.set(false);
         btn_closed.remove_css_class("dock-menu-open");
         notify_dock_context_menu_closed();
     });
     let p_unroot = popover.clone();
+    let subs_unroot = active_submenus.clone();
     btn.connect_unrealize(move |_| {
+        for sub in subs_unroot.borrow_mut().drain(..) {
+            if sub.is_visible() {
+                sub.popdown();
+            }
+            sub.unparent();
+        }
         p_unroot.unparent();
     });
 
     let open_app_menu: Rc<dyn Fn()> = {
         let p_rc = popover.clone();
+        let subs_rc = active_submenus;
         let tip_rc = hover_tooltip.clone();
         let btn_rc = btn.clone();
         let menu_box_rc = menu_box.clone();
@@ -8720,20 +9612,23 @@ fn create_dock_item(
         let cfg_rc = dock_config.clone();
         let on_rf_rc = on_refresh.clone();
         let act_rc = activate_or_spawn.clone();
+        let app_cfg_open = app_cfg_menu.clone();
         Rc::new(move || {
             tip_rc.popdown();
             hide_active_hover_tooltip();
             DOCK_CONTEXT_MENU_OPEN.set(true);
-            let live_running = is_dock_item_running(&cache_rc, &app_cfg_menu);
+            let live_running = is_dock_item_running(&cache_rc, &app_cfg_open);
             populate_dock_app_menu_box(
                 &menu_box_rc,
                 &p_rc,
-                &app_cfg_menu,
+                &subs_rc,
+                &app_cfg_open,
                 is_pinned,
                 idx,
                 total_pinned,
                 live_running,
                 &act_rc,
+                &cache_rc,
                 &min_rc,
                 &cfg_rc,
                 &on_rf_rc,
@@ -8750,6 +9645,50 @@ fn create_dock_item(
         })
     };
     register_dock_context_menu_opener(&btn, open_app_menu.clone());
+
+    // DropTarget sobre el icono de la app: arrastrar archivos/carpetas los abre con esta app
+    // (los lanzadores `.desktop` se dejan pasar al DropTarget de la barra para anclar apps).
+    {
+        let drop_target = gtk4::DropTarget::new(
+            gdk::FileList::static_type(),
+            gdk::DragAction::COPY | gdk::DragAction::MOVE,
+        );
+        drop_target.set_preload(true);
+        let btn_enter = btn.clone();
+        drop_target.connect_enter(move |target, _, _| {
+            if let Some(val) = target.value() {
+                if let Ok(list) = val.get::<gdk::FileList>() {
+                    let paths: Vec<PathBuf> =
+                        list.files().into_iter().filter_map(|f| f.path()).collect();
+                    if !should_app_icon_accept_dropped_paths(&paths) {
+                        btn_enter.remove_css_class("dock-item-drop-hover");
+                        return gdk::DragAction::empty();
+                    }
+                }
+            }
+            btn_enter.add_css_class("dock-item-drop-hover");
+            gdk::DragAction::COPY
+        });
+        let btn_leave = btn.clone();
+        drop_target.connect_leave(move |_| {
+            btn_leave.remove_css_class("dock-item-drop-hover");
+        });
+        let btn_drop = btn.clone();
+        let app_drop = app_cfg_menu;
+        drop_target.connect_drop(move |_, value, _, _| {
+            btn_drop.remove_css_class("dock-item-drop-hover");
+            let Ok(file_list) = value.get::<gdk::FileList>() else {
+                return false;
+            };
+            let paths: Vec<PathBuf> = file_list
+                .files()
+                .into_iter()
+                .filter_map(|f| f.path())
+                .collect();
+            open_files_with_dock_app(&app_drop, &paths)
+        });
+        btn.add_controller(drop_target);
+    }
 
     let right_click = GestureClick::new();
     right_click.set_button(3); // Clic derecho
@@ -9487,5 +10426,77 @@ mod tests {
             left_end.tail_anchor,
             DockPopoverTailAnchor::FromEnd(28.0 + f64::from(left_end.offset_y))
         );
+    }
+
+    #[test]
+    fn app_icon_drop_accepts_regular_files_but_bubbles_desktop_launchers() {
+        assert!(!should_app_icon_accept_dropped_paths(&[]));
+        assert!(!should_app_icon_accept_dropped_paths(&[PathBuf::from(
+            "/usr/share/applications/org.gnome.Ptyxis.desktop"
+        )]));
+        assert!(should_app_icon_accept_dropped_paths(&[PathBuf::from(
+            "/home/cristian/Descargas/captura.png"
+        )]));
+        assert!(should_app_icon_accept_dropped_paths(&[
+            PathBuf::from("/usr/share/applications/foo.desktop"),
+            PathBuf::from("/home/cristian/nota.txt"),
+        ]));
+    }
+
+    #[test]
+    fn autostart_open_at_login_writes_and_removes_xdg_desktop_entry() {
+        let dir = std::env::temp_dir().join(format!(
+            "malus_dock_autostart_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = DockAppConfig {
+            name: "Terminal".to_string(),
+            icon: "org.gnome.Ptyxis".to_string(),
+            command: "ptyxis --new-window".to_string(),
+            matchers: vec!["org.gnome.Ptyxis".to_string()],
+            icon_appearance: DockIconAppearance::Auto,
+        };
+
+        assert!(!is_app_open_at_login_in_dir(&dir, &app));
+        set_app_open_at_login_in_dir(&dir, &app, true).unwrap();
+        assert!(is_app_open_at_login_in_dir(&dir, &app));
+        let content =
+            std::fs::read_to_string(autostart_desktop_path_in_dir(&dir, &app)).unwrap();
+        assert!(content.contains("Exec=ptyxis --new-window"));
+        assert!(content.contains("X-GNOME-Autostart-enabled=true"));
+
+        set_app_open_at_login_in_dir(&dir, &app, false).unwrap();
+        assert!(!is_app_open_at_login_in_dir(&dir, &app));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dock_auto_hide_slide_animation_converges_and_keeps_solid_body_opacity() {
+        let cfg = DockConfig::default();
+        let shown = cfg.floating_gap as f64;
+        let hidden = dock_auto_hide_hidden_margin(&cfg);
+        assert!(hidden < -60.0);
+
+        // Deslizamiento de salida converge suavemente al margen oculto
+        let mut cur = shown;
+        for _ in 0..45 {
+            cur = step_dock_auto_hide_margin(cur, hidden, 0.016, DOCK_AUTO_HIDE_ANIM_SPEED_OUT);
+        }
+        assert!((cur - hidden).abs() <= DOCK_AUTO_HIDE_EPSILON_PX);
+
+        // Deslizamiento de entrada converge suavemente al margen visible
+        for _ in 0..45 {
+            cur = step_dock_auto_hide_margin(cur, shown, 0.016, DOCK_AUTO_HIDE_ANIM_SPEED_IN);
+        }
+        assert!((cur - shown).abs() <= DOCK_AUTO_HIDE_EPSILON_PX);
+
+        // La opacidad se mantiene sólida (1.0) durante el recorrido visible y cae a 0.0 al ocultarse
+        assert_eq!(dock_auto_hide_opacity(shown, shown, hidden), 1.0);
+        assert_eq!(
+            dock_auto_hide_opacity((shown + hidden) * 0.5, shown, hidden),
+            1.0
+        );
+        assert_eq!(dock_auto_hide_opacity(hidden, shown, hidden), 0.0);
     }
 }

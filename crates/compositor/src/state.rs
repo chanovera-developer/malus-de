@@ -2164,6 +2164,9 @@ impl MalusState {
         }
         self.dock_cfg = config.clone();
         self.dock_blur_headroom = config.headroom_height().min(i32::MAX as u32) as i32;
+        if self.dock_cfg.auto_hide {
+            self.sync_dock_auto_hide_state(true);
+        }
         self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
         tracing::info!(
             "🎨 [DockConfig] Recargado: blur={}, refraction={}, effective_blur={}, effective_refraction={}, intensity={:.2}, bg_opacity={:.2}",
@@ -2446,6 +2449,7 @@ impl MalusState {
 
     pub fn notify_running_apps(&self) {
         let mut apps = Vec::new();
+        let mut open_windows = Vec::new();
         for window in self.space.elements() {
             if let Some(surface) = window.wl_surface() {
                 if is_system_action_confirmation_surface(&surface) {
@@ -2453,11 +2457,24 @@ impl MalusState {
                 }
                 let (app_id, title) = toplevel_info(&surface);
                 let app = app_id
+                    .clone()
                     .filter(|id| !id.trim().is_empty())
-                    .or_else(|| title.filter(|t| !t.trim().is_empty()));
+                    .or_else(|| title.clone().filter(|t| !t.trim().is_empty()));
                 if let Some(app_name) = app {
                     if !apps.contains(&app_name) {
-                        apps.push(app_name);
+                        apps.push(app_name.clone());
+                    }
+                    if let Some(&window_id) = self.window_ids.get(surface.as_ref()) {
+                        let resolved_title = title
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or_else(|| app_name.clone());
+                        open_windows.push(malus_de_common::ipc::AppSwitcherItem {
+                            window_id,
+                            app_id: app_name,
+                            title: resolved_title,
+                            icon_name: None,
+                            is_minimized: false,
+                        });
                     }
                 }
             }
@@ -2468,16 +2485,33 @@ impl MalusState {
             }
             let (app_id, title) = toplevel_info(surface);
             let app = app_id
+                .clone()
                 .filter(|id| !id.trim().is_empty())
-                .or_else(|| title.filter(|t| !t.trim().is_empty()));
+                .or_else(|| title.clone().filter(|t| !t.trim().is_empty()));
             if let Some(app_name) = app {
                 if !apps.contains(&app_name) {
-                    apps.push(app_name);
+                    apps.push(app_name.clone());
+                }
+                if let Some(&window_id) = self.window_ids.get(surface) {
+                    let resolved_title = title
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| app_name.clone());
+                    open_windows.push(malus_de_common::ipc::AppSwitcherItem {
+                        window_id,
+                        app_id: app_name,
+                        title: resolved_title,
+                        icon_name: None,
+                        is_minimized: true,
+                    });
                 }
             }
         }
         self.ipc_broadcaster
             .broadcast(&IpcMessage::RunningAppsChanged { running_apps: apps });
+        self.ipc_broadcaster
+            .broadcast(&IpcMessage::OpenWindowsChanged {
+                windows: open_windows,
+            });
     }
 
     pub fn notify_active_app(&self, surface: Option<&WlSurface>) {
@@ -3066,6 +3100,10 @@ impl MalusState {
                     tracing::info!("📥 IPC HideApp recibido para app_id='{}'", app_id);
                     self.minimize_app_windows(&app_id);
                 }
+                IpcMessage::QuitApp { app_id } => {
+                    tracing::info!("📥 IPC QuitApp recibido para app_id='{}'", app_id);
+                    self.quit_app_windows(&app_id);
+                }
                 IpcMessage::HideOtherWindows => {
                     tracing::info!("📥 IPC HideOtherWindows recibido");
                     self.minimize_other_windows();
@@ -3138,6 +3176,10 @@ impl MalusState {
                     );
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::ToggleNotificationCenter);
+                }
+                IpcMessage::HideNotificationCenter => {
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::HideNotificationCenter);
                 }
                 IpcMessage::ReloadDesktopDockConfig => {
                     tracing::info!("📥 IPC ReloadDesktopDockConfig recibido");
@@ -3658,6 +3700,50 @@ impl MalusState {
             .collect();
         for toplevel in toplevels_to_hide {
             self.minimize_toplevel(&toplevel);
+        }
+    }
+
+    pub fn quit_app_windows(&mut self, app_id: &str) {
+        let needle = app_id.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return;
+        }
+        let matches_surface = |surf: &WlSurface| -> bool {
+            let (win_app_id, win_title) = toplevel_info(surf);
+            win_app_id
+                .as_deref()
+                .map(|id| id.trim().to_ascii_lowercase())
+                .is_some_and(|id| id == needle || id.contains(&needle))
+                || win_title
+                    .as_deref()
+                    .map(|t| t.trim().to_ascii_lowercase())
+                    .is_some_and(|t| t == needle)
+        };
+
+        let mut windows_to_close: Vec<smithay::desktop::Window> = self
+            .space
+            .elements()
+            .filter(|win| {
+                win.wl_surface()
+                    .as_deref()
+                    .is_some_and(matches_surface)
+            })
+            .cloned()
+            .collect();
+
+        for (surf, (win, _)) in &self.minimized_windows {
+            if matches_surface(surf) {
+                windows_to_close.push(win.clone());
+            }
+        }
+
+        for win in windows_to_close {
+            self.record_close_button_hint(&win);
+            if let Some(toplevel) = win.toplevel() {
+                toplevel.send_close();
+            } else if let Some(x11) = win.x11_surface() {
+                let _ = x11.close();
+            }
         }
     }
 
@@ -7001,6 +7087,7 @@ impl MalusState {
         position: malus_de_common::config::DockPosition,
         floating_gap: i32,
         top_bar_reserved: i32,
+        headroom_px: i32,
         dock_geo: Option<Rectangle<i32, Logical>>,
     ) -> bool {
         use malus_de_common::config::DockPosition;
@@ -7011,10 +7098,16 @@ impl MalusState {
         let edge_px = 5.0;
         let gap = floating_gap.max(0) as f64;
         let top_h = top_bar_reserved.max(0) as f64;
+        // Recortar la zona transparente de headroom (dejando 12 px para iconos ampliados)
+        // para que al alejar el cursor del Dock éste se oculte de inmediato sin quedarse pegado.
+        let trim_headroom = (headroom_px.max(0) as f64 - 12.0).max(0.0);
 
         let on_edge = match position {
             DockPosition::Bottom => {
-                point.x >= ox && point.x <= ox + ow && point.y >= oy + oh - edge_px
+                point.x >= ox
+                    && point.x <= ox + ow
+                    && point.y >= oy + oh - edge_px
+                    && point.y <= oy + oh + 1.0
             }
             DockPosition::Left => {
                 point.x >= ox - 1.0
@@ -7040,13 +7133,31 @@ impl MalusState {
             };
             if !is_collapsed {
                 let mut x1 = dg.loc.x as f64;
-                let y1 = dg.loc.y as f64;
+                let mut y1 = dg.loc.y as f64;
                 let mut x2 = x1 + dg.size.w as f64;
                 let mut y2 = y1 + dg.size.h as f64;
                 match position {
-                    DockPosition::Bottom => y2 += gap + 2.0,
-                    DockPosition::Left => x1 -= gap + 2.0,
-                    DockPosition::Right => x2 += gap + 2.0,
+                    DockPosition::Bottom => {
+                        y1 += trim_headroom.min((y2 - y1 - 24.0).max(0.0));
+                        y2 += gap + 2.0;
+                        if y1 >= oy + oh - 2.0 {
+                            return false;
+                        }
+                    }
+                    DockPosition::Left => {
+                        x2 -= trim_headroom.min((x2 - x1 - 24.0).max(0.0));
+                        x1 -= gap + 2.0;
+                        if x2 <= ox + 2.0 {
+                            return false;
+                        }
+                    }
+                    DockPosition::Right => {
+                        x1 += trim_headroom.min((x2 - x1 - 24.0).max(0.0));
+                        x2 += gap + 2.0;
+                        if x1 >= ox + ow - 2.0 {
+                            return false;
+                        }
+                    }
                 }
                 if point.x >= x1 && point.x <= x2 && point.y >= y1 && point.y <= y2 {
                     return true;
@@ -7057,8 +7168,28 @@ impl MalusState {
     }
 
     pub fn update_dock_auto_hide_edge(&mut self, point: Point<f64, Logical>) {
-        let should_reveal = if !self.dock_cfg.auto_hide
-            || self.is_session_locked()
+        self.sync_dock_auto_hide_state_with_point(Some(point), false);
+    }
+
+    pub fn refresh_dock_auto_hide_state(&mut self) {
+        if !self.dock_cfg.auto_hide {
+            return;
+        }
+        self.sync_dock_auto_hide_state(false);
+    }
+
+    pub fn sync_dock_auto_hide_state(&mut self, force_broadcast: bool) {
+        self.sync_dock_auto_hide_state_with_point(self.last_pointer_location, force_broadcast);
+    }
+
+    fn sync_dock_auto_hide_state_with_point(
+        &mut self,
+        point: Option<Point<f64, Logical>>,
+        force_broadcast: bool,
+    ) {
+        let should_reveal = if !self.dock_cfg.auto_hide {
+            true
+        } else if self.is_session_locked()
             || self.ssd.grab_active
             || self.canopy.is_open()
             || self.screenshot_ui.is_open()
@@ -7066,41 +7197,41 @@ impl MalusState {
         {
             false
         } else {
-            let target_output = self
-                .space
-                .outputs()
-                .find(|o| {
-                    self.space
-                        .output_geometry(o)
-                        .map(|g| g.to_f64().contains(point))
-                        .unwrap_or(false)
-                })
-                .cloned()
+            let dock_pair = self.dock_surface_geometry();
+            let target_output = dock_pair
+                .as_ref()
+                .map(|(_, o)| o.clone())
                 .or_else(|| self.primary_output());
             if let Some(output) = target_output {
                 if self.has_fullscreen_window_on_output(&output) {
                     false
-                } else if let Some(output_geo) = self.space.output_geometry(&output) {
-                    let dock_geo = self.dock_surface_geometry().map(|(geo, _)| geo);
+                } else if !self.has_maximized_window_on_output(&output) {
+                    // Sin ventanas maximizadas en el monitor del Dock: mantener el Dock visible
+                    true
+                } else if let (Some(pt), Some(output_geo)) =
+                    (point, self.space.output_geometry(&output))
+                {
+                    let dock_geo = dock_pair.map(|(geo, _)| geo);
                     let top_bar_h = (self.usable_zone_for_output(&output).loc.y - output_geo.loc.y)
                         .max(0);
                     Self::is_pointer_on_dock_auto_hide_zone(
-                        point,
+                        pt,
                         output_geo,
                         self.dock_cfg.position,
                         self.dock_cfg.floating_gap as i32,
                         top_bar_h,
+                        self.dock_blur_headroom,
                         dock_geo,
                     )
                 } else {
                     false
                 }
             } else {
-                false
+                true
             }
         };
 
-        if should_reveal != self.dock_auto_hide_edge_active {
+        if force_broadcast || should_reveal != self.dock_auto_hide_edge_active {
             self.dock_auto_hide_edge_active = should_reveal;
             self.ipc_broadcaster
                 .broadcast(&IpcMessage::DockAutoHideEdge {
@@ -8138,6 +8269,28 @@ impl MalusState {
             .into_iter()
             .next()
             .or_else(|| self.primary_output())
+    }
+
+    /// Determina si hay al menos una ventana maximizada visible sobre un monitor específico.
+    pub fn has_maximized_window_on_output(&self, output: &Output) -> bool {
+        if self.space.output_geometry(output).is_none() {
+            return false;
+        }
+        for window in self.space.elements() {
+            let is_maximized = window
+                .toplevel()
+                .map(|t| t.with_pending_state(|p| p.states.contains(XdgState::Maximized)))
+                .unwrap_or_else(|| {
+                    window
+                        .x11_surface()
+                        .map(|x| x.is_maximized())
+                        .unwrap_or(false)
+                });
+            if is_maximized && self.origin_output_for_window(window).as_ref() == Some(output) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Determina si hay una ventana en pantalla completa visible sobre un monitor específico.
@@ -9854,6 +10007,9 @@ impl WlrLayerShellHandler for MalusState {
             let is_top_bar = namespace == "malus-top-bar";
             let is_dock = namespace == "malus-dock";
             let desktop_surface = smithay::desktop::LayerSurface::new(surface, namespace);
+            if is_dock && self.dock_cfg.auto_hide {
+                self.sync_dock_auto_hide_state(true);
+            }
             if is_malus_lock {
                 self.malus_lock_layers
                     .push((output.clone(), desktop_surface.clone()));
@@ -11946,6 +12102,7 @@ mod tests {
             DockPosition::Bottom,
             4,
             36,
+            46,
             None,
         ));
         assert!(super::MalusState::is_pointer_on_dock_auto_hide_zone(
@@ -11954,6 +12111,17 @@ mod tests {
             DockPosition::Bottom,
             4,
             36,
+            46,
+            dock_bottom,
+        ));
+        // Zona transparente de headroom superior (y=1330) no debe retener el auto-hide
+        assert!(!super::MalusState::is_pointer_on_dock_auto_hide_zone(
+            smithay::utils::Point::from((1200.0, 1330.0)),
+            out,
+            DockPosition::Bottom,
+            4,
+            36,
+            46,
             dock_bottom,
         ));
         assert!(!super::MalusState::is_pointer_on_dock_auto_hide_zone(
@@ -11962,6 +12130,7 @@ mod tests {
             DockPosition::Bottom,
             4,
             36,
+            46,
             dock_bottom,
         ));
 
@@ -11971,6 +12140,7 @@ mod tests {
             DockPosition::Left,
             4,
             36,
+            46,
             None,
         ));
         assert!(!super::MalusState::is_pointer_on_dock_auto_hide_zone(
@@ -11979,6 +12149,7 @@ mod tests {
             DockPosition::Left,
             4,
             36,
+            46,
             None,
         ));
         assert!(super::MalusState::is_pointer_on_dock_auto_hide_zone(
@@ -11987,6 +12158,7 @@ mod tests {
             DockPosition::Right,
             4,
             36,
+            46,
             None,
         ));
     }

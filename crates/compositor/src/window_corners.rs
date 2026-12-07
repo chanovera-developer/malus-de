@@ -56,7 +56,8 @@ uniform float tint;
 uniform mat3 u_inv_tex_matrix; // Inversa de tex_matrix de Smithay: convierte v_coords a píxeles físicos en dest (0..dest.size)
 uniform vec2 u_offset;         // Desplazamiento del área visible de la ventana dentro del elemento destino (en px)
 uniform vec2 u_size;           // Dimensiones físicas del área visible de la ventana (ancho, alto en px)
-uniform float u_corner_radius; // Radio squircle configurado (ej. 32.0 px)
+uniform float u_corner_radius; // Radio squircle superior configurado (ej. 32.0 px)
+uniform float u_bottom_corner_radius; // Radio squircle inferior configurado (igual a superior salvo bordes asimétricos)
 uniform float u_exponent;      // Exponente superelíptico (4.2 para squircle macOS continuo)
 uniform float u_border_strength;
 uniform float u_preserve_outside;
@@ -84,7 +85,7 @@ void main() {
         color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
 #endif
 
-    if (u_corner_radius > 1.0 && u_size.x > 0.0 && u_size.y > 0.0) {
+    if ((u_corner_radius > 1.0 || u_bottom_corner_radius > 1.0) && u_size.x > 0.0 && u_size.y > 0.0) {
         // Coordenada exacta en píxeles físicos dentro del rectángulo destino (`dest`)
         vec2 px = (u_inv_tex_matrix * vec3(v_coords, 1.0)).xy;
         vec2 rect_min = u_offset;
@@ -102,8 +103,11 @@ void main() {
         // Vector centrado en el contenido visible (invariante ante movimiento o CSD shadow margins)
         vec2 p = px - center;
 
-        float effective_r = min(u_corner_radius, min(half_size.x, half_size.y));
-        float dist = squircle_sdf(p, half_size, effective_r, u_exponent);
+        float r_raw = (p.y < 0.0) ? u_corner_radius : u_bottom_corner_radius;
+        float effective_r = (r_raw > 1.0) ? min(r_raw, min(half_size.x, half_size.y)) : 0.0;
+        float dist = (effective_r > 0.5)
+            ? squircle_sdf(p, half_size, effective_r, u_exponent)
+            : max(abs(p.x) - half_size.x, abs(p.y) - half_size.y);
 
         // Suavizado subpixel centrado en el contorno real (`dist = 0.0`):
         // - En los 4 bordes rectos alineados a píxeles físicos, el píxel exterior dentro de la
@@ -376,6 +380,7 @@ impl WindowSquircleShader {
             UniformName::new("u_offset", UniformType::_2f),
             UniformName::new("u_size", UniformType::_2f),
             UniformName::new("u_corner_radius", UniformType::_1f),
+            UniformName::new("u_bottom_corner_radius", UniformType::_1f),
             UniformName::new("u_exponent", UniformType::_1f),
             UniformName::new("u_border_strength", UniformType::_1f),
             UniformName::new("u_preserve_outside", UniformType::_1f),
@@ -454,6 +459,58 @@ impl WindowSquircleShader {
             malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
             0.0,
             true,
+        );
+    }
+
+    pub fn apply_dock_clip_to_frame_with_radii(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        buf_size: Size<i32, Physical>,
+        offset: Point<i32, Physical>,
+        content_size: Size<i32, Physical>,
+        radius_top: i32,
+        radius_bottom: i32,
+    ) {
+        self.apply_surface_to_frame_with_radii(
+            frame,
+            None,
+            buf_size,
+            offset,
+            content_size,
+            radius_top,
+            radius_bottom,
+            malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
+            0.0,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_wayland_element_to_frame_with_radii(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        elem: &WaylandSurfaceRenderElement<GlesRenderer>,
+        dest_size: Size<i32, Physical>,
+        offset: Point<i32, Physical>,
+        content_size: Size<i32, Physical>,
+        radius_top: i32,
+        radius_bottom: i32,
+        exponent: f32,
+        border_strength: f32,
+        preserve_outside: bool,
+    ) {
+        let tex_params = SurfaceTexParams::from_wayland_element(elem);
+        self.apply_surface_to_frame_with_radii(
+            frame,
+            tex_params,
+            dest_size,
+            offset,
+            content_size,
+            radius_top,
+            radius_bottom,
+            exponent,
+            border_strength,
+            preserve_outside,
         );
     }
 
@@ -545,6 +602,34 @@ impl WindowSquircleShader {
         border_strength: f32,
         preserve_outside: bool,
     ) {
+        self.apply_surface_to_frame_with_radii(
+            frame,
+            tex_params,
+            dest_size,
+            offset,
+            content_size,
+            radius,
+            radius,
+            exponent,
+            border_strength,
+            preserve_outside,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_surface_to_frame_with_radii(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        tex_params: Option<SurfaceTexParams>,
+        dest_size: Size<i32, Physical>,
+        offset: Point<i32, Physical>,
+        content_size: Size<i32, Physical>,
+        radius_top: i32,
+        radius_bottom: i32,
+        exponent: f32,
+        border_strength: f32,
+        preserve_outside: bool,
+    ) {
         let (actual_offset, actual_size) = if content_size.w > 0 && content_size.h > 0 {
             (offset, content_size)
         } else {
@@ -564,7 +649,8 @@ impl WindowSquircleShader {
             ),
             Uniform::new("u_offset", [actual_offset.x as f32, actual_offset.y as f32]),
             Uniform::new("u_size", [actual_size.w as f32, actual_size.h as f32]),
-            Uniform::new("u_corner_radius", radius as f32),
+            Uniform::new("u_corner_radius", radius_top as f32),
+            Uniform::new("u_bottom_corner_radius", radius_bottom as f32),
             Uniform::new("u_exponent", exponent),
             Uniform::new("u_border_strength", border_strength),
             Uniform::new(

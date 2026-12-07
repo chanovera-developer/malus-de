@@ -57,6 +57,8 @@ pub enum IpcMessage {
     HideActiveWindow,
     /// Minimizar u ocultar todas las ventanas de una aplicación concreta (ej. "Ocultar" desde el Dock)
     HideApp { app_id: String },
+    /// Solicitar cierre limpio (`send_close` / X11 close) de todas las ventanas de una aplicación
+    QuitApp { app_id: String },
     /// Minimizar u ocultar todas las demás ventanas excepto la aplicación activa (⌥⌘H)
     HideOtherWindows,
     /// Cerrar la ventana activa actualmente (⌘Q)
@@ -83,6 +85,8 @@ pub enum IpcMessage {
     },
     /// Notificación de lista de aplicaciones en ejecución (app_ids o títulos)
     RunningAppsChanged { running_apps: Vec<String> },
+    /// Notificación de todas las ventanas abiertas y minimizadas (para el menú contextual del Dock)
+    OpenWindowsChanged { windows: Vec<AppSwitcherItem> },
     /// Notificación de lista de ventanas minimizadas en el Dock
     MinimizedWindowsChanged { windows: Vec<MinimizedWindowInfo> },
     /// Notificación de coordenadas de slot en el Dock para animación Genie Effect
@@ -105,6 +109,8 @@ pub enum IpcMessage {
     ToggleShowDesktop,
     /// Alternar Centro de Notificaciones / Centro de Control (esquina activa o atajo)
     ToggleNotificationCenter,
+    /// Cerrar el Centro de Notificaciones si está abierto (p. ej. al abrir el Centro de Control)
+    HideNotificationCenter,
     /// Notificación de bloqueo / desbloqueo de sesión (`ext-session-lock-v1`)
     SessionLockChanged { locked: bool },
     /// Invocación del Historial Visual del Portapapeles (Super + V)
@@ -1015,5 +1021,45 @@ mod tests {
         assert_eq!(active_readers.load(Ordering::SeqCst), 1);
         let remaining: Vec<u64> = clients.lock().unwrap().iter().map(|(id, _)| *id).collect();
         assert_eq!(remaining, vec![1]);
+    }
+
+    #[test]
+    fn test_quit_app_and_open_windows_ipc_round_trip() {
+        let quit = IpcMessage::QuitApp {
+            app_id: "dev.malus.Branches".to_string(),
+        };
+        let quit_json = serde_json::to_string(&quit).expect("serializar QuitApp");
+        match serde_json::from_str::<IpcMessage>(&quit_json).expect("deserializar QuitApp") {
+            IpcMessage::QuitApp { app_id } => assert_eq!(app_id, "dev.malus.Branches"),
+            other => panic!("mensaje inesperado: {other:?}"),
+        }
+
+        let open = IpcMessage::OpenWindowsChanged {
+            windows: vec![AppSwitcherItem {
+                window_id: 42,
+                app_id: "org.gnome.Ptyxis".to_string(),
+                title: "Terminal".to_string(),
+                icon_name: None,
+                is_minimized: false,
+            }],
+        };
+        let open_json = serde_json::to_string(&open).expect("serializar OpenWindowsChanged");
+        match serde_json::from_str::<IpcMessage>(&open_json)
+            .expect("deserializar OpenWindowsChanged")
+        {
+            IpcMessage::OpenWindowsChanged { windows } => {
+                assert_eq!(windows.len(), 1);
+                assert_eq!(windows[0].window_id, 42);
+                assert_eq!(windows[0].app_id, "org.gnome.Ptyxis");
+            }
+            other => panic!("mensaje inesperado: {other:?}"),
+        }
+
+        let hide_nc_json =
+            serde_json::to_string(&IpcMessage::HideNotificationCenter).expect("serializar HideNC");
+        assert!(matches!(
+            serde_json::from_str::<IpcMessage>(&hide_nc_json).expect("deserializar HideNC"),
+            IpcMessage::HideNotificationCenter
+        ));
     }
 }

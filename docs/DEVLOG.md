@@ -4,6 +4,34 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-06] — Vistas macOS Tahoe de Carpetas en el Dock, Menú de Separadores, Sombras Difusas GPU y Avance Beta (`ADR 0014` 4/5)
+
+Se rediseñan las vistas de carpetas fijadas del Dock (**Cuadrícula**, **Lista** y **Abanico curvo flotante sin caja**) con **sombras difusas GPU** en todos los popovers del Dock, se añade el **menú contextual en los separadores del Dock** sincronizado en vivo con Ajustes, y se completan los puntos **2, 3, 4 y 5** de [`ADR 0014`](decisiones/0014-dock-beta-pendiente.md) (dejando pendiente únicamente el progreso de descargas Chromium/Brave de `ADR 0013` para considerar Beta).
+
+### Cambios Clave
+- **Vistas de carpetas del Dock estilo macOS Tahoe y sombras difusas GPU ([`crates/dock/src/folders.rs`](../crates/dock/src/folders.rs), [`crates/dock/src/main.rs`](../crates/dock/src/main.rs), [`crates/dock/src/styles/dock.css`](../crates/dock/src/styles/dock.css), [`crates/compositor/src/backend/drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs))**:
+  - **Cuadrícula**: disposición adaptativa de 4 a 7 columnas, miniaturas con marco blanco respetando relación de aspecto (`draw_framed_thumbnail_cairo`), radio exterior Tahoe de `56 px` y sin resaltado azul en *hover* sobre los mosaicos.
+  - **Lista**: filas compactas de `16 px` sin cabecera redundante en la raíz, chevron `›` para subcarpetas y pie con `Opciones ›` y `Abrir en Branches`.
+  - **Abanico**: lienzo Cairo flotante sin marco ni blur de caja (`IpcMessage::DockFolderPopupState { open, frameless }`) con arco suave inclinado hasta `9` elementos, píldoras translúcidas a la izquierda, miniaturas rotadas a la derecha, *hit-testing* en coordenadas rotadas y entrada superior `N más en Branches`.
+  - **Sombras difusas GPU**: eliminadas las sombras sólidas en Cairo de `draw_tahoe_bubble_surface` y reemplazadas por `shadow.render_menu_shadow` / `render_menu_shadow_alpha` en DRM y Winit (capturando primero el fondo limpio para no contaminar el blur).
+- **Menú contextual en separadores del Dock + sincronización en vivo con Ajustes ([`crates/dock/src/main.rs`](../crates/dock/src/main.rs), [`crates/settings/src/dock_pane.rs`](../crates/settings/src/dock_pane.rs), [`crates/common/locales/es/dock.toml`](../crates/common/locales/es/dock.toml), [`en/dock.toml`](../crates/common/locales/en/dock.toml))**:
+  - Envoltura `.dock-separator-hit` con *padding* simétrico ampliado en `Bottom`, `Left` y `Right` para facilitar el clic derecho.
+  - Menú Tahoe con *Activar/Desactivar ocultación*, *Activar/Desactivar ampliación*, submenús flotantes `Posición en la pantalla ›` (*Izquierda / Abajo / Derecha*) y `Minimizar usando ›` (*Efecto Aladino / Efecto Escala*) y acceso directo a *Configuración del Dock…*.
+  - `gio::FileMonitor` sobre `dock.toml` en `Ajustes → Escritorio y Dock` para reflejar en tiempo real cualquier cambio aplicado desde el menú del Dock.
+- **Avance a Beta del Dock — `ADR 0014` puntos 2, 3, 4 y 5 ([`crates/common/src/config.rs`](../crates/common/src/config.rs), [`crates/common/src/ipc.rs`](../crates/common/src/ipc.rs), [`crates/compositor/src/state.rs`](../crates/compositor/src/state.rs), [`crates/dock/src/folders.rs`](../crates/dock/src/folders.rs), [`crates/dock/src/main.rs`](../crates/dock/src/main.rs))**:
+  - **Defaults Malus DE (#5)**: **Branches** (`dev.malus.Branches` / `malus-de-branches`) sustituye a Nautilus como gestor de archivos predeterminado y se ancla por defecto la carpeta **Descargas** (`XDG_DOWNLOAD_DIR` / `~/Descargas` / `~/Downloads`).
+  - **`GFileMonitor` en carpetas fijadas (#4)**: vigilancia en vivo con *debounce* de `220 ms` que invalida miniaturas y refresca tanto el icono de pila del Dock como la burbuja abierta al crear, mover o eliminar archivos.
+  - **Drag & Drop sobre apps y carpetas (#2)**: soltar archivos sobre una carpeta fijada los mueve/copia dentro con resolución de colisiones (`archivo (2).ext`) y protección contra ciclos; soltar archivos sobre una app los abre con esa aplicación dejando pasar `.desktop` al `DropTarget` de la barra.
+  - **Menú contextual completo de aplicaciones (#3)**: nuevos mensajes IPC `IpcMessage::QuitApp` (cierre limpio `toplevel.send_close()` / `x11.close()`) y `IpcMessage::OpenWindowsChanged`, listado vivo de ventanas abiertas y minimizadas (`✓` / `◇`), submenú `Opciones ›` (*Mantener/Eliminar del Dock*, *Abrir al iniciar sesión* vía `~/.config/autostart/malus-dock-*.desktop`, *Mostrar en Branches* y reordenación) y acciones *Ocultar*, *Salir* y *Forzar salida*.
+
+### Verificación
+- `cargo test -p malus-de-common`: **95 passed, 0 failed** (incluyendo paridad i18n ES/EN, defaults y roundtrip IPC).
+- `cargo test -p malus-de-dock`: **35 passed, 0 failed** (incluyendo drop seguro en carpetas/apps y autostart XDG).
+- `cargo test -p malus-de-compositor -- backend::tests::`: **17 passed, 0 failed**.
+- `cargo build --release -p malus-de-dock -p malus-de-compositor -p malus-de-settings`: 0 warnings.
+
+---
+
 ## [2026-12-06] — Refracción Liquid Glass en el Dock, Rediseño Tahoe del Centro de Notificaciones y Animaciones con Desenfoque Progresivo
 
 Se añade soporte completo de **refracción óptica Liquid Glass** e **independencia de transparencia** para el Dock, se rediseña el **Centro de Notificaciones** al estilo flotante de macOS Tahoe sin caja exterior, y se unifican el **desenfoque progresivo emplumado** y las **animaciones amortiguadas desde el borde derecho** tanto en Notificaciones como en el **Centro de Control**.

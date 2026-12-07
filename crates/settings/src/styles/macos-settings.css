@@ -1567,6 +1567,36 @@ scale.dock-range-slider marks indicator {
     background-color: alpha(@window_fg_color, 0.24);
 }
 
+button.dock-radius-expand-btn {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border-radius: 6px;
+    color: alpha(@window_fg_color, 0.65);
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+button.dock-radius-expand-btn:hover {
+    background-color: alpha(@window_fg_color, 0.08);
+    color: @window_fg_color;
+}
+
+button.dock-radius-expand-btn image.dock-radius-chevron {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.dock-radius-expand-btn.expanded image.dock-radius-chevron {
+    transform: rotate(90deg);
+}
+
+.dock-radius-subpanel {
+    margin-top: 4px;
+    padding: 10px 12px 6px 12px;
+    border-radius: 10px;
+    background-color: alpha(@window_fg_color, 0.045);
+    border: 1px solid alpha(@window_fg_color, 0.07);
+}
+
 .dock-range-marks {
     margin-top: 4px;
 }

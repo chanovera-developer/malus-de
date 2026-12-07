@@ -4060,6 +4060,7 @@ pub fn run_drm() -> Result<()> {
 
         state.process_ipc_messages();
         state.tick_pending_hot_corner();
+        state.refresh_dock_auto_hide_state();
         let shake_frame_now = Instant::now();
         state.shake_cursor.prune_if_finished(shake_frame_now);
         let cursor_shake_scale = state.shake_cursor.scale_at(shake_frame_now);
@@ -7222,7 +7223,7 @@ pub fn run_drm() -> Result<()> {
                                                     }
                                                     _ => 0.0,
                                                 };
-                                                if radius > 0.0 {
+                                                if radius > 0.0 || ns == "malus-dock" {
                                                     let is_canopy_comp = matches!(
                                                         ns.as_ref(),
                                                         "malus-canopy-controls"
@@ -7452,26 +7453,32 @@ pub fn run_drm() -> Result<()> {
                                                         radius,
                                                     );
                                                 } else if shadow_kind == 3 {
+                                                    let (dock_r_top, dock_r_bot) =
+                                                        state.dock_cfg.dock_corner_radii();
+                                                    let r_top = dock_r_top * scale as f32;
+                                                    let r_bot = dock_r_bot * scale as f32;
                                                     if state.dock_cfg.effective_refraction_enabled()
                                                     {
-                                                        blur.render_dock_refraction_blur(
+                                                        blur.render_dock_refraction_blur_with_radii(
                                                             gl,
                                                             &projection,
                                                             screen_size,
                                                             phys_rect,
-                                                            radius,
+                                                            r_top,
+                                                            r_bot,
                                                             malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
                                                             scale as f32,
                                                             state.dock_cfg.clamped_refraction_intensity(),
                                                             true,
                                                         );
                                                     } else {
-                                                        blur.render_blur_with_exponent(
+                                                        blur.render_blur_with_radii(
                                                             gl,
                                                             &projection,
                                                             screen_size,
                                                             phys_rect,
-                                                            radius,
+                                                            r_top,
+                                                            r_bot,
                                                             malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
                                                             true,
                                                         );
@@ -7706,7 +7713,8 @@ pub fn run_drm() -> Result<()> {
                                         .iter()
                                         .find(|(root_id, _)| *elem.id() == *root_id)
                                         .map(|(_, rect)| *rect);
-                                    let dock_radius = state.dock_cfg.dock_corner_radius();
+                                    let (dock_r_top, dock_r_bot) =
+                                        state.dock_cfg.dock_corner_radii();
                                     if let (Some(rect), Some(shadow)) =
                                         (dock_rect, shadow_pipeline.as_ref())
                                     {
@@ -7725,11 +7733,12 @@ pub fn run_drm() -> Result<()> {
                                         );
                                         if damage.iter().any(|d| d.overlaps(dock_shadow_rect)) {
                                             let _ = frame.with_context(|gl| {
-                                                shadow.render_dock_shadow(
+                                                shadow.render_dock_shadow_radii(
                                                     gl,
                                                     &projection,
                                                     rect,
-                                                    dock_radius * scale as f32,
+                                                    dock_r_top * scale as f32,
+                                                    dock_r_bot * scale as f32,
                                                     scale,
                                                 );
                                             });
@@ -7739,13 +7748,14 @@ pub fn run_drm() -> Result<()> {
                                         let elem_geo =
                                             elem.geometry(smithay::utils::Scale::from(scale));
                                         if let Some(shader) = window_squircle_shader.as_ref() {
-                                            shader.apply_wayland_element_to_frame_with_exponent(
+                                            shader.apply_wayland_element_to_frame_with_radii(
                                                 &mut frame,
                                                 elem,
                                                 elem_geo.size,
                                                 rect.loc - elem_geo.loc,
                                                 rect.size,
-                                                (dock_radius as f64 * scale).round() as i32,
+                                                (dock_r_top as f64 * scale).round() as i32,
+                                                (dock_r_bot as f64 * scale).round() as i32,
                                                 malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
                                                 0.0,
                                                 true,

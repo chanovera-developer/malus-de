@@ -2238,6 +2238,10 @@ pub struct DockConfig {
     pub magnification_max_size: u32,
     pub floating_gap: u32,
     pub corner_radius: u32,
+    #[serde(default)]
+    pub corner_radius_top: Option<u32>,
+    #[serde(default)]
+    pub corner_radius_bottom: Option<u32>,
     pub background_opacity: f32,
     pub blur_strength: u32,
     pub blur_enabled: bool,
@@ -2293,6 +2297,33 @@ pub enum DockIndicatorStyle {
     Glow,
 }
 
+fn default_dock_downloads_folder() -> Option<DockFolderConfig> {
+    let home = std::env::var("HOME").ok().map(PathBuf::from)?;
+    let user_dirs = home.join(".config/user-dirs.dirs");
+    if let Ok(content) = std::fs::read_to_string(user_dirs) {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("XDG_DOWNLOAD_DIR") {
+                if let Some(val) = rest.trim().strip_prefix('=') {
+                    let unquoted = val.trim().trim_matches('"');
+                    let expanded = unquoted.replace("$HOME", &home.to_string_lossy());
+                    let p = PathBuf::from(expanded);
+                    if p.is_dir() {
+                        return Some(DockFolderConfig::new(p.to_string_lossy().into_owned()));
+                    }
+                }
+            }
+        }
+    }
+    for name in ["Descargas", "Downloads"] {
+        let p = home.join(name);
+        if p.is_dir() {
+            return Some(DockFolderConfig::new(p.to_string_lossy().into_owned()));
+        }
+    }
+    None
+}
+
 impl Default for DockConfig {
     fn default() -> Self {
         Self {
@@ -2303,6 +2334,8 @@ impl Default for DockConfig {
             magnification_max_size: 62,
             floating_gap: 4,
             corner_radius: 24,
+            corner_radius_top: None,
+            corner_radius_bottom: None,
             background_opacity: DEFAULT_DOCK_BACKGROUND_OPACITY,
             blur_strength: 24,
             blur_enabled: true,
@@ -2319,13 +2352,13 @@ impl Default for DockConfig {
             titlebar_double_click_action: 0,
             apps: vec![
                 DockAppConfig {
-                    name: "Archivos".to_string(),
-                    icon: "org.gnome.Nautilus".to_string(),
-                    command: "nautilus --new-window".to_string(),
+                    name: "Branches".to_string(),
+                    icon: "dev.malus.Branches".to_string(),
+                    command: "malus-de-branches".to_string(),
                     matchers: vec![
-                        "nautilus".into(),
-                        "archivos".into(),
-                        "org.gnome.nautilus".into(),
+                        "malus-de-branches".into(),
+                        "dev.malus.branches".into(),
+                        "branches".into(),
                     ],
                     icon_appearance: DockIconAppearance::Auto,
                 },
@@ -2378,7 +2411,7 @@ impl Default for DockConfig {
                     icon_appearance: DockIconAppearance::Auto,
                 },
             ],
-            folders: Vec::new(),
+            folders: default_dock_downloads_folder().into_iter().collect(),
         }
     }
 }
@@ -2419,9 +2452,31 @@ impl DockConfig {
             .saturating_add(DOCK_BOUNCE_HEADROOM)
     }
 
-    /// Radio squircle exterior del contenedor del Dock escalado proporcionalmente al tamaño de icono.
-    pub fn dock_corner_radius(&self) -> f32 {
+    /// Radio squircle automático proporcional al tamaño de icono (macOS Tahoe).
+    pub fn auto_dock_corner_radius(&self) -> f32 {
         (36.0 * (self.icon_size as f32 + 16.0) / 64.0).clamp(24.0, 62.0)
+    }
+
+    /// Radios squircle efectivos `(superior, inferior)` del contenedor del Dock en píxeles lógicos.
+    /// Si `corner_radius_top` o `corner_radius_bottom` no están definidos, usan el valor proporcional
+    /// automático (`auto_dock_corner_radius`).
+    pub fn dock_corner_radii(&self) -> (f32, f32) {
+        let auto = self.auto_dock_corner_radius();
+        let top = self
+            .corner_radius_top
+            .map(|r| (r as f32).clamp(0.0, 62.0))
+            .unwrap_or(auto);
+        let bottom = self
+            .corner_radius_bottom
+            .map(|r| (r as f32).clamp(0.0, 62.0))
+            .unwrap_or(auto);
+        (top, bottom)
+    }
+
+    /// Radio squircle exterior del contenedor del Dock (máximo entre superior e inferior).
+    pub fn dock_corner_radius(&self) -> f32 {
+        let (top, bottom) = self.dock_corner_radii();
+        top.max(bottom)
     }
 
     /// Determina la ruta canónica del archivo `dock.toml`
@@ -8359,9 +8414,19 @@ apps = []
         assert!(!dock_def.minimize_to_app_icon);
         assert_eq!(dock_def.titlebar_double_click_action, 0);
         assert!((dock_def.dock_corner_radius() - 36.0).abs() < f32::EPSILON);
+        assert_eq!(dock_def.dock_corner_radii(), (36.0, 36.0));
         let mut dock_large = dock_def.clone();
         dock_large.icon_size = 96;
         assert!(dock_large.dock_corner_radius() > dock_def.dock_corner_radius());
+        let mut dock_classic = dock_def.clone();
+        dock_classic.floating_gap = 0;
+        dock_classic.corner_radius_top = Some(12);
+        dock_classic.corner_radius_bottom = Some(0);
+        assert_eq!(dock_classic.dock_corner_radii(), (12.0, 0.0));
+        let dock_classic_toml = toml::to_string_pretty(&dock_classic).unwrap();
+        let dock_classic_parsed: DockConfig = toml::from_str(&dock_classic_toml).unwrap();
+        assert_eq!(dock_classic_parsed.floating_gap, 0);
+        assert_eq!(dock_classic_parsed.dock_corner_radii(), (12.0, 0.0));
 
         let dd_def = DesktopDockConfig::default();
         assert!(dd_def.show_items_on_desktop);
@@ -8941,7 +9006,9 @@ apps = []
     #[test]
     fn dock_folder_config_pin_reorder_update_and_roundtrip() {
         let mut cfg = DockConfig::default();
-        assert!(cfg.folders.is_empty());
+        assert_eq!(cfg.apps[0].command, "malus-de-branches");
+        assert_eq!(cfg.apps[0].name, "Branches");
+        cfg.folders.clear();
 
         assert!(cfg.pin_folder_at(Path::new("/home/user/Descargas/"), None));
         assert!(cfg.pin_folder_at(Path::new("/home/user/Documentos"), Some(0)));

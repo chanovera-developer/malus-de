@@ -310,6 +310,108 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
+fn invalidate_folder_thumb_caches(dir: &Path) {
+    STACK_THUMB_CACHE.with(|c| {
+        c.borrow_mut().retain(|(path, _, _), _| !path.starts_with(dir));
+    });
+    STACK_PIXBUF_CACHE.with(|c| {
+        c.borrow_mut().retain(|(path, _, _), _| !path.starts_with(dir));
+    });
+}
+
+fn unique_destination_path(dest_dir: &Path, file_name: &std::ffi::OsStr) -> PathBuf {
+    let candidate = dest_dir.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let name_path = Path::new(file_name);
+    let stem = name_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("archivo");
+    let ext = name_path.extension().and_then(|e| e.to_str());
+    for n in 2..=9999u32 {
+        let numbered = match ext {
+            Some(ext) if !ext.is_empty() => format!("{stem} ({n}).{ext}"),
+            _ => format!("{stem} ({n})"),
+        };
+        let next = dest_dir.join(numbered);
+        if !next.exists() {
+            return next;
+        }
+    }
+    candidate
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let child_src = entry.path();
+        let child_dst = dst.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copy_dir_recursive(&child_src, &child_dst)?;
+        } else {
+            fs::copy(&child_src, &child_dst)?;
+        }
+    }
+    Ok(())
+}
+
+/// Mueve o copia los archivos/carpetas soltados sobre una carpeta fijada en el Dock.
+/// Protege frente a auto-anidamiento (`dest_dir` dentro de `src`) y colisiones de nombre.
+pub(crate) fn transfer_dropped_paths_into_folder(
+    sources: &[PathBuf],
+    dest_dir: &Path,
+    copy_only: bool,
+) -> usize {
+    if !dest_dir.is_dir() {
+        return 0;
+    }
+    let canonical_dest = fs::canonicalize(dest_dir).unwrap_or_else(|_| dest_dir.to_path_buf());
+    let mut transferred = 0usize;
+
+    for src in sources {
+        if !src.exists() {
+            continue;
+        }
+        let canonical_src = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
+        if canonical_src == canonical_dest || canonical_dest.starts_with(&canonical_src) {
+            continue;
+        }
+        if !copy_only
+            && canonical_src
+                .parent()
+                .is_some_and(|parent| parent == canonical_dest)
+        {
+            continue;
+        }
+        let Some(file_name) = src.file_name() else {
+            continue;
+        };
+        let target = unique_destination_path(dest_dir, file_name);
+        let ok = if copy_only {
+            if src.is_dir() {
+                copy_dir_recursive(src, &target).is_ok()
+            } else {
+                fs::copy(src, &target).is_ok()
+            }
+        } else if fs::rename(src, &target).is_ok() {
+            true
+        } else if src.is_dir() {
+            copy_dir_recursive(src, &target).is_ok() && fs::remove_dir_all(src).is_ok()
+        } else {
+            fs::copy(src, &target).is_ok() && fs::remove_file(src).is_ok()
+        };
+        if ok {
+            transferred += 1;
+        }
+    }
+
+    transferred
+}
+
 fn load_cached_image_pixbuf(
     path: &Path,
     modified: u64,
@@ -598,24 +700,13 @@ fn open_path_with_default_app(path: &Path) {
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
-/// Construye un único `Overlay` directamente compatible con la magnificación del Dock (sin `GtkStack`,
-/// evitando cualquier recorte superior al hacer zoom) que contiene el visual cerrado (carpeta o pila)
-/// y el chevron abierto (`⌄`), devolviendo `(overlay, closed_widgets, open_chevron_widget)`.
-fn create_folder_icon_overlay(
+/// Crea los widgets visuales cerrados (icono de carpeta o pila de miniaturas) y los agrega al
+/// `Overlay` padre, devolviendo sus referencias para alternar visibilidad o recargarlos en vivo.
+fn build_folder_closed_visual_widgets(
+    overlay: &Overlay,
     folder_cfg: &DockFolderConfig,
     icon_size: i32,
-) -> (Overlay, Vec<gtk4::Widget>, gtk4::Widget) {
-    let placeholder = GtkBox::new(Orientation::Horizontal, 0);
-    placeholder.add_css_class("dock-icon-placeholder");
-    placeholder.set_size_request(icon_size, icon_size);
-
-    let overlay = Overlay::builder()
-        .halign(Align::Center)
-        .valign(Align::End)
-        .build();
-    overlay.set_overflow(gtk4::Overflow::Visible);
-    overlay.set_child(Some(&placeholder));
-
+) -> Vec<gtk4::Widget> {
     let dir_path = Path::new(&folder_cfg.path);
     let mut closed_widgets: Vec<gtk4::Widget> = Vec::new();
 
@@ -755,6 +846,29 @@ fn create_folder_icon_overlay(
             closed_widgets.push(front_img.upcast());
         }
     }
+
+    closed_widgets
+}
+
+/// Construye un único `Overlay` directamente compatible con la magnificación del Dock (sin `GtkStack`,
+/// evitando cualquier recorte superior al hacer zoom) que contiene el visual cerrado (carpeta o pila)
+/// y el chevron abierto (`⌄`), devolviendo `(overlay, closed_widgets, open_chevron_widget)`.
+fn create_folder_icon_overlay(
+    folder_cfg: &DockFolderConfig,
+    icon_size: i32,
+) -> (Overlay, Vec<gtk4::Widget>, gtk4::Widget) {
+    let placeholder = GtkBox::new(Orientation::Horizontal, 0);
+    placeholder.add_css_class("dock-icon-placeholder");
+    placeholder.set_size_request(icon_size, icon_size);
+
+    let overlay = Overlay::builder()
+        .halign(Align::Center)
+        .valign(Align::End)
+        .build();
+    overlay.set_overflow(gtk4::Overflow::Visible);
+    overlay.set_child(Some(&placeholder));
+
+    let closed_widgets = build_folder_closed_visual_widgets(&overlay, folder_cfg, icon_size);
 
     let open_chevron = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -2086,20 +2200,46 @@ pub(crate) fn create_folder_dock_item(
     btn.set_overflow(gtk4::Overflow::Visible);
 
     let my_folder_id = STACK_ANIM_ID.fetch_add(1, AtomicOrdering::Relaxed);
-    let (icon_overlay, closed_widgets, open_chevron) =
+    let (icon_overlay, closed_widgets_initial, open_chevron) =
         create_folder_icon_overlay(folder_cfg, icon_size);
     btn.set_child(Some(&icon_overlay));
 
+    let closed_widgets = Rc::new(RefCell::new(closed_widgets_initial));
+    let is_icon_open = Rc::new(Cell::new(false));
     let set_icon_open: Rc<dyn Fn(bool)> = {
-        let closed_c = closed_widgets;
+        let closed_c = closed_widgets.clone();
         let open_c = open_chevron;
+        let open_flag = is_icon_open.clone();
         Rc::new(move |is_open: bool| {
-            for w in &closed_c {
+            open_flag.set(is_open);
+            for w in closed_c.borrow().iter() {
                 w.set_visible(!is_open);
                 w.set_opacity(if is_open { 0.0 } else { 1.0 });
             }
             open_c.set_visible(is_open);
             open_c.set_opacity(if is_open { 1.0 } else { 0.0 });
+        })
+    };
+
+    let refresh_folder_visual: Rc<dyn Fn()> = {
+        let overlay_c = icon_overlay.clone();
+        let closed_c = closed_widgets.clone();
+        let open_flag = is_icon_open.clone();
+        let cfg_vis = folder_cfg.clone();
+        Rc::new(move || {
+            let dir_path = Path::new(&cfg_vis.path);
+            invalidate_folder_thumb_caches(dir_path);
+            for old in closed_c.borrow().iter() {
+                overlay_c.remove_overlay(old);
+            }
+            let new_widgets = build_folder_closed_visual_widgets(&overlay_c, &cfg_vis, icon_size);
+            let currently_open = open_flag.get();
+            for w in &new_widgets {
+                w.set_visible(!currently_open);
+                w.set_opacity(if currently_open { 0.0 } else { 1.0 });
+            }
+            *closed_c.borrow_mut() = new_widgets;
+            overlay_c.queue_draw();
         })
     };
 
@@ -2326,9 +2466,135 @@ pub(crate) fn create_folder_dock_item(
             }
         });
     }
+    let folder_monitor_slot: Rc<RefCell<Option<gio::FileMonitor>>> = Rc::new(RefCell::new(None));
+    if let Ok(monitor) = gio::File::for_path(&folder_cfg.path)
+        .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+    {
+        let debounce_gen = Rc::new(Cell::new(0u64));
+        let refresh_vis = refresh_folder_visual.clone();
+        let pop_mon = stack_popover.clone();
+        let render_mon = render_dir_slot.clone();
+        let curr_mon = current_dir.clone();
+        let root_mon = root_dir.clone();
+        monitor.connect_changed(move |_, _, _, event| {
+            let relevant = matches!(
+                event,
+                gio::FileMonitorEvent::Changed
+                    | gio::FileMonitorEvent::ChangesDoneHint
+                    | gio::FileMonitorEvent::Deleted
+                    | gio::FileMonitorEvent::Created
+                    | gio::FileMonitorEvent::MovedIn
+                    | gio::FileMonitorEvent::MovedOut
+                    | gio::FileMonitorEvent::Renamed
+            );
+            if !relevant {
+                return;
+            }
+            let my_gen = debounce_gen.get().wrapping_add(1);
+            debounce_gen.set(my_gen);
+            let gen_check = debounce_gen.clone();
+            let refresh_cb = refresh_vis.clone();
+            let pop_cb = pop_mon.clone();
+            let render_cb = render_mon.clone();
+            let curr_cb = curr_mon.clone();
+            let root_cb = root_mon.clone();
+            glib::timeout_add_local_once(Duration::from_millis(220), move || {
+                if gen_check.get() != my_gen {
+                    return;
+                }
+                refresh_cb();
+                if pop_cb.is_visible() {
+                    let target_dir = {
+                        let cur = curr_cb.borrow().clone();
+                        if cur.is_dir() { cur } else { root_cb.clone() }
+                    };
+                    if let Some(render) = render_cb.borrow().as_ref() {
+                        render(target_dir);
+                    }
+                }
+            });
+        });
+        *folder_monitor_slot.borrow_mut() = Some(monitor);
+    }
+
+    // DropTarget sobre la carpeta fijada: soltar archivos o subcarpetas los mueve/copia dentro.
+    {
+        let drop_target = gtk4::DropTarget::new(
+            gdk::FileList::static_type(),
+            gdk::DragAction::MOVE | gdk::DragAction::COPY,
+        );
+        drop_target.set_preload(true);
+        let btn_enter = btn.clone();
+        drop_target.connect_enter(move |target, _, _| {
+            btn_enter.add_css_class("dock-item-drop-hover");
+            let allowed = target
+                .current_drop()
+                .map(|d| d.actions())
+                .unwrap_or(gdk::DragAction::MOVE);
+            if allowed.contains(gdk::DragAction::MOVE) {
+                gdk::DragAction::MOVE
+            } else if allowed.contains(gdk::DragAction::COPY) {
+                gdk::DragAction::COPY
+            } else {
+                gdk::DragAction::MOVE
+            }
+        });
+        let btn_leave = btn.clone();
+        drop_target.connect_leave(move |_| {
+            btn_leave.remove_css_class("dock-item-drop-hover");
+        });
+        let btn_drop = btn.clone();
+        let dest_root = root_dir.clone();
+        let refresh_drop = refresh_folder_visual.clone();
+        let pop_drop = stack_popover.clone();
+        let render_drop = render_dir_slot.clone();
+        let curr_drop = current_dir.clone();
+        drop_target.connect_drop(move |target, value, _, _| {
+            btn_drop.remove_css_class("dock-item-drop-hover");
+            let Ok(file_list) = value.get::<gdk::FileList>() else {
+                return false;
+            };
+            let paths: Vec<PathBuf> = file_list
+                .files()
+                .into_iter()
+                .filter_map(|f| f.path())
+                .collect();
+            if paths.is_empty() {
+                return false;
+            }
+            let copy_only = target
+                .current_drop()
+                .is_some_and(|d| d.actions() == gdk::DragAction::COPY);
+            let moved = transfer_dropped_paths_into_folder(&paths, &dest_root, copy_only);
+            if moved > 0 {
+                info!(
+                    "📂 {} elemento(s) {} en carpeta del Dock: {}",
+                    moved,
+                    if copy_only { "copiados" } else { "movidos" },
+                    dest_root.display()
+                );
+                refresh_drop();
+                if pop_drop.is_visible() {
+                    let target_dir = curr_drop.borrow().clone();
+                    if let Some(render) = render_drop.borrow().as_ref() {
+                        render(target_dir);
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        });
+        btn.add_controller(drop_target);
+    }
+
     {
         let p_unroot = stack_popover.clone();
+        let mon_unroot = folder_monitor_slot.clone();
         btn.connect_unrealize(move |_| {
+            if let Some(mon) = mon_unroot.borrow_mut().take() {
+                mon.cancel();
+            }
             ACTIVE_OPEN_FOLDER.with(|cell| {
                 if cell
                     .borrow()
@@ -2765,5 +3031,49 @@ mod tests {
         assert!(y9 < y0);
         assert!(a0.abs() < 1e-6);
         assert!(a9 > 0.20 && a9 < 0.30);
+    }
+
+    #[test]
+    fn transfers_dropped_files_safely_with_collision_and_cycle_guards() {
+        let base = std::env::temp_dir().join(format!(
+            "malus_dock_folder_drop_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let src_dir = base.join("src");
+        let dst_dir = base.join("dst");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+
+        let file_a = src_dir.join("nota.txt");
+        fs::write(&file_a, "primero").unwrap();
+        let existing = dst_dir.join("nota.txt");
+        fs::write(&existing, "ya existe").unwrap();
+
+        // Copiar resuelve colisión creando `nota (2).txt` y conserva origen
+        let copied = transfer_dropped_paths_into_folder(&[file_a.clone()], &dst_dir, true);
+        assert_eq!(copied, 1);
+        assert!(file_a.exists());
+        assert!(dst_dir.join("nota (2).txt").exists());
+
+        // Mover sobre sí mismo o ancestro se ignora sin error
+        assert_eq!(
+            transfer_dropped_paths_into_folder(&[dst_dir.clone(), base.clone()], &dst_dir, false),
+            0
+        );
+
+        // Mover un archivo desde otro directorio crea `nota (3).txt` y remueve origen
+        let moved = transfer_dropped_paths_into_folder(&[file_a.clone()], &dst_dir, false);
+        assert_eq!(moved, 1);
+        assert!(!file_a.exists());
+        assert!(dst_dir.join("nota (3).txt").exists());
+
+        // Mover un archivo que ya vive en `dst_dir` hacia `dst_dir` es no-op
+        assert_eq!(
+            transfer_dropped_paths_into_folder(&[existing.clone()], &dst_dir, false),
+            0
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

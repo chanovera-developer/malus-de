@@ -79,7 +79,8 @@ out vec4 frag_color;
 
 uniform vec2 u_win_size;        // Dimensiones físicas de la ventana visible
 uniform vec2 u_pad;             // Margen de expansión (pad_x, pad_y_top)
-uniform float u_corner_radius;  // Radio squircle de la ventana (ej. 32.0 px)
+uniform float u_corner_radius;  // Radio squircle superior de la ventana (ej. 32.0 px)
+uniform float u_bottom_corner_radius; // Radio squircle inferior (igual al superior salvo bordes asimétricos)
 uniform float u_exponent;       // Exponente superelíptico (4.2 continuo)
 uniform float u_blur_radius;    // Radio de dispersión gaussiana
 uniform float u_spread;         // Expansión sólida de la sombra
@@ -95,6 +96,9 @@ float rounded_box_sdf(vec2 p, vec2 b, float r) {
 
 // Distancia con signo analítica a un squircle superelíptico (n=4.2) para el recorte interior
 float squircle_sdf(vec2 p, vec2 b, float r, float exp_val) {
+    if (r <= 0.5) {
+        return max(abs(p.x) - b.x, abs(p.y) - b.y);
+    }
     vec2 d = abs(p) - b + vec2(r);
     if (d.x <= 0.0 || d.y <= 0.0) {
         return max(d.x, d.y) - r;
@@ -106,13 +110,16 @@ void main() {
     // Centro físico y semiejes de la ventana dentro del quad de sombra
     vec2 win_center = u_pad + u_win_size * 0.5;
     vec2 win_half = u_win_size * 0.5;
-    float effective_r = min(u_corner_radius, min(win_half.x, win_half.y));
+    float max_r = min(win_half.x, win_half.y);
+    float r_top = (u_corner_radius > 0.5) ? min(u_corner_radius, max_r) : 0.0;
+    float r_bot = (u_bottom_corner_radius > 0.5) ? min(u_bottom_corner_radius, max_r) : 0.0;
 
     // 1. Recorte interior (Inner Cutout): la sombra sólo existe FUERA del contorno visible de la ventana.
     // Transición suave [-1.5, 0.0] que desliza la sombra justo bajo el borde anti-aliased
     // de la ventana para garantizar cero desfases ni líneas blancas visibles.
     vec2 p_win = v_local_px - win_center;
-    float d_win = squircle_sdf(p_win, win_half, effective_r, u_exponent);
+    float r_win = (p_win.y < 0.0) ? r_top : r_bot;
+    float d_win = squircle_sdf(p_win, win_half, r_win, u_exponent);
     float inner_mask = smoothstep(-1.5, 0.0, d_win);
 
     if (inner_mask <= 0.001) {
@@ -127,7 +134,8 @@ void main() {
     // - Sombra de contacto: sutil y cercana al contorno
     vec2 contact_center = win_center + vec2(0.0, u_offset_y * 0.2);
     vec2 p_contact = v_local_px - contact_center;
-    float d_contact = max(rounded_box_sdf(p_contact, win_half, effective_r), 0.0);
+    float r_contact = (p_contact.y < 0.0) ? r_top : r_bot;
+    float d_contact = max(rounded_box_sdf(p_contact, win_half, r_contact), 0.0);
     float contact_sigma = max(u_blur_radius * 0.22, 2.0);
     float contact = exp(-pow(d_contact / contact_sigma, 2.0)) * u_contact_strength;
 
@@ -135,7 +143,8 @@ void main() {
     vec2 ambient_center = win_center + vec2(0.0, u_offset_y);
     vec2 p_ambient = v_local_px - ambient_center;
     vec2 ambient_half = win_half + vec2(u_spread);
-    float d_ambient = max(rounded_box_sdf(p_ambient, ambient_half, effective_r + u_spread), 0.0);
+    float r_ambient = (p_ambient.y < 0.0) ? r_top : r_bot;
+    float d_ambient = max(rounded_box_sdf(p_ambient, ambient_half, r_ambient + u_spread), 0.0);
     float ambient_sigma = max(u_blur_radius * 0.85, 6.0);
     float ambient = exp(-pow(d_ambient / ambient_sigma, 2.0)) * 0.72;
 
@@ -159,6 +168,7 @@ pub struct WindowShadowPipeline {
     u_win_size: ffi::types::GLint,
     u_pad: ffi::types::GLint,
     u_corner_radius: ffi::types::GLint,
+    u_bottom_corner_radius: ffi::types::GLint,
     u_exponent: ffi::types::GLint,
     u_blur_radius: ffi::types::GLint,
     u_spread: ffi::types::GLint,
@@ -222,6 +232,10 @@ impl WindowShadowPipeline {
                 program,
                 c"u_corner_radius".as_ptr() as *const ffi::types::GLchar,
             );
+            let u_bottom_corner_radius = gl.GetUniformLocation(
+                program,
+                c"u_bottom_corner_radius".as_ptr() as *const ffi::types::GLchar,
+            );
             let u_exponent =
                 gl.GetUniformLocation(program, c"u_exponent".as_ptr() as *const ffi::types::GLchar);
             let u_blur_radius = gl.GetUniformLocation(
@@ -249,6 +263,7 @@ impl WindowShadowPipeline {
                 u_win_size,
                 u_pad,
                 u_corner_radius,
+                u_bottom_corner_radius,
                 u_exponent,
                 u_blur_radius,
                 u_spread,
@@ -353,6 +368,30 @@ impl WindowShadowPipeline {
             true,
             scale,
             shadow_alpha,
+        );
+    }
+
+    pub fn render_dock_shadow_radii(
+        &self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        dock_rect: Rectangle<i32, Physical>,
+        radius_top: f32,
+        radius_bottom: f32,
+        scale: f64,
+    ) {
+        self.render_shadow_with_style_and_radii(
+            gl,
+            projection,
+            dock_rect,
+            radius_top,
+            radius_bottom,
+            malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
+            36.0 * scale as f32,
+            0.0,
+            10.0 * scale as f32,
+            0.12,
+            0.28,
         );
     }
 
@@ -483,6 +522,36 @@ impl WindowShadowPipeline {
         opacity: f32,
         contact_strength: f32,
     ) {
+        self.render_shadow_with_style_and_radii(
+            gl,
+            projection,
+            win_rect,
+            corner_radius,
+            corner_radius,
+            exponent,
+            blur_radius,
+            spread,
+            offset_y,
+            opacity,
+            contact_strength,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_shadow_with_style_and_radii(
+        &self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        win_rect: Rectangle<i32, Physical>,
+        radius_top: f32,
+        radius_bottom: f32,
+        exponent: f32,
+        blur_radius: f32,
+        spread: f32,
+        offset_y: f32,
+        opacity: f32,
+        contact_strength: f32,
+    ) {
         if win_rect.size.w <= 0 || win_rect.size.h <= 0 {
             return;
         }
@@ -499,7 +568,8 @@ impl WindowShadowPipeline {
         let quad_h = win_rect.size.h + pad_y_top + pad_y_bottom;
 
         // Omitir el rectángulo interior 100% descartado por `inner_mask` para evitar sobre-dibujo en ventanas grandes (ej. 4K)
-        let effective_r = corner_radius
+        let effective_r = radius_top
+            .max(radius_bottom)
             .min(win_rect.size.w as f32 * 0.5)
             .min(win_rect.size.h as f32 * 0.5);
         let inset = (effective_r + 2.5).ceil() as i32;
@@ -565,7 +635,8 @@ impl WindowShadowPipeline {
                 win_rect.size.h as f32,
             );
             gl.Uniform2f(self.u_pad, pad_x as f32, pad_y_top as f32);
-            gl.Uniform1f(self.u_corner_radius, corner_radius);
+            gl.Uniform1f(self.u_corner_radius, radius_top);
+            gl.Uniform1f(self.u_bottom_corner_radius, radius_bottom);
             gl.Uniform1f(self.u_exponent, exponent);
             gl.Uniform1f(self.u_blur_radius, blur_radius);
             gl.Uniform1f(self.u_spread, spread);
