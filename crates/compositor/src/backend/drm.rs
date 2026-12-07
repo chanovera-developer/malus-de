@@ -5318,16 +5318,27 @@ pub fn run_drm() -> Result<()> {
                                 );
                             tracker_elements.push(MalusDrmElement::WaylandSquircle(squircle_dock));
 
-                            if let Some(blur) = blur_pipeline.as_ref() {
-                                let dock_blur = crate::blur::BlurRenderElement::for_dock(
-                                    smithay::backend::renderer::element::Id::new(),
-                                    smithay::backend::renderer::utils::CommitCounter::default(),
-                                    blur.clone(),
-                                    rect,
-                                    32.0 * scale as f32,
-                                    out_surface.size,
-                                );
-                                tracker_elements.push(MalusDrmElement::Blur(dock_blur));
+                            if state.dock_cfg.effective_blur_enabled()
+                                || state.dock_cfg.effective_refraction_enabled()
+                            {
+                                if let Some(blur) = blur_pipeline.as_ref() {
+                                    let refract_intensity = if state.dock_cfg.effective_refraction_enabled() {
+                                        state.dock_cfg.clamped_refraction_intensity()
+                                    } else {
+                                        0.0
+                                    };
+                                    let dock_blur =
+                                        crate::blur::BlurRenderElement::for_dock_with_refraction(
+                                            smithay::backend::renderer::element::Id::new(),
+                                            smithay::backend::renderer::utils::CommitCounter::default(),
+                                            blur.clone(),
+                                            rect,
+                                            32.0 * scale as f32,
+                                            out_surface.size,
+                                            refract_intensity,
+                                        );
+                                    tracker_elements.push(MalusDrmElement::Blur(dock_blur));
+                                }
                             }
 
                             if let Some(pipeline) = shadow_pipeline.as_ref() {
@@ -6198,10 +6209,27 @@ pub fn run_drm() -> Result<()> {
                 for surface in layer_map.layers() {
                     if matches!(
                         surface.namespace(),
-                        "malus-notifications"
-                            | "malus-notification-center"
-                            | "malus-control-center"
-                            | "malus-control-center-editor"
+                        "malus-notification-center" | "malus-control-center"
+                    ) {
+                        if let Some(geo) = layer_map.layer_geometry(surface) {
+                            let r: Rectangle<i32, Physical> =
+                                geo.to_physical_precise_round(scale);
+                            let left_pad = (108.0 * scale).round() as i32;
+                            let bottom_pad = (170.0 * scale).round() as i32;
+                            let x0 = (r.loc.x - left_pad).max(0);
+                            let y0 = 0;
+                            let x1 = out_surface.size.w;
+                            let y1 = (r.loc.y + r.size.h + bottom_pad).min(out_surface.size.h);
+                            if x1 > x0 && y1 > y0 {
+                                this_frame_extra_damage.push(Rectangle::new(
+                                    (x0, y0).into(),
+                                    (x1 - x0, y1 - y0).into(),
+                                ));
+                            }
+                        }
+                    } else if matches!(
+                        surface.namespace(),
+                        "malus-notifications" | "malus-control-center-editor"
                     ) {
                         if let Some(geo) = layer_map.layer_geometry(surface) {
                             let r: Rectangle<i32, Physical> =
@@ -6947,6 +6975,18 @@ pub fn run_drm() -> Result<()> {
                                         Rectangle<i32, Physical>,
                                         f32,
                                         bool,
+                                        f32,
+                                    )> = Vec::new();
+                                    let mut feathered_backdrops: Vec<(
+                                        Rectangle<i32, Physical>,
+                                        [f32; 4],
+                                        f32,
+                                    )> = Vec::new();
+                                    let mut nc_glass_items: Vec<(
+                                        Rectangle<i32, Physical>,
+                                        f32,
+                                        bool,
+                                        f32,
                                     )> = Vec::new();
                                     for surface in layer_map.layers() {
                                         if matches!(surface.layer(), Layer::Top | Layer::Overlay) {
@@ -6970,40 +7010,176 @@ pub fn run_drm() -> Result<()> {
                                                 {
                                                     let base: Rectangle<i32, Physical> =
                                                         geo.to_physical_precise_round(scale);
-                                                    for r in &state.control_center_glass_regions {
-                                                        if r.width < 4 || r.height < 4 {
-                                                            continue;
-                                                        }
-                                                        let rx = base.loc.x
-                                                            + (r.x as f64 * scale).round() as i32;
-                                                        let ry = base.loc.y
-                                                            + (r.y as f64 * scale).round() as i32;
-                                                        let rw = (r.width as f64 * scale).round()
-                                                            as i32;
-                                                        let rh = (r.height as f64 * scale).round()
-                                                            as i32;
-                                                        let rect = Rectangle::new(
-                                                            Point::from((rx, ry)),
-                                                            Size::from((rw, rh)),
+                                                    let visible_w = (screen_size.w - base.loc.x)
+                                                        .clamp(0, base.size.w.max(0));
+                                                    let visible_frac = (visible_w as f32
+                                                        / base.size.w.max(1) as f32)
+                                                        .clamp(0.0, 1.0);
+                                                    let left_pad = (96.0 * scale).round() as i32;
+                                                    let bottom_pad = (155.0 * scale).round() as i32;
+                                                    let bx0 = (base.loc.x - left_pad).max(0);
+                                                    let by0 = 0;
+                                                    let bx1 = screen_size.w;
+                                                    let by1 = (base.loc.y + base.size.h + bottom_pad)
+                                                        .min(screen_size.h);
+                                                    if visible_frac > 0.01 && bx1 > bx0 && by1 > by0
+                                                    {
+                                                        let backdrop_rect = Rectangle::new(
+                                                            Point::from((bx0, by0)),
+                                                            Size::from((bx1 - bx0, by1 - by0)),
                                                         );
-                                                        let pad = (24.0 * scale).round() as i32;
-                                                        let check = Rectangle::new(
-                                                            Point::from((rx - pad, ry - pad)),
-                                                            Size::from((
-                                                                rw + pad * 2,
-                                                                rh + pad * 2,
-                                                            )),
-                                                        );
-                                                        if damage.iter().any(|d| d.overlaps(check))
+                                                        if damage
+                                                            .iter()
+                                                            .any(|d| d.overlaps(backdrop_rect))
                                                         {
-                                                            let eff_r = (r.radius * scale as f32)
-                                                                .min(rw as f32 * 0.5)
-                                                                .min(rh as f32 * 0.5);
-                                                            cc_refract_items.push((
-                                                                rect,
-                                                                eff_r,
-                                                                r.is_capsule,
+                                                            feathered_backdrops.push((
+                                                                backdrop_rect,
+                                                                [
+                                                                    (108.0 * scale) as f32,
+                                                                    0.0,
+                                                                    0.0,
+                                                                    (165.0 * scale) as f32,
+                                                                ],
+                                                                0.94 * visible_frac,
                                                             ));
+                                                        }
+                                                    }
+                                                    if visible_frac > 0.01 {
+                                                        for r in &state.control_center_glass_regions
+                                                        {
+                                                            if r.width < 4 || r.height < 4 {
+                                                                continue;
+                                                            }
+                                                            let rx = base.loc.x
+                                                                + (r.x as f64 * scale).round()
+                                                                    as i32;
+                                                            let ry = base.loc.y
+                                                                + (r.y as f64 * scale).round()
+                                                                    as i32;
+                                                            let rw = (r.width as f64 * scale)
+                                                                .round()
+                                                                as i32;
+                                                            let rh = (r.height as f64 * scale)
+                                                                .round()
+                                                                as i32;
+                                                            let rect = Rectangle::new(
+                                                                Point::from((rx, ry)),
+                                                                Size::from((rw, rh)),
+                                                            );
+                                                            let pad = (24.0 * scale).round() as i32;
+                                                            let check = Rectangle::new(
+                                                                Point::from((rx - pad, ry - pad)),
+                                                                Size::from((
+                                                                    rw + pad * 2,
+                                                                    rh + pad * 2,
+                                                                )),
+                                                            );
+                                                            if damage
+                                                                .iter()
+                                                                .any(|d| d.overlaps(check))
+                                                            {
+                                                                let eff_r = (r.radius
+                                                                    * scale as f32)
+                                                                    .min(rw as f32 * 0.5)
+                                                                    .min(rh as f32 * 0.5);
+                                                                cc_refract_items.push((
+                                                                    rect,
+                                                                    eff_r,
+                                                                    r.is_capsule,
+                                                                    visible_frac,
+                                                                ));
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                continue;
+                                            }
+                                            if ns == "malus-notification-center" {
+                                                if let Some(geo) =
+                                                    layer_map.layer_geometry(surface)
+                                                {
+                                                    let base: Rectangle<i32, Physical> =
+                                                        geo.to_physical_precise_round(scale);
+                                                    let visible_w = (screen_size.w - base.loc.x)
+                                                        .clamp(0, base.size.w.max(0));
+                                                    let visible_frac = (visible_w as f32
+                                                        / base.size.w.max(1) as f32)
+                                                        .clamp(0.0, 1.0);
+                                                    let left_pad = (96.0 * scale).round() as i32;
+                                                    let bottom_pad = (155.0 * scale).round() as i32;
+                                                    let bx0 = (base.loc.x - left_pad).max(0);
+                                                    let by0 = 0;
+                                                    let bx1 = screen_size.w;
+                                                    let by1 = (base.loc.y + base.size.h + bottom_pad)
+                                                        .min(screen_size.h);
+                                                    if visible_frac > 0.01 && bx1 > bx0 && by1 > by0
+                                                    {
+                                                        let backdrop_rect = Rectangle::new(
+                                                            Point::from((bx0, by0)),
+                                                            Size::from((bx1 - bx0, by1 - by0)),
+                                                        );
+                                                        if damage
+                                                            .iter()
+                                                            .any(|d| d.overlaps(backdrop_rect))
+                                                        {
+                                                            feathered_backdrops.push((
+                                                                backdrop_rect,
+                                                                [
+                                                                    (108.0 * scale) as f32,
+                                                                    0.0,
+                                                                    0.0,
+                                                                    (165.0 * scale) as f32,
+                                                                ],
+                                                                0.94 * visible_frac,
+                                                            ));
+                                                        }
+                                                    }
+                                                    if visible_frac > 0.01 {
+                                                        for r in
+                                                            &state.notification_center_glass_regions
+                                                        {
+                                                            if r.width < 4 || r.height < 4 {
+                                                                continue;
+                                                            }
+                                                            let rx = base.loc.x
+                                                                + (r.x as f64 * scale).round()
+                                                                    as i32;
+                                                            let ry = base.loc.y
+                                                                + (r.y as f64 * scale).round()
+                                                                    as i32;
+                                                            let rw = (r.width as f64 * scale)
+                                                                .round()
+                                                                as i32;
+                                                            let rh = (r.height as f64 * scale)
+                                                                .round()
+                                                                as i32;
+                                                            let rect = Rectangle::new(
+                                                                Point::from((rx, ry)),
+                                                                Size::from((rw, rh)),
+                                                            );
+                                                            let pad = (24.0 * scale).round() as i32;
+                                                            let check = Rectangle::new(
+                                                                Point::from((rx - pad, ry - pad)),
+                                                                Size::from((
+                                                                    rw + pad * 2,
+                                                                    rh + pad * 2,
+                                                                )),
+                                                            );
+                                                            if damage
+                                                                .iter()
+                                                                .any(|d| d.overlaps(check))
+                                                            {
+                                                                let eff_r = (r.radius
+                                                                    * scale as f32)
+                                                                    .min(rw as f32 * 0.5)
+                                                                    .min(rh as f32 * 0.5);
+                                                                nc_glass_items.push((
+                                                                    rect,
+                                                                    eff_r,
+                                                                    r.is_capsule,
+                                                                    visible_frac,
+                                                                ));
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -7016,9 +7192,6 @@ pub fn run_drm() -> Result<()> {
                                                     "malus-app-switcher" => 32.0 * scale as f32,
                                                     "malus-control-center-editor" => {
                                                         34.0 * scale as f32
-                                                    }
-                                                    "malus-notification-center" => {
-                                                        38.0 * scale as f32
                                                     }
                                                     "malus-canopy-controls"
                                                     | "malus-canopy-input"
@@ -7043,14 +7216,18 @@ pub fn run_drm() -> Result<()> {
                                                     );
                                                     let is_notification =
                                                         ns == "malus-notifications";
-                                                    let is_cc_editor = matches!(
-                                                        ns.as_ref(),
-                                                        "malus-control-center-editor"
-                                                            | "malus-notification-center"
-                                                    );
+                                                    let is_cc_editor =
+                                                        ns == "malus-control-center-editor";
                                                     let with_menu_shadow =
                                                         is_notification || is_cc_editor;
                                                     let phys_rect = if ns == "malus-dock" {
+                                                        if !state.dock_cfg.effective_blur_enabled()
+                                                            && !state
+                                                                .dock_cfg
+                                                                .effective_refraction_enabled()
+                                                        {
+                                                            continue;
+                                                        }
                                                         let root_id =
                                                     smithay::backend::renderer::element::Id::from_wayland_resource(
                                                         surface.wl_surface(),
@@ -7150,7 +7327,10 @@ pub fn run_drm() -> Result<()> {
                                         }
                                     }
 
-                                    if !layer_blur_items.is_empty() || !cc_refract_items.is_empty()
+                                    if !layer_blur_items.is_empty()
+                                        || !cc_refract_items.is_empty()
+                                        || !feathered_backdrops.is_empty()
+                                        || !nc_glass_items.is_empty()
                                     {
                                         let mut min_x = i32::MAX;
                                         let mut min_y = i32::MAX;
@@ -7162,7 +7342,19 @@ pub fn run_drm() -> Result<()> {
                                             max_x = max_x.max(rect.loc.x + rect.size.w);
                                             max_y = max_y.max(rect.loc.y + rect.size.h);
                                         }
-                                        for (rect, _, _) in &cc_refract_items {
+                                        for (rect, _, _, _) in &cc_refract_items {
+                                            min_x = min_x.min(rect.loc.x);
+                                            min_y = min_y.min(rect.loc.y);
+                                            max_x = max_x.max(rect.loc.x + rect.size.w);
+                                            max_y = max_y.max(rect.loc.y + rect.size.h);
+                                        }
+                                        for (rect, _, _) in &feathered_backdrops {
+                                            min_x = min_x.min(rect.loc.x);
+                                            min_y = min_y.min(rect.loc.y);
+                                            max_x = max_x.max(rect.loc.x + rect.size.w);
+                                            max_y = max_y.max(rect.loc.y + rect.size.h);
+                                        }
+                                        for (rect, _, _, _) in &nc_glass_items {
                                             min_x = min_x.min(rect.loc.x);
                                             min_y = min_y.min(rect.loc.y);
                                             max_x = max_x.max(rect.loc.x + rect.size.w);
@@ -7187,6 +7379,18 @@ pub fn run_drm() -> Result<()> {
                                                 screen_size,
                                                 capture_region,
                                             );
+                                            for (backdrop_rect, feather_edges, opacity) in
+                                                feathered_backdrops
+                                            {
+                                                blur.render_feathered_captured_blur(
+                                                    gl,
+                                                    &projection,
+                                                    screen_size,
+                                                    backdrop_rect,
+                                                    feather_edges,
+                                                    opacity,
+                                                );
+                                            }
                                             for (phys_rect, radius, is_round, shadow_kind) in
                                                 layer_blur_items
                                             {
@@ -7232,15 +7436,30 @@ pub fn run_drm() -> Result<()> {
                                                         radius,
                                                     );
                                                 } else if shadow_kind == 3 {
-                                                    blur.render_blur_with_exponent(
-                                                        gl,
-                                                        &projection,
-                                                        screen_size,
-                                                        phys_rect,
-                                                        radius,
-                                                        malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
-                                                        true,
-                                                    );
+                                                    if state.dock_cfg.effective_refraction_enabled()
+                                                    {
+                                                        blur.render_dock_refraction_blur(
+                                                            gl,
+                                                            &projection,
+                                                            screen_size,
+                                                            phys_rect,
+                                                            radius,
+                                                            malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
+                                                            scale as f32,
+                                                            state.dock_cfg.clamped_refraction_intensity(),
+                                                            true,
+                                                        );
+                                                    } else {
+                                                        blur.render_blur_with_exponent(
+                                                            gl,
+                                                            &projection,
+                                                            screen_size,
+                                                            phys_rect,
+                                                            radius,
+                                                            malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
+                                                            true,
+                                                        );
+                                                    }
                                                 } else if shadow_kind == 1 {
                                                     blur.render_blur_with_exponent(
                                                         gl,
@@ -7261,36 +7480,63 @@ pub fn run_drm() -> Result<()> {
                                                     );
                                                 }
                                             }
-                                            for (phys_rect, radius, is_capsule) in cc_refract_items
+                                            for (phys_rect, radius, is_capsule, vis_alpha) in
+                                                cc_refract_items
                                             {
+                                                let exp = if is_capsule { 2.0 } else { 4.2 };
                                                 if let Some(shadow) = shadow_pipeline.as_ref() {
                                                     shadow.render_menu_shadow_alpha_with_exponent(
                                                         gl,
                                                         &projection,
                                                         phys_rect,
                                                         radius,
-                                                        if is_capsule { 2.0 } else { 4.2 },
+                                                        exp,
                                                         scale,
-                                                        0.85,
+                                                        0.85 * vis_alpha,
                                                     );
                                                 }
-                                                if is_capsule {
-                                                    blur.render_captured_blur_round(
-                                                        gl,
-                                                        &projection,
-                                                        screen_size,
-                                                        phys_rect,
-                                                        radius,
-                                                    );
+                                                blur.render_blur_with_exponent_alpha(
+                                                    gl,
+                                                    &projection,
+                                                    screen_size,
+                                                    phys_rect,
+                                                    radius,
+                                                    exp,
+                                                    true,
+                                                    vis_alpha.powf(0.6),
+                                                );
+                                            }
+                                            for (phys_rect, radius, is_capsule, vis_alpha) in
+                                                nc_glass_items
+                                            {
+                                                let exp = if is_capsule {
+                                                    2.0
                                                 } else {
-                                                    blur.render_captured_blur(
+                                                    crate::media_keys::NOTIFICATION_CORNER_EXPONENT
+                                                        as f32
+                                                };
+                                                if let Some(shadow) = shadow_pipeline.as_ref() {
+                                                    shadow.render_menu_shadow_alpha_with_exponent(
                                                         gl,
                                                         &projection,
-                                                        screen_size,
                                                         phys_rect,
                                                         radius,
+                                                        exp,
+                                                        scale,
+                                                        (if is_capsule { 0.45 } else { 0.58 })
+                                                            * vis_alpha,
                                                     );
                                                 }
+                                                blur.render_blur_with_exponent_alpha(
+                                                    gl,
+                                                    &projection,
+                                                    screen_size,
+                                                    phys_rect,
+                                                    radius,
+                                                    exp,
+                                                    true,
+                                                    vis_alpha.powf(0.6),
+                                                );
                                             }
                                         });
                                     }

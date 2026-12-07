@@ -548,6 +548,7 @@ pub struct MalusState {
     pub dock_cfg: DockConfig,
     pub desktop_dock_cfg: malus_de_common::config::DesktopDockConfig,
     pub control_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
+    pub notification_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
     pub input_cfg: malus_de_common::config::InputConfig,
     pub input_config_dirty: bool,
     pub show_desktop_hidden_ids: Vec<u64>,
@@ -2137,6 +2138,7 @@ impl MalusState {
             dock_cfg: dock_config,
             desktop_dock_cfg,
             control_center_glass_regions: Vec::new(),
+            notification_center_glass_regions: Vec::new(),
             input_cfg,
             input_config_dirty: false,
             show_desktop_hidden_ids: Vec::new(),
@@ -2160,6 +2162,16 @@ impl MalusState {
         }
         self.dock_cfg = config.clone();
         self.dock_blur_headroom = config.headroom_height().min(i32::MAX as u32) as i32;
+        self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+        tracing::info!(
+            "🎨 [DockConfig] Recargado: blur={}, refraction={}, effective_blur={}, effective_refraction={}, intensity={:.2}, bg_opacity={:.2}",
+            config.blur_enabled,
+            config.refraction_enabled,
+            config.effective_blur_enabled(),
+            config.effective_refraction_enabled(),
+            config.clamped_refraction_intensity(),
+            config.clamped_background_opacity(),
+        );
         if self.app_switcher_style != config.app_switcher_style
             && (self.app_switcher.is_active || self.app_switcher.deck.active)
         {
@@ -3104,6 +3116,10 @@ impl MalusState {
                 }
                 IpcMessage::SetControlCenterGlassRegions { regions } => {
                     self.control_center_glass_regions = regions;
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
+                IpcMessage::SetNotificationCenterGlassRegions { regions } => {
+                    self.notification_center_glass_regions = regions;
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::ToggleAutoTiling => {

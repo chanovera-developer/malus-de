@@ -253,6 +253,10 @@ pub enum IpcMessage {
     SetControlCenterGlassRegions {
         regions: Vec<GlassRegion>,
     },
+    /// Regiones individuales de cristal líquido (tarjetas y píldoras) del Centro de Notificaciones flotante
+    SetNotificationCenterGlassRegions {
+        regions: Vec<GlassRegion>,
+    },
     /// Notificación de cambio de idioma activo del entorno (`"system"`, `"es"`, `"en"`)
     LanguageChanged { language: String },
     /// Acción enviada desde la barra de menús superior hacia la ventana activa de Branches
@@ -949,6 +953,43 @@ mod tests {
                 assert!(regions[0].is_capsule);
                 assert!(!regions[1].is_capsule);
                 assert_eq!((regions[1].width, regions[1].height), (150, 150));
+            }
+            other => panic!("mensaje inesperado: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_notification_center_glass_regions_ipc_round_trip() {
+        let msg = IpcMessage::SetNotificationCenterGlassRegions {
+            regions: vec![
+                GlassRegion {
+                    x: 4,
+                    y: 4,
+                    width: 356,
+                    height: 76,
+                    radius: 26.0,
+                    is_capsule: false,
+                },
+                GlassRegion {
+                    x: 110,
+                    y: 94,
+                    width: 118,
+                    height: 32,
+                    radius: 16.0,
+                    is_capsule: true,
+                },
+            ],
+        };
+        let json =
+            serde_json::to_string(&msg).expect("serializar SetNotificationCenterGlassRegions");
+        let parsed: IpcMessage =
+            serde_json::from_str(&json).expect("deserializar SetNotificationCenterGlassRegions");
+        match parsed {
+            IpcMessage::SetNotificationCenterGlassRegions { regions } => {
+                assert_eq!(regions.len(), 2);
+                assert!(!regions[0].is_capsule);
+                assert!(regions[1].is_capsule);
+                assert_eq!((regions[0].width, regions[0].height), (356, 76));
             }
             other => panic!("mensaje inesperado: {other:?}"),
         }

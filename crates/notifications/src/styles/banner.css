@@ -91,54 +91,90 @@ button.notif-close-btn image {
     min-height: 11px;
 }
 
-/* Centro de Notificaciones desplegable */
+/* Centro de Notificaciones desplegable (estilo macOS Tahoe flotante) */
 window.malus-notification-center-window {
     background-color: transparent;
 }
 
 .notif-center-shell {
-    padding: 2px 2px 4px 2px;
-    min-width: 368px;
+    padding: 0 2px 6px 2px;
+    min-width: 356px;
     background: transparent;
 }
 
-.notif-center-footer-btn {
+.notif-center-footer {
+    margin-top: 10px;
+}
+
+button.notif-center-footer-btn {
     border: none;
     border-radius: 9999px;
-    padding: 4px 14px;
-    min-height: 26px;
-    font-size: 12px;
-    font-weight: 600;
+    padding: 0 16px;
+    min-height: 30px;
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: -0.005em;
+    transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 
 button.notif-center-footer-close {
-    min-width: 26px;
+    min-width: 30px;
+    min-height: 30px;
     padding: 0;
 }
 
+button.notif-center-edit-squircle {
+    background-color: transparent;
+    box-shadow: none;
+    border-radius: 16px;
+}
+
+button.notif-center-edit-squircle:hover,
+button.notif-center-edit-squircle:active {
+    background-color: transparent;
+    box-shadow: none;
+}
+
 .notif-center-focus-bar {
-    border-radius: 14px;
-    padding: 8px 12px;
+    border-radius: 18px;
+    padding: 9px 14px;
 }
 
 .notif-center-focus-label {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
 }
 
-.notif-center-group-card {
-    padding: 12px 14px;
+.notif-center-card-slot {
     background: transparent;
+}
+
+.notif-center-card-content {
+    padding: 13px 16px;
+    background: transparent;
+}
+
+.notif-center-group-header {
+    padding: 4px 6px 2px 6px;
 }
 
 .notif-center-group-app {
     font-size: 12.5px;
     font-weight: 700;
+    color: rgba(255, 255, 255, 0.96);
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.34);
 }
 
-.notif-center-item-sep {
-    min-height: 1px;
-    margin: 7px 0;
+.notif-center-avatar-wrap {
+    min-width: 40px;
+    min-height: 40px;
+}
+
+.notif-center-avatar-badge {
+    border-radius: 5px;
+    background-color: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+    padding: 1px;
 }
 
 .notif-center-silenced-badge {
@@ -149,9 +185,32 @@ button.notif-center-footer-close {
 }
 
 .notif-center-empty {
-    font-size: 13px;
-    opacity: 0.72;
-    padding: 36px 16px;
+    font-size: 14.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: rgba(255, 255, 255, 0.96);
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.36);
+    padding: 50px 16px 14px 16px;
+}
+
+button.notif-center-card-close {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 9999px;
+    opacity: 0;
+    transition: opacity 140ms ease, background-color 120ms ease;
+}
+
+button.notif-center-card-close.visible {
+    opacity: 1;
+}
+
+button.notif-center-card-close image {
+    min-width: 11px;
+    min-height: 11px;
 }
 
 button.notif-center-item-close {

@@ -29,7 +29,7 @@ use smithay::{
     },
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size},
 };
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 const QUAD_VERT_SRC: &str = r#"#version 300 es
 precision highp float;
@@ -245,7 +245,213 @@ const BLUR_SLOT_COUNT: usize = 12;
 const BLUR_DOWNSAMPLE_DIVISOR: i32 = 3;
 const BLUR_GAUSSIAN_PASSES: usize = 3;
 const LOCKSCREEN_BLUR_GAUSSIAN_PASSES: usize = 6;
-const CAPTURE_PAD_PX: i32 = 12;
+const CAPTURE_PAD_PX: i32 = 32;
+
+const REFRACT_VERT_SRC: &str = r#"#version 300 es
+precision highp float;
+
+uniform mat3 u_matrix;
+uniform vec4 u_blit_rect;
+uniform vec4 u_win_rect;
+uniform float u_is_drm;
+
+out vec2 v_tex_coords;
+out vec2 v_win_px;
+
+void main() {
+    float u = (gl_VertexID == 1 || gl_VertexID == 3) ? 1.0 : 0.0;
+    float v = (gl_VertexID == 2 || gl_VertexID == 3) ? 1.0 : 0.0;
+
+    vec2 screen_pos = u_blit_rect.xy + vec2(u * u_blit_rect.z, v * u_blit_rect.w);
+    v_win_px = screen_pos - u_win_rect.xy;
+
+    float tex_v = (u_is_drm > 0.5) ? v : (1.0 - v);
+    v_tex_coords = vec2(u, tex_v);
+
+    vec3 ndc = u_matrix * vec3(screen_pos, 1.0);
+    gl_Position = vec4(ndc.xy, 0.0, 1.0);
+}
+"#;
+
+const REFRACT_FRAG_SRC: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 v_tex_coords;
+in vec2 v_win_px;
+out vec4 frag_color;
+
+uniform sampler2D u_source_texture;
+uniform vec4 u_blit_rect;
+uniform vec4 u_source_rect;
+uniform vec4 u_source_bounds;
+uniform vec2 u_source_tex_size;
+uniform vec2 u_win_size;
+uniform float u_is_drm;
+uniform float u_corner_radius;
+uniform float u_corner_exponent;
+uniform float u_refract_strength;
+uniform float u_refract_scale;
+uniform float u_opacity;
+
+float rounded_shape_sdf(vec2 p, vec2 b, float r) {
+    vec2 d = abs(p) - b + vec2(r);
+    if (d.x <= 0.0 || d.y <= 0.0) {
+        return max(d.x, d.y) - r;
+    }
+    return pow(pow(d.x, u_corner_exponent) + pow(d.y, u_corner_exponent), 1.0 / u_corner_exponent) - r;
+}
+
+vec2 rounded_shape_grad(vec2 p, vec2 b, float r) {
+    vec2 sp = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    vec2 d = abs(p) - b + vec2(r);
+    if (d.x > 0.0 && d.y > 0.0) {
+        float e = max(u_corner_exponent, 1.0);
+        vec2 g = vec2(
+            pow(max(d.x, 1e-4), e - 1.0),
+            pow(max(d.y, 1e-4), e - 1.0)
+        );
+        float len = length(g);
+        return (len > 1e-6) ? (sp * (g / len)) : (sp * 0.70710678);
+    }
+    if (d.x > d.y) {
+        return vec2(sp.x, 0.0);
+    }
+    return vec2(0.0, sp.y);
+}
+
+vec3 sample_tahoe_glass(vec2 uv, vec2 texel, float radius_px) {
+    vec2 clamped = clamp(uv, u_source_bounds.xy, u_source_bounds.zw);
+    if (radius_px <= 0.35) {
+        return texture(u_source_texture, clamped).rgb;
+    }
+    vec2 r = texel * radius_px;
+    vec2 d = r * 0.70710678;
+    vec3 c = texture(u_source_texture, clamped).rgb * 0.24;
+    c += texture(u_source_texture, clamp(uv + vec2( r.x,  0.0), u_source_bounds.xy, u_source_bounds.zw)).rgb * 0.11;
+    c += texture(u_source_texture, clamp(uv + vec2(-r.x,  0.0), u_source_bounds.xy, u_source_bounds.zw)).rgb * 0.11;
+    c += texture(u_source_texture, clamp(uv + vec2( 0.0,  r.y), u_source_bounds.xy, u_source_bounds.zw)).rgb * 0.11;
+    c += texture(u_source_texture, clamp(uv + vec2( 0.0, -r.y), u_source_bounds.xy, u_source_bounds.zw)).rgb * 0.11;
+    c += texture(u_source_texture, clamp(uv + vec2( d.x,  d.y), u_source_bounds.xy, u_source_bounds.zw)).rgb * 0.08;
+    c += texture(u_source_texture, clamp(uv + vec2(-d.x,  d.y), u_source_bounds.xy, u_source_bounds.zw)).rgb * 0.08;
+    c += texture(u_source_texture, clamp(uv + vec2( d.x, -d.y), u_source_bounds.xy, u_source_bounds.zw)).rgb * 0.08;
+    c += texture(u_source_texture, clamp(uv + vec2(-d.x, -d.y), u_source_bounds.xy, u_source_bounds.zw)).rgb * 0.08;
+    return c;
+}
+
+void main() {
+    vec2 half_size = u_win_size * 0.5;
+    vec2 p = v_win_px - half_size;
+    float effective_r = (u_corner_radius > 1.0)
+        ? min(u_corner_radius, min(half_size.x, half_size.y))
+        : 0.0;
+    float dist = (effective_r > 0.5)
+        ? rounded_shape_sdf(p, half_size, effective_r)
+        : max(abs(p.x) - half_size.x, abs(p.y) - half_size.y);
+    float edge_aa = max(fwidth(dist), 1.0);
+    float alpha = 1.0 - smoothstep(-edge_aa, 0.0, dist);
+    if (alpha <= 0.001) {
+        discard;
+    }
+
+    float d_in = max(-dist, 0.0);
+    float scale = max(u_refract_scale, 1.0);
+    float strength = clamp(u_refract_strength, 0.0, 2.0);
+
+    // Bisel óptico estilo macOS Tahoe Liquid Glass: banda perimetral definida (~13-22 px escalados)
+    // donde el cristal se curva bruscamente y estira/dobla texto y bordes que pasan por detrás.
+    float bezel_w = clamp(min(half_size.x, half_size.y) * 0.44, 13.0 * scale, 22.0 * scale);
+    float u = clamp(1.0 - d_in / bezel_w, 0.0, 1.0);
+    float rim_mask = u * u * (3.0 - 2.0 * u);
+
+    float y_sign = (u_is_drm > 0.5) ? 1.0 : -1.0;
+    vec2 inv_src = vec2(1.0 / max(u_source_tex_size.x, 1.0), y_sign / max(u_source_tex_size.y, 1.0));
+    vec2 base_src_uv = u_source_rect.xy + v_tex_coords * u_source_rect.zw;
+    vec2 src_texel = 1.0 / max(u_source_tex_size, vec2(1.0));
+
+    // Cristal claro con desenfoque muy sutil en el centro (permite leer texto/ver ondas del fondo)
+    // y más nítido en el bisel para que la refracción estirada del borde sea cristalina.
+    float glass_blur_px = mix(2.5, 0.65, rim_mask) * scale;
+
+    vec2 grad = rounded_shape_grad(p, half_size, effective_r);
+
+    // Perfil convexo de cuarto de círculo en el bisel (pendiente suave en el interior, pronunciada en el filo)
+    float bevel_slope = (u / sqrt(max(1.0 - 0.88 * u * u, 0.12))) * (0.72 * strength);
+    // Sutil curvatura de domo en el cuerpo del cristal para continuidad óptica
+    float inner_t = clamp(1.0 - d_in / max(min(half_size.x, half_size.y), 1.0), 0.0, 1.0);
+    float dome_slope = inner_t * 0.06 * strength;
+    float total_slope = bevel_slope + dome_slope;
+
+    vec3 N = normalize(vec3(grad * total_slope, 1.0));
+    vec3 I = vec3(0.0, 0.0, -1.0);
+
+    float disp_ior = 0.08 * min(strength, 1.4) * rim_mask;
+    vec3 r_r = refract(I, N, 1.0 / (1.52 - disp_ior));
+    vec3 r_g = refract(I, N, 1.0 / 1.52);
+    vec3 r_b = refract(I, N, 1.0 / (1.52 + disp_ior));
+
+    // Profundidad óptica del cristal calibrada con bezel_w para producir el estiramiento vertical/radial
+    // característico de macOS Tahoe sin deformar ni voltear la imagen del centro.
+    float thickness = bezel_w * (1.35 + 1.05 * strength);
+    float max_disp = bezel_w * (1.15 + 0.65 * strength);
+    vec2 off_r = clamp((r_r.xy / max(-r_r.z, 0.28)) * thickness, vec2(-max_disp), vec2(max_disp));
+    vec2 off_g = clamp((r_g.xy / max(-r_g.z, 0.28)) * thickness, vec2(-max_disp), vec2(max_disp));
+    vec2 off_b = clamp((r_b.xy / max(-r_b.z, 0.28)) * thickness, vec2(-max_disp), vec2(max_disp));
+
+    vec3 glass_rgb;
+    if (rim_mask > 0.01 && strength > 0.001) {
+        vec2 src_uv_r = base_src_uv + off_r * inv_src;
+        vec2 src_uv_g = base_src_uv + off_g * inv_src;
+        vec2 src_uv_b = base_src_uv + off_b * inv_src;
+        glass_rgb = vec3(
+            sample_tahoe_glass(src_uv_r, src_texel, glass_blur_px).r,
+            sample_tahoe_glass(src_uv_g, src_texel, glass_blur_px).g,
+            sample_tahoe_glass(src_uv_b, src_texel, glass_blur_px).b
+        );
+    } else {
+        vec2 src_uv_g = base_src_uv + off_g * inv_src;
+        glass_rgb = sample_tahoe_glass(src_uv_g, src_texel, glass_blur_px);
+    }
+
+    // Luminosidad limpia y ligera saturación óptica del cristal (sin velo grisáceo)
+    float luma = dot(glass_rgb, vec3(0.2126, 0.7152, 0.0722));
+    glass_rgb = mix(vec3(luma), glass_rgb, 1.08 + 0.08 * rim_mask);
+
+    // Filo especular cristalino fino rodeando toda la cápsula (como en macOS Tahoe)
+    float rim_line = 1.0 - smoothstep(0.6 * scale, 2.2 * scale, d_in);
+    float inner_caustic = pow(u, 2.8) * 0.09 * min(strength, 1.3);
+    float edge_shine = rim_line * (0.28 + 0.10 * abs(grad.y));
+    glass_rgb = clamp(glass_rgb + vec3(inner_caustic + edge_shine), vec3(0.0), vec3(1.0));
+    frag_color = vec4(glass_rgb, alpha * u_opacity);
+}
+"#;
+
+const FEATHERED_BLUR_FRAG_SRC: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 v_tex_coords;
+in vec2 v_win_px;
+out vec4 frag_color;
+
+uniform sampler2D u_texture;
+uniform vec2 u_win_size;
+uniform vec4 u_feather_edges;
+uniform float u_opacity;
+
+void main() {
+    float ml = (u_feather_edges.x > 0.5) ? smoothstep(0.0, u_feather_edges.x, v_win_px.x) : 1.0;
+    float mt = (u_feather_edges.y > 0.5) ? smoothstep(0.0, u_feather_edges.y, v_win_px.y) : 1.0;
+    float mr = (u_feather_edges.z > 0.5) ? smoothstep(0.0, u_feather_edges.z, u_win_size.x - v_win_px.x) : 1.0;
+    float mb = (u_feather_edges.w > 0.5) ? smoothstep(0.0, u_feather_edges.w, u_win_size.y - v_win_px.y) : 1.0;
+    float mask = ml * mt * mr * mb;
+    mask = mask * mask * (3.0 - 2.0 * mask);
+    float a = mask * u_opacity;
+    if (a <= 0.002) {
+        discard;
+    }
+    vec3 col = texture(u_texture, v_tex_coords).rgb;
+    frag_color = vec4(col, a);
+}
+"#;
 
 #[inline]
 fn downsampled_size(w: i32, h: i32) -> (i32, i32) {
@@ -265,11 +471,45 @@ struct BlurSlot {
     last_used: u64,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct DockRefractProgram {
+    program: ffi::types::GLuint,
+    u_matrix: ffi::types::GLint,
+    u_blit_rect: ffi::types::GLint,
+    u_win_rect: ffi::types::GLint,
+    u_win_size: ffi::types::GLint,
+    u_is_drm: ffi::types::GLint,
+    u_source_texture: ffi::types::GLint,
+    u_source_rect: ffi::types::GLint,
+    u_source_bounds: ffi::types::GLint,
+    u_source_tex_size: ffi::types::GLint,
+    u_corner_radius: ffi::types::GLint,
+    u_corner_exponent: ffi::types::GLint,
+    u_refract_strength: ffi::types::GLint,
+    u_refract_scale: ffi::types::GLint,
+    u_opacity: ffi::types::GLint,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FeatheredBlurProgram {
+    program: ffi::types::GLuint,
+    u_matrix: ffi::types::GLint,
+    u_blit_rect: ffi::types::GLint,
+    u_win_rect: ffi::types::GLint,
+    u_win_size: ffi::types::GLint,
+    u_is_drm: ffi::types::GLint,
+    u_texture: ffi::types::GLint,
+    u_feather_edges: ffi::types::GLint,
+    u_opacity: ffi::types::GLint,
+}
+
 #[derive(Debug)]
 pub struct GaussianBlur {
     down_program: ffi::types::GLuint,
     gaussian_program: ffi::types::GLuint,
     blit_program: ffi::types::GLuint,
+    refract_program: Option<DockRefractProgram>,
+    feathered_program: Option<FeatheredBlurProgram>,
 
     down_u_texture: ffi::types::GLint,
     down_u_halfpixel: ffi::types::GLint,
@@ -299,6 +539,7 @@ pub struct GaussianBlur {
     snapshot_tex: ffi::types::GLuint,
     snapshot_size: (i32, i32),
     snapshot_is_drm: bool,
+    snapshot_valid_uv: [f32; 4],
 
     canopy_mask_tex: ffi::types::GLuint,
     canopy_mask_size: (i32, i32),
@@ -391,6 +632,70 @@ impl GaussianBlur {
             let blit_u_border_color =
                 gl.GetUniformLocation(blit_program, c"u_border_color".as_ptr());
 
+            let refract_program = (|| {
+                let r_vert = compile_shader(gl, ffi::VERTEX_SHADER, REFRACT_VERT_SRC)?;
+                let Some(r_frag) = compile_shader(gl, ffi::FRAGMENT_SHADER, REFRACT_FRAG_SRC) else {
+                    gl.DeleteShader(r_vert);
+                    return None;
+                };
+                let program = link_program(gl, r_vert, r_frag);
+                gl.DeleteShader(r_vert);
+                gl.DeleteShader(r_frag);
+                let program = program?;
+                Some(DockRefractProgram {
+                    program,
+                    u_matrix: gl.GetUniformLocation(program, c"u_matrix".as_ptr()),
+                    u_blit_rect: gl.GetUniformLocation(program, c"u_blit_rect".as_ptr()),
+                    u_win_rect: gl.GetUniformLocation(program, c"u_win_rect".as_ptr()),
+                    u_win_size: gl.GetUniformLocation(program, c"u_win_size".as_ptr()),
+                    u_is_drm: gl.GetUniformLocation(program, c"u_is_drm".as_ptr()),
+                    u_source_texture: gl.GetUniformLocation(program, c"u_source_texture".as_ptr()),
+                    u_source_rect: gl.GetUniformLocation(program, c"u_source_rect".as_ptr()),
+                    u_source_bounds: gl.GetUniformLocation(program, c"u_source_bounds".as_ptr()),
+                    u_source_tex_size: gl.GetUniformLocation(program, c"u_source_tex_size".as_ptr()),
+                    u_corner_radius: gl.GetUniformLocation(program, c"u_corner_radius".as_ptr()),
+                    u_corner_exponent: gl.GetUniformLocation(program, c"u_corner_exponent".as_ptr()),
+                    u_refract_strength: gl.GetUniformLocation(program, c"u_refract_strength".as_ptr()),
+                    u_refract_scale: gl.GetUniformLocation(program, c"u_refract_scale".as_ptr()),
+                    u_opacity: gl.GetUniformLocation(program, c"u_opacity".as_ptr()),
+                })
+            })();
+            if refract_program.is_some() {
+                info!("✨ [GaussianBlur] Shader de refracción Liquid Glass del Dock listo en GPU.");
+            } else {
+                warn!("⚠️ [GaussianBlur] Shader de refracción del Dock no disponible; usando blur estándar.");
+            }
+
+            let feathered_program = (|| {
+                let f_vert = compile_shader(gl, ffi::VERTEX_SHADER, REFRACT_VERT_SRC)?;
+                let Some(f_frag) =
+                    compile_shader(gl, ffi::FRAGMENT_SHADER, FEATHERED_BLUR_FRAG_SRC)
+                else {
+                    gl.DeleteShader(f_vert);
+                    return None;
+                };
+                let program = link_program(gl, f_vert, f_frag);
+                gl.DeleteShader(f_vert);
+                gl.DeleteShader(f_frag);
+                let program = program?;
+                Some(FeatheredBlurProgram {
+                    program,
+                    u_matrix: gl.GetUniformLocation(program, c"u_matrix".as_ptr()),
+                    u_blit_rect: gl.GetUniformLocation(program, c"u_blit_rect".as_ptr()),
+                    u_win_rect: gl.GetUniformLocation(program, c"u_win_rect".as_ptr()),
+                    u_win_size: gl.GetUniformLocation(program, c"u_win_size".as_ptr()),
+                    u_is_drm: gl.GetUniformLocation(program, c"u_is_drm".as_ptr()),
+                    u_texture: gl.GetUniformLocation(program, c"u_texture".as_ptr()),
+                    u_feather_edges: gl.GetUniformLocation(program, c"u_feather_edges".as_ptr()),
+                    u_opacity: gl.GetUniformLocation(program, c"u_opacity".as_ptr()),
+                })
+            })();
+            if feathered_program.is_some() {
+                info!("✨ [GaussianBlur] Shader de desenfoque emplumado del Centro de Notificaciones listo en GPU.");
+            } else {
+                warn!("⚠️ [GaussianBlur] Shader de desenfoque emplumado no disponible; se omitirá el halo de fondo.");
+            }
+
             let mut snapshot_tex = 0;
             gl.GenTextures(1, &mut snapshot_tex);
 
@@ -419,6 +724,8 @@ impl GaussianBlur {
                 down_program,
                 gaussian_program,
                 blit_program,
+                refract_program,
+                feathered_program,
                 down_u_texture,
                 down_u_halfpixel,
                 down_u_offset,
@@ -444,6 +751,7 @@ impl GaussianBlur {
                 snapshot_tex,
                 snapshot_size: (0, 0),
                 snapshot_is_drm: false,
+                snapshot_valid_uv: [0.0, 0.0, 1.0, 1.0],
                 canopy_mask_tex,
                 canopy_mask_size: (0, 0),
                 slots,
@@ -567,6 +875,40 @@ impl GaussianBlur {
             1.0,
             false,
             LOCKSCREEN_BLUR_GAUSSIAN_PASSES,
+            None,
+            None,
+        );
+    }
+
+    /// Aplica desenfoque gaussiano suave sobre `snapshot_tex` con bordes emplumados (`[left, top, right, bottom]` en px)
+    /// para el halo de fondo progresivo del Centro de Notificaciones sin cajas ni bordes duros.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_feathered_captured_blur(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        win_rect: Rectangle<i32, Physical>,
+        feather_edges: [f32; 4],
+        opacity: f32,
+    ) {
+        if self.feathered_program.is_none() || opacity <= 0.001 || reduce_transparency_active() {
+            return;
+        }
+        self.render_blur_internal(
+            gl,
+            projection,
+            screen_size,
+            win_rect,
+            win_rect,
+            0.0,
+            2.0,
+            true,
+            opacity,
+            false,
+            2,
+            None,
+            Some(feather_edges),
         );
     }
 
@@ -727,6 +1069,15 @@ impl GaussianBlur {
                 self.snapshot_size = (screen_size.w, screen_size.h);
             }
             self.snapshot_is_drm = is_drm;
+            let half_u = 0.5 / screen_size.w as f32;
+            let half_v = 0.5 / screen_size.h as f32;
+            let min_u = (copy_x as f32 / screen_size.w as f32 + half_u).clamp(0.0, 1.0);
+            let min_v = (copy_y as f32 / screen_size.h as f32 + half_v).clamp(0.0, 1.0);
+            let max_u = ((copy_x + visible.size.w) as f32 / screen_size.w as f32 - half_u)
+                .clamp(min_u, 1.0);
+            let max_v = ((copy_y + visible.size.h) as f32 / screen_size.h as f32 - half_v)
+                .clamp(min_v, 1.0);
+            self.snapshot_valid_uv = [min_u, min_v, max_u, max_v];
             gl.CopyTexSubImage2D(
                 ffi::TEXTURE_2D,
                 0,
@@ -803,6 +1154,50 @@ impl GaussianBlur {
         );
     }
 
+    /// Aplica desenfoque gaussiano + refracción óptica Liquid Glass (Ley de Snell + dispersión cromática)
+    /// para el Dock mediante un programa GLSL independiente con fallback automático a blur estándar.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_dock_refraction_blur(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        win_rect: Rectangle<i32, Physical>,
+        corner_radius: f32,
+        corner_exponent: f32,
+        scale: f32,
+        intensity: f32,
+        from_capture: bool,
+    ) {
+        if self.refract_program.is_none() || intensity <= 0.001 {
+            self.render_blur_with_exponent(
+                gl,
+                projection,
+                screen_size,
+                win_rect,
+                corner_radius,
+                corner_exponent,
+                from_capture,
+            );
+            return;
+        }
+        self.render_blur_internal(
+            gl,
+            projection,
+            screen_size,
+            win_rect,
+            win_rect,
+            corner_radius,
+            corner_exponent,
+            from_capture,
+            1.0,
+            false,
+            BLUR_GAUSSIAN_PASSES,
+            Some((intensity, scale.max(1.0))),
+            None,
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render_blur_with_exponent_alpha(
         &mut self,
@@ -827,6 +1222,8 @@ impl GaussianBlur {
             alpha,
             false,
             BLUR_GAUSSIAN_PASSES,
+            None,
+            None,
         );
     }
 
@@ -854,6 +1251,8 @@ impl GaussianBlur {
             1.0,
             true,
             BLUR_GAUSSIAN_PASSES,
+            None,
+            None,
         );
     }
 
@@ -904,6 +1303,8 @@ impl GaussianBlur {
         alpha: f32,
         offscreen_premul: bool,
         gaussian_passes: usize,
+        refract_params: Option<(f32, f32)>,
+        feather_edges: Option<[f32; 4]>,
     ) {
         if reduce_transparency_active() {
             return;
@@ -1082,16 +1483,19 @@ impl GaussianBlur {
             } else {
                 slot.source_tex
             };
-            self.run_blur_passes(
-                gl,
-                &slot,
-                source_tex,
-                source_size,
-                source_rect,
-                w0,
-                h0,
-                gaussian_passes,
-            );
+            let use_refract = refract_params.is_some() && self.refract_program.is_some();
+            if !use_refract {
+                self.run_blur_passes(
+                    gl,
+                    &slot,
+                    source_tex,
+                    source_size,
+                    source_rect,
+                    w0,
+                    h0,
+                    gaussian_passes,
+                );
+            }
 
             // PASO 4: Blit final desde FBO 0 hacia la pantalla con soporte squircle y anclaje proyectado
             gl.BindFramebuffer(ffi::FRAMEBUFFER, prev_fbo as u32);
@@ -1118,42 +1522,141 @@ impl GaussianBlur {
                 );
             }
 
-            gl.UseProgram(self.blit_program);
-            gl.ActiveTexture(ffi::TEXTURE0);
-            gl.BindTexture(ffi::TEXTURE_2D, slot.fbo_textures[0]);
-            gl.Uniform1i(self.blit_u_texture, 0);
+            if let (Some((refract_strength, refract_scale)), Some(rp)) =
+                (refract_params, self.refract_program)
+            {
+                gl.UseProgram(rp.program);
+                gl.ActiveTexture(ffi::TEXTURE0);
+                gl.BindTexture(ffi::TEXTURE_2D, source_tex);
+                gl.Uniform1i(rp.u_source_texture, 0);
 
-            gl.UniformMatrix3fv(self.blit_u_matrix, 1, ffi::FALSE, projection.as_ptr());
-            gl.Uniform4f(
-                self.blit_u_blit_rect,
-                visible_rect.loc.x as f32,
-                visible_rect.loc.y as f32,
-                visible_rect.size.w as f32,
-                visible_rect.size.h as f32,
-            );
-            gl.Uniform4f(
-                self.blit_u_win_rect,
-                dst_win_rect.loc.x as f32,
-                dst_win_rect.loc.y as f32,
-                dst_win_rect.size.w as f32,
-                dst_win_rect.size.h as f32,
-            );
-            gl.Uniform2f(
-                self.blit_u_win_size,
-                dst_win_rect.size.w as f32,
-                dst_win_rect.size.h as f32,
-            );
-            gl.Uniform1i(self.blit_u_is_drm, if src_is_drm { 1 } else { 0 });
-            gl.Uniform1f(self.blit_u_corner_radius, corner_radius);
-            gl.Uniform1f(self.blit_u_corner_exponent, corner_exponent);
-            gl.Uniform1f(self.blit_u_solid_mode, 0.0);
-            gl.Uniform1i(self.blit_u_use_mask, 0);
-            gl.Uniform1f(self.blit_u_opacity, alpha.clamp(0.0, 1.0));
+                gl.UniformMatrix3fv(rp.u_matrix, 1, ffi::FALSE, projection.as_ptr());
+                gl.Uniform4f(
+                    rp.u_blit_rect,
+                    visible_rect.loc.x as f32,
+                    visible_rect.loc.y as f32,
+                    visible_rect.size.w as f32,
+                    visible_rect.size.h as f32,
+                );
+                gl.Uniform4f(
+                    rp.u_win_rect,
+                    dst_win_rect.loc.x as f32,
+                    dst_win_rect.loc.y as f32,
+                    dst_win_rect.size.w as f32,
+                    dst_win_rect.size.h as f32,
+                );
+                gl.Uniform2f(
+                    rp.u_win_size,
+                    dst_win_rect.size.w as f32,
+                    dst_win_rect.size.h as f32,
+                );
+                gl.Uniform1f(rp.u_is_drm, if src_is_drm { 1.0 } else { 0.0 });
+                gl.Uniform4f(
+                    rp.u_source_rect,
+                    source_rect[0],
+                    source_rect[1],
+                    source_rect[2],
+                    source_rect[3],
+                );
+                let src_bounds = if from_capture {
+                    self.snapshot_valid_uv
+                } else {
+                    let hu = 0.5 / source_size.0.max(1) as f32;
+                    let hv = 0.5 / source_size.1.max(1) as f32;
+                    [hu, hv, (1.0 - hu).max(hu), (1.0 - hv).max(hv)]
+                };
+                gl.Uniform4f(
+                    rp.u_source_bounds,
+                    src_bounds[0],
+                    src_bounds[1],
+                    src_bounds[2],
+                    src_bounds[3],
+                );
+                gl.Uniform2f(
+                    rp.u_source_tex_size,
+                    source_size.0.max(1) as f32,
+                    source_size.1.max(1) as f32,
+                );
+                gl.Uniform1f(rp.u_corner_radius, corner_radius);
+                gl.Uniform1f(rp.u_corner_exponent, corner_exponent);
+                gl.Uniform1f(rp.u_refract_strength, refract_strength);
+                gl.Uniform1f(rp.u_refract_scale, refract_scale.max(1.0));
+                gl.Uniform1f(rp.u_opacity, alpha.clamp(0.0, 1.0));
 
-            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+                gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
 
-            // 5. Restaurar estado GL previo
-            gl.BindTexture(ffi::TEXTURE_2D, 0);
+                gl.BindTexture(ffi::TEXTURE_2D, 0);
+            } else if let (Some(edges), Some(fp)) = (feather_edges, self.feathered_program) {
+                gl.UseProgram(fp.program);
+                gl.ActiveTexture(ffi::TEXTURE0);
+                gl.BindTexture(ffi::TEXTURE_2D, slot.fbo_textures[0]);
+                gl.Uniform1i(fp.u_texture, 0);
+
+                gl.UniformMatrix3fv(fp.u_matrix, 1, ffi::FALSE, projection.as_ptr());
+                gl.Uniform4f(
+                    fp.u_blit_rect,
+                    visible_rect.loc.x as f32,
+                    visible_rect.loc.y as f32,
+                    visible_rect.size.w as f32,
+                    visible_rect.size.h as f32,
+                );
+                gl.Uniform4f(
+                    fp.u_win_rect,
+                    dst_win_rect.loc.x as f32,
+                    dst_win_rect.loc.y as f32,
+                    dst_win_rect.size.w as f32,
+                    dst_win_rect.size.h as f32,
+                );
+                gl.Uniform2f(
+                    fp.u_win_size,
+                    dst_win_rect.size.w as f32,
+                    dst_win_rect.size.h as f32,
+                );
+                gl.Uniform1f(fp.u_is_drm, if src_is_drm { 1.0 } else { 0.0 });
+                gl.Uniform4f(fp.u_feather_edges, edges[0], edges[1], edges[2], edges[3]);
+                gl.Uniform1f(fp.u_opacity, alpha.clamp(0.0, 1.0));
+
+                gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+
+                gl.BindTexture(ffi::TEXTURE_2D, 0);
+            } else {
+                gl.UseProgram(self.blit_program);
+                gl.ActiveTexture(ffi::TEXTURE0);
+                gl.BindTexture(ffi::TEXTURE_2D, slot.fbo_textures[0]);
+                gl.Uniform1i(self.blit_u_texture, 0);
+
+                gl.UniformMatrix3fv(self.blit_u_matrix, 1, ffi::FALSE, projection.as_ptr());
+                gl.Uniform4f(
+                    self.blit_u_blit_rect,
+                    visible_rect.loc.x as f32,
+                    visible_rect.loc.y as f32,
+                    visible_rect.size.w as f32,
+                    visible_rect.size.h as f32,
+                );
+                gl.Uniform4f(
+                    self.blit_u_win_rect,
+                    dst_win_rect.loc.x as f32,
+                    dst_win_rect.loc.y as f32,
+                    dst_win_rect.size.w as f32,
+                    dst_win_rect.size.h as f32,
+                );
+                gl.Uniform2f(
+                    self.blit_u_win_size,
+                    dst_win_rect.size.w as f32,
+                    dst_win_rect.size.h as f32,
+                );
+                gl.Uniform1i(self.blit_u_is_drm, if src_is_drm { 1 } else { 0 });
+                gl.Uniform1f(self.blit_u_corner_radius, corner_radius);
+                gl.Uniform1f(self.blit_u_corner_exponent, corner_exponent);
+                gl.Uniform1f(self.blit_u_solid_mode, 0.0);
+                gl.Uniform1i(self.blit_u_use_mask, 0);
+                gl.Uniform1f(self.blit_u_opacity, alpha.clamp(0.0, 1.0));
+
+                gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+
+                // 5. Restaurar estado GL previo
+                gl.BindTexture(ffi::TEXTURE_2D, 0);
+            }
             gl.ActiveTexture(prev_active_tex as u32);
             gl.UseProgram(prev_program as u32);
 
@@ -2040,6 +2543,7 @@ pub struct BlurRenderElement {
     screen_size: Size<i32, Physical>,
     geometry: Rectangle<i32, Physical>,
     src: Rectangle<f64, Buffer>,
+    refraction_intensity: f32,
 }
 
 impl BlurRenderElement {
@@ -2064,6 +2568,7 @@ impl BlurRenderElement {
             screen_size,
             geometry,
             src,
+            refraction_intensity: 0.0,
         }
     }
 
@@ -2100,7 +2605,35 @@ impl BlurRenderElement {
         corner_radius: f32,
         screen_size: Size<i32, Physical>,
     ) -> Self {
-        Self::new(id, commit, pipeline, rect, corner_radius, 2.0, screen_size)
+        Self::for_dock_with_refraction(id, commit, pipeline, rect, corner_radius, screen_size, 0.0)
+    }
+
+    /// Blur + refracción Liquid Glass calibrable para la barra de tareas / Dock.
+    pub fn for_dock_with_refraction(
+        id: impl Into<Id>,
+        commit: CommitCounter,
+        pipeline: Arc<Mutex<GaussianBlur>>,
+        rect: Rectangle<i32, Physical>,
+        corner_radius: f32,
+        screen_size: Size<i32, Physical>,
+        refraction_intensity: f32,
+    ) -> Self {
+        let exponent = if refraction_intensity > 0.001 {
+            malus_de_common::config::DOCK_SQUIRCLE_EXPONENT
+        } else {
+            2.0
+        };
+        let mut elem = Self::new(
+            id,
+            commit,
+            pipeline,
+            rect,
+            corner_radius,
+            exponent,
+            screen_size,
+        );
+        elem.refraction_intensity = refraction_intensity.max(0.0);
+        elem
     }
 }
 
@@ -2160,15 +2693,29 @@ impl RenderElement<GlesRenderer> for BlurRenderElement {
         frame.with_context(|gl| {
             if let Ok(mut blur) = self.pipeline.lock() {
                 blur.capture_background_region(gl, &projection, self.screen_size, self.rect);
-                blur.render_blur_with_exponent(
-                    gl,
-                    &projection,
-                    self.screen_size,
-                    self.rect,
-                    self.corner_radius,
-                    self.corner_exponent,
-                    true,
-                );
+                if self.refraction_intensity > 0.001 {
+                    blur.render_dock_refraction_blur(
+                        gl,
+                        &projection,
+                        self.screen_size,
+                        self.rect,
+                        self.corner_radius,
+                        self.corner_exponent,
+                        (self.corner_radius / 24.0).max(1.0),
+                        self.refraction_intensity,
+                        true,
+                    );
+                } else {
+                    blur.render_blur_with_exponent(
+                        gl,
+                        &projection,
+                        self.screen_size,
+                        self.rect,
+                        self.corner_radius,
+                        self.corner_exponent,
+                        true,
+                    );
+                }
             }
         })
     }
@@ -2178,7 +2725,8 @@ impl RenderElement<GlesRenderer> for BlurRenderElement {
 mod tests {
     use super::{
         downsampled_size, BLUR_DOWNSAMPLE_DIVISOR, BLUR_GAUSSIAN_PASSES, CAPTURE_PAD_PX,
-        GAUSSIAN_BLUR_SRC, LOCKSCREEN_BLUR_GAUSSIAN_PASSES,
+        FEATHERED_BLUR_FRAG_SRC, GAUSSIAN_BLUR_SRC, LOCKSCREEN_BLUR_GAUSSIAN_PASSES,
+        REFRACT_FRAG_SRC, REFRACT_VERT_SRC,
     };
 
     #[test]
@@ -2197,7 +2745,27 @@ mod tests {
         assert!(BLUR_GAUSSIAN_PASSES >= 2);
         assert!(LOCKSCREEN_BLUR_GAUSSIAN_PASSES > BLUR_GAUSSIAN_PASSES);
         assert!(BLUR_DOWNSAMPLE_DIVISOR >= 2);
-        assert!(CAPTURE_PAD_PX >= 8);
+        assert!(CAPTURE_PAD_PX >= 24);
         assert!(GAUSSIAN_BLUR_SRC.contains("BLUR_RADIUS_SCALE = 1.75"));
+    }
+
+    #[test]
+    fn refract_shader_is_isolated_and_has_no_int_uniforms() {
+        assert!(REFRACT_VERT_SRC.contains("precision highp float;"));
+        assert!(REFRACT_FRAG_SRC.contains("precision highp float;"));
+        assert!(!REFRACT_VERT_SRC.contains("uniform int"));
+        assert!(!REFRACT_FRAG_SRC.contains("uniform int"));
+        assert!(REFRACT_FRAG_SRC.contains("rounded_shape_grad"));
+        assert!(REFRACT_FRAG_SRC.contains("refract("));
+        assert!(REFRACT_FRAG_SRC.contains("u_refract_strength"));
+        assert!(REFRACT_FRAG_SRC.contains("u_source_bounds"));
+    }
+
+    #[test]
+    fn feathered_blur_shader_is_isolated_and_has_no_int_uniforms() {
+        assert!(FEATHERED_BLUR_FRAG_SRC.contains("precision highp float;"));
+        assert!(!FEATHERED_BLUR_FRAG_SRC.contains("uniform int"));
+        assert!(FEATHERED_BLUR_FRAG_SRC.contains("u_feather_edges"));
+        assert!(FEATHERED_BLUR_FRAG_SRC.contains("smoothstep("));
     }
 }

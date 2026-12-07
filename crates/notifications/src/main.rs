@@ -18,7 +18,7 @@ use history::{
 };
 use libadwaita as adw;
 use malus_de_common::i18n::{t, tf};
-use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, IpcMessage};
+use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, GlassRegion, IpcMessage};
 use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -37,7 +37,8 @@ static NOTIFICATION_COUNTER: AtomicU32 = AtomicU32::new(1);
 // El radio (44 px) y exponente (2.4) coinciden exactamente con `NOTIFICATION_CORNER_RADIUS` / `NOTIFICATION_CORNER_EXPONENT` del compositor.
 const CLOSE_OVERHANG_PX: i32 = 8;
 const CARD_SQUIRCLE_RADIUS: f64 = 44.0;
-const CENTER_CARD_SQUIRCLE_RADIUS: f64 = 30.0;
+const CENTER_CARD_SQUIRCLE_RADIUS: f64 = 26.0;
+const CENTER_EDIT_BTN_SQUIRCLE_RADIUS: f64 = 16.0;
 const CARD_SQUIRCLE_EXPONENT: f64 = 2.4;
 const SQUIRCLE_EXPONENT: f64 = 4.2;
 
@@ -47,9 +48,14 @@ const BANNER_STACK_GAP: i32 = 10;
 const BANNER_DEFAULT_WIDTH: i32 = 380;
 const BANNER_DEFAULT_HEIGHT: i32 = 96;
 const BANNER_OFFSCREEN_START_RIGHT: f64 = -410.0;
+const CENTER_TOP_MARGIN: i32 = 10;
+const CENTER_RIGHT_MARGIN: i32 = 10;
+const CENTER_OFFSCREEN_RIGHT: f64 = -400.0;
 const ANIM_SPEED_SLIDE_IN: f64 = 15.0;
 const ANIM_SPEED_SLIDE_OUT: f64 = 16.0;
 const ANIM_SPEED_REFLOW: f64 = 14.0;
+const CENTER_ANIM_SPEED_IN: f64 = 14.5;
+const CENTER_ANIM_SPEED_OUT: f64 = 16.5;
 const ANIM_EPSILON_PX: f64 = 0.65;
 // Coincide con `BLACK_HOLE_DURATION` (680 ms) del compositor para que los globos inferiores
 // esperen a que termine el efecto Agujero Negro antes de deslizarse hacia arriba.
@@ -77,7 +83,13 @@ struct NotificationCenterRuntime {
     list_box: GtkBox,
     focus_bar: GtkBox,
     focus_lbl: Label,
+    edit_btn: Button,
     clear_btn: Button,
+    glass_widgets: Vec<(gtk4::Widget, f32, bool)>,
+    is_open: bool,
+    current_right: f64,
+    target_right: f64,
+    last_applied_right: i32,
 }
 
 thread_local! {
@@ -97,11 +109,15 @@ thread_local! {
         const { RefCell::new(None) };
     static CENTER_CARD_BGS: RefCell<Vec<glib::WeakRef<DrawingArea>>> =
         const { RefCell::new(Vec::new()) };
+    static LAST_SENT_CENTER_GLASS: RefCell<Option<Vec<GlassRegion>>> =
+        const { RefCell::new(None) };
     static RUNNING_APPS_CACHE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static DBUS_SIGNAL_TX: RefCell<Option<async_channel::Sender<DbusSignalCmd>>> =
         const { RefCell::new(None) };
     static ANIM_RUNNING: Cell<bool> = const { Cell::new(false) };
     static ANIM_LAST_TICK: Cell<Option<Instant>> = const { Cell::new(None) };
+    static CENTER_ANIM_RUNNING: Cell<bool> = const { Cell::new(false) };
+    static CENTER_ANIM_LAST_TICK: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 #[derive(Debug, Clone)]
@@ -165,49 +181,65 @@ fn build_notification_theme_css(dark: bool) -> String {
     if dark {
         r#"
 .notif-title,
-.notif-center-title,
-.notif-center-group-app {
+.notif-center-title {
     color: rgba(255, 255, 255, 0.95);
 }
 .notif-body,
 .notif-meta-time,
-.notif-center-empty,
 .notif-center-focus-label {
     color: rgba(235, 238, 246, 0.86);
 }
 .notif-app-icon,
 button.notif-close-btn,
 button.notif-close-btn image,
+button.notif-center-card-close,
+button.notif-center-card-close image,
 button.notif-center-item-close,
 button.notif-center-item-close image {
     color: rgba(255, 255, 255, 0.95);
 }
-button.notif-close-btn {
+button.notif-close-btn,
+button.notif-center-card-close {
     background-color: rgba(52, 54, 64, 0.92);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
 }
-button.notif-close-btn:hover {
+button.notif-close-btn:hover,
+button.notif-center-card-close:hover {
     background-color: rgba(72, 75, 88, 0.96);
 }
-button.notif-close-btn:active {
+button.notif-close-btn:active,
+button.notif-center-card-close:active {
     background-color: rgba(40, 42, 50, 0.96);
 }
 button.notif-action-btn,
-button.notif-center-footer-btn,
 button.notif-stack-pill {
     background-color: rgba(255, 255, 255, 0.14);
     color: rgba(255, 255, 255, 0.95);
 }
 button.notif-action-btn:hover,
-button.notif-center-footer-btn:hover,
 button.notif-stack-pill:hover {
     background-color: rgba(255, 255, 255, 0.22);
 }
-.notif-center-focus-bar {
-    background-color: rgba(114, 108, 245, 0.24);
+button.notif-center-footer-btn {
+    background-color: rgba(48, 52, 64, 0.48);
+    color: rgba(255, 255, 255, 0.94);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
-.notif-center-item-sep {
-    background-color: rgba(255, 255, 255, 0.10);
+button.notif-center-footer-btn:hover {
+    background-color: rgba(66, 72, 86, 0.62);
+}
+button.notif-center-footer-btn:active {
+    background-color: rgba(38, 42, 52, 0.66);
+}
+button.notif-center-edit-squircle,
+button.notif-center-edit-squircle:hover,
+button.notif-center-edit-squircle:active {
+    background-color: transparent;
+    box-shadow: none;
+}
+.notif-center-focus-bar {
+    background-color: rgba(114, 108, 245, 0.28);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 .notif-actions-sep {
     background-color: rgba(255, 255, 255, 0.14);
@@ -217,59 +249,75 @@ button.notif-stack-pill:hover {
     color: rgba(236, 236, 255, 0.95);
 }
 button.notif-center-item-close {
-    background-color: rgba(255, 255, 255, 0.10);
+    background-color: rgba(255, 255, 255, 0.16);
 }
 button.notif-center-item-close:hover {
-    background-color: rgba(255, 255, 255, 0.20);
+    background-color: rgba(255, 255, 255, 0.28);
 }
 "#
         .to_string()
     } else {
         r#"
 .notif-title,
-.notif-center-title,
-.notif-center-group-app {
+.notif-center-title {
     color: rgba(14, 16, 22, 0.94);
 }
 .notif-body,
 .notif-meta-time,
-.notif-center-empty,
 .notif-center-focus-label {
     color: rgba(18, 20, 26, 0.86);
 }
 .notif-app-icon,
 button.notif-close-btn,
 button.notif-close-btn image,
+button.notif-center-card-close,
+button.notif-center-card-close image,
 button.notif-center-item-close,
 button.notif-center-item-close image {
     color: rgba(14, 16, 22, 0.94);
 }
-button.notif-close-btn {
+button.notif-close-btn,
+button.notif-center-card-close {
     background-color: rgba(236, 240, 248, 0.94);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
-button.notif-close-btn:hover {
+button.notif-close-btn:hover,
+button.notif-center-card-close:hover {
     background-color: rgba(248, 250, 255, 0.98);
 }
-button.notif-close-btn:active {
+button.notif-close-btn:active,
+button.notif-center-card-close:active {
     background-color: rgba(218, 224, 236, 0.96);
 }
 button.notif-action-btn,
-button.notif-center-footer-btn,
 button.notif-stack-pill {
     background-color: rgba(14, 18, 28, 0.08);
     color: rgba(14, 16, 22, 0.92);
 }
 button.notif-action-btn:hover,
-button.notif-center-footer-btn:hover,
 button.notif-stack-pill:hover {
     background-color: rgba(14, 18, 28, 0.14);
 }
-.notif-center-focus-bar {
-    background-color: rgba(88, 86, 214, 0.15);
+button.notif-center-footer-btn {
+    background-color: rgba(238, 244, 252, 0.48);
+    color: rgba(22, 28, 38, 0.88);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.62);
 }
-.notif-center-item-sep {
-    background-color: rgba(14, 16, 22, 0.09);
+button.notif-center-footer-btn:hover {
+    background-color: rgba(246, 250, 255, 0.66);
+}
+button.notif-center-footer-btn:active {
+    background-color: rgba(222, 230, 242, 0.64);
+}
+button.notif-center-edit-squircle,
+button.notif-center-edit-squircle:hover,
+button.notif-center-edit-squircle:active {
+    background-color: transparent;
+    box-shadow: none;
+}
+.notif-center-focus-bar {
+    background-color: rgba(238, 242, 252, 0.56);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
 }
 .notif-actions-sep {
     background-color: rgba(14, 16, 22, 0.12);
@@ -279,10 +327,10 @@ button.notif-stack-pill:hover {
     color: rgba(54, 52, 163, 0.96);
 }
 button.notif-center-item-close {
-    background-color: rgba(14, 18, 28, 0.07);
+    background-color: rgba(255, 255, 255, 0.24);
 }
 button.notif-center-item-close:hover {
-    background-color: rgba(14, 18, 28, 0.14);
+    background-color: rgba(255, 255, 255, 0.40);
 }
 "#
         .to_string()
@@ -449,6 +497,15 @@ fn ensure_animation_loop() {
                         entry.last_applied_top = desired_top;
                     }
                 }
+
+                let offscreen_x = if entry.closing_slide_out {
+                    entry.target_right
+                } else {
+                    BANNER_OFFSCREEN_START_RIGHT
+                };
+                let span = (BANNER_RIGHT_MARGIN as f64 - offscreen_x).max(1.0);
+                let progress = ((entry.current_right - offscreen_x) / span).clamp(0.0, 1.0);
+                win.set_opacity(progress.powf(0.55));
 
                 let settled_x = (entry.current_right - entry.target_right).abs() <= ANIM_EPSILON_PX;
                 let settled_y = (entry.current_top - entry.target_top).abs() <= ANIM_EPSILON_PX;
@@ -1215,7 +1272,7 @@ fn main() -> Result<()> {
                 NotificationEvent::SessionLockChanged(locked) => {
                     SESSION_LOCKED.with(|c| c.set(locked));
                     if locked {
-                        hide_notification_center();
+                        hide_notification_center_immediately();
                     }
                 }
                 NotificationEvent::LanguageChanged => {
@@ -1297,13 +1354,13 @@ fn resolve_notification_icon(app_icon: &str, app_name: &str, pixel_size: i32) ->
     img
 }
 
-fn build_thumbnail_widget(image: &NotificationImage) -> Option<DrawingArea> {
-    let pixbuf = match image {
+fn load_notification_image_pixbuf(image: &NotificationImage) -> Option<gtk4::gdk_pixbuf::Pixbuf> {
+    match image {
         NotificationImage::Path(path) => {
             if !path.is_file() {
                 return None;
             }
-            gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 96, 96, true).ok()?
+            gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 96, 96, true).ok()
         }
         NotificationImage::RawRgba {
             width,
@@ -1313,7 +1370,7 @@ fn build_thumbnail_widget(image: &NotificationImage) -> Option<DrawingArea> {
             data,
         } => {
             let bytes = glib::Bytes::from(data);
-            gtk4::gdk_pixbuf::Pixbuf::from_bytes(
+            Some(gtk4::gdk_pixbuf::Pixbuf::from_bytes(
                 &bytes,
                 gtk4::gdk_pixbuf::Colorspace::Rgb,
                 *has_alpha,
@@ -1321,9 +1378,13 @@ fn build_thumbnail_widget(image: &NotificationImage) -> Option<DrawingArea> {
                 *width,
                 *height,
                 *rowstride,
-            )
+            ))
         }
-    };
+    }
+}
+
+fn build_thumbnail_widget(image: &NotificationImage) -> Option<DrawingArea> {
+    let pixbuf = load_notification_image_pixbuf(image)?;
     let pw = pixbuf.width() as f64;
     let ph = pixbuf.height() as f64;
     if pw <= 0.0 || ph <= 0.0 {
@@ -1359,6 +1420,72 @@ fn build_thumbnail_widget(image: &NotificationImage) -> Option<DrawingArea> {
         let _ = cr.paint();
     });
     Some(area)
+}
+
+/// Construye el icono izquierdo de una tarjeta del Centro de Notificaciones al estilo macOS Tahoe:
+/// si la notificación trae avatar/imagen, dibuja un avatar circular de 38 px con el distintivo
+/// pequeño de la app en la esquina inferior derecha; en caso contrario usa el icono de la app.
+fn build_center_avatar_widget(
+    image: Option<&NotificationImage>,
+    app_icon: &str,
+    app_name: &str,
+) -> gtk4::Widget {
+    if let Some(pixbuf) = image.and_then(load_notification_image_pixbuf) {
+        let pw = pixbuf.width() as f64;
+        let ph = pixbuf.height() as f64;
+        if pw > 0.0 && ph > 0.0 {
+            let avatar = DrawingArea::builder()
+                .content_width(38)
+                .content_height(38)
+                .halign(Align::Start)
+                .valign(Align::Center)
+                .build();
+            avatar.set_size_request(38, 38);
+            avatar.set_draw_func(move |_, cr, w, h| {
+                let wf = w as f64;
+                let hf = h as f64;
+                if wf <= 1.0 || hf <= 1.0 {
+                    return;
+                }
+                let r = wf.min(hf) * 0.5;
+                let scale = (wf / pw).max(hf / ph);
+                let draw_w = pw * scale;
+                let draw_h = ph * scale;
+                let ox = (wf - draw_w) * 0.5;
+                let oy = (hf - draw_h) * 0.5;
+
+                cr.arc(wf * 0.5, hf * 0.5, r, 0.0, std::f64::consts::TAU);
+                cr.clip();
+                cr.translate(ox, oy);
+                cr.scale(scale, scale);
+                cr.set_source_pixbuf(&pixbuf, 0.0, 0.0);
+                let _ = cr.paint();
+            });
+
+            let badge_box = GtkBox::builder()
+                .css_classes(["notif-center-avatar-badge"])
+                .halign(Align::End)
+                .valign(Align::End)
+                .build();
+            let badge_ico = resolve_notification_icon(app_icon, app_name, 15);
+            badge_ico.remove_css_class("notif-app-icon");
+            badge_box.append(&badge_ico);
+
+            let wrap = Overlay::builder()
+                .css_classes(["notif-center-avatar-wrap"])
+                .halign(Align::Start)
+                .valign(Align::Center)
+                .build();
+            wrap.set_size_request(42, 40);
+            wrap.set_child(Some(&avatar));
+            wrap.add_overlay(&badge_box);
+            return wrap.upcast();
+        }
+    }
+
+    let icon = resolve_notification_icon(app_icon, app_name, 38);
+    icon.set_valign(Align::Center);
+    icon.upcast()
 }
 
 /// Dibuja el reflejo de cristal curvo difuminado de 4 capas (3 emplumadas + 1 línea exterior
@@ -1587,24 +1714,61 @@ fn build_squircle_bg(
     bg
 }
 
-/// Fondo de cristal de una tarjeta individual del Centro de Notificaciones (mismo material que
-/// los banners, sin contenedor sólido detrás de la lista).
-fn build_center_card_bg() -> DrawingArea {
+/// Fondo de cristal Liquid Glass de una tarjeta individual del Centro de Notificaciones
+/// (sin contenedor sólido detrás de la lista; admite hojas apiladas sutiles cuando `stacked_count > 1`).
+fn build_center_card_bg(stacked_count: usize) -> DrawingArea {
     let bg = DrawingArea::builder()
         .hexpand(true)
         .vexpand(true)
         .can_target(false)
         .build();
 
-    bg.set_draw_func(|_, cr, w, h| {
+    let extra_layers = stacked_count.saturating_sub(1).min(2);
+    bg.set_draw_func(move |_, cr, w, h| {
         let wf = w as f64;
-        let hf = h as f64;
+        let stack_pad = (extra_layers as f64) * 5.0;
+        let hf = (h as f64) - stack_pad;
         if wf <= 4.0 || hf <= 4.0 {
             return;
         }
         let dark = NOTIF_DARK_ACTIVE.with(|c| c.get());
         let opacity = NOTIF_OPACITY.with(|c| c.get());
         let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
+
+        for depth in (1..=extra_layers).rev() {
+            let inset_x = depth as f64 * 8.0;
+            let offset_y = depth as f64 * 5.0;
+            if wf > inset_x * 2.0 + 16.0 {
+                squircle_path_with_exponent(
+                    cr,
+                    inset_x,
+                    offset_y,
+                    wf - inset_x * 2.0,
+                    hf,
+                    (CENTER_CARD_SQUIRCLE_RADIUS - depth as f64 * 3.0).max(16.0),
+                    CARD_SQUIRCLE_EXPONENT,
+                );
+                let factor = if depth == 2 { 0.42 } else { 0.64 };
+                if dark {
+                    let a = malus_de_common::config::scaled_liquid_glass_alpha(
+                        0.58 * factor,
+                        scale,
+                        0.12,
+                        0.70,
+                    );
+                    cr.set_source_rgba(34.0 / 255.0, 38.0 / 255.0, 48.0 / 255.0, a);
+                } else {
+                    let a = malus_de_common::config::scaled_liquid_glass_alpha(
+                        0.50 * factor,
+                        scale,
+                        0.12,
+                        0.70,
+                    );
+                    cr.set_source_rgba(232.0 / 255.0, 240.0 / 255.0, 250.0 / 255.0, a);
+                }
+                let _ = cr.fill();
+            }
+        }
 
         squircle_path_with_exponent(
             cr,
@@ -1616,11 +1780,11 @@ fn build_center_card_bg() -> DrawingArea {
             CARD_SQUIRCLE_EXPONENT,
         );
         if dark {
-            let bg_a = malus_de_common::config::scaled_liquid_glass_alpha(0.66, scale, 0.24, 0.96);
-            cr.set_source_rgba(34.0 / 255.0, 36.0 / 255.0, 44.0 / 255.0, bg_a);
+            let bg_a = malus_de_common::config::scaled_liquid_glass_alpha(0.58, scale, 0.24, 0.96);
+            cr.set_source_rgba(36.0 / 255.0, 40.0 / 255.0, 50.0 / 255.0, bg_a);
         } else {
-            let bg_a = malus_de_common::config::scaled_liquid_glass_alpha(0.62, scale, 0.22, 0.96);
-            cr.set_source_rgba(244.0 / 255.0, 247.0 / 255.0, 252.0 / 255.0, bg_a);
+            let bg_a = malus_de_common::config::scaled_liquid_glass_alpha(0.50, scale, 0.20, 0.94);
+            cr.set_source_rgba(242.0 / 255.0, 247.0 / 255.0, 255.0 / 255.0, bg_a);
         }
         let _ = cr.fill();
 
@@ -1639,18 +1803,115 @@ fn build_center_card_bg() -> DrawingArea {
     bg
 }
 
-/// Envuelve el contenido de una tarjeta del centro en un `Overlay` con fondo de cristal propio.
-fn wrap_center_card(content: &GtkBox) -> Overlay {
-    let bg = build_center_card_bg();
+/// Envuelve el contenido de una tarjeta del centro en un `Overlay` con fondo de cristal propio
+/// y devuelve `(overlay, bg)` para registrar su región exacta de desenfoque GPU en el compositor.
+fn wrap_center_card(content: &GtkBox, stacked_count: usize) -> (Overlay, DrawingArea) {
+    let extra_layers = stacked_count.saturating_sub(1).min(2);
+    if extra_layers > 0 {
+        content.set_margin_bottom((extra_layers as i32) * 5);
+    }
+    let bg = build_center_card_bg(stacked_count);
     CENTER_CARD_BGS.with(|cell| {
         let mut list = cell.borrow_mut();
         list.retain(|w| w.upgrade().is_some());
         list.push(bg.downgrade());
     });
-    let overlay = Overlay::builder().hexpand(true).build();
+    let overlay = Overlay::builder()
+        .css_classes(["notif-center-card-slot"])
+        .hexpand(true)
+        .build();
     overlay.set_child(Some(&bg));
     overlay.add_overlay(content);
     overlay.set_measure_overlay(content, true);
+    (overlay, bg)
+}
+
+/// Dibuja un botón flotante del Centro de Notificaciones con geometría squircle pronunciada (`n = 2.4`, `r = h/2`)
+/// en Cairo, borde especular continuo y reacción de hover, alineado al blur GPU del compositor.
+fn wrap_center_squircle_button(btn: &Button, radius: f64) -> Overlay {
+    let hovered = Rc::new(Cell::new(false));
+    let bg = DrawingArea::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .can_target(false)
+        .build();
+
+    {
+        let hov = hovered.clone();
+        bg.set_draw_func(move |_, cr, w, h| {
+            let wf = w as f64;
+            let hf = h as f64;
+            if wf <= 4.0 || hf <= 4.0 {
+                return;
+            }
+            let dark = NOTIF_DARK_ACTIVE.with(|c| c.get());
+            let opacity = NOTIF_OPACITY.with(|c| c.get());
+            let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
+            let is_hov = hov.get();
+            let eff_r = radius.min(wf * 0.5).min(hf * 0.5);
+
+            squircle_path_with_exponent(cr, 0.0, 0.0, wf, hf, eff_r, CARD_SQUIRCLE_EXPONENT);
+            if dark {
+                let base = if is_hov { 0.62 } else { 0.48 };
+                let a = malus_de_common::config::scaled_liquid_glass_alpha(base, scale, 0.22, 0.92);
+                cr.set_source_rgba(48.0 / 255.0, 52.0 / 255.0, 64.0 / 255.0, a);
+            } else {
+                let base = if is_hov { 0.66 } else { 0.50 };
+                let a = malus_de_common::config::scaled_liquid_glass_alpha(base, scale, 0.22, 0.92);
+                cr.set_source_rgba(238.0 / 255.0, 244.0 / 255.0, 252.0 / 255.0, a);
+            }
+            let _ = cr.fill();
+
+            // Reflejo de cristal líquido + contorno especular squircle continuo (n = 2.4)
+            draw_card_glass_rim(cr, 0.0, 0.0, wf, hf, eff_r, CARD_SQUIRCLE_EXPONENT, dark);
+            squircle_path_with_exponent(
+                cr,
+                0.5,
+                0.5,
+                (wf - 1.0).max(1.0),
+                (hf - 1.0).max(1.0),
+                (eff_r - 0.5).max(1.0),
+                CARD_SQUIRCLE_EXPONENT,
+            );
+            cr.set_line_width(1.0);
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.28 } else { 0.18 });
+            } else {
+                cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.62 } else { 0.44 });
+            }
+            let _ = cr.stroke();
+        });
+    }
+
+    CENTER_CARD_BGS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|w| w.upgrade().is_some());
+        list.push(bg.downgrade());
+    });
+
+    let motion = EventControllerMotion::new();
+    {
+        let hov = hovered.clone();
+        let bg_c = bg.clone();
+        motion.connect_enter(move |_, _, _| {
+            hov.set(true);
+            bg_c.queue_draw();
+        });
+    }
+    {
+        let hov = hovered.clone();
+        let bg_c = bg.clone();
+        motion.connect_leave(move |_| {
+            hov.set(false);
+            bg_c.queue_draw();
+        });
+    }
+    btn.add_controller(motion);
+
+    let overlay = Overlay::builder().build();
+    overlay.set_child(Some(&bg));
+    overlay.add_overlay(btn);
+    overlay.set_measure_overlay(btn, true);
     overlay
 }
 
@@ -1913,7 +2174,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
                 NOTIFICATION_HISTORY.with(|cell| {
                     cell.borrow_mut().remove(notif_id);
                 });
-                close_banner_immediately(notif_id, false);
+                begin_slide_out_close(notif_id);
                 refresh_notification_center_if_open(&app_c);
             });
             actions_row.append(&btn);
@@ -2005,7 +2266,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
             NOTIFICATION_HISTORY.with(|cell| {
                 cell.borrow_mut().remove(notif_id);
             });
-            close_banner_immediately(notif_id, false);
+            begin_slide_out_close(notif_id);
             refresh_notification_center_if_open(&app_c);
         });
         main_row.add_controller(click_gesture);
@@ -2017,7 +2278,11 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
             for cid in &ids_to_close {
                 emit_dbus_closed(*cid, 2);
             }
-            close_banner_immediately(notif_id, true);
+            if malus_de_common::config::DesktopDockConfig::load().black_hole_close_effect {
+                close_banner_immediately(notif_id, true);
+            } else {
+                begin_slide_out_close(notif_id);
+            }
         });
     }
     window.connect_close_request(move |_| {
@@ -2069,6 +2334,140 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
     }
 }
 
+fn clip_center_glass_region(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    win_w: i32,
+    win_h: i32,
+    radius: f32,
+    is_capsule: bool,
+) -> Option<GlassRegion> {
+    if win_w < 8 || win_h < 8 || w < 4.0 || h < 4.0 {
+        return None;
+    }
+    let x0 = x.round() as i32;
+    let y0 = y.round() as i32;
+    let x1 = (x + w).round() as i32;
+    let y1 = (y + h).round() as i32;
+    let cx0 = x0.clamp(0, win_w);
+    let cy0 = y0.clamp(0, win_h);
+    let cx1 = x1.clamp(0, win_w);
+    let cy1 = y1.clamp(0, win_h);
+    let rw = cx1 - cx0;
+    let rh = cy1 - cy0;
+    if rw < 6 || rh < 6 {
+        return None;
+    }
+    Some(GlassRegion {
+        x: cx0,
+        y: cy0,
+        width: rw,
+        height: rh,
+        radius,
+        is_capsule,
+    })
+}
+
+fn glass_regions_equal(a: &[GlassRegion], b: &[GlassRegion]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(lhs, rhs)| {
+            lhs.x == rhs.x
+                && lhs.y == rhs.y
+                && lhs.width == rhs.width
+                && lhs.height == rhs.height
+                && (lhs.radius - rhs.radius).abs() < 0.25
+                && lhs.is_capsule == rhs.is_capsule
+        })
+}
+
+fn send_notification_center_glass_regions_now() {
+    let regions: Vec<GlassRegion> = NOTIFICATION_CENTER.with(|cell| {
+        let borrow = cell.borrow();
+        let Some(ref rt) = *borrow else {
+            return Vec::new();
+        };
+        if !rt.window.is_visible() || !rt.window.is_mapped() {
+            return Vec::new();
+        }
+        let win_w = rt.window.width();
+        let win_h = rt.window.height();
+        if win_w < 16 || win_h < 16 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (widget, radius, is_capsule) in &rt.glass_widgets {
+            if !widget.is_visible() || !widget.is_mapped() {
+                continue;
+            }
+            if let Some(bounds) = widget.compute_bounds(&rt.window) {
+                if let Some(region) = clip_center_glass_region(
+                    bounds.x(),
+                    bounds.y(),
+                    bounds.width(),
+                    bounds.height(),
+                    win_w,
+                    win_h,
+                    *radius,
+                    *is_capsule,
+                ) {
+                    out.push(region);
+                }
+            }
+        }
+        out
+    });
+
+    let unchanged = LAST_SENT_CENTER_GLASS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|prev| glass_regions_equal(prev, &regions))
+    });
+    if unchanged {
+        return;
+    }
+    LAST_SENT_CENTER_GLASS.with(|cell| {
+        *cell.borrow_mut() = Some(regions.clone());
+    });
+    let _ = send_ipc_message(&IpcMessage::SetNotificationCenterGlassRegions { regions });
+}
+
+fn schedule_notification_center_glass_sync() {
+    glib::idle_add_local_once(send_notification_center_glass_regions_now);
+    for delay_ms in [45u64, 120, 240] {
+        glib::timeout_add_local_once(
+            Duration::from_millis(delay_ms),
+            send_notification_center_glass_regions_now,
+        );
+    }
+}
+
+fn clear_notification_center_glass_regions() {
+    LAST_SENT_CENTER_GLASS.with(|cell| {
+        *cell.borrow_mut() = Some(Vec::new());
+    });
+    let _ = send_ipc_message(&IpcMessage::SetNotificationCenterGlassRegions {
+        regions: Vec::new(),
+    });
+}
+
+fn sync_center_top_margin(window: &ApplicationWindow) {
+    if !gtk4_layer_shell::is_supported() {
+        return;
+    }
+    // Igual que el Centro de Control (`sync_cc_top_margin`): el compositor ya posiciona
+    // las superficies debajo de la zona exclusiva de la Top Bar en los modos 0 y 3;
+    // sólo sumamos `TOP_BAR_HEIGHT` en auto-ocultación (modos 1 y 2).
+    let auto_hide = malus_de_common::config::MenuBarConfig::load().auto_hide_mode;
+    let bar_offset = if matches!(auto_hide, 1 | 2) {
+        malus_de_common::config::TOP_BAR_HEIGHT
+    } else {
+        0
+    };
+    window.set_margin(Edge::Top, bar_offset + CENTER_TOP_MARGIN);
+}
+
 fn ensure_notification_center_window(app: &Application) {
     let already_exists = NOTIFICATION_CENTER.with(|cell| cell.borrow().is_some());
     if already_exists {
@@ -2080,7 +2479,7 @@ fn ensure_notification_center_window(app: &Application) {
         .title(t("notifications.center_window_title"))
         .css_classes(["malus-notification-center-window"])
         .resizable(false)
-        .default_width(380)
+        .default_width(360)
         .build();
 
     if gtk4_layer_shell::is_supported() {
@@ -2090,18 +2489,17 @@ fn ensure_notification_center_window(app: &Application) {
         window.set_keyboard_mode(KeyboardMode::OnDemand);
         window.set_anchor(Edge::Top, true);
         window.set_anchor(Edge::Right, true);
-        window.set_margin(Edge::Top, 36);
-        window.set_margin(Edge::Right, 12);
+        sync_center_top_margin(&window);
+        window.set_margin(Edge::Right, CENTER_OFFSCREEN_RIGHT.round() as i32);
     } else {
         window.set_decorated(false);
     }
 
     let key_ctrl = EventControllerKey::new();
     {
-        let win_c = window.clone();
         key_ctrl.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape {
-                win_c.set_visible(false);
+                hide_notification_center();
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -2109,8 +2507,8 @@ fn ensure_notification_center_window(app: &Application) {
     }
     window.add_controller(key_ctrl);
 
-    window.connect_close_request(|win| {
-        win.set_visible(false);
+    window.connect_close_request(|_| {
+        hide_notification_center();
         glib::Propagation::Stop
     });
 
@@ -2175,31 +2573,33 @@ fn ensure_notification_center_window(app: &Application) {
         .propagate_natural_height(true)
         .child(&list_box)
         .build();
+    scroller
+        .vadjustment()
+        .connect_value_changed(|_| send_notification_center_glass_regions_now());
     shell.append(&scroller);
 
-    // Pie flotante: [Editar widgets] [×] (borrar todo), sin contenedor sólido detrás
+    // Pie flotante estilo macOS Tahoe: [Editar widgets]  [×] (borrar todo)
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(8)
+        .spacing(10)
         .halign(Align::Center)
-        .margin_top(2)
         .css_classes(["notif-center-footer"])
         .build();
     let edit_btn = Button::builder()
         .label(t("notifications.edit_widgets"))
-        .css_classes(["notif-center-footer-btn"])
+        .css_classes(["notif-center-footer-btn", "notif-center-edit-squircle"])
         .has_frame(false)
         .build();
     {
-        let win_c = window.clone();
         edit_btn.connect_clicked(move |_| {
             let mut cmd = std::process::Command::new("malus-de-settings");
             cmd.arg("--panel").arg("dock");
             malus_de_common::config::apply_isolated_environment(&mut cmd);
             let _ = cmd.spawn();
-            win_c.set_visible(false);
+            hide_notification_center();
         });
     }
+    let edit_btn_wrap = wrap_center_squircle_button(&edit_btn, CENTER_EDIT_BTN_SQUIRCLE_RADIUS);
     let clear_btn = Button::builder()
         .child(
             &Image::builder()
@@ -2219,7 +2619,7 @@ fn ensure_notification_center_window(app: &Application) {
             rebuild_notification_center_contents(&app_c);
         });
     }
-    footer.append(&edit_btn);
+    footer.append(&edit_btn_wrap);
     footer.append(&clear_btn);
     shell.append(&footer);
 
@@ -2231,17 +2631,172 @@ fn ensure_notification_center_window(app: &Application) {
             list_box,
             focus_bar,
             focus_lbl,
+            edit_btn,
             clear_btn,
+            glass_widgets: Vec::new(),
+            is_open: false,
+            current_right: CENTER_OFFSCREEN_RIGHT,
+            target_right: CENTER_OFFSCREEN_RIGHT,
+            last_applied_right: CENTER_OFFSCREEN_RIGHT.round() as i32,
         });
     });
 }
 
-fn hide_notification_center() {
+fn ensure_center_animation_loop() {
+    let already = CENTER_ANIM_RUNNING.with(|c| {
+        if c.get() {
+            true
+        } else {
+            c.set(true);
+            false
+        }
+    });
+    if already {
+        return;
+    }
+    CENTER_ANIM_LAST_TICK.with(|t| t.set(Some(Instant::now())));
+
+    glib::timeout_add_local(Duration::from_millis(16), || {
+        let now = Instant::now();
+        let dt = CENTER_ANIM_LAST_TICK.with(|t| {
+            let prev = t.get().unwrap_or(now);
+            t.set(Some(now));
+            now.saturating_duration_since(prev)
+                .as_secs_f64()
+                .clamp(0.004, 0.05)
+        });
+
+        let supported = gtk4_layer_shell::is_supported();
+        let mut keep_running = false;
+        let mut hide_window: Option<ApplicationWindow> = None;
+        let mut finished_opening = false;
+
+        NOTIFICATION_CENTER.with(|cell| {
+            let mut borrow = cell.borrow_mut();
+            let Some(ref mut rt) = *borrow else {
+                return;
+            };
+            if !rt.window.is_visible() {
+                return;
+            }
+
+            let speed = if rt.is_open {
+                CENTER_ANIM_SPEED_IN
+            } else {
+                CENTER_ANIM_SPEED_OUT
+            };
+            rt.current_right = step_damped(rt.current_right, rt.target_right, dt, speed);
+            let desired_right = rt.current_right.round() as i32;
+
+            if supported && desired_right != rt.last_applied_right {
+                rt.window.set_margin(Edge::Right, desired_right);
+                rt.last_applied_right = desired_right;
+            }
+
+            let offscreen = if rt.is_open {
+                CENTER_OFFSCREEN_RIGHT
+            } else {
+                rt.target_right
+            };
+            let span = (CENTER_RIGHT_MARGIN as f64 - offscreen).max(1.0);
+            let progress = ((rt.current_right - offscreen) / span).clamp(0.0, 1.0);
+            rt.window.set_opacity(progress.powf(0.6));
+
+            let settled = (rt.current_right - rt.target_right).abs() <= ANIM_EPSILON_PX;
+            if settled {
+                if rt.is_open {
+                    rt.window.set_opacity(1.0);
+                    finished_opening = true;
+                } else {
+                    rt.window.set_opacity(0.0);
+                    hide_window = Some(rt.window.clone());
+                }
+            } else {
+                keep_running = true;
+            }
+        });
+
+        if let Some(win) = hide_window {
+            win.set_visible(false);
+            clear_notification_center_glass_regions();
+        } else if finished_opening {
+            send_notification_center_glass_regions_now();
+        }
+
+        if keep_running {
+            ControlFlow::Continue
+        } else {
+            CENTER_ANIM_RUNNING.with(|c| c.set(false));
+            CENTER_ANIM_LAST_TICK.with(|t| t.set(None));
+            ControlFlow::Break
+        }
+    });
+}
+
+fn show_notification_center_animated() {
+    let supported = gtk4_layer_shell::is_supported();
     NOTIFICATION_CENTER.with(|cell| {
-        if let Some(ref rt) = *cell.borrow() {
+        let mut borrow = cell.borrow_mut();
+        let Some(ref mut rt) = *borrow else {
+            return;
+        };
+        sync_center_top_margin(&rt.window);
+        let offscreen = -(rt.window.width().max(360) + 40) as f64;
+        if !rt.window.is_visible() {
+            rt.current_right = offscreen;
+            rt.last_applied_right = offscreen.round() as i32;
+            if supported {
+                rt.window.set_margin(Edge::Right, rt.last_applied_right);
+            }
+            rt.window.set_opacity(0.0);
+            rt.window.present();
+        }
+        rt.is_open = true;
+        rt.target_right = CENTER_RIGHT_MARGIN as f64;
+    });
+    ensure_center_animation_loop();
+    schedule_notification_center_glass_sync();
+}
+
+fn hide_notification_center() {
+    let should_animate = NOTIFICATION_CENTER.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(ref mut rt) = *borrow else {
+            return false;
+        };
+        if !rt.window.is_visible() {
+            rt.is_open = false;
+            return false;
+        }
+        rt.is_open = false;
+        let offscreen = -(rt.window.width().max(360) + 44) as f64;
+        rt.target_right = offscreen;
+        true
+    });
+    if should_animate {
+        ensure_center_animation_loop();
+    } else {
+        clear_notification_center_glass_regions();
+    }
+}
+
+fn hide_notification_center_immediately() {
+    let supported = gtk4_layer_shell::is_supported();
+    NOTIFICATION_CENTER.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        if let Some(ref mut rt) = *borrow {
+            rt.is_open = false;
+            rt.current_right = CENTER_OFFSCREEN_RIGHT;
+            rt.target_right = CENTER_OFFSCREEN_RIGHT;
+            rt.last_applied_right = CENTER_OFFSCREEN_RIGHT.round() as i32;
+            if supported {
+                rt.window.set_margin(Edge::Right, rt.last_applied_right);
+            }
+            rt.window.set_opacity(0.0);
             rt.window.set_visible(false);
         }
     });
+    clear_notification_center_glass_regions();
 }
 
 fn toggle_notification_center(app: &Application, expand_group: Option<String>) {
@@ -2253,28 +2808,20 @@ fn toggle_notification_center(app: &Application, expand_group: Option<String>) {
             cell.borrow_mut().insert(gk);
         });
         rebuild_notification_center_contents(app);
-        NOTIFICATION_CENTER.with(|cell| {
-            if let Some(ref rt) = *cell.borrow() {
-                rt.window.present();
-            }
-        });
+        show_notification_center_animated();
         return;
     }
 
-    let was_visible = NOTIFICATION_CENTER.with(|cell| {
+    let was_open = NOTIFICATION_CENTER.with(|cell| {
         cell.borrow()
             .as_ref()
-            .is_some_and(|rt| rt.window.is_visible())
+            .is_some_and(|rt| rt.is_open && rt.window.is_visible())
     });
-    if was_visible {
+    if was_open {
         hide_notification_center();
     } else {
         rebuild_notification_center_contents(app);
-        NOTIFICATION_CENTER.with(|cell| {
-            if let Some(ref rt) = *cell.borrow() {
-                rt.window.present();
-            }
-        });
+        show_notification_center_animated();
     }
 }
 
@@ -2282,11 +2829,228 @@ fn refresh_notification_center_if_open(app: &Application) {
     let is_open = NOTIFICATION_CENTER.with(|cell| {
         cell.borrow()
             .as_ref()
-            .is_some_and(|rt| rt.window.is_visible())
+            .is_some_and(|rt| rt.is_open && rt.window.is_visible())
     });
     if is_open {
         rebuild_notification_center_contents(app);
     }
+}
+
+/// Construye una tarjeta flotante Liquid Glass individual del Centro de Notificaciones al estilo
+/// macOS Tahoe: avatar circular con insignia de app (o icono grande), título en negrita, cuerpo
+/// limpio y botón circular `×` visible solo al pasar el cursor.
+fn build_center_notification_card(
+    app: &Application,
+    rec: &NotificationRecord,
+    group_key: &str,
+    fallback_app_icon: &str,
+    stacked_count: usize,
+    dismiss_entire_group: bool,
+) -> (Overlay, DrawingArea) {
+    let content = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .css_classes(["notif-center-card-content"])
+        .spacing(8)
+        .build();
+
+    let main_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .build();
+    main_row.set_cursor_from_name(Some("pointer"));
+
+    let effective_icon = if rec.app_icon.trim().is_empty() {
+        fallback_app_icon
+    } else {
+        rec.app_icon.as_str()
+    };
+    let avatar_or_icon =
+        build_center_avatar_widget(rec.image.as_ref(), effective_icon, &rec.app_name);
+    main_row.append(&avatar_or_icon);
+
+    let text_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .valign(Align::Center)
+        .hexpand(true)
+        .build();
+
+    let title_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(6)
+        .build();
+
+    let title_text = if !rec.summary.trim().is_empty() {
+        rec.summary.as_str()
+    } else if !rec.app_name.trim().is_empty() {
+        rec.app_name.as_str()
+    } else {
+        t("notifications.default_title")
+    };
+    let sum_lbl = Label::builder()
+        .label(title_text)
+        .css_classes(["notif-title"])
+        .xalign(0.0)
+        .hexpand(true)
+        .wrap(true)
+        .max_width_chars(28)
+        .build();
+    title_row.append(&sum_lbl);
+
+    if stacked_count > 1 {
+        let extra = (stacked_count - 1).to_string();
+        let expand_btn = Button::builder()
+            .label(&tf("notifications.stack_more", &[("count", &extra)]))
+            .css_classes(["notif-stack-pill"])
+            .has_frame(false)
+            .valign(Align::Start)
+            .tooltip_text(t("notifications.stack_expand_tooltip"))
+            .build();
+        let gk = group_key.to_string();
+        let app_c = app.clone();
+        expand_btn.connect_clicked(move |_| {
+            EXPANDED_CENTER_GROUPS.with(|s| {
+                s.borrow_mut().insert(gk.clone());
+            });
+            rebuild_notification_center_contents(&app_c);
+        });
+        title_row.append(&expand_btn);
+    }
+
+    if rec.silenced_by_focus {
+        let badge = Label::builder()
+            .label(t("notifications.focus_badge"))
+            .css_classes(["notif-center-silenced-badge"])
+            .valign(Align::Start)
+            .build();
+        title_row.append(&badge);
+    }
+
+    text_col.append(&title_row);
+
+    if !rec.body.trim().is_empty() {
+        let body_lbl = Label::builder()
+            .label(&rec.body)
+            .css_classes(["notif-body"])
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(32)
+            .build();
+        text_col.append(&body_lbl);
+    }
+
+    main_row.append(&text_col);
+
+    {
+        let click = GestureClick::new();
+        click.set_button(1);
+        let rid = rec.id;
+        let de = rec.desktop_entry.clone();
+        let an = rec.app_name.clone();
+        let ai = rec.app_icon.clone();
+        let hd = rec.has_default_action;
+        let app_c = app.clone();
+        click.connect_released(move |_, _, _, _| {
+            activate_notification_source_app(rid, &de, &an, &ai, hd);
+            NOTIFICATION_HISTORY.with(|h| {
+                h.borrow_mut().remove(rid);
+            });
+            close_banner_immediately(rid, false);
+            hide_notification_center();
+            rebuild_notification_center_contents(&app_c);
+        });
+        main_row.add_controller(click);
+    }
+
+    content.append(&main_row);
+
+    if !rec.actions.is_empty() {
+        let actions_row = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(6)
+            .halign(Align::End)
+            .build();
+        for action in &rec.actions {
+            let btn = Button::builder()
+                .label(&action.label)
+                .css_classes(["notif-action-btn"])
+                .has_frame(false)
+                .build();
+            let rid = rec.id;
+            let key = action.key.clone();
+            let app_c = app.clone();
+            btn.connect_clicked(move |_| {
+                emit_dbus_action(rid, &key);
+                emit_dbus_closed(rid, 2);
+                NOTIFICATION_HISTORY.with(|h| {
+                    h.borrow_mut().remove(rid);
+                });
+                close_banner_immediately(rid, false);
+                rebuild_notification_center_contents(&app_c);
+            });
+            actions_row.append(&btn);
+        }
+        content.append(&actions_row);
+    }
+
+    let (overlay, bg) = wrap_center_card(&content, stacked_count);
+
+    // Botón circular discreto × visible solo al pasar el cursor sobre la tarjeta
+    let close_btn = Button::builder()
+        .child(
+            &Image::builder()
+                .icon_name("window-close-symbolic")
+                .pixel_size(11)
+                .build(),
+        )
+        .css_classes(["notif-center-card-close"])
+        .has_frame(false)
+        .halign(Align::End)
+        .valign(Align::Start)
+        .margin_top(8)
+        .margin_end(8)
+        .tooltip_text(t("notifications.clear_group_tooltip"))
+        .build();
+    {
+        let rid = rec.id;
+        let gk = group_key.to_string();
+        let app_c = app.clone();
+        close_btn.connect_clicked(move |_| {
+            if dismiss_entire_group {
+                NOTIFICATION_HISTORY.with(|h| {
+                    h.borrow_mut().remove_group(&gk);
+                });
+                EXPANDED_CENTER_GROUPS.with(|s| {
+                    s.borrow_mut().remove(&gk);
+                });
+                close_banners_for_group(&gk);
+            } else {
+                NOTIFICATION_HISTORY.with(|h| {
+                    h.borrow_mut().remove(rid);
+                });
+                close_banner_immediately(rid, false);
+            }
+            rebuild_notification_center_contents(&app_c);
+        });
+    }
+    overlay.add_overlay(&close_btn);
+
+    let motion = EventControllerMotion::new();
+    {
+        let cb = close_btn.clone();
+        motion.connect_enter(move |_, _, _| {
+            cb.add_css_class("visible");
+        });
+    }
+    {
+        let cb = close_btn.clone();
+        motion.connect_leave(move |_| {
+            cb.remove_css_class("visible");
+        });
+    }
+    overlay.add_controller(motion);
+
+    (overlay, bg)
 }
 
 fn rebuild_notification_center_contents(app: &Application) {
@@ -2295,8 +3059,8 @@ fn rebuild_notification_center_contents(app: &Application) {
     let active_focus = focus_cfg.active_mode_now().cloned();
 
     NOTIFICATION_CENTER.with(|cell| {
-        let borrow = cell.borrow();
-        let Some(ref rt) = *borrow else {
+        let mut borrow = cell.borrow_mut();
+        let Some(ref mut rt) = *borrow else {
             return;
         };
 
@@ -2317,244 +3081,139 @@ fn rebuild_notification_center_contents(app: &Application) {
         }
         CENTER_CARD_BGS.with(|c| c.borrow_mut().retain(|w| w.upgrade().is_some()));
 
+        rt.glass_widgets.clear();
+        if rt.focus_bar.is_visible() {
+            rt.glass_widgets
+                .push((rt.focus_bar.clone().upcast(), 18.0, false));
+        }
+
         if groups.is_empty() {
-            let empty_box = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .css_classes(["notif-center-group-card"])
-                .build();
+            // Estado vacío estilo macOS Tahoe: texto blanco limpio directamente sobre el fondo
+            // suavemente desenfocado, sin caja ni tarjeta alrededor.
             let empty = Label::builder()
                 .label(t("notifications.empty_state"))
                 .css_classes(["notif-center-empty"])
                 .halign(Align::Center)
                 .hexpand(true)
                 .build();
-            empty_box.append(&empty);
-            rt.list_box.append(&wrap_center_card(&empty_box));
-            return;
-        }
+            rt.list_box.append(&empty);
+        } else {
+            for group in groups {
+                let is_expanded = group.items.len() > 1
+                    && EXPANDED_CENTER_GROUPS.with(|s| s.borrow().contains(&group.group_key));
 
-        for group in groups {
-            let card = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .css_classes(["notif-center-group-card"])
-                .spacing(6)
-                .build();
-
-            let is_expanded = group.items.len() <= 1
-                || EXPANDED_CENTER_GROUPS.with(|s| s.borrow().contains(&group.group_key));
-
-            // Cabecera de grupo por app
-            let hdr = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(8)
-                .build();
-            hdr.append(&resolve_notification_icon(&group.app_icon, &group.app_name, 22));
-            let app_lbl = Label::builder()
-                .label(&group.app_name)
-                .css_classes(["notif-center-group-app"])
-                .hexpand(true)
-                .xalign(0.0)
-                .build();
-            hdr.append(&app_lbl);
-
-            if let Some(first) = group.items.first() {
-                let time_lbl = Label::builder()
-                    .label(&first.timestamp_label)
-                    .css_classes(["notif-meta-time"])
-                    .build();
-                hdr.append(&time_lbl);
-            }
-
-            if group.items.len() > 1 {
-                let toggle_lbl = if is_expanded {
-                    t("notifications.collapse").to_string()
-                } else {
-                    let extra = (group.items.len() - 1).to_string();
-                    tf("notifications.stack_more", &[("count", &extra)])
-                };
-                let expand_btn = Button::builder()
-                    .label(&toggle_lbl)
-                    .css_classes(["notif-stack-pill"])
-                    .has_frame(false)
-                    .build();
-                let gk = group.group_key.clone();
-                let app_c = app.clone();
-                expand_btn.connect_clicked(move |_| {
-                    EXPANDED_CENTER_GROUPS.with(|s| {
-                        let mut set = s.borrow_mut();
-                        if !set.remove(&gk) {
-                            set.insert(gk.clone());
-                        }
-                    });
-                    rebuild_notification_center_contents(&app_c);
-                });
-                hdr.append(&expand_btn);
-            }
-
-            let clear_group_btn = Button::builder()
-                .child(
-                    &Image::builder()
-                        .icon_name("window-close-symbolic")
-                        .pixel_size(11)
-                        .build(),
-                )
-                .css_classes(["notif-center-item-close"])
-                .has_frame(false)
-                .tooltip_text(t("notifications.clear_group_tooltip"))
-                .build();
-            {
-                let gk = group.group_key.clone();
-                let app_c = app.clone();
-                clear_group_btn.connect_clicked(move |_| {
-                    NOTIFICATION_HISTORY.with(|h| {
-                        h.borrow_mut().remove_group(&gk);
-                    });
-                    EXPANDED_CENTER_GROUPS.with(|s| {
-                        s.borrow_mut().remove(&gk);
-                    });
-                    close_banners_for_group(&gk);
-                    rebuild_notification_center_contents(&app_c);
-                });
-            }
-            hdr.append(&clear_group_btn);
-            card.append(&hdr);
-
-            let items_to_show = if is_expanded {
-                group.items.as_slice()
-            } else {
-                &group.items[..1]
-            };
-
-            for (idx, rec) in items_to_show.iter().enumerate() {
-                if idx > 0 {
-                    let sep = GtkBox::builder()
-                        .css_classes(["notif-center-item-sep"])
-                        .hexpand(true)
-                        .build();
-                    card.append(&sep);
-                }
-
-                let item_box = GtkBox::builder()
-                    .orientation(Orientation::Vertical)
-                    .spacing(4)
-                    .build();
-
-                let content_row = GtkBox::builder()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(10)
-                    .build();
-                content_row.set_cursor_from_name(Some("pointer"));
-
-                let col = GtkBox::builder()
-                    .orientation(Orientation::Vertical)
-                    .spacing(2)
-                    .hexpand(true)
-                    .build();
-
-                let summary_row = GtkBox::builder()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(6)
-                    .build();
-                let sum_lbl = Label::builder()
-                    .label(if rec.summary.trim().is_empty() {
-                        rec.app_name.as_str()
-                    } else {
-                        rec.summary.as_str()
-                    })
-                    .css_classes(["notif-title"])
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .wrap(true)
-                    .max_width_chars(30)
-                    .build();
-                summary_row.append(&sum_lbl);
-
-                if rec.silenced_by_focus {
-                    let badge = Label::builder()
-                        .label(t("notifications.focus_badge"))
-                        .css_classes(["notif-center-silenced-badge"])
-                        .valign(Align::Start)
-                        .build();
-                    summary_row.append(&badge);
-                }
-                col.append(&summary_row);
-
-                if !rec.body.trim().is_empty() {
-                    let body_lbl = Label::builder()
-                        .label(&rec.body)
-                        .css_classes(["notif-body"])
-                        .xalign(0.0)
-                        .wrap(true)
-                        .max_width_chars(34)
-                        .build();
-                    col.append(&body_lbl);
-                }
-                content_row.append(&col);
-
-                if let Some(ref image) = rec.image {
-                    if let Some(thumb) = build_thumbnail_widget(image) {
-                        content_row.append(&thumb);
-                    }
-                }
-
-                {
-                    let click = GestureClick::new();
-                    click.set_button(1);
-                    let rid = rec.id;
-                    let de = rec.desktop_entry.clone();
-                    let an = rec.app_name.clone();
-                    let ai = rec.app_icon.clone();
-                    let hd = rec.has_default_action;
-                    let app_c = app.clone();
-                    click.connect_released(move |_, _, _, _| {
-                        activate_notification_source_app(rid, &de, &an, &ai, hd);
-                        NOTIFICATION_HISTORY.with(|h| {
-                            h.borrow_mut().remove(rid);
-                        });
-                        close_banner_immediately(rid, false);
-                        hide_notification_center();
-                        rebuild_notification_center_contents(&app_c);
-                    });
-                    content_row.add_controller(click);
-                }
-
-                item_box.append(&content_row);
-
-                if !rec.actions.is_empty() {
-                    let actions_row = GtkBox::builder()
+                if is_expanded {
+                    // Cabecera flotante ligera del grupo expandido (App + Mostrar menos + ×)
+                    let hdr = GtkBox::builder()
                         .orientation(Orientation::Horizontal)
-                        .spacing(6)
-                        .halign(Align::End)
+                        .css_classes(["notif-center-group-header"])
+                        .spacing(8)
                         .build();
-                    for action in &rec.actions {
-                        let btn = Button::builder()
-                            .label(&action.label)
-                            .css_classes(["notif-action-btn"])
-                            .has_frame(false)
-                            .build();
-                        let rid = rec.id;
-                        let key = action.key.clone();
+                    let app_lbl = Label::builder()
+                        .label(&group.app_name)
+                        .css_classes(["notif-center-group-app"])
+                        .hexpand(true)
+                        .xalign(0.0)
+                        .build();
+                    hdr.append(&app_lbl);
+
+                    let collapse_btn = Button::builder()
+                        .label(t("notifications.collapse"))
+                        .css_classes(["notif-center-footer-btn"])
+                        .has_frame(false)
+                        .build();
+                    {
+                        let gk = group.group_key.clone();
                         let app_c = app.clone();
-                        btn.connect_clicked(move |_| {
-                            emit_dbus_action(rid, &key);
-                            emit_dbus_closed(rid, 2);
-                            NOTIFICATION_HISTORY.with(|h| {
-                                h.borrow_mut().remove(rid);
+                        collapse_btn.connect_clicked(move |_| {
+                            EXPANDED_CENTER_GROUPS.with(|s| {
+                                s.borrow_mut().remove(&gk);
                             });
-                            close_banner_immediately(rid, false);
                             rebuild_notification_center_contents(&app_c);
                         });
-                        actions_row.append(&btn);
                     }
-                    item_box.append(&actions_row);
+                    hdr.append(&collapse_btn);
+                    rt.glass_widgets
+                        .push((collapse_btn.clone().upcast(), 15.0, true));
+
+                    let clear_group_btn = Button::builder()
+                        .child(
+                            &Image::builder()
+                                .icon_name("window-close-symbolic")
+                                .pixel_size(11)
+                                .build(),
+                        )
+                        .css_classes(["notif-center-footer-btn", "notif-center-footer-close"])
+                        .has_frame(false)
+                        .tooltip_text(t("notifications.clear_group_tooltip"))
+                        .build();
+                    {
+                        let gk = group.group_key.clone();
+                        let app_c = app.clone();
+                        clear_group_btn.connect_clicked(move |_| {
+                            NOTIFICATION_HISTORY.with(|h| {
+                                h.borrow_mut().remove_group(&gk);
+                            });
+                            EXPANDED_CENTER_GROUPS.with(|s| {
+                                s.borrow_mut().remove(&gk);
+                            });
+                            close_banners_for_group(&gk);
+                            rebuild_notification_center_contents(&app_c);
+                        });
+                    }
+                    hdr.append(&clear_group_btn);
+                    rt.glass_widgets
+                        .push((clear_group_btn.clone().upcast(), 15.0, true));
+                    rt.list_box.append(&hdr);
+
+                    for rec in &group.items {
+                        let (card_overlay, card_bg) = build_center_notification_card(
+                            app,
+                            rec,
+                            &group.group_key,
+                            &group.app_icon,
+                            1,
+                            false,
+                        );
+                        rt.list_box.append(&card_overlay);
+                        rt.glass_widgets.push((
+                            card_bg.upcast(),
+                            CENTER_CARD_SQUIRCLE_RADIUS as f32,
+                            false,
+                        ));
+                    }
+                } else if let Some(first) = group.items.first() {
+                    let (card_overlay, card_bg) = build_center_notification_card(
+                        app,
+                        first,
+                        &group.group_key,
+                        &group.app_icon,
+                        group.items.len(),
+                        true,
+                    );
+                    rt.list_box.append(&card_overlay);
+                    rt.glass_widgets.push((
+                        card_bg.upcast(),
+                        CENTER_CARD_SQUIRCLE_RADIUS as f32,
+                        false,
+                    ));
                 }
-
-                card.append(&item_box);
             }
+        }
 
-            rt.list_box.append(&wrap_center_card(&card));
+        // Registrar las píldoras flotantes del pie ([Editar widgets] squircle y [×] circular) como regiones de cristal GPU
+        rt.glass_widgets.push((
+            rt.edit_btn.clone().upcast(),
+            CENTER_EDIT_BTN_SQUIRCLE_RADIUS as f32,
+            false,
+        ));
+        if rt.clear_btn.is_visible() {
+            rt.glass_widgets
+                .push((rt.clear_btn.clone().upcast(), 15.0, true));
         }
     });
+
+    schedule_notification_center_glass_sync();
 }
 
 #[cfg(test)]
@@ -2647,5 +3306,41 @@ mod tests {
             None,
             false
         ));
+    }
+
+    #[test]
+    fn center_glass_region_clipping_and_equality() {
+        assert_eq!(
+            clip_center_glass_region(-4.0, 10.0, 360.0, 72.0, 356, 200, 26.0, false),
+            Some(GlassRegion {
+                x: 0,
+                y: 10,
+                width: 356,
+                height: 72,
+                radius: 26.0,
+                is_capsule: false,
+            })
+        );
+        assert_eq!(
+            clip_center_glass_region(400.0, 10.0, 80.0, 30.0, 356, 200, 15.0, true),
+            None
+        );
+        let a = vec![GlassRegion {
+            x: 100,
+            y: 90,
+            width: 120,
+            height: 30,
+            radius: 15.0,
+            is_capsule: true,
+        }];
+        let b = vec![GlassRegion {
+            x: 100,
+            y: 90,
+            width: 120,
+            height: 30,
+            radius: 15.1,
+            is_capsule: true,
+        }];
+        assert!(glass_regions_equal(&a, &b));
     }
 }

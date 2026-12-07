@@ -14,6 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::process::Command;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use tracing::info;
 
 use crate::services::audio::{AudioService, MprisService};
@@ -42,10 +43,16 @@ struct ControlCenterRuntime {
     set_tiling_state: Rc<dyn Fn(bool)>,
     sync_theme_fn: Rc<dyn Fn(bool)>,
     set_edit_mode_fn: Rc<dyn Fn(bool)>,
+    is_open: bool,
+    current_right: f64,
+    target_right: f64,
+    last_applied_right: i32,
 }
 
 thread_local! {
     static CC_RUNTIME: RefCell<Option<ControlCenterRuntime>> = const { RefCell::new(None) };
+    static CC_ANIM_RUNNING: Cell<bool> = const { Cell::new(false) };
+    static CC_ANIM_LAST_TICK: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Reconstruye la cuadrícula del Centro de Control y refresca la galería «Editar controles» si está abierta.
@@ -76,7 +83,7 @@ pub fn redraw_control_center_surfaces() {
 pub fn open_control_center_for_drag() {
     CC_RUNTIME.with(|cell| {
         if let Some(rt) = cell.borrow().as_ref() {
-            if !rt.window.is_visible() {
+            if !rt.is_open {
                 rt.toggle_btn.set_active(true);
             }
         }
@@ -88,7 +95,7 @@ pub fn open_control_center_for_drag() {
 pub fn toggle_control_center() {
     CC_RUNTIME.with(|cell| {
         if let Some(rt) = cell.borrow().as_ref() {
-            let next = !rt.window.is_visible();
+            let next = !rt.is_open;
             rt.toggle_btn.set_active(next);
         }
     });
@@ -103,7 +110,7 @@ pub fn is_edit_mode_active() -> bool {
 pub fn close_control_center_if_not_editing() {
     CC_RUNTIME.with(|cell| {
         if let Some(rt) = cell.borrow().as_ref() {
-            if rt.window.is_visible() && !rt.edit_mode.get() && !rt.is_dragging.get() {
+            if rt.is_open && !rt.edit_mode.get() && !rt.is_dragging.get() {
                 rt.toggle_btn.set_active(false);
             }
         }
@@ -165,24 +172,11 @@ pub fn create_control_center_widget() -> ToggleButton {
     toggle_btn.connect_toggled(move |btn| {
         init_on_toggle(btn);
         let active = btn.is_active();
-        CC_RUNTIME.with(|cell| {
-            if let Some(rt) = cell.borrow().as_ref() {
-                if active {
-                    sync_cc_top_margin(&rt.window);
-                    (rt.refresh_all)();
-                    rt.window.present();
-                    (rt.sync_glass)();
-                } else {
-                    if rt.edit_mode.get() {
-                        (rt.set_edit_mode_fn)(false);
-                    }
-                    rt.window.set_visible(false);
-                    let _ = IpcClient::send_command(IpcMessage::SetControlCenterGlassRegions {
-                        regions: Vec::new(),
-                    });
-                }
-            }
-        });
+        if active {
+            show_control_center_animated();
+        } else {
+            hide_control_center_animated();
+        }
     });
 
     // Precalentar la ventana flotante oculta tras 350ms para que abrir el Centro de Control sea instantáneo
@@ -212,6 +206,173 @@ const CC_EDIT_BTN_SQUIRCLE_RADIUS: f64 = 16.0;
 const CC_TOP_MARGIN: i32 = 10;
 /// Separación del Centro de Control respecto al borde derecho de la pantalla.
 const CC_RIGHT_MARGIN: i32 = 10;
+const CC_OFFSCREEN_RIGHT: f64 = -360.0;
+const CC_ANIM_SPEED_IN: f64 = 15.5;
+const CC_ANIM_SPEED_OUT: f64 = 17.5;
+const CC_ANIM_EPSILON_PX: f64 = 0.65;
+
+fn step_cc_damped(current: f64, target: f64, dt_secs: f64, speed: f64) -> f64 {
+    let diff = target - current;
+    if diff.abs() <= CC_ANIM_EPSILON_PX {
+        return target;
+    }
+    let alpha = 1.0 - (-dt_secs.clamp(0.001, 0.05) * speed).exp();
+    let next = current + diff * alpha;
+    if (target - next).abs() <= CC_ANIM_EPSILON_PX {
+        target
+    } else {
+        next
+    }
+}
+
+fn ensure_cc_animation_loop() {
+    let already = CC_ANIM_RUNNING.with(|c| {
+        if c.get() {
+            true
+        } else {
+            c.set(true);
+            false
+        }
+    });
+    if already {
+        return;
+    }
+    CC_ANIM_LAST_TICK.with(|t| t.set(Some(Instant::now())));
+
+    glib::timeout_add_local(Duration::from_millis(16), || {
+        let now = Instant::now();
+        let dt = CC_ANIM_LAST_TICK.with(|t| {
+            let prev = t.get().unwrap_or(now);
+            t.set(Some(now));
+            now.saturating_duration_since(prev)
+                .as_secs_f64()
+                .clamp(0.004, 0.05)
+        });
+
+        let supported = gtk4_layer_shell::is_supported();
+        let mut keep_running = false;
+        let mut sync_glass_cb: Option<Rc<dyn Fn()>> = None;
+        let mut hide_window: Option<Window> = None;
+
+        CC_RUNTIME.with(|cell| {
+            let mut borrow = cell.borrow_mut();
+            let Some(ref mut rt) = *borrow else {
+                return;
+            };
+            if !rt.window.is_visible() {
+                return;
+            }
+
+            let speed = if rt.is_open {
+                CC_ANIM_SPEED_IN
+            } else {
+                CC_ANIM_SPEED_OUT
+            };
+            rt.current_right = step_cc_damped(rt.current_right, rt.target_right, dt, speed);
+            let desired_right = rt.current_right.round() as i32;
+
+            if supported && desired_right != rt.last_applied_right {
+                rt.window.set_margin(Edge::Right, desired_right);
+                rt.last_applied_right = desired_right;
+            }
+
+            let offscreen = if rt.is_open {
+                CC_OFFSCREEN_RIGHT
+            } else {
+                rt.target_right
+            };
+            let span = (CC_RIGHT_MARGIN as f64 - offscreen).max(1.0);
+            let progress = ((rt.current_right - offscreen) / span).clamp(0.0, 1.0);
+            rt.window.set_opacity(progress.powf(0.6));
+
+            let settled = (rt.current_right - rt.target_right).abs() <= CC_ANIM_EPSILON_PX;
+            if settled {
+                if rt.is_open {
+                    rt.window.set_opacity(1.0);
+                    sync_glass_cb = Some(rt.sync_glass.clone());
+                } else {
+                    rt.window.set_opacity(0.0);
+                    hide_window = Some(rt.window.clone());
+                }
+            } else {
+                keep_running = true;
+            }
+        });
+
+        if let Some(win) = hide_window {
+            win.set_visible(false);
+        }
+        if let Some(cb) = sync_glass_cb {
+            cb();
+        }
+
+        if keep_running {
+            glib::ControlFlow::Continue
+        } else {
+            CC_ANIM_RUNNING.with(|c| c.set(false));
+            CC_ANIM_LAST_TICK.with(|t| t.set(None));
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+fn show_control_center_animated() {
+    let supported = gtk4_layer_shell::is_supported();
+    let callbacks: Option<(Rc<dyn Fn()>, Rc<dyn Fn()>)> = CC_RUNTIME.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let rt = borrow.as_mut()?;
+        sync_cc_top_margin(&rt.window);
+        let offscreen = -(rt.window.width().max(CC_FULL_WIDTH + 24) + 40) as f64;
+        if !rt.window.is_visible() {
+            rt.current_right = offscreen;
+            rt.last_applied_right = offscreen.round() as i32;
+            if supported {
+                rt.window.set_margin(Edge::Right, rt.last_applied_right);
+            }
+            rt.window.set_opacity(0.0);
+            rt.window.present();
+        }
+        rt.is_open = true;
+        rt.target_right = CC_RIGHT_MARGIN as f64;
+        Some((rt.refresh_all.clone(), rt.sync_glass.clone()))
+    });
+    if let Some((refresh_all, sync_glass)) = callbacks {
+        refresh_all();
+        sync_glass();
+        ensure_cc_animation_loop();
+    }
+}
+
+fn hide_control_center_animated() {
+    let mut exit_edit_fn: Option<Rc<dyn Fn(bool)>> = None;
+    let should_animate = CC_RUNTIME.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(ref mut rt) = *borrow else {
+            return false;
+        };
+        if rt.edit_mode.get() {
+            exit_edit_fn = Some(rt.set_edit_mode_fn.clone());
+        }
+        if !rt.window.is_visible() {
+            rt.is_open = false;
+            return false;
+        }
+        rt.is_open = false;
+        let offscreen = -(rt.window.width().max(CC_FULL_WIDTH + 24) + 44) as f64;
+        rt.target_right = offscreen;
+        true
+    });
+    if let Some(set_edit) = exit_edit_fn {
+        set_edit(false);
+    }
+    if should_animate {
+        ensure_cc_animation_loop();
+    } else {
+        let _ = IpcClient::send_command(IpcMessage::SetControlCenterGlassRegions {
+            regions: Vec::new(),
+        });
+    }
+}
 
 /// Desactiva el cambio accidental por rueda de ratón o scroll de trackpad en un `GtkScale`,
 /// dejando que el desplazamiento fluya normalmente hacia cualquier `ScrolledWindow` padre.
@@ -266,7 +427,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         cc_window.set_anchor(Edge::Top, true);
         cc_window.set_anchor(Edge::Right, true);
         sync_cc_top_margin(&cc_window);
-        cc_window.set_margin(Edge::Right, CC_RIGHT_MARGIN);
+        cc_window.set_margin(Edge::Right, CC_OFFSCREEN_RIGHT.round() as i32);
         cc_window.set_keyboard_mode(KeyboardMode::OnDemand);
     }
 
@@ -2322,13 +2483,11 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     // 8. Escritorio y Finder (clic: Mostrar escritorio; clic derecho: Branches)
     {
         let em = edit_mode.clone();
-        let win_c = cc_window.clone();
         let tgl_c = toggle_btn.clone();
         desktop_btn.connect_clicked(move |_| {
             if em.get() {
                 return;
             }
-            win_c.set_visible(false);
             tgl_c.set_active(false);
             let _ = IpcClient::send_command(IpcMessage::ToggleShowDesktop);
         });
@@ -2336,13 +2495,11 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         let rclick = GestureClick::new();
         rclick.set_button(3);
         let em_r = edit_mode.clone();
-        let win_r = cc_window.clone();
         let tgl_r = toggle_btn.clone();
         rclick.connect_pressed(move |_, _, _, _| {
             if em_r.get() {
                 return;
             }
-            win_r.set_visible(false);
             tgl_r.set_active(false);
             let mut cmd = Command::new("malus-de-branches");
             malus_de_common::config::set_cursor_environment(&mut cmd);
@@ -2629,6 +2786,10 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             set_tiling_state,
             sync_theme_fn,
             set_edit_mode_fn: set_edit_mode,
+            is_open: false,
+            current_right: CC_OFFSCREEN_RIGHT,
+            target_right: CC_OFFSCREEN_RIGHT,
+            last_applied_right: CC_OFFSCREEN_RIGHT.round() as i32,
         });
     });
 }
