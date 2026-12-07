@@ -4,6 +4,33 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-06] — Refracción Liquid Glass en el Dock, Rediseño Tahoe del Centro de Notificaciones y Animaciones con Desenfoque Progresivo
+
+Se añade soporte completo de **refracción óptica Liquid Glass** e **independencia de transparencia** para el Dock, se rediseña el **Centro de Notificaciones** al estilo flotante de macOS Tahoe sin caja exterior, y se unifican el **desenfoque progresivo emplumado** y las **animaciones amortiguadas desde el borde derecho** tanto en Notificaciones como en el **Centro de Control**.
+
+### Cambios Clave
+- **Dock — Transparencia independiente y refracción óptica de lente ([`crates/common/src/config.rs`](../crates/common/src/config.rs), [`crates/dock/src/main.rs`](../crates/dock/src/main.rs), [`crates/settings/src/dock_pane.rs`](../crates/settings/src/dock_pane.rs), [`macos-settings.css`](../crates/settings/src/styles/macos-settings.css), [`settings_core.toml`](../crates/common/locales/es/settings_core.toml))**:
+  - `DockConfig` incorpora `background_opacity` (por defecto `0.42`, desacoplada del deslizador global Liquid Glass), `blur_enabled` (por defecto `true`), `refraction_enabled` (por defecto `false`) y `refraction_intensity` (`0.10..=1.50`, por defecto `0.65`) con reglas mutuamente excluyentes (`blur_enabled` XOR `refraction_enabled`).
+  - Panel `Ajustes → Escritorio y Dock` reorganizado con cabecera homogénea de 3 columnas (*Tamaño*, *Ampliación* y *Transparencia*) con marcas alineadas y valor numérico en vivo, más conmutadores excluyentes (*Desenfoque de fondo del Dock* / *Efecto de refracción en el Dock*) y calibración de *Intensidad del lente* (`10%–150%`).
+  - Shader GLES 3.00 aislado `DockRefractProgram` en [`crates/compositor/src/blur.rs`](../crates/compositor/src/blur.rs) (sin modificar `BLIT_VERT_SRC`/`BLIT_FRAG_SRC`, sin `uniform int` y con *fallback* automático al blur estándar) con muestreo directo sobre `snapshot_tex`, bisel convexo por Ley de Snell (`IOR = 1.52`), dispersión cromática RGB y brillo perimetral sutil.
+- **Centro de Notificaciones — Rediseño flotante macOS Tahoe ([`crates/notifications/src/main.rs`](../crates/notifications/src/main.rs), [`banner.css`](../crates/notifications/src/styles/banner.css), [`crates/common/src/ipc.rs`](../crates/common/src/ipc.rs))**:
+  - Eliminación de la caja sólida/panel exterior: en estado vacío flota únicamente el texto blanco semibold *«Sin notificaciones recientes»* con sombra suave sobre el fondo desenfocado y la píldora **Editar widgets**.
+  - Tarjetas individuales Liquid Glass (`r = 26 px`, `n = 2.4`) sin cabecera redundante: avatar circular de 38 px con distintivo pequeño de la app en la esquina inferior derecha (o icono grande de app), título y cuerpo limpios, y botón `×` visible solo al pasar el cursor.
+  - Pie flotante centrado con botón **Editar widgets** en squircle pronunciado (`r = 16 px`, `n = 2.4`, reflejo Liquid Glass y contorno especular en Cairo) y botón circular `×` (*Borrar todo*) únicamente cuando hay notificaciones.
+  - Nuevo mensaje IPC `IpcMessage::SetNotificationCenterGlassRegions` que sincroniza en vivo las regiones exactas de cada tarjeta y botón con el compositor, y alineación vertical unificada (`sync_center_top_margin`, `10 px` bajo la barra de menús, idéntica al Centro de Control).
+- **Compositor y Centro de Control — Halo de desenfoque progresivo y animaciones laterales ([`crates/compositor/src/blur.rs`](../crates/compositor/src/blur.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs), [`state.rs`](../crates/compositor/src/state.rs), [`crates/top-bar/src/ui/control_center.rs`](../crates/top-bar/src/ui/control_center.rs))**:
+  - Nuevo shader aislado `FeatheredBlurProgram` (`render_feathered_captured_blur`) que dibuja un desenfoque de fondo progresivo con bordes emplumados suaves (sin líneas ni cajas duras) detrás tanto de `malus-notification-center` como de `malus-control-center`, respetando `reduce_transparency` y la expansión de daño en triple-buffering DRM.
+  - Animaciones amortiguadas de entrada y salida desde el borde derecho (posición + opacidad y escalado proporcional del halo/sombras GPU en el compositor) para el Centro de Notificaciones, los banners de notificación y el Centro de Control.
+
+### Verificación
+- `cargo test -p malus-de-common`: pruebas de `DockConfig` y `SetNotificationCenterGlassRegions` en verde.
+- `cargo test -p malus-de-notifications`: **8 passed, 0 failed**.
+- `cargo test -p malus-de-top-bar -- control_center`: **6 passed, 0 failed**.
+- `cargo test -p malus-de-compositor -- blur::tests::`: **4 passed, 0 failed** (incluyendo aislamiento GLSL de `REFRACT_FRAG_SRC` y `FEATHERED_BLUR_FRAG_SRC`).
+- `cargo build --release -p malus-de-compositor -p malus-de-dock -p malus-de-settings -p malus-de-notifications -p malus-de-top-bar`: 0 warnings.
+
+---
+
 ## [2026-12-06] — Terminal Incrustada 100 % Rust y Graduación de Branches a Beta (`v0.2.0-beta.1`)
 
 Se implementa la **Terminal Incrustada** dentro de Branches en Rust puro (Fase 1 del PRD, sin dependencias externas de VTE) y, con los 5 criterios de [`ADR 0015`](decisiones/0015-branches-beta-pendiente.md) completados, se promociona oficialmente **Branches** a etapa **Beta** con numeración **`0.2.0-beta.1`**.
