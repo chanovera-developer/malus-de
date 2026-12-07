@@ -1139,13 +1139,14 @@ fn apply_dock_accent_color(index: usize) {
     });
 }
 
-fn apply_dock_liquid_glass_opacity(opacity: f64) {
-    let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
-    let dock_a = malus_de_common::config::scaled_liquid_glass_alpha(0.42, scale, 0.10, 0.92);
-    let css = if malus_de_common::config::load_reduce_transparency()
-        && !malus_de_common::config::is_dark_mode_active()
-    {
-        ".dock-container { background-color: rgb(224, 224, 228); }".to_string()
+fn apply_dock_background_opacity(opacity: f32) {
+    let dock_a = opacity.clamp(0.0, 0.95);
+    let css = if malus_de_common::config::load_reduce_transparency() {
+        if malus_de_common::config::is_dark_mode_active() {
+            ".dock-container { background-color: @window_bg_color; }".to_string()
+        } else {
+            ".dock-container { background-color: rgb(224, 224, 228); }".to_string()
+        }
     } else {
         format!(".dock-container {{ background-color: alpha(@window_bg_color, {dock_a:.3}); }}")
     };
@@ -1205,7 +1206,7 @@ fn load_css() {
         *cell.borrow_mut() = Some(scale_provider);
     });
     apply_dock_accent_color(malus_de_common::config::load_accent_color_index());
-    apply_dock_liquid_glass_opacity(malus_de_common::config::load_liquid_glass_opacity());
+    apply_dock_background_opacity(DockConfig::load_or_create_default().clamped_background_opacity());
 
     let config_file =
         gtk4::gio::File::for_path(malus_de_common::config::appearance_settings_path());
@@ -1216,7 +1217,9 @@ fn load_css() {
         monitor.connect_changed(|_, _, _, _| {
             malus_de_common::config::invalidate_appearance_settings_cache();
             apply_dock_accent_color(malus_de_common::config::load_accent_color_index());
-            apply_dock_liquid_glass_opacity(malus_de_common::config::load_liquid_glass_opacity());
+            apply_dock_background_opacity(
+                DockConfig::load_or_create_default().clamped_background_opacity(),
+            );
             DOCK_REPAINT_TARGETS.with(|cell| {
                 if let Some((apps_w, root_w, win_w)) = cell.borrow().as_ref() {
                     if let Some(apps_box) = apps_w.upgrade() {
@@ -3495,6 +3498,11 @@ fn build_dock_ui(app: &Application) {
                     return;
                 }
                 info!("🔄 dock.toml modificado externamente en disco. Recargando...");
+                let bg_opacity_changed =
+                    (old_cfg.background_opacity - new_cfg.background_opacity).abs() > f32::EPSILON;
+                if bg_opacity_changed {
+                    apply_dock_background_opacity(new_cfg.clamped_background_opacity());
+                }
                 let base_size = new_cfg.icon_size as i32;
                 let rebuild_pinned_needed = old_cfg.apps != new_cfg.apps
                     || old_cfg.folders != new_cfg.folders
@@ -4124,6 +4132,22 @@ fn build_dock_ui(app: &Application) {
                     info!("🔄 IPC ReloadDockConfig recibido");
                     let new_cfg = DockConfig::load_or_create_default();
                     let old_cfg = cfg_ipc.borrow().clone();
+                    apply_dock_background_opacity(new_cfg.clamped_background_opacity());
+                    let only_visual_effect_changed = {
+                        let mut cmp_old = old_cfg.clone();
+                        cmp_old.background_opacity = new_cfg.background_opacity;
+                        cmp_old.blur_enabled = new_cfg.blur_enabled;
+                        cmp_old.refraction_enabled = new_cfg.refraction_enabled;
+                        cmp_old.refraction_intensity = new_cfg.refraction_intensity;
+                        cmp_old == new_cfg
+                    };
+                    if only_visual_effect_changed {
+                        *cfg_ipc.borrow_mut() = new_cfg;
+                        dock_bar_ref.queue_draw();
+                        dock_root_ref.queue_draw();
+                        win_ref.queue_draw();
+                        continue;
+                    }
                     let base_size = new_cfg.icon_size as i32;
                     let rebuild_pinned_needed = old_cfg.apps != new_cfg.apps
                         || old_cfg.folders != new_cfg.folders
@@ -4332,6 +4356,7 @@ fn build_dock_ui(app: &Application) {
                     } else {
                         adw::ColorScheme::ForceLight
                     });
+                    apply_dock_background_opacity(cfg_ipc.borrow().clamped_background_opacity());
                     queue_dock_icon_backgrounds(apps_box_ipc.upcast_ref());
                     dock_root_ref.queue_draw();
                     win_ref.queue_draw();
@@ -4345,10 +4370,9 @@ fn build_dock_ui(app: &Application) {
                 }
                 IpcMessage::LiquidGlassOpacityChanged { opacity } => {
                     info!(
-                        "✨ [Dock] IPC LiquidGlassOpacityChanged recibido: opacity={:.2}",
+                        "✨ [Dock] IPC LiquidGlassOpacityChanged recibido: opacity={:.2} (fondo del Dock independiente)",
                         opacity
                     );
-                    apply_dock_liquid_glass_opacity(opacity);
                     switcher_bg_ipc.queue_draw();
                     dock_root_ref.queue_draw();
                     win_ref.queue_draw();

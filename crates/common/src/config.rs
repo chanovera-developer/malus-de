@@ -2240,6 +2240,9 @@ pub struct DockConfig {
     pub corner_radius: u32,
     pub background_opacity: f32,
     pub blur_strength: u32,
+    pub blur_enabled: bool,
+    pub refraction_enabled: bool,
+    pub refraction_intensity: f32,
     pub genie_effect: bool,
     pub indicator_style: DockIndicatorStyle,
     pub app_switcher_style: AppSwitcherStyle,
@@ -2300,8 +2303,11 @@ impl Default for DockConfig {
             magnification_max_size: 62,
             floating_gap: 4,
             corner_radius: 24,
-            background_opacity: 0.70,
+            background_opacity: DEFAULT_DOCK_BACKGROUND_OPACITY,
             blur_strength: 24,
+            blur_enabled: true,
+            refraction_enabled: false,
+            refraction_intensity: DEFAULT_DOCK_REFRACTION_INTENSITY,
             genie_effect: true,
             indicator_style: DockIndicatorStyle::Dot,
             app_switcher_style: AppSwitcherStyle::Deck,
@@ -2380,7 +2386,32 @@ impl Default for DockConfig {
 /// Exponente superelíptico continuo del Dock (n=3.7: squircle ligeramente más suave que 4.2 sin invadir los iconos laterales).
 pub const DOCK_SQUIRCLE_EXPONENT: f32 = 3.7;
 
+/// Opacidad de fondo predeterminada del Dock (independiente de la transparencia global Liquid Glass).
+pub const DEFAULT_DOCK_BACKGROUND_OPACITY: f32 = 0.42;
+
+/// Intensidad óptica predeterminada del lente de refracción Liquid Glass del Dock (`0.10..=1.50`).
+pub const DEFAULT_DOCK_REFRACTION_INTENSITY: f32 = 0.65;
+
 impl DockConfig {
+    /// Opacidad del color de fondo del Dock acotada al rango válido (`0.0` = totalmente transparente, `0.95` = casi sólido).
+    pub fn clamped_background_opacity(&self) -> f32 {
+        self.background_opacity.clamp(0.0, 0.95)
+    }
+
+    /// Indica si el desenfoque clásico del Dock está efectivamente activo (excluyente con `refraction_enabled`).
+    pub fn effective_blur_enabled(&self) -> bool {
+        self.blur_enabled && !self.refraction_enabled
+    }
+
+    /// Indica si la capa de refracción Liquid Glass del Dock está activa (excluyente con el blur clásico).
+    pub fn effective_refraction_enabled(&self) -> bool {
+        self.refraction_enabled
+    }
+
+    /// Intensidad calibrada del lente de refracción del Dock (`0.10` = sutil, `0.65` = equilibrado, `1.50` = fuerte).
+    pub fn clamped_refraction_intensity(&self) -> f32 {
+        self.refraction_intensity.clamp(0.10, 1.50)
+    }
     /// Height reserved above the dock for magnification and bounce animations.
     pub fn headroom_height(&self) -> u32 {
         self.magnification_max_size
@@ -7423,6 +7454,23 @@ mod tests {
         assert_eq!(parsed.magnification_max_size, 62);
         assert_eq!(parsed.floating_gap, 4);
         assert_eq!(parsed.position, DockPosition::Bottom);
+        assert!(parsed.blur_enabled);
+        assert!(parsed.effective_blur_enabled());
+        assert!(!parsed.refraction_enabled);
+        assert!(!parsed.effective_refraction_enabled());
+        assert!((parsed.clamped_refraction_intensity() - DEFAULT_DOCK_REFRACTION_INTENSITY).abs() < 1e-5);
+
+        let mut linked = parsed.clone();
+        linked.refraction_enabled = true;
+        linked.refraction_intensity = 3.0;
+        assert!(linked.effective_refraction_enabled());
+        assert!(!linked.effective_blur_enabled());
+        assert!((linked.clamped_refraction_intensity() - 1.50).abs() < 1e-5);
+        linked.refraction_intensity = 0.0;
+        assert!((linked.clamped_refraction_intensity() - 0.10).abs() < 1e-5);
+        linked.blur_enabled = false;
+        assert!(linked.effective_refraction_enabled());
+        assert!(!linked.effective_blur_enabled());
     }
 
     #[test]

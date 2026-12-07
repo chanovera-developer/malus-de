@@ -1537,6 +1537,45 @@ scale.bat-limit-slider marks {
     color: alpha(@window_fg_color, 0.62);
 }
 
+.dock-sliders-row {
+    padding: 14px 16px 16px 16px;
+}
+
+.dock-range-col {
+    min-width: 0;
+}
+
+.dock-range-value {
+    font-size: 11px;
+    font-weight: 500;
+    color: alpha(@window_fg_color, 0.58);
+    font-feature-settings: "tnum";
+}
+
+scale.dock-range-slider {
+    padding-top: 6px;
+    padding-bottom: 4px;
+}
+
+scale.dock-range-slider marks {
+    margin-top: 4px;
+}
+
+scale.dock-range-slider marks indicator {
+    min-height: 4px;
+    min-width: 1px;
+    background-color: alpha(@window_fg_color, 0.24);
+}
+
+.dock-range-marks {
+    margin-top: 4px;
+}
+
+.dock-range-mark-label {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.62);
+}
+
 scale.disp-bright-slider {
     padding: 8px 4px 4px 4px;
 }

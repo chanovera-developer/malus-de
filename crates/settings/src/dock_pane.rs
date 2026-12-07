@@ -163,51 +163,93 @@ pub fn create_dock_pane(
 
     let dock_card1 = GtkBox::builder().orientation(Orientation::Vertical).build();
 
-    // Fila doble de deslizadores: Tamaño | Ampliación
+    // Fila triple de deslizadores: Tamaño | Ampliación | Transparencia del fondo
     let sliders_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
-        .spacing(22)
+        .spacing(36)
         .homogeneous(true)
-        .css_classes(["wifi-pref-row"])
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
         .build();
 
+    let make_range_header = |title: &str, initial_val: &str| -> (GtkBox, Label) {
+        let header = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(8)
+            .hexpand(true)
+            .build();
+        header.append(
+            &Label::builder()
+                .label(title)
+                .css_classes(["wifi-row-title"])
+                .xalign(0.0)
+                .hexpand(true)
+                .build(),
+        );
+        let value_lbl = Label::builder()
+            .label(initial_val)
+            .css_classes(["dock-range-value"])
+            .xalign(1.0)
+            .build();
+        header.append(&value_lbl);
+        (header, value_lbl)
+    };
+
+    let make_range_marks = |left: &str, right: &str| -> GtkBox {
+        let marks_box = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(12)
+            .hexpand(true)
+            .css_classes(["dock-range-marks"])
+            .build();
+        marks_box.append(
+            &Label::builder()
+                .label(left)
+                .halign(Align::Start)
+                .hexpand(true)
+                .css_classes(["dock-range-mark-label"])
+                .build(),
+        );
+        marks_box.append(
+            &Label::builder()
+                .label(right)
+                .halign(Align::End)
+                .css_classes(["dock-range-mark-label"])
+                .build(),
+        );
+        marks_box
+    };
+
     // Izquierda: Tamaño
+    let initial_size = dock_cfg.borrow().icon_size.clamp(36, 96);
     let size_col = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(4)
+        .spacing(8)
+        .css_classes(["dock-range-col"])
         .build();
-    size_col.append(
-        &Label::builder()
-            .label(t("settings_dock.size_label"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    let size_adj = Adjustment::new(
-        dock_cfg.borrow().icon_size.clamp(36, 96) as f64,
-        36.0,
-        96.0,
-        2.0,
-        4.0,
-        0.0,
-    );
+    let (size_header, size_val_lbl) =
+        make_range_header(t("settings_dock.size_label"), &format!("{initial_size} px"));
+    size_col.append(&size_header);
+    let size_adj = Adjustment::new(initial_size as f64, 36.0, 96.0, 2.0, 4.0, 0.0);
     let size_slider = Scale::builder()
         .orientation(Orientation::Horizontal)
         .adjustment(&size_adj)
         .draw_value(false)
-        .css_classes(["bat-limit-slider"])
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
-    size_slider.add_mark(36.0, gtk4::PositionType::Bottom, Some(t("settings_dock.size_small")));
-    size_slider.add_mark(96.0, gtk4::PositionType::Bottom, Some(t("settings_dock.size_large")));
+    size_slider.add_mark(36.0, gtk4::PositionType::Bottom, None);
+    size_slider.add_mark(66.0, gtk4::PositionType::Bottom, None);
+    size_slider.add_mark(96.0, gtk4::PositionType::Bottom, None);
     {
         let dc = dock_cfg.clone();
         let sc = syncing.clone();
+        let lbl = size_val_lbl.clone();
         size_slider.connect_value_changed(move |s| {
+            let val = s.value().round().clamp(36.0, 96.0) as u32;
+            lbl.set_label(&format!("{val} px"));
             if sc.get() {
                 return;
             }
-            let val = s.value().round().clamp(36.0, 96.0) as u32;
             let mut b = dc.borrow_mut();
             let extra = b.magnification_max_size.saturating_sub(b.icon_size);
             b.icon_size = val;
@@ -219,52 +261,67 @@ pub fn create_dock_pane(
     }
     {
         let sld = size_slider.clone();
+        let lbl = size_val_lbl.clone();
         dock_hooks.borrow_mut().push(Box::new(move |c| {
-            sld.set_value(c.icon_size.clamp(36, 96) as f64);
+            let val = c.icon_size.clamp(36, 96);
+            lbl.set_label(&format!("{val} px"));
+            sld.set_value(val as f64);
         }));
     }
     size_col.append(&size_slider);
+    size_col.append(&make_range_marks(
+        t("settings_dock.size_small"),
+        t("settings_dock.size_large"),
+    ));
 
-    // Derecha: Ampliación
-    let mag_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(4)
-        .build();
-    mag_col.append(
-        &Label::builder()
-            .label(t("settings_dock.magnification_label"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
+    // Centro: Ampliación
     let initial_mag_extra = if dock_cfg.borrow().magnification_enabled {
         dock_cfg
             .borrow()
             .magnification_max_size
             .saturating_sub(dock_cfg.borrow().icon_size)
-            .clamp(4, 48) as f64
+            .clamp(4, 48)
     } else {
-        0.0
+        0
     };
-    let mag_adj = Adjustment::new(initial_mag_extra, 0.0, 48.0, 2.0, 4.0, 0.0);
+    let format_mag_value = |extra: u32| -> String {
+        if extra == 0 {
+            t("settings_dock.mag_off").to_string()
+        } else {
+            format!("+{extra} px")
+        }
+    };
+    let mag_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["dock-range-col"])
+        .build();
+    let (mag_header, mag_val_lbl) = make_range_header(
+        t("settings_dock.magnification_label"),
+        &format_mag_value(initial_mag_extra),
+    );
+    mag_col.append(&mag_header);
+    let mag_adj = Adjustment::new(initial_mag_extra as f64, 0.0, 48.0, 2.0, 4.0, 0.0);
     let mag_slider = Scale::builder()
         .orientation(Orientation::Horizontal)
         .adjustment(&mag_adj)
         .draw_value(false)
-        .css_classes(["bat-limit-slider"])
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
-    mag_slider.add_mark(0.0, gtk4::PositionType::Bottom, Some(t("settings_dock.mag_off")));
-    mag_slider.add_mark(16.0, gtk4::PositionType::Bottom, Some(t("settings_dock.mag_small")));
-    mag_slider.add_mark(48.0, gtk4::PositionType::Bottom, Some(t("settings_dock.mag_large")));
+    mag_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
+    mag_slider.add_mark(24.0, gtk4::PositionType::Bottom, None);
+    mag_slider.add_mark(48.0, gtk4::PositionType::Bottom, None);
     {
         let dc = dock_cfg.clone();
         let sc = syncing.clone();
+        let lbl = mag_val_lbl.clone();
         mag_slider.connect_value_changed(move |s| {
+            let extra = s.value().round().clamp(0.0, 48.0) as u32;
+            lbl.set_label(&format_mag_value(extra));
             if sc.get() {
                 return;
             }
-            let extra = s.value().round().clamp(0.0, 48.0) as u32;
             let mut b = dc.borrow_mut();
             if extra == 0 {
                 b.magnification_enabled = false;
@@ -277,22 +334,233 @@ pub fn create_dock_pane(
     }
     {
         let sld = mag_slider.clone();
+        let lbl = mag_val_lbl.clone();
         dock_hooks.borrow_mut().push(Box::new(move |c| {
             let v = if c.magnification_enabled {
                 c.magnification_max_size
                     .saturating_sub(c.icon_size)
-                    .clamp(4, 48) as f64
+                    .clamp(4, 48)
             } else {
-                0.0
+                0
             };
-            sld.set_value(v);
+            lbl.set_label(&format_mag_value(v));
+            sld.set_value(v as f64);
         }));
     }
     mag_col.append(&mag_slider);
+    mag_col.append(&make_range_marks(
+        t("settings_dock.mag_off"),
+        t("settings_dock.mag_large"),
+    ));
+
+    // Derecha: Transparencia del fondo del Dock (independiente del resto de transparencias)
+    let opacity_to_transparency_pct = |opacity: f32| -> f64 {
+        ((1.0 - (opacity.clamp(0.0, 0.95) / 0.95)) * 100.0)
+            .round()
+            .clamp(0.0, 100.0) as f64
+    };
+    let transparency_pct_to_opacity = |pct: f64| -> f32 {
+        (((1.0 - (pct.clamp(0.0, 100.0) / 100.0)) * 0.95).clamp(0.0, 0.95)) as f32
+    };
+    let initial_transparency =
+        opacity_to_transparency_pct(dock_cfg.borrow().clamped_background_opacity());
+    let bg_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["dock-range-col"])
+        .build();
+    let (bg_header, bg_val_lbl) = make_range_header(
+        t("settings_dock.bg_transparency_label"),
+        &format!("{initial_transparency:.0}%"),
+    );
+    bg_col.append(&bg_header);
+    let bg_adj = Adjustment::new(initial_transparency, 0.0, 100.0, 2.0, 5.0, 0.0);
+    let bg_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&bg_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    bg_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
+    bg_slider.add_mark(50.0, gtk4::PositionType::Bottom, None);
+    bg_slider.add_mark(100.0, gtk4::PositionType::Bottom, None);
+    {
+        let dc = dock_cfg.clone();
+        let sc = syncing.clone();
+        let lbl = bg_val_lbl.clone();
+        bg_slider.connect_value_changed(move |s| {
+            let pct = s.value().round().clamp(0.0, 100.0);
+            lbl.set_label(&format!("{pct:.0}%"));
+            if sc.get() {
+                return;
+            }
+            let mut b = dc.borrow_mut();
+            b.background_opacity = transparency_pct_to_opacity(pct);
+            save_dock_and_reload(&b);
+        });
+    }
+    {
+        let sld = bg_slider.clone();
+        let lbl = bg_val_lbl.clone();
+        dock_hooks.borrow_mut().push(Box::new(move |c| {
+            let pct = opacity_to_transparency_pct(c.clamped_background_opacity());
+            lbl.set_label(&format!("{pct:.0}%"));
+            sld.set_value(pct);
+        }));
+    }
+    bg_col.append(&bg_slider);
+    bg_col.append(&make_range_marks(
+        t("settings_dock.bg_transparency_solid"),
+        t("settings_dock.bg_transparency_clear"),
+    ));
 
     sliders_row.append(&size_col);
     sliders_row.append(&mag_col);
+    sliders_row.append(&bg_col);
     dock_card1.append(&sliders_row);
+    dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
+    // Capas visuales del Dock (excluyentes): Desenfoque clásico XOR Refracción Liquid Glass -> Intensidad del lente
+    let initial_blur_enabled = dock_cfg.borrow().effective_blur_enabled();
+    let initial_refraction_enabled = dock_cfg.borrow().effective_refraction_enabled();
+    let intensity_to_pct = |intensity: f32| -> f64 {
+        (intensity.clamp(0.10, 1.50) * 100.0)
+            .round()
+            .clamp(10.0, 150.0) as f64
+    };
+    let pct_to_intensity =
+        |pct: f64| -> f32 { (pct.clamp(10.0, 150.0) / 100.0).clamp(0.10, 1.50) as f32 };
+    let initial_lens_pct = intensity_to_pct(dock_cfg.borrow().clamped_refraction_intensity());
+
+    let lens_row = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
+        .build();
+    let (lens_header, lens_val_lbl) = make_range_header(
+        t("settings_dock.refraction_intensity_label"),
+        &format!("{initial_lens_pct:.0}%"),
+    );
+    lens_row.append(&lens_header);
+    let lens_adj = Adjustment::new(initial_lens_pct, 10.0, 150.0, 5.0, 10.0, 0.0);
+    let lens_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&lens_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    lens_slider.add_mark(10.0, gtk4::PositionType::Bottom, None);
+    lens_slider.add_mark(65.0, gtk4::PositionType::Bottom, None);
+    lens_slider.add_mark(150.0, gtk4::PositionType::Bottom, None);
+    {
+        let dc = dock_cfg.clone();
+        let sc = syncing.clone();
+        let lbl = lens_val_lbl.clone();
+        lens_slider.connect_value_changed(move |s| {
+            let pct = s.value().round().clamp(10.0, 150.0);
+            lbl.set_label(&format!("{pct:.0}%"));
+            if sc.get() {
+                return;
+            }
+            let mut b = dc.borrow_mut();
+            b.refraction_intensity = pct_to_intensity(pct);
+            save_dock_and_reload(&b);
+        });
+    }
+    lens_row.append(&lens_slider);
+    lens_row.append(&make_range_marks(
+        t("settings_dock.refraction_intensity_subtle"),
+        t("settings_dock.refraction_intensity_strong"),
+    ));
+    lens_slider.set_sensitive(initial_refraction_enabled);
+    lens_row.set_opacity(if initial_refraction_enabled { 1.0 } else { 0.55 });
+
+    let blur_sw_slot: Rc<RefCell<Option<Switch>>> = Rc::new(RefCell::new(None));
+    let (refraction_row, refraction_sw) = build_switch_row(
+        t("settings_dock.refraction_layer_label"),
+        Some(t("settings_dock.refraction_layer_sub")),
+        initial_refraction_enabled,
+        {
+            let dc = dock_cfg.clone();
+            let sc = syncing.clone();
+            let l_row = lens_row.clone();
+            let l_sld = lens_slider.clone();
+            let blur_slot = blur_sw_slot.clone();
+            move |active| {
+                if sc.get() {
+                    return;
+                }
+                let mut b = dc.borrow_mut();
+                b.refraction_enabled = active;
+                if active {
+                    b.blur_enabled = false;
+                    if let Some(ref b_sw) = *blur_slot.borrow() {
+                        sc.set(true);
+                        b_sw.set_active(false);
+                        sc.set(false);
+                    }
+                }
+                l_sld.set_sensitive(active);
+                l_row.set_opacity(if active { 1.0 } else { 0.55 });
+                save_dock_and_reload(&b);
+            }
+        },
+    );
+
+    let (blur_row, blur_sw) = build_switch_row(
+        t("settings_dock.blur_layer_label"),
+        Some(t("settings_dock.blur_layer_sub")),
+        initial_blur_enabled,
+        {
+            let dc = dock_cfg.clone();
+            let sc = syncing.clone();
+            let refr_sw = refraction_sw.clone();
+            let l_row = lens_row.clone();
+            let l_sld = lens_slider.clone();
+            move |active| {
+                if sc.get() {
+                    return;
+                }
+                let mut b = dc.borrow_mut();
+                b.blur_enabled = active;
+                if active {
+                    b.refraction_enabled = false;
+                    sc.set(true);
+                    refr_sw.set_active(false);
+                    sc.set(false);
+                    l_sld.set_sensitive(false);
+                    l_row.set_opacity(0.55);
+                }
+                save_dock_and_reload(&b);
+            }
+        },
+    );
+    *blur_sw_slot.borrow_mut() = Some(blur_sw.clone());
+    {
+        let b_sw = blur_sw.clone();
+        let r_sw = refraction_sw.clone();
+        let l_row = lens_row.clone();
+        let l_lbl = lens_val_lbl.clone();
+        let l_sld = lens_slider.clone();
+        dock_hooks.borrow_mut().push(Box::new(move |c| {
+            let eff_blur = c.effective_blur_enabled();
+            let eff_refr = c.effective_refraction_enabled();
+            let pct = intensity_to_pct(c.clamped_refraction_intensity());
+            b_sw.set_active(eff_blur);
+            r_sw.set_active(eff_refr);
+            l_sld.set_sensitive(eff_refr);
+            l_row.set_opacity(if eff_refr { 1.0 } else { 0.55 });
+            l_lbl.set_label(&format!("{pct:.0}%"));
+            l_sld.set_value(pct);
+        }));
+    }
+    dock_card1.append(&blur_row);
+    dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    dock_card1.append(&refraction_row);
+    dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    dock_card1.append(&lens_row);
     dock_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     // Posición del Dock
