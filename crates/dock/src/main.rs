@@ -1465,12 +1465,8 @@ fn apply_dock_scale_css(cfg: &DockConfig) {
             "2px 0px",
         ),
     };
-    let max_dock_r = (dock_bar_cross_size(cfg) as f32 * 0.5).max(0.0);
-    let (r_top_raw, r_bot_raw) = cfg.dock_corner_radii();
-    let r_top = r_top_raw.min(max_dock_r);
-    let r_bot = r_bot_raw.min(max_dock_r);
     let css = format!(
-        ".dock-container {{ border-radius: {r_top:.1}px {r_top:.1}px {r_bot:.1}px {r_bot:.1}px; }}\n\
+        ".dock-container {{ border-radius: 0px; }}\n\
          .dock-items {{ padding: {items_pad}; }}\n\
          .dock-item-box {{ padding: 0px; }}\n\
          .dock-item-btn {{ padding: 0px; border-radius: {btn_radius}px; }}\n\
