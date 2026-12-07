@@ -1333,6 +1333,29 @@ pub fn create_dock_pane(
         syncing.set(false);
     });
 
+    // Sincronizar en vivo cuando `dock.toml` se modifica desde el menú contextual del Dock
+    let dock_file = gio::File::for_path(DockConfig::config_path());
+    if let Ok(monitor) = dock_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+    {
+        let rf_mon = refresh.clone();
+        let sc_weak = scrolled.downgrade();
+        monitor.connect_changed(move |_, _, _, ev| {
+            if matches!(
+                ev,
+                gio::FileMonitorEvent::Changed
+                    | gio::FileMonitorEvent::ChangesDoneHint
+                    | gio::FileMonitorEvent::Created
+                    | gio::FileMonitorEvent::MovedIn
+            ) && sc_weak.upgrade().is_some()
+            {
+                rf_mon();
+            }
+        });
+        unsafe {
+            scrolled.set_data("malus-dock-cfg-monitor", monitor);
+        }
+    }
+
     scrolled.set_child(Some(&pane));
     (scrolled, refresh)
 }

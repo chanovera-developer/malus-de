@@ -40,6 +40,7 @@ struct DockLayoutRefs {
     apps_box: GtkBox,
     recent_apps_revealer: gtk4::Revealer,
     recent_apps_box: GtkBox,
+    separator_hit: GtkBox,
     separator: Separator,
     folders_box: GtkBox,
     minimized_box: GtkBox,
@@ -51,7 +52,7 @@ struct DockLayoutRefs {
 struct RecentAppsUiState {
     section_gen: u64,
     items: Vec<(String, gtk4::Revealer, GtkBox)>,
-    separator: Option<Separator>,
+    separator: Option<GtkBox>,
 }
 
 impl RecentAppsUiState {
@@ -341,8 +342,26 @@ fn apply_dock_popover_placement(
     extra_px: i32,
     btn: &Button,
 ) {
-    let dock_bounds = find_ancestor_with_class(btn.upcast_ref(), "dock-bar-anim")
-        .and_then(|dock_bar| dock_bar.compute_bounds(btn))
+    apply_dock_popover_placement_for_widget(
+        popover,
+        tail_anchor_cell,
+        position,
+        edge_align,
+        extra_px,
+        btn.upcast_ref(),
+    );
+}
+
+fn apply_dock_popover_placement_for_widget(
+    popover: &Popover,
+    tail_anchor_cell: &Cell<DockPopoverTailAnchor>,
+    position: DockPosition,
+    edge_align: DockPopoverEdgeAlign,
+    extra_px: i32,
+    anchor: &gtk4::Widget,
+) {
+    let dock_bounds = find_ancestor_with_class(anchor, "dock-bar-anim")
+        .and_then(|dock_bar| dock_bar.compute_bounds(anchor))
         .map(|b| {
             (
                 f64::from(b.x()),
@@ -351,8 +370,8 @@ fn apply_dock_popover_placement(
                 f64::from(b.height()),
             )
         });
-    let btn_w = f64::from(btn.width().max(48));
-    let btn_h = f64::from(btn.height().max(48));
+    let btn_w = f64::from(anchor.width().max(24));
+    let btn_h = f64::from(anchor.height().max(24));
     let placement =
         compute_dock_popover_placement(position, edge_align, extra_px, btn_w, btn_h, dock_bounds);
     tail_anchor_cell.set(placement.tail_anchor);
@@ -708,18 +727,25 @@ fn apply_dock_layout_config(
         }
     }
 
+    refs.separator_hit.set_orientation(if is_horizontal {
+        Orientation::Horizontal
+    } else {
+        Orientation::Vertical
+    });
+    if is_horizontal {
+        refs.separator_hit.set_halign(gtk4::Align::Center);
+        refs.separator_hit.set_valign(gtk4::Align::End);
+    } else {
+        refs.separator_hit.set_halign(gtk4::Align::Fill);
+        refs.separator_hit.set_valign(gtk4::Align::Center);
+    }
     refs.separator.set_orientation(if is_horizontal {
         Orientation::Vertical
     } else {
         Orientation::Horizontal
     });
-    if is_horizontal {
-        refs.separator.set_halign(gtk4::Align::Fill);
-        refs.separator.set_valign(gtk4::Align::End);
-    } else {
-        refs.separator.set_halign(gtk4::Align::Fill);
-        refs.separator.set_valign(gtk4::Align::Center);
-    }
+    refs.separator.set_halign(gtk4::Align::Center);
+    refs.separator.set_valign(gtk4::Align::Center);
 
     refs.folders_box.set_orientation(if is_horizontal {
         Orientation::Horizontal
@@ -1093,24 +1119,27 @@ fn apply_dock_scale_css(cfg: &DockConfig) {
     let edge_pad = ((cfg.icon_size as f64) * 0.308).round().clamp(10.0, 32.0) as i32;
     let btn_radius = (14.0 * scale).round().max(10.0) as i32;
     let sep_len = cfg.icon_size as i32;
-    let sep_gap = (edge_pad as f64 * 0.25).round().clamp(2.0, 8.0) as i32;
+    let sep_hit_pad = (edge_pad as f64 * 1.45).round().clamp(12.0, 20.0) as i32;
     let ind_font = (7.0 * scale.sqrt()).round().clamp(6.0, 10.0) as i32;
-    let (items_pad, sep_rule, ind_rule, card_margin) = match cfg.position {
+    let (items_pad, sep_hit_rule, sep_rule, ind_rule, card_margin) = match cfg.position {
         DockPosition::Bottom => (
             format!("{edge_pad}px {edge_pad}px 0px {edge_pad}px"),
-            format!("min-width: 1px; min-height: {sep_len}px; margin: 0px {sep_gap}px {edge_pad}px {sep_gap}px;"),
+            format!("padding: 0px {sep_hit_pad}px {edge_pad}px {sep_hit_pad}px; margin: 0px;"),
+            format!("min-width: 1px; min-height: {sep_len}px; margin: 0px;"),
             format!("font-size: {ind_font}px; min-width: 0px; min-height: {edge_pad}px; margin: 0px; padding: 0px;"),
             "0px 2px",
         ),
         DockPosition::Left => (
             format!("{edge_pad}px {edge_pad}px {edge_pad}px 0px"),
-            format!("min-width: {sep_len}px; min-height: 1px; margin: {sep_gap}px 0px {sep_gap}px {edge_pad}px;"),
+            format!("padding: {sep_hit_pad}px 0px {sep_hit_pad}px {edge_pad}px; margin: 0px;"),
+            format!("min-width: {sep_len}px; min-height: 1px; margin: 0px;"),
             format!("font-size: {ind_font}px; min-width: {edge_pad}px; min-height: 0px; margin: 0px; padding: 0px;"),
             "2px 0px",
         ),
         DockPosition::Right => (
             format!("{edge_pad}px 0px {edge_pad}px {edge_pad}px"),
-            format!("min-width: {sep_len}px; min-height: 1px; margin: {sep_gap}px {edge_pad}px {sep_gap}px 0px;"),
+            format!("padding: {sep_hit_pad}px {edge_pad}px {sep_hit_pad}px 0px; margin: 0px;"),
+            format!("min-width: {sep_len}px; min-height: 1px; margin: 0px;"),
             format!("font-size: {ind_font}px; min-width: {edge_pad}px; min-height: 0px; margin: 0px; padding: 0px;"),
             "2px 0px",
         ),
@@ -1119,6 +1148,7 @@ fn apply_dock_scale_css(cfg: &DockConfig) {
         ".dock-items {{ padding: {items_pad}; }}\n\
          .dock-item-box {{ padding: 0px; }}\n\
          .dock-item-btn {{ padding: 0px; border-radius: {btn_radius}px; }}\n\
+         .dock-separator-hit {{ {sep_hit_rule} }}\n\
          .dock-separator {{ {sep_rule} }}\n\
          .dock-indicator {{ {ind_rule} }}\n\
          .dock-window-card {{ margin: {card_margin}; }}\n"
@@ -1671,6 +1701,9 @@ fn draw_tahoe_bubble_surface(
     let g = f64::from(POPOVER_SHADOW_GUTTER);
     let bw = (w - g * 2.0).max(24.0);
     let bh = (h - g * 2.0 - POPOVER_BODY_BOTTOM_INSET).max(24.0);
+    if area.has_css_class("dock-stack-frameless") {
+        return;
+    }
     let radius = match kind {
         TahoeBubbleKind::TooltipPill => (bh * 0.5).min(bw * 0.5),
         TahoeBubbleKind::ContextMenu => 22.0_f64.min(bw * 0.5).min(bh * 0.5),
@@ -1721,37 +1754,37 @@ fn draw_tahoe_bubble_surface(
 
     let _ = cr.save();
 
-    // 1. Sombra suave de elevación (sigue el contorno exacto incluida la cola)
-    for (dy, alpha_mul, expand) in [(5.0, 0.09, 2.0), (2.2, 0.14, 0.8)] {
-        let _ = cr.save();
-        cr.translate(0.0, dy);
-        build_tahoe_bubble_path(
-            cr,
-            bx - expand * 0.5,
-            by - expand * 0.5,
-            bw + expand,
-            bh + expand,
-            radius + expand * 0.35,
-            tail,
-        );
-        cr.set_source_rgba(0.0, 0.0, 0.0, if is_dark { alpha_mul * 1.45 } else { alpha_mul });
-        let _ = cr.fill();
-        let _ = cr.restore();
-    }
+    // 1. La sombra difusa volumétrica la dibuja el compositor por GPU (`render_menu_shadow`),
+    // evitando bandas sólidas duras alrededor de los menús contextuales y pilas de carpetas.
 
     // 2. Relleno translúcido Liquid Glass estilo macOS Tahoe
     build_tahoe_bubble_path(cr, bx, by, bw, bh, radius, tail);
     let fill_grad = gtk4::cairo::LinearGradient::new(0.0, by, 0.0, by + bh + 12.0);
+    let is_folder_stack = matches!(kind, TahoeBubbleKind::FolderStack);
     if is_dark {
-        let top_a = malus_de_common::config::scaled_liquid_glass_alpha(0.76, glass_scale, 0.28, 0.94);
-        let bot_a = malus_de_common::config::scaled_liquid_glass_alpha(0.82, glass_scale, 0.34, 0.96);
+        let (base_top, base_bot) = if is_folder_stack {
+            (0.68, 0.74)
+        } else {
+            (0.76, 0.82)
+        };
+        let top_a =
+            malus_de_common::config::scaled_liquid_glass_alpha(base_top, glass_scale, 0.24, 0.94);
+        let bot_a =
+            malus_de_common::config::scaled_liquid_glass_alpha(base_bot, glass_scale, 0.30, 0.96);
         fill_grad.add_color_stop_rgba(0.0, 0.19, 0.20, 0.24, top_a);
         fill_grad.add_color_stop_rgba(1.0, 0.13, 0.14, 0.17, bot_a);
     } else {
-        let top_a = malus_de_common::config::scaled_liquid_glass_alpha(0.80, glass_scale, 0.30, 0.95);
-        let bot_a = malus_de_common::config::scaled_liquid_glass_alpha(0.74, glass_scale, 0.26, 0.93);
-        fill_grad.add_color_stop_rgba(0.0, 0.97, 0.96, 0.98, top_a);
-        fill_grad.add_color_stop_rgba(1.0, 0.92, 0.91, 0.94, bot_a);
+        let (base_top, base_bot) = if is_folder_stack {
+            (0.64, 0.56)
+        } else {
+            (0.80, 0.74)
+        };
+        let top_a =
+            malus_de_common::config::scaled_liquid_glass_alpha(base_top, glass_scale, 0.24, 0.95);
+        let bot_a =
+            malus_de_common::config::scaled_liquid_glass_alpha(base_bot, glass_scale, 0.20, 0.93);
+        fill_grad.add_color_stop_rgba(0.0, 0.96, 0.98, 1.0, top_a);
+        fill_grad.add_color_stop_rgba(1.0, 0.91, 0.94, 0.98, bot_a);
     }
     let _ = cr.set_source(&fill_grad);
     let _ = cr.fill();
@@ -1781,7 +1814,7 @@ fn draw_tahoe_bubble_surface(
         let _ = cr.fill();
     }
 
-    let (top_peak, bot_peak) = if reduce_transparency {
+    let (top_peak, bot_peak): (f64, f64) = if reduce_transparency {
         if is_dark { (0.14, 0.08) } else { (0.22, 0.14) }
     } else if is_dark {
         (0.24, 0.15)
@@ -1835,6 +1868,126 @@ fn draw_tahoe_bubble_surface(
 #[inline]
 fn bx_center(bx: f64, bw: f64) -> f64 {
     bx + bw * 0.5
+}
+
+const POPOVER_SUBMENU_SHADOW_GUTTER: i32 = 18;
+
+fn draw_tahoe_submenu_surface(cr: &gtk4::cairo::Context, width: i32, height: i32) {
+    let w = f64::from(width);
+    let h = f64::from(height);
+    let g = f64::from(POPOVER_SUBMENU_SHADOW_GUTTER);
+    let bw = (w - g * 2.0).max(16.0);
+    let bh = (h - g * 2.0).max(16.0);
+    if bw <= 16.0 || bh <= 16.0 {
+        return;
+    }
+
+    let is_dark = malus_de_common::config::is_dark_mode_active();
+    let opacity = malus_de_common::config::load_liquid_glass_opacity();
+    let glass_scale = malus_de_common::config::liquid_glass_scale_for(opacity);
+    let radius = 16.0_f64.min(bw * 0.5).min(bh * 0.5);
+
+    let _ = cr.save();
+    build_tahoe_bubble_path(cr, g, g, bw, bh, radius, None);
+    let fill_grad = gtk4::cairo::LinearGradient::new(0.0, g, 0.0, g + bh);
+    if is_dark {
+        let top_a =
+            malus_de_common::config::scaled_liquid_glass_alpha(0.74, glass_scale, 0.28, 0.94);
+        let bot_a =
+            malus_de_common::config::scaled_liquid_glass_alpha(0.80, glass_scale, 0.34, 0.96);
+        fill_grad.add_color_stop_rgba(0.0, 0.19, 0.20, 0.24, top_a);
+        fill_grad.add_color_stop_rgba(1.0, 0.13, 0.14, 0.17, bot_a);
+    } else {
+        let top_a =
+            malus_de_common::config::scaled_liquid_glass_alpha(0.72, glass_scale, 0.28, 0.95);
+        let bot_a =
+            malus_de_common::config::scaled_liquid_glass_alpha(0.66, glass_scale, 0.24, 0.93);
+        fill_grad.add_color_stop_rgba(0.0, 0.96, 0.98, 1.0, top_a);
+        fill_grad.add_color_stop_rgba(1.0, 0.91, 0.94, 0.98, bot_a);
+    }
+    let _ = cr.set_source(&fill_grad);
+    let _ = cr.fill();
+
+    let reduce_transparency = malus_de_common::config::load_reduce_transparency();
+    let curve_span = (radius * 0.92).max(14.0).min(bh * 0.44);
+    let top_stop = (curve_span / bh).clamp(0.05, 0.44);
+    let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
+
+    let _ = cr.save();
+    build_tahoe_bubble_path(cr, g, g, bw, bh, radius, None);
+    let _ = cr.clip();
+    let (top_peak, bot_peak): (f64, f64) = if reduce_transparency {
+        if is_dark { (0.14, 0.08) } else { (0.22, 0.14) }
+    } else if is_dark {
+        (0.24, 0.15)
+    } else {
+        (0.34, 0.22)
+    };
+    for (inset, line_width, mult) in [
+        (1.60, 4.4, 0.22),
+        (1.05, 2.5, 0.34),
+        (0.65, 1.2, 0.52),
+        (0.50, 0.9, 0.78),
+    ] {
+        let iw = bw - inset * 2.0;
+        let ih = bh - inset * 2.0;
+        if iw <= 2.0 || ih <= 2.0 {
+            continue;
+        }
+        build_tahoe_bubble_path(
+            cr,
+            g + inset,
+            g + inset,
+            iw,
+            ih,
+            (radius - inset).max(1.0),
+            None,
+        );
+        let grad = gtk4::cairo::LinearGradient::new(g, g, g, g + bh);
+        let tp = (top_peak * mult).min(1.0);
+        let bp = (bot_peak * mult).min(1.0);
+        grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, tp);
+        grad.add_color_stop_rgba(top_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(bot_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, bp);
+        cr.set_line_width(line_width);
+        let _ = cr.set_source(&grad);
+        let _ = cr.stroke();
+    }
+    let _ = cr.restore();
+    let _ = cr.restore();
+}
+
+fn create_dock_submenu_surface(menu_box: &GtkBox) -> Overlay {
+    let overlay = Overlay::new();
+    overlay.add_css_class("popover-surface");
+    overlay.set_vexpand(false);
+    overlay.set_valign(gtk4::Align::Start);
+    menu_box.add_css_class("popover-menu-content");
+    menu_box.set_vexpand(false);
+    menu_box.set_size_request(152, -1);
+
+    let background = DrawingArea::new();
+    background.add_css_class("popover-surface");
+    background.set_can_target(false);
+    background.set_hexpand(true);
+    background.set_vexpand(false);
+    background.set_draw_func(|_, cr, w, h| {
+        draw_tahoe_submenu_surface(cr, w, h);
+    });
+
+    overlay.set_child(Some(&background));
+    overlay.add_overlay(menu_box);
+    overlay.set_measure_overlay(menu_box, true);
+    overlay.set_clip_overlay(menu_box, false);
+
+    menu_box.set_halign(gtk4::Align::Fill);
+    menu_box.set_valign(gtk4::Align::Start);
+    menu_box.set_margin_start(5 + POPOVER_SUBMENU_SHADOW_GUTTER);
+    menu_box.set_margin_end(5 + POPOVER_SUBMENU_SHADOW_GUTTER);
+    menu_box.set_margin_top(5 + POPOVER_SUBMENU_SHADOW_GUTTER);
+    menu_box.set_margin_bottom(5 + POPOVER_SUBMENU_SHADOW_GUTTER);
+    overlay
 }
 
 fn create_popover_surface(
@@ -2390,7 +2543,7 @@ fn draw_dock_edge_highlights(
     // 2. Reflejo de cristal difuminado (3 pasadas concéntricas emplumadas):
     // sigue únicamente los bordes superior/inferior y se curva en las esquinas,
     // desvaneciéndose a 0.0 antes de los laterales izquierdo y derecho (o superior/inferior en dock vertical).
-    let (top_peak, bot_peak) = if reduce_transparency {
+    let (top_peak, bot_peak): (f64, f64) = if reduce_transparency {
         if is_dark {
             (0.14, 0.08)
         } else {
@@ -3204,11 +3357,21 @@ fn build_dock_ui(app: &Application) {
 
     let apps_placeholder = GtkBox::new(Orientation::Horizontal, 0);
 
-    // Separador de cristal translúcido
+    // Separador de cristal translúcido envuelto en un área amplia clicable para abrir
+    // el menú contextual del Dock (estilo macOS Tahoe) en cualquier orientación.
+    let separator_hit = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .css_classes(["dock-separator-hit"])
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::End)
+        .build();
     let separator = Separator::new(Orientation::Vertical);
     separator.add_css_class("dock-separator");
-    separator.set_valign(gtk4::Align::End);
-    dock_content.append(&separator);
+    separator.set_halign(gtk4::Align::Center);
+    separator.set_valign(gtk4::Align::Center);
+    separator_hit.append(&separator);
+    attach_dock_separator_context_menu(&separator_hit, dock_config.clone());
+    dock_content.append(&separator_hit);
 
     // Contenedor de carpetas/pilas ancladas en el Dock (estilo macOS Tahoe Stacks)
     let folders_box = GtkBox::builder()
@@ -3259,6 +3422,7 @@ fn build_dock_ui(app: &Application) {
         apps_box: apps_box.clone(),
         recent_apps_revealer: recent_apps_revealer.clone(),
         recent_apps_box: recent_apps_box.clone(),
+        separator_hit: separator_hit.clone(),
         separator: separator.clone(),
         folders_box: folders_box.clone(),
         minimized_box: minimized_box.clone(),
@@ -4184,7 +4348,13 @@ fn build_dock_ui(app: &Application) {
                         );
                         queue_dock_resize(&win_ref, &dock_root_ref, &dock_bar_ref);
                         on_rf_ipc();
-                    } else if recent_changed {
+                    } else if recent_changed || position_changed {
+                        apply_dock_icons_size_in_place(
+                            &layout_ipc,
+                            base_size,
+                            &anims_ipc,
+                            hovered_ipc.get(),
+                        );
                         on_rf_running_ipc();
                     } else {
                         apply_dock_icons_size_in_place(
@@ -5306,25 +5476,39 @@ fn sync_recent_apps_section(
     let transition = recent_revealer_transition_for(config.position);
     recent_revealer.set_transition_type(transition);
 
-    let make_recent_separator = |hidden: bool| -> Separator {
+    let make_recent_separator = |hidden: bool| -> GtkBox {
+        let sep_hit = GtkBox::builder()
+            .orientation(if is_horizontal {
+                Orientation::Horizontal
+            } else {
+                Orientation::Vertical
+            })
+            .css_classes(["dock-separator-hit", "dock-recent-separator", "dock-recent-anim-item"])
+            .halign(if is_horizontal {
+                gtk4::Align::Center
+            } else {
+                gtk4::Align::Fill
+            })
+            .valign(if is_horizontal {
+                gtk4::Align::End
+            } else {
+                gtk4::Align::Center
+            })
+            .build();
+        if hidden {
+            sep_hit.add_css_class("dock-recent-hidden");
+        }
         let sep = Separator::new(if is_horizontal {
             Orientation::Vertical
         } else {
             Orientation::Horizontal
         });
         sep.add_css_class("dock-separator");
-        sep.add_css_class("dock-recent-separator");
-        sep.add_css_class("dock-recent-anim-item");
-        if hidden {
-            sep.add_css_class("dock-recent-hidden");
-        }
-        sep.set_halign(gtk4::Align::Fill);
-        sep.set_valign(if is_horizontal {
-            gtk4::Align::End
-        } else {
-            gtk4::Align::Center
-        });
-        sep
+        sep.set_halign(gtk4::Align::Center);
+        sep.set_valign(gtk4::Align::Center);
+        sep_hit.append(&sep);
+        attach_dock_separator_context_menu(&sep_hit, dock_config.clone());
+        sep_hit
     };
 
     let desired_keys: Vec<String> = desired.iter().map(dock_app_recent_key).collect();
@@ -7630,6 +7814,354 @@ fn collect_branches_dock_places() -> Vec<(String, String)> {
 
     places.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
     places
+}
+
+fn make_dock_submenu_trigger_button(label: &str) -> Button {
+    let btn = Button::builder()
+        .has_frame(false)
+        .css_classes(["popover-menu-item", "malus-squircle-menu-item"])
+        .build();
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .margin_top(3)
+        .margin_bottom(3)
+        .margin_start(8)
+        .margin_end(8)
+        .build();
+    let lbl = Label::builder()
+        .label(label)
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    let chev = Label::builder()
+        .label("›")
+        .css_classes(["dock-submenu-chevron"])
+        .build();
+    row.append(&lbl);
+    row.append(&chev);
+    btn.set_child(Some(&row));
+    attach_squircle_menu_hover_for_folder(&btn);
+    btn
+}
+
+/// Adjunta al separador del Dock el menú contextual estilo macOS Tahoe:
+/// Activar/Desactivar ocultación, Activar/Desactivar ampliación, submenús laterales
+/// «Posición en la pantalla ›» y «Minimizar usando ›», y «Configuración del Dock…».
+fn attach_dock_separator_context_menu(
+    sep_hit: &GtkBox,
+    dock_config: Rc<RefCell<DockConfig>>,
+) {
+    let popover = Popover::builder()
+        .css_classes(["malus-popover-menu"])
+        .has_arrow(false)
+        .position(gtk4::PositionType::Top)
+        .build();
+    apply_popover_dock_placement(&popover, DOCK_CURRENT_POSITION.get());
+
+    let menu_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(1)
+        .build();
+    let tail_anchor_cell = Rc::new(Cell::new(DockPopoverTailAnchor::Center));
+    let popover_surface = create_popover_surface(
+        &menu_box,
+        Some(sep_hit.upcast_ref()),
+        Some(tail_anchor_cell.clone()),
+    );
+    popover.set_child(Some(&popover_surface));
+    popover.set_parent(sep_hit);
+    apply_dock_popover_body_input_region(&popover);
+
+    let active_submenus: Rc<RefCell<Vec<Popover>>> = Rc::new(RefCell::new(Vec::new()));
+
+    let rebuild_menu: Rc<dyn Fn()> = {
+        let menu_box_c = menu_box.clone();
+        let pop_c = popover.clone();
+        let _cfg_c = dock_config;
+        let subs_c = active_submenus.clone();
+        Rc::new(move || {
+            for sub in subs_c.borrow_mut().drain(..) {
+                if sub.is_visible() {
+                    sub.popdown();
+                }
+                sub.unparent();
+            }
+            while let Some(child) = menu_box_c.first_child() {
+                menu_box_c.remove(&child);
+            }
+            menu_box_c.set_size_request(214, -1);
+
+            let snapshot = DockConfig::load_or_create_default();
+
+            let close_all_submenus = {
+                let subs_hide = subs_c.clone();
+                Rc::new(move |keep: Option<&Popover>| {
+                    for sub in subs_hide.borrow().iter() {
+                        if keep.is_some_and(|k| k == sub) {
+                            continue;
+                        }
+                        if sub.is_visible() {
+                            sub.popdown();
+                        }
+                    }
+                })
+            };
+
+            let persist_and_reload = {
+                let pop_close = pop_c.clone();
+                let close_subs = close_all_submenus.clone();
+                Rc::new(move |mutate: Box<dyn FnOnce(&mut DockConfig)>| {
+                    let mut updated = DockConfig::load_or_create_default();
+                    mutate(&mut updated);
+                    let _ = updated.save();
+                    // No sobreescribir `dock_config` en memoria antes de enviar `ReloadDockConfig`:
+                    // el receptor IPC compara `old_cfg` con `new_cfg` para aplicar posición,
+                    // auto-ocultación y ampliación exactamente igual que desde Ajustes.
+                    let _ = send_ipc_message(&IpcMessage::ReloadDockConfig);
+                    close_subs(None);
+                    pop_close.popdown();
+                })
+            };
+
+            // 1. Activar / Desactivar ocultación
+            let hide_lbl = if snapshot.auto_hide {
+                t("dock.sep_hide_off")
+            } else {
+                t("dock.sep_hide_on")
+            };
+            let hide_btn = make_dock_menu_button(hide_lbl, false);
+            {
+                let save_fn = persist_and_reload.clone();
+                let next_val = !snapshot.auto_hide;
+                hide_btn.connect_clicked(move |_| {
+                    save_fn(Box::new(move |c| c.auto_hide = next_val));
+                });
+                let mot = EventControllerMotion::new();
+                let close_s = close_all_submenus.clone();
+                mot.connect_enter(move |_, _, _| close_s(None));
+                hide_btn.add_controller(mot);
+            }
+            menu_box_c.append(&hide_btn);
+
+            // 2. Activar / Desactivar ampliación
+            let mag_lbl = if snapshot.magnification_enabled {
+                t("dock.sep_mag_off")
+            } else {
+                t("dock.sep_mag_on")
+            };
+            let mag_btn = make_dock_menu_button(mag_lbl, false);
+            {
+                let save_fn = persist_and_reload.clone();
+                let next_val = !snapshot.magnification_enabled;
+                mag_btn.connect_clicked(move |_| {
+                    save_fn(Box::new(move |c| c.magnification_enabled = next_val));
+                });
+                let mot = EventControllerMotion::new();
+                let close_s = close_all_submenus.clone();
+                mot.connect_enter(move |_, _, _| close_s(None));
+                mag_btn.add_controller(mot);
+            }
+            menu_box_c.append(&mag_btn);
+
+            let sub_side = if DOCK_CURRENT_POSITION.get() == DockPosition::Right {
+                gtk4::PositionType::Left
+            } else {
+                gtk4::PositionType::Right
+            };
+            let sub_offset_x = if sub_side == gtk4::PositionType::Left {
+                14
+            } else {
+                -14
+            };
+
+            // 3. Posición en la pantalla › (Izquierda / Abajo / Derecha)
+            let pos_btn = make_dock_submenu_trigger_button(t("dock.sep_position"));
+            let pos_sub = Popover::builder()
+                .css_classes(["malus-popover-menu"])
+                .has_arrow(false)
+                .autohide(false)
+                .position(sub_side)
+                .build();
+            pos_sub.set_offset(sub_offset_x, 0);
+            let pos_sub_box = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .spacing(1)
+                .build();
+            for (pos_val, key) in [
+                (DockPosition::Left, "dock.sep_pos_left"),
+                (DockPosition::Bottom, "dock.sep_pos_bottom"),
+                (DockPosition::Right, "dock.sep_pos_right"),
+            ] {
+                let glyph = if snapshot.position == pos_val {
+                    Some("✓")
+                } else {
+                    None
+                };
+                let item_btn = make_dock_menu_button_with_gutter(glyph, t(key), false, true);
+                let save_fn = persist_and_reload.clone();
+                item_btn.connect_clicked(move |_| {
+                    save_fn(Box::new(move |c| c.position = pos_val));
+                });
+                pos_sub_box.append(&item_btn);
+            }
+            let pos_sub_surf = create_dock_submenu_surface(&pos_sub_box);
+            pos_sub.set_child(Some(&pos_sub_surf));
+            pos_sub.set_parent(&pos_btn);
+            apply_dock_popover_input_region(&pos_sub, POPOVER_SUBMENU_SHADOW_GUTTER, 0);
+            subs_c.borrow_mut().push(pos_sub.clone());
+            {
+                let open_pos_sub = {
+                    let s = pos_sub.clone();
+                    let close_other = close_all_submenus.clone();
+                    Rc::new(move || {
+                        close_other(Some(&s));
+                        if !s.is_visible() {
+                            s.popup();
+                        }
+                    })
+                };
+                let mot = EventControllerMotion::new();
+                let open_h = open_pos_sub.clone();
+                mot.connect_enter(move |_, _, _| open_h());
+                pos_btn.add_controller(mot);
+                pos_btn.connect_clicked(move |_| open_pos_sub());
+            }
+            menu_box_c.append(&pos_btn);
+
+            // 4. Minimizar usando › (Efecto Aladino / Efecto Escala)
+            let min_btn = make_dock_submenu_trigger_button(t("dock.sep_minimize_using"));
+            let min_sub = Popover::builder()
+                .css_classes(["malus-popover-menu"])
+                .has_arrow(false)
+                .autohide(false)
+                .position(sub_side)
+                .build();
+            min_sub.set_offset(sub_offset_x, 0);
+            let min_sub_box = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .spacing(1)
+                .build();
+            for (is_genie, key) in [
+                (true, "dock.sep_minimize_genie"),
+                (false, "dock.sep_minimize_scale"),
+            ] {
+                let glyph = if snapshot.genie_effect == is_genie {
+                    Some("✓")
+                } else {
+                    None
+                };
+                let item_btn = make_dock_menu_button_with_gutter(glyph, t(key), false, true);
+                let save_fn = persist_and_reload.clone();
+                item_btn.connect_clicked(move |_| {
+                    save_fn(Box::new(move |c| c.genie_effect = is_genie));
+                });
+                min_sub_box.append(&item_btn);
+            }
+            let min_sub_surf = create_dock_submenu_surface(&min_sub_box);
+            min_sub.set_child(Some(&min_sub_surf));
+            min_sub.set_parent(&min_btn);
+            apply_dock_popover_input_region(&min_sub, POPOVER_SUBMENU_SHADOW_GUTTER, 0);
+            subs_c.borrow_mut().push(min_sub.clone());
+            {
+                let open_min_sub = {
+                    let s = min_sub.clone();
+                    let close_other = close_all_submenus.clone();
+                    Rc::new(move || {
+                        close_other(Some(&s));
+                        if !s.is_visible() {
+                            s.popup();
+                        }
+                    })
+                };
+                let mot = EventControllerMotion::new();
+                let open_h = open_min_sub.clone();
+                mot.connect_enter(move |_, _, _| open_h());
+                min_btn.add_controller(mot);
+                min_btn.connect_clicked(move |_| open_min_sub());
+            }
+            menu_box_c.append(&min_btn);
+
+            // Separador y «Configuración del Dock…»
+            append_dock_menu_separator(&menu_box_c);
+            let settings_btn = make_dock_menu_button(t("dock.sep_dock_settings"), false);
+            {
+                let pop_s = pop_c.clone();
+                let close_s = close_all_submenus.clone();
+                settings_btn.connect_clicked(move |_| {
+                    close_s(None);
+                    pop_s.popdown();
+                    let mut cmd = Command::new("malus-de-settings");
+                    cmd.arg("--panel").arg("dock");
+                    malus_de_common::config::apply_isolated_environment(&mut cmd);
+                    let _ = cmd.spawn();
+                });
+                let mot = EventControllerMotion::new();
+                let close_h = close_all_submenus;
+                mot.connect_enter(move |_, _, _| close_h(None));
+                settings_btn.add_controller(mot);
+            }
+            menu_box_c.append(&settings_btn);
+        })
+    };
+
+    let surf_show = popover_surface.clone();
+    popover.connect_show(move |_| {
+        DOCK_CONTEXT_MENU_OPEN.set(true);
+        hide_active_hover_tooltip();
+        let surf_idle = surf_show.clone();
+        glib::idle_add_local_once(move || {
+            queue_dock_icon_backgrounds(surf_idle.upcast_ref());
+            surf_idle.queue_draw();
+        });
+    });
+    {
+        let subs_closed = active_submenus.clone();
+        popover.connect_closed(move |_| {
+            for sub in subs_closed.borrow().iter() {
+                if sub.is_visible() {
+                    sub.popdown();
+                }
+            }
+            DOCK_CONTEXT_MENU_OPEN.set(false);
+            notify_dock_context_menu_closed();
+        });
+    }
+    {
+        let p_unroot = popover.clone();
+        let subs_unroot = active_submenus;
+        sep_hit.connect_unrealize(move |_| {
+            for sub in subs_unroot.borrow_mut().drain(..) {
+                sub.unparent();
+            }
+            p_unroot.unparent();
+        });
+    }
+
+    let right_click = GestureClick::new();
+    right_click.set_button(3);
+    {
+        let pop_r = popover;
+        let tail_r = tail_anchor_cell;
+        let anchor_r = sep_hit.clone();
+        right_click.connect_pressed(move |_, _, _, _| {
+            folders::close_open_folder_stack_animated();
+            hide_active_hover_tooltip();
+            rebuild_menu();
+            DOCK_CONTEXT_MENU_OPEN.set(true);
+            let pos = DOCK_CURRENT_POSITION.get();
+            apply_dock_popover_placement_for_widget(
+                &pop_r,
+                &tail_r,
+                pos,
+                DockPopoverEdgeAlign::Center,
+                0,
+                anchor_r.upcast_ref(),
+            );
+            pop_r.popup();
+        });
+    }
+    sep_hit.add_controller(right_click);
 }
 
 fn append_dock_menu_separator(menu_box: &GtkBox) {

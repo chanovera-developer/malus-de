@@ -5130,6 +5130,8 @@ pub fn run_drm() -> Result<()> {
                             && (is_wide_stack
                                 || state.dock_folder_popup_open
                                 || state.dock_folder_popup_closing.is_some());
+                        let is_frameless_fan =
+                            is_folder_stack && state.dock_folder_popup_frameless;
                         let (blur_rect, shadow_rect, anim_transform, show_popup) = if is_folder_stack {
                             let anim_t_open = if let Some((close_start, close_dur)) =
                                 state.dock_folder_popup_closing
@@ -5158,13 +5160,25 @@ pub fn run_drm() -> Result<()> {
                                 let shift_px = shift_logical * scale;
                                 let shift_i = shift_px.round() as i32;
                                 let (anchor_phys, delta_phys) = match state.dock_cfg.position {
-                                    malus_de_common::config::DockPosition::Bottom => (
-                                        smithay::utils::Point::from((
-                                            base_blur_rect.loc.x + base_blur_rect.size.w / 2,
-                                            base_blur_rect.loc.y + base_blur_rect.size.h,
-                                        )),
-                                        smithay::utils::Point::from((0, shift_i)),
-                                    ),
+                                    malus_de_common::config::DockPosition::Bottom => {
+                                        let ax = if is_frameless_fan {
+                                            (base_blur_rect.loc.x + base_blur_rect.size.w
+                                                - (78.0 * scale).round() as i32)
+                                                .clamp(
+                                                    base_blur_rect.loc.x,
+                                                    base_blur_rect.loc.x + base_blur_rect.size.w,
+                                                )
+                                        } else {
+                                            base_blur_rect.loc.x + base_blur_rect.size.w / 2
+                                        };
+                                        (
+                                            smithay::utils::Point::from((
+                                                ax,
+                                                base_blur_rect.loc.y + base_blur_rect.size.h,
+                                            )),
+                                            smithay::utils::Point::from((0, shift_i)),
+                                        )
+                                    }
                                     malus_de_common::config::DockPosition::Left => (
                                         smithay::utils::Point::from((
                                             base_blur_rect.loc.x,
@@ -5234,27 +5248,29 @@ pub fn run_drm() -> Result<()> {
                                     tracker_elements.push(MalusDrmElement::Wayland(elem));
                                 }
                             }
-                            if let Some(blur) = blur_pipeline.as_ref() {
-                                let menu_blur = crate::blur::BlurRenderElement::for_popup(
-                                    blur_id,
-                                    effect_commit,
-                                    blur.clone(),
-                                    blur_rect,
-                                    dock_popup_radius.round(),
-                                    out_surface.size,
-                                );
-                                tracker_elements.push(MalusDrmElement::Blur(menu_blur));
-                            }
-                            if let Some(pipeline) = shadow_pipeline.as_ref() {
-                                let menu_shadow = crate::shadow::MenuShadowRenderElement::new(
-                                    shadow_id,
-                                    effect_commit,
-                                    pipeline.clone(),
-                                    shadow_rect,
-                                    dock_popup_radius,
-                                    scale,
-                                );
-                                tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
+                            if !is_frameless_fan {
+                                if let Some(blur) = blur_pipeline.as_ref() {
+                                    let menu_blur = crate::blur::BlurRenderElement::for_popup(
+                                        blur_id,
+                                        effect_commit,
+                                        blur.clone(),
+                                        blur_rect,
+                                        dock_popup_radius.round(),
+                                        out_surface.size,
+                                    );
+                                    tracker_elements.push(MalusDrmElement::Blur(menu_blur));
+                                }
+                                if let Some(pipeline) = shadow_pipeline.as_ref() {
+                                    let menu_shadow = crate::shadow::MenuShadowRenderElement::new(
+                                        shadow_id,
+                                        effect_commit,
+                                        pipeline.clone(),
+                                        shadow_rect,
+                                        dock_popup_radius,
+                                        scale,
+                                    );
+                                    tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
+                                }
                             }
                         }
                     }
@@ -7792,6 +7808,8 @@ pub fn run_drm() -> Result<()> {
                                     && (is_wide_stack
                                         || state.dock_folder_popup_open
                                         || state.dock_folder_popup_closing.is_some());
+                                let is_frameless_fan =
+                                    is_folder_stack && state.dock_folder_popup_frameless;
 
                                 let (blur_rect, anim_transform, show_popup) = if is_folder_stack {
                                     let anim_t_open = if let Some((close_start, close_dur)) =
@@ -7823,14 +7841,27 @@ pub fn run_drm() -> Result<()> {
                                         let shift_i = shift_px.round() as i32;
                                         let (anchor_phys, delta_phys) = match state.dock_cfg.position
                                         {
-                                            malus_de_common::config::DockPosition::Bottom => (
-                                                smithay::utils::Point::from((
-                                                    base_blur_rect.loc.x
-                                                        + base_blur_rect.size.w / 2,
-                                                    base_blur_rect.loc.y + base_blur_rect.size.h,
-                                                )),
-                                                smithay::utils::Point::from((0, shift_i)),
-                                            ),
+                                            malus_de_common::config::DockPosition::Bottom => {
+                                                let ax = if is_frameless_fan {
+                                                    (base_blur_rect.loc.x + base_blur_rect.size.w
+                                                        - (78.0 * scale).round() as i32)
+                                                        .clamp(
+                                                            base_blur_rect.loc.x,
+                                                            base_blur_rect.loc.x
+                                                                + base_blur_rect.size.w,
+                                                        )
+                                                } else {
+                                                    base_blur_rect.loc.x + base_blur_rect.size.w / 2
+                                                };
+                                                (
+                                                    smithay::utils::Point::from((
+                                                        ax,
+                                                        base_blur_rect.loc.y
+                                                            + base_blur_rect.size.h,
+                                                    )),
+                                                    smithay::utils::Point::from((0, shift_i)),
+                                                )
+                                            }
                                             malus_de_common::config::DockPosition::Left => (
                                                 smithay::utils::Point::from((
                                                     base_blur_rect.loc.x,
@@ -7884,24 +7915,53 @@ pub fn run_drm() -> Result<()> {
                                     super::dock_popover_corner_radius(blur_rect, scale)
                                 };
 
-                                if let Some(mut blur) =
-                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                {
-                                    let _ = frame.with_context(|gl| {
-                                        blur.capture_background_region(
-                                            gl,
-                                            &projection,
-                                            out_surface.size,
-                                            blur_rect,
-                                        );
-                                        blur.render_captured_blur(
-                                            gl,
-                                            &projection,
-                                            out_surface.size,
-                                            blur_rect,
-                                            dock_popup_radius,
-                                        );
-                                    });
+                                if !is_frameless_fan {
+                                    if let Some(mut blur) =
+                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                    {
+                                        let shadow_alpha = anim_transform
+                                            .map(|(_, s, _)| ((s - 0.18) / 0.82).clamp(0.0, 1.0) as f32)
+                                            .unwrap_or(1.0);
+                                        let _ = frame.with_context(|gl| {
+                                            blur.capture_background_region(
+                                                gl,
+                                                &projection,
+                                                out_surface.size,
+                                                blur_rect,
+                                            );
+                                            if let Some(shadow) = shadow_pipeline.as_ref() {
+                                                shadow.render_menu_shadow_alpha(
+                                                    gl,
+                                                    &projection,
+                                                    blur_rect,
+                                                    dock_popup_radius,
+                                                    scale,
+                                                    shadow_alpha,
+                                                );
+                                            }
+                                            blur.render_captured_blur(
+                                                gl,
+                                                &projection,
+                                                out_surface.size,
+                                                blur_rect,
+                                                dock_popup_radius,
+                                            );
+                                        });
+                                    } else if let Some(shadow) = shadow_pipeline.as_ref() {
+                                        let shadow_alpha = anim_transform
+                                            .map(|(_, s, _)| ((s - 0.18) / 0.82).clamp(0.0, 1.0) as f32)
+                                            .unwrap_or(1.0);
+                                        let _ = frame.with_context(|gl| {
+                                            shadow.render_menu_shadow_alpha(
+                                                gl,
+                                                &projection,
+                                                blur_rect,
+                                                dock_popup_radius,
+                                                scale,
+                                                shadow_alpha,
+                                            );
+                                        });
+                                    }
                                 }
 
                                 for elem in popup_elems.iter().rev() {
@@ -7923,16 +7983,18 @@ pub fn run_drm() -> Result<()> {
                                             damage,
                                         );
                                     } else {
-                                        if let Some(shader) = window_squircle_shader.as_ref() {
-                                            let elem_geo =
-                                                elem.geometry(smithay::utils::Scale::from(scale));
-                                            shader.apply_clip_to_frame(
-                                                &mut frame,
-                                                elem_geo.size,
-                                                popup_rect.loc - elem_geo.loc,
-                                                popup_rect.size,
-                                                (8.0 * scale).round() as i32,
-                                            );
+                                        if !is_frameless_fan {
+                                            if let Some(shader) = window_squircle_shader.as_ref() {
+                                                let elem_geo = elem
+                                                    .geometry(smithay::utils::Scale::from(scale));
+                                                shader.apply_clip_to_frame(
+                                                    &mut frame,
+                                                    elem_geo.size,
+                                                    popup_rect.loc - elem_geo.loc,
+                                                    popup_rect.size,
+                                                    (8.0 * scale).round() as i32,
+                                                );
+                                            }
                                         }
                                         let _ = draw_render_elements(
                                             &mut frame,

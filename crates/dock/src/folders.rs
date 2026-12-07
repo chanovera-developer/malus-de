@@ -38,10 +38,17 @@ pub(crate) fn close_open_folder_stack_animated() {
 
 const MAX_STACK_PREVIEW_ITEMS: usize = 3;
 const MAX_BUBBLE_ENTRIES: usize = 120;
-const MAX_FAN_ENTRIES: usize = 8;
-const GRID_THUMB_PX: i32 = 80;
-const LIST_THUMB_PX: i32 = 20;
-const FAN_THUMB_PX: i32 = 46;
+const MAX_FAN_ENTRIES: usize = 9;
+const GRID_THUMB_W: i32 = 82;
+const GRID_THUMB_H: i32 = 66;
+const LIST_THUMB_PX: i32 = 16;
+const FAN_THUMB_W: i32 = 48;
+const FAN_THUMB_H: i32 = 44;
+const FAN_CANVAS_W: i32 = 468;
+const FAN_BASE_ICON_X: f64 = 382.0;
+const FAN_STEP_Y: f64 = 51.0;
+const FAN_ARC_SWEEP_X: f64 = 44.0;
+const FAN_MAX_ANGLE_DEG: f64 = 14.0;
 
 const IMAGE_THUMB_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "tif", "tiff", "ico",
@@ -299,6 +306,32 @@ pub(crate) fn resolve_effective_view(
 thread_local! {
     static STACK_THUMB_CACHE: RefCell<HashMap<(PathBuf, u64, i32), Option<gdk::Texture>>> =
         RefCell::new(HashMap::new());
+    static STACK_PIXBUF_CACHE: RefCell<HashMap<(PathBuf, u64, i32), Option<gdk_pixbuf::Pixbuf>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn load_cached_image_pixbuf(
+    path: &Path,
+    modified: u64,
+    target_px: i32,
+) -> Option<gdk_pixbuf::Pixbuf> {
+    if !is_image_path(path) {
+        return None;
+    }
+    let key = (path.to_path_buf(), modified, target_px);
+    let cached = STACK_PIXBUF_CACHE.with(|c| c.borrow().get(&key).cloned());
+    if let Some(hit) = cached {
+        return hit;
+    }
+    let pb = gdk_pixbuf::Pixbuf::from_file_at_scale(path, target_px * 2, target_px * 2, true).ok();
+    STACK_PIXBUF_CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert(key, pb.clone());
+    });
+    pb
 }
 
 fn load_cached_image_texture(path: &Path, modified: u64, target_px: i32) -> Option<gdk::Texture> {
@@ -310,8 +343,7 @@ fn load_cached_image_texture(path: &Path, modified: u64, target_px: i32) -> Opti
     if let Some(hit) = cached {
         return hit;
     }
-    let tex = gdk_pixbuf::Pixbuf::from_file_at_scale(path, target_px * 2, target_px * 2, true)
-        .ok()
+    let tex = load_cached_image_pixbuf(path, modified, target_px)
         .map(|pb| gdk::Texture::for_pixbuf(&pb));
     STACK_THUMB_CACHE.with(|c| {
         let mut map = c.borrow_mut();
@@ -321,6 +353,190 @@ fn load_cached_image_texture(path: &Path, modified: u64, target_px: i32) -> Opti
         map.insert(key, tex.clone());
     });
     tex
+}
+
+fn load_entry_icon_pixbuf(entry: &FolderEntry, size_px: i32) -> Option<gdk_pixbuf::Pixbuf> {
+    let display = gdk::Display::default()?;
+    let theme = gtk4::IconTheme::for_display(&display);
+    let gicon = resolve_entry_gicon(entry);
+    let paintable = theme.lookup_by_gicon(
+        &gicon,
+        size_px,
+        2,
+        gtk4::TextDirection::Ltr,
+        gtk4::IconLookupFlags::empty(),
+    );
+    let path = paintable.file()?.path()?;
+    gdk_pixbuf::Pixbuf::from_file_at_scale(&path, size_px * 2, size_px * 2, true).ok()
+}
+
+fn rounded_rect_path(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
+    let pi = std::f64::consts::PI;
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -pi * 0.5, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, pi * 0.5);
+    cr.arc(x + r, y + h - r, r, pi * 0.5, pi);
+    cr.arc(x + r, y + r, r, pi, pi * 1.5);
+    cr.close_path();
+}
+
+/// Dibuja una miniatura de imagen respetando su relación de aspecto original (panorámica o vertical)
+/// con marco blanco nítido y sombra suave de elevación al estilo macOS Tahoe.
+fn draw_framed_thumbnail_cairo(
+    cr: &gtk4::cairo::Context,
+    pb: &gdk_pixbuf::Pixbuf,
+    cx: f64,
+    cy: f64,
+    max_w: f64,
+    max_h: f64,
+    frame_px: f64,
+    corner_r: f64,
+) {
+    let pw = f64::from(pb.width().max(1));
+    let ph = f64::from(pb.height().max(1));
+    let inner_max_w = (max_w - frame_px * 2.0 - 4.0).max(12.0);
+    let inner_max_h = (max_h - frame_px * 2.0 - 4.0).max(12.0);
+    let scale = (inner_max_w / pw).min(inner_max_h / ph);
+    let draw_w = (pw * scale).max(12.0);
+    let draw_h = (ph * scale).max(12.0);
+    let frame_w = draw_w + frame_px * 2.0;
+    let frame_h = draw_h + frame_px * 2.0;
+    let fx = cx - frame_w * 0.5;
+    let fy = cy - frame_h * 0.5;
+
+    let _ = cr.save();
+    for (dy, alpha, exp) in [(2.5, 0.14, 2.0), (1.2, 0.22, 0.6)] {
+        rounded_rect_path(
+            cr,
+            fx - exp * 0.5,
+            fy + dy - exp * 0.5,
+            frame_w + exp,
+            frame_h + exp,
+            corner_r + 1.0,
+        );
+        cr.set_source_rgba(0.0, 0.0, 0.0, alpha);
+        let _ = cr.fill();
+    }
+
+    rounded_rect_path(cr, fx, fy, frame_w, frame_h, corner_r);
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
+    let _ = cr.fill();
+
+    let ix = fx + frame_px;
+    let iy = fy + frame_px;
+    rounded_rect_path(cr, ix, iy, draw_w, draw_h, (corner_r - frame_px * 0.6).max(1.5));
+    cr.clip();
+    cr.translate(ix, iy);
+    cr.scale(draw_w / pw, draw_h / ph);
+    gtk4::prelude::GdkCairoContextExt::set_source_pixbuf(cr, pb, 0.0, 0.0);
+    let _ = cr.paint();
+    let _ = cr.restore();
+}
+
+/// Dibuja el icono vectorial de la flecha curva «Abrir en Branches» centrado en `(cx, cy)`.
+fn draw_open_arrow_glyph(cr: &gtk4::cairo::Context, cx: f64, cy: f64, radius: f64) {
+    let s = radius * 0.54;
+    cr.new_path();
+    cr.move_to(cx - s * 0.72, cy + s * 0.62);
+    cr.curve_to(
+        cx - s * 0.72,
+        cy - s * 0.15,
+        cx - s * 0.25,
+        cy - s * 0.30,
+        cx + s * 0.16,
+        cy - s * 0.30,
+    );
+    cr.line_to(cx + s * 0.16, cy - s * 0.72);
+    cr.line_to(cx + s * 0.82, cy - s * 0.06);
+    cr.line_to(cx + s * 0.16, cy + s * 0.56);
+    cr.line_to(cx + s * 0.16, cy + s * 0.14);
+    cr.curve_to(
+        cx - s * 0.24,
+        cy + s * 0.14,
+        cx - s * 0.52,
+        cy + s * 0.30,
+        cx - s * 0.72,
+        cy + s * 0.62,
+    );
+    cr.close_path();
+    let _ = cr.fill();
+}
+
+fn grid_columns_for_count(total_tiles: usize) -> u32 {
+    if total_tiles <= 4 {
+        total_tiles.max(3) as u32
+    } else if total_tiles <= 10 {
+        5
+    } else if total_tiles <= 18 {
+        6
+    } else {
+        7
+    }
+}
+
+/// Calcula `(icon_cx, icon_cy, angle_rad)` para el elemento `idx` (`0` = base junto al Dock,
+/// `count - 1` = cima del abanico) siguiendo el arco suave estilo macOS Tahoe.
+pub(crate) fn fan_item_layout(idx: usize, count: usize, canvas_h: f64) -> (f64, f64, f64) {
+    let denom = count.saturating_sub(1).max(1) as f64;
+    let t = (idx as f64 / denom).clamp(0.0, 1.0);
+    let icon_cy = canvas_h - 36.0 - (idx as f64) * FAN_STEP_Y;
+    let icon_cx = FAN_BASE_ICON_X + t * t * FAN_ARC_SWEEP_X;
+    let angle_rad = (t * FAN_MAX_ANGLE_DEG).to_radians();
+    (icon_cx, icon_cy, angle_rad)
+}
+
+fn middle_truncate_label(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars || max_chars < 5 {
+        return text.to_string();
+    }
+    let keep_head = (max_chars - 1) * 58 / 100;
+    let keep_tail = max_chars - 1 - keep_head;
+    let mut out = String::with_capacity(text.len());
+    for &c in &chars[..keep_head] {
+        out.push(c);
+    }
+    out.push('…');
+    for &c in &chars[chars.len() - keep_tail..] {
+        out.push(c);
+    }
+    out
+}
+
+fn create_grid_entry_visual(entry: &FolderEntry) -> gtk4::Widget {
+    if let Some(pb) = load_cached_image_pixbuf(&entry.path, entry.modified, GRID_THUMB_W) {
+        let area = DrawingArea::builder()
+            .content_width(GRID_THUMB_W)
+            .content_height(GRID_THUMB_H)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .build();
+        area.set_size_request(GRID_THUMB_W, GRID_THUMB_H);
+        area.set_draw_func(move |_, cr, w, h| {
+            draw_framed_thumbnail_cairo(
+                cr,
+                &pb,
+                f64::from(w) * 0.5,
+                f64::from(h) * 0.5,
+                f64::from(w),
+                f64::from(h),
+                2.0,
+                5.0,
+            );
+        });
+        return area.upcast();
+    }
+    let icon = resolve_entry_gicon(entry);
+    let img = Image::builder()
+        .gicon(&icon)
+        .pixel_size(58)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .css_classes(["dock-stack-entry-icon"])
+        .build();
+    img.set_size_request(GRID_THUMB_W, GRID_THUMB_H);
+    img.upcast()
 }
 
 fn resolve_entry_gicon(entry: &FolderEntry) -> gio::Icon {
@@ -724,14 +940,358 @@ fn build_directory_tree_header(
     header
 }
 
+#[derive(Clone)]
+struct FanSlotData {
+    label: String,
+    target_path: PathBuf,
+    is_dir: bool,
+    is_open_branches: bool,
+    thumb_pb: Option<gdk_pixbuf::Pixbuf>,
+    icon_pb: Option<gdk_pixbuf::Pixbuf>,
+}
+
+/// Lienzo interactivo Cairo para la vista de **Abanico (Fan)** sin marco estilo macOS Tahoe:
+/// elementos dispuestos en arco ascendente con leve inclinación progresiva (`0° → 14°`),
+/// píldoras translúcidas de cristal a la izquierda y miniaturas/iconos a la derecha.
+fn build_tahoe_fan_canvas(
+    entries: &[FolderEntry],
+    total_count: usize,
+    current_path: &Path,
+    open_branches_label: &str,
+    es: bool,
+    on_close: Rc<dyn Fn()>,
+    on_navigate: Rc<dyn Fn(PathBuf)>,
+) -> DrawingArea {
+    let mut slots: Vec<FanSlotData> = Vec::new();
+    for entry in entries.iter().take(MAX_FAN_ENTRIES) {
+        let thumb_pb = load_cached_image_pixbuf(&entry.path, entry.modified, FAN_THUMB_W);
+        let icon_pb = if thumb_pb.is_none() {
+            load_entry_icon_pixbuf(entry, FAN_THUMB_H)
+        } else {
+            None
+        };
+        slots.push(FanSlotData {
+            label: middle_truncate_label(&entry.name, 38),
+            target_path: entry.path.clone(),
+            is_dir: entry.is_dir,
+            is_open_branches: false,
+            thumb_pb,
+            icon_pb,
+        });
+    }
+
+    let top_label = if total_count > MAX_FAN_ENTRIES {
+        let extra = total_count - MAX_FAN_ENTRIES;
+        if es {
+            format!("{extra} más en Branches")
+        } else {
+            format!("{extra} more in Branches")
+        }
+    } else {
+        open_branches_label.to_string()
+    };
+    slots.push(FanSlotData {
+        label: top_label,
+        target_path: current_path.to_path_buf(),
+        is_dir: false,
+        is_open_branches: true,
+        thumb_pb: None,
+        icon_pb: None,
+    });
+
+    let count = slots.len();
+    let canvas_h = ((count as f64) * FAN_STEP_Y + 58.0).max(120.0) as i32;
+    let slots_rc = Rc::new(slots);
+    let pill_widths = Rc::new(RefCell::new(vec![160.0_f64; count]));
+    let hovered_idx = Rc::new(Cell::new(None::<usize>));
+
+    let area = DrawingArea::builder()
+        .content_width(FAN_CANVAS_W)
+        .content_height(canvas_h)
+        .halign(Align::Center)
+        .valign(Align::End)
+        .build();
+    area.set_size_request(FAN_CANVAS_W, canvas_h);
+
+    {
+        let slots_d = slots_rc.clone();
+        let widths_d = pill_widths.clone();
+        let hov_d = hovered_idx.clone();
+        area.set_draw_func(move |_, cr, _w, h| {
+            let hf = f64::from(h);
+            let is_dark = malus_de_common::config::is_dark_mode_active();
+            let opacity = malus_de_common::config::load_liquid_glass_opacity();
+            let glass_scale = malus_de_common::config::liquid_glass_scale_for(opacity);
+            let active_hov = hov_d.get();
+            let n = slots_d.len();
+            let mut measured = widths_d.borrow_mut();
+
+            cr.select_font_face(
+                "SF Pro Display",
+                gtk4::cairo::FontSlant::Normal,
+                gtk4::cairo::FontWeight::Normal,
+            );
+            cr.set_font_size(12.0);
+
+            for (idx, slot) in slots_d.iter().enumerate() {
+                let (cx, cy, angle) = fan_item_layout(idx, n, hf);
+                let is_hov = active_hov == Some(idx);
+
+                let text_w = cr
+                    .text_extents(&slot.label)
+                    .map(|e| e.x_advance())
+                    .unwrap_or(110.0);
+                let pill_w = (text_w + 24.0).clamp(64.0, 296.0);
+                let pill_h = 25.0;
+                if idx < measured.len() {
+                    measured[idx] = pill_w;
+                }
+
+                let _ = cr.save();
+                cr.translate(cx, cy);
+                cr.rotate(angle);
+
+                // 1. Píldora translúcida Liquid Glass a la izquierda del icono
+                let pill_right = -34.0;
+                let pill_x = pill_right - pill_w;
+                let pill_y = -pill_h * 0.5;
+                let pill_r = pill_h * 0.5;
+
+                for (dy, alpha, exp) in [(2.4, 0.13, 1.8), (1.0, 0.18, 0.6)] {
+                    rounded_rect_path(
+                        cr,
+                        pill_x - exp * 0.5,
+                        pill_y + dy - exp * 0.5,
+                        pill_w + exp,
+                        pill_h + exp,
+                        pill_r + 0.5,
+                    );
+                    cr.set_source_rgba(0.0, 0.0, 0.0, alpha);
+                    let _ = cr.fill();
+                }
+
+                rounded_rect_path(cr, pill_x, pill_y, pill_w, pill_h, pill_r);
+                if is_dark {
+                    let base = if is_hov { 0.88 } else { 0.74 };
+                    let a = malus_de_common::config::scaled_liquid_glass_alpha(
+                        base,
+                        glass_scale,
+                        0.36,
+                        0.95,
+                    );
+                    cr.set_source_rgba(40.0 / 255.0, 45.0 / 255.0, 56.0 / 255.0, a);
+                } else {
+                    let base = if is_hov { 0.88 } else { 0.72 };
+                    let a = malus_de_common::config::scaled_liquid_glass_alpha(
+                        base,
+                        glass_scale,
+                        0.36,
+                        0.95,
+                    );
+                    cr.set_source_rgba(232.0 / 255.0, 242.0 / 255.0, 255.0 / 255.0, a);
+                }
+                let _ = cr.fill();
+
+                rounded_rect_path(
+                    cr,
+                    pill_x + 0.5,
+                    pill_y + 0.5,
+                    pill_w - 1.0,
+                    pill_h - 1.0,
+                    (pill_r - 0.5).max(1.0),
+                );
+                cr.set_line_width(1.0);
+                if is_dark {
+                    cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.40 } else { 0.24 });
+                } else {
+                    cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.84 } else { 0.62 });
+                }
+                let _ = cr.stroke();
+
+                if is_dark {
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
+                } else {
+                    cr.set_source_rgba(16.0 / 255.0, 20.0 / 255.0, 28.0 / 255.0, 0.94);
+                }
+                let tx = pill_x + (pill_w - text_w) * 0.5;
+                let ty = 4.2;
+                cr.move_to(tx, ty);
+                let _ = cr.show_text(&slot.label);
+
+                // 2. Miniatura / icono / botón circular en la derecha del arco
+                if is_hov {
+                    cr.scale(1.07, 1.07);
+                }
+                if slot.is_open_branches {
+                    let r = 21.0;
+                    for (dy, alpha, exp) in [(2.5, 0.14, 1.8), (1.0, 0.20, 0.6)] {
+                        cr.new_sub_path();
+                        cr.arc(0.0, dy, r + exp * 0.5, 0.0, std::f64::consts::TAU);
+                        cr.set_source_rgba(0.0, 0.0, 0.0, alpha);
+                        let _ = cr.fill();
+                    }
+                    cr.new_sub_path();
+                    cr.arc(0.0, 0.0, r, 0.0, std::f64::consts::TAU);
+                    if is_dark {
+                        let a = malus_de_common::config::scaled_liquid_glass_alpha(
+                            if is_hov { 0.88 } else { 0.74 },
+                            glass_scale,
+                            0.36,
+                            0.95,
+                        );
+                        cr.set_source_rgba(44.0 / 255.0, 50.0 / 255.0, 62.0 / 255.0, a);
+                    } else {
+                        let a = malus_de_common::config::scaled_liquid_glass_alpha(
+                            if is_hov { 0.88 } else { 0.72 },
+                            glass_scale,
+                            0.36,
+                            0.95,
+                        );
+                        cr.set_source_rgba(232.0 / 255.0, 242.0 / 255.0, 255.0 / 255.0, a);
+                    }
+                    let _ = cr.fill();
+
+                    cr.new_sub_path();
+                    cr.arc(0.0, 0.0, r - 0.5, 0.0, std::f64::consts::TAU);
+                    cr.set_line_width(1.0);
+                    if is_dark {
+                        cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.42 } else { 0.26 });
+                    } else {
+                        cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.86 } else { 0.64 });
+                    }
+                    let _ = cr.stroke();
+
+                    if is_dark {
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.94);
+                    } else {
+                        cr.set_source_rgba(18.0 / 255.0, 22.0 / 255.0, 30.0 / 255.0, 0.90);
+                    }
+                    draw_open_arrow_glyph(cr, 0.0, 0.0, r);
+                } else if let Some(ref pb) = slot.thumb_pb {
+                    draw_framed_thumbnail_cairo(
+                        cr,
+                        pb,
+                        0.0,
+                        0.0,
+                        f64::from(FAN_THUMB_W),
+                        f64::from(FAN_THUMB_H),
+                        1.8,
+                        4.0,
+                    );
+                } else if let Some(ref pb) = slot.icon_pb {
+                    let pw = f64::from(pb.width().max(1));
+                    let ph = f64::from(pb.height().max(1));
+                    let s = (42.0 / pw).min(42.0 / ph);
+                    let dw = pw * s;
+                    let dh = ph * s;
+                    cr.translate(-dw * 0.5, -dh * 0.5);
+                    cr.scale(s, s);
+                    gtk4::prelude::GdkCairoContextExt::set_source_pixbuf(cr, pb, 0.0, 0.0);
+                    let _ = cr.paint();
+                } else {
+                    // Respaldo vectorial limpio (carpeta azul Tahoe o documento)
+                    rounded_rect_path(cr, -18.0, -16.0, 36.0, 32.0, 6.0);
+                    if slot.is_dir {
+                        cr.set_source_rgba(0.28, 0.72, 0.98, 0.96);
+                    } else {
+                        cr.set_source_rgba(0.95, 0.96, 0.98, 0.96);
+                    }
+                    let _ = cr.fill();
+                }
+
+                let _ = cr.restore();
+            }
+        });
+    }
+
+    let hit_test = {
+        let slots_h = slots_rc.clone();
+        let widths_h = pill_widths.clone();
+        move |px: f64, py: f64, h: f64| -> Option<usize> {
+            let n = slots_h.len();
+            let widths = widths_h.borrow();
+            for idx in (0..n).rev() {
+                let (cx, cy, angle) = fan_item_layout(idx, n, h);
+                let dx = px - cx;
+                let dy = py - cy;
+                let cos_a = angle.cos();
+                let sin_a = angle.sin();
+                let lx = dx * cos_a + dy * sin_a;
+                let ly = -dx * sin_a + dy * cos_a;
+                let pw = widths.get(idx).copied().unwrap_or(160.0);
+                let in_pill = lx >= (-34.0 - pw - 4.0) && lx <= -30.0 && ly.abs() <= 16.0;
+                let in_icon = lx >= -28.0 && lx <= 28.0 && ly.abs() <= 24.0;
+                if in_pill || in_icon {
+                    return Some(idx);
+                }
+            }
+            None
+        }
+    };
+
+    let motion = EventControllerMotion::new();
+    {
+        let ht = hit_test.clone();
+        let hov = hovered_idx.clone();
+        let area_c = area.clone();
+        motion.connect_motion(move |_, x, y| {
+            let next = ht(x, y, f64::from(area_c.height().max(1)));
+            if hov.get() != next {
+                hov.set(next);
+                area_c.set_cursor_from_name(if next.is_some() { Some("pointer") } else { None });
+                area_c.queue_draw();
+            }
+        });
+    }
+    {
+        let hov = hovered_idx.clone();
+        let area_c = area.clone();
+        motion.connect_leave(move |_| {
+            if hov.get().is_some() {
+                hov.set(None);
+                area_c.set_cursor_from_name(None);
+                area_c.queue_draw();
+            }
+        });
+    }
+    area.add_controller(motion);
+
+    let click = GestureClick::new();
+    click.set_button(1);
+    {
+        let ht = hit_test;
+        let slots_c = slots_rc;
+        let area_c = area.clone();
+        click.connect_released(move |_, _, x, y| {
+            if let Some(idx) = ht(x, y, f64::from(area_c.height().max(1))) {
+                if let Some(slot) = slots_c.get(idx) {
+                    if slot.is_open_branches {
+                        on_close();
+                        open_path_with_default_app(&slot.target_path);
+                    } else if slot.is_dir {
+                        on_navigate(slot.target_path.clone());
+                    } else {
+                        on_close();
+                        open_path_with_default_app(&slot.target_path);
+                    }
+                }
+            }
+        });
+    }
+    area.add_controller(click);
+
+    area
+}
+
 fn populate_stack_bubble_content(
     bubble_box: &GtkBox,
     on_close: Rc<dyn Fn()>,
+    on_open_options: Rc<dyn Fn()>,
     root_path: &Path,
     current_path: &Path,
     folder_cfg: &DockFolderConfig,
     on_navigate: Rc<dyn Fn(PathBuf)>,
-) {
+) -> DockFolderViewAs {
     while let Some(child) = bubble_box.first_child() {
         bubble_box.remove(&child);
     }
@@ -742,10 +1302,6 @@ fn populate_stack_bubble_content(
         load_folder_entries(current_path, folder_cfg.sort_by, MAX_BUBBLE_ENTRIES);
     let effective_view = resolve_effective_view(folder_cfg.view_as, total_count, is_at_root);
 
-    // 1. Árbol de directorios en la parte superior de la burbuja
-    let tree_header = build_directory_tree_header(root_path, current_path, on_navigate.clone());
-    bubble_box.append(&tree_header);
-
     let open_branches_label = if es {
         "Abrir en Branches"
     } else {
@@ -754,10 +1310,18 @@ fn populate_stack_bubble_content(
 
     match effective_view {
         DockFolderViewAs::List => {
-            bubble_box.set_size_request(280, -1);
+            bubble_box.set_size_request(316, -1);
+            if !is_at_root {
+                let tree_header =
+                    build_directory_tree_header(root_path, current_path, on_navigate.clone());
+                bubble_box.append(&tree_header);
+            }
+
             let list_box = GtkBox::builder()
                 .orientation(Orientation::Vertical)
-                .spacing(2)
+                .spacing(1)
+                .margin_top(if is_at_root { 6 } else { 2 })
+                .margin_bottom(2)
                 .margin_start(4)
                 .margin_end(4)
                 .build();
@@ -783,7 +1347,7 @@ fn populate_stack_bubble_content(
                         .xalign(0.0)
                         .hexpand(true)
                         .ellipsize(pango::EllipsizeMode::Middle)
-                        .max_width_chars(28)
+                        .max_width_chars(38)
                         .build();
                     row.append(&lbl);
                     if entry.is_dir {
@@ -818,140 +1382,120 @@ fn populate_stack_bubble_content(
                 .hscrollbar_policy(PolicyType::Never)
                 .vscrollbar_policy(PolicyType::Automatic)
                 .propagate_natural_height(true)
-                .max_content_height(380)
+                .max_content_height(520)
                 .child(&list_box)
                 .build();
             bubble_box.append(&scroll);
 
-            crate::append_dock_menu_separator(bubble_box);
-            let open_btn = crate::make_dock_menu_button(open_branches_label, false);
-            let close_open = on_close.clone();
-            let curr_open = current_path.to_path_buf();
-            open_btn.connect_clicked(move |_| {
-                close_open();
-                open_path_with_default_app(&curr_open);
-            });
-            bubble_box.append(&open_btn);
-        }
-        DockFolderViewAs::Fan => {
-            bubble_box.set_size_request(290, -1);
-            let fan_box = GtkBox::builder()
+            let sep = GtkBox::builder()
+                .css_classes(["dock-stack-list-sep"])
+                .hexpand(true)
+                .build();
+            bubble_box.append(&sep);
+
+            let footer_box = GtkBox::builder()
                 .orientation(Orientation::Vertical)
-                .spacing(6)
-                .margin_top(6)
-                .margin_bottom(6)
-                .margin_start(8)
-                .margin_end(8)
+                .spacing(1)
+                .margin_start(4)
+                .margin_end(4)
+                .margin_bottom(4)
                 .build();
 
-            let open_row = GtkBox::builder()
+            // Fila «Opciones ›» estilo macOS Tahoe
+            let opt_row = GtkBox::builder()
                 .orientation(Orientation::Horizontal)
-                .spacing(10)
+                .spacing(8)
                 .valign(Align::Center)
                 .build();
-            open_row.append(&create_open_in_branches_circle_icon(34));
-            let fan_more_text = if total_count > MAX_FAN_ENTRIES {
-                let extra = total_count - MAX_FAN_ENTRIES;
-                if es {
-                    format!("{extra} más en Branches")
-                } else {
-                    format!("{extra} more in Branches")
-                }
-            } else {
-                open_branches_label.to_string()
-            };
-            let open_lbl = Label::builder()
-                .label(&fan_more_text)
+            let opt_lbl = Label::builder()
+                .label(if es { "Opciones" } else { "Options" })
                 .xalign(0.0)
                 .hexpand(true)
-                .css_classes(["dock-stack-fan-label"])
                 .build();
-            open_row.append(&open_lbl);
+            let opt_chev = Label::builder()
+                .label("›")
+                .css_classes(["dock-stack-list-chevron"])
+                .build();
+            opt_row.append(&opt_lbl);
+            opt_row.append(&opt_chev);
+            let opt_btn = Button::builder()
+                .has_frame(false)
+                .child(&opt_row)
+                .css_classes(["dock-stack-list-item"])
+                .build();
+            opt_btn.connect_clicked(move |_| {
+                on_open_options();
+            });
+            footer_box.append(&opt_btn);
+
+            let open_lbl = Label::builder()
+                .label(open_branches_label)
+                .xalign(0.0)
+                .hexpand(true)
+                .build();
             let open_btn = Button::builder()
                 .has_frame(false)
-                .child(&open_row)
-                .css_classes(["dock-stack-fan-item"])
+                .child(&open_lbl)
+                .css_classes(["dock-stack-list-item"])
                 .build();
-            let close_open = on_close.clone();
+            let close_open = on_close;
             let curr_open = current_path.to_path_buf();
             open_btn.connect_clicked(move |_| {
                 close_open();
                 open_path_with_default_app(&curr_open);
             });
-            fan_box.append(&open_btn);
-
-            for entry in entries.iter().take(MAX_FAN_ENTRIES).rev() {
-                let row = GtkBox::builder()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(10)
-                    .valign(Align::Center)
-                    .build();
-                row.append(&create_entry_visual_widget(entry, FAN_THUMB_PX));
-                let lbl = Label::builder()
-                    .label(&entry.name)
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .ellipsize(pango::EllipsizeMode::Middle)
-                    .max_width_chars(24)
-                    .css_classes(["dock-stack-fan-label"])
-                    .build();
-                row.append(&lbl);
-                if entry.is_dir {
-                    let chev = Label::builder()
-                        .label("›")
-                        .css_classes(["dock-stack-list-chevron"])
-                        .build();
-                    row.append(&chev);
-                }
-                let btn = Button::builder()
-                    .has_frame(false)
-                    .child(&row)
-                    .css_classes(["dock-stack-fan-item"])
-                    .build();
-                let target = entry.path.clone();
-                let is_dir = entry.is_dir;
-                let close_c = on_close.clone();
-                let nav_c = on_navigate.clone();
-                btn.connect_clicked(move |_| {
-                    if is_dir {
-                        nav_c(target.clone());
-                    } else {
-                        close_c();
-                        open_path_with_default_app(&target);
-                    }
-                });
-                fan_box.append(&btn);
-            }
-            bubble_box.append(&fan_box);
+            footer_box.append(&open_btn);
+            bubble_box.append(&footer_box);
+        }
+        DockFolderViewAs::Fan => {
+            bubble_box.set_size_request(FAN_CANVAS_W, -1);
+            let canvas = build_tahoe_fan_canvas(
+                &entries,
+                total_count,
+                current_path,
+                open_branches_label,
+                es,
+                on_close,
+                on_navigate,
+            );
+            bubble_box.append(&canvas);
         }
         DockFolderViewAs::Grid | DockFolderViewAs::Automatic => {
-            bubble_box.set_size_request(496, -1);
+            let tree_header =
+                build_directory_tree_header(root_path, current_path, on_navigate.clone());
+            bubble_box.append(&tree_header);
+
+            let total_tiles = entries.len() + 1;
+            let cols = grid_columns_for_count(total_tiles);
+            let target_w = (cols as i32) * 106 + 34;
+            bubble_box.set_size_request(target_w, -1);
+
             let flow = FlowBox::builder()
                 .homogeneous(true)
-                .min_children_per_line(4)
-                .max_children_per_line(4)
-                .column_spacing(10)
+                .min_children_per_line(cols)
+                .max_children_per_line(cols)
+                .column_spacing(6)
                 .row_spacing(10)
                 .selection_mode(SelectionMode::None)
                 .margin_top(6)
                 .margin_bottom(14)
-                .margin_start(18)
-                .margin_end(18)
+                .margin_start(14)
+                .margin_end(14)
                 .build();
 
             for entry in &entries {
                 let tile_box = GtkBox::builder()
                     .orientation(Orientation::Vertical)
-                    .spacing(5)
+                    .spacing(4)
                     .halign(Align::Center)
                     .valign(Align::Start)
-                    .width_request(102)
+                    .width_request(92)
                     .build();
-                tile_box.append(&create_entry_visual_widget(entry, GRID_THUMB_PX));
+                tile_box.append(&create_grid_entry_visual(entry));
                 let lbl = Label::builder()
                     .label(&entry.name)
                     .ellipsize(pango::EllipsizeMode::Middle)
-                    .max_width_chars(14)
+                    .max_width_chars(15)
                     .single_line_mode(true)
                     .halign(Align::Center)
                     .css_classes(["dock-stack-grid-label"])
@@ -981,19 +1525,19 @@ fn populate_stack_bubble_content(
             // Tarjeta final «Abrir en Branches» con círculo y flecha curva estilo macOS Tahoe
             let open_tile = GtkBox::builder()
                 .orientation(Orientation::Vertical)
-                .spacing(8)
+                .spacing(4)
                 .halign(Align::Center)
-                .valign(Align::Center)
-                .width_request(102)
+                .valign(Align::Start)
+                .width_request(92)
                 .build();
             let circle_holder = GtkBox::builder()
                 .orientation(Orientation::Vertical)
                 .halign(Align::Center)
                 .valign(Align::Center)
-                .width_request(GRID_THUMB_PX)
-                .height_request(GRID_THUMB_PX)
+                .width_request(GRID_THUMB_W)
+                .height_request(GRID_THUMB_H)
                 .build();
-            circle_holder.append(&create_open_in_branches_circle_icon(56));
+            circle_holder.append(&create_open_in_branches_circle_icon(50));
             open_tile.append(&circle_holder);
             let open_lbl = Label::builder()
                 .label(open_branches_label)
@@ -1021,12 +1565,14 @@ fn populate_stack_bubble_content(
                 .hscrollbar_policy(PolicyType::Never)
                 .vscrollbar_policy(PolicyType::Automatic)
                 .propagate_natural_height(true)
-                .max_content_height(400)
+                .max_content_height(460)
                 .child(&flow)
                 .build();
             bubble_box.append(&scroll);
         }
     }
+
+    effective_view
 }
 
 fn create_context_section_header(title: &str) -> Label {
@@ -1647,16 +2193,21 @@ pub(crate) fn create_folder_dock_item(
     let current_dir = Rc::new(RefCell::new(PathBuf::from(&folder_cfg.path)));
     let root_dir = PathBuf::from(&folder_cfg.path);
     let cfg_for_nav = folder_cfg.clone();
+    let is_frameless_fan = Rc::new(Cell::new(false));
+    let open_options_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
     let render_dir_slot: Rc<RefCell<Option<Rc<dyn Fn(PathBuf)>>>> = Rc::new(RefCell::new(None));
     {
         let slot_c = render_dir_slot.clone();
+        let opt_slot_c = open_options_slot.clone();
         let bubble_c = bubble_box.clone();
         let close_c = close_stack_animated.clone();
         let surf_c = stack_surface.clone();
+        let pop_nav = stack_popover.clone();
         let root_c = root_dir.clone();
         let curr_c = current_dir.clone();
         let cfg_c = cfg_for_nav.clone();
+        let frameless_c = is_frameless_fan.clone();
         let render_fn: Rc<dyn Fn(PathBuf)> = Rc::new(move |next_dir: PathBuf| {
             *curr_c.borrow_mut() = next_dir.clone();
             let nav_cb = slot_c
@@ -1664,14 +2215,49 @@ pub(crate) fn create_folder_dock_item(
                 .as_ref()
                 .cloned()
                 .unwrap_or_else(|| Rc::new(|_| {}));
-            populate_stack_bubble_content(
+            let opt_cb = opt_slot_c
+                .borrow()
+                .as_ref()
+                .cloned()
+                .unwrap_or_else(|| Rc::new(|| {}));
+            let effective = populate_stack_bubble_content(
                 &bubble_c,
                 close_c.clone(),
+                opt_cb,
                 &root_c,
                 &next_dir,
                 &cfg_c,
                 nav_cb,
             );
+            let fan_mode = effective == DockFolderViewAs::Fan;
+            let was_fan = frameless_c.replace(fan_mode);
+            if let Some(bg_widget) = surf_c.child() {
+                if fan_mode {
+                    bg_widget.add_css_class("dock-stack-frameless");
+                } else {
+                    bg_widget.remove_css_class("dock-stack-frameless");
+                }
+            }
+            if pop_nav.is_visible() {
+                if was_fan != fan_mode && crate::DOCK_CURRENT_POSITION.get() == DockPosition::Bottom
+                {
+                    let (ox, oy) = pop_nav.offset();
+                    let fan_shift =
+                        (FAN_BASE_ICON_X - f64::from(FAN_CANVAS_W) * 0.5).round() as i32;
+                    let next_ox = if fan_mode {
+                        ox - fan_shift
+                    } else {
+                        ox + fan_shift
+                    };
+                    pop_nav.set_offset(next_ox, oy);
+                }
+                let _ = malus_de_common::ipc::send_ipc_message(
+                    &malus_de_common::ipc::IpcMessage::DockFolderPopupState {
+                        open: true,
+                        frameless: fan_mode,
+                    },
+                );
+            }
             surf_c.queue_draw();
         });
         *render_dir_slot.borrow_mut() = Some(render_fn);
@@ -1684,6 +2270,7 @@ pub(crate) fn create_folder_dock_item(
         let gen_show = close_gen.clone();
         let closing_show = is_closing.clone();
         let close_reg = close_stack_animated.clone();
+        let frameless_show = is_frameless_fan.clone();
         stack_popover.connect_show(move |_| {
             gen_show.set(gen_show.get().wrapping_add(1));
             closing_show.set(false);
@@ -1695,7 +2282,10 @@ pub(crate) fn create_folder_dock_item(
                 *cell.borrow_mut() = Some((my_folder_id, close_reg.clone()));
             });
             let _ = malus_de_common::ipc::send_ipc_message(
-                &malus_de_common::ipc::IpcMessage::DockFolderPopupState { open: true },
+                &malus_de_common::ipc::IpcMessage::DockFolderPopupState {
+                    open: true,
+                    frameless: frameless_show.get(),
+                },
             );
             let surf_idle = surf_show.clone();
             glib::idle_add_local_once(move || {
@@ -1726,7 +2316,10 @@ pub(crate) fn create_folder_dock_item(
             });
             if was_active {
                 let _ = malus_de_common::ipc::send_ipc_message(
-                    &malus_de_common::ipc::IpcMessage::DockFolderPopupState { open: false },
+                    &malus_de_common::ipc::IpcMessage::DockFolderPopupState {
+                        open: false,
+                        frameless: false,
+                    },
                 );
                 crate::DOCK_CONTEXT_MENU_OPEN.set(false);
                 crate::notify_dock_context_menu_closed();
@@ -1785,6 +2378,7 @@ pub(crate) fn create_folder_dock_item(
         let close_toggle = close_stack_animated.clone();
         let press_open_flag = press_started_while_open.clone();
         let dismissed_at_chk = closed_by_dismiss_at.clone();
+        let frameless_open = is_frameless_fan.clone();
         btn.connect_clicked(move |_| {
             tip_c.popdown();
             if ctx_p.is_visible() {
@@ -1823,6 +2417,11 @@ pub(crate) fn create_folder_dock_item(
                 extra_px,
                 &btn_c,
             );
+            if frameless_open.get() && pos == DockPosition::Bottom {
+                let (ox, oy) = stack_p.offset();
+                let fan_shift = (FAN_BASE_ICON_X - f64::from(FAN_CANVAS_W) * 0.5).round() as i32;
+                stack_p.set_offset(ox - fan_shift, oy);
+            }
             tail_c.set(crate::DockPopoverTailAnchor::ExactCenter);
             stack_p.popup();
         });
@@ -1858,6 +2457,7 @@ pub(crate) fn create_folder_dock_item(
             ctx_p.popup();
         })
     };
+    *open_options_slot.borrow_mut() = Some(open_ctx_menu.clone());
     crate::register_dock_context_menu_opener(&btn, open_ctx_menu.clone());
 
     let right_click = GestureClick::new();
@@ -2149,5 +2749,21 @@ mod tests {
         let plain = format!("malus-de-branches \"{}\"", tmp.to_string_lossy());
         assert_eq!(extract_branches_folder_path(&plain), Some(tmp.clone()));
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn grid_columns_and_fan_arc_match_tahoe_geometry() {
+        assert_eq!(grid_columns_for_count(4), 4);
+        assert_eq!(grid_columns_for_count(8), 5);
+        assert_eq!(grid_columns_for_count(14), 6);
+        assert_eq!(grid_columns_for_count(26), 7);
+
+        let (x0, y0, a0) = fan_item_layout(0, 10, 560.0);
+        let (x9, y9, a9) = fan_item_layout(9, 10, 560.0);
+        assert!((x0 - FAN_BASE_ICON_X).abs() < 1e-6);
+        assert!(x9 > x0 + 40.0);
+        assert!(y9 < y0);
+        assert!(a0.abs() < 1e-6);
+        assert!(a9 > 0.20 && a9 < 0.30);
     }
 }

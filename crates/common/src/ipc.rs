@@ -216,7 +216,11 @@ pub enum IpcMessage {
     /// Notificación de fin de arrastre de un icono del Dock (`poof = true` reproduce la animación puff al soltar fuera)
     EndDockIconDrag { poof: bool },
     /// Notifica al compositor si hay una burbuja de carpeta del Dock abierta
-    DockFolderPopupState { open: bool },
+    DockFolderPopupState {
+        open: bool,
+        #[serde(default)]
+        frameless: bool,
+    },
     /// Notifica al compositor el inicio de la animación de cierre de la burbuja de carpeta del Dock
     DockFolderPopupClosing { duration_ms: u32 },
     /// Solicitud del compositor al Dock para cerrar con animación la burbuja de carpeta abierta

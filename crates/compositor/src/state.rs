@@ -515,6 +515,7 @@ pub struct MalusState {
     pub toplevel_return_layer_focus: HashMap<WlSurface, WlSurface>,
     pub dock_blur_headroom: i32,
     pub dock_folder_popup_open: bool,
+    pub dock_folder_popup_frameless: bool,
     pub dock_folder_popup_closing: Option<(Instant, Duration)>,
     pub pending_screenshot_requests:
         std::collections::VecDeque<(std::path::PathBuf, Option<String>)>,
@@ -2105,6 +2106,7 @@ impl MalusState {
             toplevel_return_layer_focus: HashMap::new(),
             dock_blur_headroom,
             dock_folder_popup_open: false,
+            dock_folder_popup_frameless: false,
             dock_folder_popup_closing: None,
             pending_screenshot_requests: std::collections::VecDeque::new(),
             pending_window_screenshot_requests: std::collections::VecDeque::new(),
@@ -3182,10 +3184,13 @@ impl MalusState {
                     let loc = self.seat.get_pointer().map(|p| p.current_location());
                     self.canopy.end_dock_icon_drag(poof, loc);
                 }
-                IpcMessage::DockFolderPopupState { open } => {
+                IpcMessage::DockFolderPopupState { open, frameless } => {
                     self.dock_folder_popup_open = open;
                     if open {
+                        self.dock_folder_popup_frameless = frameless;
                         self.dock_folder_popup_closing = None;
+                    } else if self.dock_folder_popup_closing.is_none() {
+                        self.dock_folder_popup_frameless = false;
                     }
                 }
                 IpcMessage::DockFolderPopupClosing { duration_ms } => {
@@ -9131,6 +9136,7 @@ impl XdgShellHandler for MalusState {
             });
             if !still_has_dock_popup {
                 self.dock_folder_popup_open = false;
+                self.dock_folder_popup_frameless = false;
                 self.dock_folder_popup_closing = None;
             }
         }
