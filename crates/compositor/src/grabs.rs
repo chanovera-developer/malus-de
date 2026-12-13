@@ -187,11 +187,19 @@ impl PointerGrab<MalusState> for ResizeSurfaceGrab {
                     top_state.states.set(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Resizing);
                 });
                 toplevel.send_configure();
+            } else if let Some(x11) = self.window.x11_surface() {
+                let _ = x11.configure(Some(smithay::utils::Rectangle::new(new_loc, new_size)));
             }
         }
 
         if data.space.element_location(&self.window) != Some(new_loc) {
             data.space.map_element(self.window.clone(), new_loc, true);
+            if let Some(x11) = self.window.x11_surface() {
+                let _ = x11.configure(Some(smithay::utils::Rectangle::new(
+                    new_loc,
+                    self.last_window_size,
+                )));
+            }
         }
     }
 
@@ -437,6 +445,14 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
                         crate::state::unset_snap_states(top_state);
                     });
                     toplevel.send_configure();
+                } else if let Some(x11) = self.window.x11_surface() {
+                    let _ = x11.set_maximized(false);
+                    if let Some(size) = restore_size {
+                        let _ = x11.configure(Some(smithay::utils::Rectangle::new(
+                            x11.geometry().loc,
+                            size,
+                        )));
+                    }
                 }
 
                 let float_w = restore_size.map(|s| s.w).unwrap_or(400);
@@ -501,6 +517,17 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
         let new_loc_i32 = new_location.to_i32_round();
         data.space
             .map_element(self.window.clone(), new_loc_i32, true);
+        if prev_loc != Some(new_loc_i32) {
+            if let Some(x11) = self.window.x11_surface() {
+                let _ = x11.configure(Some(smithay::utils::Rectangle::new(
+                    new_loc_i32,
+                    x11.geometry().size,
+                )));
+            }
+        }
+        if self.window.x11_surface().is_some() {
+            crate::backend::xwayland::keep_x11_transients_above(data, &self.window);
+        }
 
         // Mantener ancladas ventanas padre e hijas modales/transients durante el arrastre:
         // mover el modal arrastra la ventana padre y mover la ventana padre arrastra sus modales.

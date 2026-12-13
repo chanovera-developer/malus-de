@@ -206,6 +206,24 @@ pub fn run_winit() -> Result<()> {
     output.set_preferred(mode);
     state.space.map_output(&output, (0, 0));
 
+    let mut xwayland_loop: Option<smithay::reexports::calloop::EventLoop<MalusState>> =
+        match smithay::reexports::calloop::EventLoop::try_new() {
+            Ok(el) => {
+                if let Err(err) =
+                    crate::backend::xwayland::start(el.handle(), &state.display_handle)
+                {
+                    warn!("⚠️ XWayland no disponible en backend Winit: {err:#}");
+                    None
+                } else {
+                    Some(el)
+                }
+            }
+            Err(err) => {
+                warn!("⚠️ No se pudo crear EventLoop para XWayland en Winit: {err}");
+                None
+            }
+        };
+
     info!("============================================================");
     info!("✨ MALUS DE: Compositor Wayland Smithay (Modo Anidado Activo)");
     info!("   Socket activo: WAYLAND_DISPLAY={}", socket_name);
@@ -1698,6 +1716,11 @@ pub fn run_winit() -> Result<()> {
                                         states.contains(XdgState::Fullscreen),
                                         states.contains(XdgState::Maximized),
                                     )
+                                })
+                                .or_else(|| {
+                                    window
+                                        .x11_surface()
+                                        .map(|x| (x.is_fullscreen(), x.is_maximized()))
                                 })
                                 .unwrap_or((false, false));
 
@@ -3806,6 +3829,9 @@ pub fn run_winit() -> Result<()> {
 
         state.process_ipc_messages();
         state.refresh_dock_auto_hide_state();
+        if let Some(ref mut xw_loop) = xwayland_loop {
+            let _ = xw_loop.dispatch(Some(std::time::Duration::ZERO), &mut state);
+        }
         display.dispatch_clients(&mut state)?;
         state.process_pending_dmabuf_imports(backend.renderer());
         state.space.refresh();

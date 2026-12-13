@@ -6,7 +6,7 @@ use smithay::{
     delegate_compositor, delegate_data_control, delegate_data_device, delegate_dmabuf,
     delegate_fractional_scale, delegate_layer_shell, delegate_output, delegate_presentation,
     delegate_primary_selection, delegate_seat, delegate_session_lock, delegate_shm,
-    delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
     desktop::{
         find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output, PopupGrab,
         PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, Space,
@@ -435,6 +435,9 @@ pub struct MalusState {
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
     pub xdg_decoration_state: smithay::wayland::shell::xdg::decoration::XdgDecorationState,
+    pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
+    pub xwayland_wms: HashMap<smithay::xwayland::xwm::XwmId, smithay::xwayland::X11Wm>,
+    pub x11_display: Option<String>,
     pub layer_shell_state: WlrLayerShellState,
     pub session_lock_state: SessionLockManagerState,
     pub ext_session_locked: bool,
@@ -597,6 +600,28 @@ pub fn guess_icon_name(app_id: &str, title: &str) -> String {
     }
 }
 
+#[derive(Debug, Default, Clone)]
+struct X11SurfaceMetadata {
+    app_id: Option<String>,
+    title: Option<String>,
+}
+
+pub fn set_x11_surface_metadata(
+    surface: &WlSurface,
+    app_id: Option<String>,
+    title: Option<String>,
+) {
+    smithay::wayland::compositor::with_states(surface, |states| {
+        let meta = states
+            .data_map
+            .get_or_insert(|| std::sync::Mutex::new(X11SurfaceMetadata::default()));
+        if let Ok(mut guard) = meta.lock() {
+            guard.app_id = app_id;
+            guard.title = title;
+        }
+    });
+}
+
 pub fn toplevel_info(surface: &WlSurface) -> (Option<String>, Option<String>) {
     smithay::wayland::compositor::with_states(surface, |states| {
         if let Some(mutex) = states
@@ -605,6 +630,12 @@ pub fn toplevel_info(surface: &WlSurface) -> (Option<String>, Option<String>) {
         {
             let role = mutex.lock().unwrap();
             (role.app_id.clone(), role.title.clone())
+        } else if let Some(mutex) = states
+            .data_map
+            .get::<std::sync::Mutex<X11SurfaceMetadata>>()
+        {
+            let meta = mutex.lock().unwrap();
+            (meta.app_id.clone(), meta.title.clone())
         } else {
             (None, None)
         }
@@ -1235,7 +1266,7 @@ pub enum SnapMode {
 
 /// Devuelve `true` si la ventana tiene actualmente algún estado XDG de maximizado o anclaje (tile).
 pub fn is_window_snapped(window: &smithay::desktop::Window) -> bool {
-    window.toplevel().is_some_and(|t| {
+    if window.toplevel().is_some_and(|t| {
         let cur = &t.current_state().states;
         let cur_snapped = cur.contains(XdgState::Maximized)
             || cur.contains(XdgState::TiledLeft)
@@ -1252,7 +1283,12 @@ pub fn is_window_snapped(window: &smithay::desktop::Window) -> bool {
                 || p.states.contains(XdgState::Fullscreen)
         });
         cur_snapped || pend_snapped
-    })
+    }) {
+        return true;
+    }
+    window
+        .x11_surface()
+        .is_some_and(|x| x.is_maximized() || x.is_fullscreen())
 }
 
 /// Limpia todos los estados XDG de maximizado y anclaje en mosaico.
@@ -2007,6 +2043,8 @@ impl MalusState {
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state =
             smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(&dh);
+        let xwayland_shell_state =
+            smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
         let layer_shell_state = WlrLayerShellState::new::<Self>(&dh);
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, |_| true);
         let fractional_scale_manager_state = FractionalScaleManagerState::new::<Self>(&dh);
@@ -2041,6 +2079,9 @@ impl MalusState {
             compositor_state,
             xdg_shell_state,
             xdg_decoration_state,
+            xwayland_shell_state,
+            xwayland_wms: HashMap::new(),
+            x11_display: None,
             layer_shell_state,
             session_lock_state,
             ext_session_locked: false,
@@ -2451,6 +2492,12 @@ impl MalusState {
         let mut apps = Vec::new();
         let mut open_windows = Vec::new();
         for window in self.space.elements() {
+            if window
+                .x11_surface()
+                .is_some_and(|x| x.is_override_redirect())
+            {
+                continue;
+            }
             if let Some(surface) = window.wl_surface() {
                 if is_system_action_confirmation_surface(&surface) {
                     continue;
@@ -3453,6 +3500,12 @@ impl MalusState {
         if window.toplevel().is_some_and(|t| t.parent().is_some()) {
             return true;
         }
+        if window
+            .x11_surface()
+            .is_some_and(crate::backend::xwayland::is_dialog_or_transient)
+        {
+            return true;
+        }
         let app_id = window
             .wl_surface()
             .and_then(|s| app_id_for_surface(&s))
@@ -3659,6 +3712,9 @@ impl MalusState {
             if let Some(toplevel) = win.toplevel() {
                 tracing::info!("📤 Cerrando ventana activa vía toplevel.send_close()");
                 toplevel.send_close();
+            } else if let Some(x11) = win.x11_surface() {
+                tracing::info!("📤 Cerrando ventana X11 activa vía x11.close()");
+                let _ = x11.close();
             }
         }
     }
@@ -3994,6 +4050,7 @@ impl MalusState {
     /// Sincroniza inmediatamente el estado `Activated` de todas las ventanas en `Space`.
     pub fn sync_window_activation(&mut self, focused: Option<&WlSurface>) {
         let active_surface = self.effective_active_window_surface(focused);
+        let mut active_x11_window = None;
         for win in self.space.elements() {
             let is_focused = active_surface
                 .as_ref()
@@ -4009,7 +4066,18 @@ impl MalusState {
                 if toplevel.has_pending_changes() {
                     let _ = toplevel.send_pending_configure();
                 }
+            } else if is_focused {
+                if let Some(x11) = win.x11_surface() {
+                    if !x11.is_override_redirect() {
+                        active_x11_window = Some(win.clone());
+                    }
+                }
             }
+        }
+        if let Some(win) = active_x11_window {
+            // Si la ventana X11 enfocada tiene diálogos/transients abiertos, mantenerlos siempre
+            // por encima y sincronizar el orden completo de apilado con `X11Wm`.
+            crate::backend::xwayland::keep_x11_transients_above(self, &win);
         }
     }
 
@@ -5302,6 +5370,8 @@ impl MalusState {
             self.record_close_button_hint(&win);
             if let Some(toplevel) = win.toplevel() {
                 toplevel.send_close();
+            } else if let Some(x11) = win.x11_surface() {
+                let _ = x11.close();
             }
         } else if let Some(surf) = self
             .minimized_windows
@@ -5314,6 +5384,8 @@ impl MalusState {
                 self.remove_minimized_thumbnail(window_id);
                 if let Some(toplevel) = win.toplevel() {
                     toplevel.send_close();
+                } else if let Some(x11) = win.x11_surface() {
+                    let _ = x11.close();
                 }
                 self.notify_minimized_windows();
             }
@@ -5851,6 +5923,10 @@ pub fn snap_window(
             }
         });
         toplevel.send_configure();
+    } else if let Some(x11) = window.x11_surface() {
+        let is_max = mode == SnapMode::Maximize;
+        let _ = x11.set_maximized(is_max);
+        let _ = x11.configure(Some(Rectangle::new(target_loc, final_target_size)));
     }
 
     state.space.map_element(window.clone(), target_loc, true);
@@ -6260,7 +6336,7 @@ fn is_window_tileable(state: &MalusState, window: &smithay::desktop::Window) -> 
         }
     }
     if let Some(x11) = window.x11_surface() {
-        if x11.is_override_redirect() || x11.is_popup() || x11.is_transient_for().is_some() {
+        if x11.is_override_redirect() || crate::backend::xwayland::is_dialog_or_transient(x11) {
             return false;
         }
     }
@@ -6739,6 +6815,344 @@ delegate_fractional_scale!(MalusState);
 delegate_viewporter!(MalusState);
 delegate_presentation!(MalusState);
 delegate_xdg_decoration!(MalusState);
+delegate_xwayland_shell!(MalusState);
+
+impl smithay::wayland::xwayland_shell::XWaylandShellHandler for MalusState {
+    fn xwayland_shell_state(
+        &mut self,
+    ) -> &mut smithay::wayland::xwayland_shell::XWaylandShellState {
+        &mut self.xwayland_shell_state
+    }
+
+    fn surface_associated(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        wl_surface: WlSurface,
+        surface: smithay::xwayland::X11Surface,
+    ) {
+        crate::backend::xwayland::sync_surface_metadata(&wl_surface, &surface);
+        if surface.mapped_window_id().is_some() || surface.is_override_redirect() {
+            crate::backend::xwayland::map_window(self, surface);
+        }
+    }
+}
+
+impl smithay::xwayland::XwmHandler for MalusState {
+    fn xwm_state(&mut self, xwm: smithay::xwayland::xwm::XwmId) -> &mut smithay::xwayland::X11Wm {
+        self.xwayland_wms
+            .get_mut(&xwm)
+            .expect("X11Wm no encontrado para XwmId")
+    }
+
+    fn new_window(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        _window: smithay::xwayland::X11Surface,
+    ) {
+    }
+
+    fn new_override_redirect_window(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        _window: smithay::xwayland::X11Surface,
+    ) {
+    }
+
+    fn map_window_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        if let Err(err) = window.set_mapped(true) {
+            tracing::warn!("⚠️ [XWM] Error en set_mapped(true): {err}");
+            return;
+        }
+        if window.wl_surface().is_some() {
+            crate::backend::xwayland::map_window(self, window);
+        }
+    }
+
+    fn map_window_notify(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        if window.wl_surface().is_some() {
+            crate::backend::xwayland::map_window(self, window);
+        }
+    }
+
+    fn mapped_override_redirect_window(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        if window.wl_surface().is_some() {
+            crate::backend::xwayland::map_window(self, window);
+        }
+    }
+
+    fn unmapped_window(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        crate::backend::xwayland::unmap_window(self, &window);
+    }
+
+    fn destroyed_window(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        crate::backend::xwayland::unmap_window(self, &window);
+    }
+
+    fn configure_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+        x: Option<i32>,
+        y: Option<i32>,
+        w: Option<u32>,
+        h: Option<u32>,
+        reorder: Option<smithay::xwayland::xwm::Reorder>,
+    ) {
+        let mut geo = window.geometry();
+        if let Some(x) = x {
+            geo.loc.x = x;
+        }
+        if let Some(y) = y {
+            geo.loc.y = y;
+        }
+        if let Some(w) = w {
+            geo.size.w = (w as i32).max(1);
+        }
+        if let Some(h) = h {
+            geo.size.h = (h as i32).max(1);
+        }
+        if let Err(err) = window.configure(Some(geo)) {
+            tracing::warn!("⚠️ [XWM] Error en configure_request: {err}");
+        }
+        match reorder {
+            Some(smithay::xwayland::xwm::Reorder::Top) => {
+                let win = self
+                    .space
+                    .elements()
+                    .find(|w| w.x11_surface() == Some(&window))
+                    .cloned();
+                if let Some(win) = win {
+                    let has_children =
+                        !crate::backend::xwayland::transient_children_for_x11(self, &window)
+                            .is_empty();
+                    self.space.raise_element(&win, !has_children);
+                    crate::backend::xwayland::keep_x11_transients_above(self, &win);
+                } else {
+                    crate::backend::xwayland::sync_x11_stacking_order(self);
+                }
+            }
+            Some(smithay::xwayland::xwm::Reorder::Above(sibling_id)) => {
+                let win = self
+                    .space
+                    .elements()
+                    .find(|w| w.x11_surface() == Some(&window))
+                    .cloned();
+                if let Some(win) = win {
+                    let win_pos = self.space.elements().position(|w| w == &win);
+                    let sibling_pos = self
+                        .space
+                        .elements()
+                        .position(|w| w.x11_surface().is_some_and(|x| x.window_id() == sibling_id));
+                    if let (Some(wp), Some(sp)) = (win_pos, sibling_pos) {
+                        if wp < sp {
+                            self.space.raise_element(&win, false);
+                            crate::backend::xwayland::keep_x11_transients_above(self, &win);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn configure_notify(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+        geometry: Rectangle<i32, Logical>,
+        _above: Option<smithay::xwayland::xwm::X11Window>,
+    ) {
+        crate::backend::xwayland::update_window_location(self, &window, geometry.loc);
+    }
+
+    fn property_notify(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+        property: smithay::xwayland::xwm::WmWindowProperty,
+    ) {
+        if let Some(wl_surface) = window.wl_surface() {
+            crate::backend::xwayland::sync_surface_metadata(&wl_surface, &window);
+            if matches!(
+                property,
+                smithay::xwayland::xwm::WmWindowProperty::TransientFor
+                    | smithay::xwayland::xwm::WmWindowProperty::WindowType
+                    | smithay::xwayland::xwm::WmWindowProperty::Hints
+            ) {
+                crate::backend::xwayland::ensure_dialog_above_parent(self, &window);
+            }
+            if !window.is_override_redirect() {
+                self.notify_running_apps();
+                if self
+                    .seat
+                    .get_keyboard()
+                    .and_then(|k| k.current_focus())
+                    .as_ref()
+                    == Some(&wl_surface)
+                {
+                    self.notify_active_app(Some(&wl_surface));
+                }
+            }
+        }
+    }
+
+    fn maximize_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        crate::backend::xwayland::set_window_state(self, &window, false);
+    }
+
+    fn unmaximize_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        crate::backend::xwayland::restore_window_state(self, &window);
+    }
+
+    fn fullscreen_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        crate::backend::xwayland::set_window_state(self, &window, true);
+    }
+
+    fn unfullscreen_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+    ) {
+        crate::backend::xwayland::restore_window_state(self, &window);
+    }
+
+    fn resize_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+        _button: u32,
+        resize_edge: smithay::xwayland::xwm::ResizeEdge,
+    ) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
+        let Some(win) = self
+            .space
+            .elements()
+            .find(|w| w.x11_surface() == Some(&window))
+            .cloned()
+        else {
+            return;
+        };
+        if is_window_snapped(&win) {
+            return;
+        }
+        let edges = match resize_edge {
+            smithay::xwayland::xwm::ResizeEdge::Top => ResizeEdge::Top,
+            smithay::xwayland::xwm::ResizeEdge::Bottom => ResizeEdge::Bottom,
+            smithay::xwayland::xwm::ResizeEdge::Left => ResizeEdge::Left,
+            smithay::xwayland::xwm::ResizeEdge::Right => ResizeEdge::Right,
+            smithay::xwayland::xwm::ResizeEdge::TopLeft => ResizeEdge::TopLeft,
+            smithay::xwayland::xwm::ResizeEdge::TopRight => ResizeEdge::TopRight,
+            smithay::xwayland::xwm::ResizeEdge::BottomLeft => ResizeEdge::BottomLeft,
+            smithay::xwayland::xwm::ResizeEdge::BottomRight => ResizeEdge::BottomRight,
+        };
+        let initial_window_location = self.space.element_location(&win).unwrap_or_default();
+        let initial_window_size = win.geometry().size;
+        let grab = crate::grabs::ResizeSurfaceGrab {
+            start_data,
+            window: win.clone(),
+            edges,
+            initial_window_location,
+            initial_window_size,
+            last_window_size: initial_window_size,
+        };
+        self.space.raise_element(&win, true);
+        crate::backend::xwayland::keep_x11_transients_above(self, &win);
+        self.ssd.grab_active = true;
+        self.ssd.cursor_override = true;
+        self.cursor_status = smithay::input::pointer::CursorImageStatus::Named(
+            crate::grabs::cursor_icon_for_resize_edge(edges),
+        );
+        pointer.set_grab(
+            self,
+            grab,
+            SERIAL_COUNTER.next_serial(),
+            smithay::input::pointer::Focus::Clear,
+        );
+    }
+
+    fn move_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+        _button: u32,
+    ) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
+        let Some(win) = self
+            .space
+            .elements()
+            .find(|w| w.x11_surface() == Some(&window))
+            .cloned()
+        else {
+            return;
+        };
+        let is_snapped = is_window_snapped(&win);
+        let initial_window_location = self.space.element_location(&win).unwrap_or_default();
+        let grab = crate::grabs::MoveSurfaceGrab {
+            start_data,
+            window: win.clone(),
+            initial_window_location,
+            is_snapped,
+            has_dragged: false,
+        };
+        self.space.raise_element(&win, true);
+        crate::backend::xwayland::keep_x11_transients_above(self, &win);
+        self.ssd.grab_active = true;
+        self.moving_window_surface = win.wl_surface().map(|s| s.into_owned());
+        pointer.set_grab(
+            self,
+            grab,
+            SERIAL_COUNTER.next_serial(),
+            smithay::input::pointer::Focus::Clear,
+        );
+    }
+
+    fn disconnected(&mut self, xwm: smithay::xwayland::xwm::XwmId) {
+        self.xwayland_wms.remove(&xwm);
+        tracing::warn!("⚠️ Conexión con X11Wm ({xwm:?}) perdida");
+    }
+}
 
 pub fn effective_xdg_decoration_mode(
     requested: smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode,
@@ -7730,6 +8144,7 @@ impl MalusState {
                 let is_maximized = window
                     .toplevel()
                     .map(|t| t.current_state().states.contains(XdgState::Maximized))
+                    .or_else(|| window.x11_surface().map(|x| x.is_maximized()))
                     .unwrap_or(false);
                 let mode = if is_maximized {
                     SnapMode::CenterRestore
@@ -7764,6 +8179,7 @@ impl MalusState {
                             let is_maximized = window
                                 .toplevel()
                                 .map(|t| t.current_state().states.contains(XdgState::Maximized))
+                                .or_else(|| window.x11_surface().map(|x| x.is_maximized()))
                                 .unwrap_or(false);
                             let mode = if is_maximized {
                                 SnapMode::CenterRestore
@@ -8422,7 +8838,13 @@ impl CompositorHandler for MalusState {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        &client.get_data::<ClientState>().unwrap().compositor_state
+        if let Some(state) = client.get_data::<ClientState>() {
+            &state.compositor_state
+        } else if let Some(xwayland) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            &xwayland.compositor_state
+        } else {
+            panic!("Cliente Wayland sin CompositorClientState registrado")
+        }
     }
 
     fn new_surface(&mut self, surface: &WlSurface) {

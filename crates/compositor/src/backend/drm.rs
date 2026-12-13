@@ -2409,6 +2409,10 @@ pub fn run_drm() -> Result<()> {
     // 8. Registrar fuentes de eventos en el EventLoop de Calloop
     let loop_handle = event_loop.handle();
 
+    if let Err(err) = crate::backend::xwayland::start(loop_handle.clone(), &state.display_handle) {
+        warn!("⚠️ XWayland no disponible en backend DRM: {err:#}");
+    }
+
     let session_active = Arc::new(AtomicBool::new(session.is_active()));
     let session_active_vt = session_active.clone();
 
@@ -4695,6 +4699,11 @@ pub fn run_drm() -> Result<()> {
                                         states.contains(XdgState::Fullscreen),
                                         states.contains(XdgState::Maximized),
                                     )
+                                })
+                                .or_else(|| {
+                                    window
+                                        .x11_surface()
+                                        .map(|x| (x.is_fullscreen(), x.is_maximized()))
                                 })
                                 .unwrap_or((false, false));
 

@@ -1,5 +1,6 @@
 pub mod drm;
 pub mod winit;
+pub mod xwayland;
 
 use smithay::utils::{Physical, Rectangle, Size};
 use std::time::Duration;
