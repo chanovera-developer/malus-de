@@ -50,6 +50,7 @@ pub struct AudioDeviceInfo {
     /// Balance estéreo `[-1.0 ..= 1.0]` (`-1.0` izquierda, `0.0` centro, `+1.0` derecha).
     pub balance: f64,
     pub card_index: Option<u32>,
+    pub card_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +201,7 @@ struct SoundSystemSnapshot {
     inputs: Vec<AudioDeviceInfo>,
     cards: Vec<AudioCardInfo>,
     app_streams: Vec<AppAudioStreamInfo>,
+    linked_bt_audio: Vec<malus_de_common::bluetooth::BtDeviceInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,35 +291,11 @@ fn parse_percent_str(raw: &str) -> Option<f64> {
 }
 
 fn is_null_placeholder(raw: &str) -> bool {
-    let low = raw.trim().to_ascii_lowercase();
-    low.is_empty()
-        || matches!(
-            low.as_str(),
-            "null" | "(null)" | "<null>" | "none" | "(none)" | "n/a"
-        )
+    malus_de_common::audio::is_null_placeholder(raw)
 }
 
 fn is_null_audio_name(raw: &str) -> bool {
-    if is_null_placeholder(raw) {
-        return true;
-    }
-    let low = raw.trim().to_ascii_lowercase();
-    if low.contains("auto_null")
-        || low.contains("null-sink")
-        || low.contains("null_sink")
-        || low.contains("null-output")
-        || low.contains("null_output")
-        || low.contains("null output")
-        || low.contains("null sink")
-        || low.contains("null audio")
-        || low.contains("salida nula")
-        || low.contains("dummy")
-        || low.contains("salida ficticia")
-    {
-        return true;
-    }
-    low.split(|c: char| matches!(c, ' ' | '-' | '_' | '.' | '/' | ':' | '(' | ')'))
-        .any(|tok| tok == "null")
+    malus_de_common::audio::is_null_audio_name(raw)
 }
 
 fn is_connected_real_device(
@@ -358,7 +336,7 @@ fn is_connected_real_device(
     let node_name = str_prop("node.name");
     let node_desc = str_prop("node.description");
     if (!node_name.is_empty() && is_null_audio_name(&node_name))
-        || (!node_desc.is_empty() && is_null_audio_name(&node_desc))
+        || (!node_desc.is_empty() && !is_null_placeholder(&node_desc) && is_null_audio_name(&node_desc))
     {
         return false;
     }
@@ -378,7 +356,6 @@ fn is_connected_real_device(
         .get("active_port")
         .and_then(|v| v.as_str())
         .unwrap_or_default();
-    let mut active_availability: Option<String> = None;
     if let Some(ports) = item.get("ports").and_then(|v| v.as_array()) {
         if !ports.is_empty() {
             if !active_port.is_empty() {
@@ -389,19 +366,18 @@ fn is_connected_real_device(
                     let avail = port
                         .get("availability")
                         .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .to_ascii_lowercase();
-                    if avail == "not available" {
+                        .unwrap_or_default();
+                    if malus_de_common::audio::is_port_unavailable(avail) {
                         return false;
                     }
-                    active_availability = Some(avail);
                 }
             } else {
                 let all_unavailable = ports.iter().all(|p| {
-                    p.get("availability")
+                    let avail = p
+                        .get("availability")
                         .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .eq_ignore_ascii_case("not available")
+                        .unwrap_or_default();
+                    malus_de_common::audio::is_port_unavailable(avail)
                 });
                 if all_unavailable {
                     return false;
@@ -410,14 +386,7 @@ fn is_connected_real_device(
         }
     }
 
-    if !is_default
-        && (name_low.contains("iec958")
-            || name_low.contains("spdif")
-            || active_port.to_ascii_lowercase().contains("iec958"))
-        && active_availability.as_deref() != Some("available")
-    {
-        return false;
-    }
+    let _ = is_default;
     true
 }
 
@@ -444,12 +413,7 @@ fn parse_pactl_devices_json(
         if skip_monitors && name.ends_with(".monitor") {
             continue;
         }
-        let description = item
-            .get("description")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&name)
-            .to_string();
+        let description = malus_de_common::audio::resolve_pactl_device_description(&item, &name);
         let is_default = !default_name.is_empty() && name == default_name;
         if !is_connected_real_device(&item, &name, &description, is_default) {
             continue;
@@ -498,6 +462,11 @@ fn parse_pactl_devices_json(
 
         let dev_index = item.get("index").and_then(|v| v.as_u64()).map(|n| n as u32);
         let card_index = item.get("card").and_then(|v| v.as_u64()).map(|n| n as u32);
+        let card_name = props
+            .and_then(|p| p.get("device.name"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !is_null_placeholder(s));
 
         devices.push(AudioDeviceInfo {
             index: dev_index,
@@ -509,6 +478,7 @@ fn parse_pactl_devices_json(
             muted,
             balance,
             card_index,
+            card_name,
         });
     }
 
@@ -560,6 +530,7 @@ fn query_wpctl_fallback(target: &str, fallback_desc: &str) -> Option<AudioDevice
         muted,
         balance: 0.0,
         card_index: None,
+        card_name: None,
     })
 }
 
@@ -605,12 +576,10 @@ pub fn parse_pactl_cards_json(raw_json: &str) -> Vec<AudioCardInfo> {
                 if !available && prof_name != &active_profile {
                     continue;
                 }
-                let prof_desc = prof_val
-                    .get("description")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(prof_name)
-                    .to_string();
+                let prof_desc = malus_de_common::audio::resolve_pactl_profile_description(
+                    prof_name,
+                    prof_val.get("description").and_then(|v| v.as_str()),
+                );
                 let priority = prof_val
                     .get("priority")
                     .and_then(|v| v.as_u64())
@@ -822,7 +791,7 @@ pub fn rms_level_from_pcm_s16le(bytes: &[u8]) -> f64 {
 }
 
 fn query_sound_system_snapshot() -> SoundSystemSnapshot {
-    let default_sink = Command::new("pactl")
+    let default_sink = malus_de_common::audio::pactl_command()
         .arg("get-default-sink")
         .output()
         .ok()
@@ -830,7 +799,7 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
 
-    let default_source = Command::new("pactl")
+    let default_source = malus_de_common::audio::pactl_command()
         .arg("get-default-source")
         .output()
         .ok()
@@ -838,7 +807,7 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
 
-    let mut outputs = Command::new("pactl")
+    let mut outputs = malus_de_common::audio::pactl_command()
         .args(["--format=json", "list", "sinks"])
         .output()
         .ok()
@@ -855,7 +824,7 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         }
     }
 
-    let mut inputs = Command::new("pactl")
+    let mut inputs = malus_de_common::audio::pactl_command()
         .args(["--format=json", "list", "sources"])
         .output()
         .ok()
@@ -872,7 +841,7 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         }
     }
 
-    let cards = Command::new("pactl")
+    let cards = malus_de_common::audio::pactl_command()
         .args(["--format=json", "list", "cards"])
         .output()
         .ok()
@@ -883,7 +852,7 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         })
         .unwrap_or_default();
 
-    let app_streams = Command::new("pactl")
+    let app_streams = malus_de_common::audio::pactl_command()
         .args(["--format=json", "list", "sink-inputs"])
         .output()
         .ok()
@@ -899,6 +868,7 @@ fn query_sound_system_snapshot() -> SoundSystemSnapshot {
         inputs,
         cards,
         app_streams,
+        linked_bt_audio: Vec::new(),
     }
 }
 
@@ -2061,11 +2031,18 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                         let name_bg = target_name.clone();
                         let (tx, rx) = async_channel::bounded::<()>(1);
                         std::thread::spawn(move || {
-                            let cmd_arg = match tab {
-                                IoTab::Output => "set-default-sink",
-                                IoTab::Input => "set-default-source",
-                            };
-                            let _ = Command::new("pactl").args([cmd_arg, &name_bg]).status();
+                            match tab {
+                                IoTab::Output => {
+                                    let _ = malus_de_common::audio::set_default_sink_and_move_streams(
+                                        &name_bg,
+                                    );
+                                }
+                                IoTab::Input => {
+                                    let _ = malus_de_common::audio::pactl_command()
+                                        .args(["set-default-source", &name_bg])
+                                        .status();
+                                }
+                            }
                             let _ = tx.send_blocking(());
                         });
                         let rf_c = rf_holder.clone();
@@ -2077,6 +2054,75 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                         });
                     });
                     list_box_c.append(&row_btn);
+                }
+
+                // En la pestaña Salida, mostrar también dispositivos de audio Bluetooth vinculados
+                // que todavía no tienen sink activo para conectarlos y enrutar el audio en 1 clic.
+                if tab == IoTab::Output {
+                    for bt in &snap.linked_bt_audio {
+                        let row_btn = Button::builder()
+                            .css_classes(["sound-device-row"])
+                            .has_frame(false)
+                            .hexpand(true)
+                            .build();
+
+                        let row_box = GtkBox::builder()
+                            .orientation(Orientation::Horizontal)
+                            .spacing(8)
+                            .hexpand(true)
+                            .build();
+                        row_box.append(
+                            &Label::builder()
+                                .label(&bt.name)
+                                .css_classes(["sound-device-name"])
+                                .xalign(0.0)
+                                .hexpand(true)
+                                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                                .build(),
+                        );
+                        let type_lbl = Label::builder()
+                            .label(if bt.has_audio_profile_issue {
+                                t("tray.sound_bt_activate_audio")
+                            } else {
+                                t("tray.sound_bt_connect")
+                            })
+                            .css_classes(["sound-device-type"])
+                            .xalign(0.0)
+                            .width_request(140)
+                            .ellipsize(gtk4::pango::EllipsizeMode::End)
+                            .build();
+                        row_box.append(&type_lbl);
+                        row_btn.set_child(Some(&row_box));
+
+                        let bt_c = bt.clone();
+                        let rf_holder = refresh_ref.clone();
+                        let btn_c = row_btn.clone();
+                        let tl_c = type_lbl.clone();
+                        row_btn.connect_clicked(move |_| {
+                            btn_c.set_sensitive(false);
+                            tl_c.set_label(t("tray.sound_bt_connecting"));
+                            let d = bt_c.clone();
+                            let rf_c = rf_holder.clone();
+                            glib::MainContext::default().spawn_local(async move {
+                                if d.has_audio_profile_issue {
+                                    let _ = malus_de_common::bluetooth::reconnect_audio_device(
+                                        &d.path, &d.address,
+                                    )
+                                    .await;
+                                } else {
+                                    let _ =
+                                        malus_de_common::bluetooth::connect_device_and_ensure_audio(
+                                            &d.path, &d.address, true,
+                                        )
+                                        .await;
+                                }
+                                if let Some(rf) = rf_c.borrow().as_ref() {
+                                    rf();
+                                }
+                            });
+                        });
+                        list_box_c.append(&row_btn);
+                    }
                 }
             }
 
@@ -2099,8 +2145,15 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                 prof_pop_box_c.remove(&child);
             }
             let target_card = active_out
-                .and_then(|d| d.card_index)
-                .and_then(|idx| snap.cards.iter().find(|c| c.index == idx))
+                .and_then(|d| {
+                    d.card_name
+                        .as_deref()
+                        .and_then(|cname| snap.cards.iter().find(|c| c.name == cname))
+                        .or_else(|| {
+                            d.card_index
+                                .and_then(|idx| snap.cards.iter().find(|c| c.index == idx))
+                        })
+                })
                 .or_else(|| snap.cards.first());
             if let Some(card) = target_card {
                 let active_desc = card
@@ -2596,7 +2649,15 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             let start_ui = start_m.clone();
             let sc_ui = sc_ref.clone();
             glib::MainContext::default().spawn_local(async move {
-                if let Ok(data) = rx.recv().await {
+                if let Ok(mut data) = rx.recv().await {
+                    let bt_snap = malus_de_common::bluetooth::collect_bluetooth_snapshot().await;
+                    if bt_snap.adapter.as_ref().is_some_and(|a| a.powered) {
+                        data.linked_bt_audio = bt_snap
+                            .my_devices
+                            .into_iter()
+                            .filter(|d| d.is_audio && d.audio_sink_name.is_none())
+                            .collect();
+                    }
                     *snap_ui.borrow_mut() = data;
                     render_ui();
                     if tab_ui.get() == IoTab::Input && sc_ui.is_mapped() {
@@ -2972,5 +3033,49 @@ mod tests {
             .flat_map(|s| s.to_le_bytes())
             .collect();
         assert!(rms_level_from_pcm_s16le(&loud) > 0.5);
+    }
+
+    #[test]
+    fn recovers_null_descriptions_and_matches_bluez_card_name() {
+        let sample = r#"[
+            {
+                "index": 102,
+                "name": "alsa_output.pci-0000_08_00.1.hdmi-stereo",
+                "description": "(null)",
+                "driver": "PipeWire",
+                "mute": false,
+                "active_port": "hdmi-output-0",
+                "ports": [{"name": "hdmi-output-0", "availability": "disponible"}],
+                "volume": {"front-left": {"value_percent": "40%"}, "front-right": {"value_percent": "40%"}},
+                "properties": {
+                    "device.bus": "pci",
+                    "device.name": "alsa_card.pci-0000_08_00.1",
+                    "node.nick": "Mi Monitor",
+                    "device.description": "Renoir/Cezanne HDMI/DP Audio Controller"
+                }
+            },
+            {
+                "index": 142,
+                "name": "bluez_output.7C_E9_13_75_73_E1.1",
+                "description": "soundcore Space One",
+                "driver": "PipeWire",
+                "mute": false,
+                "active_port": "headset-output",
+                "ports": [{"name": "headset-output", "availability": "disponible"}],
+                "volume": {"front-left": {"value_percent": "62%"}, "front-right": {"value_percent": "62%"}},
+                "properties": {
+                    "device.bus": "bluetooth",
+                    "device.name": "bluez_card.7C_E9_13_75_73_E1",
+                    "device.form_factor": "headset"
+                }
+            }
+        ]"#;
+        let devs = parse_pactl_devices_json(sample, "bluez_output.7C_E9_13_75_73_E1.1", false);
+        assert_eq!(devs.len(), 2);
+        assert_eq!(devs[0].description, "Mi Monitor (HDMI)");
+        assert_eq!(devs[0].card_name.as_deref(), Some("alsa_card.pci-0000_08_00.1"));
+        assert_eq!(devs[1].description, "soundcore Space One");
+        assert_eq!(devs[1].card_name.as_deref(), Some("bluez_card.7C_E9_13_75_73_E1"));
+        assert!(devs[1].is_default);
     }
 }

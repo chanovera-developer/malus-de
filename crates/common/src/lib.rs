@@ -4,6 +4,9 @@
 //! para sockets Unix, gestión de temas y configuración de logging estructurado.
 
 pub mod apps;
+pub mod audio;
+#[cfg(feature = "dbus")]
+pub mod bluetooth;
 pub mod config;
 pub mod crash;
 #[cfg(feature = "gtk-ui")]

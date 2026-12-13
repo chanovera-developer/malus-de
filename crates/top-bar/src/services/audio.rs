@@ -89,7 +89,7 @@ impl PactlWatcher {
         let pid_bg = child_pid.clone();
 
         std::thread::spawn(move || {
-            let Ok(mut child) = Command::new("pactl")
+            let Ok(mut child) = malus_de_common::audio::pactl_command()
                 .arg("subscribe")
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -189,38 +189,14 @@ pub fn infer_output_device_icon(
 }
 
 fn is_null_placeholder(raw: &str) -> bool {
-    let low = raw.trim().to_ascii_lowercase();
-    low.is_empty()
-        || matches!(
-            low.as_str(),
-            "null" | "(null)" | "<null>" | "none" | "(none)" | "n/a"
-        )
+    malus_de_common::audio::is_null_placeholder(raw)
 }
 
 fn is_null_audio_name(raw: &str) -> bool {
-    if is_null_placeholder(raw) {
-        return true;
-    }
-    let low = raw.trim().to_ascii_lowercase();
-    if low.contains("auto_null")
-        || low.contains("null-sink")
-        || low.contains("null_sink")
-        || low.contains("null-output")
-        || low.contains("null_output")
-        || low.contains("null output")
-        || low.contains("null sink")
-        || low.contains("null audio")
-        || low.contains("salida nula")
-        || low.contains("dummy")
-        || low.contains("salida ficticia")
-    {
-        return true;
-    }
-    low.split(|c: char| matches!(c, ' ' | '-' | '_' | '.' | '/' | ':' | '(' | ')'))
-        .any(|tok| tok == "null")
+    malus_de_common::audio::is_null_audio_name(raw)
 }
 
-fn is_connected_real_sink(item: &serde_json::Value, name: &str, description: &str, is_default: bool) -> bool {
+fn is_connected_real_sink(item: &serde_json::Value, name: &str, description: &str, _is_default: bool) -> bool {
     let name_low = name.to_ascii_lowercase();
     let desc_low = description.to_ascii_lowercase();
     let driver = item
@@ -254,7 +230,7 @@ fn is_connected_real_sink(item: &serde_json::Value, name: &str, description: &st
     let node_name = str_prop("node.name");
     let node_desc = str_prop("node.description");
     if (!node_name.is_empty() && is_null_audio_name(&node_name))
-        || (!node_desc.is_empty() && is_null_audio_name(&node_desc))
+        || (!node_desc.is_empty() && !is_null_placeholder(&node_desc) && is_null_audio_name(&node_desc))
     {
         return false;
     }
@@ -297,17 +273,18 @@ fn is_connected_real_sink(item: &serde_json::Value, name: &str, description: &st
                         .and_then(|v| v.as_str())
                         .unwrap_or_default()
                         .to_ascii_lowercase();
-                    if avail == "not available" {
+                    if malus_de_common::audio::is_port_unavailable(&avail) {
                         return false;
                     }
                     active_availability = Some(avail);
                 }
             } else {
                 let all_unavailable = ports.iter().all(|p| {
-                    p.get("availability")
+                    let avail = p
+                        .get("availability")
                         .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .eq_ignore_ascii_case("not available")
+                        .unwrap_or_default();
+                    malus_de_common::audio::is_port_unavailable(avail)
                 });
                 if all_unavailable {
                     return false;
@@ -316,15 +293,11 @@ fn is_connected_real_sink(item: &serde_json::Value, name: &str, description: &st
         }
     }
 
-    // Salidas digitales S/PDIF (IEC958) sin detección física ni selección activa
-    if !is_default
-        && (name_low.contains("iec958")
-            || name_low.contains("spdif")
-            || active_port.to_ascii_lowercase().contains("iec958"))
-        && active_availability.as_deref() != Some("available")
-    {
-        return false;
-    }
+    // Salidas digitales S/PDIF (IEC958) sin detección física: conservarlas si es el único
+    // dispositivo interno o está seleccionado, pero no ocultarlas si tienen disponibilidad desconocida
+    // cuando el sistema solo expone S/PDIF + Bluetooth/HDMI (en muchas placas Realtek ALC897
+    // PipeWire reporta «availability unknown» para la salida digital integrada).
+    let _ = active_availability;
 
     true
 }
@@ -344,12 +317,7 @@ pub fn parse_output_devices_json(raw_json: &str, default_sink: &str) -> Vec<Audi
         if name.is_empty() {
             continue;
         }
-        let description = item
-            .get("description")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&name)
-            .to_string();
+        let description = malus_de_common::audio::resolve_pactl_device_description(&item, &name);
         let is_default = !default_sink.is_empty() && name == default_sink;
         if !is_connected_real_sink(&item, &name, &description, is_default) {
             continue;
@@ -649,7 +617,7 @@ impl AudioService {
         let (sender, receiver) = async_channel::bounded::<Vec<AudioOutputDevice>>(1);
         let default_builtin = malus_de_common::i18n::t("audio.builtin_speakers").to_string();
         std::thread::spawn(move || {
-            let default_sink = Command::new("pactl")
+            let default_sink = malus_de_common::audio::pactl_command()
                 .arg("get-default-sink")
                 .output()
                 .ok()
@@ -657,7 +625,7 @@ impl AudioService {
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_default();
 
-            let mut devices = Command::new("pactl")
+            let mut devices = malus_de_common::audio::pactl_command()
                 .args(["--format=json", "list", "sinks"])
                 .output()
                 .ok()
@@ -701,16 +669,15 @@ impl AudioService {
         receiver.recv().await.unwrap_or_default()
     }
 
-    /// Selecciona el dispositivo de salida predeterminado en PipeWire / PulseAudio.
+    /// Selecciona el dispositivo de salida predeterminado en PipeWire / PulseAudio
+    /// y mueve inmediatamente todos los flujos de reproducción activos (`sink-inputs`).
     pub async fn set_default_sink(sink_name: String) {
         if sink_name.is_empty() || sink_name.starts_with('@') {
             return;
         }
         let (sender, receiver) = async_channel::bounded::<()>(1);
         std::thread::spawn(move || {
-            let _ = Command::new("pactl")
-                .args(["set-default-sink", &sink_name])
-                .status();
+            let _ = malus_de_common::audio::set_default_sink_and_move_streams(&sink_name);
             let _ = sender.send_blocking(());
         });
         let _ = receiver.recv().await;
@@ -720,7 +687,7 @@ impl AudioService {
     pub async fn list_app_streams() -> Vec<AppAudioStream> {
         let (sender, receiver) = async_channel::bounded::<Vec<AppAudioStream>>(1);
         std::thread::spawn(move || {
-            let streams = Command::new("pactl")
+            let streams = malus_de_common::audio::pactl_command()
                 .args(["--format=json", "list", "sink-inputs"])
                 .output()
                 .ok()
@@ -1196,5 +1163,67 @@ mod tests {
             Some(PactlEventKind::Change)
         );
         assert_eq!(classify_pactl_event("Event 'change' on client #10"), None);
+    }
+
+    #[test]
+    fn preserves_real_hdmi_spdif_and_bluetooth_sinks_when_pactl_returns_null_description() {
+        let json = r#"[
+            {
+                "index": 102,
+                "name": "alsa_output.pci-0000_08_00.1.hdmi-stereo",
+                "description": "(null)",
+                "driver": "PipeWire",
+                "active_port": "hdmi-output-0",
+                "ports": [{"name": "hdmi-output-0", "availability": "disponible"}],
+                "properties": {
+                    "device.bus": "pci",
+                    "media.class": "Audio/Sink",
+                    "node.nick": "Mi Monitor",
+                    "device.description": "Renoir/Cezanne HDMI/DP Audio Controller"
+                }
+            },
+            {
+                "index": 103,
+                "name": "alsa_output.pci-0000_08_00.6.iec958-stereo",
+                "description": "(null)",
+                "driver": "PipeWire",
+                "active_port": "iec958-stereo-output",
+                "ports": [{"name": "iec958-stereo-output", "availability": "disponibilidad desconocida"}],
+                "properties": {
+                    "device.bus": "pci",
+                    "media.class": "Audio/Sink",
+                    "node.nick": "ALC897 Digital",
+                    "device.description": "Ryzen HD Audio Controller"
+                }
+            },
+            {
+                "index": 142,
+                "name": "bluez_output.7C_E9_13_75_73_E1.1",
+                "description": "soundcore Space One",
+                "driver": "PipeWire",
+                "active_port": "headset-output",
+                "ports": [{"name": "headset-output", "availability": "disponible"}],
+                "properties": {
+                    "device.bus": "bluetooth",
+                    "device.form_factor": "headset",
+                    "media.class": "Audio/Sink"
+                }
+            },
+            {
+                "index": 999,
+                "name": "auto_null",
+                "description": "Salida ficticia",
+                "driver": "PipeWire",
+                "properties": {"media.class": "Audio/Sink"}
+            }
+        ]"#;
+
+        let devs = parse_output_devices_json(json, "bluez_output.7C_E9_13_75_73_E1.1");
+        assert_eq!(devs.len(), 3);
+        assert_eq!(devs[0].description, "Mi Monitor (HDMI)");
+        assert_eq!(devs[1].description, "Ryzen HD Audio Controller — ALC897 Digital");
+        assert_eq!(devs[2].description, "soundcore Space One");
+        assert!(devs[2].is_default);
+        assert_eq!(devs[2].icon_name, "audio-headset-symbolic");
     }
 }

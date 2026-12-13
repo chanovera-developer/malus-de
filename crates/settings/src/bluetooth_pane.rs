@@ -13,8 +13,6 @@ use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
-use zbus::Connection;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BtAdapterInfo {
@@ -34,8 +32,11 @@ pub struct BtDeviceEntry {
     pub name: String,
     pub icon_name: String,
     pub paired: bool,
+    pub bonded: bool,
     pub trusted: bool,
     pub connected: bool,
+    pub is_audio: bool,
+    pub has_audio_profile_issue: bool,
     pub battery: Option<u8>,
     pub rssi: Option<i16>,
     pub device_type_label: String,
@@ -410,14 +411,18 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
 
     *refresh_slot.borrow_mut() = Some(run_refresh.clone());
 
-    // Descubrimiento activo + sincronización instantánea vía D-Bus BlueZ mientras el panel esté visible
-    let dbus_sub: Rc<RefCell<Option<(gtk4::gio::DBusConnection, gtk4::gio::SignalSubscriptionId)>>> =
-        Rc::new(RefCell::new(None));
+    // Descubrimiento activo + registro de agente BlueZ + sincronización instantánea vía D-Bus
+    let dbus_sub: Rc<
+        RefCell<Option<(gtk4::gio::DBusConnection, Vec<gtk4::gio::SignalSubscriptionId>)>>,
+    > = Rc::new(RefCell::new(None));
     let disc_map = discovery_active.clone();
     let ref_map = run_refresh.clone();
     let dbus_map = dbus_sub.clone();
     pane.connect_map(move |p| {
         disc_map.set(true);
+        glib::spawn_future_local(async {
+            let _ = malus_de_common::bluetooth::ensure_default_agent_registered().await;
+        });
         ref_map(true);
 
         if dbus_map.borrow().is_none() {
@@ -425,10 +430,33 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
                 gtk4::gio::BusType::System,
                 gtk4::gio::Cancellable::NONE,
             ) {
-                let ref_sig = ref_map.clone();
-                let p_weak = p.downgrade();
                 let pending = Rc::new(RefCell::new(false));
-                let sub_id = bus.signal_subscribe(
+                let schedule_rf: Rc<dyn Fn()> = {
+                    let pend = pending.clone();
+                    let rf = ref_map.clone();
+                    let pw = p.downgrade();
+                    Rc::new(move || {
+                        if *pend.borrow() {
+                            return;
+                        }
+                        *pend.borrow_mut() = true;
+                        let pend_i = pend.clone();
+                        let rf_i = rf.clone();
+                        let pw_i = pw.clone();
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(180),
+                            move || {
+                                *pend_i.borrow_mut() = false;
+                                if pw_i.upgrade().is_some_and(|w| w.is_mapped()) {
+                                    rf_i(false);
+                                }
+                            },
+                        );
+                    })
+                };
+
+                let rf_props = schedule_rf.clone();
+                let sub_props = bus.signal_subscribe(
                     Some("org.bluez"),
                     Some("org.freedesktop.DBus.Properties"),
                     Some("PropertiesChanged"),
@@ -444,30 +472,50 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
                         else {
                             return;
                         };
-                        let relevant = (iface == "org.bluez.Adapter1" && dict.contains("Powered"))
-                            || (iface == "org.bluez.Device1" && dict.contains("Connected"));
-                        if !relevant {
-                            return;
+                        let relevant = (iface == "org.bluez.Adapter1"
+                            && (dict.contains("Powered") || dict.contains("Discovering")))
+                            || (iface == "org.bluez.Device1"
+                                && (dict.contains("Connected")
+                                    || dict.contains("Paired")
+                                    || dict.contains("Bonded")
+                                    || dict.contains("Trusted")
+                                    || dict.contains("Name")
+                                    || dict.contains("Alias")
+                                    || dict.contains("RSSI")))
+                            || (iface == "org.bluez.Battery1" && dict.contains("Percentage"));
+                        if relevant {
+                            rf_props();
                         }
-                        if *pending.borrow() {
-                            return;
-                        }
-                        *pending.borrow_mut() = true;
-                        let pend = pending.clone();
-                        let rf = ref_sig.clone();
-                        let pw = p_weak.clone();
-                        glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(180),
-                            move || {
-                                *pend.borrow_mut() = false;
-                                if pw.upgrade().is_some_and(|w| w.is_mapped()) {
-                                    rf(false);
-                                }
-                            },
-                        );
                     },
                 );
-                *dbus_map.borrow_mut() = Some((bus, sub_id));
+
+                let rf_added = schedule_rf.clone();
+                let sub_added = bus.signal_subscribe(
+                    Some("org.bluez"),
+                    Some("org.freedesktop.DBus.ObjectManager"),
+                    Some("InterfacesAdded"),
+                    None,
+                    None,
+                    gtk4::gio::DBusSignalFlags::NONE,
+                    move |_conn, _sender, _path, _iface, _signal, _params| {
+                        rf_added();
+                    },
+                );
+
+                let rf_removed = schedule_rf;
+                let sub_removed = bus.signal_subscribe(
+                    Some("org.bluez"),
+                    Some("org.freedesktop.DBus.ObjectManager"),
+                    Some("InterfacesRemoved"),
+                    None,
+                    None,
+                    gtk4::gio::DBusSignalFlags::NONE,
+                    move |_conn, _sender, _path, _iface, _signal, _params| {
+                        rf_removed();
+                    },
+                );
+
+                *dbus_map.borrow_mut() = Some((bus, vec![sub_props, sub_added, sub_removed]));
             }
         }
     });
@@ -475,8 +523,10 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
     let disc_unmap = discovery_active.clone();
     let dbus_unmap = dbus_sub;
     pane.connect_unmap(move |_| {
-        if let Some((bus, sub_id)) = dbus_unmap.borrow_mut().take() {
-            bus.signal_unsubscribe(sub_id);
+        if let Some((bus, sub_ids)) = dbus_unmap.borrow_mut().take() {
+            for sub_id in sub_ids {
+                bus.signal_unsubscribe(sub_id);
+            }
         }
         if disc_unmap.replace(false) {
             glib::spawn_future_local(async move {
@@ -682,13 +732,21 @@ fn populate_bluetooth_devices_card(
 
         let in_progress = pending_ops.borrow().contains(&dev.path);
         let subtitle_text = if in_progress {
-            if dev.connected {
+            if dev.has_audio_profile_issue {
+                t("settings_bluetooth.reconnecting_audio").to_string()
+            } else if dev.connected {
                 t("settings_bluetooth.disconnecting").to_string()
+            } else if !dev.paired {
+                t("settings_bluetooth.pairing").to_string()
             } else {
                 t("settings_bluetooth.connecting").to_string()
             }
         } else if is_my_devices {
-            format_my_device_subtitle(dev.connected, dev.battery)
+            if dev.has_audio_profile_issue {
+                t("settings_bluetooth.connected_no_audio").to_string()
+            } else {
+                format_my_device_subtitle(dev.connected, dev.battery)
+            }
         } else if let Some(rssi) = dev.rssi {
             tf(
                 "settings_bluetooth.nearby_signal_sub",
@@ -711,7 +769,7 @@ fn populate_bluetooth_devices_card(
         info_col.append(&name_lbl);
         info_col.append(&sub_lbl);
 
-        // Hacer clic en el área de texto/icono también permite conectar/desconectar directamente
+        // Hacer clic en el área de texto/icono también permite conectar/desconectar/activar audio
         let row_click_btn = Button::builder()
             .child(&info_col)
             .has_frame(false)
@@ -726,26 +784,32 @@ fn populate_bluetooth_devices_card(
             .valign(Align::Center)
             .build();
 
-        let action_label = if dev.connected {
+        let action_label = if dev.has_audio_profile_issue {
+            t("settings_bluetooth.reconnect_audio_button")
+        } else if dev.connected {
             t("settings_bluetooth.disconnect_button")
         } else {
             t("settings_bluetooth.connect_button")
         };
-        let (action_wrap, action_btn) = make_squircle_button(action_label, false, None);
+        let (action_wrap, action_btn) =
+            make_squircle_button(action_label, dev.has_audio_profile_issue, None);
         action_btn.set_sensitive(!in_progress);
-        action_wrap.set_visible(false);
+        let always_show_action = dev.has_audio_profile_issue || in_progress;
+        action_wrap.set_visible(always_show_action);
         right_controls.append(&action_wrap);
 
-        let motion = EventControllerMotion::new();
-        let wrap_enter = action_wrap.clone();
-        motion.connect_enter(move |_, _, _| {
-            wrap_enter.set_visible(true);
-        });
-        let wrap_leave = action_wrap.clone();
-        motion.connect_leave(move |_| {
-            wrap_leave.set_visible(false);
-        });
-        row_box.add_controller(motion);
+        if !always_show_action {
+            let motion = EventControllerMotion::new();
+            let wrap_enter = action_wrap.clone();
+            motion.connect_enter(move |_, _, _| {
+                wrap_enter.set_visible(true);
+            });
+            let wrap_leave = action_wrap.clone();
+            motion.connect_leave(move |_| {
+                wrap_leave.set_visible(false);
+            });
+            row_box.add_controller(motion);
+        }
 
         let trigger_toggle: Rc<dyn Fn()> = {
             let dev_c = dev.clone();
@@ -764,12 +828,14 @@ fn populate_bluetooth_devices_card(
                 let ban_done = ban_c.clone();
                 let rel_done = rel_c.clone();
                 glib::spawn_future_local(async move {
-                    let res = if d.connected {
+                    let res = if d.has_audio_profile_issue {
+                        reconnect_bt_audio_device(&d.path, &d.address).await
+                    } else if d.connected {
                         disconnect_bt_device(&d.path).await
                     } else if d.paired {
-                        connect_bt_device(&d.path).await
+                        connect_bt_device(&d.path, &d.address, d.is_audio).await
                     } else {
-                        pair_and_connect_bt_device(&d.path).await
+                        pair_and_connect_bt_device(&d.path, &d.address, d.is_audio).await
                     };
                     ops_done.borrow_mut().remove(&d.path);
                     match res {
@@ -782,7 +848,8 @@ fn populate_bluetooth_devices_card(
                             ban_done.set_visible(true);
                         }
                     }
-                    rel_done(false);
+                    // Reanudar búsqueda si fue pausada durante Pair/Connect
+                    rel_done(true);
                 });
             })
         };
@@ -951,6 +1018,14 @@ fn show_bt_device_details_dialog(
         .build();
     card.append(&detail_kv_row(t("settings_bluetooth.field_type"), &dev.device_type_label));
     card.append(&detail_kv_row(t("settings_bluetooth.field_address"), &dev.address));
+    card.append(&detail_kv_row(
+        t("settings_bluetooth.field_bonded"),
+        if dev.bonded {
+            t("settings_bluetooth.yes")
+        } else {
+            t("settings_bluetooth.no")
+        },
+    ));
     if let Some(pct) = dev.battery {
         card.append(&detail_kv_row(t("settings_bluetooth.field_battery"), &format!("{pct}%")));
     }
@@ -1026,7 +1101,9 @@ fn show_bt_device_details_dialog(
     footer.append(&spacer);
 
     let (toggle_wrap, toggle_btn) = make_squircle_button(
-        if dev.connected {
+        if dev.has_audio_profile_issue {
+            t("settings_bluetooth.reconnect_audio_button")
+        } else if dev.connected {
             t("settings_bluetooth.disconnect_button")
         } else {
             t("settings_bluetooth.connect_button")
@@ -1044,10 +1121,12 @@ fn show_bt_device_details_dialog(
         let b = ban_t.clone();
         let r = rel_t.clone();
         glib::spawn_future_local(async move {
-            let res = if d.connected {
+            let res = if d.has_audio_profile_issue {
+                reconnect_bt_audio_device(&d.path, &d.address).await
+            } else if d.connected {
                 disconnect_bt_device(&d.path).await
             } else {
-                connect_bt_device(&d.path).await
+                connect_bt_device(&d.path, &d.address, d.is_audio).await
             };
             if let Err(err) = res {
                 b.set_label(&tf(
@@ -1145,6 +1224,7 @@ pub(crate) fn resolve_bt_icon_and_type(raw_icon: &str, name: &str) -> (String, S
     }
 }
 
+#[cfg(test)]
 pub(crate) fn classify_bluetooth_devices(
     raw_devices: Vec<BtDeviceEntry>,
 ) -> (Vec<BtDeviceEntry>, Vec<BtDeviceEntry>) {
@@ -1152,10 +1232,9 @@ pub(crate) fn classify_bluetooth_devices(
     let mut nearby_devices = Vec::new();
 
     for dev in raw_devices {
-        if dev.paired || dev.connected {
+        if dev.paired || dev.bonded || dev.connected {
             my_devices.push(dev);
-        } else if dev.rssi.is_some() || (!dev.address.trim().is_empty() && dev.name != dev.address)
-        {
+        } else if dev.rssi.is_some() {
             nearby_devices.push(dev);
         }
     }
@@ -1166,337 +1245,98 @@ pub(crate) fn classify_bluetooth_devices(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     nearby_devices.sort_by(|a, b| {
-        b.rssi
-            .unwrap_or(i16::MIN)
-            .cmp(&a.rssi.unwrap_or(i16::MIN))
+        b.trusted
+            .cmp(&a.trusted)
+            .then_with(|| b.rssi.unwrap_or(i16::MIN).cmp(&a.rssi.unwrap_or(i16::MIN)))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
     (my_devices, nearby_devices)
 }
 
-type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
-
-async fn shared_system_connection() -> Option<Connection> {
-    static SYS_CONN: std::sync::OnceLock<std::sync::Mutex<Option<Connection>>> =
-        std::sync::OnceLock::new();
-    let lock = SYS_CONN.get_or_init(|| std::sync::Mutex::new(None));
-    if let Ok(guard) = lock.lock() {
-        if let Some(conn) = guard.as_ref() {
-            return Some(conn.clone());
-        }
+fn from_common_bt_device(dev: malus_de_common::bluetooth::BtDeviceInfo) -> BtDeviceEntry {
+    let (icon_name, device_type_label) = resolve_bt_icon_and_type(&dev.raw_icon, &dev.name);
+    BtDeviceEntry {
+        path: dev.path,
+        address: dev.address,
+        name: dev.name,
+        icon_name,
+        paired: dev.paired,
+        bonded: dev.bonded,
+        trusted: dev.trusted,
+        connected: dev.connected,
+        is_audio: dev.is_audio,
+        has_audio_profile_issue: dev.has_audio_profile_issue,
+        battery: dev.battery,
+        rssi: dev.rssi,
+        device_type_label,
     }
-    let conn = Connection::system().await.ok()?;
-    if let Ok(mut guard) = lock.lock() {
-        *guard = Some(conn.clone());
-    }
-    Some(conn)
 }
 
 async fn collect_bluetooth_snapshot() -> BluetoothSnapshot {
-    let conn = match shared_system_connection().await {
-        Some(c) => c,
-        None => return BluetoothSnapshot::default(),
-    };
-    let reply = match conn
-        .call_method(
-            Some("org.bluez"),
-            "/",
-            Some("org.freedesktop.DBus.ObjectManager"),
-            "GetManagedObjects",
-            &(),
-        )
-        .await
-    {
-        Ok(r) => r,
-        Err(_) => return BluetoothSnapshot::default(),
-    };
+    let snap = malus_de_common::bluetooth::collect_bluetooth_snapshot().await;
+    let adapter = snap.adapter.map(|a| BtAdapterInfo {
+        path: a.path,
+        name: a.name,
+        alias: a.alias,
+        address: a.address,
+        powered: a.powered,
+        discoverable: a.discoverable,
+        discovering: a.discovering,
+    });
+    let my_devices = snap
+        .my_devices
+        .into_iter()
+        .map(from_common_bt_device)
+        .collect();
+    let nearby_devices = snap
+        .nearby_devices
+        .into_iter()
+        .map(from_common_bt_device)
+        .collect();
 
-    let objects: ManagedObjects = match reply.body().deserialize() {
-        Ok(o) => o,
-        Err(_) => return BluetoothSnapshot::default(),
-    };
-
-    let mut adapter: Option<BtAdapterInfo> = None;
-    let mut raw_devices = Vec::new();
-
-    for (path, ifaces) in &objects {
-        if let Some(ap) = ifaces.get("org.bluez.Adapter1") {
-            let addr = ap
-                .get("Address")
-                .and_then(extract_string)
-                .unwrap_or_default();
-            let name = ap
-                .get("Name")
-                .and_then(extract_string)
-                .unwrap_or_else(|| "Bluetooth".to_string());
-            let alias = ap
-                .get("Alias")
-                .and_then(extract_string)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| name.clone());
-            let powered = ap.get("Powered").and_then(extract_bool).unwrap_or(false);
-            let discoverable = ap
-                .get("Discoverable")
-                .and_then(extract_bool)
-                .unwrap_or(false);
-            let discovering = ap
-                .get("Discovering")
-                .and_then(extract_bool)
-                .unwrap_or(false);
-            if adapter.is_none() || powered {
-                adapter = Some(BtAdapterInfo {
-                    path: path.as_str().to_string(),
-                    name,
-                    alias,
-                    address: addr,
-                    powered,
-                    discoverable,
-                    discovering,
-                });
-            }
-        }
-    }
-
-    let adapter_prefix = adapter
-        .as_ref()
-        .map(|a| format!("{}/", a.path))
-        .unwrap_or_else(|| "/org/bluez/".to_string());
-
-    for (path, ifaces) in objects {
-        let p_str = path.as_str();
-        if !p_str.starts_with(&adapter_prefix) {
-            continue;
-        }
-        if let Some(dp) = ifaces.get("org.bluez.Device1") {
-            let address = dp
-                .get("Address")
-                .and_then(extract_string)
-                .unwrap_or_default();
-            let name = dp
-                .get("Name")
-                .or_else(|| dp.get("Alias"))
-                .and_then(extract_string)
-                .unwrap_or_else(|| address.clone());
-            let paired = dp.get("Paired").and_then(extract_bool).unwrap_or(false);
-            let trusted = dp.get("Trusted").and_then(extract_bool).unwrap_or(false);
-            let connected = dp.get("Connected").and_then(extract_bool).unwrap_or(false);
-            let raw_icon = dp.get("Icon").and_then(extract_string).unwrap_or_default();
-            let (icon_name, device_type_label) = resolve_bt_icon_and_type(&raw_icon, &name);
-            let battery = ifaces
-                .get("org.bluez.Battery1")
-                .and_then(|b| b.get("Percentage").and_then(extract_u8));
-            let rssi = dp.get("RSSI").and_then(extract_i16);
-
-            raw_devices.push(BtDeviceEntry {
-                path: p_str.to_string(),
-                address,
-                name,
-                icon_name,
-                paired,
-                trusted,
-                connected,
-                battery,
-                rssi,
-                device_type_label,
-            });
-        }
-    }
-
-    let (my_devices, nearby_devices) = classify_bluetooth_devices(raw_devices);
     BluetoothSnapshot {
-        bluez_available: true,
+        bluez_available: snap.bluez_available,
         adapter,
         my_devices,
         nearby_devices,
     }
 }
 
-async fn find_first_adapter(conn: &Connection) -> Option<(String, bool, bool)> {
-    let reply = conn
-        .call_method(
-            Some("org.bluez"),
-            "/",
-            Some("org.freedesktop.DBus.ObjectManager"),
-            "GetManagedObjects",
-            &(),
-        )
-        .await
-        .ok()?;
-    let objects: ManagedObjects = reply.body().deserialize().ok()?;
-    for (path, ifaces) in objects {
-        if let Some(ap) = ifaces.get("org.bluez.Adapter1") {
-            let powered = ap.get("Powered").and_then(extract_bool).unwrap_or(false);
-            let discovering = ap
-                .get("Discovering")
-                .and_then(extract_bool)
-                .unwrap_or(false);
-            return Some((path.as_str().to_string(), powered, discovering));
-        }
-    }
-    None
-}
-
 async fn ensure_adapter_discovering(enable: bool) -> Result<(), String> {
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    let Some((adapter_path, powered, discovering)) = find_first_adapter(&conn).await else {
-        return Err(t("settings_bluetooth.err_bluez_no_adapter").to_string());
-    };
-    if !powered {
-        return Err(t("settings_bluetooth.err_adapter_powered_off").to_string());
-    }
-    // Discovery (buscar otros dispositivos) no depende de la visibilidad del
-    // equipo. Ajustar Discoverable por separado evita que un permiso o una
-    // propiedad no admitida impida llamar a StartDiscovery.
-    let _ = conn
-        .call_method(
-            Some("org.bluez"),
-            adapter_path.as_str(),
-            Some("org.freedesktop.DBus.Properties"),
-            "Set",
-            &("org.bluez.Adapter1", "Discoverable", Value::from(enable)),
-        )
-        .await;
-    if enable && !discovering {
-        conn.call_method(
-            Some("org.bluez"),
-            adapter_path.as_str(),
-            Some("org.bluez.Adapter1"),
-            "StartDiscovery",
-            &(),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    } else if !enable && discovering {
-        conn.call_method(
-            Some("org.bluez"),
-            adapter_path.as_str(),
-            Some("org.bluez.Adapter1"),
-            "StopDiscovery",
-            &(),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    malus_de_common::bluetooth::set_adapter_discovering(enable, true).await
 }
 
 async fn set_adapter_powered(adapter_path: &str, powered: bool) -> Result<(), String> {
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    conn.call_method(
-        Some("org.bluez"),
-        adapter_path,
-        Some("org.freedesktop.DBus.Properties"),
-        "Set",
-        &("org.bluez.Adapter1", "Powered", Value::from(powered)),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    malus_de_common::bluetooth::set_adapter_powered(Some(adapter_path), powered).await
 }
 
-async fn connect_bt_device(path: &str) -> Result<(), String> {
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    conn.call_method(
-        Some("org.bluez"),
-        path,
-        Some("org.bluez.Device1"),
-        "Connect",
-        &(),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(())
+async fn connect_bt_device(path: &str, address: &str, is_audio: bool) -> Result<(), String> {
+    malus_de_common::bluetooth::connect_device_and_ensure_audio(path, address, is_audio).await
+}
+
+async fn reconnect_bt_audio_device(path: &str, address: &str) -> Result<(), String> {
+    malus_de_common::bluetooth::reconnect_audio_device(path, address).await
 }
 
 async fn disconnect_bt_device(path: &str) -> Result<(), String> {
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    conn.call_method(
-        Some("org.bluez"),
-        path,
-        Some("org.bluez.Device1"),
-        "Disconnect",
-        &(),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    malus_de_common::bluetooth::disconnect_device(path).await
 }
 
 async fn set_device_trusted(path: &str, trusted: bool) -> Result<(), String> {
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    conn.call_method(
-        Some("org.bluez"),
-        path,
-        Some("org.freedesktop.DBus.Properties"),
-        "Set",
-        &("org.bluez.Device1", "Trusted", Value::from(trusted)),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    malus_de_common::bluetooth::set_device_trusted(path, trusted).await
 }
 
-async fn pair_and_connect_bt_device(path: &str) -> Result<(), String> {
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    conn.call_method(
-        Some("org.bluez"),
-        path,
-        Some("org.bluez.Device1"),
-        "Pair",
-        &(),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    let _ = set_device_trusted(path, true).await;
-    connect_bt_device(path).await
+async fn pair_and_connect_bt_device(
+    path: &str,
+    address: &str,
+    is_audio: bool,
+) -> Result<(), String> {
+    malus_de_common::bluetooth::pair_and_connect_device(path, address, is_audio).await
 }
 
 async fn remove_bt_device(path: &str) -> Result<(), String> {
-    let conn = Connection::system().await.map_err(|e| e.to_string())?;
-    let adapter_path = path
-        .rsplit_once('/')
-        .map(|(a, _)| a)
-        .unwrap_or("/org/bluez/hci0");
-    let obj_path = OwnedObjectPath::try_from(path).map_err(|e| e.to_string())?;
-    conn.call_method(
-        Some("org.bluez"),
-        adapter_path,
-        Some("org.bluez.Adapter1"),
-        "RemoveDevice",
-        &(obj_path,),
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-fn extract_string(val: &OwnedValue) -> Option<String> {
-    match &**val {
-        Value::Str(s) => Some(s.as_str().to_string()),
-        _ => None,
-    }
-}
-
-fn extract_bool(val: &OwnedValue) -> Option<bool> {
-    match &**val {
-        Value::Bool(b) => Some(*b),
-        _ => None,
-    }
-}
-
-fn extract_u8(val: &OwnedValue) -> Option<u8> {
-    match &**val {
-        Value::U8(n) => Some(*n),
-        _ => None,
-    }
-}
-
-fn extract_i16(val: &OwnedValue) -> Option<i16> {
-    match &**val {
-        Value::I16(n) => Some(*n),
-        _ => None,
-    }
+    malus_de_common::bluetooth::remove_device(path).await
 }
 
 #[cfg(test)]
@@ -1512,8 +1352,11 @@ mod tests {
                 name: "Cristian Graciano’s AirPods".into(),
                 icon_name: "audio-headset-symbolic".into(),
                 paired: true,
+                bonded: true,
                 trusted: true,
                 connected: false,
+                is_audio: true,
+                has_audio_profile_issue: false,
                 battery: None,
                 rssi: None,
                 device_type_label: "Auriculares".into(),
@@ -1524,8 +1367,11 @@ mod tests {
                 name: "Keychron K3".into(),
                 icon_name: "input-keyboard-symbolic".into(),
                 paired: true,
+                bonded: true,
                 trusted: true,
                 connected: true,
+                is_audio: false,
+                has_audio_profile_issue: false,
                 battery: Some(85),
                 rssi: None,
                 device_type_label: "Teclado".into(),
@@ -1536,8 +1382,11 @@ mod tests {
                 name: "CC:DD:EE:FF:00:11".into(),
                 icon_name: "bluetooth-active-symbolic".into(),
                 paired: false,
+                bonded: false,
                 trusted: false,
                 connected: false,
+                is_audio: false,
+                has_audio_profile_issue: false,
                 battery: None,
                 rssi: Some(-80),
                 device_type_label: "Dispositivo Bluetooth".into(),
@@ -1548,8 +1397,11 @@ mod tests {
                 name: "Sony WH-1000XM5".into(),
                 icon_name: "audio-headset-symbolic".into(),
                 paired: false,
+                bonded: false,
                 trusted: false,
                 connected: false,
+                is_audio: true,
+                has_audio_profile_issue: false,
                 battery: None,
                 rssi: Some(-52),
                 device_type_label: "Auriculares".into(),

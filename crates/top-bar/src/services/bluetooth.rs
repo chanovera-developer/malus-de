@@ -1,262 +1,98 @@
-use std::collections::HashMap;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
-use zbus::Connection;
+//! Servicio Bluetooth de la barra superior y Centro de Control de Malus DE.
+//!
+//! Delega la comunicación D-Bus con BlueZ (`org.bluez`), el agente persistente
+//! `org.bluez.Agent1` y la activación de perfiles A2DP/PipeWire en `malus_de_common::bluetooth`.
 
-#[derive(Clone, Debug)]
-pub struct BtDeviceInfo {
-    pub path: String,
-    pub address: String,
-    pub name: String,
-    pub connected: bool,
-    pub icon_name: String,
-    pub battery: Option<u8>,
-}
+pub use malus_de_common::bluetooth::{BluetoothSnapshot, BtAdapterInfo, BtDeviceInfo};
 
 pub struct BluetoothService;
 
 impl BluetoothService {
-    /// Consulta si el adaptador Bluetooth está encendido vía D-Bus
+    /// Registra el agente D-Bus `org.bluez.Agent1` de Malus DE para toda la sesión.
+    pub async fn ensure_agent_registered() {
+        if let Err(err) = malus_de_common::bluetooth::ensure_default_agent_registered().await {
+            tracing::warn!("🔵 [TopBar BT] No se pudo registrar el agente BlueZ: {err}");
+        }
+    }
+
+    /// Obtiene el estado completo del adaptador, dispositivos vinculados y cercanos.
+    pub async fn get_snapshot() -> BluetoothSnapshot {
+        malus_de_common::bluetooth::collect_bluetooth_snapshot().await
+    }
+
+    /// Consulta si el adaptador Bluetooth está encendido vía D-Bus.
     pub async fn is_powered() -> bool {
-        if let Ok(conn) = Connection::system().await {
-            let adapter = Self::find_adapter(&conn).await;
-            if let Ok(reply) = conn
-                .call_method(
-                    Some("org.bluez"),
-                    adapter.as_str(),
-                    Some("org.freedesktop.DBus.Properties"),
-                    "Get",
-                    &("org.bluez.Adapter1", "Powered"),
-                )
-                .await
-            {
-                if let Ok(val) = reply.body().deserialize::<OwnedValue>() {
-                    if let Some(powered) = extract_bool(&val) {
-                        return powered;
-                    }
-                }
-            }
-        }
-        false
+        Self::get_snapshot()
+            .await
+            .adapter
+            .is_some_and(|a| a.powered)
     }
 
-    /// Enciende o apaga el adaptador Bluetooth vía D-Bus
+    /// Enciende o apaga el adaptador Bluetooth vía D-Bus.
     pub async fn set_powered(powered: bool) -> bool {
-        if let Ok(conn) = Connection::system().await {
-            let adapter = Self::find_adapter(&conn).await;
-            let res = conn
-                .call_method(
-                    Some("org.bluez"),
-                    adapter.as_str(),
-                    Some("org.freedesktop.DBus.Properties"),
-                    "Set",
-                    &("org.bluez.Adapter1", "Powered", Value::from(powered)),
-                )
-                .await;
-            return res.is_ok();
-        }
-        false
+        malus_de_common::bluetooth::set_adapter_powered(None, powered)
+            .await
+            .is_ok()
     }
 
-    /// Obtiene el nombre del primer dispositivo conectado (para el subtítulo del tile)
+    /// Inicia o detiene el escaneo de dispositivos cercanos.
+    pub async fn set_discovering(enable: bool) -> Result<(), String> {
+        malus_de_common::bluetooth::set_adapter_discovering(enable, false).await
+    }
+
+    /// Obtiene el nombre del primer dispositivo conectado (para el subtítulo del tile).
     pub async fn get_active_device_name() -> Option<String> {
-        let devices = Self::get_paired_devices().await;
-        for dev in devices {
-            if dev.connected && !dev.name.is_empty() {
-                return Some(dev.name);
-            }
-        }
-        None
+        let snap = Self::get_snapshot().await;
+        snap.my_devices
+            .into_iter()
+            .find(|d| d.connected && !d.name.is_empty())
+            .map(|d| d.name)
     }
 
-    /// Obtiene la lista completa de dispositivos emparejados usando ObjectManager
+    /// Obtiene la lista de dispositivos emparejados/conectados.
     pub async fn get_paired_devices() -> Vec<BtDeviceInfo> {
-        let conn = match Connection::system().await {
-            Ok(c) => c,
-            Err(_) => return Vec::new(),
-        };
+        Self::get_snapshot().await.my_devices
+    }
 
-        let reply = match conn
-            .call_method(
-                Some("org.bluez"),
-                "/",
-                Some("org.freedesktop.DBus.ObjectManager"),
-                "GetManagedObjects",
-                &(),
-            )
-            .await
-        {
-            Ok(r) => r,
-            Err(_) => return Vec::new(),
-        };
-
-        type ManagedObjects =
-            HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
-
-        let objects: ManagedObjects = match reply.body().deserialize() {
-            Ok(o) => o,
-            Err(_) => return Vec::new(),
-        };
-
-        let mut devices = Vec::new();
-
-        for (path, ifaces) in objects {
-            if let Some(dev_props) = ifaces.get("org.bluez.Device1") {
-                let paired = dev_props
-                    .get("Paired")
-                    .and_then(extract_bool)
-                    .unwrap_or(false);
-
-                if !paired {
-                    continue;
-                }
-
-                let address = dev_props
-                    .get("Address")
-                    .and_then(extract_string)
-                    .unwrap_or_default();
-
-                let name = dev_props
-                    .get("Name")
-                    .or_else(|| dev_props.get("Alias"))
-                    .and_then(extract_string)
-                    .unwrap_or_else(|| address.clone());
-
-                let connected = dev_props
-                    .get("Connected")
-                    .and_then(extract_bool)
-                    .unwrap_or(false);
-
-                let raw_icon = dev_props
-                    .get("Icon")
-                    .and_then(extract_string)
-                    .unwrap_or_default();
-
-                let icon_name = Self::resolve_icon(&raw_icon, &name);
-
-                let battery = ifaces
-                    .get("org.bluez.Battery1")
-                    .and_then(|bat_props| bat_props.get("Percentage").and_then(extract_u8));
-
-                devices.push(BtDeviceInfo {
-                    path: path.as_str().to_string(),
-                    address,
-                    name,
-                    connected,
-                    icon_name,
-                    battery,
-                });
-            }
+    /// Devuelve los dispositivos Bluetooth de audio vinculados (o conectados sin perfil de audio)
+    /// que todavía no aparecen como un sink PipeWire activo, para mostrarlos en el menú de Sonido.
+    pub async fn get_linked_audio_devices_without_sink() -> Vec<BtDeviceInfo> {
+        let snap = Self::get_snapshot().await;
+        if !snap.adapter.as_ref().is_some_and(|a| a.powered) {
+            return Vec::new();
         }
-
-        devices.sort_by(|a, b| b.connected.cmp(&a.connected));
-        devices
+        snap.my_devices
+            .into_iter()
+            .filter(|d| d.is_audio && d.audio_sink_name.is_none())
+            .collect()
     }
 
-    /// Conecta un dispositivo vía D-Bus
-    pub async fn connect_device(path: &str) -> bool {
-        if let Ok(conn) = Connection::system().await {
-            let res = conn
-                .call_method(
-                    Some("org.bluez"),
-                    path,
-                    Some("org.bluez.Device1"),
-                    "Connect",
-                    &(),
-                )
-                .await;
-            return res.is_ok();
-        }
-        false
+    /// Conecta un dispositivo ya emparejado, lo marca como confiable y activa audio A2DP si aplica.
+    pub async fn connect_device(path: &str, address: &str, is_audio: bool) -> Result<(), String> {
+        malus_de_common::bluetooth::connect_device_and_ensure_audio(path, address, is_audio).await
     }
 
-    /// Desconecta un dispositivo vía D-Bus
-    pub async fn disconnect_device(path: &str) -> bool {
-        if let Ok(conn) = Connection::system().await {
-            let res = conn
-                .call_method(
-                    Some("org.bluez"),
-                    path,
-                    Some("org.bluez.Device1"),
-                    "Disconnect",
-                    &(),
-                )
-                .await;
-            return res.is_ok();
-        }
-        false
+    /// Empareja, confía y conecta un dispositivo cercano desde la barra de menús o Centro de Control.
+    pub async fn pair_and_connect_device(
+        path: &str,
+        address: &str,
+        is_audio: bool,
+    ) -> Result<(), String> {
+        malus_de_common::bluetooth::pair_and_connect_device(path, address, is_audio).await
     }
 
-    fn resolve_icon(raw_icon: &str, name: &str) -> String {
-        if raw_icon.contains("audio-headset") || raw_icon.contains("audio-card") {
-            "audio-headset-symbolic".to_string()
-        } else if raw_icon.contains("input-keyboard") {
-            "input-keyboard-symbolic".to_string()
-        } else if raw_icon.contains("input-mouse") {
-            "input-mouse-symbolic".to_string()
-        } else if raw_icon.contains("phone") {
-            "phone-symbolic".to_string()
-        } else {
-            let n = name.to_lowercase();
-            if n.contains("buds")
-                || n.contains("headset")
-                || n.contains("space one")
-                || n.contains("airpods")
-                || n.contains("soundcore")
-            {
-                "audio-headset-symbolic".to_string()
-            } else if n.contains("keyboard") || n.contains("teclado") {
-                "input-keyboard-symbolic".to_string()
-            } else if n.contains("mouse") || n.contains("raton") || n.contains("ratón") {
-                "input-mouse-symbolic".to_string()
-            } else {
-                "bluetooth-active-symbolic".to_string()
-            }
-        }
+    /// Recupera el audio de un dispositivo conectado «en apariencia pero sin audio».
+    pub async fn reconnect_audio_device(path: &str, address: &str) -> Result<(), String> {
+        malus_de_common::bluetooth::reconnect_audio_device(path, address).await
     }
 
-    async fn find_adapter(conn: &Connection) -> String {
-        type ManagedObjects =
-            HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
-
-        if let Ok(reply) = conn
-            .call_method(
-                Some("org.bluez"),
-                "/",
-                Some("org.freedesktop.DBus.ObjectManager"),
-                "GetManagedObjects",
-                &(),
-            )
-            .await
-        {
-            if let Ok(objects) = reply.body().deserialize::<ManagedObjects>() {
-                for (path, ifaces) in objects {
-                    if ifaces.contains_key("org.bluez.Adapter1") {
-                        return path.as_str().to_string();
-                    }
-                }
-            }
-        }
-        "/org/bluez/hci0".to_string()
+    /// Asegura que un dispositivo de audio recién reconectado tenga perfil A2DP y salida activa.
+    pub async fn ensure_bt_audio_ready(path: &str, address: &str) -> Option<String> {
+        malus_de_common::bluetooth::ensure_bt_audio_ready(path, address).await
     }
-}
 
-fn extract_string(val: &OwnedValue) -> Option<String> {
-    match &**val {
-        Value::Str(s) => Some(s.as_str().to_string()),
-        _ => None,
-    }
-}
-
-fn extract_bool(val: &OwnedValue) -> Option<bool> {
-    match &**val {
-        Value::Bool(b) => Some(*b),
-        _ => None,
-    }
-}
-
-fn extract_u8(val: &OwnedValue) -> Option<u8> {
-    match &**val {
-        Value::U8(u) => Some(*u),
-        _ => None,
+    /// Desconecta un dispositivo vía D-Bus.
+    pub async fn disconnect_device(path: &str) -> Result<(), String> {
+        malus_de_common::bluetooth::disconnect_device(path).await
     }
 }

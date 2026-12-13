@@ -4745,6 +4745,10 @@ fn create_bt_subview(
         glib::Propagation::Proceed
     });
 
+    // Activar búsqueda ligera y refresco automático mientras la subvista "bluetooth" esté visible
+    let discovery_owned = Rc::new(std::cell::Cell::new(false));
+    let bt_poll_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+
     let cb_clone = content_box.clone();
     let sw_clone = bt_switch.clone();
     let is_upd_clone = is_updating_switch.clone();
@@ -4767,6 +4771,73 @@ fn create_bt_subview(
         );
     });
 
+    {
+        let disc_nav = discovery_owned.clone();
+        let timer_nav = bt_poll_timer.clone();
+        let rf_nav = refresh_closure.clone();
+        let pop_weak = popover.downgrade();
+        let st_weak = stack.downgrade();
+        stack.connect_visible_child_name_notify(move |st| {
+            if st.visible_child_name().as_deref() == Some("bluetooth") {
+                let disc_i = disc_nav.clone();
+                let rf_i = rf_nav.clone();
+                glib::MainContext::default().spawn_local(async move {
+                    if BluetoothService::is_powered().await
+                        && BluetoothService::set_discovering(true).await.is_ok()
+                    {
+                        disc_i.set(true);
+                    }
+                    rf_i();
+                });
+
+                if timer_nav.borrow().is_none() {
+                    let pw = pop_weak.clone();
+                    let sw = st_weak.clone();
+                    let rf_t = rf_nav.clone();
+                    let slot = timer_nav.clone();
+                    let id = glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+                        let visible = pw.upgrade().is_some_and(|p| p.is_visible())
+                            && sw
+                                .upgrade()
+                                .and_then(|s| s.visible_child_name())
+                                .as_deref()
+                                == Some("bluetooth");
+                        if visible {
+                            rf_t();
+                            glib::ControlFlow::Continue
+                        } else {
+                            let _ = slot.borrow_mut().take();
+                            glib::ControlFlow::Break
+                        }
+                    });
+                    *timer_nav.borrow_mut() = Some(id);
+                }
+            } else {
+                if let Some(id) = timer_nav.borrow_mut().take() {
+                    id.remove();
+                }
+                if disc_nav.replace(false) {
+                    glib::MainContext::default().spawn_local(async {
+                        let _ = BluetoothService::set_discovering(false).await;
+                    });
+                }
+            }
+        });
+
+        let disc_hide = discovery_owned.clone();
+        let timer_hide = bt_poll_timer.clone();
+        popover.connect_hide(move |_| {
+            if let Some(id) = timer_hide.borrow_mut().take() {
+                id.remove();
+            }
+            if disc_hide.replace(false) {
+                glib::MainContext::default().spawn_local(async {
+                    let _ = BluetoothService::set_discovering(false).await;
+                });
+            }
+        });
+    }
+
     (view_box, refresh_closure)
 }
 
@@ -4780,27 +4851,25 @@ fn trigger_bt_scan(
     stack: &Stack,
     popover: &Window,
 ) {
-    while let Some(child) = content_box.first_child() {
-        content_box.remove(&child);
+    if content_box.first_child().is_none() {
+        let loading_box = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(8)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .margin_top(30)
+            .margin_bottom(30)
+            .build();
+
+        let spinner = Spinner::builder().spinning(true).build();
+        let lbl = Label::builder()
+            .label(t("control_center.bt_scanning"))
+            .css_classes(["cc-empty-label"])
+            .build();
+        loading_box.append(&spinner);
+        loading_box.append(&lbl);
+        content_box.append(&loading_box);
     }
-
-    let loading_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .margin_top(30)
-        .margin_bottom(30)
-        .build();
-
-    let spinner = Spinner::builder().spinning(true).build();
-    let lbl = Label::builder()
-        .label(t("control_center.bt_scanning"))
-        .css_classes(["cc-empty-label"])
-        .build();
-    loading_box.append(&spinner);
-    loading_box.append(&lbl);
-    content_box.append(&loading_box);
 
     let cb_clone = content_box.clone();
     let sw_clone = bt_switch.clone();
@@ -4812,8 +4881,9 @@ fn trigger_bt_scan(
     let po_clone = popover.clone();
 
     glib::MainContext::default().spawn_local(async move {
-        let powered = BluetoothService::is_powered().await;
-        let devices = BluetoothService::get_paired_devices().await;
+        let snap = BluetoothService::get_snapshot().await;
+        let powered = snap.adapter.as_ref().is_some_and(|a| a.powered);
+        let discovering = snap.adapter.as_ref().is_some_and(|a| a.discovering);
 
         *is_upd_clone.borrow_mut() = true;
         sw_clone.set_state(powered);
@@ -4824,7 +4894,9 @@ fn trigger_bt_scan(
         populate_bt_list(
             &cb_clone,
             powered,
-            devices,
+            discovering,
+            snap.my_devices,
+            snap.nearby_devices,
             &sw_clone,
             &is_upd_clone,
             &mb_clone,
@@ -4836,10 +4908,13 @@ fn trigger_bt_scan(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn populate_bt_list(
     content_box: &GtkBox,
     enabled: bool,
+    discovering: bool,
     devices: Vec<BtDeviceInfo>,
+    nearby_devices: Vec<BtDeviceInfo>,
     bt_switch: &Switch,
     is_upd_sw: &Rc<RefCell<bool>>,
     m_btn: &Button,
@@ -4895,14 +4970,183 @@ fn populate_bt_list(
     let st_ref = stack.clone();
     let po_ref = popover.clone();
     refresh_btn.connect_clicked(move |_| {
-        trigger_bt_scan(
-            &cb_ref, &sw_ref, &upd_ref, &mb_ref, &mi_ref, &ms_ref, &st_ref, &po_ref,
-        );
+        let cb_i = cb_ref.clone();
+        let sw_i = sw_ref.clone();
+        let upd_i = upd_ref.clone();
+        let mb_i = mb_ref.clone();
+        let mi_i = mi_ref.clone();
+        let ms_i = ms_ref.clone();
+        let st_i = st_ref.clone();
+        let po_i = po_ref.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let _ = BluetoothService::set_discovering(true).await;
+            trigger_bt_scan(&cb_i, &sw_i, &upd_i, &mb_i, &mi_i, &ms_i, &st_i, &po_i);
+        });
     });
 
     header_box.append(&dev_lbl);
     header_box.append(&refresh_btn);
     content_box.append(&header_box);
+
+    let make_cc_bt_row = |dev: BtDeviceInfo, is_nearby: bool| -> Button {
+        let row_btn = Button::builder()
+            .css_classes(["sound-menu-device-row"])
+            .has_frame(false)
+            .halign(Align::Fill)
+            .hexpand(true)
+            .build();
+
+        let row_content = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .halign(Align::Fill)
+            .valign(Align::Center)
+            .hexpand(true)
+            .vexpand(false)
+            .spacing(8)
+            .build();
+
+        let circle = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .width_request(24)
+            .height_request(24)
+            .halign(Align::Start)
+            .valign(Align::Center)
+            .hexpand(false)
+            .vexpand(false)
+            .css_classes(if dev.connected && !dev.has_audio_profile_issue {
+                ["sound-menu-device-circle", "sound-menu-device-circle-active"].as_slice()
+            } else {
+                ["sound-menu-device-circle"].as_slice()
+            })
+            .build();
+        let dev_icon = Image::builder()
+            .icon_name(&dev.icon_name)
+            .pixel_size(13)
+            .width_request(24)
+            .height_request(24)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .hexpand(false)
+            .vexpand(false)
+            .build();
+        circle.append(&dev_icon);
+
+        let name_lbl = Label::builder()
+            .label(&dev.name)
+            .css_classes(["cc-item-title"])
+            .xalign(0.0)
+            .halign(Align::Start)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+
+        row_content.append(&circle);
+        row_content.append(&name_lbl);
+
+        let status_lbl_opt: Option<Label> = if dev.has_audio_profile_issue {
+            let lbl = Label::builder()
+                .label(t("tray.bluetooth_no_audio"))
+                .css_classes(["cc-item-subtitle"])
+                .xalign(1.0)
+                .halign(Align::End)
+                .hexpand(false)
+                .valign(Align::Center)
+                .build();
+            row_content.append(&lbl);
+            Some(lbl)
+        } else if dev.connected {
+            if let Some(bat) = dev.battery {
+                let bat_lbl = Label::builder()
+                    .label(format!("{}%", bat))
+                    .css_classes(["cc-item-subtitle"])
+                    .xalign(1.0)
+                    .halign(Align::End)
+                    .hexpand(false)
+                    .valign(Align::Center)
+                    .build();
+                row_content.append(&bat_lbl);
+            }
+            let check_icon = Image::builder()
+                .icon_name("object-select-symbolic")
+                .css_classes(["cc-item-check"])
+                .pixel_size(14)
+                .hexpand(false)
+                .halign(Align::End)
+                .build();
+            row_content.append(&check_icon);
+            None
+        } else if is_nearby {
+            let lbl = Label::builder()
+                .label(t("tray.bluetooth_connect_short"))
+                .css_classes(["cc-item-subtitle"])
+                .xalign(1.0)
+                .halign(Align::End)
+                .hexpand(false)
+                .valign(Align::Center)
+                .build();
+            row_content.append(&lbl);
+            Some(lbl)
+        } else {
+            None
+        };
+
+        row_btn.set_child(Some(&row_content));
+        crate::ui::system_menu::attach_tray_squircle_button(&row_btn, false, false, 2, 6);
+
+        let dev_c = dev.clone();
+        let cb_c = content_box.clone();
+        let sw_c = bt_switch.clone();
+        let upd_c = is_upd_sw.clone();
+        let mb_c = m_btn.clone();
+        let mi_c = m_ico.clone();
+        let ms_c = m_sub.clone();
+        let st_c = stack.clone();
+        let po_c = popover.clone();
+        let btn_c = row_btn.clone();
+
+        row_btn.connect_clicked(move |_| {
+            btn_c.set_sensitive(false);
+            if let Some(ref lbl) = status_lbl_opt {
+                lbl.set_label(if is_nearby {
+                    t("tray.bluetooth_pairing")
+                } else {
+                    t("tray.bluetooth_connecting")
+                });
+            }
+            let d = dev_c.clone();
+            let cb_inner = cb_c.clone();
+            let sw_inner = sw_c.clone();
+            let upd_inner = upd_c.clone();
+            let mb_inner = mb_c.clone();
+            let mi_inner = mi_c.clone();
+            let ms_inner = ms_c.clone();
+            let st_inner = st_c.clone();
+            let po_inner = po_c.clone();
+
+            glib::MainContext::default().spawn_local(async move {
+                if is_nearby || !d.paired {
+                    let _ = BluetoothService::pair_and_connect_device(
+                        &d.path, &d.address, d.is_audio,
+                    )
+                    .await;
+                } else if d.has_audio_profile_issue {
+                    let _ = BluetoothService::reconnect_audio_device(&d.path, &d.address).await;
+                } else if d.connected {
+                    let _ = BluetoothService::disconnect_device(&d.path).await;
+                } else {
+                    let _ =
+                        BluetoothService::connect_device(&d.path, &d.address, d.is_audio).await;
+                }
+                super::status_tray::refresh_volume_tray();
+                trigger_bt_scan(
+                    &cb_inner, &sw_inner, &upd_inner, &mb_inner, &mi_inner, &ms_inner,
+                    &st_inner, &po_inner,
+                );
+            });
+        });
+
+        row_btn
+    };
 
     if devices.is_empty() {
         let empty_lbl = Label::builder()
@@ -4913,121 +5157,46 @@ fn populate_bt_list(
         content_box.append(&empty_lbl);
     } else {
         for dev in devices {
-            let row_btn = Button::builder()
-                .css_classes(["sound-menu-device-row"])
-                .has_frame(false)
-                .halign(Align::Fill)
-                .hexpand(true)
-                .build();
+            content_box.append(&make_cc_bt_row(dev, false));
+        }
+    }
 
-            let row_content = GtkBox::builder()
+    let visible_nearby: Vec<BtDeviceInfo> = nearby_devices
+        .into_iter()
+        .filter(|d| d.rssi.is_some() && !d.name.trim().is_empty() && d.name != d.address)
+        .take(8)
+        .collect();
+
+    if !visible_nearby.is_empty() || discovering {
+        content_box.append(
+            &Separator::builder()
                 .orientation(Orientation::Horizontal)
-                .halign(Align::Fill)
-                .valign(Align::Center)
-                .hexpand(true)
-                .vexpand(false)
-                .spacing(8)
-                .build();
-
-            let circle = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .width_request(24)
-                .height_request(24)
-                .halign(Align::Start)
-                .valign(Align::Center)
-                .hexpand(false)
-                .vexpand(false)
-                .css_classes(if dev.connected {
-                    ["sound-menu-device-circle", "sound-menu-device-circle-active"].as_slice()
-                } else {
-                    ["sound-menu-device-circle"].as_slice()
-                })
-                .build();
-            let dev_icon = Image::builder()
-                .icon_name(&dev.icon_name)
-                .pixel_size(13)
-                .width_request(24)
-                .height_request(24)
-                .halign(Align::Center)
-                .valign(Align::Center)
-                .hexpand(false)
-                .vexpand(false)
-                .build();
-            circle.append(&dev_icon);
-
-            let name_lbl = Label::builder()
-                .label(&dev.name)
-                .css_classes(["cc-item-title"])
+                .css_classes(["sound-menu-sep"])
+                .margin_top(2)
+                .build(),
+        );
+        content_box.append(
+            &Label::builder()
+                .label(t("control_center.bt_section_nearby"))
+                .css_classes(["cc-section-label"])
                 .xalign(0.0)
                 .halign(Align::Start)
-                .hexpand(true)
-                .ellipsize(gtk4::pango::EllipsizeMode::End)
-                .build();
-
-            row_content.append(&circle);
-            row_content.append(&name_lbl);
-
-            if dev.connected {
-                if let Some(bat) = dev.battery {
-                    let bat_lbl = Label::builder()
-                        .label(format!("{}%", bat))
-                        .css_classes(["cc-item-subtitle"])
-                        .xalign(1.0)
-                        .halign(Align::End)
-                        .hexpand(false)
-                        .valign(Align::Center)
-                        .build();
-                    row_content.append(&bat_lbl);
-                }
-                let check_icon = Image::builder()
-                    .icon_name("object-select-symbolic")
-                    .css_classes(["cc-item-check"])
-                    .pixel_size(14)
-                    .hexpand(false)
-                    .halign(Align::End)
-                    .build();
-                row_content.append(&check_icon);
+                .margin_start(4)
+                .build(),
+        );
+        if visible_nearby.is_empty() {
+            content_box.append(
+                &Label::builder()
+                    .label(t("tray.bluetooth_searching"))
+                    .css_classes(["cc-empty-label"])
+                    .halign(Align::Start)
+                    .margin_start(4)
+                    .build(),
+            );
+        } else {
+            for dev in visible_nearby {
+                content_box.append(&make_cc_bt_row(dev, true));
             }
-
-            row_btn.set_child(Some(&row_content));
-            crate::ui::system_menu::attach_tray_squircle_button(&row_btn, false, false, 2, 6);
-
-            let path = dev.path.clone();
-            let is_connected = dev.connected;
-            let cb_c = content_box.clone();
-            let sw_c = bt_switch.clone();
-            let upd_c = is_upd_sw.clone();
-            let mb_c = m_btn.clone();
-            let mi_c = m_ico.clone();
-            let ms_c = m_sub.clone();
-            let st_c = stack.clone();
-            let po_c = popover.clone();
-
-            row_btn.connect_clicked(move |_| {
-                let p = path.clone();
-                let cb_inner = cb_c.clone();
-                let sw_inner = sw_c.clone();
-                let upd_inner = upd_c.clone();
-                let mb_inner = mb_c.clone();
-                let mi_inner = mi_c.clone();
-                let ms_inner = ms_c.clone();
-                let st_inner = st_c.clone();
-                let po_inner = po_c.clone();
-
-                glib::MainContext::default().spawn_local(async move {
-                    if is_connected {
-                        BluetoothService::disconnect_device(&p).await;
-                    } else {
-                        BluetoothService::connect_device(&p).await;
-                    }
-                    trigger_bt_scan(
-                        &cb_inner, &sw_inner, &upd_inner, &mb_inner, &mi_inner, &ms_inner,
-                        &st_inner, &po_inner,
-                    );
-                });
-            });
-
-            content_box.append(&row_btn);
         }
     }
 }
@@ -5180,10 +5349,12 @@ fn create_sound_subview(
             let rf_i = rf_h.clone();
             glib::MainContext::default().spawn_local(async move {
                 let devices = AudioService::list_output_devices().await;
+                let linked_bt = BluetoothService::get_linked_audio_devices_without_sink().await;
                 let streams = AudioService::list_app_streams().await;
                 populate_sound_subview_content(
                     &cb_i,
                     &devices,
+                    &linked_bt,
                     &streams,
                     &sc_i,
                     &pc_i,
@@ -5284,6 +5455,7 @@ fn create_sound_subview(
 fn populate_sound_subview_content(
     content_box: &GtkBox,
     devices: &[crate::services::audio::AudioOutputDevice],
+    linked_bt: &[BtDeviceInfo],
     streams: &[crate::services::audio::AppAudioStream],
     main_vol_scale: &Scale,
     main_vol_pct: &Label,
@@ -5367,6 +5539,16 @@ fn populate_sound_subview_content(
 
         row_content.append(&circle);
         row_content.append(&name_lbl);
+        if dev.is_default {
+            let check = Image::builder()
+                .icon_name("object-select-symbolic")
+                .css_classes(["cc-item-check"])
+                .pixel_size(13)
+                .hexpand(false)
+                .halign(Align::End)
+                .build();
+            row_content.append(&check);
+        }
         row_btn.set_child(Some(&row_content));
         crate::ui::system_menu::attach_tray_squircle_button(&row_btn, false, false, 2, 6);
 
@@ -5405,10 +5587,143 @@ fn populate_sound_subview_content(
                 *lk_i.borrow_mut() = false;
                 super::status_tray::refresh_volume_tray();
                 let updated_devs = AudioService::list_output_devices().await;
+                let updated_bt = BluetoothService::get_linked_audio_devices_without_sink().await;
                 let updated_streams = AudioService::list_app_streams().await;
                 populate_sound_subview_content(
                     &cb_i,
                     &updated_devs,
+                    &updated_bt,
+                    &updated_streams,
+                    &sc_i,
+                    &pc_i,
+                    &ic_i,
+                    &lk_i,
+                    &lw_i,
+                    &rf_i,
+                );
+            });
+        });
+
+        outputs_box.append(&row_btn);
+    }
+
+    // Dispositivos Bluetooth de audio vinculados (desconectados o sin perfil A2DP activo)
+    for bt in linked_bt {
+        let row_btn = Button::builder()
+            .css_classes(["sound-menu-device-row"])
+            .has_frame(false)
+            .halign(Align::Fill)
+            .hexpand(true)
+            .build();
+
+        let row_content = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .halign(Align::Fill)
+            .valign(Align::Center)
+            .hexpand(true)
+            .vexpand(false)
+            .spacing(8)
+            .build();
+
+        let circle = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .width_request(24)
+            .height_request(24)
+            .halign(Align::Start)
+            .valign(Align::Center)
+            .hexpand(false)
+            .vexpand(false)
+            .css_classes(["sound-menu-device-circle"])
+            .build();
+        let dev_icon = Image::builder()
+            .icon_name(&bt.icon_name)
+            .pixel_size(13)
+            .width_request(24)
+            .height_request(24)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .hexpand(false)
+            .vexpand(false)
+            .build();
+        circle.append(&dev_icon);
+
+        let name_lbl = Label::builder()
+            .label(&bt.name)
+            .css_classes(["sound-menu-device-name"])
+            .xalign(0.0)
+            .halign(Align::Start)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+
+        let status_lbl = Label::builder()
+            .label(if bt.has_audio_profile_issue {
+                t("tray.sound_bt_activate_audio")
+            } else {
+                t("tray.sound_bt_connect")
+            })
+            .css_classes(["cc-item-subtitle"])
+            .xalign(1.0)
+            .halign(Align::End)
+            .hexpand(false)
+            .valign(Align::Center)
+            .build();
+
+        row_content.append(&circle);
+        row_content.append(&name_lbl);
+        row_content.append(&status_lbl);
+        row_btn.set_child(Some(&row_content));
+        crate::ui::system_menu::attach_tray_squircle_button(&row_btn, false, false, 2, 6);
+
+        let bt_c = bt.clone();
+        let cb = content_box.clone();
+        let sc = main_vol_scale.clone();
+        let pc = main_vol_pct.clone();
+        let ic = main_vol_icon.clone();
+        let lk = main_vol_lock.clone();
+        let lw = last_local_write.clone();
+        let rf_h = refresh_holder.clone();
+        let st_c = status_lbl.clone();
+        let btn_c = row_btn.clone();
+        row_btn.connect_clicked(move |_| {
+            btn_c.set_sensitive(false);
+            st_c.set_label(t("tray.sound_bt_connecting"));
+            let d = bt_c.clone();
+            let cb_i = cb.clone();
+            let sc_i = sc.clone();
+            let pc_i = pc.clone();
+            let ic_i = ic.clone();
+            let lk_i = lk.clone();
+            let lw_i = lw.clone();
+            let rf_i = rf_h.clone();
+            glib::MainContext::default().spawn_local(async move {
+                if d.has_audio_profile_issue {
+                    let _ = BluetoothService::reconnect_audio_device(&d.path, &d.address).await;
+                } else {
+                    let _ = BluetoothService::connect_device(&d.path, &d.address, true).await;
+                }
+                let (vol, muted) = AudioService::get_volume().await;
+                *lk_i.borrow_mut() = true;
+                sc_i.set_value(if muted { 0.0 } else { vol });
+                pc_i.set_label(&format!("{}%", if muted { 0 } else { vol.round() as i32 }));
+                ic_i.set_icon_name(Some(if muted || vol < 1.0 {
+                    "audio-volume-muted-symbolic"
+                } else if vol < 40.0 {
+                    "audio-volume-low-symbolic"
+                } else if vol < 75.0 {
+                    "audio-volume-medium-symbolic"
+                } else {
+                    "audio-volume-high-symbolic"
+                }));
+                *lk_i.borrow_mut() = false;
+                super::status_tray::refresh_volume_tray();
+                let updated_devs = AudioService::list_output_devices().await;
+                let updated_bt = BluetoothService::get_linked_audio_devices_without_sink().await;
+                let updated_streams = AudioService::list_app_streams().await;
+                populate_sound_subview_content(
+                    &cb_i,
+                    &updated_devs,
+                    &updated_bt,
                     &updated_streams,
                     &sc_i,
                     &pc_i,
