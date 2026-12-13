@@ -10,8 +10,8 @@
 #   2. Clona (o reutiliza) el repositorio y compila en perfil Release.
 #   3. Instala binarios y registra la sesión "Malus DE" (/usr/share/wayland-sessions).
 #   4. Detecta el gestor de inicio de sesión (GDM, SDDM, LightDM, LXDM, greetd, Ly...).
-#      Si no hay ninguno (distro solo-terminal) ofrece: arrancar desde la TTY,
-#      autoinicio en TTY1 o instalar un gestor de inicio gráfico.
+#      Si no hay ninguno (distro solo-terminal) instala por defecto el gestor gráfico
+#      nativo de Malus DE (greetd + malus-greeter), u ofrece TTY / otros gestores.
 # ==============================================================================
 set -euo pipefail
 
@@ -31,12 +31,12 @@ Uso: automate-install.sh [opciones]
   --branch RAMA     Rama de Git (por defecto: main)
   --skip-build      Omitir `cargo build` si ya está compilado
   --tty-autostart   Sin gestor de login: iniciar Malus DE automáticamente en TTY1
-  --dm NOMBRE       Sin gestor de login: instalar gdm | sddm | lightdm | greetd
-  -y, --yes         No preguntar (sin gestor de login: solo mostrar cómo arrancar)
+  --dm NOMBRE       Instalar gestor de login: malus (nativo) | greetd | sddm | lightdm | gdm | tuigreet
+  -y, --yes         No preguntar (en modo CLI instala Malus DE Greeter por defecto)
   -h, --help        Mostrar esta ayuda
 
 Uso por tubería con opciones:
-  curl -fsSL <url>/automate-install.sh | bash -s -- --dm sddm
+  curl -fsSL <url>/automate-install.sh | bash -s -- --dm malus
 EOF
 }
 
@@ -122,6 +122,7 @@ PKGS_FEDORA=(
     power-profiles-daemon gvfs udisks2 libcanberra-gtk3
     polkit mate-polkit gnome-keyring gnome-keyring-pam libsecret
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam
+    qt5-qtwayland qt6-qtwayland
     ptyxis tesseract tesseract-langpack-spa
     rust cargo gcc clang pkgconf-pkg-config git curl
     gtk4-devel libadwaita-devel gtk4-layer-shell-devel gdk-pixbuf2-devel
@@ -300,6 +301,12 @@ EOF
 install_dm() {
     local dm="$1"
     case "$dm" in
+        malus|greetd)
+            echo "🔐 Instalando Malus DE Login Greeter nativo (greetd + malus-greeter)..."
+            $SUDO bash "$INSTALL_DIR/scripts/install-greeter.sh"
+            ACTIVE_DM="greetd"
+            return 0
+            ;;
         gdm)     case "$FAMILY" in debian) pkg_install gdm3 ;; *) pkg_install gdm ;; esac ;;
         sddm)    pkg_install sddm ;;
         lightdm) case "$FAMILY" in
@@ -307,7 +314,7 @@ install_dm() {
                      arch)   pkg_install lightdm lightdm-gtk-greeter ;;
                      debian) pkg_install lightdm lightdm-gtk-greeter ;;
                  esac ;;
-        greetd)
+        tuigreet)
             case "$FAMILY" in
                 arch) pkg_install greetd greetd-tuigreet ;;
                 *)    pkg_install greetd tuigreet ;;
@@ -325,6 +332,7 @@ vt = 1
 command = "$greeter"
 user = "greeter"
 EOF
+            dm="greetd"
             ;;
         *) echo "❌ Gestor no soportado: $dm" >&2; return 1 ;;
     esac
@@ -337,7 +345,10 @@ EOF
 }
 
 LAUNCH_NOW=false
-if [ -n "$ACTIVE_DM" ]; then
+if [ -n "$FORCE_DM" ]; then
+    install_dm "$FORCE_DM"
+    [ "$FORCE_TTY_AUTOSTART" = true ] && write_tty_autostart
+elif [ -n "$ACTIVE_DM" ]; then
     echo "🔎 Gestor de inicio de sesión detectado: ${ACTIVE_DM^^}"
     if [ -f "$SESSION_FILE" ]; then
         echo "   ✔ Entrada 'Malus DE' registrada en $SESSION_FILE"
@@ -346,12 +357,14 @@ if [ -n "$ACTIVE_DM" ]; then
     fi
     case "$ACTIVE_DM" in
         greetd)
-            if grep -q 'malus-session' /etc/greetd/config.toml 2>/dev/null; then
+            if grep -q 'malus-greeter' /etc/greetd/config.toml 2>/dev/null; then
+                echo "   ✔ /etc/greetd/config.toml ya usa Malus DE Login Greeter"
+            elif grep -q 'malus-session' /etc/greetd/config.toml 2>/dev/null; then
                 echo "   ✔ /etc/greetd/config.toml ya apunta a malus-session"
             else
                 echo "   ℹ greetd lanza el comando fijado en /etc/greetd/config.toml."
-                echo "     Usa p.ej.: tuigreet --sessions /usr/share/wayland-sessions"
-                echo "     o --cmd /usr/local/bin/malus-session"
+                echo "     Para usar la pantalla de inicio nativa de Malus DE ejecuta:"
+                echo "       sudo $INSTALL_DIR/scripts/install-greeter.sh"
             fi ;;
         ly)
             echo "   ℹ Ly lee /usr/share/wayland-sessions; elige 'Malus DE' con ← →." ;;
@@ -361,34 +374,34 @@ else
     echo "🖥️  No se detectó ningún gestor de inicio de sesión gráfico (sistema solo-terminal)."
     CHOICE=""
     if [ "$FORCE_TTY_AUTOSTART" = true ]; then
-        CHOICE="2"
-    elif [ -n "$FORCE_DM" ]; then
         CHOICE="3"
+    elif [ "$ASSUME_YES" = true ]; then
+        CHOICE="1"
     else
         echo ""
         echo "¿Cómo quieres arrancar Malus DE?"
-        echo "  1) Desde la terminal (ejecutar /usr/local/bin/malus-session)"
-        echo "  2) Desde la terminal con autoinicio al entrar en TTY1"
-        echo "  3) Instalar un gestor de inicio de sesión gráfico"
+        echo "  1) Malus DE Greeter (pantalla de login gráfica nativa y exclusiva — recomendado)"
+        echo "  2) Desde la terminal (ejecutar /usr/local/bin/malus-session)"
+        echo "  3) Desde la terminal con autoinicio al entrar en TTY1"
+        echo "  4) Instalar otro gestor de inicio (SDDM, LightDM, GDM o tuigreet)"
         ask "Opción [1]: " "1"
         CHOICE="$REPLY"
     fi
     case "$CHOICE" in
-        2) write_tty_autostart ;;
-        3)
-            DM="$FORCE_DM"
-            if [ -z "$DM" ]; then
-                echo ""
-                echo "Gestores disponibles:"
-                echo "  1) SDDM     (ligero, gráfico)"
-                echo "  2) LightDM  (ligero, gráfico)"
-                echo "  3) GDM      (GNOME; arrastra muchas dependencias)"
-                echo "  4) greetd + tuigreet (pantalla de login en modo texto, mínimo)"
-                ask "Opción [1]: " "1"
-                case "$REPLY" in
-                    2) DM="lightdm" ;; 3) DM="gdm" ;; 4) DM="greetd" ;; *) DM="sddm" ;;
-                esac
-            fi
+        1) install_dm "malus" ;;
+        3) write_tty_autostart ;;
+        4)
+            echo ""
+            echo "Otros gestores disponibles:"
+            echo "  1) Malus DE Greeter (nativo, gráfico)"
+            echo "  2) SDDM     (ligero, gráfico)"
+            echo "  3) LightDM  (ligero, gráfico)"
+            echo "  4) GDM      (GNOME; arrastra muchas dependencias)"
+            echo "  5) tuigreet (greetd en modo texto)"
+            ask "Opción [1]: " "1"
+            case "$REPLY" in
+                2) DM="sddm" ;; 3) DM="lightdm" ;; 4) DM="gdm" ;; 5) DM="tuigreet" ;; *) DM="malus" ;;
+            esac
             install_dm "$DM"
             ;;
         *) LAUNCH_NOW=false ;;

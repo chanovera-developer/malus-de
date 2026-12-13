@@ -1,21 +1,23 @@
 mod auth;
 mod blur_bg;
+mod greeter;
 mod intrusion;
 mod lock_protocol;
 mod scale_fade;
+mod users;
 
 use anyhow::Result;
 use glib::ControlFlow;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, ContentFit, CssProvider,
-    DrawingArea, EventControllerKey, EventControllerMotion, GestureClick, Image, Label,
-    Orientation, Overlay, PasswordEntry, Picture, Spinner,
+    DrawingArea, Entry, EventControllerKey, EventControllerMotion, GestureClick, Image, Label,
+    MenuButton, Orientation, Overlay, PasswordEntry, Picture, Popover, Spinner,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
 use malus_de_common::{
-    config::{DisplaysConfig, LockScreenConfig},
+    config::{DisplaysConfig, InputConfig, LockScreenConfig},
     i18n::{t, tf},
     logging::init_logging,
 };
@@ -24,6 +26,30 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use tracing::{error, info};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppMode {
+    Lock,
+    Greeter { demo: bool },
+}
+
+impl AppMode {
+    fn is_greeter(self) -> bool {
+        matches!(self, AppMode::Greeter { .. })
+    }
+
+    fn is_demo(self) -> bool {
+        matches!(self, AppMode::Greeter { demo: true })
+    }
+}
+
+struct GreeterContext {
+    users: Vec<users::LoginUser>,
+    sessions: Vec<users::WaylandSessionEntry>,
+    selected_user_idx: Cell<usize>,
+    selected_session_idx: Cell<usize>,
+    manual_user_mode: Cell<bool>,
+}
 
 const LOCK_CSS: &str = include_str!("styles/lock.css");
 const CONTROL_HEIGHT: i32 = 34;
@@ -35,6 +61,8 @@ const SQUIRCLE_SEGMENTS: usize = 24;
 const CONTROL_SQUIRCLE_RADIUS: f64 = 11.0;
 
 struct LockSessionState {
+    mode: AppMode,
+    greeter: Option<GreeterContext>,
     unlocked: Cell<bool>,
     verifying: Cell<bool>,
     revealed: Cell<bool>,
@@ -49,14 +77,19 @@ struct LockSessionState {
 
 impl LockSessionState {
     fn new(
+        mode: AppMode,
+        greeter: Option<GreeterContext>,
         protocol_lock: Option<lock_protocol::SessionLockGuard>,
         intrusion: intrusion::IntrusionState,
     ) -> Rc<Self> {
         let has_intrusion = intrusion.failed_attempts > 0;
+        let revealed = mode.is_greeter() || has_intrusion;
         Rc::new(Self {
+            mode,
+            greeter,
             unlocked: Cell::new(false),
             verifying: Cell::new(false),
-            revealed: Cell::new(has_intrusion),
+            revealed: Cell::new(revealed),
             cooldown_timer_active: Cell::new(false),
             windows: RefCell::new(Vec::new()),
             backdrop_overlays: RefCell::new(Vec::new()),
@@ -65,6 +98,18 @@ impl LockSessionState {
             protocol_lock: RefCell::new(protocol_lock),
             intrusion: RefCell::new(intrusion),
         })
+    }
+
+    fn selected_greeter_user(&self) -> Option<&users::LoginUser> {
+        let g = self.greeter.as_ref()?;
+        g.users.get(g.selected_user_idx.get()).or_else(|| g.users.first())
+    }
+
+    fn selected_greeter_session(&self) -> Option<&users::WaylandSessionEntry> {
+        let g = self.greeter.as_ref()?;
+        g.sessions
+            .get(g.selected_session_idx.get())
+            .or_else(|| g.sessions.first())
     }
 
     fn close_all_windows(&self) {
@@ -77,25 +122,111 @@ impl LockSessionState {
     }
 }
 
-fn main() -> Result<()> {
-    init_logging("malus_de_session_lock");
-    let _ = malus_de_common::i18n::init();
-    info!("Iniciando Malus DE Session Lock (Lock Screen)...");
+fn parse_app_mode_from_args<I, S>(args: I) -> AppMode
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut is_greeter = false;
+    let mut is_demo = false;
+    for arg in args {
+        match arg.as_ref() {
+            "--greeter" => is_greeter = true,
+            "--demo" => is_demo = true,
+            _ => {}
+        }
+    }
+    if is_greeter {
+        AppMode::Greeter { demo: is_demo }
+    } else {
+        AppMode::Lock
+    }
+}
 
-    let protocol_lock = match lock_protocol::SessionLockGuard::acquire() {
-        Ok(guard) => guard,
-        Err(lock_protocol::LockRejection::AlreadyLocked) => {
-            tracing::warn!(
-                "La sesión ya cuenta con un bloqueo ext-session-lock-v1 activo; saliendo."
-            );
-            return Ok(());
-        }
-        Err(lock_protocol::LockRejection::ConnectionFailed(err)) => {
-            tracing::warn!("No se pudo adquirir ext-session-lock-v1 ({err}); continuando con respaldo layer-shell");
-            None
-        }
+/// Ejecuta una acción de energía (`suspend`, `reboot`, `poweroff`) prefiriendo `org.freedesktop.login1`
+/// vía D-Bus (compatible con el usuario `greeter` sin privilegios) con respaldo en `systemctl`.
+fn trigger_power_action(action: &'static str) {
+    let method = match action {
+        "suspend" => "Suspend",
+        "reboot" => "Reboot",
+        "poweroff" => "PowerOff",
+        _ => return,
     };
-    let initial_intrusion = intrusion::load_state_from(&intrusion::intrusion_state_path());
+    std::thread::spawn(move || {
+        let dbus_ok = zbus::block_on(async move {
+            let conn = zbus::Connection::system().await.ok()?;
+            conn.call_method(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1",
+                Some("org.freedesktop.login1.Manager"),
+                method,
+                &(true,),
+            )
+            .await
+            .ok()
+        })
+        .is_some();
+        if !dbus_ok {
+            let _ = std::process::Command::new("systemctl").arg(action).spawn();
+        }
+    });
+}
+
+fn main() -> Result<()> {
+    let mode = parse_app_mode_from_args(std::env::args().skip(1));
+    init_logging(if mode.is_greeter() {
+        "malus_de_greeter"
+    } else {
+        "malus_de_session_lock"
+    });
+    let _ = malus_de_common::i18n::init();
+
+    let (protocol_lock, initial_intrusion, greeter_ctx) = if mode.is_greeter() {
+        info!(
+            "Iniciando Malus DE Login Greeter (demo={})...",
+            mode.is_demo()
+        );
+        let users_list = users::discover_login_users();
+        let sessions_list = users::discover_wayland_sessions();
+        let last = users::load_greeter_last_state();
+        let selected_user_idx = last
+            .last_user
+            .as_deref()
+            .and_then(|u| users_list.iter().position(|entry| entry.username == u))
+            .unwrap_or(0);
+        let selected_session_idx = last
+            .last_session_id
+            .as_deref()
+            .and_then(|id| sessions_list.iter().position(|s| s.id == id))
+            .unwrap_or(0);
+        let ctx = GreeterContext {
+            users: users_list,
+            sessions: sessions_list,
+            selected_user_idx: Cell::new(selected_user_idx),
+            selected_session_idx: Cell::new(selected_session_idx),
+            manual_user_mode: Cell::new(false),
+        };
+        (None, intrusion::IntrusionState::default(), Some(ctx))
+    } else {
+        info!("Iniciando Malus DE Session Lock (Lock Screen)...");
+        let guard = match lock_protocol::SessionLockGuard::acquire() {
+            Ok(guard) => guard,
+            Err(lock_protocol::LockRejection::AlreadyLocked) => {
+                tracing::warn!(
+                    "La sesión ya cuenta con un bloqueo ext-session-lock-v1 activo; saliendo."
+                );
+                return Ok(());
+            }
+            Err(lock_protocol::LockRejection::ConnectionFailed(err)) => {
+                tracing::warn!(
+                    "No se pudo adquirir ext-session-lock-v1 ({err}); continuando con respaldo layer-shell"
+                );
+                None
+            }
+        };
+        let intr = intrusion::load_state_from(&intrusion::intrusion_state_path());
+        (guard, intr, None)
+    };
 
     if let Err(err) = adw::init() {
         tracing::warn!("Aviso al inicializar libadwaita: {:?}", err);
@@ -108,9 +239,12 @@ fn main() -> Result<()> {
         },
     );
 
-    let app = Application::builder()
-        .application_id("org.malus_de.SessionLock")
-        .build();
+    let app_id = if mode.is_greeter() {
+        "org.malus_de.Greeter"
+    } else {
+        "org.malus_de.SessionLock"
+    };
+    let app = Application::builder().application_id(app_id).build();
 
     app.connect_startup(|_| {
         let provider = CssProvider::new();
@@ -124,7 +258,7 @@ fn main() -> Result<()> {
         }
     });
 
-    let state = LockSessionState::new(protocol_lock, initial_intrusion);
+    let state = LockSessionState::new(mode, greeter_ctx, protocol_lock, initial_intrusion);
     let state_act = state.clone();
     app.connect_activate(move |application| {
         if !state_act.windows.borrow().is_empty() {
@@ -481,6 +615,152 @@ fn load_avatar_pixbuf(path: &std::path::Path, target_px: i32) -> Option<gdk_pixb
     scaled.new_subpixbuf(cx, cy, target_px, target_px).copy()
 }
 
+fn create_squircle_text_entry_shell(
+    entry: &Entry,
+    is_error: &Rc<Cell<bool>>,
+    root_overlay: &Overlay,
+    assets: Option<blur_bg::LockWallpaperAssets>,
+) -> Overlay {
+    let shell = Overlay::builder()
+        .width_request(232)
+        .height_request(CONTROL_HEIGHT)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .vexpand(false)
+        .css_classes(["lock-squircle-shell"])
+        .build();
+
+    let bg = DrawingArea::builder().hexpand(true).vexpand(true).build();
+    let entry_focus = entry.clone();
+    let err_flag = is_error.clone();
+    let shell_weak = shell.downgrade();
+    let root_weak = root_overlay.downgrade();
+    bg.set_draw_func(move |_, cr, w, h| {
+        let w = w as f64;
+        let h = h as f64;
+        if w <= 2.0 || h <= 2.0 {
+            return;
+        }
+        let focused = entry_focus.has_focus();
+        let has_err = err_flag.get();
+
+        if cr.save().is_ok() {
+            squircle_path(cr, w, h, CONTROL_SQUIRCLE_RADIUS);
+            cr.clip();
+            if let (Some(sh), Some(root)) = (shell_weak.upgrade(), root_weak.upgrade()) {
+                paint_frosted_backdrop(cr, &sh, &root, assets.as_ref());
+            }
+            cr.set_source_rgba(0.12, 0.14, 0.20, 0.22);
+            let _ = cr.paint();
+            if focused {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
+            } else {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.14);
+            }
+            let _ = cr.paint();
+            let _ = cr.restore();
+        }
+
+        if cr.save().is_ok() {
+            let inset = 0.75;
+            cr.translate(inset, inset);
+            squircle_path(
+                cr,
+                (w - inset * 2.0).max(1.0),
+                (h - inset * 2.0).max(1.0),
+                (CONTROL_SQUIRCLE_RADIUS - inset).max(2.0),
+            );
+            if has_err {
+                cr.set_source_rgba(1.0, 0.32, 0.28, 0.95);
+                cr.set_line_width(1.6);
+            } else if focused {
+                cr.set_source_rgba(0.28, 0.65, 1.0, 0.95);
+                cr.set_line_width(1.5);
+            } else {
+                let border_grad = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, h);
+                border_grad.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.52);
+                border_grad.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.18);
+                let _ = cr.set_source(&border_grad);
+                cr.set_line_width(1.1);
+            }
+            let _ = cr.stroke();
+            let _ = cr.restore();
+        }
+    });
+
+    let bg_focus = bg.clone();
+    entry.connect_has_focus_notify(move |_| {
+        bg_focus.queue_draw();
+    });
+
+    shell.set_child(Some(&bg));
+    shell.add_overlay(entry);
+    shell
+}
+
+fn create_avatar_circle(avatar_path: Option<&std::path::Path>, size_px: i32) -> DrawingArea {
+    let pixbuf = avatar_path.and_then(|p| load_avatar_pixbuf(p, size_px * 2));
+    let area = DrawingArea::builder()
+        .width_request(size_px)
+        .height_request(size_px)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .vexpand(false)
+        .hexpand(false)
+        .build();
+
+    area.set_draw_func(move |_, cr, w, h| {
+        let size = (w.min(h) as f64).max(2.0);
+        let cx = w as f64 * 0.5;
+        let cy = h as f64 * 0.5;
+        let radius = (size * 0.5) - 1.5;
+        if radius <= 1.0 {
+            return;
+        }
+        if cr.save().is_ok() {
+            cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
+            cr.clip();
+            if let Some(ref pb) = pixbuf {
+                let scale = (radius * 2.0) / (pb.width().max(1) as f64);
+                cr.translate(cx - radius, cy - radius);
+                cr.scale(scale, scale);
+                cr.set_source_pixbuf(pb, 0.0, 0.0);
+                cr.source().set_filter(gtk4::cairo::Filter::Bilinear);
+                let _ = cr.paint();
+            } else {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
+                let _ = cr.paint();
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.90);
+                cr.arc(
+                    cx,
+                    cy - radius * 0.20,
+                    radius * 0.28,
+                    0.0,
+                    std::f64::consts::TAU,
+                );
+                let _ = cr.fill();
+                cr.arc(
+                    cx,
+                    cy + radius * 0.72,
+                    radius * 0.56,
+                    std::f64::consts::PI,
+                    std::f64::consts::TAU,
+                );
+                let _ = cr.fill();
+            }
+            let _ = cr.restore();
+        }
+        if cr.save().is_ok() {
+            cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.45);
+            cr.set_line_width(1.5);
+            let _ = cr.stroke();
+            let _ = cr.restore();
+        }
+    });
+    area
+}
+
 fn create_animated_avatar_widget(username: &str, scale_progress: &Rc<Cell<f64>>) -> DrawingArea {
     let px = (AVATAR_END_SIZE.round() as i32) * 2;
     let pixbuf = find_user_avatar_path(username).and_then(|p| load_avatar_pixbuf(&p, px));
@@ -728,15 +1008,20 @@ fn build_lock_window(
     is_primary: bool,
     state: &Rc<LockSessionState>,
 ) {
+    let is_greeter = state.mode.is_greeter();
     let window = ApplicationWindow::builder()
         .application(app)
-        .title(t("session_lock.window_title"))
+        .title(if is_greeter {
+            t("session_lock.greeter_window_title")
+        } else {
+            t("session_lock.window_title")
+        })
         .css_classes(["malus-lock-window"])
         .build();
 
     let state_close = state.clone();
     window.connect_close_request(move |_| {
-        if state_close.unlocked.get() {
+        if state_close.unlocked.get() || state_close.mode.is_demo() {
             glib::Propagation::Proceed
         } else {
             glib::Propagation::Stop
@@ -745,7 +1030,8 @@ fn build_lock_window(
 
     if gtk4_layer_shell::is_supported() {
         info!(
-            "Bloqueando pantalla (principal={}) con Layer::Overlay...",
+            "Mostrando pantalla {} (principal={}) con Layer::Overlay...",
+            if is_greeter { "greeter" } else { "lock" },
             is_primary
         );
         window.init_layer_shell();
@@ -753,7 +1039,11 @@ fn build_lock_window(
             window.set_monitor(monitor);
         }
         window.set_layer(Layer::Overlay);
-        window.set_namespace("malus-lock");
+        window.set_namespace(if is_greeter {
+            "malus-greeter"
+        } else {
+            "malus-lock"
+        });
         window.set_anchor(Edge::Top, true);
         window.set_anchor(Edge::Bottom, true);
         window.set_anchor(Edge::Left, true);
@@ -782,7 +1072,14 @@ fn build_lock_window(
 
     let root_overlay = Overlay::builder().hexpand(true).vexpand(true).build();
 
-    let assets = blur_bg::build_lock_wallpaper_assets(mon_w, mon_h);
+    let assets = if is_greeter {
+        let initial_user = state
+            .selected_greeter_user()
+            .map(|u| u.username.as_str());
+        blur_bg::build_greeter_wallpaper_assets(mon_w, mon_h, initial_user)
+    } else {
+        blur_bg::build_lock_wallpaper_assets(mon_w, mon_h)
+    };
     if let Some(ref wp) = assets {
         let bg_pic = Picture::builder()
             .paintable(&wp.crisp_texture)
@@ -857,7 +1154,7 @@ fn build_lock_window(
         top_clock_box.append(&clock_label);
         root_box.append(&top_clock_box);
 
-        // 2. Bloque inferior de login: oculto al inicio; aparece animado al presionar la pantalla
+        // 2. Bloque inferior de login: en greeter visible de inmediato; en lock aparece al despertar
         let bottom_login_box = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .halign(Align::Center)
@@ -868,20 +1165,122 @@ fn build_lock_window(
             .css_classes(["lock-bottom-login"])
             .build();
 
-        let user_name = auth::current_username();
+        let (initial_username, initial_display_name) = if is_greeter {
+            state
+                .selected_greeter_user()
+                .map(|u| (u.username.clone(), u.display_name.clone()))
+                .unwrap_or_else(|| {
+                    let u = auth::current_username();
+                    (u.clone(), u)
+                })
+        } else {
+            let u = auth::current_username();
+            (u.clone(), u)
+        };
+
         let avatar_progress = Rc::new(Cell::new(if state.revealed.get() { 1.0 } else { 0.0 }));
-        let avatar_widget = create_animated_avatar_widget(&user_name, &avatar_progress);
+        let avatar_widget = create_animated_avatar_widget(&initial_username, &avatar_progress);
         if state.revealed.get() {
             let end_sz = AVATAR_END_SIZE.round() as i32;
             avatar_widget.set_size_request(end_sz, end_sz);
         }
-        bottom_login_box.append(&avatar_widget);
 
         let user_label = Label::builder()
-            .label(&user_name)
+            .label(&initial_display_name)
             .css_classes(["username-label"])
             .build();
-        bottom_login_box.append(&user_label);
+
+        // En modo greeter con múltiples usuarios, mostramos una fila seleccionable estilo macOS Login Window.
+        let manual_username_entry = Entry::builder()
+            .placeholder_text(t("session_lock.greeter_username_placeholder"))
+            .css_classes(["greeter-username-entry"])
+            .valign(Align::Center)
+            .vexpand(false)
+            .build();
+        let is_user_error = Rc::new(Cell::new(false));
+        let manual_username_shell = create_squircle_text_entry_shell(
+            &manual_username_entry,
+            &is_user_error,
+            &root_overlay,
+            assets.clone(),
+        );
+        manual_username_shell.set_visible(false);
+
+        let user_chip_buttons: Rc<RefCell<Vec<Button>>> = Rc::new(RefCell::new(Vec::new()));
+        let multi_user_greeter = is_greeter
+            && state
+                .greeter
+                .as_ref()
+                .is_some_and(|g| g.users.len() >= 2);
+
+        if multi_user_greeter {
+            let users_row = GtkBox::builder()
+                .orientation(Orientation::Horizontal)
+                .halign(Align::Center)
+                .valign(Align::Center)
+                .spacing(12)
+                .css_classes(["greeter-users-row"])
+                .build();
+
+            if let Some(ref g) = state.greeter {
+                let selected_idx = g.selected_user_idx.get();
+                for (idx, u) in g.users.iter().enumerate() {
+                    let chip_box = GtkBox::builder()
+                        .orientation(Orientation::Vertical)
+                        .halign(Align::Center)
+                        .spacing(5)
+                        .build();
+                    let av = create_avatar_circle(u.avatar_path.as_deref(), 54);
+                    let lbl = Label::builder()
+                        .label(&u.display_name)
+                        .css_classes(["greeter-user-chip-name"])
+                        .ellipsize(gtk4::pango::EllipsizeMode::End)
+                        .max_width_chars(16)
+                        .build();
+                    chip_box.append(&av);
+                    chip_box.append(&lbl);
+
+                    let chip_btn = Button::builder()
+                        .child(&chip_box)
+                        .has_frame(false)
+                        .css_classes(if idx == selected_idx {
+                            ["greeter-user-chip", "greeter-user-chip-active"].as_slice()
+                        } else {
+                            ["greeter-user-chip"].as_slice()
+                        })
+                        .build();
+                    users_row.append(&chip_btn);
+                    user_chip_buttons.borrow_mut().push(chip_btn);
+                }
+
+                // Opción discreta «Otro usuario...» para cuentas no listadas
+                let other_box = GtkBox::builder()
+                    .orientation(Orientation::Vertical)
+                    .halign(Align::Center)
+                    .spacing(5)
+                    .build();
+                let other_av = create_avatar_circle(None, 54);
+                let other_lbl = Label::builder()
+                    .label(t("session_lock.greeter_other_user"))
+                    .css_classes(["greeter-user-chip-name"])
+                    .max_width_chars(16)
+                    .build();
+                other_box.append(&other_av);
+                other_box.append(&other_lbl);
+                let other_btn = Button::builder()
+                    .child(&other_box)
+                    .has_frame(false)
+                    .css_classes(["greeter-user-chip"])
+                    .build();
+                users_row.append(&other_btn);
+                user_chip_buttons.borrow_mut().push(other_btn);
+            }
+            bottom_login_box.append(&users_row);
+            bottom_login_box.append(&manual_username_shell);
+        } else {
+            bottom_login_box.append(&avatar_widget);
+            bottom_login_box.append(&user_label);
+        }
 
         // 3. Input + Botón squircle (<= 37px) con blur detrás del fondo
         let input_row = GtkBox::builder()
@@ -911,7 +1310,11 @@ fn build_lock_window(
             .css_classes(["unlock-btn"])
             .valign(Align::Center)
             .vexpand(false)
-            .tooltip_text(t("session_lock.unlock_tooltip"))
+            .tooltip_text(if is_greeter {
+                t("session_lock.greeter_login_tooltip")
+            } else {
+                t("session_lock.unlock_tooltip")
+            })
             .build();
 
         let entry_shell =
@@ -943,21 +1346,67 @@ fn build_lock_window(
         bottom_login_box.append(&intrusion_label);
         root_box.append(&bottom_login_box);
 
-        // 2b. Mensaje personalizado en pantalla bloqueada (si está habilitado en Ajustes)
-        if let Some(custom_msg) = lock_cfg.effective_lock_message() {
-            let msg_lbl = Label::builder()
-                .label(custom_msg)
-                .css_classes(["lock-custom-message"])
-                .halign(Align::Center)
-                .justify(gtk4::Justification::Center)
-                .wrap(true)
-                .max_width_chars(68)
-                .build();
-            root_box.append(&msg_lbl);
+        // Conectar selección de usuario en modo greeter multi-usuario
+        if multi_user_greeter {
+            let chips = user_chip_buttons.borrow().clone();
+            let user_count = state.greeter.as_ref().map(|g| g.users.len()).unwrap_or(0);
+            for (idx, chip_btn) in chips.iter().enumerate() {
+                let st_c = state.clone();
+                let chips_all = user_chip_buttons.clone();
+                let manual_shell_c = manual_username_shell.clone();
+                let manual_entry_c = manual_username_entry.clone();
+                let pwd_c = password_entry.clone();
+                let err_c = error_label.clone();
+                let err_flag_c = is_error.clone();
+                chip_btn.connect_clicked(move |_| {
+                    if let Some(ref g) = st_c.greeter {
+                        let is_other = idx >= user_count;
+                        g.manual_user_mode.set(is_other);
+                        if !is_other {
+                            g.selected_user_idx.set(idx);
+                        }
+                        for (i, b) in chips_all.borrow().iter().enumerate() {
+                            if i == idx {
+                                b.add_css_class("greeter-user-chip-active");
+                            } else {
+                                b.remove_css_class("greeter-user-chip-active");
+                            }
+                        }
+                        manual_shell_c.set_visible(is_other);
+                        err_c.set_visible(false);
+                        err_flag_c.set(false);
+                        pwd_c.set_text("");
+                        if is_other {
+                            manual_entry_c.grab_focus();
+                        } else {
+                            pwd_c.grab_focus();
+                        }
+                    }
+                });
+            }
+            let pwd_next = password_entry.clone();
+            manual_username_entry.connect_activate(move |_| {
+                pwd_next.grab_focus();
+            });
         }
 
-        // 2c. Botones Reposo, Reiniciar y Apagar (controlados por show_power_buttons)
-        if lock_cfg.show_power_buttons {
+        // 2b. Mensaje personalizado en pantalla bloqueada (si está habilitado en Ajustes)
+        if !is_greeter {
+            if let Some(custom_msg) = lock_cfg.effective_lock_message() {
+                let msg_lbl = Label::builder()
+                    .label(custom_msg)
+                    .css_classes(["lock-custom-message"])
+                    .halign(Align::Center)
+                    .justify(gtk4::Justification::Center)
+                    .wrap(true)
+                    .max_width_chars(68)
+                    .build();
+                root_box.append(&msg_lbl);
+            }
+        }
+
+        // 2c. Botones Reposo, Reiniciar y Apagar (siempre visibles en greeter; en lock según show_power_buttons)
+        if is_greeter || lock_cfg.show_power_buttons {
             let power_bar = GtkBox::builder()
                 .orientation(Orientation::Horizontal)
                 .halign(Align::Center)
@@ -979,8 +1428,13 @@ fn build_lock_window(
                     .valign(Align::Center)
                     .tooltip_text(text)
                     .build();
+                let demo_mode = state.mode.is_demo();
                 btn.connect_clicked(move |_| {
-                    let _ = std::process::Command::new("systemctl").arg(action).spawn();
+                    if demo_mode {
+                        info!("Modo vista previa greeter: acción de energía '{}' simulada", action);
+                    } else {
+                        trigger_power_action(action);
+                    }
                 });
                 let lbl = Label::builder()
                     .label(text)
@@ -1119,20 +1573,47 @@ fn build_lock_window(
         let pwd_key = password_entry.clone();
         let box_key = bottom_login_box.clone();
         let scrim_key = bottom_scrim;
-        key_ctrl.connect_key_pressed(move |_, key, _, _| {
+        let chips_key = user_chip_buttons.clone();
+        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             if !state_key.revealed.get() {
                 rev_key();
                 return glib::Propagation::Proceed;
             }
-            if key == gtk4::gdk::Key::Escape
-                && pwd_key.text().is_empty()
-                && !state_key.verifying.get()
+            // En modo greeter multi-usuario, Alt+Izquierda/Derecha cambia de usuario
+            if state_key.mode.is_greeter()
+                && mods.contains(gtk4::gdk::ModifierType::ALT_MASK)
+                && matches!(key, gtk4::gdk::Key::Left | gtk4::gdk::Key::Right)
             {
-                state_key.revealed.set(false);
-                box_key.set_visible(false);
-                box_key.set_opacity(0.0);
-                scrim_key.set_opacity(0.0);
-                return glib::Propagation::Stop;
+                let chips = chips_key.borrow();
+                if chips.len() >= 2 {
+                    let current = chips
+                        .iter()
+                        .position(|b| b.has_css_class("greeter-user-chip-active"))
+                        .unwrap_or(0);
+                    let next = if key == gtk4::gdk::Key::Right {
+                        (current + 1) % chips.len()
+                    } else {
+                        (current + chips.len() - 1) % chips.len()
+                    };
+                    chips[next].emit_clicked();
+                    return glib::Propagation::Stop;
+                }
+            }
+            if key == gtk4::gdk::Key::Escape && !state_key.verifying.get() {
+                if state_key.mode.is_greeter() {
+                    if !pwd_key.text().is_empty() {
+                        pwd_key.set_text("");
+                        return glib::Propagation::Stop;
+                    }
+                    return glib::Propagation::Proceed;
+                }
+                if pwd_key.text().is_empty() {
+                    state_key.revealed.set(false);
+                    box_key.set_visible(false);
+                    box_key.set_opacity(0.0);
+                    scrim_key.set_opacity(0.0);
+                    return glib::Propagation::Stop;
+                }
             }
             glib::Propagation::Proceed
         });
@@ -1168,7 +1649,10 @@ fn build_lock_window(
         let input_row_clone = input_row;
         let ui_scale_box = scale_fade::ScaleFadeBox::new();
         ui_scale_box.set_child(&root_box);
-        let auth_user = user_name;
+        let auth_user = initial_username;
+        let manual_user_entry_attempt = manual_username_entry.clone();
+        let manual_user_err_flag = is_user_error.clone();
+        let manual_user_shell_attempt = manual_username_shell.clone();
         let win_attempt = window.clone();
         let ui_attempt = ui_scale_box.clone();
 
@@ -1269,15 +1753,43 @@ fn build_lock_window(
             if state_unlock.verifying.get() || state_unlock.unlocked.get() {
                 return;
             }
-            let rem = intrusion::remaining_cooldown_secs(
-                &state_unlock.intrusion.borrow(),
-                intrusion::now_unix_secs(),
-            );
-            if rem > 0 {
-                start_cooldown_countdown();
-                trigger_shake(&input_row_clone);
-                return;
+            if !state_unlock.mode.is_greeter() {
+                let rem = intrusion::remaining_cooldown_secs(
+                    &state_unlock.intrusion.borrow(),
+                    intrusion::now_unix_secs(),
+                );
+                if rem > 0 {
+                    start_cooldown_countdown();
+                    trigger_shake(&input_row_clone);
+                    return;
+                }
             }
+            let target_username = if let Some(ref g) = state_unlock.greeter {
+                if g.manual_user_mode.get() {
+                    let typed = manual_user_entry_attempt.text().trim().to_string();
+                    if typed.is_empty() {
+                        manual_user_err_flag.set(true);
+                        err_lbl_clone.set_text(t("session_lock.greeter_empty_username"));
+                        err_lbl_clone.set_visible(true);
+                        if let Some(bg) = manual_user_shell_attempt.child() {
+                            bg.queue_draw();
+                        }
+                        trigger_shake(&manual_user_shell_attempt);
+                        manual_user_entry_attempt.grab_focus();
+                        return;
+                    }
+                    manual_user_err_flag.set(false);
+                    typed
+                } else {
+                    state_unlock
+                        .selected_greeter_user()
+                        .map(|u| u.username.clone())
+                        .unwrap_or_else(|| auth_user.clone())
+                }
+            } else {
+                auth_user.clone()
+            };
+
             let password = pwd_clone.text().to_string();
             if password.is_empty() {
                 err_flag_clone.set(true);
@@ -1302,7 +1814,7 @@ fn build_lock_window(
                 bg.queue_draw();
             }
 
-            let user = auth_user.clone();
+            let user = target_username;
             let app_res = app_unlock.clone();
             let state_res = state_unlock.clone();
             let win_res = win_attempt.clone();
@@ -1319,6 +1831,102 @@ fn build_lock_window(
             let row_res = input_row_clone.clone();
             let banner_res = update_intrusion_banner.clone();
             let cooldown_res = start_cooldown_countdown.clone();
+
+            if let AppMode::Greeter { demo } = state_unlock.mode {
+                let selected_session = state_unlock.selected_greeter_session().cloned();
+                glib::MainContext::default().spawn_local(async move {
+                    let user_for_state = user.clone();
+                    let session_id_for_state =
+                        selected_session.as_ref().map(|s| s.id.clone());
+                    let outcome = gio::spawn_blocking(move || {
+                        if demo {
+                            std::thread::sleep(Duration::from_millis(320));
+                            if password == "wrong" {
+                                greeter::GreeterAuthOutcome::AuthFailed(
+                                    t("session_lock.incorrect_password").to_string(),
+                                )
+                            } else {
+                                greeter::GreeterAuthOutcome::SessionStarted
+                            }
+                        } else {
+                            let Some(sock) = greeter::greetd_socket_path() else {
+                                return greeter::GreeterAuthOutcome::TransportError(
+                                    t("session_lock.greeter_connecting_error").to_string(),
+                                );
+                            };
+                            let session = selected_session.unwrap_or(users::WaylandSessionEntry {
+                                id: "malus".to_string(),
+                                name: "Malus DE".to_string(),
+                                exec_cmd: vec!["/usr/local/bin/malus-session".to_string()],
+                                desktop_names: Some("Malus;GNOME;".to_string()),
+                            });
+                            let env = users::build_session_env(&session);
+                            greeter::authenticate_and_start_session(
+                                &sock,
+                                &user,
+                                &password,
+                                &session.exec_cmd,
+                                &env,
+                            )
+                        }
+                    })
+                    .await;
+
+                    state_res.verifying.set(false);
+                    spin_res.set_spinning(false);
+                    btn_res.set_child(Some(&arrow_res));
+
+                    match outcome {
+                        Ok(greeter::GreeterAuthOutcome::SessionStarted) => {
+                            info!(
+                                "Inicio de sesión greeter completado para '{}'; cerrando greeter...",
+                                user_for_state
+                            );
+                            if !demo {
+                                users::save_greeter_last_state(&users::GreeterLastState {
+                                    last_user: Some(user_for_state),
+                                    last_session_id: session_id_for_state,
+                                });
+                            }
+                            animate_unlock_and_quit(&app_res, &state_res, &win_res, &ui_res);
+                        }
+                        Ok(greeter::GreeterAuthOutcome::AuthFailed(_)) => {
+                            err_flag_res.set(true);
+                            err_lbl_res.set_text(t("session_lock.incorrect_password"));
+                            err_lbl_res.set_visible(true);
+                            pwd_res.set_text("");
+                            pwd_res.set_sensitive(true);
+                            btn_res.set_sensitive(true);
+                            if let Some(bg) = shell_res.child() {
+                                bg.queue_draw();
+                            }
+                            trigger_shake(&row_res);
+                            pwd_res.grab_focus();
+                        }
+                        Ok(greeter::GreeterAuthOutcome::TransportError(err)) => {
+                            error!("Error de comunicación con greetd: {}", err);
+                            err_flag_res.set(true);
+                            err_lbl_res.set_text(&err);
+                            err_lbl_res.set_visible(true);
+                            pwd_res.set_text("");
+                            pwd_res.set_sensitive(true);
+                            btn_res.set_sensitive(true);
+                            if let Some(bg) = shell_res.child() {
+                                bg.queue_draw();
+                            }
+                            trigger_shake(&row_res);
+                            pwd_res.grab_focus();
+                        }
+                        Err(join_err) => {
+                            error!("Fallo en tarea greeter: {:?}", join_err);
+                            pwd_res.set_sensitive(true);
+                            btn_res.set_sensitive(true);
+                            pwd_res.grab_focus();
+                        }
+                    }
+                });
+                return;
+            }
 
             glib::MainContext::default().spawn_local(async move {
                 let auth_result = gio::spawn_blocking(move || {
@@ -1421,10 +2029,140 @@ fn build_lock_window(
         });
 
         root_overlay.add_overlay(&ui_scale_box);
+
+        // Barra superior minimalista en modo greeter (esquina superior derecha: teclado + selector de sesión si hay >= 2)
+        if is_greeter {
+            let top_bar = GtkBox::builder()
+                .orientation(Orientation::Horizontal)
+                .halign(Align::End)
+                .valign(Align::Start)
+                .spacing(8)
+                .css_classes(["greeter-top-bar"])
+                .build();
+
+            if state.mode.is_demo() {
+                top_bar.append(
+                    &Label::builder()
+                        .label(t("session_lock.greeter_demo_badge"))
+                        .css_classes(["greeter-demo-badge"])
+                        .valign(Align::Center)
+                        .build(),
+                );
+            }
+
+            // Botón de distribución de teclado (LAT / ES / US)
+            let kb_cfg = InputConfig::load();
+            let kb_btn = Button::builder()
+                .label(&format!("⌨ {}", kb_cfg.layout_short_badge()))
+                .css_classes(["greeter-top-pill"])
+                .has_frame(false)
+                .tooltip_text(t("session_lock.greeter_keyboard_tooltip"))
+                .valign(Align::Center)
+                .build();
+            let kb_click = kb_btn.clone();
+            kb_btn.connect_clicked(move |_| {
+                let mut cfg = InputConfig::load();
+                let next_layout = match cfg.keyboard_layout.as_str() {
+                    "latam" => "es",
+                    "es" => "us",
+                    _ => "latam",
+                };
+                cfg.keyboard_layout = next_layout.to_string();
+                cfg.keyboard_variant = String::new();
+                let _ = cfg.save();
+                let _ = malus_de_common::ipc::IpcClient::send_command(
+                    malus_de_common::ipc::IpcMessage::SetKeyboardLayout {
+                        layout: next_layout.to_string(),
+                        variant: String::new(),
+                    },
+                );
+                kb_click.set_label(&format!("⌨ {}", cfg.layout_short_badge()));
+            });
+            top_bar.append(&kb_btn);
+
+            // Selector discreto de entorno Wayland (solo visible cuando hay 2+ sesiones instaladas)
+            if let Some(ref g) = state.greeter {
+                if g.sessions.len() >= 2 {
+                    let current_name = state
+                        .selected_greeter_session()
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| "Malus DE".to_string());
+                    let session_menu_btn = MenuButton::builder()
+                        .label(&current_name)
+                        .css_classes(["greeter-top-pill"])
+                        .has_frame(false)
+                        .tooltip_text(t("session_lock.greeter_session_tooltip"))
+                        .valign(Align::Center)
+                        .build();
+
+                    let pop_box = GtkBox::builder()
+                        .orientation(Orientation::Vertical)
+                        .spacing(3)
+                        .build();
+                    let popover = Popover::builder()
+                        .has_arrow(false)
+                        .autohide(true)
+                        .css_classes(["greeter-popover"])
+                        .child(&pop_box)
+                        .build();
+
+                    let item_buttons: Rc<RefCell<Vec<Button>>> = Rc::new(RefCell::new(Vec::new()));
+                    let sel_idx = g.selected_session_idx.get();
+                    for (idx, sess) in g.sessions.iter().enumerate() {
+                        let item_btn = Button::builder()
+                            .label(&sess.name)
+                            .has_frame(false)
+                            .css_classes(if idx == sel_idx {
+                                ["greeter-popover-item", "greeter-popover-item-active"].as_slice()
+                            } else {
+                                ["greeter-popover-item"].as_slice()
+                            })
+                            .build();
+                        pop_box.append(&item_btn);
+                        item_buttons.borrow_mut().push(item_btn);
+                    }
+
+                    let items_snapshot = item_buttons.borrow().clone();
+                    for (idx, btn) in items_snapshot.into_iter().enumerate() {
+                        let st_s = state.clone();
+                        let menu_btn_c = session_menu_btn.clone();
+                        let pop_c = popover.clone();
+                        let all_btns = item_buttons.clone();
+                        let sess_name = g.sessions[idx].name.clone();
+                        btn.connect_clicked(move |_| {
+                            if let Some(ref gr) = st_s.greeter {
+                                gr.selected_session_idx.set(idx);
+                            }
+                            menu_btn_c.set_label(&sess_name);
+                            for (i, b) in all_btns.borrow().iter().enumerate() {
+                                if i == idx {
+                                    b.add_css_class("greeter-popover-item-active");
+                                } else {
+                                    b.remove_css_class("greeter-popover-item-active");
+                                }
+                            }
+                            pop_c.popdown();
+                        });
+                    }
+
+                    session_menu_btn.set_popover(Some(&popover));
+                    top_bar.append(&session_menu_btn);
+                }
+            }
+
+            root_overlay.add_overlay(&top_bar);
+        }
+
+        let pwd_focus_initial = password_entry.clone();
         *state.primary_entry.borrow_mut() = Some(password_entry);
         window.set_child(Some(&root_overlay));
         window.present();
         animate_lock_enter(&window, &root_overlay, Some(&ui_scale_box));
+        if is_greeter {
+            glib::idle_add_local_once(move || {
+                pwd_focus_initial.grab_focus();
+            });
+        }
         state.backdrop_overlays.borrow_mut().push(root_overlay);
     } else {
         // Monitores secundarios: solo wallpaper activo; al tocar cualquier parte despierta el login en el principal
@@ -1515,5 +2253,18 @@ mod lockscreen_tests {
         assert!(AVATAR_END_SIZE > AVATAR_START_SIZE);
         assert!((SQUIRCLE_EXPONENT - 4.2).abs() < 1e-6);
         assert!(LOCK_CSS.contains("max-height: 37px;"));
+    }
+
+    #[test]
+    fn parses_lock_greeter_and_demo_cli_modes() {
+        assert_eq!(super::parse_app_mode_from_args([""; 0]), super::AppMode::Lock);
+        assert_eq!(
+            super::parse_app_mode_from_args(["--greeter"]),
+            super::AppMode::Greeter { demo: false }
+        );
+        assert_eq!(
+            super::parse_app_mode_from_args(["--greeter", "--demo"]),
+            super::AppMode::Greeter { demo: true }
+        );
     }
 }

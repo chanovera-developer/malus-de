@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Malus DE Login Greeter Wrapper (invocado por greetd en el arranque del sistema)
+# ==============================================================================
+set -euo pipefail
+
+# Asegurar entorno limpio para el usuario sin privilegios 'greeter'
+unset DISPLAY WAYLAND_DISPLAY SWAYSOCK I3SOCK HYPRLAND_INSTANCE_SIGNATURE
+
+export XDG_SESSION_TYPE="wayland"
+export GDK_BACKEND="wayland"
+export QT_QPA_PLATFORM="wayland"
+export XCURSOR_THEME="macOS"
+export XCURSOR_SIZE="24"
+
+# Si XDG_RUNTIME_DIR no está definido, crear un directorio temporal seguro para el greeter
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="/tmp/malus-greeter-runtime-$(id -u)"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR"
+fi
+
+# Limpiar VT y ocultar el cursor antes de redirigir toda la salida a log,
+# evitando cualquier destello de texto en consola durante el arranque o la transición.
+if [ -t 1 ]; then
+    printf '\033[2J\033[H\033[?25l' 2>/dev/null || true
+fi
+
+GREETER_LOG=""
+for candidate in \
+    "/var/cache/malus-de/greeter/greeter.log" \
+    "$XDG_RUNTIME_DIR/malus-greeter.log" \
+    "/tmp/malus-greeter-$(id -u).log"; do
+    if ( : >> "$candidate" ) 2>/dev/null; then
+        GREETER_LOG="$candidate"
+        break
+    fi
+done
+if [ -n "$GREETER_LOG" ]; then
+    exec >>"$GREETER_LOG" 2>&1
+else
+    exec >/dev/null 2>&1
+fi
+
+# Esperar brevemente a que el nodo DRM de la GPU esté listo al inicio del arranque
+for _ in $(seq 1 30); do
+    if ls /dev/dri/card* >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.1
+done
+
+# Localizar binarios (priorizando instalación del sistema para el usuario 'greeter')
+COMPOSITOR_BIN="/usr/local/bin/malus-de-compositor"
+LOCK_BIN="/usr/local/bin/malus-de-session-lock"
+
+if [ ! -x "$COMPOSITOR_BIN" ]; then
+    for dir in "${MALUS_DE_BIN_DIR:-}" "/usr/bin"; do
+        if [ -n "$dir" ] && [ -x "$dir/malus-de-compositor" ]; then
+            COMPOSITOR_BIN="$dir/malus-de-compositor"
+            break
+        fi
+    done
+fi
+
+if [ ! -x "$LOCK_BIN" ]; then
+    for dir in "${MALUS_DE_BIN_DIR:-}" "/usr/bin"; do
+        if [ -n "$dir" ] && [ -x "$dir/malus-de-session-lock" ]; then
+            LOCK_BIN="$dir/malus-de-session-lock"
+            break
+        fi
+    done
+fi
+
+exec "$COMPOSITOR_BIN" \
+    --backend drm \
+    --greeter \
+    --greeter-cmd "$LOCK_BIN --greeter"

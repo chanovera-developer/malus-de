@@ -47,8 +47,17 @@ LOG_FILE="$LOG_DIR/session.log"
 CLEAN_EXIT_MARKER="$LOG_DIR/clean-exit"
 rm -f "$CLEAN_EXIT_MARKER"
 
-# Redirigir toda la salida al archivo de registro para diagnóstico
-exec > >(tee -a "$LOG_FILE") 2>&1
+# Redirigir toda la salida al archivo de registro para diagnóstico.
+# Por defecto se evita imprimir en la consola VT1 (evitando "pantalla con letras"
+# entre el greeter y el escritorio); usa MALUS_VERBOSE_TTY=1 para depuración interactiva.
+if [ "${MALUS_VERBOSE_TTY:-0}" = "1" ]; then
+    exec > >(tee -a "$LOG_FILE") 2>&1
+else
+    if [ -t 1 ]; then
+        printf '\033[2J\033[H\033[?25l' 2>/dev/null || true
+    fi
+    exec >>"$LOG_FILE" 2>&1
+fi
 
 echo "============================================================"
 echo "🍎 INICIANDO SESIÓN DE MALUS DE: $(date '+%Y-%m-%d %H:%M:%S')"
@@ -656,11 +665,37 @@ POLKIT_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/malus-polkit-$$.pid"
 
     if command -v gnome-keyring-daemon >/dev/null 2>&1; then
         echo "🔐 Inicializando llavero del sistema (gnome-keyring-daemon)..."
+        # Asegurar que el depósito predeterminado sea `login` (el único que pam_gnome_keyring
+        # desbloquea automáticamente al iniciar sesión). Si existía un `Default_Keyring` creado
+        # previamente desde terminal y `login.keyring` está vacío, migrarlo con respaldo.
+        KEYRING_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/keyrings"
+        if [ -d "$KEYRING_DIR" ]; then
+            DEFAULT_KR_FILE="$KEYRING_DIR/default"
+            CURRENT_DEFAULT="$(tr -d '\r\n' < "$DEFAULT_KR_FILE" 2>/dev/null || true)"
+            if [ -z "$CURRENT_DEFAULT" ] && [ -f "$KEYRING_DIR/login.keyring" ]; then
+                printf 'login' > "$DEFAULT_KR_FILE"
+            elif [ "$CURRENT_DEFAULT" = "Default_Keyring" ] && [ -f "$KEYRING_DIR/Default_Keyring.keyring" ]; then
+                LOGIN_SIZE=0
+                if [ -f "$KEYRING_DIR/login.keyring" ]; then
+                    LOGIN_SIZE="$(wc -c < "$KEYRING_DIR/login.keyring" 2>/dev/null || echo 0)"
+                fi
+                if [ "$LOGIN_SIZE" -le 256 ]; then
+                    cp -f "$KEYRING_DIR/Default_Keyring.keyring" "$KEYRING_DIR/Default_Keyring.keyring.bak"
+                    chmod 600 "$KEYRING_DIR/Default_Keyring.keyring.bak"
+                    mv -f "$KEYRING_DIR/Default_Keyring.keyring" "$KEYRING_DIR/login.keyring"
+                    chmod 600 "$KEYRING_DIR/login.keyring"
+                    printf 'login' > "$DEFAULT_KR_FILE"
+                    echo "   ✔ Depósito Default_Keyring migrado a 'login' para desbloqueo automático por PAM"
+                fi
+            fi
+        fi
         if [ ! -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/keyring/control" ]; then
             systemctl --user start gnome-keyring-daemon.socket 2>/dev/null || true
         fi
-        eval "$(gnome-keyring-daemon --start --daemonize --components=secrets,pkcs11,ssh 2>/dev/null)" || true
-        export SSH_AUTH_SOCK
+        # `--start` conecta con el daemon ya desbloqueado por pam_gnome_keyring en greetd/login
+        # y activa secrets/pkcs11/ssh sin volver a pedir la contraseña al abrir el navegador.
+        eval "$(gnome-keyring-daemon --start --components=secrets,pkcs11,ssh 2>/dev/null)" || true
+        export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK
     fi
 
     for agent_bin in \
@@ -677,9 +712,9 @@ POLKIT_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/malus-polkit-$$.pid"
         fi
     done
 
-    dbus-update-activation-environment DISPLAY SSH_AUTH_SOCK 2>/dev/null || true
+    dbus-update-activation-environment DISPLAY GNOME_KEYRING_CONTROL SSH_AUTH_SOCK 2>/dev/null || true
     if command -v systemctl >/dev/null 2>&1; then
-        systemctl --user import-environment DISPLAY SSH_AUTH_SOCK 2>/dev/null || true
+        systemctl --user import-environment DISPLAY GNOME_KEYRING_CONTROL SSH_AUTH_SOCK 2>/dev/null || true
         systemctl --user restart xdg-desktop-portal-gtk xdg-desktop-portal 2>/dev/null || true
     fi
 ) &

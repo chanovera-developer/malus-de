@@ -186,10 +186,15 @@ if command -v busctl >/dev/null 2>&1 && [ -n "$REAL_USER" ]; then
     fi
 fi
 
-# Instalar script de inicio de sesión
+# Instalar script de inicio de sesión y lanzador de greeter
 cp -f "$SCRIPT_DIR/malus-session" "/usr/local/bin/malus-session"
 chmod 755 "/usr/local/bin/malus-session"
 echo "   ✔ /usr/local/bin/malus-session"
+if [ -f "$SCRIPT_DIR/malus-greeter" ]; then
+    cp -f "$SCRIPT_DIR/malus-greeter" "/usr/local/bin/malus-greeter"
+    chmod 755 "/usr/local/bin/malus-greeter"
+    echo "   ✔ /usr/local/bin/malus-greeter"
+fi
 cp -f "$SCRIPT_DIR/update_user_dirs.py" "/usr/local/bin/malus-user-dirs"
 chmod 755 "/usr/local/bin/malus-user-dirs"
 echo "   ✔ /usr/local/bin/malus-user-dirs"
@@ -255,7 +260,7 @@ done
 echo "   ✔ /etc/xdg/xdg-desktop-portal/malus-portals.conf"
 echo "   ✔ /usr/share/xdg-desktop-portal/malus-portals.conf"
 
-# Asegurar que XWayland esté instalado (necesario para aplicaciones X11 como VLC)
+# Asegurar que XWayland esté instalado (solo como respaldo para apps sin soporte nativo de Wayland)
 if ! command -v Xwayland >/dev/null 2>&1; then
     echo "🪟 Instalando servidor XWayland..."
     if command -v dnf >/dev/null 2>&1; then
@@ -264,6 +269,29 @@ if ! command -v Xwayland >/dev/null 2>&1; then
         apt-get update && apt-get install -y xwayland
     elif command -v pacman >/dev/null 2>&1; then
         pacman -S --noconfirm --needed xorg-xwayland
+    fi
+fi
+
+# Asegurar que los plugins Qt Wayland estén instalados para que apps Qt5/Qt6 corran nativamente en Wayland
+if command -v dnf >/dev/null 2>&1; then
+    if ! rpm -q qt6-qtwayland >/dev/null 2>&1 || ! rpm -q qt5-qtwayland >/dev/null 2>&1; then
+        echo "🧩 Instalando plugins Qt Wayland (qt5-qtwayland, qt6-qtwayland)..."
+        dnf install -y --skip-unavailable qt5-qtwayland qt6-qtwayland
+    fi
+elif command -v apt-get >/dev/null 2>&1; then
+    if ! dpkg -s qt6-wayland >/dev/null 2>&1 || ! dpkg -s qtwayland5 >/dev/null 2>&1; then
+        echo "🧩 Instalando plugins Qt Wayland (qtwayland5, qt6-wayland)..."
+        apt-get update
+        for pkg in qt6-wayland qtwayland5; do
+            if apt-cache show "$pkg" >/dev/null 2>&1; then
+                apt-get install -y "$pkg" || true
+            fi
+        done
+    fi
+elif command -v pacman >/dev/null 2>&1; then
+    if ! pacman -Qi qt6-wayland >/dev/null 2>&1 || ! pacman -Qi qt5-wayland >/dev/null 2>&1; then
+        echo "🧩 Instalando plugins Qt Wayland (qt5-wayland, qt6-wayland)..."
+        pacman -S --noconfirm --needed qt5-wayland qt6-wayland
     fi
 fi
 
@@ -331,6 +359,17 @@ mkdir -p /usr/share/wayland-sessions
 cp -f "$SCRIPT_DIR/malus.desktop" "/usr/share/wayland-sessions/malus.desktop"
 chmod 644 "/usr/share/wayland-sessions/malus.desktop"
 echo "   ✔ /usr/share/wayland-sessions/malus.desktop"
+
+ENABLE_GREETER=0
+for arg in "$@"; do
+    if [ "$arg" = "--enable-greeter" ]; then
+        ENABLE_GREETER=1
+    fi
+done
+if [ "$ENABLE_GREETER" -eq 1 ] && [ -x "$SCRIPT_DIR/install-greeter.sh" ]; then
+    echo ""
+    bash "$SCRIPT_DIR/install-greeter.sh"
+fi
 
 echo ""
 echo "============================================================"

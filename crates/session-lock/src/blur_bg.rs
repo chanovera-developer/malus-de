@@ -149,6 +149,28 @@ fn build_solid_color_pixbuf(
     ))
 }
 
+fn load_pixbuf_cover_cropped(path: &Path, target_w: i32, target_h: i32) -> Option<gdk_pixbuf::Pixbuf> {
+    let loaded = gdk_pixbuf::Pixbuf::from_file(path).ok()?;
+    let pixbuf = loaded.apply_embedded_orientation().unwrap_or(loaded);
+    let src_w = pixbuf.width();
+    let src_h = pixbuf.height();
+    if src_w == target_w && src_h == target_h {
+        Some(pixbuf)
+    } else {
+        let (sw, sh, cx, cy) = compute_cover_crop_geometry(src_w, src_h, target_w, target_h);
+        let scaled = if src_w == sw && src_h == sh {
+            pixbuf
+        } else {
+            pixbuf.scale_simple(sw, sh, gdk_pixbuf::InterpType::Bilinear)?
+        };
+        if scaled.width() == target_w && scaled.height() == target_h {
+            Some(scaled)
+        } else {
+            scaled.new_subpixbuf(cx, cy, target_w, target_h).copy()
+        }
+    }
+}
+
 fn load_cover_cropped_pixbuf(target_w: i32, target_h: i32) -> Option<gdk_pixbuf::Pixbuf> {
     let target_w = target_w.max(1);
     let target_h = target_h.max(1);
@@ -170,22 +192,8 @@ fn load_cover_cropped_pixbuf(target_w: i32, target_h: i32) -> Option<gdk_pixbuf:
                 wp_cfg.light_image_path.as_deref()
             };
             if let Some(p) = chosen.map(PathBuf::from).filter(|p| p.is_file()) {
-                if let Ok(loaded) = gdk_pixbuf::Pixbuf::from_file(p) {
-                    let pixbuf = loaded.apply_embedded_orientation().unwrap_or(loaded);
-                    let (sw, sh, cx, cy) = compute_cover_crop_geometry(
-                        pixbuf.width(),
-                        pixbuf.height(),
-                        target_w,
-                        target_h,
-                    );
-                    if let Some(scaled) = pixbuf.scale_simple(sw, sh, gdk_pixbuf::InterpType::Bilinear) {
-                        if scaled.width() == target_w && scaled.height() == target_h {
-                            return Some(scaled);
-                        }
-                        if let Some(cropped) = scaled.new_subpixbuf(cx, cy, target_w, target_h).copy() {
-                            return Some(cropped);
-                        }
-                    }
+                if let Some(pb) = load_pixbuf_cover_cropped(&p, target_w, target_h) {
+                    return Some(pb);
                 }
             }
         }
@@ -200,28 +208,7 @@ fn load_cover_cropped_pixbuf(target_w: i32, target_h: i32) -> Option<gdk_pixbuf:
         .or_else(resolve_desktop_wallpaper_path);
 
     explicit_image
-        .and_then(|path| {
-            let loaded = gdk_pixbuf::Pixbuf::from_file(path).ok()?;
-            let pixbuf = loaded.apply_embedded_orientation().unwrap_or(loaded);
-            let src_w = pixbuf.width();
-            let src_h = pixbuf.height();
-            if src_w == target_w && src_h == target_h {
-                Some(pixbuf)
-            } else {
-                let (sw, sh, cx, cy) =
-                    compute_cover_crop_geometry(src_w, src_h, target_w, target_h);
-                let scaled = if src_w == sw && src_h == sh {
-                    pixbuf
-                } else {
-                    pixbuf.scale_simple(sw, sh, gdk_pixbuf::InterpType::Bilinear)?
-                };
-                if scaled.width() == target_w && scaled.height() == target_h {
-                    Some(scaled)
-                } else {
-                    scaled.new_subpixbuf(cx, cy, target_w, target_h).copy()
-                }
-            }
-        })
+        .and_then(|path| load_pixbuf_cover_cropped(&path, target_w, target_h))
         .or_else(|| build_gradient_pixbuf(target_w, target_h))
 }
 
@@ -367,6 +354,29 @@ fn build_blurred_surface_from_pixbuf(
 /// Carga el wallpaper nítido y su versión difuminada para el efecto vidrio del input.
 pub fn build_lock_wallpaper_assets(target_w: i32, target_h: i32) -> Option<LockWallpaperAssets> {
     let crisp = load_cover_cropped_pixbuf(target_w, target_h)?;
+    let crisp_texture = gtk4::gdk::Texture::for_pixbuf(&crisp);
+    let (blurred_surface, blur_width, blur_height) =
+        build_blurred_surface_from_pixbuf(&crisp, target_w, target_h)?;
+    Some(LockWallpaperAssets {
+        crisp_texture,
+        blurred_surface,
+        blur_width,
+        blur_height,
+    })
+}
+
+/// Carga el wallpaper para el modo greeter consultando `/var/cache/malus-de/greeter/`
+/// (por usuario y global), con respaldo al wallpaper local (en `--demo`) o el integrado.
+pub fn build_greeter_wallpaper_assets(
+    target_w: i32,
+    target_h: i32,
+    username: Option<&str>,
+) -> Option<LockWallpaperAssets> {
+    let target_w = target_w.max(1);
+    let target_h = target_h.max(1);
+    let crisp = malus_de_common::config::resolve_greeter_wallpaper_path(username)
+        .and_then(|p| load_pixbuf_cover_cropped(&p, target_w, target_h))
+        .or_else(|| load_cover_cropped_pixbuf(target_w, target_h))?;
     let crisp_texture = gtk4::gdk::Texture::for_pixbuf(&crisp);
     let (blurred_surface, blur_width, blur_height) =
         build_blurred_surface_from_pixbuf(&crisp, target_w, target_h)?;
