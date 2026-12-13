@@ -491,10 +491,36 @@ pub(crate) fn apply_branches_liquid_glass_opacity(opacity: f64) {
     let side_tint = malus_de_common::config::sidebar_tint_background_image_css(
         malus_de_common::config::load_tint_windows_with_wallpaper(),
     );
+    let content_tinted = malus_de_common::config::load_tint_content_pane();
+    let content_split_bg =
+        malus_de_common::config::content_pane_split_background_image_css(210, content_tinted);
+    let content_flat_tint =
+        malus_de_common::config::content_pane_tint_background_image_css(content_tinted);
+    let subsec_tint =
+        malus_de_common::config::content_subsection_tint_background_image_css(content_tinted);
     let css = format!(
         ".branches-sidebar-pane {{ \
              background-color: alpha(@window_bg_color, {side_a:.3}); \
              background-image: {side_tint}; \
+         }} \
+         .branches-content-pane.sidebar-visible {{ \
+             background-color: transparent; \
+             background-image: {content_split_bg}; \
+         }} \
+         .branches-content-pane:not(.sidebar-visible) {{ \
+             background-color: @view_bg_color; \
+             background-image: {content_flat_tint}; \
+         }} \
+         .branches-folder-pane.branches-split-mode .branches-folder-pane-inner {{ \
+             background-color: @view_bg_color; \
+             background-image: {content_flat_tint}; \
+         }} \
+         .branches-gallery-inspector, \
+         .branches-pane-header, \
+         .branches-settings-fav-card, \
+         .branches-settings-tint-card, \
+         .branches-link-peer-card {{ \
+             background-image: {subsec_tint}; \
          }} \
          window.branches-quicklook-window .branches-quicklook-container {{ \
              background-color: alpha(@window_bg_color, {ql_a:.3}); \

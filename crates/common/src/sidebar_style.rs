@@ -7,8 +7,8 @@
 
 use crate::config::{
     appearance_settings_path, invalidate_appearance_settings_cache, load_sidebar_icon_size_index,
-    load_tint_windows_with_wallpaper, load_window_buttons_right, sidebar_icon_metrics,
-    sidebar_icon_size_css, window_decoration_layout_for,
+    load_tint_content_pane, load_tint_windows_with_wallpaper, load_window_buttons_right,
+    sidebar_icon_metrics, sidebar_icon_size_css, window_decoration_layout_for,
 };
 use gtk4::gdk::Display;
 use gtk4::gio;
@@ -22,6 +22,7 @@ thread_local! {
     static SIDEBAR_MONITOR: RefCell<Option<gio::FileMonitor>> = const { RefCell::new(None) };
     static LAST_SIDEBAR_IDX: Cell<usize> = const { Cell::new(usize::MAX) };
     static LAST_SIDEBAR_TINT: Cell<Option<bool>> = const { Cell::new(None) };
+    static LAST_CONTENT_TINT: Cell<Option<bool>> = const { Cell::new(None) };
     static LAST_BUTTONS_RIGHT: Cell<Option<bool>> = const { Cell::new(None) };
     static SIDEBAR_ICONS: RefCell<Vec<glib::WeakRef<Image>>> = const { RefCell::new(Vec::new()) };
     static SIDEBAR_ROWS: RefCell<Vec<glib::WeakRef<Widget>>> = const { RefCell::new(Vec::new()) };
@@ -66,9 +67,11 @@ pub fn install_sidebar_size_sync(display: &Display) {
                 invalidate_appearance_settings_cache();
                 let idx = load_sidebar_icon_size_index();
                 let tint = load_tint_windows_with_wallpaper();
+                let content_tint = load_tint_content_pane();
                 let buttons_right = load_window_buttons_right();
                 let changed = LAST_SIDEBAR_IDX.with(|c| c.get()) != idx
-                    || LAST_SIDEBAR_TINT.with(|c| c.get()) != Some(tint);
+                    || LAST_SIDEBAR_TINT.with(|c| c.get()) != Some(tint)
+                    || LAST_CONTENT_TINT.with(|c| c.get()) != Some(content_tint);
                 if changed {
                     apply_sidebar_size_index(idx);
                 }
@@ -129,8 +132,10 @@ pub fn apply_sidebar_size_now() {
 pub fn apply_sidebar_size_index(index: usize) {
     let idx = index.min(2);
     let tint = load_tint_windows_with_wallpaper();
+    let content_tint = load_tint_content_pane();
     LAST_SIDEBAR_IDX.with(|c| c.set(idx));
     LAST_SIDEBAR_TINT.with(|c| c.set(Some(tint)));
+    LAST_CONTENT_TINT.with(|c| c.set(Some(content_tint)));
     let metrics = sidebar_icon_metrics(idx);
     let css = sidebar_icon_size_css(idx);
 

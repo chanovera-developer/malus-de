@@ -414,6 +414,19 @@ pub(crate) fn accent_color() -> (f64, f64, f64) {
     malus_de_common::config::load_accent_color()
 }
 
+fn redraw_accent_draw_areas() {
+    SETTINGS_ACCENT_DRAW_AREAS.with(|areas| {
+        areas.borrow_mut().retain(|area| {
+            if let Some(area) = area.upgrade() {
+                area.queue_draw();
+                true
+            } else {
+                false
+            }
+        });
+    });
+}
+
 pub(crate) fn apply_liquid_glass_opacity_css(opacity: f64) {
     SETTINGS_REDUCE_TRANSPARENCY.store(
         malus_de_common::config::load_reduce_transparency(),
@@ -425,6 +438,11 @@ pub(crate) fn apply_liquid_glass_opacity_css(opacity: f64) {
     let side_tint = malus_de_common::config::sidebar_tint_background_image_css(
         malus_de_common::config::load_tint_windows_with_wallpaper(),
     );
+    let content_tinted = malus_de_common::config::load_tint_content_pane();
+    let content_bg =
+        malus_de_common::config::content_pane_split_background_image_css(212, content_tinted);
+    let subsec_tint =
+        malus_de_common::config::content_subsection_tint_background_image_css(content_tinted);
     let css = format!(
         "window.macos-settings-window popover > contents, \
          window.macos-settings-window popover.menu > contents, \
@@ -436,6 +454,18 @@ pub(crate) fn apply_liquid_glass_opacity_css(opacity: f64) {
          .macos-sidebar {{ \
              background-color: alpha(@window_bg_color, {side_a:.3}); \
              background-image: {side_tint}; \
+         }} \
+         .settings-content-pane {{ \
+             background-color: transparent; \
+             background-image: {content_bg}; \
+         }} \
+         .dock-radius-subpanel, \
+         .disp-stage-banner, \
+         .macos-group-card, \
+         .truesize-banner-inactive, \
+         .wallpaper-preview-box, \
+         .bat-segmented-track {{ \
+             background-image: {subsec_tint}; \
          }}"
     );
     SETTINGS_GLASS_PROVIDER.with(|cell| {
@@ -443,6 +473,7 @@ pub(crate) fn apply_liquid_glass_opacity_css(opacity: f64) {
             provider.load_from_string(&css);
         }
     });
+    redraw_accent_draw_areas();
 }
 
 pub(crate) fn apply_accent_color_css(index: usize) {
@@ -451,16 +482,7 @@ pub(crate) fn apply_accent_color_css(index: usize) {
             provider.load_from_string(&settings_accent_color_css(index));
         }
     });
-    SETTINGS_ACCENT_DRAW_AREAS.with(|areas| {
-        areas.borrow_mut().retain(|area| {
-            if let Some(area) = area.upgrade() {
-                area.queue_draw();
-                true
-            } else {
-                false
-            }
-        });
-    });
+    redraw_accent_draw_areas();
 }
 
 fn settings_accent_color_css(index: usize) -> String {
@@ -489,17 +511,17 @@ fn load_macos_settings_css() {
         gtk4::style_context_add_provider_for_display(
             &display,
             &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &glass_provider,
             gtk4::STYLE_PROVIDER_PRIORITY_USER + 1,
         );
         gtk4::style_context_add_provider_for_display(
             &display,
-            &accent_provider,
+            &glass_provider,
             gtk4::STYLE_PROVIDER_PRIORITY_USER + 2,
+        );
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &accent_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 3,
         );
     }
     SETTINGS_GLASS_PROVIDER.with(|cell| {

@@ -452,7 +452,9 @@ fn build_ui(app: &Application) {
                     ui::system_menu::refresh_system_menu_logo();
                 }
                 malus_de_common::ipc::IpcMessage::AccentColorChanged { index } => {
+                    malus_de_common::config::invalidate_appearance_settings_cache();
                     apply_topbar_accent_color(index);
+                    ui::control_center::redraw_control_center_surfaces();
                     win_ipc.queue_draw();
                 }
                 malus_de_common::ipc::IpcMessage::LiquidGlassOpacityChanged { opacity } => {

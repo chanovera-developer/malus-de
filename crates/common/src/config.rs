@@ -118,12 +118,49 @@ pub const ACCENT_COLORS: [(&str, (f64, f64, f64)); 9] = [
     ("Grafito", (0.55, 0.55, 0.58)),
 ];
 
-pub fn accent_color_css(index: usize) -> String {
-    let (_, (red, green, blue)) = ACCENT_COLORS[index.min(ACCENT_COLORS.len() - 1)];
+/// Índice reservado en `appearance-settings.toml` para el color de énfasis personalizado.
+pub const CUSTOM_ACCENT_COLOR_IDX: usize = ACCENT_COLORS.len();
+
+/// Color hexadecimal por defecto para la muestra de color personalizado.
+pub const DEFAULT_CUSTOM_ACCENT_HEX: &str = "#00C7BE";
+
+const DEFAULT_CUSTOM_ACCENT_RGB: (f64, f64, f64) = (0.0, 199.0 / 255.0, 190.0 / 255.0);
+
+/// Parsea una cadena `#RRGGBB` o `RRGGBB` a canales RGB normalizados en `[0.0, 1.0]`.
+pub fn parse_hex_rgb(raw: &str) -> Option<(f64, f64, f64)> {
+    let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0))
+}
+
+/// Formatea un color RGB normalizado en `[0.0, 1.0]` como `#RRGGBB` en mayúsculas.
+pub fn format_rgb_hex((red, green, blue): (f64, f64, f64)) -> String {
+    let r = (red.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (green.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (blue.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", r, g, b)
+}
+
+/// Resuelve el color RGB activo para un índice de acento (`0..=8` predefinidos o `9` personalizado).
+pub fn resolve_accent_color_rgb(index: usize) -> (f64, f64, f64) {
+    if index == CUSTOM_ACCENT_COLOR_IDX {
+        load_custom_accent_color()
+    } else {
+        ACCENT_COLORS[index.min(ACCENT_COLORS.len() - 1)].1
+    }
+}
+
+/// Genera las definiciones CSS `@define-color accent_bg_color/accent_fg_color` a partir de un RGB.
+pub fn accent_color_css_from_rgb((red, green, blue): (f64, f64, f64)) -> String {
     let channels = [
-        (red * 255.0).round() as u8,
-        (green * 255.0).round() as u8,
-        (blue * 255.0).round() as u8,
+        (red.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (green.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (blue.clamp(0.0, 1.0) * 255.0).round() as u8,
     ];
     // El texto sobre fondos de énfasis (menús, botones, selecciones) es siempre blanco, como en macOS.
     let foreground = "#ffffff";
@@ -133,11 +170,17 @@ pub fn accent_color_css(index: usize) -> String {
     )
 }
 
+pub fn accent_color_css(index: usize) -> String {
+    accent_color_css_from_rgb(resolve_accent_color_rgb(index))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ParsedAppearanceSettings {
     accent_color_idx: usize,
+    custom_accent_rgb: (f64, f64, f64),
     sidebar_icon_size_idx: usize,
     tint_windows_with_wallpaper: bool,
+    tint_content_pane: bool,
     window_buttons_right: bool,
     icon_widget_style_idx: usize,
     folder_color_idx: usize,
@@ -149,8 +192,10 @@ impl Default for ParsedAppearanceSettings {
     fn default() -> Self {
         Self {
             accent_color_idx: 0,
+            custom_accent_rgb: DEFAULT_CUSTOM_ACCENT_RGB,
             sidebar_icon_size_idx: 1,
             tint_windows_with_wallpaper: true,
+            tint_content_pane: false,
             window_buttons_right: false,
             icon_widget_style_idx: 0,
             folder_color_idx: 0,
@@ -168,9 +213,16 @@ impl ParsedAppearanceSettings {
                 .get("accent_color_idx")
                 .and_then(toml::Value::as_integer)
                 .and_then(|i| usize::try_from(i).ok())
-                .filter(|i| *i < ACCENT_COLORS.len())
+                .filter(|i| *i <= CUSTOM_ACCENT_COLOR_IDX)
             {
                 parsed.accent_color_idx = idx;
+            }
+            if let Some(rgb) = settings
+                .get("custom_accent_hex")
+                .and_then(toml::Value::as_str)
+                .and_then(parse_hex_rgb)
+            {
+                parsed.custom_accent_rgb = rgb;
             }
             if let Some(idx) = settings
                 .get("sidebar_icon_size_idx")
@@ -185,6 +237,12 @@ impl ParsedAppearanceSettings {
                 .and_then(toml::Value::as_bool)
             {
                 parsed.tint_windows_with_wallpaper = v;
+            }
+            if let Some(v) = settings
+                .get("tint_content_pane")
+                .and_then(toml::Value::as_bool)
+            {
+                parsed.tint_content_pane = v;
             }
             if let Some(v) = settings
                 .get("window_buttons_right")
@@ -339,8 +397,21 @@ pub fn load_accent_color_index() -> usize {
     load_cached_appearance_settings().accent_color_idx
 }
 
+pub fn load_custom_accent_color() -> (f64, f64, f64) {
+    load_cached_appearance_settings().custom_accent_rgb
+}
+
+pub fn load_custom_accent_hex() -> String {
+    format_rgb_hex(load_custom_accent_color())
+}
+
 pub fn load_accent_color() -> (f64, f64, f64) {
-    ACCENT_COLORS[load_accent_color_index()].1
+    let settings = load_cached_appearance_settings();
+    if settings.accent_color_idx == CUSTOM_ACCENT_COLOR_IDX {
+        settings.custom_accent_rgb
+    } else {
+        ACCENT_COLORS[settings.accent_color_idx.min(ACCENT_COLORS.len() - 1)].1
+    }
 }
 
 /// Métricas de tamaño para barras laterales unificadas (`Pequeños`, `Medianos`, `Grandes`).
@@ -395,6 +466,11 @@ pub fn load_tint_windows_with_wallpaper() -> bool {
     load_cached_appearance_settings().tint_windows_with_wallpaper
 }
 
+/// Indica si el panel principal de contenido debe recibir un tinte suave con el color de énfasis.
+pub fn load_tint_content_pane() -> bool {
+    load_cached_appearance_settings().tint_content_pane
+}
+
 /// Degradado CSS (`background-image`) para teñir sutilmente las barras laterales con `@accent_bg_color`.
 pub fn sidebar_tint_background_image_css(enabled: bool) -> &'static str {
     if enabled {
@@ -404,13 +480,71 @@ pub fn sidebar_tint_background_image_css(enabled: bool) -> &'static str {
     }
 }
 
-/// Genera CSS compartido para escalar barras laterales (`.malus-sidebar-*`, Branches y Ajustes).
+/// Degradado CSS (`background-image`) para teñir suavemente el panel de contenido con `@accent_bg_color`.
+pub fn content_pane_tint_background_image_css(enabled: bool) -> &'static str {
+    if enabled {
+        "linear-gradient(to bottom, alpha(@accent_bg_color, 0.080), alpha(@accent_bg_color, 0.080))"
+    } else {
+        "none"
+    }
+}
+
+/// Degradado CSS (`background-image`) para teñir tarjetas y subsecciones grisáceas con `@accent_bg_color`.
+pub fn content_subsection_tint_background_image_css(enabled: bool) -> &'static str {
+    if enabled {
+        "linear-gradient(to bottom, alpha(@accent_bg_color, 0.080), alpha(@accent_bg_color, 0.080))"
+    } else {
+        "none"
+    }
+}
+
+/// Degradado CSS (`background-image`) para paneles de contenido con barra lateral flotante de ancho `sidebar_px`:
+/// mantiene `[0..sidebar_px]` transparente y pinta `[sidebar_px..100%]` con `@view_bg_color` (y un tinte suave opcional).
+pub fn content_pane_split_background_image_css(sidebar_px: u32, enabled: bool) -> String {
+    if enabled {
+        format!(
+            "linear-gradient(to right, transparent {sidebar_px}px, alpha(@accent_bg_color, 0.080) {sidebar_px}px), \
+             linear-gradient(to right, transparent {sidebar_px}px, @view_bg_color {sidebar_px}px)"
+        )
+    } else {
+        format!(
+            "linear-gradient(to right, transparent {sidebar_px}px, @view_bg_color {sidebar_px}px)"
+        )
+    }
+}
+
+/// Genera CSS compartido para escalar barras laterales (`.malus-sidebar-*`, Branches y Ajustes)
+/// y sincronizar el tinte sutil de barras laterales, paneles de contenido y velos esmerilados.
 pub fn sidebar_icon_size_css(index: usize) -> String {
     let m = sidebar_icon_metrics(index);
-    let tint_bg = sidebar_tint_background_image_css(load_tint_windows_with_wallpaper());
+    let side_tinted = load_tint_windows_with_wallpaper();
+    let content_tinted = load_tint_content_pane();
+    let tint_bg = sidebar_tint_background_image_css(side_tinted);
+    let content_tint_bg = content_pane_tint_background_image_css(content_tinted);
+    let content_veil_bg = if content_tinted {
+        "linear-gradient(to bottom, alpha(@accent_bg_color, 0.077) 0%, alpha(@accent_bg_color, 0.062) 38%, alpha(@accent_bg_color, 0.030) 72%, alpha(@accent_bg_color, 0.0) 100%), \
+         linear-gradient(to bottom, alpha(@view_bg_color, 0.96) 0%, alpha(@view_bg_color, 0.78) 38%, alpha(@view_bg_color, 0.38) 72%, alpha(@view_bg_color, 0.0) 100%)"
+    } else {
+        "linear-gradient(to bottom, alpha(@view_bg_color, 0.96) 0%, alpha(@view_bg_color, 0.78) 38%, alpha(@view_bg_color, 0.38) 72%, alpha(@view_bg_color, 0.0) 100%)"
+    };
+    let sidebar_veil_bg = if side_tinted {
+        "linear-gradient(to bottom, alpha(@accent_bg_color, 0.066) 0%, alpha(@accent_bg_color, 0.044) 44%, alpha(@accent_bg_color, 0.017) 76%, alpha(@accent_bg_color, 0.0) 100%), \
+         linear-gradient(to bottom, alpha(@window_bg_color, 0.78) 0%, alpha(@window_bg_color, 0.52) 44%, alpha(@window_bg_color, 0.20) 76%, alpha(@window_bg_color, 0.0) 100%)"
+    } else {
+        "linear-gradient(to bottom, alpha(@window_bg_color, 0.78) 0%, alpha(@window_bg_color, 0.52) 44%, alpha(@window_bg_color, 0.20) 76%, alpha(@window_bg_color, 0.0) 100%)"
+    };
     format!(
         ".malus-sidebar-pane {{ \
              background-image: {tint}; \
+         }} \
+         .malus-content-pane {{ \
+             background-image: {content_tint}; \
+         }} \
+         .malus-frosted-header-veil-sidebar {{ \
+             background-image: {sidebar_veil}; \
+         }} \
+         .malus-frosted-header-veil-content {{ \
+             background-image: {content_veil}; \
          }} \
          .malus-sidebar-row, .branches-sidebar-row-content, .sidebar-btn {{ \
              font-size: {fp}px; min-height: {mh}px; padding: {pv}px 10px; \
@@ -425,6 +559,9 @@ pub fn sidebar_icon_size_css(index: usize) -> String {
              font-size: {fp}px; \
          }}",
         tint = tint_bg,
+        content_tint = content_tint_bg,
+        sidebar_veil = sidebar_veil_bg,
+        content_veil = content_veil_bg,
         fp = m.font_px,
         mh = m.row_min_height,
         pv = m.row_pad_v,
@@ -448,12 +585,12 @@ pub fn load_folder_color_index() -> usize {
 /// `folder_color_idx` (`0 = Automático`, `1 = Azul clásico`, `2 = Color de énfasis`, `3 = Grafito`)
 /// y `accent_color_idx`.
 pub fn resolve_folder_tint_rgb(folder_color_idx: usize, accent_color_idx: usize) -> (f64, f64, f64) {
-    let accent_idx = accent_color_idx.min(ACCENT_COLORS.len() - 1);
+    let accent_idx = accent_color_idx.min(CUSTOM_ACCENT_COLOR_IDX);
     match folder_color_idx.min(3) {
         // Azul clásico de macOS / Colloid (#60c0f0 -> azul claro clásico de carpeta)
         1 => (0.376, 0.753, 0.941),
-        // Color de énfasis explícito
-        2 => ACCENT_COLORS[accent_idx].1,
+        // Color de énfasis explícito (incluye personalizado)
+        2 => resolve_accent_color_rgb(accent_idx),
         // Grafito neutro
         3 => (0.55, 0.55, 0.58),
         // Automático: azul clásico si el énfasis es Multicolor, o sigue el énfasis elegido
@@ -461,7 +598,7 @@ pub fn resolve_folder_tint_rgb(folder_color_idx: usize, accent_color_idx: usize)
             if accent_idx == 0 {
                 (0.376, 0.753, 0.941)
             } else {
-                ACCENT_COLORS[accent_idx].1
+                resolve_accent_color_rgb(accent_idx)
             }
         }
     }
@@ -7768,6 +7905,68 @@ mod tests {
         assert!(css.contains(
             "placessidebar,\nplacessidebar.view {\n    background-color: rgb(246, 246, 248);"
         ));
+    }
+
+    #[test]
+    fn test_standardized_branches_pill_slider_in_gtk4_and_gtk3() {
+        for dark in [false, true] {
+            let gtk4 = get_malus_gtk_css(dark);
+            let gtk3 = get_malus_gtk3_css(dark);
+            for css in [&gtk4, &gtk3] {
+                assert!(css.contains("scale:not(.vertical) trough"));
+                assert!(css.contains("min-height: 3px;"));
+                assert!(css.contains("background-color: @accent_bg_color;"));
+                assert!(css.contains("min-width: 16px;"));
+                assert!(css.contains("min-height: 10px;"));
+                assert!(css.contains("margin: -4px 0;"));
+                assert!(css.contains("background-color: #f4f4f6;"));
+            }
+            assert!(gtk4.contains("scale:not(.vertical).marks-after:not(.marks-before) trough > slider"));
+            assert!(gtk4.contains("transform: none;"));
+        }
+    }
+
+    #[test]
+    fn test_content_pane_soft_tint_helpers_and_parsing() {
+        let default_parsed = ParsedAppearanceSettings::parse("");
+        assert!(!default_parsed.tint_content_pane);
+
+        let enabled_parsed = ParsedAppearanceSettings::parse("tint_content_pane = true\n");
+        assert!(enabled_parsed.tint_content_pane);
+
+        assert_eq!(content_pane_tint_background_image_css(false), "none");
+        let flat = content_pane_tint_background_image_css(true);
+        assert!(flat.contains("alpha(@accent_bg_color, 0.080)"));
+        assert!(sidebar_tint_background_image_css(true).contains("alpha(@accent_bg_color, 0.085)"));
+        assert!(content_subsection_tint_background_image_css(true).contains("alpha(@accent_bg_color, 0.080)"));
+        assert_eq!(content_subsection_tint_background_image_css(false), "none");
+
+        let split_off = content_pane_split_background_image_css(212, false);
+        assert!(split_off.contains("transparent 212px, @view_bg_color 212px"));
+        assert!(!split_off.contains("@accent_bg_color"));
+
+        let split_on = content_pane_split_background_image_css(212, true);
+        assert!(split_on.contains("alpha(@accent_bg_color, 0.080) 212px"));
+        assert!(split_on.contains("transparent 212px, @view_bg_color 212px"));
+    }
+
+    #[test]
+    fn test_custom_accent_color_parsing_and_css() {
+        let parsed = ParsedAppearanceSettings::parse(
+            "accent_color_idx = 9\ncustom_accent_hex = \"#e85d04\"\n",
+        );
+        assert_eq!(parsed.accent_color_idx, CUSTOM_ACCENT_COLOR_IDX);
+        assert_eq!(format_rgb_hex(parsed.custom_accent_rgb), "#E85D04");
+
+        let css = accent_color_css_from_rgb(parsed.custom_accent_rgb);
+        assert!(css.contains("@define-color accent_bg_color #e85d04;"));
+        assert!(css.contains("@define-color accent_fg_color #ffffff;"));
+
+        assert!(parse_hex_rgb("invalid").is_none());
+        assert_eq!(
+            format_rgb_hex(parse_hex_rgb("00c7be").expect("valid hex")),
+            "#00C7BE"
+        );
     }
 
     #[test]

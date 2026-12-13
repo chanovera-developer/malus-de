@@ -1,11 +1,13 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Adjustment, Align, Box as GtkBox, Button, CheckButton, DrawingArea, EventControllerScroll,
-    EventControllerScrollFlags, GestureClick, Image, Label, MenuButton, Orientation, PolicyType,
-    Popover, Scale, ScrolledWindow, Stack,
+    Adjustment, Align, Box as GtkBox, Button, CheckButton, ColorDialog, DrawingArea,
+    EventControllerScroll, EventControllerScrollFlags, GestureClick, Image, Label, MenuButton,
+    Orientation, PolicyType, Popover, Scale, ScrolledWindow, Stack,
 };
 use malus_de_common::mac_switch::MacSwitch as Switch;
-use malus_de_common::config::{DesktopIconsConfig, DisplaysConfig};
+use malus_de_common::config::{
+    DesktopIconsConfig, DisplaysConfig, CUSTOM_ACCENT_COLOR_IDX, DEFAULT_CUSTOM_ACCENT_HEX,
+};
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use serde::{Deserialize, Serialize};
@@ -43,8 +45,24 @@ const ACCENT_COLOR_KEYS: [&str; 9] = [
     "settings_appearance.color_graphite",
 ];
 
+fn default_custom_accent_hex() -> String {
+    DEFAULT_CUSTOM_ACCENT_HEX.to_string()
+}
+
 fn accent_color_label(idx: usize) -> &'static str {
-    t(ACCENT_COLOR_KEYS[idx.min(ACCENT_COLOR_KEYS.len() - 1)])
+    if idx == CUSTOM_ACCENT_COLOR_IDX {
+        t("settings_appearance.color_custom")
+    } else {
+        t(ACCENT_COLOR_KEYS[idx.min(ACCENT_COLOR_KEYS.len() - 1)])
+    }
+}
+
+fn accent_color_caption(idx: usize, custom_hex: &str) -> String {
+    if idx == CUSTOM_ACCENT_COLOR_IDX {
+        format!("{} · {}", t("settings_appearance.color_custom"), custom_hex)
+    } else {
+        accent_color_label(idx).to_string()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +74,9 @@ pub struct AppearancePreferences {
     #[serde(default)]
     pub reduce_transparency: bool,
     pub accent_color_idx: usize,
+    /// Color hexadecimal personalizado (`#RRGGBB`) cuando `accent_color_idx == CUSTOM_ACCENT_COLOR_IDX`.
+    #[serde(default = "default_custom_accent_hex")]
+    pub custom_accent_hex: String,
     pub highlight_color_idx: usize,
     /// 0 = Predeterminado, 1 = Obscuro, 2 = Transparente, 3 = Teñido
     pub icon_widget_style_idx: usize,
@@ -63,6 +84,9 @@ pub struct AppearancePreferences {
     /// 0 = Pequeños, 1 = Medianos, 2 = Grandes
     pub sidebar_icon_size_idx: usize,
     pub tint_windows_with_wallpaper: bool,
+    /// «Teñir suavemente el panel de contenido con el color del tema».
+    #[serde(default)]
+    pub tint_content_pane: bool,
     /// «Mostrar los botones del lado derecho» (`:minimize,maximize,close`).
     #[serde(default)]
     pub window_buttons_right: bool,
@@ -79,11 +103,13 @@ impl Default for AppearancePreferences {
             liquid_glass_opacity: 0.55,
             reduce_transparency: false,
             accent_color_idx: 0,
+            custom_accent_hex: default_custom_accent_hex(),
             highlight_color_idx: 0,
             icon_widget_style_idx: 0,
             folder_color_idx: 0,
             sidebar_icon_size_idx: 1,
             tint_windows_with_wallpaper: true,
+            tint_content_pane: false,
             window_buttons_right: false,
             show_scrollbars_idx: 0,
             scrollbar_click_idx: 0,
@@ -519,9 +545,14 @@ fn build_appearance_main_pane(
         .orientation(Orientation::Horizontal)
         .spacing(7)
         .build();
-    let active_accent = Rc::new(Cell::new(prefs.borrow().accent_color_idx.min(8)));
+    let active_accent = Rc::new(Cell::new(
+        prefs.borrow().accent_color_idx.min(CUSTOM_ACCENT_COLOR_IDX),
+    ));
     let accent_caption = Label::builder()
-        .label(accent_color_label(active_accent.get()))
+        .label(&accent_color_caption(
+            active_accent.get(),
+            &prefs.borrow().custom_accent_hex,
+        ))
         .css_classes(["card-section-sub"])
         .xalign(0.0)
         .build();
@@ -531,6 +562,7 @@ fn build_appearance_main_pane(
         let sw_area = DrawingArea::new();
         sw_area.set_content_width(22);
         sw_area.set_content_height(22);
+        sw_area.set_tooltip_text(Some(accent_color_label(idx)));
         crate::register_accent_draw_area(&sw_area);
         let acc_c = active_accent.clone();
         sw_area.set_draw_func(move |_, cr, w, h| {
@@ -539,6 +571,30 @@ fn build_appearance_main_pane(
         swatches_row.append(&sw_area);
         swatch_areas.push(sw_area);
     }
+
+    // Muestra adicional de color personalizado (abre selector de color GTK4)
+    let custom_sw_area = DrawingArea::new();
+    custom_sw_area.set_content_width(22);
+    custom_sw_area.set_content_height(22);
+    custom_sw_area.set_tooltip_text(Some(t("settings_appearance.custom_color_tooltip")));
+    crate::register_accent_draw_area(&custom_sw_area);
+    {
+        let acc_c = active_accent.clone();
+        let p_c = prefs.clone();
+        custom_sw_area.set_draw_func(move |_, cr, w, h| {
+            let custom_rgb = malus_de_common::config::parse_hex_rgb(&p_c.borrow().custom_accent_hex)
+                .unwrap_or_else(malus_de_common::config::load_custom_accent_color);
+            draw_custom_accent_swatch(
+                cr,
+                w as f64,
+                h as f64,
+                custom_rgb,
+                acc_c.get() == CUSTOM_ACCENT_COLOR_IDX,
+            );
+        });
+    }
+    swatches_row.append(&custom_sw_area);
+    swatch_areas.push(custom_sw_area);
     let swatch_areas_rc = Rc::new(swatch_areas);
 
     swatches_col.append(&swatches_row);
@@ -621,7 +677,7 @@ fn build_appearance_main_pane(
         let st_c = active_icon_style.clone();
         let acc_c = active_accent.clone();
         area.set_draw_func(move |_, cr, w, h| {
-            let tint = ACCENT_COLORS[acc_c.get()].1;
+            let tint = malus_de_common::config::resolve_accent_color_rgb(acc_c.get());
             draw_widget_style_tile(cr, w as f64, h as f64, idx, st_c.get() == idx, tint);
         });
         let lbl = Label::builder()
@@ -661,7 +717,7 @@ fn build_appearance_main_pane(
         area.add_controller(click);
     }
 
-    // Conectar clic en muestras de color de acento (también repinta el ícono "Teñido")
+    // Conectar clic en muestras de color de acento (predefinidos + personalizado)
     for (idx, area) in swatch_areas_rc.iter().enumerate() {
         let click = GestureClick::new();
         let acc_c = active_accent.clone();
@@ -669,23 +725,87 @@ fn build_appearance_main_pane(
         let p_c = prefs.clone();
         let sw_all = swatch_areas_rc.clone();
         let ic_all = icon_style_areas_rc.clone();
-        click.connect_released(move |_, _, _, _| {
-            acc_c.set(idx);
-            cap_c.set_label(accent_color_label(idx));
-            p_c.borrow_mut().accent_color_idx = idx;
-            p_c.borrow().save();
-            crate::apply_accent_color_css(idx);
-            malus_de_common::config::sync_system_appearance(crate::is_dark_mode_active());
-            let _ = malus_de_common::ipc::IpcClient::send_command(
-                malus_de_common::ipc::IpcMessage::AccentColorChanged { index: idx },
-            );
-            for a in sw_all.iter() {
-                a.queue_draw();
-            }
-            for (ia, _) in ic_all.iter() {
-                ia.queue_draw();
-            }
-        });
+        if idx == CUSTOM_ACCENT_COLOR_IDX {
+            let area_ref = area.clone();
+            click.connect_released(move |_, _, _, _| {
+                let dialog = ColorDialog::builder()
+                    .title(t("settings_appearance.custom_color_dialog_title"))
+                    .modal(true)
+                    .with_alpha(false)
+                    .build();
+                let (ir, ig, ib) = malus_de_common::config::parse_hex_rgb(
+                    &p_c.borrow().custom_accent_hex,
+                )
+                .unwrap_or_else(malus_de_common::config::load_accent_color);
+                let initial = gtk4::gdk::RGBA::new(ir as f32, ig as f32, ib as f32, 1.0);
+                let parent_win = area_ref
+                    .root()
+                    .and_then(|r| r.downcast::<gtk4::Window>().ok());
+                let acc_cb = acc_c.clone();
+                let cap_cb = cap_c.clone();
+                let p_cb = p_c.clone();
+                let sw_cb = sw_all.clone();
+                let ic_cb = ic_all.clone();
+                dialog.choose_rgba(
+                    parent_win.as_ref(),
+                    Some(&initial),
+                    gtk4::gio::Cancellable::NONE,
+                    move |res| {
+                        if let Ok(rgba) = res {
+                            let hex = malus_de_common::config::format_rgb_hex((
+                                rgba.red() as f64,
+                                rgba.green() as f64,
+                                rgba.blue() as f64,
+                            ));
+                            acc_cb.set(CUSTOM_ACCENT_COLOR_IDX);
+                            cap_cb.set_label(&accent_color_caption(
+                                CUSTOM_ACCENT_COLOR_IDX,
+                                &hex,
+                            ));
+                            {
+                                let mut prefs_mut = p_cb.borrow_mut();
+                                prefs_mut.accent_color_idx = CUSTOM_ACCENT_COLOR_IDX;
+                                prefs_mut.custom_accent_hex = hex;
+                                prefs_mut.save();
+                            }
+                            crate::apply_accent_color_css(CUSTOM_ACCENT_COLOR_IDX);
+                            malus_de_common::config::sync_system_appearance(
+                                crate::is_dark_mode_active(),
+                            );
+                            let _ = malus_de_common::ipc::IpcClient::send_command(
+                                malus_de_common::ipc::IpcMessage::AccentColorChanged {
+                                    index: CUSTOM_ACCENT_COLOR_IDX,
+                                },
+                            );
+                            for a in sw_cb.iter() {
+                                a.queue_draw();
+                            }
+                            for (ia, _) in ic_cb.iter() {
+                                ia.queue_draw();
+                            }
+                        }
+                    },
+                );
+            });
+        } else {
+            click.connect_released(move |_, _, _, _| {
+                acc_c.set(idx);
+                cap_c.set_label(accent_color_label(idx));
+                p_c.borrow_mut().accent_color_idx = idx;
+                p_c.borrow().save();
+                crate::apply_accent_color_css(idx);
+                malus_de_common::config::sync_system_appearance(crate::is_dark_mode_active());
+                let _ = malus_de_common::ipc::IpcClient::send_command(
+                    malus_de_common::ipc::IpcMessage::AccentColorChanged { index: idx },
+                );
+                for a in sw_all.iter() {
+                    a.queue_draw();
+                }
+                for (ia, _) in ic_all.iter() {
+                    ia.queue_draw();
+                }
+            });
+        }
         area.add_controller(click);
     }
 
@@ -839,6 +959,39 @@ fn build_appearance_main_pane(
     }
     tint_row.append(&*tint_sw);
     win_card1.append(&tint_row);
+    win_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
+    let content_tint_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["wifi-pref-row"])
+        .build();
+    content_tint_row.append(
+        &Label::builder()
+            .label(t("settings_appearance.tint_content_pane"))
+            .css_classes(["wifi-row-title"])
+            .wrap(true)
+            .xalign(0.0)
+            .hexpand(true)
+            .build(),
+    );
+    let content_tint_sw = Switch::builder()
+        .active(prefs.borrow().tint_content_pane)
+        .css_classes(["macos-switch"])
+        .valign(Align::Center)
+        .build();
+    {
+        let p = prefs.clone();
+        content_tint_sw.connect_state_set(move |_, active| {
+            p.borrow_mut().tint_content_pane = active;
+            p.borrow().save();
+            crate::apply_liquid_glass_opacity_css(p.borrow().liquid_glass_opacity);
+            malus_de_common::sidebar_style::apply_sidebar_size_now();
+            glib::Propagation::Proceed
+        });
+    }
+    content_tint_row.append(&*content_tint_sw);
+    win_card1.append(&content_tint_row);
     win_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let right_btns_row = GtkBox::builder()
@@ -2188,10 +2341,59 @@ fn draw_accent_swatch(cr: &gtk4::cairo::Context, w: f64, h: f64, idx: usize, sel
         cr.arc(cx, cy, r - 2.2, 0.0, std::f64::consts::TAU);
         let _ = cr.stroke();
 
-        let (r, g, b) = crate::accent_color();
-        cr.set_source_rgb(r, g, b);
+        let (ar, ag, ab) = crate::accent_color();
+        cr.set_source_rgb(ar, ag, ab);
         cr.set_line_width(1.5);
         cr.arc(cx, cy, r + 1.0, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+    }
+}
+
+fn draw_custom_accent_swatch(
+    cr: &gtk4::cairo::Context,
+    w: f64,
+    h: f64,
+    (cr_r, cr_g, cr_b): (f64, f64, f64),
+    selected: bool,
+) {
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    let r = (w.min(h) * 0.5) - 2.0;
+
+    cr.set_source_rgb(cr_r, cr_g, cr_b);
+    cr.arc(cx, cy, r, 0.0, std::f64::consts::TAU);
+    let _ = cr.fill();
+
+    // Glifo '+' centrado con contraste adaptativo para identificar el selector personalizado
+    let luma = 0.299 * cr_r + 0.587 * cr_g + 0.114 * cr_b;
+    if luma > 0.68 {
+        cr.set_source_rgba(0.10, 0.10, 0.12, 0.85);
+    } else {
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
+    }
+    cr.set_line_width(1.5);
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    let arm = if selected { 2.8 } else { 3.3 };
+    cr.move_to(cx - arm, cy);
+    cr.line_to(cx + arm, cy);
+    cr.move_to(cx, cy - arm);
+    cr.line_to(cx, cy + arm);
+    let _ = cr.stroke();
+
+    if selected {
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        cr.set_line_width(2.0);
+        cr.arc(cx, cy, r - 2.2, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+
+        cr.set_source_rgb(cr_r, cr_g, cr_b);
+        cr.set_line_width(1.5);
+        cr.arc(cx, cy, r + 1.0, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+    } else {
+        cr.set_source_rgba(0.5, 0.5, 0.55, 0.35);
+        cr.set_line_width(1.0);
+        cr.arc(cx, cy, r + 0.4, 0.0, std::f64::consts::TAU);
         let _ = cr.stroke();
     }
 }

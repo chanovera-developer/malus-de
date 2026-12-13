@@ -110,24 +110,47 @@ pub(crate) fn wrap_squircle_card(inner: &GtkBox, radius: f64) -> Overlay {
             return;
         }
         let dark = libadwaita::StyleManager::default().is_dark();
+        let tint_content = malus_de_common::config::load_tint_content_pane();
         let _ = cr.save();
         cr.translate(0.5, 0.5);
         crate::squircle_path(cr, width - 1.0, height - 1.0, radius);
-        if dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.055);
+        if tint_content {
+            let (r, g, b) = crate::accent_color();
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.042);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.025);
+            }
+            let _ = cr.fill_preserve();
+            cr.set_source_rgba(r, g, b, if dark { 0.088 } else { 0.072 });
+            let _ = cr.fill_preserve();
+            cr.set_line_width(1.0);
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.070);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
+            }
+            let _ = cr.stroke_preserve();
+            cr.set_source_rgba(r, g, b, if dark { 0.19 } else { 0.155 });
+            let _ = cr.stroke();
         } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.036);
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.055);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.036);
+            }
+            let _ = cr.fill_preserve();
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.095);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.075);
+            }
+            cr.set_line_width(1.0);
+            let _ = cr.stroke();
         }
-        let _ = cr.fill_preserve();
-        if dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.095);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.075);
-        }
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
         let _ = cr.restore();
     });
+    crate::register_accent_draw_area(&bg);
 
     let bg_weak = bg.downgrade();
     libadwaita::StyleManager::default().connect_dark_notify(move |_| {

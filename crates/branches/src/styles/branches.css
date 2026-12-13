@@ -280,28 +280,28 @@ list.branches-sidebar > row.branches-sidebar-row.branches-sidebar-row-collapsing
     background-image: linear-gradient(to right, transparent 210px, @view_bg_color 210px);
 }
 
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-folder-pane-inner,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-content-area,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-view-stack,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-view,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-view viewport,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-canvas,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-icon-canvas:focus,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-view,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-view viewport,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-view list,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-view listview,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-header,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-list-bands,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-column-view,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-column-view viewport,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-columns-box,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-column,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-view,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-left-pane,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-canvas,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-scrolled,
-.branches-content-pane.sidebar-visible .branches-folder-pane:not(.branches-split-mode) .branches-gallery-scrolled viewport {
+.branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-folder-pane-inner,
+.branches-content-pane .branches-folder-pane .branches-content-area,
+.branches-content-pane .branches-folder-pane .branches-view-stack,
+.branches-content-pane .branches-folder-pane .branches-icon-view,
+.branches-content-pane .branches-folder-pane .branches-icon-view viewport,
+.branches-content-pane .branches-folder-pane .branches-icon-canvas,
+.branches-content-pane .branches-folder-pane .branches-icon-canvas:focus,
+.branches-content-pane .branches-folder-pane .branches-list-view,
+.branches-content-pane .branches-folder-pane .branches-list-view viewport,
+.branches-content-pane .branches-folder-pane .branches-list-view list,
+.branches-content-pane .branches-folder-pane .branches-list-view listview,
+.branches-content-pane .branches-folder-pane .branches-list-header,
+.branches-content-pane .branches-folder-pane .branches-list-bands,
+.branches-content-pane .branches-folder-pane .branches-column-view,
+.branches-content-pane .branches-folder-pane .branches-column-view viewport,
+.branches-content-pane .branches-folder-pane .branches-columns-box,
+.branches-content-pane .branches-folder-pane .branches-column,
+.branches-content-pane .branches-folder-pane .branches-gallery-view,
+.branches-content-pane .branches-folder-pane .branches-gallery-left-pane,
+.branches-content-pane .branches-folder-pane .branches-gallery-canvas,
+.branches-content-pane .branches-folder-pane .branches-gallery-scrolled,
+.branches-content-pane .branches-folder-pane .branches-gallery-scrolled viewport {
     background-color: transparent;
     background: transparent;
 }
@@ -761,7 +761,7 @@ searchentry.branches-search-entry:focus,
 
 /* Barra de ruta (Path Bar / Breadcrumbs) */
 .branches-pathbar {
-    background-color: @view_bg_color;
+    background-color: transparent;
     border-top: 1px solid alpha(@borders, 0.25);
     padding: 4px 14px;
     min-height: 26px;
@@ -790,7 +790,7 @@ searchentry.branches-search-entry:focus,
 
 /* Barra de estado estilo macOS Tahoe */
 .branches-statusbar {
-    background-color: @view_bg_color;
+    background-color: transparent;
     border-top: none;
     padding: 3px 16px 6px 16px;
     min-height: 24px;
@@ -800,6 +800,95 @@ searchentry.branches-search-entry:focus,
     font-size: 11px;
     font-weight: 400;
     color: alpha(@window_fg_color, 0.56);
+}
+
+scale:not(.vertical),
+scale:not(.vertical).marks-before,
+scale:not(.vertical).marks-after,
+scale:not(.vertical).fine-tune {
+    padding: 2px 0;
+    min-height: 16px;
+}
+
+scale:not(.vertical) contents {
+    padding: 0;
+    margin: 0;
+}
+
+scale:not(.vertical) trough,
+scale:not(.vertical):hover trough,
+scale:not(.vertical):active trough,
+scale:not(.vertical).fine-tune trough {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.14);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+}
+
+scale:not(.vertical) trough > highlight,
+scale:not(.vertical):hover trough > highlight,
+scale:not(.vertical):active trough > highlight,
+scale:not(.vertical).fine-tune trough > highlight {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: @accent_bg_color;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+}
+
+scale:not(.vertical) trough > slider,
+scale:not(.vertical).marks-before trough > slider,
+scale:not(.vertical).marks-after trough > slider,
+scale:not(.vertical).marks-before:not(.marks-after) trough > slider,
+scale:not(.vertical).marks-after:not(.marks-before) trough > slider,
+scale:not(.vertical).fine-tune trough > slider {
+    min-width: 16px;
+    min-height: 10px;
+    border-radius: 999px;
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid alpha(#000000, 0.12);
+    box-shadow: 0 1px 2px alpha(#000000, 0.18);
+    margin: -4px 0;
+    padding: 0;
+    transform: none;
+}
+
+scale:not(.vertical):hover trough > slider,
+scale:not(.vertical) trough > slider:hover {
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px alpha(#000000, 0.24);
+    transform: none;
+}
+
+scale:not(.vertical):active trough > slider,
+scale:not(.vertical) trough > slider:active {
+    background-color: #f4f4f6;
+    transform: none;
+}
+
+scale:not(.vertical) marks {
+    margin-top: 5px;
+    font-size: 10.5px;
+    color: alpha(@window_fg_color, 0.62);
+}
+
+scale:not(.vertical) marks indicator {
+    min-height: 4px;
+    min-width: 1px;
+    background-color: alpha(@window_fg_color, 0.24);
+    color: alpha(@window_fg_color, 0.24);
+}
+
+scale:not(.vertical):disabled {
+    opacity: 0.48;
 }
 
 .branches-status-zoom-scale {
@@ -3383,32 +3472,60 @@ dropdown.branches-vo-dropdown.compact > button {
 }
 
 scale.branches-vo-slider {
-    padding: 2px 0;
-    min-height: 18px;
+    padding: 4px 0 2px 0;
+    min-height: 16px;
+}
+
+scale.branches-vo-slider contents {
+    padding: 0;
+    margin: 0;
 }
 
 scale.branches-vo-slider trough {
     min-height: 3px;
     border-radius: 999px;
     background-color: alpha(@window_fg_color, 0.14);
+    background-image: none;
     border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
 }
 
 scale.branches-vo-slider highlight {
     min-height: 3px;
     border-radius: 999px;
     background-color: @accent_bg_color;
+    background-image: none;
     border: none;
+    box-shadow: none;
 }
 
-scale.branches-vo-slider slider {
-    min-width: 14px;
-    min-height: 14px;
+scale.branches-vo-slider slider,
+scale.branches-vo-slider.marks-after trough > slider {
+    min-width: 16px;
+    min-height: 10px;
     border-radius: 999px;
     background-color: #ffffff;
-    border: 1px solid alpha(#000000, 0.14);
+    background-image: none;
+    border: 1px solid alpha(#000000, 0.12);
     box-shadow: 0 1px 2px alpha(#000000, 0.18);
-    margin: -6px 0;
+    margin: -4px 0;
+    padding: 0;
+    transform: none;
+}
+
+scale.branches-vo-slider slider:hover {
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px alpha(#000000, 0.24);
+}
+
+scale.branches-vo-slider slider:active {
+    background-color: #f4f4f6;
+}
+
+scale.branches-vo-slider marks {
+    margin-top: 5px;
 }
 
 button.branches-vo-swatch-btn {

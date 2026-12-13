@@ -30,6 +30,110 @@ window.macos-modal-dialog {
     color: @window_fg_color;
 }
 
+/* Sliders estandarizados en todo Ajustes (diseño de barra de estado de Branches) */
+scale:not(.vertical),
+scale:not(.vertical).marks-before,
+scale:not(.vertical).marks-after,
+scale:not(.vertical).fine-tune {
+    padding: 4px 0 2px 0;
+    min-height: 16px;
+}
+
+scale:not(.vertical) contents {
+    padding: 0;
+    margin: 0;
+}
+
+scale:not(.vertical) trough,
+scale:not(.vertical):hover trough,
+scale:not(.vertical):active trough,
+scale:not(.vertical).fine-tune trough {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.14);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+}
+
+scale:not(.vertical) trough > highlight,
+scale:not(.vertical):hover trough > highlight,
+scale:not(.vertical):active trough > highlight,
+scale:not(.vertical).fine-tune trough > highlight {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: @accent_bg_color;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+}
+
+scale:not(.vertical) trough > slider,
+scale:not(.vertical).marks-before trough > slider,
+scale:not(.vertical).marks-after trough > slider,
+scale:not(.vertical).marks-before:not(.marks-after) trough > slider,
+scale:not(.vertical).marks-after:not(.marks-before) trough > slider,
+scale:not(.vertical).marks-before.marks-after trough > slider,
+scale:not(.vertical).fine-tune trough > slider {
+    min-width: 16px;
+    min-height: 10px;
+    border-radius: 999px;
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid alpha(#000000, 0.12);
+    box-shadow: 0 1px 2px alpha(#000000, 0.18);
+    margin: -4px 0;
+    padding: 0;
+    transform: none;
+    opacity: 1;
+}
+
+scale:not(.vertical):hover trough > slider,
+scale:not(.vertical) trough > slider:hover,
+scale:not(.vertical).marks-after:hover trough > slider,
+scale:not(.vertical).marks-after trough > slider:hover {
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px alpha(#000000, 0.24);
+    transform: none;
+}
+
+scale:not(.vertical):active trough > slider,
+scale:not(.vertical) trough > slider:active,
+scale:not(.vertical).marks-after:active trough > slider,
+scale:not(.vertical).marks-after trough > slider:active {
+    background-color: #f4f4f6;
+    transform: none;
+}
+
+scale:not(.vertical) marks,
+scale:not(.vertical) > marks.bottom {
+    margin-top: 5px;
+    font-size: 10.5px;
+    color: alpha(@window_fg_color, 0.62);
+}
+
+scale:not(.vertical) marks indicator,
+scale:not(.vertical).fine-tune marks indicator {
+    min-height: 4px;
+    min-width: 1px;
+    background-color: alpha(@window_fg_color, 0.24);
+    color: alpha(@window_fg_color, 0.24);
+}
+
+scale:not(.vertical):disabled {
+    opacity: 0.48;
+}
+
+scale:not(.vertical):disabled trough > slider,
+scale:not(.vertical).marks-after:disabled trough > slider {
+    box-shadow: 0 1px 2px alpha(#000000, 0.12);
+    transform: none;
+}
+
 window.macos-settings-window popover,
 window.macos-settings-window popover.menu,
 window.macos-settings-window popover.background {
@@ -442,7 +546,7 @@ window.macos-settings-window checkbutton.menubar-check:checked check {
 }
 
 .content-pane {
-    background-color: @view_bg_color;
+    background-color: transparent;
     padding: 16px 22px 24px 22px;
 }
 
@@ -873,7 +977,7 @@ viewport {
 }
 
 .disp-content-pane {
-    background-color: @view_bg_color;
+    background-color: transparent;
     padding: 0px 0px 18px 0px;
 }
 
@@ -894,7 +998,7 @@ viewport {
    Panel Wi-Fi estilo macOS System Settings
    ========================================== */
 .wifi-content-pane {
-    background-color: @view_bg_color;
+    background-color: transparent;
     padding: 10px 22px 18px 22px;
 }
 
@@ -1528,28 +1632,13 @@ button.bat-seg-tab-active:hover {
     font-weight: 600;
 }
 
-scale.bat-limit-slider trough {
-    min-height: 4px;
-    border-radius: 999px;
-    background-color: alpha(@window_fg_color, 0.16);
-}
-
-scale.bat-limit-slider highlight {
-    min-height: 4px;
-    border-radius: 999px;
-    background-color: @accent_bg_color;
-}
-
-scale.bat-limit-slider slider {
-    min-width: 16px;
-    min-height: 16px;
-    border-radius: 999px;
-    background-color: #ffffff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-    border: 1px solid rgba(0, 0, 0, 0.12);
+scale.bat-limit-slider {
+    padding-top: 6px;
+    padding-bottom: 2px;
 }
 
 scale.bat-limit-slider marks {
+    margin-top: 6px;
     font-size: 10px;
     color: alpha(@window_fg_color, 0.62);
 }
@@ -1624,33 +1713,11 @@ button.dock-radius-expand-btn.expanded image.dock-radius-chevron {
 }
 
 scale.disp-bright-slider {
-    padding: 8px 4px 4px 4px;
-}
-
-scale.disp-bright-slider trough {
-    min-height: 6px;
-    border-radius: 999px;
-    background-color: alpha(@window_fg_color, 0.16);
-}
-
-scale.disp-bright-slider highlight {
-    min-height: 6px;
-    border-radius: 999px;
-    background-color: @accent_bg_color;
-}
-
-scale.disp-bright-slider slider {
-    min-width: 18px;
-    min-height: 18px;
-    margin: -6px 0px;
-    border-radius: 999px;
-    background-color: #ffffff;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.30);
-    border: 1px solid rgba(0, 0, 0, 0.14);
+    padding: 6px 4px 4px 4px;
 }
 
 scale.disp-bright-slider marks {
-    margin-top: 8px;
+    margin-top: 6px;
     padding-top: 2px;
     font-size: 10.5px;
     color: alpha(@window_fg_color, 0.62);
@@ -1814,23 +1881,20 @@ button.sound-device-row-active:hover {
     color: alpha(@window_fg_color, 0.78);
 }
 
-scale.sound-balance-slider trough {
-    min-height: 4px;
-    border-radius: 999px;
-    background-color: alpha(@window_fg_color, 0.16);
+scale.sound-balance-slider {
+    padding-top: 4px;
+    padding-bottom: 2px;
 }
 
-scale.sound-balance-slider highlight {
+scale.sound-balance-slider trough > highlight,
+scale.sound-balance-slider:hover trough > highlight,
+scale.sound-balance-slider:active trough > highlight {
     background-color: transparent;
+    background-image: none;
 }
 
-scale.sound-balance-slider slider {
-    min-width: 16px;
-    min-height: 16px;
-    border-radius: 999px;
-    background-color: #ffffff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-    border: 1px solid rgba(0, 0, 0, 0.12);
+scale.sound-balance-slider marks {
+    margin-top: 5px;
 }
 
 scale.sound-balance-slider marks indicator {

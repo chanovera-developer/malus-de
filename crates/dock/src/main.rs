@@ -5728,6 +5728,7 @@ fn build_dock_ui(app: &Application) {
                 }
                 IpcMessage::AccentColorChanged { index } => {
                     info!("🎨 [Dock] IPC AccentColorChanged recibido: index={}", index);
+                    malus_de_common::config::invalidate_appearance_settings_cache();
                     apply_dock_accent_color(index);
                     queue_dock_icon_backgrounds(apps_box_ipc.upcast_ref());
                     dock_root_ref.queue_draw();

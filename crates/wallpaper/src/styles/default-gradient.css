@@ -424,3 +424,89 @@ popover.light-popover entry,
     color: #1d1d1f;
     border: 1px solid rgba(0, 0, 0, 0.16);
 }
+
+/* Sliders estandarizados en menús del escritorio (diseño barra de estado de Branches) */
+popover.desktop-popover-menu scale:not(.vertical),
+scale:not(.vertical) {
+    padding: 4px 0;
+    margin: 0;
+    min-height: 16px;
+}
+
+popover.desktop-popover-menu scale:not(.vertical) contents,
+scale:not(.vertical) contents {
+    padding: 0;
+    margin: 0;
+}
+
+popover.desktop-popover-menu scale:not(.vertical) trough,
+popover.desktop-popover-menu scale:not(.vertical):hover trough,
+scale:not(.vertical) trough,
+scale:not(.vertical):hover trough {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.22);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+}
+
+popover.desktop-popover-menu.light-popover scale:not(.vertical) trough,
+popover.desktop-popover-menu.light-popover scale:not(.vertical):hover trough,
+popover.light-popover scale:not(.vertical) trough,
+.light-popover scale:not(.vertical) trough {
+    background-color: rgba(0, 0, 0, 0.14);
+}
+
+popover.desktop-popover-menu scale:not(.vertical) trough > highlight,
+popover.desktop-popover-menu scale:not(.vertical):hover trough > highlight,
+scale:not(.vertical) trough > highlight,
+scale:not(.vertical):hover trough > highlight {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: @accent_bg_color;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+}
+
+popover.desktop-popover-menu scale:not(.vertical) trough > slider,
+scale:not(.vertical) trough > slider {
+    min-width: 16px;
+    min-height: 10px;
+    border-radius: 999px;
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+    margin: -4px 0;
+    padding: 0;
+    transform: none;
+    opacity: 1;
+}
+
+popover.desktop-popover-menu scale:not(.vertical):hover trough > slider,
+popover.desktop-popover-menu scale:not(.vertical) trough > slider:hover,
+scale:not(.vertical):hover trough > slider,
+scale:not(.vertical) trough > slider:hover {
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+    transform: none;
+}
+
+popover.desktop-popover-menu scale:not(.vertical):active trough > slider,
+popover.desktop-popover-menu scale:not(.vertical) trough > slider:active,
+scale:not(.vertical):active trough > slider,
+scale:not(.vertical) trough > slider:active {
+    background-color: #f4f4f6;
+    transform: none;
+}
+
+popover.desktop-popover-menu scale:not(.vertical):disabled,
+scale:not(.vertical):disabled {
+    opacity: 0.48;
+}
