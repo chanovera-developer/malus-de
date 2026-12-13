@@ -519,6 +519,10 @@ else
     echo "⚡ Sesión directa de hardware (GDM / TTY): ejecutando compositor en modo nativo DRM/KMS"
 fi
 
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    rm -f "$XDG_RUNTIME_DIR/malus-xwayland-display" 2>/dev/null || true
+fi
+
 "$BIN_DIR/malus-de-compositor" $BACKEND_FLAG &
 COMPOSITOR_PID=$!
 echo "🚀 Compositor iniciado con PID: $COMPOSITOR_PID"
@@ -562,10 +566,24 @@ else
     echo "⚠️ Socket Wayland no detectado a tiempo, asumiendo WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
 fi
 
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    for _ in $(seq 1 20); do
+        if [ -s "$XDG_RUNTIME_DIR/malus-xwayland-display" ]; then
+            X11_DISPLAY="$(tr -d '\n\r' < "$XDG_RUNTIME_DIR/malus-xwayland-display")"
+            if [ -n "$X11_DISPLAY" ]; then
+                export DISPLAY="$X11_DISPLAY"
+                echo "✅ XWayland integrado activo en DISPLAY=$DISPLAY"
+                break
+            fi
+        fi
+        sleep 0.025
+    done
+fi
+
 # Propagar el entorno Wayland y la configuración aislada antes de levantar el Shell
-dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
+dbus-update-activation-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
 if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND || echo "⚠️ No se pudo importar el entorno de Malus a systemd --user."
+    systemctl --user import-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND || echo "⚠️ No se pudo importar el entorno de Malus a systemd --user."
     systemctl --user start malus-session.target || echo "⚠️ No se pudo iniciar malus-session.target."
 fi
 export MALUS_ISOLATED_ENV_READY=1
@@ -617,27 +635,23 @@ echo "📡 [5/5] Iniciando Malus Link & AirDrop (malus-de-link)..."
 LINK_PID=$!
 
 # ------------------------------------------------------------------------------
-# 3. Servicios auxiliares en paralelo (XWayland, Keyring, Polkit y Portales XDG)
-#    para no retrasar la aparición visual del escritorio Wayland nativo.
+# 3. Servicios auxiliares en paralelo (Keyring, Polkit y Portales XDG)
+#    (XWayland + X11Wm los gestiona directamente malus-de-compositor)
 # ------------------------------------------------------------------------------
-XWAYLAND_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/malus-xwayland-$$.pid"
 POLKIT_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/malus-polkit-$$.pid"
 (
-    if command -v Xwayland >/dev/null 2>&1; then
-        XWAYLAND_DISPLAY_FILE="$(mktemp -t malus-xwayland-XXXXXX)"
-        Xwayland -rootless -displayfd 3 3>"$XWAYLAND_DISPLAY_FILE" 2>/dev/null &
-        XW_PID=$!
-        printf '%s\n' "$XW_PID" > "$XWAYLAND_PID_FILE" 2>/dev/null || true
-        for _ in $(seq 1 100); do
-            if [ -s "$XWAYLAND_DISPLAY_FILE" ]; then
-                X11_NUM="$(tr -d '\n\r' < "$XWAYLAND_DISPLAY_FILE")"
-                export DISPLAY=":$X11_NUM"
-                echo "✅ Servidor XWayland activo en DISPLAY=$DISPLAY (PID: $XW_PID)"
-                break
+    if [ -z "${DISPLAY:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+        for _ in $(seq 1 80); do
+            if [ -s "$XDG_RUNTIME_DIR/malus-xwayland-display" ]; then
+                X11_DISPLAY="$(tr -d '\n\r' < "$XDG_RUNTIME_DIR/malus-xwayland-display")"
+                if [ -n "$X11_DISPLAY" ]; then
+                    export DISPLAY="$X11_DISPLAY"
+                    echo "✅ XWayland integrado listo en DISPLAY=$DISPLAY"
+                    break
+                fi
             fi
-            sleep 0.03
+            sleep 0.05
         done
-        rm -f "$XWAYLAND_DISPLAY_FILE"
     fi
 
     if command -v gnome-keyring-daemon >/dev/null 2>&1; then
@@ -798,9 +812,8 @@ cleanup() {
         kill "$(cat "$POLKIT_PID_FILE" 2>/dev/null || true)" 2>/dev/null || true
         rm -f "$POLKIT_PID_FILE" 2>/dev/null || true
     fi
-    if [ -n "${XWAYLAND_PID_FILE:-}" ] && [ -f "$XWAYLAND_PID_FILE" ]; then
-        kill "$(cat "$XWAYLAND_PID_FILE" 2>/dev/null || true)" 2>/dev/null || true
-        rm -f "$XWAYLAND_PID_FILE" 2>/dev/null || true
+    if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+        rm -f "$XDG_RUNTIME_DIR/malus-xwayland-display" 2>/dev/null || true
     fi
     kill "$LINK_PID" 2>/dev/null || true
     kill "$NOTIF_PID" 2>/dev/null || true

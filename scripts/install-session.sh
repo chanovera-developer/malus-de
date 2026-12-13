@@ -255,6 +255,18 @@ done
 echo "   ✔ /etc/xdg/xdg-desktop-portal/malus-portals.conf"
 echo "   ✔ /usr/share/xdg-desktop-portal/malus-portals.conf"
 
+# Asegurar que XWayland esté instalado (necesario para aplicaciones X11 como VLC)
+if ! command -v Xwayland >/dev/null 2>&1; then
+    echo "🪟 Instalando servidor XWayland..."
+    if command -v dnf >/dev/null 2>&1; then
+        dnf install -y xorg-x11-server-Xwayland
+    elif command -v apt-get >/dev/null 2>&1; then
+        apt-get update && apt-get install -y xwayland
+    elif command -v pacman >/dev/null 2>&1; then
+        pacman -S --noconfirm --needed xorg-xwayland
+    fi
+fi
+
 # Asegurar que xdg-desktop-portal-gtk esté instalado (requerido para portales aislados sin dependencias de Mutter)
 if [ ! -f "/usr/libexec/xdg-desktop-portal-gtk" ] && [ ! -f "/usr/lib/xdg-desktop-portal-gtk" ]; then
     echo "🗂️ Instalando portal GTK independiente (xdg-desktop-portal-gtk)..."

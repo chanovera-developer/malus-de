@@ -1943,6 +1943,20 @@ pub fn apply_isolated_environment(command: &mut std::process::Command) {
     if let Ok(wayland_disp) = std::env::var("WAYLAND_DISPLAY") {
         command.env("WAYLAND_DISPLAY", wayland_disp);
     }
+    let x11_display = std::env::var("DISPLAY")
+        .ok()
+        .filter(|d| !d.trim().is_empty())
+        .or_else(|| {
+            std::env::var("XDG_RUNTIME_DIR").ok().and_then(|rt| {
+                std::fs::read_to_string(PathBuf::from(rt).join("malus-xwayland-display"))
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+        });
+    if let Some(display) = x11_display {
+        command.env("DISPLAY", display);
+    }
     if let Ok(xdg_rt) = std::env::var("XDG_RUNTIME_DIR") {
         command.env("XDG_RUNTIME_DIR", xdg_rt);
     }
