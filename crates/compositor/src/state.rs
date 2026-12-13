@@ -558,6 +558,8 @@ pub struct MalusState {
     pub auto_tiling_enabled: bool,
     pub dock_cfg: DockConfig,
     pub desktop_dock_cfg: malus_de_common::config::DesktopDockConfig,
+    pub control_center_cfg: malus_de_common::config::ControlCenterConfig,
+    pub notifications_cfg: malus_de_common::config::NotificationsConfig,
     pub control_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
     pub notification_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
     pub input_cfg: malus_de_common::config::InputConfig,
@@ -2196,6 +2198,8 @@ impl MalusState {
             auto_tiling_enabled: false,
             dock_cfg: dock_config,
             desktop_dock_cfg,
+            control_center_cfg: malus_de_common::config::ControlCenterConfig::load(),
+            notifications_cfg: malus_de_common::config::NotificationsConfig::load(),
             control_center_glass_regions: Vec::new(),
             notification_center_glass_regions: Vec::new(),
             input_cfg,
@@ -2204,6 +2208,36 @@ impl MalusState {
             hot_corner_hover: None,
             dock_auto_hide_edge_active: false,
         }
+    }
+
+    fn reload_notifications_config_fields(&mut self) {
+        let config = malus_de_common::config::NotificationsConfig::load();
+        self.notifications_cfg = config.clone();
+        self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+        tracing::info!(
+            "🎨 [NotificationsConfig] Recargado: blur={}, refraction={}, effective_blur={}, effective_refraction={}, intensity={:.2}, bg_opacity={:.2}",
+            config.blur_enabled,
+            config.refraction_enabled,
+            config.effective_blur_enabled(),
+            config.effective_refraction_enabled(),
+            config.clamped_refraction_intensity(),
+            config.clamped_background_opacity(),
+        );
+    }
+
+    fn reload_control_center_config_fields(&mut self) {
+        let config = malus_de_common::config::ControlCenterConfig::load();
+        self.control_center_cfg = config.clone();
+        self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+        tracing::info!(
+            "🎨 [ControlCenterConfig] Recargado: blur={}, refraction={}, effective_blur={}, effective_refraction={}, intensity={:.2}, bg_opacity={:.2}",
+            config.blur_enabled,
+            config.refraction_enabled,
+            config.effective_blur_enabled(),
+            config.effective_refraction_enabled(),
+            config.clamped_refraction_intensity(),
+            config.clamped_background_opacity(),
+        );
     }
 
     fn reload_dock_config_fields(&mut self) {
@@ -2898,12 +2932,55 @@ impl MalusState {
         false
     }
 
+    /// Determina si una pulsación del puntero debe cerrar el Centro de Control y/o el Centro de Notificaciones.
+    ///
+    /// Devuelve `(hide_control_center, hide_notification_center)`:
+    /// - Clic sobre `malus-top-bar` (o sus popups) se delega al propio `malus-de-top-bar` para no producir
+    ///   doble toggle al pulsar los botones del Centro de Control o del reloj.
+    /// - Clic dentro de `malus-control-center` / `malus-control-center-editor` mantiene abierto el Centro de Control.
+    /// - Clic dentro de `malus-notification-center` mantiene abierta la lista de notificaciones.
+    /// - Cualquier otro clic (escritorio, fondo, Dock, ventanas normales ya enfocadas, etc.) cierra ambos paneles.
+    pub fn decide_top_right_panel_dismissal(
+        clicked_layer_ns: Option<&str>,
+        clicked_popup_parent_ns: Option<&str>,
+    ) -> (bool, bool) {
+        let effective_ns = clicked_layer_ns.or(clicked_popup_parent_ns);
+        if effective_ns == Some("malus-top-bar") {
+            return (false, false);
+        }
+        let hide_cc = !matches!(
+            effective_ns,
+            Some("malus-control-center" | "malus-control-center-editor")
+        );
+        let hide_nc = effective_ns != Some("malus-notification-center");
+        (hide_cc, hide_nc)
+    }
+
+    pub fn dismiss_top_right_panels_for_pointer_press(
+        &self,
+        clicked_layer_ns: Option<&str>,
+        clicked_popup_parent_ns: Option<&str>,
+    ) {
+        let (hide_cc, hide_nc) =
+            Self::decide_top_right_panel_dismissal(clicked_layer_ns, clicked_popup_parent_ns);
+        if hide_cc {
+            self.ipc_broadcaster
+                .broadcast(&IpcMessage::HideControlCenter);
+        }
+        if hide_nc {
+            self.ipc_broadcaster
+                .broadcast(&IpcMessage::HideNotificationCenter);
+        }
+    }
+
     pub fn ipc_message_allowed_when_locked(msg: &IpcMessage) -> bool {
         matches!(
             msg,
             IpcMessage::StopScreenRecording
                 | IpcMessage::HideCanopy
                 | IpcMessage::HideAppSwitcher
+                | IpcMessage::HideNotificationCenter
+                | IpcMessage::HideControlCenter
                 | IpcMessage::ReloadDisplaysConfig
                 | IpcMessage::ReloadDisplayBrightness
                 | IpcMessage::ThemeTransitionPrepared { .. }
@@ -3214,8 +3291,25 @@ impl MalusState {
                     tracing::info!(
                         "📥 IPC ReloadMenuBarConfig recibido — retransmitiendo a clientes shell"
                     );
+                    self.reload_control_center_config_fields();
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::ReloadMenuBarConfig);
+                }
+                IpcMessage::ReloadControlCenterConfig => {
+                    tracing::info!(
+                        "📥 IPC ReloadControlCenterConfig recibido — retransmitiendo a clientes shell"
+                    );
+                    self.reload_control_center_config_fields();
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::ReloadControlCenterConfig);
+                }
+                IpcMessage::ReloadNotificationsConfig => {
+                    tracing::info!(
+                        "📥 IPC ReloadNotificationsConfig recibido — retransmitiendo a clientes shell"
+                    );
+                    self.reload_notifications_config_fields();
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::ReloadNotificationsConfig);
                 }
                 IpcMessage::SetControlCenterGlassRegions { regions } => {
                     self.control_center_glass_regions = regions;
@@ -3243,6 +3337,10 @@ impl MalusState {
                 IpcMessage::HideNotificationCenter => {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::HideNotificationCenter);
+                }
+                IpcMessage::HideControlCenter => {
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::HideControlCenter);
                 }
                 IpcMessage::ReloadDesktopDockConfig => {
                     tracing::info!("📥 IPC ReloadDesktopDockConfig recibido");
@@ -8153,6 +8251,13 @@ impl MalusState {
     ) {
         use crate::media_keys::{MediaKeyAction, OsdIconKind};
 
+        if action.closes_top_right_panels() {
+            self.ipc_broadcaster
+                .broadcast(&IpcMessage::HideNotificationCenter);
+            self.ipc_broadcaster
+                .broadcast(&IpcMessage::HideControlCenter);
+        }
+
         let output_name = self.preferred_osd_output_name();
         match action {
             MediaKeyAction::VolumeUp { fine } => {
@@ -12440,6 +12545,8 @@ mod tests {
             usable_zone,
             1.0,
             false,
+            state.notifications_cfg.clamped_background_opacity(),
+            state.notifications_cfg.effective_refraction_enabled(),
             now,
         );
         assert!(osd_prepared.is_some());
@@ -13096,5 +13203,66 @@ mod tests {
         assert!(!is_outer_hot_corner(bottom, &[top], "tr"));
         assert!(is_outer_hot_corner(bottom, &[top], "bl"));
         assert!(is_outer_hot_corner(bottom, &[top], "br"));
+    }
+
+    #[test]
+    fn decide_top_right_panel_dismissal_closes_panels_on_outside_clicks_only() {
+        use super::MalusState;
+
+        // Clic fuera (ventana normal, escritorio vacío, wallpaper, iconos, dock, banner)
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(None, None),
+            (true, true)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-wallpaper"), None),
+            (true, true)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-desktop-icons"), None),
+            (true, true)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-dock"), None),
+            (true, true)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-notifications"), None),
+            (true, true)
+        );
+
+        // Clic dentro del Centro de Control o su editor (o popup hijo)
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-control-center"), None),
+            (false, true)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-control-center-editor"), None),
+            (false, true)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(None, Some("malus-control-center")),
+            (false, true)
+        );
+
+        // Clic dentro del Centro de Notificaciones (o popup hijo)
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-notification-center"), None),
+            (true, false)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(None, Some("malus-notification-center")),
+            (true, false)
+        );
+
+        // Clic sobre malus-top-bar se delega al propio cliente para evitar doble-toggle
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(Some("malus-top-bar"), None),
+            (false, false)
+        );
+        assert_eq!(
+            MalusState::decide_top_right_panel_dismissal(None, Some("malus-top-bar")),
+            (false, false)
+        );
     }
 }

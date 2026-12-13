@@ -474,20 +474,40 @@ uniform sampler2D u_texture;
 uniform vec2 u_win_size;
 uniform vec4 u_feather_edges;
 uniform float u_opacity;
+uniform float u_shadow_strength;
 
 void main() {
-    float ml = (u_feather_edges.x > 0.5) ? smoothstep(0.0, u_feather_edges.x, v_win_px.x) : 1.0;
-    float mt = (u_feather_edges.y > 0.5) ? smoothstep(0.0, u_feather_edges.y, v_win_px.y) : 1.0;
-    float mr = (u_feather_edges.z > 0.5) ? smoothstep(0.0, u_feather_edges.z, u_win_size.x - v_win_px.x) : 1.0;
-    float mb = (u_feather_edges.w > 0.5) ? smoothstep(0.0, u_feather_edges.w, u_win_size.y - v_win_px.y) : 1.0;
-    float mask = ml * mt * mr * mb;
-    mask = mask * mask * (3.0 - 2.0 * mask);
-    float a = mask * u_opacity;
-    if (a <= 0.002) {
+    float dl = (u_feather_edges.x > 0.5) ? clamp(1.0 - v_win_px.x / u_feather_edges.x, 0.0, 1.0) : 0.0;
+    float dt = (u_feather_edges.y > 0.5) ? clamp(1.0 - v_win_px.y / u_feather_edges.y, 0.0, 1.0) : 0.0;
+    float dr = (u_feather_edges.z > 0.5) ? clamp(1.0 - (u_win_size.x - v_win_px.x) / u_feather_edges.z, 0.0, 1.0) : 0.0;
+    float db = (u_feather_edges.w > 0.5) ? clamp(1.0 - (u_win_size.y - v_win_px.y) / u_feather_edges.w, 0.0, 1.0) : 0.0;
+
+    // Envolvente elíptica radial en las esquinas emplumadas para evitar cortes rectangulares
+    float edge_d = clamp(length(vec2(max(dl, dr), max(dt, db))), 0.0, 1.0);
+    float radial_mask = 1.0 - smoothstep(0.0, 1.0, edge_d);
+    radial_mask = radial_mask * radial_mask * (3.0 - 2.0 * radial_mask);
+
+    float blur_a = radial_mask * u_opacity;
+
+    // Sombra radial más pequeña y concentrada en el centro real del panel (Control Center / Notificaciones)
+    vec2 panel_min = vec2(u_feather_edges.x * 0.90, 0.0);
+    vec2 panel_max = vec2(u_win_size.x, max(u_win_size.y - u_feather_edges.w * 0.92, 1.0));
+    vec2 panel_center = 0.5 * (panel_min + panel_max);
+    vec2 panel_half = max(0.5 * (panel_max - panel_min), vec2(40.0));
+    vec2 c_delta = (v_win_px - panel_center) / (panel_half * 1.08);
+    float center_r = length(c_delta);
+    float core_falloff = exp(-dot(c_delta, c_delta) * 2.25) * smoothstep(1.38, 0.12, center_r);
+    float shadow_env = core_falloff * radial_mask;
+    float shadow_a = clamp(u_shadow_strength, 0.0, 0.85) * shadow_env * u_opacity;
+
+    // Composición Porter-Duff exacta de sombra (0,0,0,shadow_a) sobre blur (col,blur_a) en un solo pase
+    float out_a = blur_a + shadow_a * (1.0 - blur_a);
+    if (out_a <= 0.002) {
         discard;
     }
     vec3 col = texture(u_texture, v_tex_coords).rgb;
-    frag_color = vec4(col, a);
+    float col_weight = (blur_a * (1.0 - shadow_a)) / max(out_a, 0.0001);
+    frag_color = vec4(col * col_weight, out_a);
 }
 "#;
 
@@ -580,6 +600,7 @@ struct FeatheredBlurProgram {
     u_texture: ffi::types::GLint,
     u_feather_edges: ffi::types::GLint,
     u_opacity: ffi::types::GLint,
+    u_shadow_strength: ffi::types::GLint,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -785,6 +806,7 @@ impl GaussianBlur {
                     u_texture: gl.GetUniformLocation(program, c"u_texture".as_ptr()),
                     u_feather_edges: gl.GetUniformLocation(program, c"u_feather_edges".as_ptr()),
                     u_opacity: gl.GetUniformLocation(program, c"u_opacity".as_ptr()),
+                    u_shadow_strength: gl.GetUniformLocation(program, c"u_shadow_strength".as_ptr()),
                 })
             })();
             if feathered_program.is_some() {
@@ -1008,8 +1030,9 @@ impl GaussianBlur {
         );
     }
 
-    /// Aplica desenfoque gaussiano suave sobre `snapshot_tex` con bordes emplumados (`[left, top, right, bottom]` en px)
-    /// para el halo de fondo progresivo del Centro de Notificaciones sin cajas ni bordes duros.
+    /// Aplica desenfoque gaussiano suave y sombra radial atmosférica sobre `snapshot_tex`
+    /// con bordes emplumados (`[left, top, right, bottom]` en px) para el halo de fondo del
+    /// Centro de Control y del Centro de Notificaciones sin cajas ni bordes duros.
     #[allow(clippy::too_many_arguments)]
     pub fn render_feathered_captured_blur(
         &mut self,
@@ -1019,6 +1042,7 @@ impl GaussianBlur {
         win_rect: Rectangle<i32, Physical>,
         feather_edges: [f32; 4],
         opacity: f32,
+        shadow_strength: f32,
     ) {
         if self.feathered_program.is_none() || opacity <= 0.001 || reduce_transparency_active() {
             return;
@@ -1037,7 +1061,7 @@ impl GaussianBlur {
             false,
             2,
             None,
-            Some(feather_edges),
+            Some((feather_edges, shadow_strength)),
         );
     }
 
@@ -1391,6 +1415,53 @@ impl GaussianBlur {
         );
     }
 
+    /// Aplica refracción óptica Liquid Glass (Ley de Snell + dispersión cromática) con exponente
+    /// superelíptico y opacidad configurables (tarjetas del Centro de Control).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_refraction_blur_with_exponent_alpha(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        win_rect: Rectangle<i32, Physical>,
+        corner_radius: f32,
+        corner_exponent: f32,
+        scale: f32,
+        intensity: f32,
+        from_capture: bool,
+        alpha: f32,
+    ) {
+        if self.refract_program.is_none() || intensity <= 0.001 {
+            self.render_blur_with_exponent_alpha(
+                gl,
+                projection,
+                screen_size,
+                win_rect,
+                corner_radius,
+                corner_exponent,
+                from_capture,
+                alpha,
+            );
+            return;
+        }
+        self.render_blur_internal(
+            gl,
+            projection,
+            screen_size,
+            win_rect,
+            win_rect,
+            corner_radius,
+            None,
+            corner_exponent,
+            from_capture,
+            alpha,
+            false,
+            BLUR_GAUSSIAN_PASSES,
+            Some((intensity, scale.max(1.0))),
+            None,
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render_blur_with_exponent_alpha(
         &mut self,
@@ -1500,7 +1571,7 @@ impl GaussianBlur {
         offscreen_premul: bool,
         gaussian_passes: usize,
         refract_params: Option<(f32, f32)>,
-        feather_edges: Option<[f32; 4]>,
+        feather_edges: Option<([f32; 4], f32)>,
     ) {
         if reduce_transparency_active() {
             return;
@@ -1784,7 +1855,9 @@ impl GaussianBlur {
                 gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
 
                 gl.BindTexture(ffi::TEXTURE_2D, 0);
-            } else if let (Some(edges), Some(fp)) = (feather_edges, self.feathered_program) {
+            } else if let (Some((edges, shadow_strength)), Some(fp)) =
+                (feather_edges, self.feathered_program)
+            {
                 gl.UseProgram(fp.program);
                 gl.ActiveTexture(ffi::TEXTURE0);
                 gl.BindTexture(ffi::TEXTURE_2D, slot.fbo_textures[0]);
@@ -1813,6 +1886,7 @@ impl GaussianBlur {
                 gl.Uniform1f(fp.u_is_drm, if src_is_drm { 1.0 } else { 0.0 });
                 gl.Uniform4f(fp.u_feather_edges, edges[0], edges[1], edges[2], edges[3]);
                 gl.Uniform1f(fp.u_opacity, alpha.clamp(0.0, 1.0));
+                gl.Uniform1f(fp.u_shadow_strength, shadow_strength.clamp(0.0, 0.85));
 
                 gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
 
@@ -3002,6 +3076,10 @@ mod tests {
         assert!(FEATHERED_BLUR_FRAG_SRC.contains("precision highp float;"));
         assert!(!FEATHERED_BLUR_FRAG_SRC.contains("uniform int"));
         assert!(FEATHERED_BLUR_FRAG_SRC.contains("u_feather_edges"));
+        assert!(FEATHERED_BLUR_FRAG_SRC.contains("u_shadow_strength"));
+        assert!(FEATHERED_BLUR_FRAG_SRC.contains("radial_mask"));
+        assert!(FEATHERED_BLUR_FRAG_SRC.contains("panel_center"));
+        assert!(FEATHERED_BLUR_FRAG_SRC.contains("core_falloff"));
         assert!(FEATHERED_BLUR_FRAG_SRC.contains("smoothstep("));
     }
 

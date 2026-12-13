@@ -40,10 +40,11 @@ pub const REPEAT_INTERVAL: Duration = Duration::from_millis(65);
 pub const OSD_WIDTH: i32 = 264;
 pub const OSD_HEIGHT: i32 = 56;
 pub const OSD_CORNER_RADIUS: f64 = 28.0;
+pub const OSD_CORNER_EXPONENT: f64 = 4.2;
 pub const NOTIFICATION_CORNER_RADIUS: f64 = 44.0;
-pub const NOTIFICATION_CORNER_EXPONENT: f64 = 2.4;
+pub const NOTIFICATION_CORNER_EXPONENT: f64 = 4.2;
 pub const OSD_SEGMENTS: usize = 16;
-const SQUIRCLE_EXPONENT: f64 = 4.2;
+const SQUIRCLE_EXPONENT: f64 = OSD_CORNER_EXPONENT;
 
 /// Calcula la posición lógica del pill OSD en la esquina superior derecha, justo debajo del Top Bar.
 pub fn compute_osd_logical_rect(
@@ -121,6 +122,24 @@ impl MediaKeyAction {
                 | Self::BrightnessDown { .. }
                 | Self::KbdBrightnessUp { .. }
                 | Self::KbdBrightnessDown { .. }
+        )
+    }
+
+    /// Indica si la tecla muestra un globo OSD de volumen/brillo en la esquina superior derecha
+    /// y por tanto debe cerrar paneles abiertos (Centro de Control y lista de notificaciones).
+    pub fn closes_top_right_panels(self) -> bool {
+        matches!(
+            self,
+            Self::VolumeUp { .. }
+                | Self::VolumeDown { .. }
+                | Self::VolumeMute
+                | Self::MicMute
+                | Self::BrightnessUp { .. }
+                | Self::BrightnessDown { .. }
+                | Self::BrightnessCycle
+                | Self::KbdBrightnessUp { .. }
+                | Self::KbdBrightnessDown { .. }
+                | Self::KbdBrightnessToggle
         )
     }
 }
@@ -276,6 +295,7 @@ struct OsdCacheKey {
     phys_h: i32,
     scale_milli: i32,
     glass_milli: i32,
+    refraction_enabled: bool,
     is_dark: bool,
     icon: OsdIconKind,
     title: String,
@@ -801,6 +821,7 @@ impl MediaKeysState {
     }
 
     /// Prepara el buffer Cairo y la máscara squircle del HUD OSD para el monitor indicado.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_frame(
         &mut self,
         output_name: &str,
@@ -808,6 +829,8 @@ impl MediaKeysState {
         usable_zone: Rectangle<i32, Logical>,
         scale: f64,
         is_dark: bool,
+        bg_opacity: f32,
+        refraction_enabled: bool,
         now: Instant,
     ) -> Option<(Rectangle<i32, Physical>, Option<&[u8]>, (i32, i32), f32)> {
         let osd = self.active_osd.as_ref()?;
@@ -836,12 +859,17 @@ impl MediaKeysState {
         let phys_w = phys_rect.size.w.max(2);
         let phys_h = phys_rect.size.h.max(2);
 
-        let glass_scale = malus_de_common::config::current_liquid_glass_scale();
+        let effective_opacity = if malus_de_common::config::load_reduce_transparency() {
+            0.96_f32
+        } else {
+            bg_opacity.clamp(0.0, 0.95)
+        };
         let key = OsdCacheKey {
             phys_w,
             phys_h,
             scale_milli: (scale * 1000.0).round() as i32,
-            glass_milli: (glass_scale * 1000.0).round() as i32,
+            glass_milli: (effective_opacity * 1000.0).round() as i32,
+            refraction_enabled,
             is_dark,
             icon: osd.icon,
             title: osd.title.clone(),
@@ -856,7 +884,15 @@ impl MediaKeysState {
 
         if needs_rebuild {
             let osd_clone = osd.clone();
-            self.rebuild_buffers(phys_w, phys_h, scale, is_dark, &osd_clone)?;
+            self.rebuild_buffers(
+                phys_w,
+                phys_h,
+                scale,
+                is_dark,
+                effective_opacity as f64,
+                refraction_enabled,
+                &osd_clone,
+            )?;
             self.cache_key = Some(key);
         }
 
@@ -887,12 +923,15 @@ impl MediaKeysState {
         .ok()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn rebuild_buffers(
         &mut self,
         phys_w: i32,
         phys_h: i32,
         scale: f64,
         is_dark: bool,
+        fill_a: f64,
+        refraction_enabled: bool,
         osd: &ActiveOsd,
     ) -> Option<()> {
         let mut surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
@@ -909,27 +948,26 @@ impl MediaKeysState {
             let _ = ctx.paint();
             ctx.set_operator(Operator::Over);
 
-            // Fondo semitransparente con blur GPU (mismo diseño translúcido del Centro de Control y popovers)
-            let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-            let fill_a =
-                malus_de_common::config::scaled_liquid_glass_alpha(0.72, glass_scale, 0.14, 0.96);
-            append_squircle_path(
-                &ctx,
-                0.0,
-                0.0,
-                cw,
-                ch,
-                OSD_CORNER_RADIUS,
-                SQUIRCLE_EXPONENT,
-            );
-            if is_dark {
-                ctx.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
-            } else {
-                ctx.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
+            // Fondo semitransparente aislado (NotificationsConfig::background_opacity)
+            if fill_a > 0.001 {
+                append_squircle_path(
+                    &ctx,
+                    0.0,
+                    0.0,
+                    cw,
+                    ch,
+                    OSD_CORNER_RADIUS,
+                    SQUIRCLE_EXPONENT,
+                );
+                if is_dark {
+                    ctx.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
+                } else {
+                    ctx.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
+                }
+                let _ = ctx.fill();
             }
-            let _ = ctx.fill();
 
-            // Borde sutil acorde al tema (sin halo de refracción ni bisel especular)
+            // Borde acorde al tema (micro-filo especular limpio en modo refracción Liquid Glass)
             append_squircle_path(
                 &ctx,
                 0.5,
@@ -939,8 +977,14 @@ impl MediaKeysState {
                 (OSD_CORNER_RADIUS - 0.5).max(1.0),
                 SQUIRCLE_EXPONENT,
             );
-            ctx.set_line_width(1.0);
-            if is_dark {
+            ctx.set_line_width(if refraction_enabled { 0.85 } else { 1.0 });
+            if refraction_enabled {
+                if is_dark {
+                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.20);
+                } else {
+                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.34);
+                }
+            } else if is_dark {
                 ctx.set_source_rgba(1.0, 1.0, 1.0, 0.15);
             } else {
                 ctx.set_source_rgba(0.0, 0.0, 0.0, 0.09);
@@ -1598,5 +1642,38 @@ mod tests {
             state.tick(t0 + REPEAT_INITIAL_DELAY + Duration::from_millis(200)),
             None
         );
+    }
+
+    #[test]
+    fn volume_and_brightness_keys_close_top_right_panels() {
+        for action in [
+            MediaKeyAction::VolumeUp { fine: false },
+            MediaKeyAction::VolumeDown { fine: true },
+            MediaKeyAction::VolumeMute,
+            MediaKeyAction::MicMute,
+            MediaKeyAction::BrightnessUp { fine: false },
+            MediaKeyAction::BrightnessDown { fine: true },
+            MediaKeyAction::BrightnessCycle,
+            MediaKeyAction::KbdBrightnessUp { fine: false },
+            MediaKeyAction::KbdBrightnessDown { fine: false },
+            MediaKeyAction::KbdBrightnessToggle,
+        ] {
+            assert!(
+                action.closes_top_right_panels(),
+                "{action:?} debe cerrar el Centro de Control y la lista de notificaciones"
+            );
+        }
+
+        for action in [
+            MediaKeyAction::MediaPlayPause,
+            MediaKeyAction::Calculator,
+            MediaKeyAction::Search,
+            MediaKeyAction::MissionControl,
+        ] {
+            assert!(
+                !action.closes_top_right_panels(),
+                "{action:?} no debe forzar cierre por OSD de volumen/brillo"
+            );
+        }
     }
 }

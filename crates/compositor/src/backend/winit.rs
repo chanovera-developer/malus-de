@@ -96,6 +96,7 @@ fn find_layer_popup_under(
 ) -> Option<(
     smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
     Point<f64, Logical>,
+    String,
 )> {
     if state.active_popups.is_empty() {
         return None;
@@ -107,7 +108,11 @@ fn find_layer_popup_under(
             if let Some((surf, sub_loc)) =
                 layer.surface_under(local_point, smithay::desktop::WindowSurfaceType::POPUP)
             {
-                return Some((surf, (geo.loc + sub_loc).to_f64()));
+                return Some((
+                    surf,
+                    (geo.loc + sub_loc).to_f64(),
+                    layer.namespace().to_string(),
+                ));
             }
         }
     }
@@ -407,7 +412,7 @@ pub fn run_winit() -> Result<()> {
                                 });
                             res
                         }
-                    } else if let Some((surf, focus_loc)) = find_layer_popup_under(&state, &output, point) {
+                    } else if let Some((surf, focus_loc, _ns)) = find_layer_popup_under(&state, &output, point) {
                         Some((surf, focus_loc))
                     } else if let Some((surf, focus_loc)) = layer_target {
                         Some((surf, focus_loc))
@@ -544,7 +549,7 @@ pub fn run_winit() -> Result<()> {
                                 (None, None, None, false)
                             }
                         }
-                    } else if let Some((surf, focus_loc)) = find_layer_popup_under(&state, &output, point) {
+                    } else if let Some((surf, focus_loc, _ns)) = find_layer_popup_under(&state, &output, point) {
                         (Some((surf, focus_loc)), None, None, true)
                     } else if let Some((surf, focus_loc, ns, can_kb)) = layer_target {
                         (Some((surf.clone(), focus_loc)), Some((surf, ns, can_kb)), None, false)
@@ -632,6 +637,18 @@ pub fn run_winit() -> Result<()> {
                         if state.app_switcher.is_active {
                             info!("🖱️ Click detectado mientras AppSwitcher está activo -> cerrando AppSwitcher");
                             state.dismiss_app_switcher();
+                        }
+
+                        if !state.is_session_locked() {
+                            let popup_parent_ns = if is_popup {
+                                find_layer_popup_under(&state, &output, point).map(|(_, _, ns)| ns)
+                            } else {
+                                None
+                            };
+                            state.dismiss_top_right_panels_for_pointer_press(
+                                layer_info.as_ref().map(|(_, ns, _)| ns.as_str()),
+                                popup_parent_ns.as_deref(),
+                            );
                         }
 
                         // Si hay popups activos y el clic NO fue sobre el popup, descartamos los popups
@@ -1669,6 +1686,8 @@ pub fn run_winit() -> Result<()> {
                                 usable_zone,
                                 1.0,
                                 is_dark_theme,
+                                state.notifications_cfg.clamped_background_opacity(),
+                                state.notifications_cfg.effective_refraction_enabled(),
                                 now,
                             )
                         {
@@ -2097,6 +2116,7 @@ pub fn run_winit() -> Result<()> {
                                 Rectangle<i32, Physical>,
                                 f32,
                                 bool,
+                                Option<f32>,
                                 f32,
                             )> = Vec::new();
                             for surface in layer_map.layers() {
@@ -2120,10 +2140,10 @@ pub fn run_winit() -> Result<()> {
                                             let visible_frac = (visible_w as f32
                                                 / base.size.w.max(1) as f32)
                                                 .clamp(0.0, 1.0);
-                                            let bx0 = (base.loc.x - 96).max(0);
+                                            let bx0 = (base.loc.x - 112).max(0);
                                             let by0 = 0;
                                             let bx1 = screen_size.w;
-                                            let by1 = (base.loc.y + base.size.h + 155)
+                                            let by1 = (base.loc.y + base.size.h + 165)
                                                 .min(screen_size.h);
                                             if visible_frac > 0.01 && bx1 > bx0 && by1 > by0 {
                                                 feathered_backdrops.push((
@@ -2134,7 +2154,7 @@ pub fn run_winit() -> Result<()> {
                                                             by1 - by0,
                                                         )),
                                                     ),
-                                                    [108.0, 0.0, 0.0, 165.0],
+                                                    [124.0, 0.0, 0.0, 178.0],
                                                     0.94 * visible_frac,
                                                 ));
                                             }
@@ -2176,10 +2196,10 @@ pub fn run_winit() -> Result<()> {
                                             let visible_frac = (visible_w as f32
                                                 / base.size.w.max(1) as f32)
                                                 .clamp(0.0, 1.0);
-                                            let bx0 = (base.loc.x - 96).max(0);
+                                            let bx0 = (base.loc.x - 112).max(0);
                                             let by0 = 0;
                                             let bx1 = screen_size.w;
-                                            let by1 = (base.loc.y + base.size.h + 155)
+                                            let by1 = (base.loc.y + base.size.h + 165)
                                                 .min(screen_size.h);
                                             if visible_frac > 0.01 && bx1 > bx0 && by1 > by0 {
                                                 feathered_backdrops.push((
@@ -2190,7 +2210,7 @@ pub fn run_winit() -> Result<()> {
                                                             by1 - by0,
                                                         )),
                                                     ),
-                                                    [108.0, 0.0, 0.0, 165.0],
+                                                    [124.0, 0.0, 0.0, 178.0],
                                                     0.94 * visible_frac,
                                                 ));
                                             }
@@ -2216,6 +2236,7 @@ pub fn run_winit() -> Result<()> {
                                                         rect,
                                                         eff_r,
                                                         r.is_capsule,
+                                                        r.exponent,
                                                         visible_frac,
                                                     ));
                                                 }
@@ -2357,7 +2378,7 @@ pub fn run_winit() -> Result<()> {
                                     max_x = max_x.max(rect.loc.x + rect.size.w);
                                     max_y = max_y.max(rect.loc.y + rect.size.h);
                                 }
-                                for (rect, _, _, _) in &nc_glass_items {
+                                for (rect, _, _, _, _) in &nc_glass_items {
                                     min_x = min_x.min(rect.loc.x);
                                     min_y = min_y.min(rect.loc.y);
                                     max_x = max_x.max(rect.loc.x + rect.size.w);
@@ -2382,6 +2403,12 @@ pub fn run_winit() -> Result<()> {
                                         screen_size,
                                         capture_region,
                                     );
+                                    let radial_shadow_strength =
+                                        if malus_de_common::config::is_dark_mode_active() {
+                                            0.38
+                                        } else {
+                                            0.30
+                                        };
                                     for (backdrop_rect, feather_edges, opacity) in
                                         feathered_backdrops
                                     {
@@ -2392,6 +2419,7 @@ pub fn run_winit() -> Result<()> {
                                             backdrop_rect,
                                             feather_edges,
                                             opacity,
+                                            radial_shadow_strength,
                                         );
                                     }
                                     for (phys_rect, radius, is_round, shadow_kind) in
@@ -2467,15 +2495,40 @@ pub fn run_winit() -> Result<()> {
                                                 );
                                             }
                                         } else if shadow_kind == 1 {
-                                            blur.render_blur_with_exponent(
-                                                gl,
-                                                &projection,
-                                                screen_size,
-                                                phys_rect,
-                                                radius,
-                                                crate::media_keys::NOTIFICATION_CORNER_EXPONENT as f32,
-                                                true,
-                                            );
+                                            if state
+                                                .notifications_cfg
+                                                .effective_refraction_enabled()
+                                            {
+                                                blur.render_refraction_blur_with_exponent_alpha(
+                                                    gl,
+                                                    &projection,
+                                                    screen_size,
+                                                    phys_rect,
+                                                    radius,
+                                                    crate::media_keys::NOTIFICATION_CORNER_EXPONENT
+                                                        as f32,
+                                                    1.0,
+                                                    state
+                                                        .notifications_cfg
+                                                        .clamped_refraction_intensity(),
+                                                    true,
+                                                    1.0,
+                                                );
+                                            } else if state
+                                                .notifications_cfg
+                                                .effective_blur_enabled()
+                                            {
+                                                blur.render_blur_with_exponent(
+                                                    gl,
+                                                    &projection,
+                                                    screen_size,
+                                                    phys_rect,
+                                                    radius,
+                                                    crate::media_keys::NOTIFICATION_CORNER_EXPONENT
+                                                        as f32,
+                                                    true,
+                                                );
+                                            }
                                         } else {
                                             blur.render_captured_blur(
                                                 gl,
@@ -2486,6 +2539,15 @@ pub fn run_winit() -> Result<()> {
                                             );
                                         }
                                     }
+                                    let cc_blur_enabled = state
+                                        .control_center_cfg
+                                        .effective_blur_enabled();
+                                    let cc_refract_enabled = state
+                                        .control_center_cfg
+                                        .effective_refraction_enabled();
+                                    let cc_refract_intensity = state
+                                        .control_center_cfg
+                                        .clamped_refraction_intensity();
                                     for (phys_rect, radius, is_capsule, vis_alpha) in
                                         cc_refract_items
                                     {
@@ -2501,23 +2563,51 @@ pub fn run_winit() -> Result<()> {
                                                 0.85 * vis_alpha,
                                             );
                                         }
-                                        blur.render_blur_with_exponent_alpha(
-                                            gl,
-                                            &projection,
-                                            screen_size,
-                                            phys_rect,
-                                            radius,
-                                            exp,
-                                            true,
-                                            vis_alpha.powf(0.6),
-                                        );
+                                        if cc_refract_enabled {
+                                            blur.render_refraction_blur_with_exponent_alpha(
+                                                gl,
+                                                &projection,
+                                                screen_size,
+                                                phys_rect,
+                                                radius,
+                                                exp,
+                                                1.0,
+                                                cc_refract_intensity,
+                                                true,
+                                                vis_alpha.powf(0.6),
+                                            );
+                                        } else if cc_blur_enabled {
+                                            blur.render_blur_with_exponent_alpha(
+                                                gl,
+                                                &projection,
+                                                screen_size,
+                                                phys_rect,
+                                                radius,
+                                                exp,
+                                                true,
+                                                vis_alpha.powf(0.6),
+                                            );
+                                        }
                                     }
-                                    for (phys_rect, radius, is_capsule, vis_alpha) in nc_glass_items
+                                    let nc_blur_enabled = state
+                                        .notifications_cfg
+                                        .effective_blur_enabled();
+                                    let nc_refract_enabled = state
+                                        .notifications_cfg
+                                        .effective_refraction_enabled();
+                                    let nc_refract_intensity = state
+                                        .notifications_cfg
+                                        .clamped_refraction_intensity();
+                                    for (phys_rect, radius, is_capsule, custom_exp, vis_alpha) in
+                                        nc_glass_items
                                     {
                                         let exp = if is_capsule {
                                             2.0
                                         } else {
-                                            crate::media_keys::NOTIFICATION_CORNER_EXPONENT as f32
+                                            custom_exp.unwrap_or(
+                                                crate::media_keys::NOTIFICATION_CORNER_EXPONENT
+                                                    as f32,
+                                            )
                                         };
                                         if let Some(shadow) = shadow_pipeline.as_ref() {
                                             shadow.render_menu_shadow_alpha_with_exponent(
@@ -2530,16 +2620,31 @@ pub fn run_winit() -> Result<()> {
                                                 (if is_capsule { 0.45 } else { 0.58 }) * vis_alpha,
                                             );
                                         }
-                                        blur.render_blur_with_exponent_alpha(
-                                            gl,
-                                            &projection,
-                                            screen_size,
-                                            phys_rect,
-                                            radius,
-                                            exp,
-                                            true,
-                                            vis_alpha.powf(0.6),
-                                        );
+                                        if nc_refract_enabled {
+                                            blur.render_refraction_blur_with_exponent_alpha(
+                                                gl,
+                                                &projection,
+                                                screen_size,
+                                                phys_rect,
+                                                radius,
+                                                exp,
+                                                1.0,
+                                                nc_refract_intensity,
+                                                true,
+                                                vis_alpha.powf(0.6),
+                                            );
+                                        } else if nc_blur_enabled {
+                                            blur.render_blur_with_exponent_alpha(
+                                                gl,
+                                                &projection,
+                                                screen_size,
+                                                phys_rect,
+                                                radius,
+                                                exp,
+                                                true,
+                                                vis_alpha.powf(0.6),
+                                            );
+                                        }
                                     }
                                 });
                             }
@@ -3034,6 +3139,33 @@ pub fn run_winit() -> Result<()> {
                             ref osd_elem,
                         )) = media_osd_frame
                         {
+                            let osd_blur_enabled =
+                                state.notifications_cfg.effective_blur_enabled();
+                            let osd_refract_enabled =
+                                state.notifications_cfg.effective_refraction_enabled();
+                            let osd_refract_intensity =
+                                state.notifications_cfg.clamped_refraction_intensity();
+                            if osd_refract_enabled {
+                                if let Some(blur) = blur_pipeline.as_mut() {
+                                    let pad = 32;
+                                    let x0 = (osd_rect.loc.x - pad).max(0);
+                                    let y0 = (osd_rect.loc.y - pad).max(0);
+                                    let x1 = (osd_rect.loc.x + osd_rect.size.w + pad).min(size.w);
+                                    let y1 = (osd_rect.loc.y + osd_rect.size.h + pad).min(size.h);
+                                    let cap_rect = Rectangle::new(
+                                        (x0, y0).into(),
+                                        ((x1 - x0).max(0), (y1 - y0).max(0)).into(),
+                                    );
+                                    let _ = frame.with_context(|gl| {
+                                        blur.capture_background_region(
+                                            gl,
+                                            &projection,
+                                            size,
+                                            cap_rect,
+                                        );
+                                    });
+                                }
+                            }
                             if let Some(shadow) = shadow_pipeline.as_ref() {
                                 let _ = frame.with_context(|gl| {
                                     shadow.render_menu_shadow_alpha(
@@ -3046,19 +3178,36 @@ pub fn run_winit() -> Result<()> {
                                     );
                                 });
                             }
-                            if let Some(blur) = blur_pipeline.as_mut() {
-                                let _ = frame.with_context(|gl| {
-                                    blur.render_blur_masked(
-                                        gl,
-                                        &projection,
-                                        size,
-                                        osd_rect,
-                                        mask_vec.as_deref(),
-                                        mask_w,
-                                        mask_h,
-                                        osd_alpha,
-                                    );
-                                });
+                            if osd_refract_enabled || osd_blur_enabled {
+                                if let Some(blur) = blur_pipeline.as_mut() {
+                                    let _ = frame.with_context(|gl| {
+                                        if osd_refract_enabled {
+                                            blur.render_refraction_blur_with_exponent_alpha(
+                                                gl,
+                                                &projection,
+                                                size,
+                                                osd_rect,
+                                                crate::media_keys::OSD_CORNER_RADIUS as f32,
+                                                crate::media_keys::OSD_CORNER_EXPONENT as f32,
+                                                1.0,
+                                                osd_refract_intensity,
+                                                true,
+                                                osd_alpha,
+                                            );
+                                        } else {
+                                            blur.render_blur_masked(
+                                                gl,
+                                                &projection,
+                                                size,
+                                                osd_rect,
+                                                mask_vec.as_deref(),
+                                                mask_w,
+                                                mask_h,
+                                                osd_alpha,
+                                            );
+                                        }
+                                    });
+                                }
                             }
                             let _ = draw_render_elements(
                                 &mut frame,
