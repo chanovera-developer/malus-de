@@ -663,6 +663,7 @@ fn execute_trash_job(ctx: &mut JobContext<'_>, sources: &[PathBuf]) -> Result<Jo
     ctx.emit_progress("");
 
     let mut records = Vec::new();
+    let mut last_error: Option<String> = None;
     for src in sources {
         if ctx.is_cancelled() {
             break;
@@ -672,11 +673,18 @@ fn execute_trash_job(ctx: &mut JobContext<'_>, sources: &[PathBuf]) -> Result<Jo
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         ctx.emit_progress(&name);
-        if let Ok(record) = move_to_trash_with_record(src) {
-            records.push(record);
+        match move_to_trash_with_record(src) {
+            Ok(record) => records.push(record),
+            Err(err) => last_error = Some(err),
         }
         ctx.done_items += 1;
         ctx.emit_progress(&name);
+    }
+
+    if records.is_empty() {
+        if let Some(err) = last_error {
+            return Err(err);
+        }
     }
 
     let changed = !records.is_empty();
@@ -700,25 +708,32 @@ pub fn move_to_trash_with_record(src: &Path) -> Result<TrashedUndoRecord, String
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
 
-    crate::operations::trash_item(src)?;
+    let explicit_dest = crate::operations::trash_item_with_dest(src)?;
 
     let orig_name = src
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    // Detectar qué archivo apareció en Trash/files tras gio::File::trash
-    let matched_name = fs::read_dir(&files_dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .find(|name| !before_names.contains(name))
-        .unwrap_or(orig_name);
-
-    let trash_files_path = files_dir.join(&matched_name);
-    let candidate_info = info_dir.join(format!("{}.trashinfo", matched_name));
+    let trash_files_path = if let Some(dest) = explicit_dest {
+        dest
+    } else {
+        // Detectar qué archivo apareció en Trash/files tras gio::File::trash
+        let matched_name = fs::read_dir(&files_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|name| !before_names.contains(name))
+            .unwrap_or(orig_name);
+        files_dir.join(&matched_name)
+    };
+    let trash_file_name = trash_files_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let candidate_info = info_dir.join(format!("{}.trashinfo", trash_file_name));
     let trash_info_path = candidate_info.exists().then_some(candidate_info);
 
     Ok(TrashedUndoRecord {
@@ -1262,7 +1277,13 @@ pub fn apply_undo_entry(entry: UndoEntry) -> Result<(Vec<PathBuf>, Option<UndoEn
                         gio::Cancellable::NONE,
                         None,
                     )
-                    .or_else(|_| fs::rename(&rec.trash_files_path, &rec.original_path))
+                    .map_err(|e| e.to_string())
+                    .or_else(|_| {
+                        crate::operations::move_entry_cross_fs(
+                            &rec.trash_files_path,
+                            &rec.original_path,
+                        )
+                    })
                     .is_ok()
                 {
                     if let Some(info_p) = rec.trash_info_path {

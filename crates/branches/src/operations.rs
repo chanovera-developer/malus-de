@@ -2,7 +2,10 @@ use gio::prelude::*;
 use gtk4::gdk::prelude::DisplayExt;
 use malus_de_common::i18n::{t, tf};
 use std::cell::RefCell;
+use std::ffi::CString;
 use std::fs;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,11 +227,205 @@ pub fn is_path_cut(path: &Path) -> bool {
     })
 }
 
-/// Enviar elemento a la Papelera mediante GIO (cumple especificación FreeDesktop Trash)
-pub fn trash_item(path: &Path) -> Result<(), String> {
+/// Codifica una ruta según la especificación FreeDesktop Trash (RFC 3986 conservando `/`).
+fn percent_encode_trash_path(path: &Path) -> String {
+    let mut out = String::new();
+    for &b in path.as_os_str().as_bytes() {
+        let keep = b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~');
+        if keep {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn format_local_trash_deletion_date() -> String {
+    glib::DateTime::now_local()
+        .ok()
+        .and_then(|dt| dt.format("%Y-%m-%dT%H:%M:%S").ok())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "1970-01-01T00:00:00".to_string())
+}
+
+fn can_modify_parent_dir(path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Ok(c_parent) = CString::new(parent.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { libc::access(c_parent.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+}
+
+fn copy_entry_preserving_links(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    let ft = meta.file_type();
+    if ft.is_symlink() {
+        let target = fs::read_link(src)?;
+        std::os::unix::fs::symlink(target, dst)?;
+        return Ok(());
+    }
+    if ft.is_dir() {
+        fs::create_dir_all(dst)?;
+        let _ = fs::set_permissions(dst, meta.permissions());
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            let child_src = entry.path();
+            let child_dst = dst.join(entry.file_name());
+            copy_entry_preserving_links(&child_src, &child_dst)?;
+        }
+        return Ok(());
+    }
+    fs::copy(src, dst)?;
+    let _ = fs::set_permissions(dst, meta.permissions());
+    Ok(())
+}
+
+fn remove_entry_best_effort(path: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Mueve un archivo, enlace simbólico o carpeta completa incluso entre puntos de montaje o
+/// subvolúmenes Btrfs distintos (p. ej. `/var/www/html` ↔ `/home`), usando `rename` cuando es
+/// posible y copia recursiva + borrado con reversión segura en caso de `EXDEV`.
+pub fn move_entry_cross_fs(src: &Path, dst: &Path) -> Result<(), String> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    if !can_modify_parent_dir(src) {
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).to_string());
+    }
+    copy_entry_preserving_links(src, dst).map_err(|e| {
+        let _ = remove_entry_best_effort(dst);
+        e.to_string()
+    })?;
+    if let Err(err) = remove_entry_best_effort(src) {
+        let _ = remove_entry_best_effort(dst);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+/// Mueve un elemento a la papelera de usuario (`trash_base`) creando su `.trashinfo` estándar
+/// de FreeDesktop. Sirve como respaldo automático cuando `gio::File::trash()` falla por estar el
+/// archivo en otro subvolumen/partición sin `/.Trash-$UID` escribible (p. ej. `/var/www/html/...`).
+pub fn trash_item_in(path: &Path, trash_base: &Path) -> Result<PathBuf, String> {
+    if fs::symlink_metadata(path).is_err() {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotFound).to_string());
+    }
+    if !can_modify_parent_dir(path) {
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).to_string());
+    }
+
+    let files_dir = trash_base.join("files");
+    let info_dir = trash_base.join("info");
+    fs::create_dir_all(&files_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&info_dir).map_err(|e| e.to_string())?;
+
+    let abs_path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let base_name = abs_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| t("branches.jobs.err_invalid_original_path").to_string())?;
+
+    let encoded_path = percent_encode_trash_path(&abs_path);
+    let deletion_date = format_local_trash_deletion_date();
+    let info_content = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={}\n",
+        encoded_path, deletion_date
+    );
+
+    let mut chosen_name = None;
+    let mut chosen_info_path = None;
+    for suffix in 1u32..100_000 {
+        let candidate = if suffix == 1 {
+            base_name.clone()
+        } else {
+            format!("{}.{}", base_name, suffix)
+        };
+        let dest_files = files_dir.join(&candidate);
+        let dest_info = info_dir.join(format!("{}.trashinfo", candidate));
+        if fs::symlink_metadata(&dest_files).is_ok() {
+            continue;
+        }
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest_info)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(info_content.as_bytes()) {
+                    let _ = fs::remove_file(&dest_info);
+                    return Err(e.to_string());
+                }
+                chosen_name = Some(candidate);
+                chosen_info_path = Some(dest_info);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+
+    let (name, info_path) = match (chosen_name, chosen_info_path) {
+        (Some(n), Some(p)) => (n, p),
+        _ => return Err("No se pudo reservar un nombre único en la papelera".to_string()),
+    };
+
+    let dest_files = files_dir.join(&name);
+    if let Err(err) = move_entry_cross_fs(&abs_path, &dest_files) {
+        let _ = fs::remove_file(&info_path);
+        return Err(err);
+    }
+
+    Ok(dest_files)
+}
+
+/// Enviar elemento a la Papelera mediante GIO (FreeDesktop Trash) con respaldo automático hacia
+/// la papelera del usuario (`~/.local/share/Trash`) cuando el archivo reside en otro subvolumen
+/// o punto de montaje sin `/.Trash-$UID` accesible (p. ej. `/var/www/html/...`).
+/// Devuelve `Ok(Some(dest_path))` cuando se usó el respaldo con ruta conocida, o `Ok(None)` cuando GIO lo movió.
+pub fn trash_item_with_dest(path: &Path) -> Result<Option<PathBuf>, String> {
     let file = gio::File::for_path(path);
-    file.trash(gio::Cancellable::NONE)
-        .map_err(|e| tf("branches.jobs.err_trash", &[("error", &e.to_string())]))
+    match file.trash(gio::Cancellable::NONE) {
+        Ok(()) => Ok(None),
+        Err(gio_err) => {
+            if is_in_trash_dir(path) {
+                return Err(tf(
+                    "branches.jobs.err_trash",
+                    &[("error", &gio_err.to_string())],
+                ));
+            }
+            trash_item_in(path, &trash_base_dir())
+                .map(Some)
+                .map_err(|fallback_err| {
+                    tf(
+                        "branches.jobs.err_trash",
+                        &[("error", &format!("{} ({})", gio_err, fallback_err))],
+                    )
+                })
+        }
+    }
+}
+
+/// Enviar elemento a la Papelera mediante GIO (cumple especificación FreeDesktop Trash,
+/// con respaldo entre puntos de montaje hacia `~/.local/share/Trash`).
+pub fn trash_item(path: &Path) -> Result<(), String> {
+    trash_item_with_dest(path).map(|_| ())
 }
 
 /// Directorio base FreeDesktop de la Papelera (`$XDG_DATA_HOME/Trash` o `~/.local/share/Trash`).
@@ -349,13 +546,9 @@ pub fn restore_from_trash_in(trash_base: &Path, trash_item_path: &Path) -> Resul
             gio::Cancellable::NONE,
             None,
         )
-        .or_else(|_| fs::rename(trash_item_path, &target))
-        .map_err(|e| {
-            tf(
-                "branches.jobs.err_restore_trash",
-                &[("error", &e.to_string())],
-            )
-        })?;
+        .map_err(|e| e.to_string())
+        .or_else(|_| move_entry_cross_fs(trash_item_path, &target))
+        .map_err(|e| tf("branches.jobs.err_restore_trash", &[("error", &e)]))?;
 
     if let Some(name) = trash_item_path.file_name().map(|n| n.to_string_lossy()) {
         let info_path = trash_base.join("info").join(format!("{}.trashinfo", name));
@@ -1697,6 +1890,56 @@ mod tests {
         assert_eq!(emptied, 1);
         assert!(!files_dir.join("otro.txt").exists());
         assert!(!info_dir.join("otro.txt.trashinfo").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_fs_trash_fallback_handles_files_dirs_symlinks_collisions_and_restore() {
+        let root = std::env::temp_dir().join("malus_branches_cross_fs_trash_test");
+        let _ = fs::remove_dir_all(&root);
+        let trash_base = root.join("Trash");
+        let work_dir = root.join("var_www_html/sitio web #1");
+        fs::create_dir_all(&work_dir).unwrap();
+
+        // 1. Archivo normal con espacios y caracteres especiales
+        let f1 = work_dir.join("índice principal %.php");
+        fs::write(&f1, b"<?php echo 'ok';").unwrap();
+        let trashed1 =
+            super::trash_item_in(&f1, &trash_base).expect("debe enviar archivo a papelera");
+        assert!(!f1.exists());
+        assert!(trashed1.is_file());
+        let parsed1 = parse_trash_info_in(&trash_base, &trashed1).expect("trashinfo válido");
+        assert_eq!(parsed1.original_path, f1);
+        assert!(parsed1.deletion_date.is_some());
+
+        // 2. Colisión de nombre en papelera
+        fs::write(&f1, b"v2").unwrap();
+        let trashed2 = super::trash_item_in(&f1, &trash_base).expect("debe resolver colisión");
+        assert_ne!(trashed1, trashed2);
+        assert!(trashed2.is_file());
+
+        // 3. Carpeta con subarchivo y enlace simbólico + restauración completa
+        let sub = work_dir.join("carpeta proyecto");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("app.js"), b"console.log(1)").unwrap();
+        std::os::unix::fs::symlink("app.js", sub.join("latest.js")).unwrap();
+
+        let trashed_dir = super::trash_item_in(&sub, &trash_base).expect("debe enviar carpeta");
+        assert!(!sub.exists());
+        assert!(trashed_dir.join("app.js").is_file());
+        assert!(fs::symlink_metadata(trashed_dir.join("latest.js"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        let restored_dir = restore_from_trash_in(&trash_base, &trashed_dir).expect("restaurar");
+        assert_eq!(restored_dir, sub);
+        assert!(sub.join("app.js").is_file());
+        assert!(fs::symlink_metadata(sub.join("latest.js"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
 
         let _ = fs::remove_dir_all(&root);
     }
