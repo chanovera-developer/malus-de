@@ -476,6 +476,7 @@ fn build_ui(app: &Application) {
                     );
                     ui::status_tray::refresh_tray_visibility();
                     ui::control_center::refresh_control_center_layout();
+                    ui::control_center::redraw_control_center_surfaces();
                     ui::power_profile::refresh_power_profile_visibility();
                     ui::auto_tiling::refresh_auto_tiling_visibility();
                     ui::clock::refresh_clock_now();
@@ -484,6 +485,10 @@ fn build_ui(app: &Application) {
                         f();
                     }
                     win_ipc.queue_draw();
+                }
+                malus_de_common::ipc::IpcMessage::ReloadControlCenterConfig => {
+                    info!("✨ [TopBar] IPC ReloadControlCenterConfig recibido — actualizando apariencia del Centro de Control");
+                    ui::control_center::redraw_control_center_surfaces();
                 }
                 malus_de_common::ipc::IpcMessage::AutoTilingChanged { enabled } => {
                     ui::auto_tiling::set_auto_tiling_visual(enabled);
@@ -503,7 +508,8 @@ fn build_ui(app: &Application) {
                 malus_de_common::ipc::IpcMessage::ScreenRecordingFinished { .. } => {
                     ui::recording_indicator::update_recording_status(false, 0);
                 }
-                malus_de_common::ipc::IpcMessage::ToggleNotificationCenter => {
+                malus_de_common::ipc::IpcMessage::ToggleNotificationCenter
+                | malus_de_common::ipc::IpcMessage::HideControlCenter => {
                     ui::control_center::close_control_center_if_not_editing();
                 }
                 malus_de_common::ipc::IpcMessage::LanguageChanged { .. } => {
@@ -586,6 +592,38 @@ fn build_ui(app: &Application) {
     root_box.append(&left_box);
     root_box.append(&center_spacer);
     root_box.append(&right_box);
+
+    // Cerrar el Centro de Control y/o el Centro de Notificaciones al hacer clic en cualquier otra
+    // zona de la barra superior (sin interferir con sus propios botones de alternancia).
+    {
+        let root_click = gtk4::GestureClick::new();
+        root_click.set_button(0);
+        root_click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let root_for_pick = root_box.clone();
+        root_click.connect_pressed(move |_, _, x, y| {
+            let mut is_cc_toggle = false;
+            let mut is_clock = false;
+            let mut cur = root_for_pick.pick(x, y, gtk4::PickFlags::DEFAULT);
+            while let Some(w) = cur {
+                if w.has_css_class("control-center-toggle") {
+                    is_cc_toggle = true;
+                }
+                if w.has_css_class("clock-label") {
+                    is_clock = true;
+                }
+                cur = w.parent();
+            }
+            if !is_cc_toggle {
+                ui::control_center::close_control_center_if_not_editing();
+            }
+            if !is_clock {
+                let _ = malus_de_common::ipc::IpcClient::send_command(
+                    malus_de_common::ipc::IpcMessage::HideNotificationCenter,
+                );
+            }
+        });
+        root_box.add_controller(root_click);
+    }
 
     let revealer = gtk4::Revealer::builder()
         .transition_type(gtk4::RevealerTransitionType::SlideDown)

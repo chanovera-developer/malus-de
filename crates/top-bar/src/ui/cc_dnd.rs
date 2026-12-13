@@ -1,12 +1,13 @@
 use gtk4::gdk;
+use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Align, Button, DragSource, DrawingArea, Image, Overlay, PropagationPhase};
 use malus_de_common::config::{
-    is_dark_mode_active, liquid_glass_scale_for, load_liquid_glass_opacity,
-    scaled_liquid_glass_alpha, ControlCenterConfig, ControlWidgetKind, MenuBarConfig,
+    is_dark_mode_active, load_reduce_transparency, ControlCenterConfig, ControlWidgetKind,
+    MenuBarConfig, DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY,
 };
 use malus_de_common::ipc::{IpcClient, IpcMessage};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub const CC_DRAG_PREFIX: &str = "malus-cc:";
@@ -16,6 +17,56 @@ const SQUIRCLE_EXPONENT: f64 = 4.2;
 
 thread_local! {
     static ACTIVE_DRAG_PAYLOAD: Cell<Option<DragPayload>> = const { Cell::new(None) };
+    static CC_APPEARANCE_LOADED: Cell<bool> = const { Cell::new(false) };
+    static CC_BG_OPACITY: Cell<f32> = const { Cell::new(DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY) };
+    static CC_REFRACTION_ENABLED: Cell<bool> = const { Cell::new(false) };
+    static CC_GLASS_AREAS: RefCell<Vec<glib::WeakRef<DrawingArea>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn ensure_cc_appearance_loaded() {
+    let loaded = CC_APPEARANCE_LOADED.with(|c| c.get());
+    if !loaded {
+        let cfg = ControlCenterConfig::load();
+        CC_BG_OPACITY.with(|c| c.set(cfg.clamped_background_opacity()));
+        CC_REFRACTION_ENABLED.with(|c| c.set(cfg.effective_refraction_enabled()));
+        CC_APPEARANCE_LOADED.with(|c| c.set(true));
+    }
+}
+
+fn register_cc_glass_area(area: &DrawingArea) {
+    let weak = area.downgrade();
+    CC_GLASS_AREAS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|w| w.upgrade().is_some());
+        list.push(weak);
+    });
+}
+
+/// Recarga la apariencia aislada del Centro de Control (`background_opacity`, `refraction_enabled`)
+/// desde `control-center.toml` y solicita el redibujado inmediato de todas sus tarjetas Cairo.
+pub fn reload_control_center_appearance() {
+    let cfg = ControlCenterConfig::load();
+    CC_BG_OPACITY.with(|c| c.set(cfg.clamped_background_opacity()));
+    CC_REFRACTION_ENABLED.with(|c| c.set(cfg.effective_refraction_enabled()));
+    CC_APPEARANCE_LOADED.with(|c| c.set(true));
+    CC_GLASS_AREAS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|w| {
+            if let Some(area) = w.upgrade() {
+                area.queue_draw();
+                true
+            } else {
+                false
+            }
+        });
+    });
+}
+
+fn current_cc_appearance() -> (f64, bool) {
+    ensure_cc_appearance_loaded();
+    let opacity = CC_BG_OPACITY.with(|c| c.get()) as f64;
+    let refraction = CC_REFRACTION_ENABLED.with(|c| c.get());
+    (opacity, refraction)
 }
 
 /// Devuelve el control que se está arrastrando actualmente dentro de `malus-de-top-bar` (si hay uno).
@@ -158,6 +209,7 @@ fn draw_crystal_glass_rim(
     is_capsule: bool,
     is_dark: bool,
     hovered: bool,
+    refraction_enabled: bool,
 ) {
     if w <= 4.0 || h <= 4.0 {
         return;
@@ -168,7 +220,7 @@ fn draw_crystal_glass_rim(
     } else {
         radius.min(w * 0.5).min(h * 0.5)
     };
-    let reduce_transparency = malus_de_common::config::load_reduce_transparency();
+    let reduce_transparency = load_reduce_transparency();
     let curve_span = (effective_r * 0.92).max(16.0).min(h * 0.44);
     let top_stop = (curve_span / h).clamp(0.05, 0.44);
     let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
@@ -182,7 +234,8 @@ fn draw_crystal_glass_rim(
     let _ = cr.clip();
 
     // 1. Velo interior sutil en los bordes superior e inferior
-    if !reduce_transparency {
+    // En modo refracción Liquid Glass, el shader GPU ya aporta transmisión adaptativa y bisel óptico.
+    if !reduce_transparency && !refraction_enabled {
         let sheen = gtk4::cairo::LinearGradient::new(x, y, x, y + h);
         let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
         sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
@@ -195,7 +248,7 @@ fn draw_crystal_glass_rim(
         let _ = cr.fill();
     }
 
-    // 2. 3 capas emplumadas difuminadas + 1 línea exterior fina más nítida (idéntico al Dock)
+    // 2. Capas emplumadas difuminadas + filo exterior (idéntico al Dock)
     let hover_boost = if hovered { 1.15 } else { 1.0 };
     let (top_peak, bot_peak) = if reduce_transparency {
         if is_dark {
@@ -203,20 +256,30 @@ fn draw_crystal_glass_rim(
         } else {
             (0.22 * hover_boost, 0.14 * hover_boost)
         }
+    } else if refraction_enabled {
+        if is_dark {
+            (0.15 * hover_boost, 0.11 * hover_boost)
+        } else {
+            (0.20 * hover_boost, 0.16 * hover_boost)
+        }
     } else if is_dark {
         (0.24 * hover_boost, 0.15 * hover_boost)
     } else {
         (0.34 * hover_boost, 0.22 * hover_boost)
     };
 
-    let feather_layers: [(f64, f64, f64); 4] = [
-        (1.80, 5.2, 0.22),
-        (1.20, 3.0, 0.34),
-        (0.75, 1.3, 0.52),
-        (0.55, 0.9, 0.78),
-    ];
+    let feather_layers: &[(f64, f64, f64)] = if refraction_enabled && !reduce_transparency {
+        &[(1.10, 2.2, 0.24), (0.55, 0.85, 0.72)]
+    } else {
+        &[
+            (1.80, 5.2, 0.22),
+            (1.20, 3.0, 0.34),
+            (0.75, 1.3, 0.52),
+            (0.55, 0.9, 0.78),
+        ]
+    };
 
-    for (inset, line_width, mult) in feather_layers {
+    for &(inset, line_width, mult) in feather_layers {
         let iw = w - inset * 2.0;
         let ih = h - inset * 2.0;
         if iw <= 2.0 || ih <= 2.0 {
@@ -273,8 +336,12 @@ fn draw_glass_surface(
     }
 
     let dark = is_dark_mode_active();
-    let scale = liquid_glass_scale_for(load_liquid_glass_opacity());
-    let base_a = scaled_liquid_glass_alpha(0.72, scale, 0.14, 0.96);
+    let (isolated_opacity, refraction_enabled) = current_cc_appearance();
+    let base_a = if load_reduce_transparency() {
+        0.96
+    } else {
+        isolated_opacity.clamp(0.0, 0.95)
+    };
     let fill_a = if pressed {
         (base_a + 0.10).min(0.98)
     } else if hovered {
@@ -283,19 +350,21 @@ fn draw_glass_surface(
         base_a
     };
 
-    let _ = cr.save();
-    if is_capsule {
-        capsule_path(cr, 0.0, 0.0, wf, hf);
-    } else {
-        squircle_path(cr, 0.0, 0.0, wf, hf, radius);
+    if fill_a > 0.001 {
+        let _ = cr.save();
+        if is_capsule {
+            capsule_path(cr, 0.0, 0.0, wf, hf);
+        } else {
+            squircle_path(cr, 0.0, 0.0, wf, hf, radius);
+        }
+        if dark {
+            cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
+        } else {
+            cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
+        }
+        let _ = cr.fill();
+        let _ = cr.restore();
     }
-    if dark {
-        cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
-    } else {
-        cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
-    }
-    let _ = cr.fill();
-    let _ = cr.restore();
 
     draw_crystal_glass_rim(
         cr,
@@ -308,6 +377,7 @@ fn draw_glass_surface(
         is_capsule,
         dark,
         hovered,
+        refraction_enabled,
     );
 }
 
@@ -327,23 +397,29 @@ pub fn draw_morph_glass_surface(
     }
 
     let dark = is_dark_mode_active();
-    let scale = liquid_glass_scale_for(load_liquid_glass_opacity());
-    let fill_a = scaled_liquid_glass_alpha(0.72, scale, 0.14, 0.96);
+    let (isolated_opacity, refraction_enabled) = current_cc_appearance();
+    let fill_a = if load_reduce_transparency() {
+        0.96
+    } else {
+        isolated_opacity.clamp(0.0, 0.95)
+    };
     let is_capsule = (exponent - 2.0).abs() < 0.05 && (radius >= (w.min(h) * 0.5) - 0.5);
 
-    let _ = cr.save();
-    if is_capsule {
-        capsule_path(cr, x, y, w, h);
-    } else {
-        superellipse_path(cr, x, y, w, h, radius, exponent);
+    if fill_a > 0.001 {
+        let _ = cr.save();
+        if is_capsule {
+            capsule_path(cr, x, y, w, h);
+        } else {
+            superellipse_path(cr, x, y, w, h, radius, exponent);
+        }
+        if dark {
+            cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
+        } else {
+            cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
+        }
+        let _ = cr.fill();
+        let _ = cr.restore();
     }
-    if dark {
-        cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
-    } else {
-        cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
-    }
-    let _ = cr.fill();
-    let _ = cr.restore();
 
     draw_crystal_glass_rim(
         cr,
@@ -356,6 +432,7 @@ pub fn draw_morph_glass_surface(
         is_capsule,
         dark,
         false,
+        refraction_enabled,
     );
 }
 
@@ -405,6 +482,7 @@ fn wrap_glass_container_inner<W: IsA<gtk4::Widget>>(
     bg.set_can_target(false);
     bg.set_hexpand(true);
     bg.set_vexpand(true);
+    register_cc_glass_area(&bg);
     bg.set_draw_func(move |_, cr, w, h| {
         if hide_bg.as_ref().is_some_and(|flag| flag.get()) {
             return;
@@ -438,6 +516,371 @@ pub fn apply_squircle_glass_button(btn: &Button, radius: f64, pad_v: i32, pad_h:
 #[allow(dead_code)]
 pub fn apply_capsule_glass_button(btn: &Button, pad_v: i32, pad_h: i32) {
     apply_glass_button_inner(btn, 0.0, true, pad_v, pad_h, false);
+}
+
+/// Envuelve una sección interior de subvista (p. ej. bloques de Pantallas o grupos segmentados)
+/// con geometría squircle real (`n = 4.2`) en Cairo, en lugar de `border-radius` CSS circular.
+/// Sincroniza automáticamente la visibilidad del wrapper con la del widget interior.
+pub fn wrap_subview_squircle_card<W: IsA<gtk4::Widget>>(
+    inner: &W,
+    radius: f64,
+    subtle_segment: bool,
+) -> Overlay {
+    let bg = DrawingArea::new();
+    bg.set_can_target(false);
+    bg.set_hexpand(true);
+    bg.set_vexpand(true);
+    register_cc_glass_area(&bg);
+    bg.set_draw_func(move |_, cr, w, h| {
+        let wf = w as f64;
+        let hf = h as f64;
+        if wf <= 2.0 || hf <= 2.0 {
+            return;
+        }
+        let dark = is_dark_mode_active();
+        let eff_r = radius.min(wf * 0.5).min(hf * 0.5);
+
+        let _ = cr.save();
+        squircle_path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, eff_r);
+        if subtle_segment {
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.07);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.065);
+            }
+            let _ = cr.fill();
+        } else {
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.065);
+            } else {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.36);
+            }
+            let _ = cr.fill_preserve();
+            cr.set_line_width(1.0);
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.085);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.065);
+            }
+            let _ = cr.stroke();
+        }
+        let _ = cr.restore();
+    });
+
+    let bg_weak = bg.downgrade();
+    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
+        if let Some(area) = bg_weak.upgrade() {
+            area.queue_draw();
+        }
+    });
+
+    let overlay = Overlay::builder()
+        .halign(Align::Fill)
+        .valign(Align::Fill)
+        .build();
+    overlay.set_child(Some(&bg));
+    overlay.add_overlay(inner);
+    overlay.set_measure_overlay(inner, true);
+    inner
+        .bind_property("visible", &overlay, "visible")
+        .sync_create()
+        .build();
+    overlay
+}
+
+/// Aplica un fondo squircle real (`n = 4.2`) en Cairo a un botón interior de subvista
+/// (tiles rápidos o chips de monitor) soportando hover, tema claro/oscuro y acento primario.
+pub fn apply_subview_squircle_button(
+    btn: &Button,
+    radius: f64,
+    pad_top: i32,
+    pad_end: i32,
+    pad_bottom: i32,
+    pad_start: i32,
+    chip_style: bool,
+) {
+    let Some(child) = btn.child() else {
+        return;
+    };
+    btn.set_child(gtk4::Widget::NONE);
+    child.set_margin_top(pad_top);
+    child.set_margin_end(pad_end);
+    child.set_margin_bottom(pad_bottom);
+    child.set_margin_start(pad_start);
+
+    let hovered = Rc::new(Cell::new(false));
+    let bg = DrawingArea::new();
+    bg.set_can_target(false);
+    bg.set_hexpand(true);
+    bg.set_vexpand(true);
+    register_cc_glass_area(&bg);
+
+    let btn_weak = btn.downgrade();
+    let hov_draw = hovered.clone();
+    bg.set_draw_func(move |_, cr, w, h| {
+        let wf = w as f64;
+        let hf = h as f64;
+        if wf <= 2.0 || hf <= 2.0 {
+            return;
+        }
+        let dark = is_dark_mode_active();
+        let is_hov = hov_draw.get();
+        let is_primary = btn_weak
+            .upgrade()
+            .is_some_and(|b| b.has_css_class("cc-display-chip-primary"));
+        let eff_r = radius.min(wf * 0.5).min(hf * 0.5);
+
+        let _ = cr.save();
+        squircle_path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, eff_r);
+        if is_primary {
+            let (ar, ag, ab) = malus_de_common::config::load_accent_color();
+            cr.set_source_rgba(ar, ag, ab, if is_hov { 0.24 } else { 0.18 });
+            let _ = cr.fill_preserve();
+            cr.set_line_width(1.0);
+            cr.set_source_rgba(ar, ag, ab, 0.55);
+            let _ = cr.stroke();
+        } else if chip_style {
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.11 } else { 0.06 });
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, if is_hov { 0.08 } else { 0.045 });
+            }
+            let _ = cr.fill_preserve();
+            cr.set_line_width(1.0);
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.09);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.07);
+            }
+            let _ = cr.stroke();
+        } else {
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.12 } else { 0.065 });
+            } else {
+                cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.54 } else { 0.36 });
+            }
+            let _ = cr.fill_preserve();
+            cr.set_line_width(1.0);
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.065);
+            }
+            let _ = cr.stroke();
+        }
+        let _ = cr.restore();
+    });
+
+    let motion = gtk4::EventControllerMotion::new();
+    {
+        let h = hovered.clone();
+        let b = bg.clone();
+        motion.connect_enter(move |_, _, _| {
+            h.set(true);
+            b.queue_draw();
+        });
+    }
+    {
+        let h = hovered;
+        let b = bg.clone();
+        motion.connect_leave(move |_| {
+            h.set(false);
+            b.queue_draw();
+        });
+    }
+    btn.add_controller(motion);
+
+    {
+        let bg_weak = bg.downgrade();
+        btn.connect_notify_local(Some("css-classes"), move |_, _| {
+            if let Some(area) = bg_weak.upgrade() {
+                area.queue_draw();
+            }
+        });
+    }
+    {
+        let bg_weak = bg.downgrade();
+        libadwaita::StyleManager::default().connect_dark_notify(move |_| {
+            if let Some(area) = bg_weak.upgrade() {
+                area.queue_draw();
+            }
+        });
+    }
+
+    let overlay = Overlay::builder()
+        .halign(Align::Fill)
+        .valign(Align::Fill)
+        .build();
+    overlay.set_child(Some(&bg));
+    overlay.add_overlay(&child);
+    overlay.set_measure_overlay(&child, true);
+    btn.set_child(Some(&overlay));
+}
+
+/// Calcula las intensidades `[0.0 ..= 1.0]` de desvanecimiento superior e inferior
+/// para un contenedor desplazable según la posición actual del `vadjustment`.
+pub fn compute_scroll_edge_fades(
+    value: f64,
+    page_size: f64,
+    upper: f64,
+    fade_px: f64,
+) -> (f32, f32) {
+    let max_scroll = (upper - page_size).max(0.0);
+    if max_scroll <= 0.5 || fade_px <= 0.5 {
+        return (0.0, 0.0);
+    }
+    let top = (value / fade_px).clamp(0.0, 1.0) as f32;
+    let remaining = (max_scroll - value).max(0.0);
+    let bottom = (remaining / fade_px).clamp(0.0, 1.0) as f32;
+    (top, bottom)
+}
+
+mod scroll_edge_fade_imp {
+    use super::*;
+    use gtk4::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct ScrollEdgeFadeBin {
+        pub child: RefCell<Option<gtk4::Widget>>,
+        pub top_strength: Cell<f32>,
+        pub bottom_strength: Cell<f32>,
+        pub fade_px: Cell<f32>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for ScrollEdgeFadeBin {
+        const NAME: &'static str = "MalusScrollEdgeFadeBin";
+        type Type = super::ScrollEdgeFadeBin;
+        type ParentType = gtk4::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_layout_manager_type::<gtk4::BinLayout>();
+        }
+    }
+
+    impl ObjectImpl for ScrollEdgeFadeBin {
+        fn dispose(&self) {
+            if let Some(child) = self.child.borrow_mut().take() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for ScrollEdgeFadeBin {
+        fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+            let widget = self.obj();
+            let Some(child) = self.child.borrow().clone() else {
+                return;
+            };
+            let w = widget.width() as f32;
+            let h = widget.height() as f32;
+            let top_s = self.top_strength.get().clamp(0.0, 1.0);
+            let bot_s = self.bottom_strength.get().clamp(0.0, 1.0);
+            let fade = self.fade_px.get().max(1.0).min(h * 0.42);
+
+            if w <= 1.0 || h <= 2.0 || (top_s <= 0.001 && bot_s <= 0.001) {
+                widget.snapshot_child(&child, snapshot);
+                return;
+            }
+
+            let top_stop = (fade / h).clamp(0.0, 0.42);
+            let bot_stop = (1.0 - fade / h).clamp(0.58, 1.0);
+            let top_alpha = 1.0 - top_s;
+            let bot_alpha = 1.0 - bot_s;
+
+            let stops = [
+                gtk4::gsk::ColorStop::new(0.0, gdk::RGBA::new(1.0, 1.0, 1.0, top_alpha)),
+                gtk4::gsk::ColorStop::new(top_stop, gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)),
+                gtk4::gsk::ColorStop::new(bot_stop, gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)),
+                gtk4::gsk::ColorStop::new(1.0, gdk::RGBA::new(1.0, 1.0, 1.0, bot_alpha)),
+            ];
+
+            let bounds = gtk4::graphene::Rect::new(0.0, 0.0, w, h);
+            // GtkSnapshot::push_mask graba primero la máscara (hasta el 1er pop)
+            // y luego el contenido fuente (hasta el 2do pop).
+            snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
+            snapshot.append_linear_gradient(
+                &bounds,
+                &gtk4::graphene::Point::new(0.0, 0.0),
+                &gtk4::graphene::Point::new(0.0, h),
+                &stops,
+            );
+            snapshot.pop();
+            widget.snapshot_child(&child, snapshot);
+            snapshot.pop();
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct ScrollEdgeFadeBin(ObjectSubclass<scroll_edge_fade_imp::ScrollEdgeFadeBin>)
+        @extends gtk4::Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+impl ScrollEdgeFadeBin {
+    pub fn new(fade_px: f32) -> Self {
+        use gtk4::subclass::prelude::ObjectSubclassIsExt;
+        let obj: Self = glib::Object::new();
+        obj.imp().fade_px.set(fade_px.max(4.0));
+        obj
+    }
+
+    pub fn set_child<W: IsA<gtk4::Widget>>(&self, child: &W) {
+        use gtk4::subclass::prelude::ObjectSubclassIsExt;
+        let imp = self.imp();
+        if let Some(prev) = imp.child.borrow_mut().take() {
+            prev.unparent();
+        }
+        let w = child.clone().upcast::<gtk4::Widget>();
+        w.set_parent(self);
+        *imp.child.borrow_mut() = Some(w);
+    }
+
+    pub fn set_edge_strengths(&self, top: f32, bottom: f32) {
+        use gtk4::subclass::prelude::ObjectSubclassIsExt;
+        let imp = self.imp();
+        let prev_top = imp.top_strength.get();
+        let prev_bot = imp.bottom_strength.get();
+        if (prev_top - top).abs() > 0.005 || (prev_bot - bottom).abs() > 0.005 {
+            imp.top_strength.set(top);
+            imp.bottom_strength.set(bottom);
+            self.queue_draw();
+        }
+    }
+}
+
+/// Envuelve un `ScrolledWindow` con desvanecimiento alfa GPU en sus bordes superior e inferior
+/// que reacciona en tiempo real a la posición del scroll sin tapar el fondo Liquid Glass.
+pub fn wrap_scrolled_with_edge_fade(
+    scrolled: &gtk4::ScrolledWindow,
+    fade_px: f32,
+) -> ScrollEdgeFadeBin {
+    let bin = ScrollEdgeFadeBin::new(fade_px);
+    bin.set_child(scrolled);
+
+    let vadj = scrolled.vadjustment();
+    let sync_fade = {
+        let bin_weak = bin.downgrade();
+        let fade_f64 = fade_px as f64;
+        move |adj: &gtk4::Adjustment| {
+            if let Some(b) = bin_weak.upgrade() {
+                let (top, bot) =
+                    compute_scroll_edge_fades(adj.value(), adj.page_size(), adj.upper(), fade_f64);
+                b.set_edge_strengths(top, bot);
+            }
+        }
+    };
+    {
+        let f = sync_fade.clone();
+        vadj.connect_value_changed(move |adj| f(adj));
+    }
+    {
+        let f = sync_fade.clone();
+        vadj.connect_changed(move |adj| f(adj));
+    }
+    sync_fade(&vadj);
+    bin
 }
 
 /// Aplica fondo semitransparente squircle (`n = 4.2`) a un botón de tarjeta/tile del Centro de Control
@@ -477,6 +920,7 @@ fn apply_glass_button_inner(
     bg.set_can_target(false);
     bg.set_hexpand(true);
     bg.set_vexpand(true);
+    register_cc_glass_area(&bg);
 
     let btn_weak = btn.downgrade();
     bg.set_draw_func(move |_, cr, w, h| {
@@ -683,5 +1127,31 @@ mod tests {
         }
         assert_eq!(DragPayload::decode("unrelated:foo"), None);
         assert_eq!(DragPayload::decode("malus-cc:unknown"), None);
+    }
+
+    #[test]
+    fn scroll_edge_fades_track_scroll_bounds_cleanly() {
+        // Sin desbordamiento: ambos bordes apagados
+        assert_eq!(compute_scroll_edge_fades(0.0, 430.0, 400.0, 24.0), (0.0, 0.0));
+
+        // Arriba del todo con contenido abajo: solo borde inferior activo
+        let (t0, b0) = compute_scroll_edge_fades(0.0, 430.0, 650.0, 24.0);
+        assert_eq!(t0, 0.0);
+        assert_eq!(b0, 1.0);
+
+        // A mitad del desplazamiento: ambos bordes desvanecen
+        let (tm, bm) = compute_scroll_edge_fades(80.0, 430.0, 650.0, 24.0);
+        assert_eq!(tm, 1.0);
+        assert_eq!(bm, 1.0);
+
+        // Inicio gradual a 12 px del borde superior
+        let (tp, bp) = compute_scroll_edge_fades(12.0, 430.0, 650.0, 24.0);
+        assert!((tp - 0.5).abs() < 1e-4);
+        assert_eq!(bp, 1.0);
+
+        // Al final del scroll: solo borde superior activo
+        let (te, be) = compute_scroll_edge_fades(220.0, 430.0, 650.0, 24.0);
+        assert_eq!(te, 1.0);
+        assert_eq!(be, 0.0);
     }
 }

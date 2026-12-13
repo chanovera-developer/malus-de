@@ -2302,15 +2302,14 @@ window.cc-floating-window.light-mode .cc-pill-btn-active label,
 }
 
 .cc-display-section {
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 18px;
+    background-color: transparent;
+    border: none;
     padding: 7px 9px;
 }
 
 window.cc-floating-window.light-mode .cc-display-section {
-    background-color: rgba(255, 255, 255, 0.36);
-    border-color: rgba(0, 0, 0, 0.06);
+    background-color: transparent;
+    border: none;
 }
 
 .cc-display-label {
@@ -2335,24 +2334,23 @@ window.cc-floating-window.light-mode .cc-display-value {
 }
 
 button.cc-display-quick-tile {
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 18px;
-    padding: 7px 4px 6px 4px;
-    transition: background-color 140ms ease, border-color 140ms ease;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
 }
 
 button.cc-display-quick-tile:hover {
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: transparent;
 }
 
 window.cc-floating-window.light-mode button.cc-display-quick-tile {
-    background-color: rgba(255, 255, 255, 0.36);
-    border-color: rgba(0, 0, 0, 0.06);
+    background-color: transparent;
+    border: none;
 }
 
 window.cc-floating-window.light-mode button.cc-display-quick-tile:hover {
-    background-color: rgba(255, 255, 255, 0.54);
+    background-color: transparent;
 }
 
 .cc-display-quick-circle {
@@ -2392,30 +2390,29 @@ window.cc-floating-window.light-mode .cc-display-quick-caption {
 }
 
 button.cc-display-chip {
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 14px;
-    padding: 8px 9px;
-    transition: background-color 140ms ease, border-color 140ms ease;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
 }
 
 button.cc-display-chip:hover {
-    background-color: rgba(255, 255, 255, 0.11);
+    background-color: transparent;
 }
 
 window.cc-floating-window.light-mode button.cc-display-chip {
-    background-color: rgba(0, 0, 0, 0.045);
-    border-color: rgba(0, 0, 0, 0.07);
+    background-color: transparent;
+    border: none;
 }
 
 window.cc-floating-window.light-mode button.cc-display-chip:hover {
-    background-color: rgba(0, 0, 0, 0.08);
+    background-color: transparent;
 }
 
 button.cc-display-chip.cc-display-chip-primary,
 window.cc-floating-window.light-mode button.cc-display-chip.cc-display-chip-primary {
-    background-color: alpha(@accent_bg_color, 0.18);
-    border-color: alpha(@accent_bg_color, 0.55);
+    background-color: transparent;
+    border: none;
 }
 
 .cc-display-chip-badge {
@@ -2452,13 +2449,13 @@ window.cc-floating-window.light-mode button.cc-display-inline-btn:hover {
 }
 
 .cc-segmented-group {
-    background-color: rgba(255, 255, 255, 0.07);
-    border-radius: 10px;
+    background-color: transparent;
+    border: none;
     padding: 2px;
 }
 
 window.cc-floating-window.light-mode .cc-segmented-group {
-    background-color: rgba(0, 0, 0, 0.065);
+    background-color: transparent;
 }
 
 button.cc-segmented-btn {

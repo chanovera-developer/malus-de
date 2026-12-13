@@ -23,9 +23,10 @@ use crate::services::brightness::BrightnessService;
 use crate::services::network::{NetworkService, WifiApInfo};
 use crate::ui::cc_dnd::{
     active_drag_payload, apply_capsule_glass_fill_button, apply_squircle_glass_button,
-    apply_squircle_glass_fill_button, attach_drag_source_with_preview, draw_morph_glass_surface,
-    unpin_widget_from_tray, wrap_squircle_glass_container,
-    wrap_squircle_glass_container_conditional, DragPayload,
+    apply_squircle_glass_fill_button, apply_subview_squircle_button,
+    attach_drag_source_with_preview, draw_morph_glass_surface, unpin_widget_from_tray,
+    wrap_scrolled_with_edge_fade, wrap_squircle_glass_container,
+    wrap_squircle_glass_container_conditional, wrap_subview_squircle_card, DragPayload,
 };
 use crate::ui::control_center_editor::{
     create_control_center_editor_window, ControlCenterEditorHandle,
@@ -70,8 +71,9 @@ pub fn refresh_control_center_layout() {
     }
 }
 
-/// Redibuja las superficies squircle del Centro de Control (al cambiar opacidad Liquid Glass o tema).
+/// Redibuja las superficies squircle del Centro de Control (al cambiar apariencia Liquid Glass o tema).
 pub fn redraw_control_center_surfaces() {
+    crate::ui::cc_dnd::reload_control_center_appearance();
     let handles = CC_RUNTIME.with(|cell| {
         cell.borrow()
             .as_ref()
@@ -6601,10 +6603,11 @@ fn create_displays_subview(
     header.append(&count_lbl);
     subview.append(&header);
 
-    // 2. Contenido desplazable acotado al ancho exacto del Centro de Control (sin saltos horizontales)
+    // 2. Contenido desplazable acotado al ancho exacto del Centro de Control (con desvanecidos alfa en las orillas)
     let scrolled = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
+        .overlay_scrolling(true)
         .max_content_height(430)
         .propagate_natural_height(true)
         .build();
@@ -6667,7 +6670,7 @@ fn create_displays_subview(
 
     bright_section.append(&bright_hdr);
     bright_section.append(&bright_row);
-    content.append(&bright_section);
+    content.append(&wrap_subview_squircle_card(&bright_section, 20.0, false));
 
     // --- BLOQUE 2: MODOS RÁPIDOS ESTILO MACOS (Modo oscuro · Night Shift · TrueSize 1:1) ---
     let make_quick_tile = |icon_name: &str, caption: &str, tooltip: &str| -> (Button, Label) {
@@ -6705,6 +6708,7 @@ fn create_displays_subview(
         vbox.append(&circle);
         vbox.append(&lbl);
         btn.set_child(Some(&vbox));
+        apply_subview_squircle_button(&btn, 20.0, 7, 4, 6, 4, false);
         (btn, lbl)
     };
 
@@ -6818,6 +6822,7 @@ fn create_displays_subview(
         vbox.append(&res_lbl);
         vbox.append(&badge_lbl);
         btn.set_child(Some(&vbox));
+        apply_subview_squircle_button(&btn, 16.0, 8, 9, 8, 9, true);
         (btn, name_lbl, res_lbl, badge_lbl)
     };
 
@@ -6867,7 +6872,7 @@ fn create_displays_subview(
     align_seg.append(&align_center_btn);
     align_seg.append(&align_bottom_btn);
     align_seg.append(&align_desk_btn);
-    arrange_section.append(&align_seg);
+    arrange_section.append(&wrap_subview_squircle_card(&align_seg, 12.0, true));
 
     // Ajuste fino vertical compacto
     let fine_row = GtkBox::builder()
@@ -6896,7 +6901,7 @@ fn create_displays_subview(
     fine_row.append(&nudge_up_btn);
     fine_row.append(&nudge_down_btn);
     arrange_section.append(&fine_row);
-    content.append(&arrange_section);
+    content.append(&wrap_subview_squircle_card(&arrange_section, 20.0, false));
 
     // --- BLOQUE 4: ESCALADO DE PANTALLAS ---
     let scale_section = GtkBox::builder()
@@ -6945,7 +6950,7 @@ fn create_displays_subview(
         .build();
     linked_presets_seg.append(&link_p1_btn);
     linked_presets_seg.append(&link_p2_btn);
-    scale_section.append(&linked_presets_seg);
+    scale_section.append(&wrap_subview_squircle_card(&linked_presets_seg, 12.0, true));
 
     // Monitor 1
     let mon0_box = GtkBox::builder()
@@ -7000,7 +7005,7 @@ fn create_displays_subview(
     }
     mon0_box.append(&mon0_hdr);
     mon0_box.append(&mon0_slider);
-    mon0_box.append(&mon0_presets);
+    mon0_box.append(&wrap_subview_squircle_card(&mon0_presets, 12.0, true));
     scale_section.append(&mon0_box);
 
     // Separador + Monitor 2
@@ -7062,12 +7067,13 @@ fn create_displays_subview(
     }
     mon1_box.append(&mon1_hdr);
     mon1_box.append(&mon1_slider);
-    mon1_box.append(&mon1_presets);
+    mon1_box.append(&wrap_subview_squircle_card(&mon1_presets, 12.0, true));
     scale_section.append(&mon1_box);
 
-    content.append(&scale_section);
+    content.append(&wrap_subview_squircle_card(&scale_section, 20.0, false));
     scrolled.set_child(Some(&content));
-    subview.append(&scrolled);
+    let scrolled_faded = wrap_scrolled_with_edge_fade(&scrolled, 26.0);
+    subview.append(&scrolled_faded);
 
     // 3. Pie estilo macOS: acceso directo a Ajustes > Pantallas
     subview.append(
@@ -7633,6 +7639,7 @@ fn clip_glass_region_to_window(
         height: rh,
         radius: r,
         is_capsule,
+        exponent: None,
     })
 }
 
