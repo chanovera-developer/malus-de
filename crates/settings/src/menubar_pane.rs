@@ -1,9 +1,9 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, CheckButton, DrawingArea, Image, Label,
-    MenuButton, Orientation, PolicyType, Popover, ScrolledWindow,
+    Adjustment, Align, ApplicationWindow, Box as GtkBox, CheckButton, DrawingArea, Image, Label,
+    MenuButton, Orientation, PolicyType, Popover, Scale, ScrolledWindow,
 };
-use malus_de_common::config::MenuBarConfig;
+use malus_de_common::config::{ControlCenterConfig, MenuBarConfig};
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::mac_switch::MacSwitch as Switch;
@@ -309,6 +309,36 @@ fn save_menubar_and_reload(cfg: &MenuBarConfig) {
     let _ = IpcClient::send_command(IpcMessage::ReloadMenuBarConfig);
 }
 
+fn save_cc_appearance_and_reload(appearance: &ControlCenterConfig) {
+    let mut latest = ControlCenterConfig::load();
+    latest.background_opacity = appearance.background_opacity;
+    latest.blur_enabled = appearance.blur_enabled;
+    latest.refraction_enabled = appearance.refraction_enabled;
+    latest.refraction_intensity = appearance.refraction_intensity;
+    let _ = latest.save();
+    let _ = IpcClient::send_command(IpcMessage::ReloadControlCenterConfig);
+}
+
+fn cc_opacity_to_transparency_pct(opacity: f32) -> f64 {
+    ((1.0 - (opacity.clamp(0.0, 0.95) / 0.95)) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as f64
+}
+
+fn cc_transparency_pct_to_opacity(pct: f64) -> f32 {
+    (((1.0 - (pct.clamp(0.0, 100.0) / 100.0)) * 0.95).clamp(0.0, 0.95)) as f32
+}
+
+fn cc_intensity_to_pct(intensity: f32) -> f64 {
+    (intensity.clamp(0.10, 1.50) * 100.0)
+        .round()
+        .clamp(10.0, 150.0) as f64
+}
+
+fn cc_pct_to_intensity(pct: f64) -> f32 {
+    (pct.clamp(10.0, 150.0) / 100.0).clamp(0.10, 1.50) as f32
+}
+
 pub fn create_menubar_pane(
     parent_window: &ApplicationWindow,
     navigate: Rc<dyn Fn(&str)>,
@@ -329,8 +359,11 @@ pub fn create_menubar_pane(
         .build();
 
     let cfg = Rc::new(RefCell::new(MenuBarConfig::load()));
+    let cc_cfg = Rc::new(RefCell::new(ControlCenterConfig::load()));
     let syncing = Rc::new(Cell::new(false));
     let sync_hooks: Rc<RefCell<Vec<Box<dyn Fn(&MenuBarConfig)>>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let cc_sync_hooks: Rc<RefCell<Vec<Box<dyn Fn(&ControlCenterConfig)>>>> =
         Rc::new(RefCell::new(Vec::new()));
 
     // ------------------------------------------------------------------------
@@ -499,6 +532,260 @@ pub fn create_menubar_pane(
     banner_card.append(&preview_area);
     pane.append(&wrap_squircle_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
+    // ------------------------------------------------------------------------
+    // Tarjeta: Apariencia aislada del Centro de Control (Transparencia + Blur XOR Refracción)
+    // ------------------------------------------------------------------------
+    pane.append(
+        &Label::builder()
+            .label(t("settings_menubar.section_cc_appearance"))
+            .css_classes(["wifi-section-title"])
+            .xalign(0.0)
+            .margin_top(6)
+            .build(),
+    );
+
+    let cc_card = GtkBox::builder().orientation(Orientation::Vertical).build();
+
+    let make_range_header = |title: &str, initial_val: &str| -> (GtkBox, Label) {
+        let header = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(8)
+            .hexpand(true)
+            .build();
+        header.append(
+            &Label::builder()
+                .label(title)
+                .css_classes(["wifi-row-title"])
+                .xalign(0.0)
+                .hexpand(true)
+                .build(),
+        );
+        let value_lbl = Label::builder()
+            .label(initial_val)
+            .css_classes(["dock-range-value"])
+            .xalign(1.0)
+            .build();
+        header.append(&value_lbl);
+        (header, value_lbl)
+    };
+
+    let make_range_marks = |left: &str, right: &str| -> GtkBox {
+        let marks_box = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(12)
+            .hexpand(true)
+            .css_classes(["dock-range-marks"])
+            .build();
+        marks_box.append(
+            &Label::builder()
+                .label(left)
+                .halign(Align::Start)
+                .hexpand(true)
+                .css_classes(["dock-range-mark-label"])
+                .build(),
+        );
+        marks_box.append(
+            &Label::builder()
+                .label(right)
+                .halign(Align::End)
+                .css_classes(["dock-range-mark-label"])
+                .build(),
+        );
+        marks_box
+    };
+
+    // Transparencia aislada de los widgets del Centro de Control
+    let init_cc_transparency =
+        cc_opacity_to_transparency_pct(cc_cfg.borrow().clamped_background_opacity());
+    let cc_bg_row = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
+        .build();
+    let (cc_bg_header, cc_bg_val_lbl) = make_range_header(
+        t("settings_menubar.cc_bg_transparency_label"),
+        &format!("{init_cc_transparency:.0}%"),
+    );
+    cc_bg_row.append(&cc_bg_header);
+    let cc_bg_adj = Adjustment::new(init_cc_transparency, 0.0, 100.0, 2.0, 5.0, 0.0);
+    let cc_bg_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&cc_bg_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    cc_bg_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
+    cc_bg_slider.add_mark(50.0, gtk4::PositionType::Bottom, None);
+    cc_bg_slider.add_mark(100.0, gtk4::PositionType::Bottom, None);
+    {
+        let cc = cc_cfg.clone();
+        let sc = syncing.clone();
+        let lbl = cc_bg_val_lbl.clone();
+        cc_bg_slider.connect_value_changed(move |s| {
+            let pct = s.value().round().clamp(0.0, 100.0);
+            lbl.set_label(&format!("{pct:.0}%"));
+            if sc.get() {
+                return;
+            }
+            let mut b = cc.borrow_mut();
+            b.background_opacity = cc_transparency_pct_to_opacity(pct);
+            save_cc_appearance_and_reload(&b);
+        });
+    }
+    {
+        let sld = cc_bg_slider.clone();
+        let lbl = cc_bg_val_lbl.clone();
+        cc_sync_hooks.borrow_mut().push(Box::new(move |c| {
+            let pct = cc_opacity_to_transparency_pct(c.clamped_background_opacity());
+            lbl.set_label(&format!("{pct:.0}%"));
+            sld.set_value(pct);
+        }));
+    }
+    cc_bg_row.append(&cc_bg_slider);
+    cc_bg_row.append(&make_range_marks(
+        t("settings_menubar.cc_bg_transparency_solid"),
+        t("settings_menubar.cc_bg_transparency_clear"),
+    ));
+    cc_card.append(&cc_bg_row);
+    cc_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
+    // Capas visuales (excluyentes): Fondo esmerilado XOR Refracción de luz -> Intensidad del lente
+    let init_cc_blur = cc_cfg.borrow().effective_blur_enabled();
+    let init_cc_refract = cc_cfg.borrow().effective_refraction_enabled();
+    let init_cc_lens_pct = cc_intensity_to_pct(cc_cfg.borrow().clamped_refraction_intensity());
+
+    let cc_lens_row = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
+        .build();
+    let (cc_lens_header, cc_lens_val_lbl) = make_range_header(
+        t("settings_menubar.cc_refraction_intensity_label"),
+        &format!("{init_cc_lens_pct:.0}%"),
+    );
+    cc_lens_row.append(&cc_lens_header);
+    let cc_lens_adj = Adjustment::new(init_cc_lens_pct, 10.0, 150.0, 5.0, 10.0, 0.0);
+    let cc_lens_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&cc_lens_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    cc_lens_slider.add_mark(10.0, gtk4::PositionType::Bottom, None);
+    cc_lens_slider.add_mark(65.0, gtk4::PositionType::Bottom, None);
+    cc_lens_slider.add_mark(150.0, gtk4::PositionType::Bottom, None);
+    {
+        let cc = cc_cfg.clone();
+        let sc = syncing.clone();
+        let lbl = cc_lens_val_lbl.clone();
+        cc_lens_slider.connect_value_changed(move |s| {
+            let pct = s.value().round().clamp(10.0, 150.0);
+            lbl.set_label(&format!("{pct:.0}%"));
+            if sc.get() {
+                return;
+            }
+            let mut b = cc.borrow_mut();
+            b.refraction_intensity = cc_pct_to_intensity(pct);
+            save_cc_appearance_and_reload(&b);
+        });
+    }
+    cc_lens_row.append(&cc_lens_slider);
+    cc_lens_row.append(&make_range_marks(
+        t("settings_menubar.cc_refraction_intensity_subtle"),
+        t("settings_menubar.cc_refraction_intensity_strong"),
+    ));
+    cc_lens_slider.set_sensitive(init_cc_refract);
+    cc_lens_row.set_opacity(if init_cc_refract { 1.0 } else { 0.55 });
+
+    let cc_blur_sw_slot: Rc<RefCell<Option<Switch>>> = Rc::new(RefCell::new(None));
+    let (cc_refract_row, cc_refract_sw) = build_switch_row_with_sub(
+        t("settings_menubar.cc_refraction_layer_label"),
+        t("settings_menubar.cc_refraction_layer_sub"),
+        init_cc_refract,
+        {
+            let cc = cc_cfg.clone();
+            let sc = syncing.clone();
+            let l_row = cc_lens_row.clone();
+            let l_sld = cc_lens_slider.clone();
+            let blur_slot = cc_blur_sw_slot.clone();
+            move |active| {
+                if sc.get() {
+                    return;
+                }
+                let mut b = cc.borrow_mut();
+                b.refraction_enabled = active;
+                if active {
+                    b.blur_enabled = false;
+                    if let Some(ref b_sw) = *blur_slot.borrow() {
+                        sc.set(true);
+                        b_sw.set_active(false);
+                        sc.set(false);
+                    }
+                }
+                l_sld.set_sensitive(active);
+                l_row.set_opacity(if active { 1.0 } else { 0.55 });
+                save_cc_appearance_and_reload(&b);
+            }
+        },
+    );
+
+    let (cc_blur_row, cc_blur_sw) = build_switch_row_with_sub(
+        t("settings_menubar.cc_blur_layer_label"),
+        t("settings_menubar.cc_blur_layer_sub"),
+        init_cc_blur,
+        {
+            let cc = cc_cfg.clone();
+            let sc = syncing.clone();
+            let refr_sw = cc_refract_sw.clone();
+            let l_row = cc_lens_row.clone();
+            let l_sld = cc_lens_slider.clone();
+            move |active| {
+                if sc.get() {
+                    return;
+                }
+                let mut b = cc.borrow_mut();
+                b.blur_enabled = active;
+                if active {
+                    b.refraction_enabled = false;
+                    sc.set(true);
+                    refr_sw.set_active(false);
+                    sc.set(false);
+                    l_sld.set_sensitive(false);
+                    l_row.set_opacity(0.55);
+                }
+                save_cc_appearance_and_reload(&b);
+            }
+        },
+    );
+    *cc_blur_sw_slot.borrow_mut() = Some(cc_blur_sw.clone());
+    {
+        let b_sw = cc_blur_sw.clone();
+        let r_sw = cc_refract_sw.clone();
+        let l_row = cc_lens_row.clone();
+        let l_lbl = cc_lens_val_lbl.clone();
+        let l_sld = cc_lens_slider.clone();
+        cc_sync_hooks.borrow_mut().push(Box::new(move |c| {
+            let eff_blur = c.effective_blur_enabled();
+            let eff_refr = c.effective_refraction_enabled();
+            let pct = cc_intensity_to_pct(c.clamped_refraction_intensity());
+            b_sw.set_active(eff_blur);
+            r_sw.set_active(eff_refr);
+            l_sld.set_sensitive(eff_refr);
+            l_row.set_opacity(if eff_refr { 1.0 } else { 0.55 });
+            l_lbl.set_label(&format!("{pct:.0}%"));
+            l_sld.set_value(pct);
+        }));
+    }
+
+    cc_card.append(&cc_blur_row);
+    cc_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    cc_card.append(&cc_refract_row);
+    cc_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    cc_card.append(&cc_lens_row);
+    pane.append(&wrap_squircle_card(&cc_card, WIFI_CARD_SQUIRCLE_RADIUS));
+
     // Lista principal de controles de la barra de menús
     let controls_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let specs = control_specs();
@@ -547,6 +834,21 @@ pub fn create_menubar_pane(
         }
     });
 
+    let sync_cc: Rc<dyn Fn(ControlCenterConfig)> = Rc::new({
+        let cc_c = cc_cfg.clone();
+        let sync_c = syncing.clone();
+        let hooks_c = cc_sync_hooks;
+        move |next_cc: ControlCenterConfig| {
+            *cc_c.borrow_mut() = next_cc;
+            let snapshot = cc_c.borrow().clone();
+            sync_c.set(true);
+            for hook in hooks_c.borrow().iter() {
+                hook(&snapshot);
+            }
+            sync_c.set(false);
+        }
+    });
+
     {
         let parent_c = parent_window.clone();
         let cfg_c = cfg.clone();
@@ -558,15 +860,20 @@ pub fn create_menubar_pane(
 
     {
         let sync_c = sync_all.clone();
+        let sync_cc_c = sync_cc.clone();
         reset_btn.connect_clicked(move |_| {
             let defaults = MenuBarConfig::default();
+            let cc_defaults = ControlCenterConfig::default();
+            let _ = cc_defaults.save();
             save_menubar_and_reload(&defaults);
             sync_c(defaults);
+            sync_cc_c(cc_defaults);
         });
     }
 
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
         sync_all(MenuBarConfig::load());
+        sync_cc(ControlCenterConfig::load());
     });
 
     scrolled.set_child(Some(&pane));
@@ -578,6 +885,53 @@ fn recent_idx_for_count(count: u32) -> usize {
         .iter()
         .position(|(n, _)| *n == count)
         .unwrap_or(2)
+}
+
+fn build_switch_row_with_sub<F: Fn(bool) + 'static>(
+    title: &str,
+    subtitle: &str,
+    initial: bool,
+    on_toggle: F,
+) -> (GtkBox, Switch) {
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["wifi-pref-row"])
+        .build();
+    let text_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .valign(Align::Center)
+        .build();
+    text_col.append(
+        &Label::builder()
+            .label(title)
+            .css_classes(["wifi-row-title"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    text_col.append(
+        &Label::builder()
+            .label(subtitle)
+            .css_classes(["card-section-sub"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    row.append(&text_col);
+    let sw = Switch::builder()
+        .active(initial)
+        .css_classes(["macos-switch"])
+        .valign(Align::Center)
+        .build();
+    sw.connect_state_set(move |_, active| {
+        on_toggle(active);
+        glib::Propagation::Proceed
+    });
+    row.append(&*sw);
+    (row, sw)
 }
 
 fn build_switch_row<F: Fn(bool) + 'static>(
@@ -1297,5 +1651,20 @@ mod tests {
         );
         assert!(!specs[0].has_checkbox);
         assert!(specs[1..].iter().all(|s| s.has_checkbox));
+    }
+
+    #[test]
+    fn cc_appearance_slider_conversions_roundtrip_and_clamp() {
+        assert_eq!(cc_opacity_to_transparency_pct(0.95), 0.0);
+        assert_eq!(cc_opacity_to_transparency_pct(0.0), 100.0);
+        assert!((cc_transparency_pct_to_opacity(0.0) - 0.95).abs() < 1e-5);
+        assert!((cc_transparency_pct_to_opacity(100.0) - 0.0).abs() < 1e-5);
+        let mid_opacity = cc_transparency_pct_to_opacity(50.0);
+        assert_eq!(cc_opacity_to_transparency_pct(mid_opacity), 50.0);
+
+        assert_eq!(cc_intensity_to_pct(0.65), 65.0);
+        assert_eq!(cc_intensity_to_pct(3.0), 150.0);
+        assert_eq!(cc_intensity_to_pct(0.0), 10.0);
+        assert!((cc_pct_to_intensity(65.0) - 0.65).abs() < 1e-5);
     }
 }

@@ -34,6 +34,8 @@ pub struct GlassRegion {
     pub radius: f32,
     #[serde(default)]
     pub is_capsule: bool,
+    #[serde(default)]
+    pub exponent: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -109,8 +111,10 @@ pub enum IpcMessage {
     ToggleShowDesktop,
     /// Alternar Centro de Notificaciones / Centro de Control (esquina activa o atajo)
     ToggleNotificationCenter,
-    /// Cerrar el Centro de Notificaciones si está abierto (p. ej. al abrir el Centro de Control)
+    /// Cerrar el Centro de Notificaciones si está abierto (p. ej. al abrir el Centro de Control o mostrar OSD de volumen/brillo)
     HideNotificationCenter,
+    /// Cerrar el Centro de Control si está abierto (p. ej. al llegar una notificación o mostrar OSD de volumen/brillo)
+    HideControlCenter,
     /// Notificación de bloqueo / desbloqueo de sesión (`ext-session-lock-v1`)
     SessionLockChanged { locked: bool },
     /// Invocación del Historial Visual del Portapapeles (Super + V)
@@ -245,6 +249,10 @@ pub enum IpcMessage {
     ReloadInputConfig,
     /// Notificación o solicitud de recarga de configuración de la Barra de menús (menubar.toml)
     ReloadMenuBarConfig,
+    /// Notificación o solicitud de recarga ligera de configuración visual del Centro de Control (control-center.toml)
+    ReloadControlCenterConfig,
+    /// Notificación o solicitud de recarga de configuración de Notificaciones y globos OSD (notifications.toml)
+    ReloadNotificationsConfig,
     /// Solicitud de recarga en caliente de la configuración de pantallas y escalado (monitors.toml)
     ReloadDisplaysConfig,
     /// Solicitud ligera de recarga de brillo por pantalla sin reconstruir superficies ni capas shell
@@ -947,6 +955,7 @@ mod tests {
                     height: 70,
                     radius: 35.0,
                     is_capsule: true,
+                    exponent: None,
                 },
                 GlassRegion {
                     x: 168,
@@ -955,6 +964,7 @@ mod tests {
                     height: 150,
                     radius: 26.0,
                     is_capsule: false,
+                    exponent: None,
                 },
             ],
         };
@@ -983,6 +993,7 @@ mod tests {
                     height: 76,
                     radius: 26.0,
                     is_capsule: false,
+                    exponent: None,
                 },
                 GlassRegion {
                     x: 110,
@@ -990,7 +1001,8 @@ mod tests {
                     width: 118,
                     height: 32,
                     radius: 16.0,
-                    is_capsule: true,
+                    is_capsule: false,
+                    exponent: Some(4.2),
                 },
             ],
         };
@@ -1002,7 +1014,8 @@ mod tests {
             IpcMessage::SetNotificationCenterGlassRegions { regions } => {
                 assert_eq!(regions.len(), 2);
                 assert!(!regions[0].is_capsule);
-                assert!(regions[1].is_capsule);
+                assert!(!regions[1].is_capsule);
+                assert_eq!(regions[1].exponent, Some(4.2));
                 assert_eq!((regions[0].width, regions[0].height), (356, 76));
             }
             other => panic!("mensaje inesperado: {other:?}"),
@@ -1064,6 +1077,13 @@ mod tests {
         assert!(matches!(
             serde_json::from_str::<IpcMessage>(&hide_nc_json).expect("deserializar HideNC"),
             IpcMessage::HideNotificationCenter
+        ));
+
+        let hide_cc_json =
+            serde_json::to_string(&IpcMessage::HideControlCenter).expect("serializar HideCC");
+        assert!(matches!(
+            serde_json::from_str::<IpcMessage>(&hide_cc_json).expect("deserializar HideCC"),
+            IpcMessage::HideControlCenter
         ));
     }
 }

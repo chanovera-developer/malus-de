@@ -1,15 +1,16 @@
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
-    Align, Box as GtkBox, Button, Image, Label, MenuButton, Orientation, PolicyType, Popover,
-    ScrolledWindow, Stack,
+    Adjustment, Align, Box as GtkBox, Button, Image, Label, MenuButton, Orientation, PolicyType,
+    Popover, Scale, ScrolledWindow, Stack,
 };
 use malus_de_common::apps::{index_applications, resolve_icon_file_path, DesktopAppEntry};
 use malus_de_common::config::{
     AppNotificationRule, NotificationAlertStyle, NotificationPreviewMode, NotificationsConfig,
 };
+use malus_de_common::ipc::{IpcClient, IpcMessage};
 use malus_de_common::mac_switch::MacSwitch as Switch;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
@@ -69,6 +70,83 @@ fn style_label(style: NotificationAlertStyle) -> &'static str {
         .find(|(_, s)| *s == style)
         .map(|(k, _)| t(k))
         .unwrap_or(t("settings_notifications.style_banners"))
+}
+
+fn save_notifications_appearance_and_reload(appearance: &NotificationsConfig) {
+    let mut latest = NotificationsConfig::load();
+    latest.background_opacity = appearance.background_opacity;
+    latest.blur_enabled = appearance.blur_enabled;
+    latest.refraction_enabled = appearance.refraction_enabled;
+    latest.refraction_intensity = appearance.refraction_intensity;
+    let _ = latest.save();
+    let _ = IpcClient::send_command(IpcMessage::ReloadNotificationsConfig);
+}
+
+fn notif_opacity_to_transparency_pct(opacity: f32) -> f64 {
+    ((1.0 - (opacity.clamp(0.0, 0.95) / 0.95)) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as f64
+}
+
+fn notif_transparency_pct_to_opacity(pct: f64) -> f32 {
+    (((1.0 - (pct.clamp(0.0, 100.0) / 100.0)) * 0.95).clamp(0.0, 0.95)) as f32
+}
+
+fn notif_intensity_to_pct(intensity: f32) -> f64 {
+    (intensity.clamp(0.10, 1.50) * 100.0)
+        .round()
+        .clamp(10.0, 150.0) as f64
+}
+
+fn notif_pct_to_intensity(pct: f64) -> f32 {
+    (pct.clamp(10.0, 150.0) / 100.0).clamp(0.10, 1.50) as f32
+}
+
+fn build_switch_row_with_sub<F: Fn(bool) + 'static>(
+    title: &str,
+    subtitle: &str,
+    initial: bool,
+    on_toggle: F,
+) -> (GtkBox, Switch) {
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["wifi-pref-row"])
+        .build();
+    let text_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .valign(Align::Center)
+        .build();
+    text_col.append(
+        &Label::builder()
+            .label(title)
+            .css_classes(["wifi-row-title"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    text_col.append(
+        &Label::builder()
+            .label(subtitle)
+            .css_classes(["card-section-sub"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    row.append(&text_col);
+    let sw = Switch::builder()
+        .active(initial)
+        .css_classes(["macos-switch"])
+        .valign(Align::Center)
+        .build();
+    sw.connect_state_set(move |_, active| {
+        on_toggle(active);
+        glib::Propagation::Proceed
+    });
+    row.append(&*sw);
+    (row, sw)
 }
 
 #[derive(Clone)]
@@ -336,6 +414,233 @@ fn build_notifications_main_pane(
     center_card.append(&sum_row);
     pane.append(&wrap_squircle_card(&center_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
+    // 3b. Tarjeta: Apariencia aislada de Notificaciones y globos de volumen (Transparencia + Blur XOR Refracción)
+    let syncing_appearance = Rc::new(Cell::new(false));
+    pane.append(
+        &Label::builder()
+            .label(t("settings_notifications.section_appearance"))
+            .css_classes(["wifi-section-title"])
+            .xalign(0.0)
+            .margin_top(6)
+            .build(),
+    );
+
+    let appearance_card = GtkBox::builder().orientation(Orientation::Vertical).build();
+
+    let make_range_header = |title: &str, initial_val: &str| -> (GtkBox, Label) {
+        let header = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(8)
+            .hexpand(true)
+            .build();
+        header.append(
+            &Label::builder()
+                .label(title)
+                .css_classes(["wifi-row-title"])
+                .xalign(0.0)
+                .hexpand(true)
+                .build(),
+        );
+        let value_lbl = Label::builder()
+            .label(initial_val)
+            .css_classes(["dock-range-value"])
+            .xalign(1.0)
+            .build();
+        header.append(&value_lbl);
+        (header, value_lbl)
+    };
+
+    let make_range_marks = |left: &str, right: &str| -> GtkBox {
+        let marks_box = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(12)
+            .hexpand(true)
+            .css_classes(["dock-range-marks"])
+            .build();
+        marks_box.append(
+            &Label::builder()
+                .label(left)
+                .halign(Align::Start)
+                .hexpand(true)
+                .css_classes(["dock-range-mark-label"])
+                .build(),
+        );
+        marks_box.append(
+            &Label::builder()
+                .label(right)
+                .halign(Align::End)
+                .css_classes(["dock-range-mark-label"])
+                .build(),
+        );
+        marks_box
+    };
+
+    let init_transparency =
+        notif_opacity_to_transparency_pct(cfg.borrow().clamped_background_opacity());
+    let bg_row = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
+        .build();
+    let (bg_header, bg_val_lbl) = make_range_header(
+        t("settings_notifications.bg_transparency_label"),
+        &format!("{init_transparency:.0}%"),
+    );
+    bg_row.append(&bg_header);
+    let bg_adj = Adjustment::new(init_transparency, 0.0, 100.0, 2.0, 5.0, 0.0);
+    let bg_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&bg_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    bg_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
+    bg_slider.add_mark(50.0, gtk4::PositionType::Bottom, None);
+    bg_slider.add_mark(100.0, gtk4::PositionType::Bottom, None);
+    {
+        let c = cfg.clone();
+        let sc = syncing_appearance.clone();
+        let lbl = bg_val_lbl.clone();
+        bg_slider.connect_value_changed(move |s| {
+            let pct = s.value().round().clamp(0.0, 100.0);
+            lbl.set_label(&format!("{pct:.0}%"));
+            if sc.get() {
+                return;
+            }
+            let mut b = c.borrow_mut();
+            b.background_opacity = notif_transparency_pct_to_opacity(pct);
+            save_notifications_appearance_and_reload(&b);
+        });
+    }
+    bg_row.append(&bg_slider);
+    bg_row.append(&make_range_marks(
+        t("settings_notifications.bg_transparency_solid"),
+        t("settings_notifications.bg_transparency_clear"),
+    ));
+    appearance_card.append(&bg_row);
+    appearance_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+
+    let init_blur = cfg.borrow().effective_blur_enabled();
+    let init_refract = cfg.borrow().effective_refraction_enabled();
+    let init_lens_pct = notif_intensity_to_pct(cfg.borrow().clamped_refraction_intensity());
+
+    let lens_row = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["wifi-pref-row", "dock-sliders-row"])
+        .build();
+    let (lens_header, lens_val_lbl) = make_range_header(
+        t("settings_notifications.refraction_intensity_label"),
+        &format!("{init_lens_pct:.0}%"),
+    );
+    lens_row.append(&lens_header);
+    let lens_adj = Adjustment::new(init_lens_pct, 10.0, 150.0, 5.0, 10.0, 0.0);
+    let lens_slider = Scale::builder()
+        .orientation(Orientation::Horizontal)
+        .adjustment(&lens_adj)
+        .draw_value(false)
+        .css_classes(["bat-limit-slider", "dock-range-slider"])
+        .hexpand(true)
+        .build();
+    lens_slider.add_mark(10.0, gtk4::PositionType::Bottom, None);
+    lens_slider.add_mark(65.0, gtk4::PositionType::Bottom, None);
+    lens_slider.add_mark(150.0, gtk4::PositionType::Bottom, None);
+    {
+        let c = cfg.clone();
+        let sc = syncing_appearance.clone();
+        let lbl = lens_val_lbl.clone();
+        lens_slider.connect_value_changed(move |s| {
+            let pct = s.value().round().clamp(10.0, 150.0);
+            lbl.set_label(&format!("{pct:.0}%"));
+            if sc.get() {
+                return;
+            }
+            let mut b = c.borrow_mut();
+            b.refraction_intensity = notif_pct_to_intensity(pct);
+            save_notifications_appearance_and_reload(&b);
+        });
+    }
+    lens_row.append(&lens_slider);
+    lens_row.append(&make_range_marks(
+        t("settings_notifications.refraction_intensity_subtle"),
+        t("settings_notifications.refraction_intensity_strong"),
+    ));
+    lens_slider.set_sensitive(init_refract);
+    lens_row.set_opacity(if init_refract { 1.0 } else { 0.55 });
+
+    let blur_sw_slot: Rc<RefCell<Option<Switch>>> = Rc::new(RefCell::new(None));
+    let (refract_row, refract_sw) = build_switch_row_with_sub(
+        t("settings_notifications.refraction_layer_label"),
+        t("settings_notifications.refraction_layer_sub"),
+        init_refract,
+        {
+            let c = cfg.clone();
+            let sc = syncing_appearance.clone();
+            let l_row = lens_row.clone();
+            let l_sld = lens_slider.clone();
+            let b_slot = blur_sw_slot.clone();
+            move |active| {
+                if sc.get() {
+                    return;
+                }
+                let mut b = c.borrow_mut();
+                b.refraction_enabled = active;
+                if active {
+                    b.blur_enabled = false;
+                    if let Some(ref b_sw) = *b_slot.borrow() {
+                        sc.set(true);
+                        b_sw.set_active(false);
+                        sc.set(false);
+                    }
+                }
+                l_sld.set_sensitive(active);
+                l_row.set_opacity(if active { 1.0 } else { 0.55 });
+                save_notifications_appearance_and_reload(&b);
+            }
+        },
+    );
+
+    let (blur_row, blur_sw) = build_switch_row_with_sub(
+        t("settings_notifications.blur_layer_label"),
+        t("settings_notifications.blur_layer_sub"),
+        init_blur,
+        {
+            let c = cfg.clone();
+            let sc = syncing_appearance.clone();
+            let r_sw = refract_sw.clone();
+            let l_row = lens_row.clone();
+            let l_sld = lens_slider.clone();
+            move |active| {
+                if sc.get() {
+                    return;
+                }
+                let mut b = c.borrow_mut();
+                b.blur_enabled = active;
+                if active {
+                    b.refraction_enabled = false;
+                    sc.set(true);
+                    r_sw.set_active(false);
+                    sc.set(false);
+                    l_sld.set_sensitive(false);
+                    l_row.set_opacity(0.55);
+                }
+                save_notifications_appearance_and_reload(&b);
+            }
+        },
+    );
+    *blur_sw_slot.borrow_mut() = Some(blur_sw.clone());
+
+    appearance_card.append(&blur_row);
+    appearance_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    appearance_card.append(&refract_row);
+    appearance_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    appearance_card.append(&lens_row);
+    pane.append(&wrap_squircle_card(
+        &appearance_card,
+        WIFI_CARD_SQUIRCLE_RADIUS,
+    ));
+
     // 4. Sección "Notificaciones de apps" (REAL: lista de apps instaladas + subvista editable)
     pane.append(
         &Label::builder()
@@ -447,6 +752,14 @@ fn build_notifications_main_pane(
         let c = cfg.clone();
         let p_lbl = preview_lbl;
         let sums = summary_labels;
+        let sc = syncing_appearance;
+        let bg_sld = bg_slider;
+        let bg_lbl = bg_val_lbl;
+        let b_sw = blur_sw;
+        let r_sw = refract_sw;
+        let l_row = lens_row;
+        let l_sld = lens_slider;
+        let l_lbl = lens_val_lbl;
         Rc::new(move || {
             let loaded = NotificationsConfig::load();
             *c.borrow_mut() = loaded.clone();
@@ -454,6 +767,20 @@ fn build_notifications_main_pane(
             for (name, lbl) in sums.borrow().iter() {
                 lbl.set_label(&loaded.rule_for_app(name).summary_label());
             }
+            sc.set(true);
+            let bg_pct = notif_opacity_to_transparency_pct(loaded.clamped_background_opacity());
+            bg_lbl.set_label(&format!("{bg_pct:.0}%"));
+            bg_sld.set_value(bg_pct);
+            let eff_blur = loaded.effective_blur_enabled();
+            let eff_refr = loaded.effective_refraction_enabled();
+            let lens_pct = notif_intensity_to_pct(loaded.clamped_refraction_intensity());
+            b_sw.set_active(eff_blur);
+            r_sw.set_active(eff_refr);
+            l_sld.set_sensitive(eff_refr);
+            l_row.set_opacity(if eff_refr { 1.0 } else { 0.55 });
+            l_lbl.set_label(&format!("{lens_pct:.0}%"));
+            l_sld.set_value(lens_pct);
+            sc.set(false);
         })
     };
 
@@ -880,5 +1207,20 @@ mod tests {
         assert_eq!(style_label(NotificationAlertStyle::None), "Ninguno");
         assert_eq!(style_label(NotificationAlertStyle::Banners), "Tiras");
         assert_eq!(style_label(NotificationAlertStyle::Alerts), "Alertas");
+    }
+
+    #[test]
+    fn notifications_appearance_slider_conversions_roundtrip_and_clamp() {
+        assert_eq!(notif_opacity_to_transparency_pct(0.95), 0.0);
+        assert_eq!(notif_opacity_to_transparency_pct(0.0), 100.0);
+        assert!((notif_transparency_pct_to_opacity(0.0) - 0.95).abs() < 1e-5);
+        assert!((notif_transparency_pct_to_opacity(100.0) - 0.0).abs() < 1e-5);
+        let mid_opacity = notif_transparency_pct_to_opacity(50.0);
+        assert_eq!(notif_opacity_to_transparency_pct(mid_opacity), 50.0);
+
+        assert_eq!(notif_intensity_to_pct(0.65), 65.0);
+        assert_eq!(notif_intensity_to_pct(3.0), 150.0);
+        assert_eq!(notif_intensity_to_pct(0.0), 10.0);
+        assert!((notif_pct_to_intensity(65.0) - 0.65).abs() < 1e-5);
     }
 }

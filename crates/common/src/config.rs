@@ -3073,16 +3073,30 @@ pub struct ControlWidgetEntry {
     pub row_span: u8,
 }
 
-/// Disposición persistente de la cuadrícula de 4 columnas del Centro de Control (`~/.config/malus-de/control-center.toml`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Opacidad de fondo predeterminada de los widgets del Centro de Control (independiente del deslizador global).
+pub const DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY: f32 = 0.72;
+
+/// Intensidad óptica predeterminada del lente de refracción Liquid Glass del Centro de Control (`0.10..=1.50`).
+pub const DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY: f32 = 0.65;
+
+/// Disposición persistente de la cuadrícula de 4 columnas y apariencia Liquid Glass del Centro de Control (`~/.config/malus-de/control-center.toml`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControlCenterConfig {
+    pub background_opacity: f32,
+    pub blur_enabled: bool,
+    pub refraction_enabled: bool,
+    pub refraction_intensity: f32,
     pub widgets: Vec<ControlWidgetEntry>,
 }
 
 impl Default for ControlCenterConfig {
     fn default() -> Self {
         Self {
+            background_opacity: DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY,
+            blur_enabled: true,
+            refraction_enabled: false,
+            refraction_intensity: DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY,
             widgets: vec![
                 ControlWidgetEntry {
                     kind: ControlWidgetKind::Wifi,
@@ -3179,9 +3193,34 @@ impl ControlCenterConfig {
             .ok()
             .and_then(|c| toml::from_str::<ControlCenterConfig>(&c).ok());
         match parsed {
-            Some(cfg) if !cfg.widgets.is_empty() => cfg,
-            _ => Self::default(),
+            Some(mut cfg) => {
+                if cfg.widgets.is_empty() {
+                    cfg.widgets = Self::default().widgets;
+                }
+                cfg
+            }
+            None => Self::default(),
         }
+    }
+
+    /// Opacidad del color de fondo de los widgets del Centro de Control acotada al rango válido (`0.0` = totalmente transparente, `0.95` = casi sólido).
+    pub fn clamped_background_opacity(&self) -> f32 {
+        self.background_opacity.clamp(0.0, 0.95)
+    }
+
+    /// Indica si el desenfoque esmerilado clásico del Centro de Control está efectivamente activo (excluyente con `refraction_enabled`).
+    pub fn effective_blur_enabled(&self) -> bool {
+        self.blur_enabled && !self.refraction_enabled
+    }
+
+    /// Indica si la capa de refracción Liquid Glass del Centro de Control está activa (excluyente con el blur clásico).
+    pub fn effective_refraction_enabled(&self) -> bool {
+        self.refraction_enabled
+    }
+
+    /// Intensidad calibrada del lente de refracción del Centro de Control (`0.10` = sutil, `0.65` = equilibrado, `1.50` = fuerte).
+    pub fn clamped_refraction_intensity(&self) -> f32 {
+        self.refraction_intensity.clamp(0.10, 1.50)
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -5902,16 +5941,57 @@ impl AppNotificationRule {
     }
 }
 
-/// Configuración de Notificaciones de Malus DE (`~/.config/malus-de/notifications.toml`).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+/// Opacidad de fondo predeterminada de notificaciones y globos OSD de volumen/brillo (independiente del deslizador global).
+pub const DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY: f32 = 0.66;
+
+/// Intensidad óptica predeterminada del lente de refracción Liquid Glass en notificaciones y globos OSD (`0.10..=1.50`).
+pub const DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY: f32 = 0.65;
+
+/// Configuración de Notificaciones y globos OSD de Malus DE (`~/.config/malus-de/notifications.toml`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct NotificationsConfig {
-    #[serde(default)]
     pub preview_mode: NotificationPreviewMode,
-    #[serde(default)]
+    pub background_opacity: f32,
+    pub blur_enabled: bool,
+    pub refraction_enabled: bool,
+    pub refraction_intensity: f32,
     pub app_rules: std::collections::BTreeMap<String, AppNotificationRule>,
 }
 
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self {
+            preview_mode: NotificationPreviewMode::default(),
+            background_opacity: DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY,
+            blur_enabled: true,
+            refraction_enabled: false,
+            refraction_intensity: DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY,
+            app_rules: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
 impl NotificationsConfig {
+    /// Opacidad del color de fondo de notificaciones y globos OSD (`0.0` = totalmente transparente, `0.95` = casi sólido).
+    pub fn clamped_background_opacity(&self) -> f32 {
+        self.background_opacity.clamp(0.0, 0.95)
+    }
+
+    /// Indica si el fondo esmerilado clásico está activo (excluyente con `refraction_enabled`).
+    pub fn effective_blur_enabled(&self) -> bool {
+        self.blur_enabled && !self.refraction_enabled
+    }
+
+    /// Indica si la capa de refracción de luz Liquid Glass está activa (excluyente con el blur clásico).
+    pub fn effective_refraction_enabled(&self) -> bool {
+        self.refraction_enabled
+    }
+
+    /// Intensidad calibrada del lente de refracción (`0.10` = sutil, `0.65` = equilibrado, `1.50` = fuerte).
+    pub fn clamped_refraction_intensity(&self) -> f32 {
+        self.refraction_intensity.clamp(0.10, 1.50)
+    }
     pub fn config_path() -> PathBuf {
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
             let p = PathBuf::from(&xdg);
@@ -7223,6 +7303,26 @@ mod tests {
         let raw = toml::to_string_pretty(&cfg).unwrap();
         let parsed: NotificationsConfig = toml::from_str(&raw).unwrap();
         assert_eq!(parsed, cfg);
+
+        // Apariencia aislada de notificaciones y globos OSD (opacidad, blur XOR refracción e intensidad)
+        assert!((parsed.clamped_background_opacity() - DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY).abs() < 1e-5);
+        assert!(parsed.effective_blur_enabled());
+        assert!(!parsed.effective_refraction_enabled());
+        assert!((parsed.clamped_refraction_intensity() - DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY).abs() < 1e-5);
+
+        let mut refract_cfg = NotificationsConfig::default();
+        refract_cfg.background_opacity = 1.4;
+        refract_cfg.blur_enabled = true;
+        refract_cfg.refraction_enabled = true;
+        refract_cfg.refraction_intensity = 2.5;
+        assert!((refract_cfg.clamped_background_opacity() - 0.95).abs() < 1e-5);
+        assert!(!refract_cfg.effective_blur_enabled());
+        assert!(refract_cfg.effective_refraction_enabled());
+        assert!((refract_cfg.clamped_refraction_intensity() - 1.50).abs() < 1e-5);
+        refract_cfg.background_opacity = -0.5;
+        refract_cfg.refraction_intensity = 0.0;
+        assert!((refract_cfg.clamped_background_opacity() - 0.0).abs() < 1e-5);
+        assert!((refract_cfg.clamped_refraction_intensity() - 0.10).abs() < 1e-5);
     }
 
     #[test]
@@ -9004,6 +9104,26 @@ apps = []
         let parsed: ControlCenterConfig =
             toml::from_str(&raw).expect("deserializar ControlCenterConfig");
         assert_eq!(parsed, cfg);
+
+        // Apariencia aislada del Centro de Control (opacidad, desenfoque XOR refracción e intensidad)
+        assert!((parsed.clamped_background_opacity() - DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY).abs() < 1e-5);
+        assert!(parsed.effective_blur_enabled());
+        assert!(!parsed.effective_refraction_enabled());
+        assert!((parsed.clamped_refraction_intensity() - DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY).abs() < 1e-5);
+
+        let mut refract_cfg = ControlCenterConfig::default();
+        refract_cfg.background_opacity = 1.5;
+        refract_cfg.blur_enabled = true;
+        refract_cfg.refraction_enabled = true;
+        refract_cfg.refraction_intensity = 3.0;
+        assert!((refract_cfg.clamped_background_opacity() - 0.95).abs() < 1e-5);
+        assert!(!refract_cfg.effective_blur_enabled());
+        assert!(refract_cfg.effective_refraction_enabled());
+        assert!((refract_cfg.clamped_refraction_intensity() - 1.50).abs() < 1e-5);
+        refract_cfg.background_opacity = -0.2;
+        refract_cfg.refraction_intensity = 0.0;
+        assert!((refract_cfg.clamped_background_opacity() - 0.0).abs() < 1e-5);
+        assert!((refract_cfg.clamped_refraction_intensity() - 0.10).abs() < 1e-5);
 
         // Toggle bidireccional en MenuBarConfig para los 11 controles
         let mut mb = MenuBarConfig::default();
