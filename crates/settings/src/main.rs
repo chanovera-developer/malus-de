@@ -567,6 +567,8 @@ fn build_sidebar_search_entry() -> SearchEntry {
     let clamped_height = SIDEBAR_SEARCH_HEIGHT.min(SIDEBAR_SEARCH_MAX_HEIGHT);
     SearchEntry::builder()
         .placeholder_text(t("settings_main.search_placeholder"))
+        .width_chars(8)
+        .max_width_chars(14)
         .height_request(clamped_height)
         .valign(Align::Center)
         .vexpand(false)
@@ -748,20 +750,34 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     controls_box.append(&window_controls_start);
 
     let traffic_handle = WindowHandle::builder().child(&controls_box).build();
-    sidebar.append(&traffic_handle);
+
+    // Buscador de Ajustes fijo en la parte superior de la barra lateral (no se desplaza con la lista)
+    let search_entry = build_sidebar_search_entry();
+    let search_shell = create_squircle_search_shell(&search_entry);
+    let search_header = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .css_classes(["sidebar-search-header"])
+        .hexpand(true)
+        .vexpand(false)
+        .build();
+    search_header.append(&search_shell);
+
+    let sidebar_top_header = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(false)
+        .build();
+    sidebar_top_header.append(&traffic_handle);
+    sidebar_top_header.append(&search_header);
 
     let sidebar_body = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
         .valign(Align::Start)
         .vexpand(false)
+        .margin_top(94)
         .css_classes(["sidebar-body"])
         .build();
-
-    // Buscador de Ajustes (altura máx. 36 px con squircle real n=4.2)
-    let search_entry = build_sidebar_search_entry();
-    let search_shell = create_squircle_search_shell(&search_entry);
-    sidebar_body.append(&search_shell);
 
     // Tarjeta de Perfil de Usuario estilo Apple ID
     let profile_card = GtkBox::builder()
@@ -946,17 +962,38 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     let sidebar_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
-        .propagate_natural_height(true)
+        .overlay_scrolling(true)
+        .propagate_natural_height(false)
+        .propagate_natural_width(false)
         .child(&sidebar_body)
         .hexpand(true)
         .vexpand(true)
         .build();
-    sidebar.append(&sidebar_scroll);
+    let sidebar_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+        &sidebar_scroll,
+        &sidebar_top_header,
+        24.0,
+        4.0,
+        malus_de_common::frosted_header::FrostedHeaderKind::Sidebar,
+    );
+    {
+        let body_sync = sidebar_body.clone();
+        sidebar_frosted.connect_header_height_changed(move |hh| {
+            if hh > 0 && body_sync.margin_top() != hh {
+                body_sync.set_margin_top(hh);
+            }
+        });
+    }
+    sidebar.append(&sidebar_frosted);
 
     // Filtro interactivo de búsqueda de la barra lateral
     let btns_for_search = sidebar_buttons.clone();
+    let sidebar_scroll_for_search = sidebar_scroll.clone();
     search_entry.connect_search_changed(move |entry| {
         let query = entry.text().to_lowercase();
+        if !query.is_empty() {
+            sidebar_scroll_for_search.vadjustment().set_value(0.0);
+        }
         for (id, btn) in &btns_for_search {
             if query.is_empty() {
                 btn.set_visible(true);
@@ -1391,8 +1428,14 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .child(&header_toolbar)
         .hexpand(true)
         .build();
-    content_area.append(&header_handle);
-    content_area.append(&stack);
+    let content_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+        &stack,
+        &header_handle,
+        24.0,
+        6.0,
+        malus_de_common::frosted_header::FrostedHeaderKind::Content,
+    );
+    content_area.append(&content_frosted);
 
     configure_right_pane_stack(&stack);
 
@@ -1625,6 +1668,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     sidebar.set_hexpand(false);
     sidebar.set_vexpand(true);
     sidebar.set_width_request(SETTINGS_SIDEBAR_WIDTH);
+    sidebar.set_overflow(gtk4::Overflow::Hidden);
 
     let split_host = frosted_sidebar::SettingsSplitBox::new(&content_area, &sidebar, &stack);
 
@@ -2067,6 +2111,25 @@ fn choose_panel_transition(
     }
 }
 
+const SETTINGS_HEADER_HEIGHT: i32 = 48;
+
+fn apply_scrolled_top_inset(sw: &ScrolledWindow, inset_px: i32) {
+    sw.set_overlay_scrolling(true);
+    if sw.has_css_class("malus-header-inset-applied") {
+        return;
+    }
+    sw.add_css_class("malus-header-inset-applied");
+    if let Some(child) = sw.child() {
+        if let Ok(vp) = child.clone().downcast::<gtk4::Viewport>() {
+            if let Some(inner) = vp.child() {
+                inner.set_margin_top(inner.margin_top() + inset_px);
+                return;
+            }
+        }
+        child.set_margin_top(child.margin_top() + inset_px);
+    }
+}
+
 /// Configures a single page widget added to the right-hand `Stack` so narrow panels
 /// wrap cleanly and the right area can shrink to ~2/3 of its prior minimum width (~440 px).
 pub(crate) fn configure_right_pane_widget(child: &gtk4::Widget) {
@@ -2083,6 +2146,17 @@ pub(crate) fn configure_right_pane_widget(child: &gtk4::Widget) {
         } else {
             SETTINGS_RIGHT_PANE_MIN_WIDTH
         });
+        apply_scrolled_top_inset(&sw, SETTINGS_HEADER_HEIGHT);
+    } else if !child.has_css_class("malus-header-inset-applied") {
+        child.add_css_class("malus-header-inset-applied");
+        if let Some(sw) = child
+            .first_child()
+            .and_then(|c| c.downcast::<ScrolledWindow>().ok())
+        {
+            apply_scrolled_top_inset(&sw, SETTINGS_HEADER_HEIGHT);
+        } else {
+            child.set_margin_top(child.margin_top() + SETTINGS_HEADER_HEIGHT);
+        }
     }
 }
 
@@ -2122,10 +2196,6 @@ mod frosted_sidebar {
             const NAME: &'static str = "MalusSettingsSplitBox";
             type Type = super::SettingsSplitBox;
             type ParentType = gtk4::Widget;
-
-            fn class_init(klass: &mut Self::Class) {
-                klass.set_layout_manager_type::<gtk4::BinLayout>();
-            }
         }
 
         impl ObjectImpl for SettingsSplitBox {
@@ -2137,6 +2207,38 @@ mod frosted_sidebar {
         }
 
         impl WidgetImpl for SettingsSplitBox {
+            fn measure(&self, orientation: gtk4::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+                let sw = super::super::SETTINGS_SIDEBAR_WIDTH;
+                let content_w = self.content.borrow().as_ref().and_then(|r| r.upgrade());
+                let (c_min, c_nat) = content_w
+                    .map(|c| {
+                        let (mn, nt, _, _) = c.measure(orientation, for_size);
+                        (mn, nt)
+                    })
+                    .unwrap_or((0, 0));
+                if let Some(sidebar) = self.sidebar.borrow().as_ref().and_then(|r| r.upgrade()) {
+                    let sidebar_for = match orientation {
+                        gtk4::Orientation::Vertical => sw,
+                        _ => for_size,
+                    };
+                    let _ = sidebar.measure(orientation, sidebar_for);
+                }
+                match orientation {
+                    gtk4::Orientation::Horizontal => (c_min.max(sw), c_nat.max(sw), -1, -1),
+                    _ => (c_min.max(200), c_nat.max(200), -1, -1),
+                }
+            }
+
+            fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+                let sw = super::super::SETTINGS_SIDEBAR_WIDTH.min(width.max(0));
+                if let Some(content) = self.content.borrow().as_ref().and_then(|r| r.upgrade()) {
+                    content.allocate(width.max(0), height.max(0), baseline, None);
+                }
+                if let Some(sidebar) = self.sidebar.borrow().as_ref().and_then(|r| r.upgrade()) {
+                    sidebar.allocate(sw, height.max(0), baseline, None);
+                }
+            }
+
             fn snapshot(&self, snapshot: &gtk4::Snapshot) {
                 let obj = self.obj();
                 let w = obj.width() as f32;

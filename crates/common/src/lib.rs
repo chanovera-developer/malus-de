@@ -11,6 +11,8 @@ pub mod config;
 pub mod crash;
 #[cfg(feature = "gtk-ui")]
 pub mod folder_icon;
+#[cfg(feature = "gtk-ui")]
+pub mod frosted_header;
 pub mod i18n;
 #[cfg(feature = "gtk-ui")]
 pub mod icon_selection;
