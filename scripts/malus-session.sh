@@ -343,6 +343,7 @@ sleep 1.2
 export WAYLAND_DISPLAY="wayland-1"
 export GDK_BACKEND="wayland"
 export GSK_RENDERER="cairo"
+export WARP_ENABLE_WAYLAND=1
 
 # Inicializar el llavero del sistema (FreeDesktop Secret Service: org.freedesktop.secrets)
 if command -v gnome-keyring-daemon >/dev/null 2>&1; then
@@ -370,9 +371,9 @@ for agent_bin in \
 done
 
 # Actualizar el entorno D-Bus con el display Wayland y configuración aislada de Malus DE
-dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER SSH_AUTH_SOCK XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
+dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER WARP_ENABLE_WAYLAND SSH_AUTH_SOCK XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
 if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER SSH_AUTH_SOCK XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
+    systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER WARP_ENABLE_WAYLAND SSH_AUTH_SOCK XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
     systemctl --user unset-environment GTK_USE_PORTAL 2>/dev/null || true
     systemctl --user restart xdg-desktop-portal-gtk xdg-desktop-portal 2>/dev/null || true
 fi

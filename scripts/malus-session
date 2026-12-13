@@ -119,6 +119,7 @@ export QT_QPA_PLATFORM="wayland;xcb"
 export SDL_VIDEODRIVER="wayland"
 export CLUTTER_BACKEND="wayland"
 export MOZ_ENABLE_WAYLAND=1
+export WARP_ENABLE_WAYLAND=1
 
 # Limpiar configuraciones que versiones anteriores pudieron haber filtrado al host GNOME
 if [ -f "$HOST_XDG_CONFIG_HOME/gtk-3.0/settings.ini" ] && grep -q "close,minimize,maximize:" "$HOST_XDG_CONFIG_HOME/gtk-3.0/settings.ini" 2>/dev/null; then
@@ -562,9 +563,9 @@ else
 fi
 
 # Propagar el entorno Wayland y la configuración aislada antes de levantar el Shell
-dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
+dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
 if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND || echo "⚠️ No se pudo importar el entorno de Malus a systemd --user."
+    systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND || echo "⚠️ No se pudo importar el entorno de Malus a systemd --user."
     systemctl --user start malus-session.target || echo "⚠️ No se pudo iniciar malus-session.target."
 fi
 export MALUS_ISOLATED_ENV_READY=1

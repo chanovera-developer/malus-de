@@ -1935,6 +1935,7 @@ pub fn apply_isolated_environment(command: &mut std::process::Command) {
     command.env("GSETTINGS_BACKEND", "keyfile");
     command.env("XDG_CURRENT_DESKTOP", "Malus:GNOME");
     command.env("GDK_BACKEND", "wayland");
+    command.env("WARP_ENABLE_WAYLAND", "1");
     let freetype_props = std::env::var("FREETYPE_PROPERTIES")
         .unwrap_or_else(|_| DEFAULT_FREETYPE_PROPERTIES.to_string());
     command.env("FREETYPE_PROPERTIES", freetype_props);
