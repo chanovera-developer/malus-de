@@ -4,6 +4,36 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-13] — Liquid Glass Aislado con Refracción en Centro de Control, Notificaciones y OSD, Sombra Radial Centrada y Pulido Tahoe
+
+Se habilita la configuración aislada de transparencia y **refracción de luz Liquid Glass** (alternable de forma excluyente con el fondo esmerilado, preservando siempre el halo de blur radial) para el **Centro de Control**, las **notificaciones** y los **globos OSD de volumen/brillo**; se suma una **sombra radial centrada** estilo macOS Tahoe detrás de ambos paneles; se rediseña el **Centro de Notificaciones** con tarjetas squircle uniformes (`n = 4.2`, `r = 44 px`), botones compactos, botón `×` alineado a los banners, altura dinámica a pantalla completa con apilado inferior sincronizado con la GPU y animaciones de borrado; se unifica el **cierre automático** de ambos paneles ante clics externos, notificaciones entrantes o teclas de volumen/brillo; y se eleva la subvista **Pantallas** del Centro de Control a contenedores **squircle reales** con **desvanecimiento alfa GPU** en los bordes del scroll.
+
+### Cambios Clave
+- **Configuración aislada, IPC y paneles de Ajustes ([`crates/common/src/config.rs`](../crates/common/src/config.rs), [`ipc.rs`](../crates/common/src/ipc.rs), [`crates/settings/src/menubar_pane.rs`](../crates/settings/src/menubar_pane.rs), [`notifications_pane.rs`](../crates/settings/src/notifications_pane.rs), [`crates/common/locales/{es,en}/settings_{core,system}.toml`](../crates/common/locales/es/settings_core.toml))**:
+  - Nuevos campos `background_opacity`, `blur_enabled`, `refraction_enabled` (excluyente con blur) y `refraction_intensity` en `ControlCenterConfig` y `NotificationsConfig`, más los mensajes IPC `ReloadControlCenterConfig`, `ReloadNotificationsConfig`, `HideControlCenter` y `GlassRegion::exponent`.
+  - Nuevas tarjetas *Apariencia del centro de control* (en *Barra de menús y Centro de Control*) y *Apariencia de notificaciones y globos de volumen* (en *Notificaciones*) con deslizador de transparencia, alternadores de esmerilado/refracción, intensidad de lente y soporte en restablecimiento.
+- **Compositor — Refracción aislada, sombra radial centrada y cierre coordinado ([`crates/compositor/src/blur.rs`](../crates/compositor/src/blur.rs), [`media_keys.rs`](../crates/compositor/src/media_keys.rs), [`state.rs`](../crates/compositor/src/state.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs))**:
+  - `render_refraction_blur_with_exponent_alpha` y soporte de refracción/esmerilado independiente en `malus-control-center`, `malus-notifications`, `malus-notification-center` y el HUD OSD de volumen/brillo (`media_osd_frame`, bloqueado y desbloqueado en DRM y Winit) sin afectar los `feathered_backdrops`.
+  - Actualización de `FEATHERED_BLUR_FRAG_SRC` con envolvente elíptica radial y **sombra radial centrada** detrás del bloque de tarjetas (`panel_center` + `core_falloff` gaussiano compuesto en un solo pase Porter-Duff).
+  - Cierre automático de ambos paneles (`HideControlCenter` + `HideNotificationCenter`) al pulsar teclas multimedia de volumen/brillo (`MediaKeyAction::closes_top_right_panels`) y al hacer clic fuera de los paneles (`MalusState::decide_top_right_panel_dismissal`), delegando los clics sobre `malus-top-bar` para evitar dobles toggles.
+- **Notificaciones — Geometría squircle unificada, scroll apilado sincronizado y borrado animado ([`crates/notifications/src/main.rs`](../crates/notifications/src/main.rs), [`banner.css`](../crates/notifications/src/styles/banner.css))**:
+  - Corrección de la fórmula de superelipse (`2.0 / exponent`) y unificación a squircle `n = 4.2` (`r = 44 px`) entre banners flotantes, tarjetas del Centro de Notificaciones y botón *Editar widgets* (sin halo rectangular de foco ni doble trazo).
+  - Altura acotada mediante `compact_notification_text` + Pango `lines`/`EllipsizeMode::End`, botones de acción y pie compactados a la altura del texto, y posición del botón `×` idéntica entre banners y tarjetas de la lista (`CLOSE_OVERHANG_PX = 8 px` con regiones GPU compensadas).
+  - Lista a altura útil completa del escritorio (`compute_center_available_list_height`) con desplazamiento tarjeta por tarjeta, hojas apiladas inferiores (`compute_center_visible_slice`), sincronización GPU por `add_tick_callback`, cierre automático de ambos paneles al mostrar un banner nuevo y animación de borrado (deslizamiento lateral + colapso `Revealer` por tarjeta/grupo y cascada escalonada en *Borrar todo*).
+- **Top Bar y Centro de Control — Apariencia aislada, cierre externo y subvista Pantallas ([`crates/top-bar/src/main.rs`](../crates/top-bar/src/main.rs), [`cc_dnd.rs`](../crates/top-bar/src/ui/cc_dnd.rs), [`control_center.rs`](../crates/top-bar/src/ui/control_center.rs), [`style.css`](../crates/top-bar/src/styles/style.css))**:
+  - Caché aislada de opacidad/refracción del Centro de Control con redibujado reactivo ante `ReloadControlCenterConfig` y captura segura de clics en la barra superior (`PropagationPhase::Capture`) para cerrar ambos paneles al pulsar cualquier área fuera de sus botones toggle.
+  - Subvista **Pantallas** actualizada con contenedores interiores **squircle reales (`n = 4.2`)** en Cairo (`wrap_subview_squircle_card` / `apply_subview_squircle_button`) y un nuevo widget `ScrollEdgeFadeBin` basado en máscara alfa GPU (`gsk::MaskMode::Alpha`) que desvanece dinámicamente los bordes superior e inferior del scroll sobre el fondo *Liquid Glass*.
+
+### Verificación
+- `cargo test -p malus-de-common --all-features`: **113 passed, 0 failed**.
+- `cargo test -p malus-de-compositor`: **143 passed, 0 failed**.
+- `cargo test -p malus-de-notifications`: **11 passed, 0 failed**.
+- `cargo test -p malus-de-top-bar -- ui::control_center:: ui::cc_dnd::`: **8 passed, 0 failed**.
+- `cargo test -p malus-de-settings -- menubar_pane:: notifications_pane::`: **4 passed, 0 failed**.
+- `cargo build --release -p malus-de-compositor -p malus-de-notifications -p malus-de-top-bar -p malus-de-settings`: compilación limpia sin advertencias en `target/release/`.
+
+---
+
 ## [2026-12-13] — Login Greeter Nativo (`greetd`), Motor Compartido de Audio/Bluetooth, Atajos `Super → Ctrl` y Navegación por Teclado del Dock
 
 Se incorpora el **gestor de inicio de sesión nativo de Malus DE** sobre `greetd` (reemplazando GDM/SDDM/LightDM con `malus-de-session-lock --greeter` ejecutándose sobre `malus-de-compositor --greeter` y desbloqueo automático del llavero por PAM), se unifica la pila de **Audio (PipeWire/`pactl`) y Bluetooth (BlueZ `Agent1`)** en `malus-de-common` corrigiendo los perfiles A2DP y el fallo de `"(null)"` en locales no ASCII, se centraliza el motor de **atajos estilo macOS (`Super → Ctrl`)** con conmutador a modo Linux estándar, y se completan la **navegación por teclado (`Ctrl+F3`)**, las **miniaturas asíncronas con caché acotada** en el Dock y el pulido de **Liquid Glass**, esquinas activas multimonitor y animación **Black Hole** en XWayland.
