@@ -4913,6 +4913,21 @@ fn default_window_corner_radius() -> f64 {
     32.0
 }
 
+/// Perfil guardado para una combinación específica de monitores conectados
+/// (p. ej. `"DP-1+HDMI-A-1"` frente a `"DP-1"`), preservando disposición horizontal (`x`),
+/// altura vertical (`y`), escala, resolución/Hz, monitor principal, brillo y enlace 1:1.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisplayTopologyProfile {
+    /// Clave canónica ordenada de conectores normalizados (p. ej. `"DP-1+HDMI-A-1"`).
+    pub key: String,
+    #[serde(default = "default_true")]
+    pub linked_physical_1to1: bool,
+    #[serde(default = "default_master_scale")]
+    pub master_scale: f64,
+    #[serde(default)]
+    pub outputs: Vec<DisplayOutputConfig>,
+}
+
 /// Configuración multi-monitor con escalado fraccionario independiente y Enlace Físico 1:1
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplaysConfig {
@@ -4934,8 +4949,14 @@ pub struct DisplaysConfig {
     /// Radio de curvatura squircle de las ventanas (en puntos lógicos, ej. 32.0). 0.0 desactiva el recorte.
     #[serde(default = "default_window_corner_radius")]
     pub window_corner_radius: f64,
-    /// Lista de pantallas configuradas
+    /// Lista de pantallas activas actualmente conectadas
     pub outputs: Vec<DisplayOutputConfig>,
+    /// Historial de perfiles por combinación de monitores conectados (recuerda disposición, escala y altura al reconectar)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_profiles: Vec<DisplayTopologyProfile>,
+    /// Memoria individual por conector (respaldo de escala/resolución/brillo si se conecta en una combinación nueva)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remembered_outputs: Vec<DisplayOutputConfig>,
 }
 
 fn default_output_brightness() -> f64 {
@@ -5287,6 +5308,8 @@ impl Default for DisplaysConfig {
             screen_corner_radius: 32.0,
             window_corner_radius: 32.0,
             outputs: Vec::new(),
+            saved_profiles: Vec::new(),
+            remembered_outputs: Vec::new(),
         }
     }
 }
@@ -5616,13 +5639,110 @@ impl DisplaysConfig {
     }
 
     /// Guarda la configuración actual en `$HOME/.config/malus-de/monitors.toml`
+    /// Normaliza el nombre de conector DRM quitando prefijos como `card0-` o `card1-`.
+    pub fn normalize_connector_name(connector: &str) -> &str {
+        if let Some((prefix, rest)) = connector.split_once('-') {
+            if let Some(num) = prefix.strip_prefix("card") {
+                if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
+                    return rest;
+                }
+            }
+        }
+        connector
+    }
+
+    /// Calcula una clave canónica determinista para un conjunto de conectores (p. ej. `"DP-1+HDMI-A-1"`).
+    pub fn topology_key<'a>(connectors: impl IntoIterator<Item = &'a str>) -> String {
+        let mut names: Vec<&'a str> = connectors
+            .into_iter()
+            .map(Self::normalize_connector_name)
+            .filter(|s| !s.is_empty())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names.join("+")
+    }
+
+    /// Guarda una instantánea compacta (sin lista redundante de modos hardware) de la topología
+    /// actualmente activa en `saved_profiles` y de cada pantalla en `remembered_outputs`.
+    pub fn snapshot_current_profile(&mut self) {
+        if self.outputs.is_empty() {
+            return;
+        }
+        let key = Self::topology_key(self.outputs.iter().map(|o| o.connector.as_str()));
+        if key.is_empty() {
+            return;
+        }
+
+        let compact_outputs: Vec<DisplayOutputConfig> = self
+            .outputs
+            .iter()
+            .map(|o| {
+                let mut c = o.clone();
+                c.modes.clear();
+                c
+            })
+            .collect();
+
+        let profile = DisplayTopologyProfile {
+            key: key.clone(),
+            linked_physical_1to1: self.linked_physical_1to1,
+            master_scale: self.master_scale,
+            outputs: compact_outputs.clone(),
+        };
+
+        if let Some(existing) = self.saved_profiles.iter_mut().find(|p| p.key == key) {
+            *existing = profile;
+        } else {
+            self.saved_profiles.push(profile);
+            const MAX_PROFILES: usize = 16;
+            if self.saved_profiles.len() > MAX_PROFILES {
+                let excess = self.saved_profiles.len() - MAX_PROFILES;
+                self.saved_profiles.drain(0..excess);
+            }
+        }
+
+        for out in compact_outputs {
+            let norm = Self::normalize_connector_name(&out.connector).to_string();
+            if let Some(existing) = self
+                .remembered_outputs
+                .iter_mut()
+                .find(|o| Self::normalize_connector_name(&o.connector).eq_ignore_ascii_case(&norm))
+            {
+                *existing = out;
+            } else {
+                self.remembered_outputs.push(out);
+                const MAX_REMEMBERED: usize = 16;
+                if self.remembered_outputs.len() > MAX_REMEMBERED {
+                    let excess = self.remembered_outputs.len() - MAX_REMEMBERED;
+                    self.remembered_outputs.drain(0..excess);
+                }
+            }
+        }
+    }
+
+    /// Busca un perfil guardado para la clave de topología exacta (p. ej. `"DP-1+HDMI-A-1"`).
+    pub fn find_topology_profile(&self, key: &str) -> Option<&DisplayTopologyProfile> {
+        self.saved_profiles.iter().find(|p| p.key == key)
+    }
+
+    /// Busca la última configuración recordada de un conector individual (respaldo si cambia la combinación).
+    pub fn find_remembered_output(&self, connector: &str) -> Option<&DisplayOutputConfig> {
+        let norm = Self::normalize_connector_name(connector);
+        self.remembered_outputs
+            .iter()
+            .find(|o| Self::normalize_connector_name(&o.connector).eq_ignore_ascii_case(norm))
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         let toml_path = PathBuf::from(&home).join(".config/malus-de/monitors.toml");
         if let Some(parent) = toml_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let toml_str = toml::to_string_pretty(self)
+        let mut persisted = self.clone();
+        persisted.snapshot_current_profile();
+        let toml_str = toml::to_string_pretty(&persisted)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
         let header = "# Configuración de Pantallas y Monitores para Malus DE\n# Soporte nativo para múltiples pantallas 4K con Enlace Físico 1:1.\n\n";
         std::fs::write(toml_path, format!("{}{}", header, toml_str))?;
@@ -5707,6 +5827,8 @@ impl DisplaysConfig {
                 screen_corner_radius: 32.0,
                 window_corner_radius: 32.0,
                 outputs,
+                saved_profiles: Vec::new(),
+                remembered_outputs: Vec::new(),
             };
             cfg.apply_1to1_link();
             Some(cfg)
@@ -5715,16 +5837,10 @@ impl DisplaysConfig {
 
     /// Busca la configuración de un monitor por nombre de conector (p. ej. "DP-1" o "HDMI-A-1")
     pub fn find_for_connector(&self, connector: &str) -> Option<&DisplayOutputConfig> {
-        let norm = connector
-            .trim_start_matches("card1-")
-            .trim_start_matches("card0-");
-        self.outputs.iter().find(|o| {
-            let o_norm = o
-                .connector
-                .trim_start_matches("card1-")
-                .trim_start_matches("card0-");
-            o_norm.eq_ignore_ascii_case(norm)
-        })
+        let norm = Self::normalize_connector_name(connector);
+        self.outputs
+            .iter()
+            .find(|o| Self::normalize_connector_name(&o.connector).eq_ignore_ascii_case(norm))
     }
 
     /// Devuelve la configuración del monitor marcado como principal (`primary = true`),
@@ -9238,5 +9354,98 @@ apps = []
         assert_eq!(cfg.top_right, HotCornerAction::None);
         assert_eq!(cfg.bottom_left, HotCornerAction::None);
         assert_eq!(cfg.bottom_right, HotCornerAction::None);
+    }
+
+    #[test]
+    fn displays_topology_profile_remembers_arrangement_scale_and_height_across_hotplug() {
+        let dp1 = DisplayOutputConfig {
+            connector: "DP-1".to_string(),
+            name: "DP-1".to_string(),
+            width: 3840,
+            height: 2160,
+            refresh_rate: 60.0,
+            modes: vec![DisplayModeConfig {
+                width: 3840,
+                height: 2160,
+                refresh_rate: 60.0,
+            }],
+            x: 0,
+            y: 487,
+            scale: 1.5,
+            primary: true,
+            brightness: 85.0,
+            diagonal_inches: Some(27.0),
+        };
+        let hdmi1 = DisplayOutputConfig {
+            connector: "HDMI-A-1".to_string(),
+            name: "HDMI-A-1".to_string(),
+            width: 3840,
+            height: 2160,
+            refresh_rate: 60.0,
+            modes: vec![],
+            x: 2560,
+            y: 0,
+            scale: 1.71,
+            primary: false,
+            brightness: 92.0,
+            diagonal_inches: Some(24.0),
+        };
+
+        let mut cfg = DisplaysConfig {
+            linked_physical_1to1: false,
+            master_scale: 1.5,
+            outputs: vec![dp1.clone(), hdmi1.clone()],
+            ..Default::default()
+        };
+        cfg.snapshot_current_profile();
+
+        // Serializar y recargar (simulando monitors.toml en disco)
+        let toml_str = toml::to_string_pretty(&cfg).expect("serializar DisplaysConfig");
+        let mut reloaded: DisplaysConfig =
+            toml::from_str(&toml_str).expect("deserializar DisplaysConfig");
+
+        // Simular desconexión de HDMI-A-1 -> queda solo DP-1 en (0, 0)
+        reloaded.outputs = vec![DisplayOutputConfig {
+            x: 0,
+            y: 0,
+            scale: 1.25,
+            primary: true,
+            ..dp1.clone()
+        }];
+        reloaded.recalculate_layout();
+        reloaded.snapshot_current_profile();
+
+        // El perfil de 2 monitores debe permanecer intacto junto al perfil individual
+        let key_dual = DisplaysConfig::topology_key(["HDMI-A-1", "card1-DP-1"]);
+        assert_eq!(key_dual, "DP-1+HDMI-A-1");
+        let prof = reloaded
+            .find_topology_profile(&key_dual)
+            .expect("perfil dual preservado");
+        assert!(!prof.linked_physical_1to1);
+        assert_eq!(prof.outputs.len(), 2);
+        let saved_dp1 = prof
+            .outputs
+            .iter()
+            .find(|o| o.connector == "DP-1")
+            .expect("DP-1 en perfil dual");
+        let saved_hdmi = prof
+            .outputs
+            .iter()
+            .find(|o| o.connector == "HDMI-A-1")
+            .expect("HDMI-A-1 en perfil dual");
+        assert_eq!((saved_dp1.x, saved_dp1.y), (0, 487));
+        assert!((saved_dp1.scale - 1.5).abs() < 1e-6);
+        assert!(saved_dp1.primary);
+        assert_eq!((saved_hdmi.x, saved_hdmi.y), (2560, 0));
+        assert!((saved_hdmi.scale - 1.71).abs() < 1e-6);
+        assert!(!saved_hdmi.primary);
+        assert!(saved_dp1.modes.is_empty());
+
+        // Memoria individual también recuerda HDMI-A-1 aunque ya no esté en outputs activos
+        let rem_hdmi = reloaded
+            .find_remembered_output("HDMI-A-1")
+            .expect("HDMI-A-1 en remembered_outputs");
+        assert!((rem_hdmi.scale - 1.71).abs() < 1e-6);
+        assert!((rem_hdmi.brightness - 92.0).abs() < 1e-6);
     }
 }

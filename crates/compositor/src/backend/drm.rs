@@ -870,6 +870,14 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
     displays_cfg: &mut DisplaysConfig,
     pinned_primary: Option<&str>,
 ) {
+    // Guardar instantánea de la topología anterior ANTES de reemplazar `outputs` para que,
+    // al desconectar un monitor, su disposición/escala/altura queden recordadas al reconectarlo.
+    displays_cfg.snapshot_current_profile();
+
+    let target_key =
+        DisplaysConfig::topology_key(connected_list.iter().map(|(_, _, name, _)| name.as_str()));
+    let matched_profile = displays_cfg.find_topology_profile(&target_key).cloned();
+
     let mut detected_outputs = Vec::with_capacity(connected_list.len());
     let mut detected_x = 0;
     for (idx, (_, conn_info, conn_name, _)) in connected_list.iter().enumerate() {
@@ -885,9 +893,23 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
                 }
             })
             .collect();
-        let previous = displays_cfg.find_for_connector(conn_name).cloned();
-        let selected_mode = previous
+        let conn_norm = DisplaysConfig::normalize_connector_name(conn_name);
+        let from_profile = matched_profile.as_ref().and_then(|profile| {
+            profile
+                .outputs
+                .iter()
+                .find(|o| DisplaysConfig::normalize_connector_name(&o.connector) == conn_norm)
+                .cloned()
+        });
+        let from_active = displays_cfg.find_for_connector(conn_name).cloned();
+        let from_remembered = displays_cfg.find_remembered_output(conn_name).cloned();
+        let previous = from_profile
             .as_ref()
+            .or(from_active.as_ref())
+            .or(from_remembered.as_ref());
+        let layout_source = from_profile.as_ref().or(from_active.as_ref());
+
+        let selected_mode = previous
             .and_then(|output| {
                 conn_info.modes().iter().find(|mode| {
                     let (width, height) = mode.size();
@@ -913,55 +935,50 @@ fn sync_displays_config_from_connectors_with_pinned_primary(
         } else {
             None
         };
-        let scale = previous
-            .as_ref()
-            .map(|output| output.scale)
-            .unwrap_or_else(|| {
-                DisplayOutputConfig::recommended_scale(
-                    width as u32,
-                    height as u32,
-                    detected_diagonal,
-                )
-            });
+        let scale = previous.map(|output| output.scale).unwrap_or_else(|| {
+            DisplayOutputConfig::recommended_scale(width as u32, height as u32, detected_diagonal)
+        });
         let logical_width = (width as f64 / scale.max(0.5)).round() as i32;
         detected_outputs.push(DisplayOutputConfig {
             connector: conn_name.clone(),
             name: previous
-                .as_ref()
                 .map(|output| output.name.clone())
                 .unwrap_or_else(|| conn_name.clone()),
             width: width as u32,
             height: height as u32,
             refresh_rate: selected_mode.vrefresh() as f64,
             modes,
-            x: previous
-                .as_ref()
-                .map(|output| output.x)
-                .unwrap_or_else(|| {
-                    if pinned_primary.is_some() {
-                        100_000 + detected_x
-                    } else {
-                        detected_x
-                    }
-                }),
-            y: previous.as_ref().map(|output| output.y).unwrap_or(0),
+            x: layout_source.map(|output| output.x).unwrap_or_else(|| {
+                if pinned_primary.is_some() {
+                    100_000 + detected_x
+                } else {
+                    detected_x
+                }
+            }),
+            y: layout_source.map(|output| output.y).unwrap_or(0),
             scale,
-            primary: previous
-                .as_ref()
+            primary: layout_source
                 .map(|output| output.primary)
                 .unwrap_or(idx == 0),
-            brightness: previous
-                .as_ref()
-                .map(|output| output.brightness)
-                .unwrap_or(100.0),
+            brightness: previous.map(|output| output.brightness).unwrap_or(100.0),
             diagonal_inches: previous
-                .as_ref()
                 .and_then(|output| output.diagonal_inches)
                 .or(detected_diagonal),
         });
         detected_x += logical_width.max(100);
     }
-    let primary_idx = select_hotplug_primary_index(&detected_outputs, pinned_primary);
+
+    if let Some(ref profile) = matched_profile {
+        displays_cfg.linked_physical_1to1 = profile.linked_physical_1to1;
+    }
+    // Si existe un perfil exacto guardado para esta combinación de monitores, restaurar su pantalla
+    // principal guardada; en caso contrario (monitor nuevo), mantener al monitor superviviente.
+    let effective_pinned_primary = if matched_profile.is_some() {
+        None
+    } else {
+        pinned_primary
+    };
+    let primary_idx = select_hotplug_primary_index(&detected_outputs, effective_pinned_primary);
     for (idx, output) in detected_outputs.iter_mut().enumerate() {
         output.primary = idx == primary_idx;
     }
