@@ -12,6 +12,7 @@ pub mod media_keys;
 pub mod recording;
 pub mod screenshot_ui;
 pub mod shadow;
+pub mod shortcuts;
 pub mod snap_layouts;
 pub mod canopy_visual;
 pub mod ssd;
@@ -23,7 +24,168 @@ pub mod workspaces;
 
 use malus_de_common::logging::init_logging;
 use std::process::{Child, Command};
-use tracing::info;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tracing::{info, warn};
+
+/// Configuración del modo greeter (`--greeter` / `--greeter-cmd <cmd>`) cuando
+/// `malus-de-compositor` se ejecuta bajo `greetd` como pantalla de inicio de sesión.
+#[derive(Debug, Clone)]
+pub struct GreeterConfig {
+    pub enabled: bool,
+    pub command: String,
+}
+
+static GREETER_CONFIG: OnceLock<GreeterConfig> = OnceLock::new();
+
+pub fn is_greeter_mode() -> bool {
+    GREETER_CONFIG.get().is_some_and(|c| c.enabled)
+}
+
+pub fn greeter_command() -> Option<String> {
+    GREETER_CONFIG
+        .get()
+        .filter(|c| c.enabled)
+        .map(|c| c.command.clone())
+}
+
+fn parse_greeter_command_tokens(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    for ch in raw.chars() {
+        match ch {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            c if c.is_whitespace() && !in_single && !in_double => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    args
+}
+
+/// Supervisa el proceso cliente del greeter (`malus-de-session-lock --greeter`):
+/// - Si sale con código `0` (autenticación exitosa), marca `should_exit = true` para cerrar el compositor limpiamente.
+/// - Si cae de forma inesperada, lo relanza automáticamente con backoff para no dejar la pantalla negra.
+pub struct GreeterSupervisor {
+    stop: Arc<AtomicBool>,
+    pub should_exit: Arc<AtomicBool>,
+    child_pid: Arc<Mutex<Option<u32>>>,
+}
+
+impl GreeterSupervisor {
+    pub fn start(socket_name: &str, cmd_line: String) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let should_exit = Arc::new(AtomicBool::new(false));
+        let child_pid: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
+
+        let stop_bg = stop.clone();
+        let exit_bg = should_exit.clone();
+        let pid_bg = child_pid.clone();
+        let sock = socket_name.to_string();
+
+        std::thread::spawn(move || {
+            let tokens = parse_greeter_command_tokens(&cmd_line);
+            let default_bin = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("malus-de-session-lock")))
+                .filter(|p| p.is_file())
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "malus-de-session-lock".to_string());
+
+            let (program, args): (String, Vec<String>) = if let Some((first, rest)) =
+                tokens.split_first()
+            {
+                let resolved = if first == "malus-de-session-lock" {
+                    default_bin.clone()
+                } else {
+                    first.clone()
+                };
+                (resolved, rest.to_vec())
+            } else {
+                (default_bin, vec!["--greeter".to_string()])
+            };
+
+            for attempt in 0..=5u32 {
+                if stop_bg.load(Ordering::Relaxed) {
+                    break;
+                }
+                if attempt > 0 {
+                    warn!(
+                        "🔄 [Greeter] Reintentando lanzar cliente greeter (intento {}/5)...",
+                        attempt
+                    );
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                let mut cmd = Command::new(&program);
+                cmd.args(&args)
+                    .env("WAYLAND_DISPLAY", &sock)
+                    .env("GDK_BACKEND", "wayland");
+                malus_de_common::config::set_cursor_environment(&mut cmd);
+
+                match cmd.spawn() {
+                    Ok(mut child) => {
+                        let pid = child.id();
+                        info!("🔐 [Greeter] Cliente iniciado: {} {:?} (PID {})", program, args, pid);
+                        if let Ok(mut g) = pid_bg.lock() {
+                            *g = Some(pid);
+                        }
+                        let status = child.wait();
+                        if let Ok(mut g) = pid_bg.lock() {
+                            *g = None;
+                        }
+                        match status {
+                            Ok(st) if st.success() => {
+                                info!("✅ [Greeter] Cliente finalizó correctamente; cerrando compositor greeter.");
+                                exit_bg.store(true, Ordering::SeqCst);
+                                return;
+                            }
+                            Ok(st) => {
+                                warn!("⚠️ [Greeter] Cliente terminó con estado {st}");
+                            }
+                            Err(err) => {
+                                warn!("⚠️ [Greeter] Error esperando al cliente greeter: {err}");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        warn!("⚠️ [Greeter] No se pudo lanzar '{}': {err}", program);
+                    }
+                }
+            }
+            // Si agotó reintentos, salir para que greetd/systemd pueda recuperar la sesión
+            exit_bg.store(true, Ordering::SeqCst);
+        });
+
+        Self {
+            stop,
+            should_exit,
+            child_pid,
+        }
+    }
+}
+
+impl Drop for GreeterSupervisor {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Ok(mut guard) = self.child_pid.lock() {
+            if let Some(pid) = guard.take() {
+                let _ = Command::new("kill")
+                    .args(["-TERM", &pid.to_string()])
+                    .status();
+            }
+        }
+    }
+}
 
 pub struct ClipboardManagerProcess(Child);
 
@@ -78,6 +240,21 @@ fn main() -> anyhow::Result<()> {
     }
 
     let args: Vec<String> = std::env::args().collect();
+    let greeter_enabled = args.iter().any(|a| a == "--greeter");
+    let greeter_cmd = args
+        .iter()
+        .position(|r| r == "--greeter-cmd")
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .unwrap_or_else(|| "malus-de-session-lock --greeter".to_string());
+    let _ = GREETER_CONFIG.set(GreeterConfig {
+        enabled: greeter_enabled,
+        command: greeter_cmd,
+    });
+    if greeter_enabled {
+        info!("🔐 Modo greeter activado (sin portapapeles, sin XWayland ni atajos de escritorio).");
+    }
+
     let default_backend =
         if std::env::var("WAYLAND_DISPLAY").is_ok() || std::env::var("DISPLAY").is_ok() {
             "winit"

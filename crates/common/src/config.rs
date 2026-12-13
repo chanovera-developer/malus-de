@@ -1462,6 +1462,37 @@ org.freedesktop.impl.portal.Secret=gnome-keyring;
 /// Nombre del archivo de fondo de pantalla predeterminado integrado en el proyecto (Pexels License).
 pub const DEFAULT_WALLPAPER_FILENAME: &str = "pexels-jbarbozameca-41027443.webp";
 
+/// Directorio de caché compartido legible por el usuario `greeter` (fondos y estado de último inicio).
+pub const GREETER_CACHE_DIR: &str = "/var/cache/malus-de/greeter";
+
+/// Resuelve el fondo de pantalla cacheado para el greeter (primero específico del usuario,
+/// luego global en `/var/cache/malus-de/greeter/`, y por último el fondo empaquetado).
+pub fn resolve_greeter_wallpaper_path(username: Option<&str>) -> Option<PathBuf> {
+    let cache_dir = Path::new(GREETER_CACHE_DIR);
+    let exts = ["png", "jpg", "jpeg", "webp", "svg"];
+    if let Some(user) = username.map(str::trim).filter(|u| !u.is_empty()) {
+        let safe_user: String = user
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            .collect();
+        if !safe_user.is_empty() {
+            for ext in exts {
+                let candidate = cache_dir.join(format!("wallpaper-{safe_user}.{ext}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    for ext in exts {
+        let candidate = cache_dir.join(format!("wallpaper.{ext}"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    default_bundled_wallpaper_path()
+}
+
 /// Resuelve la ruta al fondo de pantalla predeterminado integrado en el repositorio o instalado en el sistema.
 pub fn default_bundled_wallpaper_path() -> Option<PathBuf> {
     let candidates = [
@@ -4261,6 +4292,12 @@ pub struct InputConfig {
     /// Espera inicial antes de repetir una tecla (milisegundos).
     #[serde(default = "default_keyboard_repeat_delay_ms")]
     pub keyboard_repeat_delay_ms: i32,
+    /// Modo de tecla principal de comandos:
+    /// - `true` (por defecto, estilo macOS): los comandos del sistema usan `Super (⌘)` y el compositor
+    ///   traduce `Super + tecla` a `Ctrl + tecla` en apps Linux (`Ctrl + Shift + C/V/...` en terminales).
+    /// - `false` (modo Linux estándar): usa `Ctrl` directamente sin traducción `Super → Ctrl`.
+    #[serde(default = "default_true")]
+    pub use_super_as_command: bool,
     pub natural_scrolling: bool,
     pub shake_to_find_cursor: bool,
     pub show_desktop_gesture: bool,
@@ -4308,10 +4345,12 @@ pub struct InputConfig {
     /// Aceleración del puntero del mouse (`true` = Adaptive, `false` = Flat en libinput).
     #[serde(default = "default_true")]
     pub mouse_pointer_acceleration: bool,
+    #[serde(default)]
     pub hot_corners: HotCornersConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HotCornersConfig {
     pub enabled: bool,
     pub delay_ms: u32,
@@ -4334,12 +4373,12 @@ pub enum HotCornerAction {
 impl Default for HotCornersConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
-            delay_ms: 150,
-            top_left: HotCornerAction::MissionControl,
-            top_right: HotCornerAction::NotificationCenter,
-            bottom_left: HotCornerAction::LockScreen,
-            bottom_right: HotCornerAction::ShowDesktop,
+            enabled: false,
+            delay_ms: 250,
+            top_left: HotCornerAction::None,
+            top_right: HotCornerAction::None,
+            bottom_left: HotCornerAction::None,
+            bottom_right: HotCornerAction::None,
         }
     }
 }
@@ -4353,6 +4392,7 @@ impl Default for InputConfig {
             keyboard_options: None,
             keyboard_repeat_rate: default_keyboard_repeat_rate(),
             keyboard_repeat_delay_ms: default_keyboard_repeat_delay_ms(),
+            use_super_as_command: true,
             natural_scrolling: true,
             shake_to_find_cursor: true,
             show_desktop_gesture: true,
@@ -7718,6 +7758,14 @@ mod tests {
         let cfg = InputConfig::default();
         assert_eq!(cfg.keyboard_layout, "latam");
         assert_eq!(cfg.layout_short_badge(), "LAT");
+        assert!(cfg.use_super_as_command);
+
+        let parsed_default: InputConfig = toml::from_str("keyboard_layout = \"es\"\n").unwrap();
+        assert!(parsed_default.use_super_as_command);
+
+        let parsed_ctrl: InputConfig =
+            toml::from_str("keyboard_layout = \"es\"\nuse_super_as_command = false\n").unwrap();
+        assert!(!parsed_ctrl.use_super_as_command);
     }
 
     #[test]
@@ -9059,5 +9107,16 @@ apps = []
         assert_eq!(cfg.folders.len(), 1);
         assert!(cfg.unpin_folder("Descargas"));
         assert!(cfg.folders.is_empty());
+    }
+
+    #[test]
+    fn hot_corners_default_is_disabled_and_none() {
+        let cfg = HotCornersConfig::default();
+        assert!(!cfg.enabled);
+        assert_eq!(cfg.delay_ms, 250);
+        assert_eq!(cfg.top_left, HotCornerAction::None);
+        assert_eq!(cfg.top_right, HotCornerAction::None);
+        assert_eq!(cfg.bottom_left, HotCornerAction::None);
+        assert_eq!(cfg.bottom_right, HotCornerAction::None);
     }
 }

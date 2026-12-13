@@ -9,8 +9,8 @@ use smithay::{
         egl::{EGLContext, EGLDisplay},
         input::{
             AbsolutePositionEvent, Axis, ButtonState, Event, GestureBeginEvent, GestureEndEvent,
-            GesturePinchUpdateEvent, GestureSwipeUpdateEvent, InputEvent, KeyState,
-            KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, TouchEvent,
+            GesturePinchUpdateEvent, GestureSwipeUpdateEvent, InputEvent, KeyboardKeyEvent,
+            PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, TouchEvent,
         },
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
@@ -28,10 +28,7 @@ use smithay::{
         session::{libseat::LibSeatSession, Event as SessionEvent, Session},
         udev::{all_gpus, primary_gpu, UdevBackend, UdevEvent},
     },
-    input::{
-        keyboard::{keysyms, FilterResult},
-        pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent},
-    },
+    input::pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent},
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
         calloop::EventLoop,
@@ -2392,7 +2389,13 @@ pub fn run_drm() -> Result<()> {
     );
     std::env::set_var("WAYLAND_DISPLAY", &socket_name);
     state.socket_name = socket_name.clone();
-    let _clipboard_manager = crate::start_clipboard_manager(&socket_name);
+    let _clipboard_manager = if state.greeter_mode {
+        None
+    } else {
+        crate::start_clipboard_manager(&socket_name)
+    };
+    let greeter_supervisor = crate::greeter_command()
+        .map(|cmd| crate::GreeterSupervisor::start(&socket_name, cmd));
 
     let shared_surfaces = Arc::new(Mutex::new(surfaces));
     let surfaces_for_drm = shared_surfaces.clone();
@@ -2409,8 +2412,11 @@ pub fn run_drm() -> Result<()> {
     // 8. Registrar fuentes de eventos en el EventLoop de Calloop
     let loop_handle = event_loop.handle();
 
-    if let Err(err) = crate::backend::xwayland::start(loop_handle.clone(), &state.display_handle) {
-        warn!("⚠️ XWayland no disponible en backend DRM: {err:#}");
+    if !state.greeter_mode {
+        if let Err(err) = crate::backend::xwayland::start(loop_handle.clone(), &state.display_handle)
+        {
+            warn!("⚠️ XWayland no disponible en backend DRM: {err:#}");
+        }
     }
 
     let session_active = Arc::new(AtomicBool::new(session.is_active()));
@@ -2536,346 +2542,25 @@ pub fn run_drm() -> Result<()> {
                 libinput_devices_ev.borrow_mut().retain(|d| d != &device);
             }
             InputEvent::Keyboard { event } => {
-                let key = event.key_code().raw();
-                let is_pressed = event.state() == KeyState::Pressed;
-
                 if let Some(keyboard) = state.seat.get_keyboard() {
-                    keyboard.input::<(), _>(
+                    crate::shortcuts::dispatch_keyboard_input(
                         state,
+                        &keyboard,
                         event.key_code(),
                         event.state(),
                         SERIAL_COUNTER.next_serial(),
                         event.time_msec(),
-                        |state, modifiers, keysym_handle| {
-                            let sym = keysym_handle.modified_sym();
-                            let is_modifier_sym = sym == keysyms::KEY_Alt_L.into()
-                                || sym == keysyms::KEY_Alt_R.into()
-                                || sym == keysyms::KEY_Super_L.into()
-                                || sym == keysyms::KEY_Super_R.into()
-                                || sym == keysyms::KEY_Meta_L.into()
-                                || sym == keysyms::KEY_Meta_R.into()
-                                || keysym_handle.raw_syms().iter().any(|&s| {
-                                    s == keysyms::KEY_Alt_L.into()
-                                        || s == keysyms::KEY_Alt_R.into()
-                                        || s == keysyms::KEY_Super_L.into()
-                                        || s == keysyms::KEY_Super_R.into()
-                                        || s == keysyms::KEY_Meta_L.into()
-                                        || s == keysyms::KEY_Meta_R.into()
-                                });
-
-                            if is_pressed {
-                                let has_super = modifiers.logo;
-                                let has_shift = modifiers.shift;
-                                let has_alt = modifiers.alt;
-                                let has_ctrl = modifiers.ctrl;
-
-                                // 🚨 RED DE SEGURIDAD CRÍTICA (deshabilitado Ctrl+Alt+BackSpace si la sesión está bloqueada):
-                                // 1. Ctrl + Alt + BackSpace: fuerza el cierre limpio del compositor/entorno (solo desbloqueado).
-                                // 2. Ctrl + Alt + F1..F12: cambio inmediato de TTY vía LibSeat.
-                                if has_ctrl && has_alt {
-                                    let is_bksp = sym == keysyms::KEY_BackSpace.into()
-                                        || sym == keysyms::KEY_Terminate_Server.into()
-                                        || keysym_handle.raw_syms().iter().any(|&s| {
-                                            s == keysyms::KEY_BackSpace.into()
-                                                || s == keysyms::KEY_Terminate_Server.into()
-                                        });
-                                    if is_bksp {
-                                        if state.is_session_locked() {
-                                            tracing::warn!("🔒 [SECURITY] Ctrl+Alt+BackSpace bloqueado mientras la sesión está bloqueada");
-                                            return FilterResult::Intercept(());
-                                        }
-                                        state.is_running = false;
-                                        trigger_emergency_compositor_exit("Ctrl+Alt+BackSpace");
-                                        return FilterResult::Intercept(());
-                                    }
-
-                                    let vt_target = if sym == keysyms::KEY_F1.into() { Some(1) }
-                                    else if sym == keysyms::KEY_F2.into() { Some(2) }
-                                    else if sym == keysyms::KEY_F3.into() { Some(3) }
-                                    else if sym == keysyms::KEY_F4.into() { Some(4) }
-                                    else if sym == keysyms::KEY_F5.into() { Some(5) }
-                                    else if sym == keysyms::KEY_F6.into() { Some(6) }
-                                    else if sym == keysyms::KEY_F7.into() { Some(7) }
-                                    else if sym == keysyms::KEY_F8.into() { Some(8) }
-                                    else if sym == keysyms::KEY_F9.into() { Some(9) }
-                                    else if sym == keysyms::KEY_F10.into() { Some(10) }
-                                    else if sym == keysyms::KEY_F11.into() { Some(11) }
-                                    else if sym == keysyms::KEY_F12.into() { Some(12) }
-                                    else { None };
-
-                                    if let Some(vt) = vt_target {
-                                        info!("🚨 [VT SWITCH] Solicitando cambio de terminal virtual a tty{} vía LibSeat", vt);
-                                        if let Err(err) = session_vt.change_vt(vt) {
-                                            error!("Error al cambiar a VT {}: {:?}", vt, err);
-                                        }
-                                        return FilterResult::Intercept(());
-                                    }
-                                }
-
-                                // Teclas multimedia y de hardware (Volumen, Silencio, Micrófono, Brillo, Teclado, MPRIS, etc.)
-                                if let Some(media_action) = crate::media_keys::detect_media_key_action(
-                                    sym,
-                                    &keysym_handle.raw_syms(),
-                                    key,
-                                    modifiers,
-                                ) {
-                                    if !state.is_session_locked() || media_action.is_allowed_when_locked() {
-                                        let now = Instant::now();
-                                        state.media_keys.register_key_press(key, media_action, now);
-                                        state.execute_media_key_action(media_action, now);
-                                        return FilterResult::Intercept(());
-                                    }
-                                }
-
-                                // Mientras la sesión está bloqueada, ningún atajo del entorno debe abrir
-                                // Canopy, AppSwitcher, Exposé ni capturas sobre el lockscreen.
-                                if state.is_session_locked() {
-                                    return FilterResult::Forward;
-                                }
-
-                                let is_print = sym == keysyms::KEY_Print.into() || key == 99;
-                                let is_s = sym == keysyms::KEY_s.into() || sym == keysyms::KEY_S.into();
-                                let is_r = sym == keysyms::KEY_r.into() || sym == keysyms::KEY_R.into();
-                                let is_t = sym == keysyms::KEY_t.into() || sym == keysyms::KEY_T.into();
-                                let is_3 = sym == keysyms::KEY_3.into() || sym == keysyms::KEY_numbersign.into();
-                                let is_4 = sym == keysyms::KEY_4.into() || sym == keysyms::KEY_dollar.into();
-                                let is_5 = sym == keysyms::KEY_5.into() || sym == keysyms::KEY_percent.into();
-                                let is_esc_early = sym == keysyms::KEY_Escape.into();
-
-                                // Detener grabación de pantalla activa con ⌃⌘⎋ (macOS nativo) o ⇧⌘R
-                                if state.active_screen_recording.is_some()
-                                    && ((has_ctrl && has_super && is_esc_early)
-                                        || (has_super && has_shift && is_r))
-                                {
-                                    info!("⏹ Atajo para detener grabación de pantalla detectado");
-                                    state.stop_screen_recording();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                if state.screenshot_ui.is_open() {
-                                    if state.screenshot_ui.handle_key_press(sym, *modifiers) {
-                                        state.execute_screenshot_ui_action();
-                                    }
-                                    return FilterResult::Intercept(());
-                                }
-
-                                if sym == keysyms::KEY_Escape.into() && state.snap_layouts.handle_escape() {
-                                    return FilterResult::Intercept(());
-                                }
-
-                                if has_super && has_shift && !has_alt && !has_ctrl && is_t {
-                                    info!("🔤 Atajo de Extractor OCR en pantalla detectado (Super+Shift+T)");
-                                    state.start_ocr_screenshot();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                if (is_print && has_super) || (has_super && has_shift && is_5) {
-                                    info!("📸 Atajo de barra interactiva de captura detectado (Super+Shift+5, Super+Print)");
-                                    state.start_interactive_screenshot();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                if (is_print && has_shift) || (has_super && has_shift && (is_s || is_4)) {
-                                    info!("📸 Atajo de captura de área detectado (Shift+Print, Super+Shift+S, Super+Shift+4)");
-                                    state.start_area_screenshot();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                if (is_print && !has_shift) || (has_super && has_shift && is_3) {
-                                    info!("📸 Atajo de captura completa detectado (Print, Super+Shift+3)");
-                                    state.start_full_screenshot();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                let is_tab = sym == keysyms::KEY_Tab.into()
-                                    || sym == keysyms::KEY_ISO_Left_Tab.into()
-                                    || key == 23;
-                                let is_return = sym == keysyms::KEY_Return.into() || sym == keysyms::KEY_KP_Enter.into();
-                                let is_left = sym == keysyms::KEY_Left.into();
-                                let is_right = sym == keysyms::KEY_Right.into();
-                                let is_q = sym == keysyms::KEY_q.into() || sym == keysyms::KEY_Q.into();
-                                let is_w = sym == keysyms::KEY_w.into() || sym == keysyms::KEY_W.into();
-                                let is_h = sym == keysyms::KEY_h.into() || sym == keysyms::KEY_H.into();
-                                let is_m = sym == keysyms::KEY_m.into() || sym == keysyms::KEY_M.into();
-                                let is_esc = sym == keysyms::KEY_Escape.into();
-
-                                // 2. Navegación activa dentro del App Switcher (⌘Tab HUD / Deck)
-                                if state.app_switcher.is_active {
-                                    if is_return {
-                                        info!("🎯 AppSwitcher commit vía Return/Enter, enfocando ventana");
-                                        state.commit_app_switcher();
-                                        return FilterResult::Intercept(());
-                                    } else if is_tab {
-                                        state.step_app_switcher(!modifiers.shift);
-                                        return FilterResult::Intercept(());
-                                    } else if is_left {
-                                        state.step_app_switcher(false);
-                                        return FilterResult::Intercept(());
-                                    } else if is_right {
-                                        state.step_app_switcher(true);
-                                        return FilterResult::Intercept(());
-                                    } else if is_q {
-                                        state.close_selected_app_switcher_window();
-                                        return FilterResult::Intercept(());
-                                    } else if is_h {
-                                        state.hide_selected_app_switcher_window();
-                                        return FilterResult::Intercept(());
-                                    } else if is_esc {
-                                        info!("❌ AppSwitcher cancelado con Escape");
-                                        state.dismiss_app_switcher();
-                                        return FilterResult::Intercept(());
-                                    }
-                                }
-
-                                // 3. Invocación inicial de ⌘Tab / Super+Tab / Alt+Tab
-                                if (has_super || has_alt) && is_tab {
-                                    let pointer_loc =
-                                        state.seat.get_pointer().map(|p| p.current_location());
-                                    state.open_app_switcher(modifiers.shift, pointer_loc);
-                                    if state.app_switcher.is_active {
-                                        info!(
-                                            "🔀 AppSwitcher activado con {} ventanas (idx={})",
-                                            state.app_switcher.items.len(),
-                                            state.app_switcher.selected_index
-                                        );
-                                        return FilterResult::Intercept(());
-                                    }
-                                }
-
-                                let is_space = sym == keysyms::KEY_space.into();
-                                let is_k = sym == keysyms::KEY_k.into() || sym == keysyms::KEY_K.into();
-
-                                // Canopy (Super+Espacio / Alt+Espacio / Super+K)
-                                if (is_space && (has_super || has_alt || has_ctrl)) || (is_k && has_super) {
-                                    info!("🔍 Canopy alternado vía atajo de teclado");
-                                    state.toggle_canopy();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                let is_y = sym == keysyms::KEY_y.into() || sym == keysyms::KEY_Y.into();
-                                if has_super && !has_alt && !has_ctrl && is_y {
-                                    info!("🪟 Auto-Tiling alternado vía Super+Y");
-                                    state.toggle_auto_tiling();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                if state.canopy.is_open() {
-                                    state.canopy.handle_key_press(sym, *modifiers);
-                                    return FilterResult::Intercept(());
-                                }
-
-                                let is_up = sym == keysyms::KEY_Up.into();
-                                let is_down = sym == keysyms::KEY_Down.into();
-
-                                // Exposé / Mission Control (Ctrl+Flecha Arriba) y App Exposé (Ctrl+Flecha Abajo)
-                                if has_ctrl && !has_super && !has_alt && is_up {
-                                    state.toggle_expose(crate::expose::ExposeMode::Global);
-                                    return FilterResult::Intercept(());
-                                }
-                                if has_ctrl && !has_super && !has_alt && is_down {
-                                    state.toggle_app_expose();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                if state.handle_expose_key(sym, *modifiers) {
-                                    return FilterResult::Intercept(());
-                                }
-
-                                // Cambiar espacio de trabajo virtual (Ctrl+Flecha Izquierda / Derecha)
-                                if has_ctrl && !has_super && !has_alt && is_left {
-                                    state.switch_workspace_delta(-1);
-                                    return FilterResult::Intercept(());
-                                }
-                                if has_ctrl && !has_super && !has_alt && is_right {
-                                    state.switch_workspace_delta(1);
-                                    return FilterResult::Intercept(());
-                                }
-
-                                // Cerrar ventana activa (Super+W / Super+Q / Alt+F4) y bloqueo de pantalla (Super+L / Ctrl+Super+Q)
-                                let is_l = sym == keysyms::KEY_l.into() || sym == keysyms::KEY_L.into();
-                                if (has_super && !has_alt && is_l) || (has_super && has_ctrl && !has_alt && is_q) {
-                                    info!("🔒 Bloqueando pantalla mediante atajo de teclado");
-                                    state.lock_session();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                let is_f4 = sym == keysyms::KEY_F4.into();
-                                if (has_super && (is_w || is_q)) || (has_alt && is_f4) {
-                                    state.close_active_window();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                // Minimizar ventana activa con Genie Effect (Super+M / Super+H / Alt+F9)
-                                let is_f9 = sym == keysyms::KEY_F9.into();
-                                if (has_super && (is_m || is_h)) || (has_alt && is_f9) {
-                                    state.minimize_active_window();
-                                    return FilterResult::Intercept(());
-                                }
-
-                                // Atajos de Aero Snap / Tiling (Super o Alt + Flechas)
-                                if has_super || has_alt {
-                                    let is_up = sym == keysyms::KEY_Up.into();
-                                    let is_down = sym == keysyms::KEY_Down.into();
-
-                                    if is_left || is_right || is_up || is_down {
-                                        if let Some(win) = state.get_active_window() {
-                                            let target_out = state
-                                                .space
-                                                .outputs_for_element(&win)
-                                                .into_iter()
-                                                .next()
-                                                .or_else(|| state.space.outputs().next().cloned());
-
-                                            if let Some(output) = target_out {
-                                                let usable_zone = state.usable_zone_for_output(&output);
-                                                let snap_mode = if is_left {
-                                                    crate::state::SnapMode::LeftHalf
-                                                } else if is_right {
-                                                    crate::state::SnapMode::RightHalf
-                                                } else if is_up {
-                                                    crate::state::SnapMode::Maximize
-                                                } else {
-                                                    crate::state::SnapMode::CenterRestore
-                                                };
-                                                crate::state::snap_window(state, &win, snap_mode, usable_zone);
-                                                return FilterResult::Intercept(());
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Escape y Ctrl+W/Ctrl+Q cierran/cancelan (Hoyo Negro); Enter/Espacio en modales confirman acción (sin Hoyo Negro).
-                                if is_esc && !has_super && !has_alt && !has_ctrl {
-                                    state.record_escape_cancel_hint();
-                                } else if has_ctrl
-                                    && !has_super
-                                    && !has_alt
-                                    && matches!(
-                                        sym.raw(),
-                                        keysyms::KEY_w
-                                            | keysyms::KEY_W
-                                            | keysyms::KEY_q
-                                            | keysyms::KEY_Q
-                                    )
-                                {
-                                    state.record_keyboard_close_hint_for_active_window();
-                                } else if (is_return || sym == keysyms::KEY_space.into())
-                                    && !has_super
-                                    && !has_alt
-                                    && !has_ctrl
-                                {
-                                    state.record_action_confirm_key_hint();
-                                }
-                            } else {
-                                state.media_keys.handle_key_release(key);
-                                // Liberación de modificadores (Super/Alt) -> Commit de App Switcher
-                                if state.app_switcher.is_active && ((!modifiers.logo && !modifiers.alt) || is_modifier_sym) {
-                                    info!("🎯 AppSwitcher commit: soltado Super/Alt (is_mod={}), enfocando ventana", is_modifier_sym);
-                                    state.commit_app_switcher();
-                                    return FilterResult::Intercept(());
-                                }
+                        |vt| {
+                            info!(
+                                "🚨 [VT SWITCH] Solicitando cambio de terminal virtual a tty{} vía LibSeat",
+                                vt
+                            );
+                            if let Err(err) = session_vt.change_vt(vt) {
+                                error!("Error al cambiar a VT {}: {:?}", vt, err);
                             }
-                            FilterResult::Forward
+                        },
+                        |reason| {
+                            trigger_emergency_compositor_exit(reason);
                         },
                     );
                 }
@@ -3752,6 +3437,14 @@ pub fn run_drm() -> Result<()> {
     let mut was_session_locked = false;
 
     while state.is_running {
+        if greeter_supervisor
+            .as_ref()
+            .is_some_and(|sup| sup.should_exit.load(Ordering::SeqCst))
+        {
+            info!("🔐 [DRM] Greeter finalizó; liberando DRM/libseat y saliendo...");
+            state.is_running = false;
+            break;
+        }
         let frame_start = Instant::now();
         state.check_session_lock_liveness();
         let session_locked_now = state.is_session_locked();

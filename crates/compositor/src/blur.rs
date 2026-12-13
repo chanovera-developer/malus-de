@@ -307,13 +307,12 @@ vec2 rounded_shape_grad(vec2 p, vec2 b, float r) {
     vec2 sp = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
     vec2 d = abs(p) - b + vec2(r);
     if (d.x > 0.0 && d.y > 0.0) {
-        float e = max(u_corner_exponent, 1.0);
-        vec2 g = vec2(
-            pow(max(d.x, 1e-4), e - 1.0),
-            pow(max(d.y, 1e-4), e - 1.0)
-        );
-        float len = length(g);
-        return (len > 1e-6) ? (sp * (g / len)) : (sp * 0.70710678);
+        // Normal óptica radial continua (curvatura circular C1 en esquinas redondeadas)
+        // para que los extremos curvos de la cápsula envuelvan y doblen bordes horizontales
+        // y verticales como cristal soplado real (estilo macOS Tahoe), manteniendo el recorte
+        // exacto superelíptico en rounded_shape_sdf.
+        float len = length(d);
+        return (len > 1e-6) ? (sp * (d / len)) : (sp * 0.70710678);
     }
     if (d.x > d.y) {
         return vec2(sp.x, 0.0);
@@ -360,9 +359,12 @@ void main() {
     float scale = max(u_refract_scale, 1.0);
     float strength = clamp(u_refract_strength, 0.0, 2.0);
 
-    // Bisel óptico estilo macOS Tahoe Liquid Glass: banda perimetral definida (~13-22 px escalados)
-    // donde el cristal se curva bruscamente y estira/dobla texto y bordes que pasan por detrás.
-    float bezel_w = clamp(min(half_size.x, half_size.y) * 0.44, 13.0 * scale, 22.0 * scale);
+    // Bisel óptico estilo macOS Tahoe Liquid Glass:
+    // - Placa central casi plana con desenfoque cristalino muy sutil (~2px)
+    // - Hombro perimetral convexo (~15-24px escalados) que magnifica ~1.8x el texto/bordes en el bisel
+    // - Labio exterior pronunciado que envuelve bordes de ventanas alrededor de las puntas curvas
+    float min_half = max(min(half_size.x, half_size.y), 1.0);
+    float bezel_w = clamp(min_half * 0.46, 15.0 * scale, 24.0 * scale);
     float u = clamp(1.0 - d_in / bezel_w, 0.0, 1.0);
     float rim_mask = u * u * (3.0 - 2.0 * u);
 
@@ -371,34 +373,36 @@ void main() {
     vec2 base_src_uv = u_source_rect.xy + v_tex_coords * u_source_rect.zw;
     vec2 src_texel = 1.0 / max(u_source_tex_size, vec2(1.0));
 
-    // Cristal claro con desenfoque muy sutil en el centro (permite leer texto/ver ondas del fondo)
-    // y más nítido en el bisel para que la refracción estirada del borde sea cristalina.
-    float glass_blur_px = mix(2.5, 0.65, rim_mask) * scale;
+    // Cristal nítido con veladura mínima en el centro y máxima claridad en el bisel refractado
+    float glass_blur_px = mix(1.95, 0.55, rim_mask) * scale;
 
     vec2 grad = rounded_shape_grad(p, half_size, effective_r);
+    float corner_curve = abs(grad.x * grad.y) * 2.0;
 
-    // Perfil convexo de cuarto de círculo en el bisel (pendiente suave en el interior, pronunciada en el filo)
-    float bevel_slope = (u / sqrt(max(1.0 - 0.88 * u * u, 0.12))) * (0.72 * strength);
-    // Sutil curvatura de domo en el cuerpo del cristal para continuidad óptica
-    float inner_t = clamp(1.0 - d_in / max(min(half_size.x, half_size.y), 1.0), 0.0, 1.0);
-    float dome_slope = inner_t * 0.06 * strength;
-    float total_slope = bevel_slope + dome_slope;
+    // Perfil físico en dos etapas: hombro convexo suave + labio rasante en el filo
+    float shoulder_slope = (0.42 * u + 0.58 * u * u) * (1.28 * strength);
+    float lip_u = smoothstep(0.45, 1.0, u);
+    float lip_slope = (lip_u * lip_u / sqrt(max(1.0 - 0.85 * lip_u * lip_u, 0.15))) * (0.58 * strength);
+    float inner_t = clamp(1.0 - d_in / min_half, 0.0, 1.0);
+    float dome_slope = inner_t * 0.035 * strength;
+    float total_slope = (shoulder_slope + lip_slope) * (1.0 + 0.22 * corner_curve) + dome_slope;
 
     vec3 N = normalize(vec3(grad * total_slope, 1.0));
     vec3 I = vec3(0.0, 0.0, -1.0);
 
-    float disp_ior = 0.08 * min(strength, 1.4) * rim_mask;
-    vec3 r_r = refract(I, N, 1.0 / (1.52 - disp_ior));
-    vec3 r_g = refract(I, N, 1.0 / 1.52);
-    vec3 r_b = refract(I, N, 1.0 / (1.52 + disp_ior));
+    // Dispersión óptica sutil de cristal crown real (sin aberración arcoíris artificial sobre texto)
+    float disp_ior = 0.012 * min(strength, 1.4) * (rim_mask * rim_mask);
+    vec3 r_r = refract(I, N, 1.0 / (1.51 - disp_ior));
+    vec3 r_g = refract(I, N, 1.0 / 1.51);
+    vec3 r_b = refract(I, N, 1.0 / (1.51 + disp_ior));
 
-    // Profundidad óptica del cristal calibrada con bezel_w para producir el estiramiento vertical/radial
-    // característico de macOS Tahoe sin deformar ni voltear la imagen del centro.
-    float thickness = bezel_w * (1.35 + 1.05 * strength);
-    float max_disp = bezel_w * (1.15 + 0.65 * strength);
-    vec2 off_r = clamp((r_r.xy / max(-r_r.z, 0.28)) * thickness, vec2(-max_disp), vec2(max_disp));
-    vec2 off_g = clamp((r_g.xy / max(-r_g.z, 0.28)) * thickness, vec2(-max_disp), vec2(max_disp));
-    vec2 off_b = clamp((r_b.xy / max(-r_b.z, 0.28)) * thickness, vec2(-max_disp), vec2(max_disp));
+    // Espesor óptico calibrado con bezel_w para replicar el estiramiento en el bisel superior
+    // y el envolvimiento curvo de bordes de ventanas sobre las esquinas del Dock
+    float thickness = bezel_w * (0.98 + 0.92 * strength);
+    float max_disp = bezel_w * (0.88 + 0.65 * strength);
+    vec2 off_r = clamp((r_r.xy / max(-r_r.z, 0.25)) * thickness, vec2(-max_disp), vec2(max_disp));
+    vec2 off_g = clamp((r_g.xy / max(-r_g.z, 0.25)) * thickness, vec2(-max_disp), vec2(max_disp));
+    vec2 off_b = clamp((r_b.xy / max(-r_b.z, 0.25)) * thickness, vec2(-max_disp), vec2(max_disp));
 
     vec3 glass_rgb;
     if (rim_mask > 0.01 && strength > 0.001) {
@@ -415,15 +419,46 @@ void main() {
         glass_rgb = sample_tahoe_glass(src_uv_g, src_texel, glass_blur_px);
     }
 
-    // Luminosidad limpia y ligera saturación óptica del cristal (sin velo grisáceo)
+    // Transmisión óptica adaptativa a la luminancia:
+    // - Sobre ventanas blancas puras (#fff): atenúa sutilmente hacia cristal neutro (~0.90) para no fundirse
+    // - Sobre fondos oscuros: realza levemente claridad y saturación óptica sin velo lechoso
     float luma = dot(glass_rgb, vec3(0.2126, 0.7152, 0.0722));
-    glass_rgb = mix(vec3(luma), glass_rgb, 1.08 + 0.08 * rim_mask);
+    glass_rgb = clamp(mix(vec3(luma), glass_rgb, 1.06 + 0.06 * rim_mask), vec3(0.0), vec3(1.0));
 
-    // Filo especular cristalino fino rodeando toda la cápsula (como en macOS Tahoe)
-    float rim_line = 1.0 - smoothstep(0.6 * scale, 2.2 * scale, d_in);
-    float inner_caustic = pow(u, 2.8) * 0.09 * min(strength, 1.3);
-    float edge_shine = rim_line * (0.28 + 0.10 * abs(grad.y));
-    glass_rgb = clamp(glass_rgb + vec3(inner_caustic + edge_shine), vec3(0.0), vec3(1.0));
+    float bright_w = smoothstep(0.55, 0.96, luma);
+    float body_tint = 1.0 - 0.10 * bright_w;
+    float dark_lift = (1.0 - bright_w) * 0.032;
+    glass_rgb = clamp(glass_rgb * body_tint + vec3(dark_lift), vec3(0.0), vec3(1.0));
+
+    // Sombreado volumétrico muy sutil del bisel sobre superficies blancas para acusar el relieve 3D
+    float bevel_shade = smoothstep(0.15, 0.95, u) * (1.0 - smoothstep(0.88, 1.0, u));
+    glass_rgb *= (1.0 - 0.022 * bevel_shade * bright_w);
+
+    // Reflexión Fresnel rasante + cáustica inferior y filo especular direccional
+    float fresnel = pow(clamp(1.0 - max(N.z, 0.0), 0.0, 1.0), 2.4);
+    float top_rim = max(-grad.y, 0.0);
+    float bot_rim = max(grad.y, 0.0);
+    float rim_inner = smoothstep(0.6 * scale, 1.8 * scale, d_in)
+        * (1.0 - smoothstep(1.8 * scale, 4.2 * scale, d_in));
+    float rim_outer = 1.0 - smoothstep(0.5 * scale, 2.0 * scale, d_in);
+
+    float dir_spec = 0.42 * top_rim + 0.56 * bot_rim + 0.50 * corner_curve;
+    float caustic_band = pow(u, 3.0) * (0.042 + 0.055 * bot_rim + 0.03 * corner_curve)
+        * min(strength, 1.3);
+    float spec_gain = 1.0 - 0.55 * bright_w;
+    float edge_spec = (rim_outer * 0.17 + rim_inner * 0.11) * dir_spec * spec_gain;
+    float fresnel_glint = fresnel * (0.06 + 0.06 * dir_spec) * spec_gain;
+    glass_rgb = clamp(
+        glass_rgb + vec3(caustic_band * spec_gain + edge_spec + fresnel_glint),
+        vec3(0.0),
+        vec3(1.0)
+    );
+
+    // Filo exterior refractivo oscuro ultradelgado sobre fondos claros (perfil nítido sobre Finder blanco)
+    float outer_hairline = 1.0 - smoothstep(0.2 * scale, 1.7 * scale, d_in);
+    float dark_rim_strength = outer_hairline * bright_w * (0.055 + 0.095 * abs(grad.x));
+    glass_rgb *= (1.0 - dark_rim_strength);
+
     frag_color = vec4(glass_rgb, alpha * u_opacity);
 }
 "#;
@@ -2977,5 +3012,16 @@ mod tests {
         assert!(SPLIT_RADIUS_BLUR_FRAG_SRC.contains("u_corner_radius"));
         assert!(SPLIT_RADIUS_BLUR_FRAG_SRC.contains("u_bottom_corner_radius"));
         assert!(REFRACT_FRAG_SRC.contains("u_bottom_corner_radius"));
+    }
+
+    #[test]
+    fn refract_shader_implements_tahoe_optical_bevel_and_adaptive_rim() {
+        assert!(REFRACT_FRAG_SRC.contains("shoulder_slope"));
+        assert!(REFRACT_FRAG_SRC.contains("lip_slope"));
+        assert!(REFRACT_FRAG_SRC.contains("corner_curve"));
+        assert!(REFRACT_FRAG_SRC.contains("bright_w"));
+        assert!(REFRACT_FRAG_SRC.contains("fresnel"));
+        assert!(REFRACT_FRAG_SRC.contains("outer_hairline"));
+        assert!(REFRACT_FRAG_SRC.contains("disp_ior = 0.012"));
     }
 }

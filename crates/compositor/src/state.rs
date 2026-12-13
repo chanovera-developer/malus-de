@@ -447,6 +447,7 @@ pub struct MalusState {
     pub malus_lock_layers: Vec<(Output, smithay::desktop::LayerSurface)>,
     pub lockscreen_respawn_at: Option<Instant>,
     pub session_locked_flag: Arc<AtomicBool>,
+    pub greeter_mode: bool,
     pub fractional_scale_manager_state: FractionalScaleManagerState,
     pub viewporter_state: ViewporterState,
     pub presentation_state: smithay::wayland::presentation::PresentationState,
@@ -472,6 +473,12 @@ pub struct MalusState {
     pub dock_layer_surfaces: Vec<WlSurface>,
     /// Ventana regular que permanece visual y lógicamente activa mientras se interactúa con menús de la barra superior.
     pub topbar_preserved_window: Option<WlSurface>,
+    /// Ventana regular que debe recuperar el foco de teclado al salir de la navegación por teclado del Dock o cerrar una pila.
+    pub dock_preserved_window: Option<WlSurface>,
+    /// Indica si el usuario enfocó explícitamente la barra del Dock por teclado (`Ctrl+F3`).
+    pub dock_keyboard_focus_active: bool,
+    /// Estado de remapeo dinámico `Super (⌘) -> Ctrl` para apps Linux en modo macOS.
+    pub command_remap: crate::shortcuts::CommandRemapState,
     pub window_restore_geometries: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     pub centered_transient_windows: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     /// Ventanas normales ya posicionadas en el centro del área útil tras su primer `commit` válido.
@@ -556,7 +563,7 @@ pub struct MalusState {
     pub input_cfg: malus_de_common::config::InputConfig,
     pub input_config_dirty: bool,
     pub show_desktop_hidden_ids: Vec<u64>,
-    pub hot_corner_hover: Option<(&'static str, Instant, bool)>,
+    pub hot_corner_hover: Option<(String, &'static str, Instant, bool)>,
     pub dock_auto_hide_edge_active: bool,
 }
 
@@ -1473,11 +1480,16 @@ impl MalusState {
         }
     }
 
-    pub fn lock_session(&self) {
+    pub fn lock_session_with_reason(&self, reason: &str) {
         if self.is_session_locked() {
             return;
         }
+        tracing::info!("🔒 Solicitando bloqueo de sesión (origen={reason})");
         self.spawn_lockscreen_process();
+    }
+
+    pub fn lock_session(&self) {
+        self.lock_session_with_reason("unspecified");
     }
 
     pub fn start_full_screenshot(&self) {
@@ -2091,6 +2103,7 @@ impl MalusState {
             malus_lock_layers: Vec::new(),
             lockscreen_respawn_at: None,
             session_locked_flag: Arc::new(AtomicBool::new(false)),
+            greeter_mode: crate::is_greeter_mode(),
             fractional_scale_manager_state,
             viewporter_state,
             presentation_state,
@@ -2112,6 +2125,9 @@ impl MalusState {
             topbar_layer_surfaces: Vec::new(),
             dock_layer_surfaces: Vec::new(),
             topbar_preserved_window: None,
+            dock_preserved_window: None,
+            dock_keyboard_focus_active: false,
+            command_remap: crate::shortcuts::CommandRemapState::default(),
             window_restore_geometries: HashMap::new(),
             centered_transient_windows: HashMap::new(),
             initially_placed_windows: HashSet::new(),
@@ -3278,8 +3294,14 @@ impl MalusState {
                     if open {
                         self.dock_folder_popup_frameless = frameless;
                         self.dock_folder_popup_closing = None;
-                    } else if self.dock_folder_popup_closing.is_none() {
-                        self.dock_folder_popup_frameless = false;
+                        self.focus_dock_keyboard(false);
+                    } else {
+                        if self.dock_folder_popup_closing.is_none() {
+                            self.dock_folder_popup_frameless = false;
+                        }
+                        if !self.dock_keyboard_focus_active {
+                            self.release_dock_keyboard_focus();
+                        }
                     }
                 }
                 IpcMessage::DockFolderPopupClosing { duration_ms } => {
@@ -3293,6 +3315,12 @@ impl MalusState {
                             Duration::from_millis(u64::from(duration_ms.clamp(60, 400))),
                         ));
                     }
+                    if !self.dock_keyboard_focus_active {
+                        self.release_dock_keyboard_focus();
+                    }
+                }
+                IpcMessage::ReleaseDockKeyboardFocus => {
+                    self.release_dock_keyboard_focus();
                 }
                 _ => {}
             }
@@ -3394,6 +3422,27 @@ impl MalusState {
         self.space.elements().last().cloned()
     }
 
+    /// Devuelve el `app_id` (Wayland) o `WM_CLASS` (XWayland) de la ventana de aplicación que
+    /// tiene actualmente el foco de teclado, o `None` si el foco está en el escritorio/capa shell.
+    pub fn focused_window_app_id(&self) -> Option<String> {
+        let kb = self.seat.get_keyboard()?;
+        let focused = kb.current_focus()?;
+        let win_surf = self.space_window_surface_for(&focused)?;
+        let win = self.window_for_surface(&win_surf)?;
+        if let Some(id) = app_id_for_surface(&win_surf) {
+            if !id.trim().is_empty() {
+                return Some(id);
+            }
+        }
+        if let Some(x11) = win.x11_surface() {
+            let cls = x11.class();
+            if !cls.trim().is_empty() {
+                return Some(cls);
+            }
+        }
+        None
+    }
+
     fn close_button_offset_for_app_id(
         app_id: Option<&str>,
         is_firefox: bool,
@@ -3479,6 +3528,7 @@ impl MalusState {
         let is_fullscreen = window
             .toplevel()
             .map(|t| t.current_state().states.contains(XdgState::Fullscreen))
+            .or_else(|| window.x11_surface().map(|x| x.is_fullscreen()))
             .unwrap_or(false);
         let origin = self.close_button_center_logical(
             window,
@@ -3491,6 +3541,137 @@ impl MalusState {
             surf.into_owned(),
             (origin, Instant::now(), BlackHoleCloseReason::CompositorClose),
         );
+    }
+
+    pub fn enqueue_black_hole_for_closing_window(
+        &mut self,
+        win: &smithay::desktop::Window,
+        surf: &WlSurface,
+        is_fullscreen: bool,
+        is_active: bool,
+    ) {
+        let hint_entry = self.close_button_hints.remove(surf);
+        let (surf_app_id, surf_title) = toplevel_info(surf);
+        let fresh_hint = hint_entry.and_then(|(hint_pt, hint_at, reason)| {
+            if hint_at.elapsed() <= reason.max_hint_age() {
+                Some((hint_pt, reason))
+            } else {
+                None
+            }
+        });
+        let play_black_hole = self.desktop_dock_cfg.black_hole_close_effect
+            && should_play_black_hole_for_close(
+                surf_app_id.as_deref(),
+                surf_title.as_deref(),
+                fresh_hint.map(|(_, r)| r),
+            );
+        let geo = win.geometry();
+        if play_black_hole
+            && !self.expose.active
+            && !self.minimized_windows.contains_key(surf)
+            && geo.size.w >= 80
+            && geo.size.h >= 48
+        {
+            if let Some(loc) = self.space.element_location(win) {
+                let uses_ssd = window_uses_ssd(win);
+                let fallback_origin = self.close_button_center_logical(
+                    win,
+                    loc,
+                    uses_ssd,
+                    is_fullscreen,
+                    self.ssd.buttons_right,
+                );
+                let (origin_logical, origin_source) = match fresh_hint {
+                    Some((hint_pt, BlackHoleCloseReason::CompositorClose)) => {
+                        (hint_pt, "compositor-close")
+                    }
+                    Some((hint_pt, BlackHoleCloseReason::CsdCloseClick)) => {
+                        if !uses_ssd {
+                            let rel_x = hint_pt.x - loc.x as f64;
+                            let rel_y = hint_pt.y - loc.y as f64;
+                            let is_dialog = Self::is_dialog_or_modal_window(win);
+                            if let Some(is_right) = Self::is_in_csd_close_zone_for(
+                                rel_x,
+                                rel_y,
+                                geo.size.w as f64,
+                                is_dialog,
+                                self.ssd.buttons_right,
+                            ) {
+                                if let Some(app_id) = surf_app_id.as_deref() {
+                                    let key = app_id.trim().to_ascii_lowercase();
+                                    if !key.is_empty() {
+                                        let dx = if is_right {
+                                            (geo.size.w as f64 - rel_x).clamp(4.0, 72.0)
+                                        } else {
+                                            rel_x.clamp(4.0, 72.0)
+                                        };
+                                        let dy = rel_y.clamp(4.0, 56.0);
+                                        self.learned_close_button_offsets
+                                            .insert((key, is_right), (dx, dy));
+                                    }
+                                }
+                            }
+                        }
+                        (hint_pt, "csd-close-click")
+                    }
+                    Some((hint_pt, BlackHoleCloseReason::CancelAction)) => (hint_pt, "cancel"),
+                    _ => (fallback_origin, "default-close"),
+                };
+
+                let cached_layers = self
+                    .cached_close_snapshots
+                    .remove(surf)
+                    .map(|(layers, _)| layers)
+                    .or_else(|| {
+                        self.renderer_context_id.clone().map(|ctx_id| {
+                            crate::black_hole::capture_surface_tree_snapshot(surf, ctx_id)
+                        })
+                    })
+                    .unwrap_or_default();
+
+                tracing::info!(
+                    "🕳️ [BlackHole] Encolando cierre de '{}' ({}x{}, origin=({:.1},{:.1}) [{}], loc=({},{}), cached_layers={})",
+                    window_title_for_ssd(win),
+                    geo.size.w,
+                    geo.size.h,
+                    origin_logical.x,
+                    origin_logical.y,
+                    origin_source,
+                    loc.x,
+                    loc.y,
+                    cached_layers.len()
+                );
+
+                self.pending_black_holes
+                    .push(crate::black_hole::PendingBlackHoleClose {
+                        surface: surf.clone(),
+                        geometry: geo,
+                        location: loc,
+                        origin_logical,
+                        uses_ssd,
+                        is_fullscreen,
+                        is_active,
+                        is_firefox: is_firefox_window(win),
+                        is_translucent: is_translucent_window(win),
+                        custom_corner_radius: None,
+                        blur_insets: (0, 0, 0, 0),
+                        title: window_title_for_ssd(win),
+                        cached_layers,
+                    });
+            }
+        } else if self.desktop_dock_cfg.black_hole_close_effect
+            && !self.expose.active
+            && !self.minimized_windows.contains_key(surf)
+        {
+            tracing::debug!(
+                "🕳️ [BlackHole] Omitiendo efecto al cerrar '{}' (razón={:?})",
+                window_title_for_ssd(win),
+                fresh_hint.map(|(_, r)| r)
+            );
+        }
+        self.cached_close_snapshots.remove(surf);
+        self.close_button_hints
+            .retain(|_, (_, at, _)| at.elapsed() < std::time::Duration::from_secs(10));
     }
 
     /// Determina si una ventana corresponde a un diálogo/modal donde los botones de acción
@@ -3557,6 +3738,7 @@ impl MalusState {
             let is_fullscreen = win
                 .toplevel()
                 .map(|t| t.current_state().states.contains(XdgState::Fullscreen))
+                .or_else(|| win.x11_surface().map(|x| x.is_fullscreen()))
                 .unwrap_or(false);
             let origin = self.close_button_center_logical(
                 &win,
@@ -3977,6 +4159,82 @@ impl MalusState {
                     self.topbar_layer_surfaces.iter().any(|s| s == &root)
                 })
         })
+    }
+
+    fn is_dock_or_dock_popup(&self, surface: &WlSurface) -> bool {
+        if self.dock_layer_surfaces.iter().any(|s| s == surface) {
+            return true;
+        }
+        if let Some(popup) = self.popups.find_popup(surface) {
+            if let Ok(root) = find_popup_root_surface(&popup) {
+                return self.dock_layer_surfaces.iter().any(|s| s == &root);
+            }
+        }
+        false
+    }
+
+    /// Concede el foco de teclado Wayland a la superficie `malus-dock` preservando la ventana
+    /// activa previa para devolverle el foco al terminar la navegación por teclado o cerrar una pila.
+    pub fn focus_dock_keyboard(&mut self, reveal_and_broadcast: bool) {
+        self.dock_layer_surfaces.retain(|s| s.alive());
+        let Some(dock_surface) = self.dock_layer_surfaces.first().cloned() else {
+            return;
+        };
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            if let Some(current) = keyboard.current_focus() {
+                if !self.is_dock_or_dock_popup(&current) {
+                    if let Some(win_surf) = self.space_window_surface_for(&current) {
+                        self.dock_preserved_window = Some(win_surf);
+                    }
+                }
+            }
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            keyboard.set_focus(self, Some(dock_surface), serial);
+        }
+        if reveal_and_broadcast {
+            self.dock_keyboard_focus_active = true;
+            if self.dock_cfg.auto_hide {
+                self.ipc_broadcaster
+                    .broadcast(&IpcMessage::DockAutoHideEdge { active: true });
+            }
+            self.ipc_broadcaster.broadcast(&IpcMessage::FocusDock);
+        }
+    }
+
+    /// Devuelve el foco de teclado a la ventana previamente enfocada antes de entrar al Dock.
+    pub fn release_dock_keyboard_focus(&mut self) {
+        self.dock_keyboard_focus_active = false;
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let focused_is_dock_or_none = keyboard
+            .current_focus()
+            .as_ref()
+            .is_none_or(|s| self.is_dock_or_dock_popup(s));
+        if !focused_is_dock_or_none {
+            self.dock_preserved_window = None;
+            return;
+        }
+        let target = self
+            .dock_preserved_window
+            .take()
+            .filter(|s| {
+                s.alive()
+                    && self
+                        .space
+                        .elements()
+                        .any(|w| w.wl_surface().as_deref() == Some(s))
+            })
+            .or_else(|| {
+                self.space
+                    .elements()
+                    .last()
+                    .and_then(|w| w.wl_surface().map(|s| s.into_owned()))
+            });
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        keyboard.set_focus(self, target.clone(), serial);
+        self.sync_window_activation(target.as_ref());
+        self.notify_active_app(target.as_ref());
     }
 
     fn space_window_surface_for(&self, surface: &WlSurface) -> Option<WlSurface> {
@@ -6712,7 +6970,14 @@ impl MalusState {
     /// Evalúa las esquinas activas (`InputConfig.hot_corners`) al mover el puntero.
     pub fn check_hot_corners(&mut self, point: Point<f64, Logical>) {
         use malus_de_common::config::HotCornerAction;
-        if !self.input_cfg.hot_corners.enabled || self.is_session_locked() {
+        if !self.input_cfg.hot_corners.enabled
+            || self.is_session_locked()
+            || self.ssd.grab_active
+            || self.dnd_icon.is_some()
+            || self.popup_grab_active()
+            || self.canopy.is_open()
+            || self.screenshot_ui.is_open()
+        {
             self.hot_corner_hover = None;
             return;
         }
@@ -6729,10 +6994,15 @@ impl MalusState {
             self.hot_corner_hover = None;
             return;
         };
+        if self.has_fullscreen_window_on_output(&output) {
+            self.hot_corner_hover = None;
+            return;
+        }
         let Some(geo) = self.space.output_geometry(&output) else {
+            self.hot_corner_hover = None;
             return;
         };
-        let thr = 6.0;
+        let thr = 4.0;
         let near_l = (point.x - geo.loc.x as f64) <= thr;
         let near_r = ((geo.loc.x + geo.size.w) as f64 - point.x) <= thr;
         let near_t = (point.y - geo.loc.y as f64) <= thr;
@@ -6759,12 +7029,35 @@ impl MalusState {
             return;
         }
 
+        let out_name = output.name();
+        let other_outputs: Vec<Rectangle<i32, Logical>> = self
+            .space
+            .outputs()
+            .filter(|o| o.name() != out_name)
+            .filter_map(|o| self.space.output_geometry(o))
+            .collect();
+        if !is_outer_hot_corner(geo, &other_outputs, tag) {
+            self.hot_corner_hover = None;
+            return;
+        }
+
         let delay = Duration::from_millis(self.input_cfg.hot_corners.delay_ms.max(50) as u64);
         let now = Instant::now();
-        match self.hot_corner_hover {
-            Some((prev_tag, entered, fired)) if prev_tag == tag => {
-                if !fired && now.saturating_duration_since(entered) >= delay {
-                    self.hot_corner_hover = Some((tag, entered, true));
+        match self.hot_corner_hover.as_mut() {
+            Some((prev_out, prev_tag, entered, fired))
+                if *prev_out == out_name && *prev_tag == tag =>
+            {
+                if !*fired && now.saturating_duration_since(*entered) >= delay {
+                    *fired = true;
+                    tracing::info!(
+                        "🧭 [HotCorner] Esquina '{}' activada en {} (pos=({:.1}, {:.1}), delay={}ms) -> {:?}",
+                        tag,
+                        out_name,
+                        point.x,
+                        point.y,
+                        delay.as_millis(),
+                        action
+                    );
                     match action {
                         HotCornerAction::MissionControl => {
                             self.toggle_expose(crate::expose::ExposeMode::Global);
@@ -6773,7 +7066,7 @@ impl MalusState {
                             self.toggle_show_desktop();
                         }
                         HotCornerAction::LockScreen => {
-                            self.lock_session();
+                            self.lock_session_with_reason(&format!("hot-corner:{out_name}:{tag}"));
                         }
                         HotCornerAction::NotificationCenter => {
                             self.ipc_broadcaster
@@ -6784,7 +7077,7 @@ impl MalusState {
                 }
             }
             _ => {
-                self.hot_corner_hover = Some((tag, now, false));
+                self.hot_corner_hover = Some((out_name, tag, now, false));
             }
         }
     }
@@ -6792,12 +7085,39 @@ impl MalusState {
     /// Reevalúa una esquina activa pendiente de temporizador (`delay_ms`) aunque el puntero
     /// permanezca inmóvil en la esquina.
     pub fn tick_pending_hot_corner(&mut self) {
-        if matches!(self.hot_corner_hover, Some((_, _, false))) {
+        if matches!(self.hot_corner_hover, Some((_, _, _, false))) {
             if let Some(point) = self.last_pointer_location {
                 self.check_hot_corners(point);
             }
         }
     }
+}
+
+/// Determina si la esquina indicada de `output_geo` es exterior en una disposición multimonitor
+/// (es decir, no colinda ni se solapa con otro monitor dentro de un margen de 8 px lógicos).
+pub fn is_outer_hot_corner(
+    output_geo: Rectangle<i32, Logical>,
+    other_outputs: &[Rectangle<i32, Logical>],
+    corner_tag: &str,
+) -> bool {
+    let (cx, cy) = match corner_tag {
+        "tl" => (output_geo.loc.x, output_geo.loc.y),
+        "tr" => (output_geo.loc.x + output_geo.size.w, output_geo.loc.y),
+        "bl" => (output_geo.loc.x, output_geo.loc.y + output_geo.size.h),
+        "br" => (
+            output_geo.loc.x + output_geo.size.w,
+            output_geo.loc.y + output_geo.size.h,
+        ),
+        _ => return false,
+    };
+    let margin = 8;
+    !other_outputs.iter().any(|other| {
+        *other != output_geo
+            && cx >= other.loc.x - margin
+            && cx <= other.loc.x + other.size.w + margin
+            && cy >= other.loc.y - margin
+            && cy <= other.loc.y + other.size.h + margin
+    })
 }
 
 // Delegaciones de protocolos de Smithay
@@ -7991,7 +8311,7 @@ impl MalusState {
             }
             MediaKeyAction::ScreenSaver => {
                 tracing::info!("🔒 [MEDIA KEY] Tecla Bloqueo / Suspensión -> Bloqueando sesión");
-                self.lock_session();
+                self.lock_session_with_reason("media-key");
             }
             MediaKeyAction::TouchpadToggle
             | MediaKeyAction::TouchpadOn
@@ -10040,140 +10360,23 @@ impl XdgShellHandler for MalusState {
             }
         }
 
-        let hint_entry = self.close_button_hints.remove(surf);
-        let (surf_app_id, surf_title) = toplevel_info(surf);
-        let fresh_hint = hint_entry.and_then(|(hint_pt, hint_at, reason)| {
-            if hint_at.elapsed() <= reason.max_hint_age() {
-                Some((hint_pt, reason))
-            } else {
-                None
-            }
-        });
-        let play_black_hole = self.desktop_dock_cfg.black_hole_close_effect
-            && should_play_black_hole_for_close(
-                surf_app_id.as_deref(),
-                surf_title.as_deref(),
-                fresh_hint.map(|(_, r)| r),
-            );
         if let Some(ref win) = window {
-            let geo = win.geometry();
-            if play_black_hole
-                && !self.expose.active
-                && !self.minimized_windows.contains_key(surf)
-                && geo.size.w >= 80
-                && geo.size.h >= 48
-            {
-                if let Some(loc) = self.space.element_location(win) {
-                    let uses_ssd = window_uses_ssd(win);
-                    let states = &surface.current_state().states;
-                    let is_fullscreen = states.contains(XdgState::Fullscreen);
-                    let is_active = states.contains(XdgState::Activated)
-                        || self
-                            .seat
-                            .get_keyboard()
-                            .and_then(|k| k.current_focus())
-                            .as_ref()
-                            == Some(surf);
-
-                    let fallback_origin = self.close_button_center_logical(
-                        win,
-                        loc,
-                        uses_ssd,
-                        is_fullscreen,
-                        self.ssd.buttons_right,
-                    );
-                    let (origin_logical, origin_source) = match fresh_hint {
-                        Some((hint_pt, BlackHoleCloseReason::CompositorClose)) => {
-                            (hint_pt, "compositor-close")
-                        }
-                        Some((hint_pt, BlackHoleCloseReason::CsdCloseClick)) => {
-                            if !uses_ssd {
-                                let rel_x = hint_pt.x - loc.x as f64;
-                                let rel_y = hint_pt.y - loc.y as f64;
-                                let is_dialog = Self::is_dialog_or_modal_window(win);
-                                if let Some(is_right) = Self::is_in_csd_close_zone_for(
-                                    rel_x,
-                                    rel_y,
-                                    geo.size.w as f64,
-                                    is_dialog,
-                                    self.ssd.buttons_right,
-                                ) {
-                                    if let Some(app_id) = surf_app_id.as_deref() {
-                                        let key = app_id.trim().to_ascii_lowercase();
-                                        if !key.is_empty() {
-                                            let dx = if is_right {
-                                                (geo.size.w as f64 - rel_x).clamp(4.0, 72.0)
-                                            } else {
-                                                rel_x.clamp(4.0, 72.0)
-                                            };
-                                            let dy = rel_y.clamp(4.0, 56.0);
-                                            self.learned_close_button_offsets
-                                                .insert((key, is_right), (dx, dy));
-                                        }
-                                    }
-                                }
-                            }
-                            (hint_pt, "csd-close-click")
-                        }
-                        Some((hint_pt, BlackHoleCloseReason::CancelAction)) => (hint_pt, "cancel"),
-                        _ => (fallback_origin, "default-close"),
-                    };
-
-                    let cached_layers = self
-                        .cached_close_snapshots
-                        .remove(surf)
-                        .map(|(layers, _)| layers)
-                        .or_else(|| {
-                            self.renderer_context_id.clone().map(|ctx_id| {
-                                crate::black_hole::capture_surface_tree_snapshot(surf, ctx_id)
-                            })
-                        })
-                        .unwrap_or_default();
-
-                    tracing::info!(
-                        "🕳️ [BlackHole] Encolando cierre de '{}' ({}x{}, origin=({:.1},{:.1}) [{}], loc=({},{}), cached_layers={})",
-                        window_title_for_ssd(win),
-                        geo.size.w,
-                        geo.size.h,
-                        origin_logical.x,
-                        origin_logical.y,
-                        origin_source,
-                        loc.x,
-                        loc.y,
-                        cached_layers.len()
-                    );
-
-                    self.pending_black_holes
-                        .push(crate::black_hole::PendingBlackHoleClose {
-                            surface: surf.clone(),
-                            geometry: geo,
-                            location: loc,
-                            origin_logical,
-                            uses_ssd,
-                            is_fullscreen,
-                            is_active,
-                            is_firefox: is_firefox_window(win),
-                            is_translucent: is_translucent_window(win),
-                            custom_corner_radius: None,
-                            blur_insets: (0, 0, 0, 0),
-                            title: window_title_for_ssd(win),
-                            cached_layers,
-                        });
-                }
-            } else if self.desktop_dock_cfg.black_hole_close_effect
-                && !self.expose.active
-                && !self.minimized_windows.contains_key(surf)
-            {
-                tracing::debug!(
-                    "🕳️ [BlackHole] Omitiendo efecto al cerrar '{}' (razón={:?})",
-                    window_title_for_ssd(win),
-                    fresh_hint.map(|(_, r)| r)
-                );
-            }
+            let states = &surface.current_state().states;
+            let is_fullscreen = states.contains(XdgState::Fullscreen);
+            let is_active = states.contains(XdgState::Activated)
+                || self
+                    .seat
+                    .get_keyboard()
+                    .and_then(|k| k.current_focus())
+                    .as_ref()
+                    == Some(surf);
+            self.enqueue_black_hole_for_closing_window(win, surf, is_fullscreen, is_active);
+        } else {
+            self.close_button_hints.remove(surf);
+            self.cached_close_snapshots.remove(surf);
+            self.close_button_hints
+                .retain(|_, (_, at, _)| at.elapsed() < std::time::Duration::from_secs(10));
         }
-        self.cached_close_snapshots.remove(surf);
-        self.close_button_hints
-            .retain(|_, (_, at, _)| at.elapsed() < std::time::Duration::from_secs(10));
 
         self.window_restore_geometries.remove(surf);
         self.snap_transitions.remove(surf);
@@ -12841,5 +13044,57 @@ mod tests {
             Some("How to restart Linux - Brave"),
             None,
         ));
+    }
+
+    #[test]
+    fn is_outer_hot_corner_skips_internal_multimonitor_edges() {
+        use super::{is_outer_hot_corner, Point, Rectangle, Size};
+
+        // 1 monitor: las 4 esquinas son exteriores.
+        let single = Rectangle::from_size(Size::from((1920, 1080)));
+        for tag in ["tl", "tr", "bl", "br"] {
+            assert!(
+                is_outer_hot_corner(single, &[], tag),
+                "monitor único debe aceptar esquina {tag}"
+            );
+        }
+
+        // Disposición real reportada: DP-1 (0, 487, 2560x1440) y HDMI-A-1 (2560, 0, 2909x1636)
+        let dp1 = Rectangle::new(Point::from((0, 487)), Size::from((2560, 1440)));
+        let hdmi = Rectangle::new(Point::from((2560, 0)), Size::from((2909, 1636)));
+
+        assert!(is_outer_hot_corner(dp1, &[hdmi], "tl"));
+        assert!(!is_outer_hot_corner(dp1, &[hdmi], "tr"));
+        assert!(is_outer_hot_corner(dp1, &[hdmi], "bl"));
+        assert!(is_outer_hot_corner(dp1, &[hdmi], "br"));
+
+        assert!(is_outer_hot_corner(hdmi, &[dp1], "tl"));
+        assert!(is_outer_hot_corner(hdmi, &[dp1], "tr"));
+        assert!(!is_outer_hot_corner(hdmi, &[dp1], "bl"));
+        assert!(is_outer_hot_corner(hdmi, &[dp1], "br"));
+
+        // Dos monitores alineados horizontalmente
+        let left = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1080)));
+        let right = Rectangle::new(Point::from((1920, 0)), Size::from((1920, 1080)));
+        assert!(is_outer_hot_corner(left, &[right], "tl"));
+        assert!(!is_outer_hot_corner(left, &[right], "tr"));
+        assert!(is_outer_hot_corner(left, &[right], "bl"));
+        assert!(!is_outer_hot_corner(left, &[right], "br"));
+        assert!(!is_outer_hot_corner(right, &[left], "tl"));
+        assert!(is_outer_hot_corner(right, &[left], "tr"));
+        assert!(!is_outer_hot_corner(right, &[left], "bl"));
+        assert!(is_outer_hot_corner(right, &[left], "br"));
+
+        // Dos monitores apilados verticalmente
+        let top = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1080)));
+        let bottom = Rectangle::new(Point::from((0, 1080)), Size::from((1920, 1080)));
+        assert!(is_outer_hot_corner(top, &[bottom], "tl"));
+        assert!(is_outer_hot_corner(top, &[bottom], "tr"));
+        assert!(!is_outer_hot_corner(top, &[bottom], "bl"));
+        assert!(!is_outer_hot_corner(top, &[bottom], "br"));
+        assert!(!is_outer_hot_corner(bottom, &[top], "tl"));
+        assert!(!is_outer_hot_corner(bottom, &[top], "tr"));
+        assert!(is_outer_hot_corner(bottom, &[top], "bl"));
+        assert!(is_outer_hot_corner(bottom, &[top], "br"));
     }
 }

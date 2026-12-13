@@ -582,9 +582,6 @@ pub fn unmap_window(state: &mut MalusState, surface: &X11Surface) {
     let is_override_redirect = surface.is_override_redirect();
 
     let was_mapped = window.is_some();
-    if let Some(window) = window {
-        state.space.unmap_elem(&window);
-    }
     let was_focused = wl_surface.as_ref().is_some_and(|s| {
         state
             .seat
@@ -593,6 +590,21 @@ pub fn unmap_window(state: &mut MalusState, surface: &X11Surface) {
             .as_ref()
             == Some(s)
     });
+
+    if !is_override_redirect {
+        if let (Some(win), Some(surf)) = (window.as_ref(), wl_surface.as_ref()) {
+            state.enqueue_black_hole_for_closing_window(
+                win,
+                surf,
+                surface.is_fullscreen(),
+                was_focused,
+            );
+        }
+    }
+
+    if let Some(window) = window {
+        state.space.unmap_elem(&window);
+    }
 
     if let Some(wl_surface) = wl_surface {
         if !is_override_redirect
@@ -606,6 +618,8 @@ pub fn unmap_window(state: &mut MalusState, surface: &X11Surface) {
                 state.save_app_window_geometry(&class, geo.size, Some(geo.loc));
             }
         }
+        state.cached_close_snapshots.remove(&wl_surface);
+        state.close_button_hints.remove(&wl_surface);
         state.minimized_windows.remove(&wl_surface);
         state.minimized_window_workspaces.remove(&wl_surface);
         state.window_restore_geometries.remove(&wl_surface);

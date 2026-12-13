@@ -60,17 +60,97 @@ const XKB_LAYOUTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const SYSTEM_SHORTCUTS: &[(&str, &str)] = &[
-    ("settings_keyboard.shortcut_canopy_keys", "settings_keyboard.shortcut_canopy_desc"),
-    ("settings_keyboard.shortcut_switcher_keys", "settings_keyboard.shortcut_switcher_desc"),
-    ("settings_keyboard.shortcut_mission_keys", "settings_keyboard.shortcut_mission_desc"),
-    ("settings_keyboard.shortcut_lock_keys", "settings_keyboard.shortcut_lock_desc"),
-    ("settings_keyboard.shortcut_shot_full_keys", "settings_keyboard.shortcut_shot_full_desc"),
-    ("settings_keyboard.shortcut_shot_area_keys", "settings_keyboard.shortcut_shot_area_desc"),
-    ("settings_keyboard.shortcut_shot_panel_keys", "settings_keyboard.shortcut_shot_panel_desc"),
-    ("settings_keyboard.shortcut_close_keys", "settings_keyboard.shortcut_close_desc"),
-    ("settings_keyboard.shortcut_minimize_keys", "settings_keyboard.shortcut_minimize_desc"),
-    ("settings_keyboard.shortcut_settings_keys", "settings_keyboard.shortcut_settings_desc"),
+const SYSTEM_SHORTCUTS: &[(&str, &str, &str)] = &[
+    (
+        "settings_keyboard.shortcut_canopy_keys",
+        "settings_keyboard.shortcut_canopy_keys_ctrl",
+        "settings_keyboard.shortcut_canopy_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_switcher_keys",
+        "settings_keyboard.shortcut_switcher_keys_ctrl",
+        "settings_keyboard.shortcut_switcher_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_app_edit_keys",
+        "settings_keyboard.shortcut_app_edit_keys_ctrl",
+        "settings_keyboard.shortcut_app_edit_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_terminal_copy_keys",
+        "settings_keyboard.shortcut_terminal_copy_keys_ctrl",
+        "settings_keyboard.shortcut_terminal_copy_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_close_tab_keys",
+        "settings_keyboard.shortcut_close_tab_keys_ctrl",
+        "settings_keyboard.shortcut_close_tab_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_close_keys",
+        "settings_keyboard.shortcut_close_keys_ctrl",
+        "settings_keyboard.shortcut_close_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_minimize_keys",
+        "settings_keyboard.shortcut_minimize_keys_ctrl",
+        "settings_keyboard.shortcut_minimize_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_mission_keys",
+        "settings_keyboard.shortcut_mission_keys_ctrl",
+        "settings_keyboard.shortcut_mission_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_spaces_keys",
+        "settings_keyboard.shortcut_spaces_keys_ctrl",
+        "settings_keyboard.shortcut_spaces_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_snap_keys",
+        "settings_keyboard.shortcut_snap_keys_ctrl",
+        "settings_keyboard.shortcut_snap_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_tiling_keys",
+        "settings_keyboard.shortcut_tiling_keys_ctrl",
+        "settings_keyboard.shortcut_tiling_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_dock_focus_keys",
+        "settings_keyboard.shortcut_dock_focus_keys_ctrl",
+        "settings_keyboard.shortcut_dock_focus_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_lock_keys",
+        "settings_keyboard.shortcut_lock_keys_ctrl",
+        "settings_keyboard.shortcut_lock_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_shot_full_keys",
+        "settings_keyboard.shortcut_shot_full_keys_ctrl",
+        "settings_keyboard.shortcut_shot_full_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_shot_area_keys",
+        "settings_keyboard.shortcut_shot_area_keys_ctrl",
+        "settings_keyboard.shortcut_shot_area_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_shot_panel_keys",
+        "settings_keyboard.shortcut_shot_panel_keys_ctrl",
+        "settings_keyboard.shortcut_shot_panel_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_ocr_keys",
+        "settings_keyboard.shortcut_ocr_keys_ctrl",
+        "settings_keyboard.shortcut_ocr_desc",
+    ),
+    (
+        "settings_keyboard.shortcut_settings_keys",
+        "settings_keyboard.shortcut_settings_keys_ctrl",
+        "settings_keyboard.shortcut_settings_desc",
+    ),
 ];
 
 fn repeat_rate_to_slider_idx(rate: i32) -> f64 {
@@ -332,12 +412,13 @@ fn show_input_sources_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>
 }
 
 fn show_shortcuts_modal(parent: &ApplicationWindow) {
+    let use_super = InputConfig::load().use_super_as_command;
     let dialog = Window::builder()
         .transient_for(parent)
         .modal(true)
         .decorated(false)
         .resizable(false)
-        .default_width(470)
+        .default_width(540)
         .build();
 
     let root = GtkBox::builder()
@@ -358,8 +439,13 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
     );
     root.append(
         &Label::builder()
-            .label(t("settings_keyboard.shortcuts_modal_sub"))
+            .label(if use_super {
+                t("settings_keyboard.shortcuts_modal_mode_super")
+            } else {
+                t("settings_keyboard.shortcuts_modal_mode_ctrl")
+            })
             .css_classes(["card-section-sub"])
+            .wrap(true)
             .xalign(0.0)
             .build(),
     );
@@ -368,7 +454,7 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    for (idx, (keys, desc)) in SYSTEM_SHORTCUTS.iter().enumerate() {
+    for (idx, (keys_super, keys_ctrl, desc)) in SYSTEM_SHORTCUTS.iter().enumerate() {
         if idx > 0 {
             card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
         }
@@ -387,14 +473,22 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
         );
         row.append(
             &Label::builder()
-                .label(t(keys))
+                .label(t(if use_super { keys_super } else { keys_ctrl }))
                 .css_classes(["card-section-sub"])
                 .halign(Align::End)
                 .build(),
         );
         card.append(&row);
     }
-    root.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    let card_wrap = wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS);
+    let scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .propagate_natural_height(true)
+        .max_content_height(460)
+        .child(&card_wrap)
+        .build();
+    root.append(&scroll);
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -983,7 +1077,40 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     nav_row.append(&nav_col);
     nav_row.append(&*nav_sw);
 
-    // 2.6 Botón "Atajos de teclado..." (REAL)
+    // 2.6 Toggle REAL: Usar Ctrl en lugar de Super para comandos (por defecto Super estilo macOS)
+    let ctrl_mode_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["wifi-pref-row"])
+        .build();
+    let ctrl_mode_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .build();
+    ctrl_mode_col.append(
+        &Label::builder()
+            .label(t("settings_keyboard.use_ctrl_mode_title"))
+            .css_classes(["wifi-row-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    ctrl_mode_col.append(
+        &Label::builder()
+            .label(t("settings_keyboard.use_ctrl_mode_sub"))
+            .css_classes(["card-section-sub"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    let ctrl_mode_sw = Switch::builder()
+        .valign(Align::Center)
+        .active(!input_cfg.borrow().use_super_as_command)
+        .build();
+    ctrl_mode_row.append(&ctrl_mode_col);
+    ctrl_mode_row.append(&*ctrl_mode_sw);
+
+    // 2.7 Botón "Atajos de teclado..." (REAL)
     let shortcuts_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
@@ -999,6 +1126,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         idle_row,
         globe_row,
         nav_row,
+        ctrl_mode_row,
         shortcuts_row,
     ];
     for (idx, r) in c2_rows.into_iter().enumerate() {
@@ -1288,6 +1416,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         let idl_dd = idle_dd.clone();
         let glb_dd = globe_dd.clone();
         let nv_sw = nav_sw.clone();
+        let cm_sw = ctrl_mode_sw.clone();
         let dc_sw = dict_sw.clone();
         let ds_dd = dshort_dd.clone();
         let mc_dd = mic_dd.clone();
@@ -1313,6 +1442,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             idl_dd.set_selected((kp.backlight_idle_idx as u32).min(5));
             glb_dd.set_selected((kp.globe_key_action_idx as u32).min(3));
             nv_sw.set_active(kp.keyboard_navigation);
+            cm_sw.set_active(!ic.use_super_as_command);
             dc_sw.set_active(kp.dictation_enabled);
             ds_dd.set_selected((kp.dictation_shortcut_idx as u32).min(3));
             sync_c.set(false);
@@ -1368,7 +1498,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         });
     }
     {
-        let icfg_c = input_cfg;
+        let icfg_c = input_cfg.clone();
         let sync_c = syncing.clone();
         delay_scale.connect_value_changed(move |sc| {
             if sync_c.get() {
@@ -1452,6 +1582,20 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                 let mut c = prefs_c.borrow_mut();
                 c.keyboard_navigation = active;
                 let _ = c.save();
+            }
+            glib::Propagation::Proceed
+        });
+    }
+    {
+        let icfg_c = input_cfg;
+        let sync_c = syncing.clone();
+        ctrl_mode_sw.connect_state_set(move |_, active| {
+            if !sync_c.get() {
+                let mut c = icfg_c.borrow_mut();
+                c.use_super_as_command = !active;
+                let _ = c.save();
+                drop(c);
+                let _ = IpcClient::send_command(IpcMessage::ReloadInputConfig);
             }
             glib::Propagation::Proceed
         });
