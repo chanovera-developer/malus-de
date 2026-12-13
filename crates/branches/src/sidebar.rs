@@ -720,11 +720,18 @@ impl Sidebar {
         let container = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Never)
             .vscrollbar_policy(PolicyType::Automatic)
+            .overlay_scrolling(true)
             .css_classes(["branches-sidebar-scroll"])
             .hexpand(true)
             .vexpand(true)
             .child(&sidebar_overlay)
             .build();
+        if let Some(vp) = container
+            .child()
+            .and_then(|c| c.downcast::<gtk4::Viewport>().ok())
+        {
+            vp.set_scroll_to_focus(false);
+        }
 
         // Clic derecho en el área libre del sidebar permite añadir carpetas a Favoritos o restaurar predeterminados
         let bg_right_click = GestureClick::new();

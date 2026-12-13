@@ -621,6 +621,7 @@ fn redraw_all_list_row_bgs(list_box: &ListBox) {
 
 pub struct ListView {
     container: GtkBox,
+    header_scroll: ScrolledWindow,
     header: GtkBox,
     scrolled: ScrolledWindow,
     list_box: ListBox,
@@ -695,6 +696,7 @@ impl ListView {
         let scrolled = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Automatic)
             .vscrollbar_policy(PolicyType::Automatic)
+            .overlay_scrolling(true)
             .vexpand(true)
             .child(&list_box)
             .css_classes(["branches-list-scroll"])
@@ -1145,7 +1147,6 @@ impl ListView {
             .hadjustment(&scrolled.hadjustment())
             .child(&header)
             .build();
-        container.append(&header_scroll);
 
         let bg_click = GestureClick::new();
         bg_click.set_button(gdk::BUTTON_SECONDARY);
@@ -1390,10 +1391,26 @@ impl ListView {
         body.set_child(Some(&zebra_bg));
         body.add_overlay(&scrolled);
         body.add_overlay(&marquee_layer);
-        container.append(&body);
+        let frosted_list = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+            &body,
+            &header_scroll,
+            20.0,
+            4.0,
+            malus_de_common::frosted_header::FrostedHeaderKind::Content,
+        );
+        {
+            let lb_sync = list_box.clone();
+            frosted_list.connect_header_height_changed(move |hh| {
+                if hh > 0 && lb_sync.margin_top() != hh {
+                    lb_sync.set_margin_top(hh);
+                }
+            });
+        }
+        container.append(&frosted_list);
 
         Self {
             container,
+            header_scroll,
             header,
             scrolled,
             list_box,
@@ -1425,6 +1442,11 @@ impl ListView {
             self.expanded_dirs.borrow_mut().clear();
             self.expanded_children_cache.borrow_mut().clear();
         }
+    }
+
+    pub fn set_top_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        self.header_scroll.set_margin_top(next);
     }
 
     pub fn set_sidebar_inset(&self, inset: i32) {

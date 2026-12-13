@@ -908,6 +908,7 @@ pub struct BranchesWindow {
     force_show_tab_bar: Rc<Cell<bool>>,
     show_path_bar: Rc<Cell<bool>>,
     show_status_bar: Rc<Cell<bool>>,
+    current_top_inset: Rc<Cell<i32>>,
     tabs: Rc<RefCell<Vec<BranchesTab>>>,
     active_tab_id: Rc<RefCell<u64>>,
     next_tab_id: Rc<Cell<u64>>,
@@ -2033,11 +2034,17 @@ impl BranchesWindow {
         let sidebar_top_handle = WindowHandle::builder()
             .child(&sidebar_top_spacer)
             .build();
-        left_pane.append(&sidebar_top_handle);
 
         sidebar.widget().set_vexpand(true);
         sidebar.widget().set_hexpand(true);
-        left_pane.append(sidebar.widget());
+        let sidebar_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+            sidebar.widget(),
+            &sidebar_top_handle,
+            24.0,
+            4.0,
+            malus_de_common::frosted_header::FrostedHeaderKind::Sidebar,
+        );
+        left_pane.append(&sidebar_frosted);
 
         let sidebar_revealer = gtk4::Revealer::builder()
             .transition_type(gtk4::RevealerTransitionType::SlideRight)
@@ -2314,11 +2321,41 @@ impl BranchesWindow {
             },
         );
 
-        right_pane.append(&header_slot);
-        right_pane.append(&tab_bar_box);
-        right_pane.append(&trash_banner_box);
-        right_pane.append(&search_criteria_bar);
-        right_pane.append(&tab_stack);
+        let right_top_chrome = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .hexpand(true)
+            .vexpand(false)
+            .build();
+        right_top_chrome.append(&header_slot);
+        right_top_chrome.append(&tab_bar_box);
+        right_top_chrome.append(&trash_banner_box);
+        right_top_chrome.append(&search_criteria_bar);
+
+        let current_top_inset = Rc::new(Cell::new(52i32));
+        let right_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+            &tab_stack,
+            &right_top_chrome,
+            24.0,
+            6.0,
+            malus_de_common::frosted_header::FrostedHeaderKind::Content,
+        );
+        {
+            let bw_inset = win_weak_holder.clone();
+            let top_inset_cell = current_top_inset.clone();
+            right_frosted.connect_header_height_changed(move |hh| {
+                let next = hh.max(0);
+                if top_inset_cell.replace(next) != next {
+                    if let Some(bw) = bw_inset.borrow().upgrade() {
+                        for tab in bw.tabs.borrow().iter() {
+                            tab.primary_pane.set_top_inset(next);
+                            tab.secondary_pane.set_top_inset(next);
+                        }
+                    }
+                }
+            });
+        }
+
+        right_pane.append(&right_frosted);
         right_pane.append(terminal_drawer.widget());
         right_pane.append(path_bar.widget());
         right_pane.append(status_bar.widget());
@@ -2439,6 +2476,7 @@ impl BranchesWindow {
             force_show_tab_bar: Rc::new(Cell::new(initial_cfg.show_tab_bar)),
             show_path_bar: Rc::new(Cell::new(initial_cfg.show_path_bar)),
             show_status_bar: Rc::new(Cell::new(initial_cfg.show_status_bar)),
+            current_top_inset,
             tabs: Rc::new(RefCell::new(Vec::new())),
             active_tab_id: Rc::new(RefCell::new(0)),
             next_tab_id: Rc::new(Cell::new(1)),
@@ -4948,6 +4986,9 @@ impl BranchesWindow {
             0
         });
         secondary_pane.set_sidebar_inset(0);
+        let top_inset = self.current_top_inset.get();
+        primary_pane.set_top_inset(top_inset);
+        secondary_pane.set_top_inset(top_inset);
 
         let split_paned = Paned::builder()
             .orientation(Orientation::Horizontal)
@@ -8209,6 +8250,7 @@ impl BranchesWindow {
             force_show_tab_bar: self.force_show_tab_bar.clone(),
             show_path_bar: self.show_path_bar.clone(),
             show_status_bar: self.show_status_bar.clone(),
+            current_top_inset: self.current_top_inset.clone(),
             tabs: self.tabs.clone(),
             active_tab_id: self.active_tab_id.clone(),
             next_tab_id: self.next_tab_id.clone(),

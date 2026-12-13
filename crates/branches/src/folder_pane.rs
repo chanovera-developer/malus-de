@@ -769,6 +769,18 @@ impl FolderPane {
         self.gallery_view.set_view_options(cfg);
     }
 
+    /// Ajusta el desplazamiento superior del contenido bajo la barra de herramientas flotante
+    /// para que los archivos puedan desplazarse verticalmente detrás del desenfoque progresivo.
+    pub fn set_top_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        self.icon_view.set_top_inset(next);
+        self.list_view.set_top_inset(next);
+        self.column_view.set_top_inset(next);
+        self.gallery_view.set_top_inset(next);
+        self.all_tags_scroll.set_margin_top(next);
+        self.malus_link_view.set_top_inset(next);
+    }
+
     /// Ajusta el desplazamiento izquierdo del contenido bajo la barra lateral translúcida
     /// para que los archivos puedan desplazarse horizontalmente detrás del vidrio esmerilado.
     pub fn set_sidebar_inset(&self, inset: i32) {

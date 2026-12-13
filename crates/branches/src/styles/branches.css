@@ -56,7 +56,11 @@ window.branches-window popover.malus-popover-menu button:not(:hover):not(:active
 .branches-sidebar {
     background-color: transparent;
     background: transparent;
-    padding: 4px 6px 12px 6px;
+    padding: 56px 6px 12px 6px;
+}
+
+.branches-sidebar-scroll scrollbar.vertical {
+    margin-top: 52px;
 }
 
 .branches-sidebar-scroll,
@@ -412,8 +416,18 @@ button.branches-split-btn.active {
 .branches-header-toolbar {
     min-height: 32px;
     padding: 10px;
-    background-color: @view_bg_color;
+    background-color: transparent;
     border-bottom: none;
+}
+
+.branches-content-pane .branches-icon-view scrollbar.vertical,
+.branches-content-pane .branches-list-scroll scrollbar.vertical,
+.branches-content-pane .branches-column-view scrollbar.vertical {
+    margin-top: 52px;
+}
+
+.branches-content-pane.sidebar-visible .malus-frosted-header-veil-content {
+    margin-left: 210px;
 }
 
 .branches-header-toolbar windowcontrols.end {

@@ -61,6 +61,7 @@ struct ColumnViewInner {
     show_icon_preview: Cell<bool>,
     show_preview_column: Cell<bool>,
     auto_resize_columns: Cell<bool>,
+    top_inset: Cell<i32>,
     on_navigate: NavigateCallback,
     on_selection_changed: SelectionCallback,
 }
@@ -103,6 +104,12 @@ impl ColumnView {
             .css_classes(["branches-column-view"])
             .child(&columns_box)
             .build();
+        if let Some(vp) = scrolled
+            .child()
+            .and_then(|c| c.downcast::<gtk4::Viewport>().ok())
+        {
+            vp.set_scroll_to_focus(false);
+        }
         root_box.append(&scrolled);
 
         let inner = Rc::new(ColumnViewInner {
@@ -124,6 +131,7 @@ impl ColumnView {
             show_icon_preview: Cell::new(cfg.column_show_icon_preview),
             show_preview_column: Cell::new(cfg.column_show_preview_column),
             auto_resize_columns: Cell::new(cfg.column_auto_resize),
+            top_inset: Cell::new(0),
             on_navigate,
             on_selection_changed,
         });
@@ -133,6 +141,17 @@ impl ColumnView {
 
     pub fn widget(&self) -> &GtkBox {
         &self.inner.root_box
+    }
+
+    pub fn set_top_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        self.inner.top_inset.set(next);
+        for col in self.inner.columns.borrow().iter() {
+            col.list_box.set_margin_top(next);
+        }
+        if let Some(ref prev) = *self.inner.preview_box.borrow() {
+            prev.set_margin_top(next);
+        }
     }
 
     pub fn set_sidebar_inset(&self, inset: i32) {
@@ -545,15 +564,24 @@ impl ColumnViewInner {
         let list_box = ListBox::builder()
             .selection_mode(gtk4::SelectionMode::Multiple)
             .activate_on_single_click(false)
+            .margin_top(self.top_inset.get())
             .css_classes(["branches-column-list"])
             .build();
 
         let scrolled = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Never)
             .vscrollbar_policy(PolicyType::Automatic)
+            .overlay_scrolling(true)
             .vexpand(true)
             .child(&list_box)
             .build();
+        list_box.set_adjustment(Some(&scrolled.vadjustment()));
+        if let Some(vp) = scrolled
+            .child()
+            .and_then(|c| c.downcast::<gtk4::Viewport>().ok())
+        {
+            vp.set_scroll_to_focus(false);
+        }
 
         let tags_map = Rc::new(crate::views::load_tags_map());
         let initial_target = items_rc.len().min(COLUMN_INITIAL_BATCH);

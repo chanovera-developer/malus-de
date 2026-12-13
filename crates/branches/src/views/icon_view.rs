@@ -490,11 +490,20 @@ impl IconView {
         let container = ScrolledWindow::builder()
             .hscrollbar_policy(PolicyType::Automatic)
             .vscrollbar_policy(PolicyType::Automatic)
+            .overlay_scrolling(true)
             .hexpand(true)
             .vexpand(true)
             .css_classes(["branches-icon-view"])
             .child(&fixed_canvas)
             .build();
+        // Evitar que GtkViewport salte automáticamente a (0, 0) al dar foco por primera vez
+        // a `fixed_canvas` tras bajar con el scroll y seleccionar un archivo.
+        if let Some(vp) = container
+            .child()
+            .and_then(|c| c.downcast::<gtk4::Viewport>().ok())
+        {
+            vp.set_scroll_to_focus(false);
+        }
 
         let bg_state = Rc::new(RefCell::new(IconBgState {
             mode: cfg.icon_bg_mode.clone(),
@@ -946,6 +955,10 @@ impl IconView {
         } else {
             0
         }
+    }
+
+    pub fn set_top_inset(&self, inset: i32) {
+        self.fixed_canvas.set_margin_top(inset.max(0));
     }
 
     pub fn set_sidebar_inset(&self, inset: i32) {
