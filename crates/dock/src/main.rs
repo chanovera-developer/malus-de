@@ -3,8 +3,8 @@ use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DrawingArea,
-    EventControllerMotion, GestureClick, GestureDrag, Image, Label, Orientation, Overlay, Picture,
-    Popover, Separator, Window,
+    EventControllerKey, EventControllerMotion, GestureClick, GestureDrag, Image, Label,
+    Orientation, Overlay, Picture, Popover, Separator, Window,
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
@@ -47,6 +47,7 @@ struct DockLayoutRefs {
     dock_highlights: DrawingArea,
     trash_widget: GtkBox,
     dock_corner_radii: Rc<Cell<(f64, f64)>>,
+    dock_refraction_enabled: Rc<Cell<bool>>,
 }
 
 struct RecentAppsUiState {
@@ -830,6 +831,8 @@ fn apply_dock_layout_config(
     apply_dock_scale_css(cfg);
     let (r_top, r_bot) = cfg.dock_corner_radii();
     refs.dock_corner_radii.set((r_top as f64, r_bot as f64));
+    refs.dock_refraction_enabled
+        .set(cfg.effective_refraction_enabled());
     refs.dock_highlights.queue_draw();
 
     if gtk4_layer_shell::is_supported() {
@@ -1605,16 +1608,634 @@ const POPOVER_SHADOW_GUTTER: i32 = 32;
 const SQUIRCLE_EXPONENT: f64 = 4.2;
 const SQUIRCLE_SEGMENTS: usize = 24;
 
+type StackKeyHandler = Rc<dyn Fn(gdk::Key, gdk::ModifierType) -> bool>;
+
 thread_local! {
     static ACTIVE_HOVER_TOOLTIP: RefCell<Option<glib::WeakRef<Popover>>> =
         const { RefCell::new(None) };
     static DOCK_CONTEXT_MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     static DOCK_HOVER_TOOLTIPS: RefCell<Vec<(glib::WeakRef<Button>, glib::WeakRef<Popover>)>> =
         const { RefCell::new(Vec::new()) };
+    static DOCK_BUTTON_LABELS: RefCell<Vec<(glib::WeakRef<Button>, String)>> =
+        const { RefCell::new(Vec::new()) };
     static DOCK_CONTEXT_MENU_OPENERS: RefCell<Vec<(glib::WeakRef<Button>, Rc<dyn Fn()>)>> =
+        const { RefCell::new(Vec::new()) };
+    static DOCK_BUTTON_DROP_TARGETS: RefCell<Vec<(glib::WeakRef<Button>, DockButtonDropTarget)>> =
         const { RefCell::new(Vec::new()) };
     static DOCK_MENU_CLOSED_RESET_CALLBACK: RefCell<Option<Rc<dyn Fn()>>> =
         const { RefCell::new(None) };
+    static DOCK_MAIN_WINDOW: RefCell<Option<glib::WeakRef<ApplicationWindow>>> =
+        const { RefCell::new(None) };
+    static DOCK_KBD_NAV_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static DOCK_KBD_FOCUSED_BUTTON: RefCell<Option<glib::WeakRef<Button>>> =
+        const { RefCell::new(None) };
+    static DOCK_KBD_TYPEAHEAD: RefCell<(String, Option<Instant>)> =
+        const { RefCell::new((String::new(), None)) };
+    static DOCK_ACTIVE_STACK_KEY_HANDLER: RefCell<Option<StackKeyHandler>> =
+        const { RefCell::new(None) };
+    static DOCK_SUBMENU_REGISTRY: RefCell<
+        Vec<(glib::WeakRef<Button>, glib::WeakRef<Popover>, glib::WeakRef<GtkBox>)>,
+    > = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn step_linear_index(
+    current: Option<usize>,
+    len: usize,
+    delta: isize,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match current {
+        None => {
+            if delta >= 0 {
+                Some(0)
+            } else {
+                Some(len - 1)
+            }
+        }
+        Some(idx) => {
+            let n = len as isize;
+            let next = ((idx as isize + delta) % n + n) % n;
+            Some(next as usize)
+        }
+    }
+}
+
+pub(crate) fn step_grid_index(
+    current: Option<usize>,
+    len: usize,
+    cols: usize,
+    dx: isize,
+    dy: isize,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let cols = cols.max(1);
+    let Some(idx) = current else {
+        return Some(if dx < 0 || dy < 0 { len - 1 } else { 0 });
+    };
+    if dx != 0 {
+        return step_linear_index(Some(idx), len, dx);
+    }
+    if dy != 0 {
+        let delta = dy * (cols as isize);
+        let candidate = idx as isize + delta;
+        if candidate >= 0 && (candidate as usize) < len {
+            return Some(candidate as usize);
+        }
+        // Si bajamos desde la penúltima fila a una última fila incompleta, saltar al último elemento
+        if dy > 0 && idx + 1 < len {
+            let last_row_start = ((len - 1) / cols) * cols;
+            if idx < last_row_start {
+                return Some(len - 1);
+            }
+        }
+        // Envolver verticalmente manteniendo la columna cuando sea posible
+        let col = idx % cols;
+        if dy > 0 {
+            return Some(col.min(len - 1));
+        } else {
+            let last_row_start = ((len - 1) / cols) * cols;
+            let wrapped = last_row_start + col;
+            if wrapped < len {
+                return Some(wrapped);
+            }
+            return Some(wrapped.saturating_sub(cols).min(len - 1));
+        }
+    }
+    Some(idx)
+}
+
+pub(crate) fn find_typeahead_index(
+    labels: &[&str],
+    prefix: &str,
+    start_after: Option<usize>,
+) -> Option<usize> {
+    let needle = prefix.trim().to_lowercase();
+    if needle.is_empty() || labels.is_empty() {
+        return None;
+    }
+    let n = labels.len();
+    let start = start_after.map(|i| (i + 1) % n).unwrap_or(0);
+    // 1. Coincidencia exacta por prefijo
+    for offset in 0..n {
+        let idx = (start + offset) % n;
+        if labels[idx].to_lowercase().starts_with(&needle) {
+            return Some(idx);
+        }
+    }
+    // 2. Respaldo por subcadena si no hubo coincidencia de prefijo
+    for offset in 0..n {
+        let idx = (start + offset) % n;
+        if labels[idx].to_lowercase().contains(&needle) {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+pub(crate) fn update_dock_layer_keyboard_mode() {
+    if !gtk4_layer_shell::is_supported() {
+        return;
+    }
+    let need_kbd = DOCK_KBD_NAV_ACTIVE.get()
+        || DOCK_ACTIVE_STACK_KEY_HANDLER.with(|c| c.borrow().is_some());
+    DOCK_MAIN_WINDOW.with(|cell| {
+        if let Some(win) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
+            win.set_keyboard_mode(if need_kbd {
+                gtk4_layer_shell::KeyboardMode::OnDemand
+            } else {
+                gtk4_layer_shell::KeyboardMode::None
+            });
+        }
+    });
+}
+
+pub(crate) fn set_active_stack_key_handler(handler: Option<StackKeyHandler>) {
+    DOCK_ACTIVE_STACK_KEY_HANDLER.with(|cell| {
+        *cell.borrow_mut() = handler;
+    });
+    update_dock_layer_keyboard_mode();
+}
+
+pub(crate) fn is_dock_keyboard_nav_active() -> bool {
+    DOCK_KBD_NAV_ACTIVE.get()
+}
+
+fn clear_dock_kbd_focus_visual() {
+    DOCK_KBD_FOCUSED_BUTTON.with(|cell| {
+        if let Some(btn) = cell.borrow_mut().take().and_then(|w| w.upgrade()) {
+            btn.remove_css_class("dock-kbd-focus");
+        }
+    });
+}
+
+pub(crate) fn exit_dock_keyboard_navigation(release_compositor_focus: bool) {
+    let was_active = DOCK_KBD_NAV_ACTIVE.replace(false);
+    clear_dock_kbd_focus_visual();
+    DOCK_KBD_TYPEAHEAD.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        buf.0.clear();
+        buf.1 = None;
+    });
+    if was_active {
+        hide_active_hover_tooltip();
+    }
+    update_dock_layer_keyboard_mode();
+    if release_compositor_focus && was_active {
+        let _ = send_ipc_message(&IpcMessage::ReleaseDockKeyboardFocus);
+    }
+}
+
+fn set_dock_kbd_focused_button(btn: &Button) {
+    clear_dock_kbd_focus_visual();
+    btn.add_css_class("dock-kbd-focus");
+    DOCK_KBD_FOCUSED_BUTTON.with(|cell| {
+        *cell.borrow_mut() = Some(btn.downgrade());
+    });
+    show_hover_tooltip_for_button(btn);
+}
+
+fn collect_buttons_recursive(widget: &gtk4::Widget, out: &mut Vec<Button>) {
+    if !widget.is_visible() {
+        return;
+    }
+    if let Ok(btn) = widget.clone().downcast::<Button>() {
+        if btn.is_sensitive()
+            && (btn.has_css_class("dock-item-btn") || btn.has_css_class("dock-window-card-btn"))
+        {
+            out.push(btn);
+            return;
+        }
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        collect_buttons_recursive(&c, out);
+        child = c.next_sibling();
+    }
+}
+
+fn collect_dock_bar_buttons(dock_content: &GtkBox) -> Vec<Button> {
+    let mut buttons = Vec::new();
+    collect_buttons_recursive(dock_content.upcast_ref(), &mut buttons);
+    buttons
+}
+
+fn lookup_dock_button_label(btn: &Button) -> String {
+    DOCK_BUTTON_LABELS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(b, _)| b.upgrade().is_some());
+        list.iter()
+            .find_map(|(b, label)| {
+                if b.upgrade().is_some_and(|existing| existing == *btn) {
+                    Some(label.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default()
+    })
+}
+
+fn enter_dock_keyboard_navigation(dock_content: &GtkBox) {
+    folders::close_open_folder_stack_animated();
+    DOCK_KBD_NAV_ACTIVE.set(true);
+    update_dock_layer_keyboard_mode();
+    let buttons = collect_dock_bar_buttons(dock_content);
+    if buttons.is_empty() {
+        return;
+    }
+    let existing = DOCK_KBD_FOCUSED_BUTTON.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|w| w.upgrade())
+            .filter(|b| buttons.iter().any(|cand| cand == b))
+    });
+    let target = existing.unwrap_or_else(|| buttons[0].clone());
+    set_dock_kbd_focused_button(&target);
+}
+
+pub(crate) fn register_dock_submenu_for_trigger(
+    trigger: &Button,
+    submenu: &Popover,
+    submenu_box: &GtkBox,
+) {
+    DOCK_SUBMENU_REGISTRY.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(b, p, bx)| {
+            b.upgrade().is_some_and(|existing| existing != *trigger)
+                && p.upgrade().is_some()
+                && bx.upgrade().is_some()
+        });
+        list.push((
+            trigger.downgrade(),
+            submenu.downgrade(),
+            submenu_box.downgrade(),
+        ));
+    });
+}
+
+fn lookup_dock_submenu_for_trigger(trigger: &Button) -> Option<(Popover, GtkBox)> {
+    DOCK_SUBMENU_REGISTRY.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(b, p, bx)| {
+            b.upgrade().is_some() && p.upgrade().is_some() && bx.upgrade().is_some()
+        });
+        list.iter().find_map(|(b, p, bx)| {
+            if b.upgrade().is_some_and(|existing| existing == *trigger) {
+                Some((p.upgrade()?, bx.upgrade()?))
+            } else {
+                None
+            }
+        })
+    })
+}
+
+fn collect_menu_buttons(menu_box: &GtkBox) -> Vec<Button> {
+    let mut out = Vec::new();
+    let mut child = menu_box.first_child();
+    while let Some(c) = child {
+        if c.is_visible() {
+            if let Ok(btn) = c.clone().downcast::<Button>() {
+                if btn.is_sensitive() {
+                    out.push(btn);
+                }
+            }
+        }
+        child = c.next_sibling();
+    }
+    out
+}
+
+fn clear_menu_kbd_selection(menu_box: &GtkBox) {
+    for btn in collect_menu_buttons(menu_box) {
+        if btn.has_css_class("dock-menu-kbd-selected") {
+            btn.remove_css_class("dock-menu-kbd-selected");
+            queue_dock_icon_backgrounds(btn.upcast_ref());
+        }
+    }
+}
+
+fn select_menu_button_by_index(menu_box: &GtkBox, idx: usize) -> Option<Button> {
+    let buttons = collect_menu_buttons(menu_box);
+    if buttons.is_empty() {
+        return None;
+    }
+    let clamped = idx.min(buttons.len() - 1);
+    for (i, btn) in buttons.iter().enumerate() {
+        let should_select = i == clamped;
+        if should_select {
+            if !btn.has_css_class("dock-menu-kbd-selected") {
+                btn.add_css_class("dock-menu-kbd-selected");
+            }
+            btn.grab_focus();
+        } else if btn.has_css_class("dock-menu-kbd-selected") {
+            btn.remove_css_class("dock-menu-kbd-selected");
+        }
+        queue_dock_icon_backgrounds(btn.upcast_ref());
+    }
+    Some(buttons[clamped].clone())
+}
+
+fn current_menu_selected_index(menu_box: &GtkBox) -> Option<usize> {
+    let buttons = collect_menu_buttons(menu_box);
+    buttons
+        .iter()
+        .position(|b| b.has_css_class("dock-menu-kbd-selected"))
+}
+
+/// Adjunta navegación completa por teclado (↑/↓/Tab/Home/End/Enter/Espacio/→ submenú/← volver/Esc)
+/// a cualquier menú contextual del Dock y a sus submenús `autohide(false)`.
+pub(crate) fn attach_dock_menu_keyboard_nav(popover: &Popover, menu_box: &GtkBox) {
+    let active_sub: Rc<RefCell<Option<(Popover, GtkBox, Button)>>> = Rc::new(RefCell::new(None));
+
+    // Limpiar resaltado por teclado cuando el usuario mueve el puntero sobre el menú
+    {
+        let motion = EventControllerMotion::new();
+        let box_m = menu_box.clone();
+        let sub_m = active_sub.clone();
+        motion.connect_motion(move |_, _, _| {
+            clear_menu_kbd_selection(&box_m);
+            if let Some((_, ref sbox, _)) = *sub_m.borrow() {
+                clear_menu_kbd_selection(sbox);
+            }
+        });
+        menu_box.add_controller(motion);
+    }
+
+    // Al cerrarse el menú, limpiar cualquier selección previa
+    {
+        let box_c = menu_box.clone();
+        let sub_c = active_sub.clone();
+        popover.connect_closed(move |_| {
+            clear_menu_kbd_selection(&box_c);
+            if let Some((spop, sbox, _)) = sub_c.borrow_mut().take() {
+                clear_menu_kbd_selection(&sbox);
+                if spop.is_visible() {
+                    spop.popdown();
+                }
+            }
+        });
+    }
+
+    let key_ctrl = EventControllerKey::new();
+    key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let pop_k = popover.clone();
+    let box_k = menu_box.clone();
+    let sub_k = active_sub;
+    key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+        // Si hay un submenú abierto, comprobar si sigue visible
+        let open_sub = {
+            let mut guard = sub_k.borrow_mut();
+            if let Some((ref sp, _, _)) = *guard {
+                if !sp.is_visible() {
+                    *guard = None;
+                }
+            }
+            guard.clone()
+        };
+
+        if let Some((sub_pop, sub_box, trigger_btn)) = open_sub {
+            let sub_buttons = collect_menu_buttons(&sub_box);
+            let cur = current_menu_selected_index(&sub_box);
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            match key {
+                gdk::Key::Down | gdk::Key::Tab if !shift => {
+                    if let Some(next) = step_linear_index(cur, sub_buttons.len(), 1) {
+                        select_menu_button_by_index(&sub_box, next);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Up | gdk::Key::ISO_Left_Tab => {
+                    if let Some(next) = step_linear_index(cur, sub_buttons.len(), -1) {
+                        select_menu_button_by_index(&sub_box, next);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Tab if shift => {
+                    if let Some(next) = step_linear_index(cur, sub_buttons.len(), -1) {
+                        select_menu_button_by_index(&sub_box, next);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Home => {
+                    select_menu_button_by_index(&sub_box, 0);
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::End => {
+                    if !sub_buttons.is_empty() {
+                        select_menu_button_by_index(&sub_box, sub_buttons.len() - 1);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Left | gdk::Key::Escape => {
+                    clear_menu_kbd_selection(&sub_box);
+                    sub_pop.popdown();
+                    *sub_k.borrow_mut() = None;
+                    let parent_btns = collect_menu_buttons(&box_k);
+                    if let Some(pos) = parent_btns.iter().position(|b| *b == trigger_btn) {
+                        select_menu_button_by_index(&box_k, pos);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
+                    if let Some(btn) = cur.and_then(|i| sub_buttons.get(i)) {
+                        btn.emit_clicked();
+                    }
+                    return glib::Propagation::Stop;
+                }
+                _ => return glib::Propagation::Proceed,
+            }
+        }
+
+        let buttons = collect_menu_buttons(&box_k);
+        let cur = current_menu_selected_index(&box_k);
+        let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+        match key {
+            gdk::Key::Down | gdk::Key::Tab if !shift => {
+                if let Some(next) = step_linear_index(cur, buttons.len(), 1) {
+                    select_menu_button_by_index(&box_k, next);
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Up | gdk::Key::ISO_Left_Tab => {
+                if let Some(next) = step_linear_index(cur, buttons.len(), -1) {
+                    select_menu_button_by_index(&box_k, next);
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Tab if shift => {
+                if let Some(next) = step_linear_index(cur, buttons.len(), -1) {
+                    select_menu_button_by_index(&box_k, next);
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Home => {
+                select_menu_button_by_index(&box_k, 0);
+                glib::Propagation::Stop
+            }
+            gdk::Key::End => {
+                if !buttons.is_empty() {
+                    select_menu_button_by_index(&box_k, buttons.len() - 1);
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Right => {
+                if let Some(btn) = cur.and_then(|i| buttons.get(i)) {
+                    if let Some((sub_pop, sub_box)) = lookup_dock_submenu_for_trigger(btn) {
+                        btn.emit_clicked();
+                        if !sub_pop.is_visible() {
+                            sub_pop.popup();
+                        }
+                        *sub_k.borrow_mut() = Some((sub_pop, sub_box.clone(), btn.clone()));
+                        select_menu_button_by_index(&sub_box, 0);
+                        return glib::Propagation::Stop;
+                    }
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
+                if let Some(btn) = cur.and_then(|i| buttons.get(i)) {
+                    if let Some((sub_pop, sub_box)) = lookup_dock_submenu_for_trigger(btn) {
+                        btn.emit_clicked();
+                        if !sub_pop.is_visible() {
+                            sub_pop.popup();
+                        }
+                        *sub_k.borrow_mut() = Some((sub_pop, sub_box.clone(), btn.clone()));
+                        select_menu_button_by_index(&sub_box, 0);
+                    } else {
+                        btn.emit_clicked();
+                    }
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Escape => {
+                pop_k.popdown();
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        }
+    });
+    popover.add_controller(key_ctrl);
+}
+
+/// Selecciona automáticamente el primer elemento de un menú recién abierto desde teclado.
+pub(crate) fn focus_first_item_in_menu_box(menu_box: &GtkBox) {
+    let box_idle = menu_box.clone();
+    glib::idle_add_local_once(move || {
+        select_menu_button_by_index(&box_idle, 0);
+    });
+}
+
+#[derive(Clone)]
+pub(crate) enum DockButtonDropTarget {
+    App(DockAppConfig),
+    Folder {
+        dest_dir: PathBuf,
+        on_transferred: Rc<dyn Fn()>,
+    },
+}
+
+pub(crate) fn register_dock_button_drop_target(btn: &Button, target: DockButtonDropTarget) {
+    DOCK_BUTTON_DROP_TARGETS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(b, _)| b.upgrade().is_some_and(|existing| existing != *btn));
+        list.push((btn.downgrade(), target));
+    });
+}
+
+fn lookup_dock_button_drop_target(btn: &Button) -> Option<DockButtonDropTarget> {
+    DOCK_BUTTON_DROP_TARGETS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(b, _)| b.upgrade().is_some());
+        list.iter().find_map(|(b, target)| {
+            if b.upgrade().is_some_and(|existing| existing == *btn) {
+                Some(target.clone())
+            } else {
+                None
+            }
+        })
+    })
+}
+
+fn choose_drag_action(allowed: gdk::DragAction, prefer_move: bool) -> gdk::DragAction {
+    if allowed.is_empty() {
+        return if prefer_move {
+            gdk::DragAction::MOVE
+        } else {
+            gdk::DragAction::COPY
+        };
+    }
+    if prefer_move {
+        if allowed.contains(gdk::DragAction::MOVE) {
+            gdk::DragAction::MOVE
+        } else if allowed.contains(gdk::DragAction::COPY) {
+            gdk::DragAction::COPY
+        } else if allowed.contains(gdk::DragAction::LINK) {
+            gdk::DragAction::LINK
+        } else {
+            gdk::DragAction::empty()
+        }
+    } else if allowed.contains(gdk::DragAction::COPY) {
+        gdk::DragAction::COPY
+    } else if allowed.contains(gdk::DragAction::MOVE) {
+        gdk::DragAction::MOVE
+    } else if allowed.contains(gdk::DragAction::LINK) {
+        gdk::DragAction::LINK
+    } else {
+        gdk::DragAction::empty()
+    }
+}
+
+fn preferred_copy_or_move_action(target: &gtk4::DropTarget) -> gdk::DragAction {
+    let allowed = target
+        .current_drop()
+        .map(|d| d.actions())
+        .unwrap_or(gdk::DragAction::COPY);
+    choose_drag_action(allowed, false)
+}
+
+fn preferred_move_or_copy_action(target: &gtk4::DropTarget) -> gdk::DragAction {
+    let allowed = target
+        .current_drop()
+        .map(|d| d.actions())
+        .unwrap_or(gdk::DragAction::MOVE);
+    choose_drag_action(allowed, true)
+}
+
+fn drop_is_all_desktop_files(target: &gtk4::DropTarget) -> Option<bool> {
+    let value = target.value()?;
+    let file_list = value.get::<gdk::FileList>().ok()?;
+    let paths: Vec<PathBuf> = file_list
+        .files()
+        .into_iter()
+        .filter_map(|f| f.path())
+        .collect();
+    if paths.is_empty() {
+        return Some(false);
+    }
+    Some(!should_app_icon_accept_dropped_paths(&paths))
+}
+
+fn set_hovered_drop_button(
+    slot: &Rc<RefCell<Option<glib::WeakRef<Button>>>>,
+    next: Option<&Button>,
+) {
+    let mut guard = slot.borrow_mut();
+    if let Some(prev) = guard.as_ref().and_then(|w| w.upgrade()) {
+        if next.is_some_and(|n| *n == prev) {
+            return;
+        }
+        prev.remove_css_class("dock-item-drop-hover");
+    }
+    if let Some(btn) = next {
+        btn.add_css_class("dock-item-drop-hover");
+        *guard = Some(btn.downgrade());
+    } else {
+        *guard = None;
+    }
 }
 
 fn hide_active_hover_tooltip() {
@@ -2580,6 +3201,11 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     });
 
     register_dock_hover_tooltip(anchor, &tooltip);
+    DOCK_BUTTON_LABELS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(b, _)| b.upgrade().is_some_and(|existing| existing != *anchor));
+        list.push((anchor.downgrade(), label_text.to_string()));
+    });
 
     tooltip
 }
@@ -2826,6 +3452,7 @@ fn draw_dock_edge_highlights(
     height: i32,
     corner_radii: (f64, f64),
     position: DockPosition,
+    refraction_enabled: bool,
 ) {
     if width <= 4 || height <= 4 {
         return;
@@ -2845,7 +3472,9 @@ fn draw_dock_edge_highlights(
     let _ = context.clip();
 
     // 1. Velo interior muy sutil en los bordes largos para profundidad de cristal
-    if !reduce_transparency {
+    // En modo refracción Liquid Glass, el shader GPU ya calcula la transmisión adaptativa
+    // y el bisel óptico: omitir el velo blanco evita opacar el texto y los bordes refractados.
+    if !reduce_transparency && !refraction_enabled {
         let sheen = match position {
             DockPosition::Bottom => gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, h),
             DockPosition::Left => gtk4::cairo::LinearGradient::new(0.0, 0.0, w, 0.0),
@@ -2869,14 +3498,20 @@ fn draw_dock_edge_highlights(
         let _ = context.fill();
     }
 
-    // 2. Reflejo de cristal difuminado (3 pasadas concéntricas emplumadas):
-    // sigue únicamente los bordes superior/inferior y se curva en las esquinas,
-    // desvaneciéndose a 0.0 antes de los laterales izquierdo y derecho (o superior/inferior en dock vertical).
+    // 2. Reflejo de cristal difuminado (concéntrico emplumado):
+    // En modo refracción se usa un micro-filo especular limpio + contorno exterior oscuro muy fino
+    // en modo claro para complementar el brillo Fresnel del compositor sin saturar sobre blanco.
     let (top_peak, bot_peak): (f64, f64) = if reduce_transparency {
         if is_dark {
             (0.14, 0.08)
         } else {
             (0.22, 0.14)
+        }
+    } else if refraction_enabled {
+        if is_dark {
+            (0.15, 0.11)
+        } else {
+            (0.20, 0.16)
         }
     } else if is_dark {
         (0.24, 0.15)
@@ -2885,16 +3520,18 @@ fn draw_dock_edge_highlights(
     };
 
     // (inset concéntrico, grosor de trazo, factor de opacidad por capa)
-    // 3 capas emplumadas para el difuminado de cristal + 1 línea exterior fina más nítida
-    // que da mayor solidez al borde siguiendo exactamente la misma curvatura y desvanecimiento.
-    let feather_layers: [(f64, f64, f64); 4] = [
-        (1.80, 5.2, 0.22),
-        (1.20, 3.0, 0.34),
-        (0.75, 1.3, 0.52),
-        (0.55, 0.9, 0.78),
-    ];
+    let feather_layers: &[(f64, f64, f64)] = if refraction_enabled && !reduce_transparency {
+        &[(1.10, 2.2, 0.24), (0.55, 0.85, 0.72)]
+    } else {
+        &[
+            (1.80, 5.2, 0.22),
+            (1.20, 3.0, 0.34),
+            (0.75, 1.3, 0.52),
+            (0.55, 0.9, 0.78),
+        ]
+    };
 
-    for (inset, line_width, mult) in feather_layers {
+    for &(inset, line_width, mult) in feather_layers {
         if w <= inset * 2.0 + 2.0 || h <= inset * 2.0 + 2.0 {
             continue;
         }
@@ -2937,6 +3574,37 @@ fn draw_dock_edge_highlights(
         context.set_line_width(line_width);
         let _ = context.set_source(&grad);
         let _ = context.stroke();
+    }
+
+    // 3. En modo refracción claro, contorno exterior refractivo ultradelgado (~0.85px)
+    // para definir el borde del cristal incluso sobre ventanas completamente blancas.
+    if refraction_enabled && !reduce_transparency && !is_dark {
+        let inset = 0.45;
+        if w > inset * 2.0 + 2.0 && h > inset * 2.0 + 2.0 {
+            let inset_r_top = if r_top > 0.5 {
+                (r_top - inset).max(0.0)
+            } else {
+                0.0
+            };
+            let inset_r_bot = if r_bot > 0.5 {
+                (r_bot - inset).max(0.0)
+            } else {
+                0.0
+            };
+            squircle_path_with_top_bottom_radii(
+                context,
+                inset,
+                inset,
+                w - inset * 2.0,
+                h - inset * 2.0,
+                inset_r_top,
+                inset_r_bot,
+                exponent,
+            );
+            context.set_line_width(0.85);
+            context.set_source_rgba(0.0, 0.0, 0.0, 0.085);
+            let _ = context.stroke();
+        }
     }
 
     let _ = context.restore();
@@ -3581,6 +4249,9 @@ fn build_dock_ui(app: &Application) {
         .build();
 
     window.set_decorated(false);
+    DOCK_MAIN_WINDOW.with(|cell| {
+        *cell.borrow_mut() = Some(window.downgrade());
+    });
 
     // 1. Cargar configuración persistida desde dock.toml
     let dock_config = Rc::new(RefCell::new(DockConfig::load_or_create_default()));
@@ -3630,12 +4301,14 @@ fn build_dock_ui(app: &Application) {
 
     let (init_r_top, init_r_bot) = initial_cfg.dock_corner_radii();
     let dock_corner_radii = Rc::new(Cell::new((init_r_top as f64, init_r_bot as f64)));
+    let dock_refraction_enabled = Rc::new(Cell::new(initial_cfg.effective_refraction_enabled()));
     let highlights = DrawingArea::new();
     highlights.set_can_target(false);
     highlights.set_hexpand(true);
     highlights.set_vexpand(true);
     {
         let radii_draw = dock_corner_radii.clone();
+        let refract_draw = dock_refraction_enabled.clone();
         highlights.set_draw_func(move |_, context, width, height| {
             draw_dock_edge_highlights(
                 context,
@@ -3643,6 +4316,7 @@ fn build_dock_ui(app: &Application) {
                 height,
                 radii_draw.get(),
                 DOCK_CURRENT_POSITION.get(),
+                refract_draw.get(),
             );
         });
     }
@@ -3770,6 +4444,7 @@ fn build_dock_ui(app: &Application) {
         dock_highlights: highlights.clone(),
         trash_widget: trash_widget.clone(),
         dock_corner_radii,
+        dock_refraction_enabled,
     });
     apply_dock_layout_config(
         &layout_refs,
@@ -3778,6 +4453,141 @@ fn build_dock_ui(app: &Application) {
         false,
         false,
     );
+
+    // Controlador de teclado principal del Dock:
+    // 1) Si hay una pila de carpeta abierta (Cuadrícula/Lista/Abanico), le entrega la tecla en vivo.
+    // 2) Si el usuario activó el enfoque por teclado del Dock (Ctrl+F3), navega la barra completa.
+    {
+        let dock_key_ctrl = EventControllerKey::new();
+        dock_key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let content_k = dock_content.clone();
+        dock_key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            let stack_handler = DOCK_ACTIVE_STACK_KEY_HANDLER.with(|c| c.borrow().clone());
+            if let Some(handler) = stack_handler {
+                if handler(key, mods) {
+                    return glib::Propagation::Stop;
+                }
+            }
+            if !DOCK_KBD_NAV_ACTIVE.get() {
+                return glib::Propagation::Proceed;
+            }
+            let buttons = collect_dock_bar_buttons(&content_k);
+            if buttons.is_empty() {
+                exit_dock_keyboard_navigation(true);
+                return glib::Propagation::Stop;
+            }
+            let cur_idx = DOCK_KBD_FOCUSED_BUTTON.with(|cell| {
+                cell.borrow()
+                    .as_ref()
+                    .and_then(|w| w.upgrade())
+                    .and_then(|cur| buttons.iter().position(|b| *b == cur))
+            });
+            let pos = DOCK_CURRENT_POSITION.get();
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            let is_horizontal = pos == DockPosition::Bottom;
+
+            let move_delta = match key {
+                gdk::Key::Left if is_horizontal => Some(-1),
+                gdk::Key::Right if is_horizontal => Some(1),
+                gdk::Key::Up if !is_horizontal => Some(-1),
+                gdk::Key::Down if !is_horizontal => Some(1),
+                gdk::Key::Tab if !shift => Some(1),
+                gdk::Key::Tab if shift => Some(-1),
+                gdk::Key::ISO_Left_Tab => Some(-1),
+                _ => None,
+            };
+            if let Some(delta) = move_delta {
+                if let Some(next) = step_linear_index(cur_idx, buttons.len(), delta) {
+                    set_dock_kbd_focused_button(&buttons[next]);
+                }
+                return glib::Propagation::Stop;
+            }
+
+            let open_ctx_key = matches!(key, gdk::Key::Menu)
+                || (key == gdk::Key::F10 && shift)
+                || (key == gdk::Key::Up && pos == DockPosition::Bottom)
+                || (key == gdk::Key::Right && pos == DockPosition::Left)
+                || (key == gdk::Key::Left && pos == DockPosition::Right);
+            if open_ctx_key {
+                if let Some(btn) = cur_idx.and_then(|i| buttons.get(i)) {
+                    let _ = open_context_menu_for_button(btn);
+                }
+                return glib::Propagation::Stop;
+            }
+
+            match key {
+                gdk::Key::Home => {
+                    set_dock_kbd_focused_button(&buttons[0]);
+                    glib::Propagation::Stop
+                }
+                gdk::Key::End => {
+                    set_dock_kbd_focused_button(&buttons[buttons.len() - 1]);
+                    glib::Propagation::Stop
+                }
+                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
+                    if let Some(btn) = cur_idx.and_then(|i| buttons.get(i)) {
+                        let is_folder = btn.has_css_class("dock-folder-btn");
+                        if !is_folder {
+                            exit_dock_keyboard_navigation(false);
+                        } else {
+                            clear_dock_kbd_focus_visual();
+                            DOCK_KBD_NAV_ACTIVE.set(false);
+                        }
+                        btn.emit_clicked();
+                    }
+                    glib::Propagation::Stop
+                }
+                gdk::Key::Escape => {
+                    exit_dock_keyboard_navigation(true);
+                    glib::Propagation::Stop
+                }
+                _ => {
+                    // Salto rápido por teclado (type-ahead): escribir iniciales salta al icono
+                    if !mods.intersects(
+                        gdk::ModifierType::CONTROL_MASK
+                            | gdk::ModifierType::ALT_MASK
+                            | gdk::ModifierType::SUPER_MASK,
+                    ) {
+                        if let Some(ch) = key.to_unicode() {
+                            if !ch.is_control() && !ch.is_whitespace() {
+                                let query = DOCK_KBD_TYPEAHEAD.with(|cell| {
+                                    let mut buf = cell.borrow_mut();
+                                    let expired = buf
+                                        .1
+                                        .is_none_or(|t| t.elapsed() > Duration::from_millis(750));
+                                    if expired {
+                                        buf.0.clear();
+                                    }
+                                    buf.0.push(ch);
+                                    buf.1 = Some(Instant::now());
+                                    buf.0.clone()
+                                });
+                                let labels_owned: Vec<String> = buttons
+                                    .iter()
+                                    .map(lookup_dock_button_label)
+                                    .collect();
+                                let label_refs: Vec<&str> =
+                                    labels_owned.iter().map(String::as_str).collect();
+                                let start_after = if query.chars().count() == 1 {
+                                    cur_idx
+                                } else {
+                                    None
+                                };
+                                if let Some(found) =
+                                    find_typeahead_index(&label_refs, &query, start_after)
+                                {
+                                    set_dock_kbd_focused_button(&buttons[found]);
+                                    return glib::Propagation::Stop;
+                                }
+                            }
+                        }
+                    }
+                    glib::Propagation::Proceed
+                }
+            }
+        });
+        window.add_controller(dock_key_ctrl);
+    }
 
     // Ventana modal Overlay del Selector Visual de Aplicaciones (⌘Tab App Switcher HUD)
     let switcher_window = Window::builder()
@@ -3912,6 +4722,8 @@ fn build_dock_ui(app: &Application) {
         &dock_root,
         &dock_bar,
         &apps_box,
+        &recent_apps_revealer,
+        &recent_apps_box,
         &folders_box,
         &trash_widget,
         &trash_img,
@@ -4100,7 +4912,10 @@ fn build_dock_ui(app: &Application) {
             let apps_chk = apps_chk.clone();
             let ph_chk = ph_chk.clone();
             glib::timeout_add_local_once(Duration::from_millis(90), move || {
-                if hovered_chk.get() || DOCK_CONTEXT_MENU_OPEN.get() {
+                if hovered_chk.get()
+                    || DOCK_CONTEXT_MENU_OPEN.get()
+                    || DOCK_KBD_NAV_ACTIVE.get()
+                {
                     return;
                 }
                 hide_active_hover_tooltip();
@@ -4350,8 +5165,8 @@ fn build_dock_ui(app: &Application) {
     let leave_gen_leave = leave_gen.clone();
     motion_controller.connect_leave(move |_| {
         hovered_leave.set(false);
-        if DOCK_CONTEXT_MENU_OPEN.get() {
-            // Mantener el zoom congelado mientras el menú contextual esté abierto.
+        if DOCK_CONTEXT_MENU_OPEN.get() || DOCK_KBD_NAV_ACTIVE.get() {
+            // Mantener el zoom congelado mientras el menú contextual o la navegación por teclado esté abierta.
             return;
         }
         let expected_gen = leave_gen_leave.get().wrapping_add(1);
@@ -4373,7 +5188,11 @@ fn build_dock_ui(app: &Application) {
         let min_l = min_cache_leave.clone();
         let content_l = dock_content_leave.clone();
         glib::timeout_add_local_once(Duration::from_millis(65), move || {
-            if hovered_chk.get() || gen_chk.get() != expected_gen || DOCK_CONTEXT_MENU_OPEN.get() {
+            if hovered_chk.get()
+                || gen_chk.get() != expected_gen
+                || DOCK_CONTEXT_MENU_OPEN.get()
+                || DOCK_KBD_NAV_ACTIVE.get()
+            {
                 return;
             }
             hide_active_hover_tooltip();
@@ -4626,6 +5445,18 @@ fn build_dock_ui(app: &Application) {
                 }
                 IpcMessage::DismissDockFolderPopup => {
                     folders::close_open_folder_stack_animated();
+                    if DOCK_KBD_NAV_ACTIVE.get() {
+                        exit_dock_keyboard_navigation(false);
+                    }
+                }
+                IpcMessage::FocusDock => {
+                    let cfg = cfg_ipc.borrow();
+                    if cfg.auto_hide {
+                        auto_hide_ipc.set(true);
+                        set_dock_auto_hide_visibility(&layout_ipc, &cfg, true);
+                    }
+                    drop(cfg);
+                    enter_dock_keyboard_navigation(&dock_content_ipc);
                 }
                 IpcMessage::UnpinAppFromDock { name } => {
                     info!("📌 IPC UnpinAppFromDock recibido para: {}", name);
@@ -4658,6 +5489,9 @@ fn build_dock_ui(app: &Application) {
                         layout_ipc
                             .dock_corner_radii
                             .set((r_top as f64, r_bot as f64));
+                        layout_ipc
+                            .dock_refraction_enabled
+                            .set(new_cfg.effective_refraction_enabled());
                         apply_dock_scale_css(&new_cfg);
                         *cfg_ipc.borrow_mut() = new_cfg;
                         layout_ipc.dock_highlights.queue_draw();
@@ -5305,6 +6139,8 @@ fn attach_dock_drop_target(
     dock_root: &GtkBox,
     dock_bar: &Overlay,
     apps_box: &GtkBox,
+    recent_apps_revealer: &gtk4::Revealer,
+    recent_apps_box: &GtkBox,
     folders_box: &GtkBox,
     trash_widget: &GtkBox,
     trash_img: &Image,
@@ -5319,19 +6155,25 @@ fn attach_dock_drop_target(
     );
     drop_target.set_propagation_phase(gtk4::PropagationPhase::Capture);
     drop_target.set_preload(true);
+    let hovered_drop_btn: Rc<RefCell<Option<glib::WeakRef<Button>>>> =
+        Rc::new(RefCell::new(None));
 
     let update_hover = {
         let window = window.clone();
         let dock_root = dock_root.clone();
         let dock_bar = dock_bar.clone();
         let apps_box = apps_box.clone();
+        let recent_apps_revealer = recent_apps_revealer.clone();
+        let recent_apps_box = recent_apps_box.clone();
         let folders_box = folders_box.clone();
         let trash_widget = trash_widget.clone();
         let dock_config = dock_config.clone();
         let drop_placeholder = drop_placeholder.clone();
         let folder_drop_placeholder = folder_drop_placeholder.clone();
+        let hovered_drop_btn = hovered_drop_btn.clone();
         move |target: &gtk4::DropTarget, x: f64, y: f64| -> gdk::DragAction {
             if is_point_over_trash(&dock_root, &trash_widget, x, y) {
+                set_hovered_drop_button(&hovered_drop_btn, None);
                 clear_dock_drop_placeholder(&apps_box, &drop_placeholder);
                 clear_dock_drop_placeholder(&folders_box, &folder_drop_placeholder);
                 folders_box.set_visible(!dock_config.borrow().folders.is_empty());
@@ -5341,10 +6183,48 @@ fn attach_dock_drop_target(
                     return gdk::DragAction::empty();
                 }
                 trash_widget.add_css_class("dock-trash-drop-hover");
-                return gdk::DragAction::MOVE;
+                return preferred_move_or_copy_action(target);
             }
 
             trash_widget.remove_css_class("dock-trash-drop-hover");
+
+            if let Some(btn) = find_dock_button_at_point(
+                &dock_root,
+                &apps_box,
+                &recent_apps_revealer,
+                &recent_apps_box,
+                &folders_box,
+                &trash_widget,
+                x,
+                y,
+                DOCK_CURRENT_POSITION.get(),
+                0.0,
+            ) {
+                if let Some(target_kind) = lookup_dock_button_drop_target(&btn) {
+                    match target_kind {
+                        DockButtonDropTarget::App(_) => {
+                            if drop_is_all_desktop_files(target) != Some(true) {
+                                clear_dock_drop_placeholder(&apps_box, &drop_placeholder);
+                                clear_dock_drop_placeholder(&folders_box, &folder_drop_placeholder);
+                                folders_box.set_visible(!dock_config.borrow().folders.is_empty());
+                                set_hovered_drop_button(&hovered_drop_btn, Some(&btn));
+                                queue_dock_resize(&window, &dock_root, &dock_bar);
+                                return preferred_copy_or_move_action(target);
+                            }
+                        }
+                        DockButtonDropTarget::Folder { .. } => {
+                            clear_dock_drop_placeholder(&apps_box, &drop_placeholder);
+                            clear_dock_drop_placeholder(&folders_box, &folder_drop_placeholder);
+                            folders_box.set_visible(!dock_config.borrow().folders.is_empty());
+                            set_hovered_drop_button(&hovered_drop_btn, Some(&btn));
+                            queue_dock_resize(&window, &dock_root, &dock_bar);
+                            return preferred_move_or_copy_action(target);
+                        }
+                    }
+                }
+            }
+
+            set_hovered_drop_button(&hovered_drop_btn, None);
 
             let has_desktop = drop_has_desktop_file(target);
             let has_folder = folders::drop_has_folder(target);
@@ -5372,23 +6252,29 @@ fn attach_dock_drop_target(
                     local_coord,
                 );
                 queue_dock_resize(&window, &dock_root, &dock_bar);
-                return gdk::DragAction::COPY;
+                return preferred_copy_or_move_action(target);
             }
 
             clear_dock_drop_placeholder(&folders_box, &folder_drop_placeholder);
             folders_box.set_visible(!dock_config.borrow().folders.is_empty());
 
-            if has_desktop == Some(false) {
-                clear_dock_drop_placeholder(&apps_box, &drop_placeholder);
+            if has_desktop == Some(true) {
+                let local_x = dock_root
+                    .compute_point(&apps_box, &gtk4::graphene::Point::new(x as f32, y as f32))
+                    .map(|p| p.x() as f64);
+                update_dock_drop_placeholder(&apps_box, &drop_placeholder, &dock_config, local_x);
                 queue_dock_resize(&window, &dock_root, &dock_bar);
-                return gdk::DragAction::empty();
+                return preferred_copy_or_move_action(target);
             }
-            let local_x = dock_root
-                .compute_point(&apps_box, &gtk4::graphene::Point::new(x as f32, y as f32))
-                .map(|p| p.x() as f64);
-            update_dock_drop_placeholder(&apps_box, &drop_placeholder, &dock_config, local_x);
+
+            clear_dock_drop_placeholder(&apps_box, &drop_placeholder);
             queue_dock_resize(&window, &dock_root, &dock_bar);
-            gdk::DragAction::COPY
+            if has_desktop.is_none() {
+                // Preload aún en curso: aceptar sin mostrar placeholder prematuro ni rechazar.
+                preferred_copy_or_move_action(target)
+            } else {
+                gdk::DragAction::empty()
+            }
         }
     };
 
@@ -5410,7 +6296,9 @@ fn attach_dock_drop_target(
     let cfg_leave = dock_config.clone();
     let placeholder_leave = drop_placeholder.clone();
     let folder_placeholder_leave = folder_drop_placeholder.clone();
+    let hovered_drop_btn_leave = hovered_drop_btn.clone();
     drop_target.connect_leave(move |_| {
+        set_hovered_drop_button(&hovered_drop_btn_leave, None);
         trash_widget_leave.remove_css_class("dock-trash-drop-hover");
         clear_dock_drop_placeholder(&apps_box_leave, &placeholder_leave);
         clear_dock_drop_placeholder(&folders_box_leave, &folder_placeholder_leave);
@@ -5420,6 +6308,8 @@ fn attach_dock_drop_target(
 
     let dock_root_drop = dock_root.clone();
     let apps_box_drop = apps_box.clone();
+    let recent_rev_drop = recent_apps_revealer.clone();
+    let recent_box_drop = recent_apps_box.clone();
     let folders_box_drop = folders_box.clone();
     let trash_widget_drop = trash_widget.clone();
     let trash_img_drop = trash_img.clone();
@@ -5427,7 +6317,9 @@ fn attach_dock_drop_target(
     let placeholder_drop = drop_placeholder.clone();
     let folder_placeholder_drop = folder_drop_placeholder.clone();
     let on_refresh_drop = on_refresh.clone();
-    drop_target.connect_drop(move |_, value, x, y| {
+    let hovered_drop_btn_drop = hovered_drop_btn;
+    drop_target.connect_drop(move |target, value, x, y| {
+        set_hovered_drop_button(&hovered_drop_btn_drop, None);
         trash_widget_drop.remove_css_class("dock-trash-drop-hover");
         clear_dock_drop_placeholder(&apps_box_drop, &placeholder_drop);
         clear_dock_drop_placeholder(&folders_box_drop, &folder_placeholder_drop);
@@ -5453,6 +6345,63 @@ fn attach_dock_drop_target(
                 return true;
             }
             return false;
+        }
+
+        if let Some(btn) = find_dock_button_at_point(
+            &dock_root_drop,
+            &apps_box_drop,
+            &recent_rev_drop,
+            &recent_box_drop,
+            &folders_box_drop,
+            &trash_widget_drop,
+            x,
+            y,
+            DOCK_CURRENT_POSITION.get(),
+            0.0,
+        ) {
+            if let Some(target_kind) = lookup_dock_button_drop_target(&btn) {
+                let paths: Vec<PathBuf> = file_list
+                    .files()
+                    .into_iter()
+                    .filter_map(|f| f.path())
+                    .collect();
+                match target_kind {
+                    DockButtonDropTarget::App(app_cfg) => {
+                        if should_app_icon_accept_dropped_paths(&paths) {
+                            folders_box_drop.set_visible(!cfg_drop.borrow().folders.is_empty());
+                            return open_files_with_dock_app(&app_cfg, &paths);
+                        }
+                    }
+                    DockButtonDropTarget::Folder {
+                        dest_dir,
+                        on_transferred,
+                    } => {
+                        folders_box_drop.set_visible(!cfg_drop.borrow().folders.is_empty());
+                        if paths.is_empty() {
+                            return false;
+                        }
+                        let copy_only = target
+                            .current_drop()
+                            .is_some_and(|d| d.actions() == gdk::DragAction::COPY);
+                        let moved = folders::transfer_dropped_paths_into_folder(
+                            &paths,
+                            &dest_dir,
+                            copy_only,
+                        );
+                        if moved > 0 {
+                            info!(
+                                "📂 {} elemento(s) {} en carpeta del Dock: {}",
+                                moved,
+                                if copy_only { "copiados" } else { "movidos" },
+                                dest_dir.display()
+                            );
+                            on_transferred();
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+            }
         }
 
         let apps = extract_dropped_desktop_apps(&file_list);
@@ -7681,7 +8630,8 @@ fn make_dock_menu_button_with_gutter(
         }
         let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
         let active = flags.contains(gtk4::StateFlags::ACTIVE);
-        if !hovered && !active {
+        let kbd_selected = b.has_css_class("dock-menu-kbd-selected");
+        if !hovered && !active && !kbd_selected {
             return;
         }
         let _ = cr.save();
@@ -7742,7 +8692,8 @@ fn attach_squircle_menu_hover_for_folder(btn: &Button) {
         }
         let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
         let active = flags.contains(gtk4::StateFlags::ACTIVE);
-        if !hovered && !active {
+        let kbd_selected = b.has_css_class("dock-menu-kbd-selected");
+        if !hovered && !active && !kbd_selected {
             return;
         }
         let _ = cr.save();
@@ -8089,12 +9040,17 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
     popover.set_child(Some(&popover_surface));
     popover.set_parent(&btn);
     apply_dock_popover_body_input_region(&popover);
+    attach_dock_menu_keyboard_nav(&popover, &menu_box);
     let btn_show = btn.clone();
     let surf_show = popover_surface.clone();
+    let menu_box_show = menu_box.clone();
     popover.connect_show(move |_| {
         DOCK_CONTEXT_MENU_OPEN.set(true);
         hide_active_hover_tooltip();
         btn_show.add_css_class("dock-menu-open");
+        if DOCK_KBD_NAV_ACTIVE.get() {
+            focus_first_item_in_menu_box(&menu_box_show);
+        }
         let surf_idle = surf_show.clone();
         glib::idle_add_local_once(move || {
             queue_dock_icon_backgrounds(surf_idle.upcast_ref());
@@ -8302,6 +9258,7 @@ fn attach_dock_separator_context_menu(
     popover.set_child(Some(&popover_surface));
     popover.set_parent(sep_hit);
     apply_dock_popover_body_input_region(&popover);
+    attach_dock_menu_keyboard_nav(&popover, &menu_box);
 
     let active_submenus: Rc<RefCell<Vec<Popover>>> = Rc::new(RefCell::new(Vec::new()));
 
@@ -8439,6 +9396,7 @@ fn attach_dock_separator_context_menu(
             pos_sub.set_child(Some(&pos_sub_surf));
             pos_sub.set_parent(&pos_btn);
             apply_dock_popover_input_region(&pos_sub, POPOVER_SUBMENU_SHADOW_GUTTER, 0);
+            register_dock_submenu_for_trigger(&pos_btn, &pos_sub, &pos_sub_box);
             subs_c.borrow_mut().push(pos_sub.clone());
             {
                 let open_pos_sub = {
@@ -8492,6 +9450,7 @@ fn attach_dock_separator_context_menu(
             min_sub.set_child(Some(&min_sub_surf));
             min_sub.set_parent(&min_btn);
             apply_dock_popover_input_region(&min_sub, POPOVER_SUBMENU_SHADOW_GUTTER, 0);
+            register_dock_submenu_for_trigger(&min_btn, &min_sub, &min_sub_box);
             subs_c.borrow_mut().push(min_sub.clone());
             {
                 let open_min_sub = {
@@ -8612,18 +9571,40 @@ fn should_app_icon_accept_dropped_paths(paths: &[PathBuf]) -> bool {
     !all_desktop
 }
 
+fn build_open_file_args_for_command(cmd: &str, paths: &[PathBuf]) -> Vec<String> {
+    let parts = split_command_args(cmd);
+    let base_exe = parts
+        .first()
+        .and_then(|exe| Path::new(exe).file_name().and_then(|n| n.to_str()))
+        .unwrap_or("");
+    if base_exe.eq_ignore_ascii_case("ptyxis") {
+        if let Some(first) = paths.first() {
+            let dir = if first.is_dir() {
+                Some(first.as_path())
+            } else {
+                first.parent().filter(|p| !p.as_os_str().is_empty())
+            };
+            if let Some(dir) = dir {
+                return vec!["-d".to_string(), dir.to_string_lossy().into_owned()];
+            }
+        }
+        return Vec::new();
+    }
+    paths
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
 fn open_files_with_dock_app(app_cfg: &DockAppConfig, paths: &[PathBuf]) -> bool {
     if !should_app_icon_accept_dropped_paths(paths) {
         return false;
     }
-    let string_args: Vec<String> = paths
-        .iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
+    let string_args = build_open_file_args_for_command(&app_cfg.command, paths);
     let arg_refs: Vec<&str> = string_args.iter().map(String::as_str).collect();
     info!(
         "📂 Abriendo {} archivo(s) con {} (`{}`)",
-        arg_refs.len(),
+        paths.len(),
         app_cfg.name,
         app_cfg.command
     );
@@ -9245,6 +10226,7 @@ fn populate_dock_app_menu_box(
     options_sub.set_child(Some(&options_sub_surf));
     options_sub.set_parent(&options_btn);
     apply_dock_popover_input_region(&options_sub, POPOVER_SUBMENU_SHADOW_GUTTER, 0);
+    register_dock_submenu_for_trigger(&options_btn, &options_sub, &options_box);
     active_submenus.borrow_mut().push(options_sub.clone());
     {
         let open_opt_sub = {
@@ -9560,12 +10542,17 @@ fn create_dock_item(
     popover.set_child(Some(&popover_surface));
     popover.set_parent(&btn);
     apply_dock_popover_body_input_region(&popover);
+    attach_dock_menu_keyboard_nav(&popover, &menu_box);
     let btn_show = btn.clone();
     let surf_show = popover_surface.clone();
+    let menu_box_show = menu_box.clone();
     popover.connect_show(move |_| {
         DOCK_CONTEXT_MENU_OPEN.set(true);
         hide_active_hover_tooltip();
         btn_show.add_css_class("dock-menu-open");
+        if DOCK_KBD_NAV_ACTIVE.get() {
+            focus_first_item_in_menu_box(&menu_box_show);
+        }
         let surf_idle = surf_show.clone();
         glib::idle_add_local_once(move || {
             queue_dock_icon_backgrounds(surf_idle.upcast_ref());
@@ -9642,49 +10629,9 @@ fn create_dock_item(
     };
     register_dock_context_menu_opener(&btn, open_app_menu.clone());
 
-    // DropTarget sobre el icono de la app: arrastrar archivos/carpetas los abre con esta app
+    // Registrar el destino de drop del botón de la app para el despacho centralizado en dock_root
     // (los lanzadores `.desktop` se dejan pasar al DropTarget de la barra para anclar apps).
-    {
-        let drop_target = gtk4::DropTarget::new(
-            gdk::FileList::static_type(),
-            gdk::DragAction::COPY | gdk::DragAction::MOVE,
-        );
-        drop_target.set_preload(true);
-        let btn_enter = btn.clone();
-        drop_target.connect_enter(move |target, _, _| {
-            if let Some(val) = target.value() {
-                if let Ok(list) = val.get::<gdk::FileList>() {
-                    let paths: Vec<PathBuf> =
-                        list.files().into_iter().filter_map(|f| f.path()).collect();
-                    if !should_app_icon_accept_dropped_paths(&paths) {
-                        btn_enter.remove_css_class("dock-item-drop-hover");
-                        return gdk::DragAction::empty();
-                    }
-                }
-            }
-            btn_enter.add_css_class("dock-item-drop-hover");
-            gdk::DragAction::COPY
-        });
-        let btn_leave = btn.clone();
-        drop_target.connect_leave(move |_| {
-            btn_leave.remove_css_class("dock-item-drop-hover");
-        });
-        let btn_drop = btn.clone();
-        let app_drop = app_cfg_menu;
-        drop_target.connect_drop(move |_, value, _, _| {
-            btn_drop.remove_css_class("dock-item-drop-hover");
-            let Ok(file_list) = value.get::<gdk::FileList>() else {
-                return false;
-            };
-            let paths: Vec<PathBuf> = file_list
-                .files()
-                .into_iter()
-                .filter_map(|f| f.path())
-                .collect();
-            open_files_with_dock_app(&app_drop, &paths)
-        });
-        btn.add_controller(drop_target);
-    }
+    register_dock_button_drop_target(&btn, DockButtonDropTarget::App(app_cfg_menu));
 
     let right_click = GestureClick::new();
     right_click.set_button(3); // Clic derecho
@@ -9730,7 +10677,12 @@ fn spawn_dock_app(name: &str, cmd: &str, extra_args: &[&str]) {
             .filter(|p| p.exists())
             .unwrap_or_else(|| std::path::PathBuf::from(target_exe));
         let mut command = Command::new(&resolved_exe);
-        command.args(args).args(extra_args);
+        let filtered_args: Vec<&str> = args
+            .iter()
+            .map(String::as_str)
+            .filter(|arg| !matches!(*arg, "%u" | "%U" | "%f" | "%F"))
+            .collect();
+        command.args(filtered_args).args(extra_args);
         malus_de_common::config::apply_isolated_environment(&mut command);
         if let Some(orig_exe) = wrapped_target_bin {
             command.env("MALUS_IDE_BIN", orig_exe);
@@ -10108,6 +11060,47 @@ mod tests {
     }
 
     #[test]
+    fn dock_popover_css_clears_grid_item_hover_background() {
+        assert!(DOCK_POPOVER_CSS.contains("popover.malus-popover-menu button.dock-stack-grid-item:hover:not(:disabled)"));
+        assert!(DOCK_POPOVER_CSS.contains("popover.malus-popover-menu button.dock-stack-grid-item.flat:hover:not(:disabled)"));
+        assert!(DOCK_POPOVER_CSS.contains("background-color: transparent;"));
+        assert!(DOCK_POPOVER_CSS.contains("dock-stack-grid-kbd-selected"));
+        assert!(DOCK_POPOVER_CSS.contains("dock-stack-list-kbd-selected"));
+    }
+
+    #[test]
+    fn dock_keyboard_linear_and_grid_navigation_helpers_wrap_cleanly() {
+        assert_eq!(step_linear_index(None, 0, 1), None);
+        assert_eq!(step_linear_index(None, 5, 1), Some(0));
+        assert_eq!(step_linear_index(None, 5, -1), Some(4));
+        assert_eq!(step_linear_index(Some(4), 5, 1), Some(0));
+        assert_eq!(step_linear_index(Some(0), 5, -1), Some(4));
+
+        // Cuadrícula de 10 elementos en 4 columnas (filas: 0..3, 4..7, 8..9)
+        assert_eq!(step_grid_index(None, 10, 4, 1, 0), Some(0));
+        assert_eq!(step_grid_index(Some(1), 10, 4, 0, 1), Some(5));
+        assert_eq!(step_grid_index(Some(5), 10, 4, 0, 1), Some(9));
+        // Bajar desde columna 3 de fila 1 (idx=7) hacia fila incompleta (8..9) aterriza en el último (9)
+        assert_eq!(step_grid_index(Some(7), 10, 4, 0, 1), Some(9));
+        // Bajar desde la última fila envuelve a la primera fila manteniendo la columna
+        assert_eq!(step_grid_index(Some(9), 10, 4, 0, 1), Some(1));
+        // Subir desde la primera fila envuelve hacia abajo manteniendo la columna cuando existe
+        assert_eq!(step_grid_index(Some(1), 10, 4, 0, -1), Some(9));
+        assert_eq!(step_grid_index(Some(3), 10, 4, 0, -1), Some(7));
+    }
+
+    #[test]
+    fn dock_keyboard_typeahead_prefers_prefix_and_cycles_single_letter() {
+        let labels = ["Branches", "Brave Origin", "Descargas", "Terminal", "Papelera"];
+        assert_eq!(find_typeahead_index(&labels, "b", None), Some(0));
+        assert_eq!(find_typeahead_index(&labels, "b", Some(0)), Some(1));
+        assert_eq!(find_typeahead_index(&labels, "bra", None), Some(0));
+        assert_eq!(find_typeahead_index(&labels, "brav", None), Some(1));
+        assert_eq!(find_typeahead_index(&labels, "origin", None), Some(1));
+        assert_eq!(find_typeahead_index(&labels, "zzz", None), None);
+    }
+
+    #[test]
     fn extract_trashable_paths_filters_root_home_and_trash_and_keeps_regular_files() {
         let temp_dir = std::env::temp_dir().join("malus_dock_trash_extract_test");
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -10437,6 +11430,65 @@ mod tests {
             PathBuf::from("/usr/share/applications/foo.desktop"),
             PathBuf::from("/home/cristian/nota.txt"),
         ]));
+    }
+
+    #[test]
+    fn build_open_file_args_adapts_terminal_and_regular_apps() {
+        let dir = std::env::temp_dir().join(format!(
+            "malus_dock_open_args_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_a = dir.join("uno.txt");
+        let file_b = dir.join("dos.md");
+        std::fs::write(&file_a, b"a").unwrap();
+        std::fs::write(&file_b, b"b").unwrap();
+
+        assert_eq!(
+            build_open_file_args_for_command(
+                "/usr/share/code/code",
+                &[file_a.clone(), file_b.clone()]
+            ),
+            vec![
+                file_a.to_string_lossy().into_owned(),
+                file_b.to_string_lossy().into_owned()
+            ]
+        );
+        assert_eq!(
+            build_open_file_args_for_command("ptyxis -s", std::slice::from_ref(&dir)),
+            vec!["-d".to_string(), dir.to_string_lossy().into_owned()]
+        );
+        assert_eq!(
+            build_open_file_args_for_command("ptyxis -s", std::slice::from_ref(&file_a)),
+            vec!["-d".to_string(), dir.to_string_lossy().into_owned()]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn choose_drag_action_respects_preference_and_source_capabilities() {
+        assert_eq!(
+            choose_drag_action(gdk::DragAction::COPY | gdk::DragAction::MOVE, false),
+            gdk::DragAction::COPY
+        );
+        assert_eq!(
+            choose_drag_action(gdk::DragAction::COPY | gdk::DragAction::MOVE, true),
+            gdk::DragAction::MOVE
+        );
+        assert_eq!(
+            choose_drag_action(gdk::DragAction::MOVE, false),
+            gdk::DragAction::MOVE
+        );
+        assert_eq!(
+            choose_drag_action(gdk::DragAction::COPY, true),
+            gdk::DragAction::COPY
+        );
+        assert_eq!(
+            choose_drag_action(gdk::DragAction::LINK, false),
+            gdk::DragAction::LINK
+        );
     }
 
     #[test]

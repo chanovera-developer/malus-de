@@ -231,6 +231,10 @@ pub enum IpcMessage {
     DockFolderPopupClosing { duration_ms: u32 },
     /// Solicitud del compositor al Dock para cerrar con animación la burbuja de carpeta abierta
     DismissDockFolderPopup,
+    /// Solicitud del compositor para enfocar la barra del Dock en modo navegación por teclado (Ctrl+F3)
+    FocusDock,
+    /// Notificación del Dock al compositor para devolver el foco de teclado a la ventana anterior
+    ReleaseDockKeyboardFocus,
     /// Notificación de estado de borde/hover del compositor para auto-hide del Dock
     DockAutoHideEdge { active: bool },
     /// Notificación o solicitud de recarga de configuración del Dock (dock.toml)

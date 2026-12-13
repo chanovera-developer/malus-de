@@ -58,6 +58,6 @@
 
 ## 3. Notas de pulido adicionales (deseables para Beta / Post-Beta)
 - [x] Menú contextual en el separador del Dock (accesos rápidos a Ampliación, Ocultar automáticamente, Posición en pantalla sincronizada con Ajustes, Minimizar usando y Configuración del Dock…). *(completado 2026-12-06)*
+- [x] Ocultado inteligente (*dodge windows*) y navegación completa por teclado en la barra del Dock (`Ctrl+F3`), pilas (`Cuadrícula`, `Lista`, `Abanico`) y menús contextuales + submenús (`↑/↓/←/→/Tab/Home/End/Enter/Espacio/Backspace/Esc` y salto por iniciales *type-ahead*). *(completado 2026-12-12)*
 - [ ] Soporte multimonitor dinámico (seguir al puntero en borde de pantallas secundarias).
 - [ ] Adaptación de la animación GPU de pilas (`dock_stack_anim_state` en `crates/compositor/src/backend/drm.rs`) en posiciones `Left` y `Right`.
-- [ ] Ocultado inteligente (*dodge windows*) y navegación completa por teclado en pilas/menús.

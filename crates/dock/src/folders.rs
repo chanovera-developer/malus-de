@@ -13,11 +13,12 @@ use malus_de_common::config::{
 };
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::info;
 
@@ -39,6 +40,8 @@ pub(crate) fn close_open_folder_stack_animated() {
 const MAX_STACK_PREVIEW_ITEMS: usize = 3;
 const MAX_BUBBLE_ENTRIES: usize = 120;
 const MAX_FAN_ENTRIES: usize = 9;
+const MAX_THUMB_CACHE_ENTRIES: usize = 384;
+const PREWARM_THUMB_LIMIT: usize = 36;
 const GRID_THUMB_W: i32 = 82;
 const GRID_THUMB_H: i32 = 66;
 const LIST_THUMB_PX: i32 = 16;
@@ -303,20 +306,384 @@ pub(crate) fn resolve_effective_view(
     }
 }
 
+type ThumbCacheKey = (PathBuf, u64, i32);
+
+struct DecodedThumbBytes {
+    pixels: Vec<u8>,
+    has_alpha: bool,
+    bits_per_sample: i32,
+    width: i32,
+    height: i32,
+    rowstride: i32,
+}
+
+impl DecodedThumbBytes {
+    fn into_pixbuf(self) -> gdk_pixbuf::Pixbuf {
+        gdk_pixbuf::Pixbuf::from_bytes(
+            &glib::Bytes::from_owned(self.pixels),
+            gdk_pixbuf::Colorspace::Rgb,
+            self.has_alpha,
+            self.bits_per_sample,
+            self.width,
+            self.height,
+            self.rowstride,
+        )
+    }
+}
+
+fn decode_thumb_bytes(path: &Path, target_px: i32) -> Option<DecodedThumbBytes> {
+    let pb =
+        gdk_pixbuf::Pixbuf::from_file_at_scale(path, target_px * 2, target_px * 2, true).ok()?;
+    if pb.colorspace() != gdk_pixbuf::Colorspace::Rgb {
+        return None;
+    }
+    let bytes = pb.read_pixel_bytes();
+    Some(DecodedThumbBytes {
+        pixels: bytes.as_ref().to_vec(),
+        has_alpha: pb.has_alpha(),
+        bits_per_sample: pb.bits_per_sample(),
+        width: pb.width(),
+        height: pb.height(),
+        rowstride: pb.rowstride(),
+    })
+}
+
+fn thumb_target_px_for_view(view: DockFolderViewAs) -> i32 {
+    match view {
+        DockFolderViewAs::List => LIST_THUMB_PX,
+        DockFolderViewAs::Fan => FAN_THUMB_W,
+        DockFolderViewAs::Grid | DockFolderViewAs::Automatic => GRID_THUMB_W,
+    }
+}
+
+struct BoundedThumbCache<T> {
+    entries: HashMap<ThumbCacheKey, (u64, T)>,
+    tick: u64,
+    max_entries: usize,
+}
+
+impl<T: Clone> BoundedThumbCache<T> {
+    fn new(max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            tick: 0,
+            max_entries,
+        }
+    }
+
+    fn get(&mut self, key: &ThumbCacheKey) -> Option<T> {
+        self.tick = self.tick.wrapping_add(1);
+        let now = self.tick;
+        if let Some((last_used, value)) = self.entries.get_mut(key) {
+            *last_used = now;
+            return Some(value.clone());
+        }
+        None
+    }
+
+    fn insert(&mut self, key: ThumbCacheKey, value: T) {
+        self.tick = self.tick.wrapping_add(1);
+        let now = self.tick;
+        self.entries.insert(key, (now, value));
+        if self.entries.len() > self.max_entries {
+            let evict_count = (self.max_entries / 4).max(1);
+            let mut order: Vec<(u64, ThumbCacheKey)> = self
+                .entries
+                .iter()
+                .map(|(k, (t, _))| (*t, k.clone()))
+                .collect();
+            order.sort_unstable_by_key(|(t, _)| *t);
+            for (_, old_key) in order.into_iter().take(evict_count) {
+                self.entries.remove(&old_key);
+            }
+        }
+    }
+}
+
+enum ThumbWorkerTask {
+    Decode {
+        key: ThumbCacheKey,
+        generation: u64,
+    },
+    PrewarmDir {
+        dir: PathBuf,
+        sort_by: DockFolderSortBy,
+        view_as: DockFolderViewAs,
+        limit: usize,
+    },
+}
+
+struct ThumbWorkerQueue {
+    high: VecDeque<ThumbWorkerTask>,
+    low: VecDeque<ThumbWorkerTask>,
+    high_keys: HashSet<ThumbCacheKey>,
+    low_keys: HashSet<ThumbCacheKey>,
+}
+
+struct ThumbDecodedMessage {
+    key: ThumbCacheKey,
+    decoded: Option<DecodedThumbBytes>,
+}
+
+struct ThumbWorker {
+    queue: Arc<(Mutex<ThumbWorkerQueue>, Condvar)>,
+    active_gen: Arc<AtomicU64>,
+}
+
+static THUMB_WORKER: OnceLock<ThumbWorker> = OnceLock::new();
+
+type ThumbReadyCallback = Box<dyn FnOnce(Option<gdk_pixbuf::Pixbuf>)>;
+
 thread_local! {
-    static STACK_THUMB_CACHE: RefCell<HashMap<(PathBuf, u64, i32), Option<gdk::Texture>>> =
+    static STACK_THUMB_CACHE: RefCell<BoundedThumbCache<Option<gdk::Texture>>> =
+        RefCell::new(BoundedThumbCache::new(MAX_THUMB_CACHE_ENTRIES));
+    static STACK_PIXBUF_CACHE: RefCell<BoundedThumbCache<Option<gdk_pixbuf::Pixbuf>>> =
+        RefCell::new(BoundedThumbCache::new(MAX_THUMB_CACHE_ENTRIES));
+    static FAN_ICON_PIXBUF_CACHE: RefCell<HashMap<(String, i32), Option<gdk_pixbuf::Pixbuf>>> =
         RefCell::new(HashMap::new());
-    static STACK_PIXBUF_CACHE: RefCell<HashMap<(PathBuf, u64, i32), Option<gdk_pixbuf::Pixbuf>>> =
+    static PENDING_THUMB_CALLBACKS: RefCell<HashMap<ThumbCacheKey, Vec<(u64, ThumbReadyCallback)>>> =
         RefCell::new(HashMap::new());
 }
 
-fn invalidate_folder_thumb_caches(dir: &Path) {
-    STACK_THUMB_CACHE.with(|c| {
-        c.borrow_mut().retain(|(path, _, _), _| !path.starts_with(dir));
+fn ensure_thumb_worker() -> &'static ThumbWorker {
+    THUMB_WORKER.get_or_init(|| {
+        let queue = Arc::new((
+            Mutex::new(ThumbWorkerQueue {
+                high: VecDeque::new(),
+                low: VecDeque::new(),
+                high_keys: HashSet::new(),
+                low_keys: HashSet::new(),
+            }),
+            Condvar::new(),
+        ));
+        let active_gen = Arc::new(AtomicU64::new(1));
+        let (tx, rx) = async_channel::unbounded::<ThumbDecodedMessage>();
+
+        // Bucle en el hilo principal de GTK que integra cada miniatura decodificada en la caché
+        // y notifica en el acto a los widgets visibles que la esperaban.
+        glib::spawn_future_local(async move {
+            while let Ok(msg) = rx.recv().await {
+                let pb = msg.decoded.map(DecodedThumbBytes::into_pixbuf);
+                STACK_PIXBUF_CACHE.with(|c| {
+                    c.borrow_mut().insert(msg.key.clone(), pb.clone());
+                });
+                let callbacks = PENDING_THUMB_CALLBACKS
+                    .with(|pending| pending.borrow_mut().remove(&msg.key));
+                if let Some(cbs) = callbacks {
+                    for (_, cb) in cbs {
+                        cb(pb.clone());
+                    }
+                }
+            }
+        });
+
+        let queue_bg = queue.clone();
+        let gen_bg = active_gen.clone();
+        let _ = std::thread::Builder::new()
+            .name("dock-thumb-worker".to_string())
+            .spawn(move || {
+                let mut prewarmed_keys: HashSet<ThumbCacheKey> = HashSet::new();
+                loop {
+                    let next_task = {
+                        let (lock, cvar) = &*queue_bg;
+                        let mut q = match lock.lock() {
+                            Ok(guard) => guard,
+                            Err(_) => return,
+                        };
+                        while q.high.is_empty() && q.low.is_empty() {
+                            q = match cvar.wait(q) {
+                                Ok(guard) => guard,
+                                Err(_) => return,
+                            };
+                        }
+                        if let Some(task) = q.high.pop_front() {
+                            if let ThumbWorkerTask::Decode { ref key, .. } = task {
+                                q.high_keys.remove(key);
+                            }
+                            task
+                        } else if let Some(task) = q.low.pop_front() {
+                            if let ThumbWorkerTask::Decode { ref key, .. } = task {
+                                q.low_keys.remove(key);
+                            }
+                            task
+                        } else {
+                            continue;
+                        }
+                    };
+
+                    match next_task {
+                        ThumbWorkerTask::Decode { key, generation } => {
+                            if generation != 0
+                                && generation != gen_bg.load(AtomicOrdering::Relaxed)
+                            {
+                                continue;
+                            }
+                            let decoded = decode_thumb_bytes(&key.0, key.2);
+                            if prewarmed_keys.len() > MAX_THUMB_CACHE_ENTRIES * 2 {
+                                prewarmed_keys.clear();
+                            }
+                            prewarmed_keys.insert(key.clone());
+                            if tx.send_blocking(ThumbDecodedMessage { key, decoded }).is_err() {
+                                return;
+                            }
+                        }
+                        ThumbWorkerTask::PrewarmDir {
+                            dir,
+                            sort_by,
+                            view_as,
+                            limit,
+                        } => {
+                            // Lectura del directorio fuera del hilo de UI: también calienta la caché
+                            // de dentries/inodes del kernel para que el primer clic lea en <1 ms.
+                            let (entries, total_count) =
+                                load_folder_entries(&dir, sort_by, MAX_BUBBLE_ENTRIES);
+                            let effective = resolve_effective_view(view_as, total_count, true);
+                            let target_px = thumb_target_px_for_view(effective);
+
+                            let mut jobs: Vec<ThumbCacheKey> = Vec::new();
+                            for entry in entries.iter().filter(|e| is_image_path(&e.path)).take(limit) {
+                                let key = (entry.path.clone(), entry.modified, target_px);
+                                if !prewarmed_keys.contains(&key) {
+                                    jobs.push(key);
+                                }
+                            }
+                            if !jobs.is_empty() {
+                                let (lock, cvar) = &*queue_bg;
+                                if let Ok(mut q) = lock.lock() {
+                                    for key in jobs {
+                                        if !q.high_keys.contains(&key) && q.low_keys.insert(key.clone()) {
+                                            q.low.push_back(ThumbWorkerTask::Decode {
+                                                key,
+                                                generation: 0,
+                                            });
+                                        }
+                                    }
+                                    cvar.notify_one();
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+        ThumbWorker { queue, active_gen }
+    })
+}
+
+fn begin_active_popup_thumb_generation() -> u64 {
+    let worker = ensure_thumb_worker();
+    let next_gen = worker.active_gen.fetch_add(1, AtomicOrdering::Relaxed) + 1;
+    let (lock, _) = &*worker.queue;
+    if let Ok(mut guard) = lock.lock() {
+        let q = &mut *guard;
+        // Conserva trabajos con generation == 0 (miniaturas cerradas del propio Dock)
+        // y descarta trabajos obsoletos de popovers anteriores.
+        q.high.retain(|task| {
+            matches!(task, ThumbWorkerTask::Decode { generation: 0, .. })
+        });
+        q.high_keys.clear();
+        for task in &q.high {
+            if let ThumbWorkerTask::Decode { key, .. } = task {
+                q.high_keys.insert(key.clone());
+            }
+        }
+    }
+    PENDING_THUMB_CALLBACKS.with(|pending| {
+        let mut map = pending.borrow_mut();
+        map.retain(|_, cbs| {
+            cbs.retain(|(g, _)| *g == 0);
+            !cbs.is_empty()
+        });
     });
-    STACK_PIXBUF_CACHE.with(|c| {
-        c.borrow_mut().retain(|(path, _, _), _| !path.starts_with(dir));
+    next_gen
+}
+
+fn get_cached_image_pixbuf(
+    path: &Path,
+    modified: u64,
+    target_px: i32,
+) -> Option<Option<gdk_pixbuf::Pixbuf>> {
+    if !is_image_path(path) {
+        return Some(None);
+    }
+    let key = (path.to_path_buf(), modified, target_px);
+    STACK_PIXBUF_CACHE.with(|c| c.borrow_mut().get(&key))
+}
+
+fn get_cached_image_texture(
+    path: &Path,
+    modified: u64,
+    target_px: i32,
+) -> Option<Option<gdk::Texture>> {
+    if !is_image_path(path) {
+        return Some(None);
+    }
+    let key = (path.to_path_buf(), modified, target_px);
+    if let Some(hit) = STACK_THUMB_CACHE.with(|c| c.borrow_mut().get(&key)) {
+        return Some(hit);
+    }
+    if let Some(pb_opt) = STACK_PIXBUF_CACHE.with(|c| c.borrow_mut().get(&key)) {
+        let tex = pb_opt.map(|pb| gdk::Texture::for_pixbuf(&pb));
+        STACK_THUMB_CACHE.with(|c| c.borrow_mut().insert(key, tex.clone()));
+        return Some(tex);
+    }
+    None
+}
+
+fn request_image_pixbuf_async<F>(
+    path: &Path,
+    modified: u64,
+    target_px: i32,
+    generation: u64,
+    on_ready: F,
+) where
+    F: FnOnce(Option<gdk_pixbuf::Pixbuf>) + 'static,
+{
+    if !is_image_path(path) {
+        return;
+    }
+    let key = (path.to_path_buf(), modified, target_px);
+    if let Some(hit) = STACK_PIXBUF_CACHE.with(|c| c.borrow_mut().get(&key)) {
+        on_ready(hit);
+        return;
+    }
+    PENDING_THUMB_CALLBACKS.with(|pending| {
+        pending
+            .borrow_mut()
+            .entry(key.clone())
+            .or_default()
+            .push((generation, Box::new(on_ready)));
     });
+    let worker = ensure_thumb_worker();
+    let (lock, cvar) = &*worker.queue;
+    if let Ok(mut q) = lock.lock() {
+        if q.high_keys.insert(key.clone()) {
+            q.high.push_back(ThumbWorkerTask::Decode { key, generation });
+            cvar.notify_one();
+        }
+    }
+}
+
+fn prewarm_pinned_folders_async(folders: Vec<DockFolderConfig>) {
+    if folders.is_empty() {
+        return;
+    }
+    let worker = ensure_thumb_worker();
+    let (lock, cvar) = &*worker.queue;
+    if let Ok(mut q) = lock.lock() {
+        for folder in folders {
+            let dir = PathBuf::from(&folder.path);
+            if dir.is_dir() {
+                q.low.push_back(ThumbWorkerTask::PrewarmDir {
+                    dir,
+                    sort_by: folder.sort_by,
+                    view_as: folder.view_as,
+                    limit: PREWARM_THUMB_LIMIT,
+                });
+            }
+        }
+        cvar.notify_one();
+    }
 }
 
 fn unique_destination_path(dest_dir: &Path, file_name: &std::ffi::OsStr) -> PathBuf {
@@ -412,52 +779,15 @@ pub(crate) fn transfer_dropped_paths_into_folder(
     transferred
 }
 
-fn load_cached_image_pixbuf(
-    path: &Path,
-    modified: u64,
-    target_px: i32,
-) -> Option<gdk_pixbuf::Pixbuf> {
-    if !is_image_path(path) {
-        return None;
-    }
-    let key = (path.to_path_buf(), modified, target_px);
-    let cached = STACK_PIXBUF_CACHE.with(|c| c.borrow().get(&key).cloned());
-    if let Some(hit) = cached {
-        return hit;
-    }
-    let pb = gdk_pixbuf::Pixbuf::from_file_at_scale(path, target_px * 2, target_px * 2, true).ok();
-    STACK_PIXBUF_CACHE.with(|c| {
-        let mut map = c.borrow_mut();
-        if map.len() > 256 {
-            map.clear();
-        }
-        map.insert(key, pb.clone());
-    });
-    pb
-}
-
-fn load_cached_image_texture(path: &Path, modified: u64, target_px: i32) -> Option<gdk::Texture> {
-    if !is_image_path(path) {
-        return None;
-    }
-    let key = (path.to_path_buf(), modified, target_px);
-    let cached = STACK_THUMB_CACHE.with(|c| c.borrow().get(&key).cloned());
-    if let Some(hit) = cached {
-        return hit;
-    }
-    let tex = load_cached_image_pixbuf(path, modified, target_px)
-        .map(|pb| gdk::Texture::for_pixbuf(&pb));
-    STACK_THUMB_CACHE.with(|c| {
-        let mut map = c.borrow_mut();
-        if map.len() > 256 {
-            map.clear();
-        }
-        map.insert(key, tex.clone());
-    });
-    tex
-}
-
 fn load_entry_icon_pixbuf(entry: &FolderEntry, size_px: i32) -> Option<gdk_pixbuf::Pixbuf> {
+    let cache_key = if entry.is_dir {
+        (format!("dir:{}", folder_icon_name_for_path(&entry.path)), size_px)
+    } else {
+        (format!("ext:{}", entry.ext_lower), size_px)
+    };
+    if let Some(hit) = FAN_ICON_PIXBUF_CACHE.with(|c| c.borrow().get(&cache_key).cloned()) {
+        return hit;
+    }
     let display = gdk::Display::default()?;
     let theme = gtk4::IconTheme::for_display(&display);
     let gicon = resolve_entry_gicon(entry);
@@ -468,8 +798,20 @@ fn load_entry_icon_pixbuf(entry: &FolderEntry, size_px: i32) -> Option<gdk_pixbu
         gtk4::TextDirection::Ltr,
         gtk4::IconLookupFlags::empty(),
     );
-    let path = paintable.file()?.path()?;
-    gdk_pixbuf::Pixbuf::from_file_at_scale(&path, size_px * 2, size_px * 2, true).ok()
+    let pb = paintable
+        .file()
+        .and_then(|f| f.path())
+        .and_then(|path| {
+            gdk_pixbuf::Pixbuf::from_file_at_scale(&path, size_px * 2, size_px * 2, true).ok()
+        });
+    FAN_ICON_PIXBUF_CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() > 128 {
+            map.clear();
+        }
+        map.insert(cache_key, pb.clone());
+    });
+    pb
 }
 
 fn rounded_rect_path(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
@@ -606,28 +948,77 @@ fn middle_truncate_label(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn create_grid_entry_visual(entry: &FolderEntry) -> gtk4::Widget {
-    if let Some(pb) = load_cached_image_pixbuf(&entry.path, entry.modified, GRID_THUMB_W) {
-        let area = DrawingArea::builder()
-            .content_width(GRID_THUMB_W)
-            .content_height(GRID_THUMB_H)
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .build();
-        area.set_size_request(GRID_THUMB_W, GRID_THUMB_H);
-        area.set_draw_func(move |_, cr, w, h| {
-            draw_framed_thumbnail_cairo(
-                cr,
-                &pb,
-                f64::from(w) * 0.5,
-                f64::from(h) * 0.5,
-                f64::from(w),
-                f64::from(h),
-                2.0,
-                5.0,
+fn build_framed_grid_thumb_area(pb: gdk_pixbuf::Pixbuf) -> DrawingArea {
+    let area = DrawingArea::builder()
+        .content_width(GRID_THUMB_W)
+        .content_height(GRID_THUMB_H)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .build();
+    area.set_size_request(GRID_THUMB_W, GRID_THUMB_H);
+    area.set_draw_func(move |_, cr, w, h| {
+        draw_framed_thumbnail_cairo(
+            cr,
+            &pb,
+            f64::from(w) * 0.5,
+            f64::from(h) * 0.5,
+            f64::from(w),
+            f64::from(h),
+            2.0,
+            5.0,
+        );
+    });
+    area
+}
+
+fn create_grid_entry_visual(entry: &FolderEntry, thumb_gen: u64) -> gtk4::Widget {
+    if is_image_path(&entry.path) {
+        if let Some(cached) = get_cached_image_pixbuf(&entry.path, entry.modified, GRID_THUMB_W) {
+            if let Some(pb) = cached {
+                return build_framed_grid_thumb_area(pb).upcast();
+            }
+        } else {
+            // Apertura instantánea sin bloquear el hilo de UI: muestra el icono temático ligero
+            // y sustituye la celda en vivo cuando termina la decodificación en segundo plano.
+            let holder = GtkBox::builder()
+                .orientation(Orientation::Vertical)
+                .halign(Align::Center)
+                .valign(Align::Center)
+                .width_request(GRID_THUMB_W)
+                .height_request(GRID_THUMB_H)
+                .build();
+            let icon = resolve_entry_gicon(entry);
+            let placeholder = Image::builder()
+                .gicon(&icon)
+                .pixel_size(58)
+                .halign(Align::Center)
+                .valign(Align::Center)
+                .css_classes(["dock-stack-entry-icon"])
+                .build();
+            placeholder.set_size_request(GRID_THUMB_W, GRID_THUMB_H);
+            holder.append(&placeholder);
+
+            let weak_holder = holder.downgrade();
+            request_image_pixbuf_async(
+                &entry.path,
+                entry.modified,
+                GRID_THUMB_W,
+                thumb_gen,
+                move |maybe_pb| {
+                    let Some(pb) = maybe_pb else {
+                        return;
+                    };
+                    let Some(box_ref) = weak_holder.upgrade() else {
+                        return;
+                    };
+                    while let Some(child) = box_ref.first_child() {
+                        box_ref.remove(&child);
+                    }
+                    box_ref.append(&build_framed_grid_thumb_area(pb));
+                },
             );
-        });
-        return area.upcast();
+            return holder.upcast();
+        }
     }
     let icon = resolve_entry_gicon(entry);
     let img = Image::builder()
@@ -658,17 +1049,55 @@ fn resolve_entry_gicon(entry: &FolderEntry) -> gio::Icon {
     gio::ThemedIcon::new("text-x-generic").upcast()
 }
 
-fn create_entry_visual_widget(entry: &FolderEntry, size_px: i32) -> gtk4::Widget {
-    if let Some(tex) = load_cached_image_texture(&entry.path, entry.modified, size_px) {
-        let img = Image::builder()
-            .paintable(&tex)
-            .pixel_size(size_px)
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .css_classes(["dock-stack-entry-thumb"])
-            .build();
-        img.set_size_request(size_px, size_px);
-        return img.upcast();
+fn create_entry_visual_widget(entry: &FolderEntry, size_px: i32, thumb_gen: u64) -> gtk4::Widget {
+    if is_image_path(&entry.path) {
+        if let Some(cached) = get_cached_image_texture(&entry.path, entry.modified, size_px) {
+            if let Some(tex) = cached {
+                let img = Image::builder()
+                    .paintable(&tex)
+                    .pixel_size(size_px)
+                    .halign(Align::Center)
+                    .valign(Align::Center)
+                    .css_classes(["dock-stack-entry-thumb"])
+                    .build();
+                img.set_size_request(size_px, size_px);
+                return img.upcast();
+            }
+        } else {
+            let icon = resolve_entry_gicon(entry);
+            let img = Image::builder()
+                .gicon(&icon)
+                .pixel_size(size_px)
+                .halign(Align::Center)
+                .valign(Align::Center)
+                .css_classes(["dock-stack-entry-icon"])
+                .build();
+            img.set_size_request(size_px, size_px);
+
+            let weak_img = img.downgrade();
+            let key = (entry.path.clone(), entry.modified, size_px);
+            request_image_pixbuf_async(
+                &entry.path,
+                entry.modified,
+                size_px,
+                thumb_gen,
+                move |maybe_pb| {
+                    let Some(pb) = maybe_pb else {
+                        return;
+                    };
+                    let tex = gdk::Texture::for_pixbuf(&pb);
+                    STACK_THUMB_CACHE.with(|c| {
+                        c.borrow_mut().insert(key, Some(tex.clone()));
+                    });
+                    if let Some(img_ref) = weak_img.upgrade() {
+                        img_ref.remove_css_class("dock-stack-entry-icon");
+                        img_ref.add_css_class("dock-stack-entry-thumb");
+                        img_ref.set_paintable(Some(&tex));
+                    }
+                },
+            );
+            return img.upcast();
+        }
     }
     let icon = resolve_entry_gicon(entry);
     let img = Image::builder()
@@ -730,16 +1159,22 @@ fn build_folder_closed_visual_widgets(
         overlay.set_clip_overlay(&img, false);
         closed_widgets.push(img.upcast());
     } else {
-        let preview_pixbufs: Vec<Option<gdk_pixbuf::Pixbuf>> = entries
-            .iter()
-            .map(|entry| {
-                if is_image_path(&entry.path) {
-                    gdk_pixbuf::Pixbuf::from_file_at_scale(&entry.path, 160, 160, true).ok()
-                } else {
-                    None
+        let mut initial_pixbufs: Vec<Option<gdk_pixbuf::Pixbuf>> = Vec::with_capacity(entries.len());
+        let mut pending_layers: Vec<(usize, PathBuf, u64)> = Vec::new();
+        for (layer_idx, entry) in entries.iter().enumerate() {
+            if is_image_path(&entry.path) {
+                match get_cached_image_pixbuf(&entry.path, entry.modified, GRID_THUMB_W) {
+                    Some(hit) => initial_pixbufs.push(hit),
+                    None => {
+                        initial_pixbufs.push(None);
+                        pending_layers.push((layer_idx, entry.path.clone(), entry.modified));
+                    }
                 }
-            })
-            .collect();
+            } else {
+                initial_pixbufs.push(None);
+            }
+        }
+        let preview_pixbufs = Rc::new(RefCell::new(initial_pixbufs));
         let front_icon = resolve_entry_gicon(&entries[0]);
 
         let stack_area = DrawingArea::builder()
@@ -752,12 +1187,18 @@ fn build_folder_closed_visual_widgets(
             .build();
         stack_area.set_overflow(gtk4::Overflow::Visible);
 
-        let front_has_image = preview_pixbufs.first().and_then(|o| o.as_ref()).is_some();
+        let front_has_image = preview_pixbufs
+            .borrow()
+            .first()
+            .and_then(|o| o.as_ref())
+            .is_some();
         let count = entries.len().min(MAX_STACK_PREVIEW_ITEMS);
+        let pixbufs_draw = preview_pixbufs.clone();
         stack_area.set_draw_func(move |_area, cr, w, h| {
             let wf = f64::from(w).max(1.0);
             let hf = f64::from(h).max(1.0);
             let is_dark = libadwaita::StyleManager::default().is_dark();
+            let pbs = pixbufs_draw.borrow();
 
             // Dibujar tarjetas de atrás hacia adelante (índice count-1 ..= 0)
             for layer in (0..count).rev() {
@@ -775,7 +1216,7 @@ fn build_folder_closed_visual_widgets(
                 let _ = cr.fill();
 
                 crate::build_tahoe_bubble_path(cr, cx, cy, card_w, card_h, radius, None);
-                if let Some(Some(pb)) = preview_pixbufs.get(layer) {
+                if let Some(Some(pb)) = pbs.get(layer) {
                     let _ = cr.save();
                     crate::build_tahoe_bubble_path(cr, cx, cy, card_w, card_h, radius, None);
                     let _ = cr.clip();
@@ -828,9 +1269,9 @@ fn build_folder_closed_visual_widgets(
         overlay.add_overlay(&stack_area);
         overlay.set_measure_overlay(&stack_area, false);
         overlay.set_clip_overlay(&stack_area, false);
-        closed_widgets.push(stack_area.upcast());
+        closed_widgets.push(stack_area.clone().upcast());
 
-        if !front_has_image {
+        let front_img_weak = if !front_has_image {
             let front_img = Image::builder()
                 .gicon(&front_icon)
                 .pixel_size(((icon_size as f64) * 0.56).round().max(20.0) as i32)
@@ -843,7 +1284,35 @@ fn build_folder_closed_visual_widgets(
             overlay.add_overlay(&front_img);
             overlay.set_measure_overlay(&front_img, false);
             overlay.set_clip_overlay(&front_img, false);
+            let weak = front_img.downgrade();
             closed_widgets.push(front_img.upcast());
+            Some(weak)
+        } else {
+            None
+        };
+
+        for (layer_idx, path, modified) in pending_layers {
+            let pbs_cb = preview_pixbufs.clone();
+            let weak_area = stack_area.downgrade();
+            let weak_front = if layer_idx == 0 {
+                front_img_weak.clone()
+            } else {
+                None
+            };
+            request_image_pixbuf_async(&path, modified, GRID_THUMB_W, 0, move |maybe_pb| {
+                let Some(pb) = maybe_pb else {
+                    return;
+                };
+                if let Some(slot) = pbs_cb.borrow_mut().get_mut(layer_idx) {
+                    *slot = Some(pb);
+                }
+                if let Some(front_w) = weak_front.and_then(|w| w.upgrade()) {
+                    front_w.set_visible(false);
+                }
+                if let Some(area_ref) = weak_area.upgrade() {
+                    area_ref.queue_draw();
+                }
+            });
         }
     }
 
@@ -1064,6 +1533,26 @@ struct FanSlotData {
     icon_pb: Option<gdk_pixbuf::Pixbuf>,
 }
 
+fn scroll_widget_into_view(scroll: &ScrolledWindow, target: &gtk4::Widget) {
+    let Some(content) = scroll.child() else {
+        return;
+    };
+    let Some(bounds) = target.compute_bounds(&content) else {
+        return;
+    };
+    let vadj = scroll.vadjustment();
+    let top = f64::from(bounds.y());
+    let bottom = f64::from(bounds.y() + bounds.height());
+    let cur = vadj.value();
+    let page = vadj.page_size();
+    if top < cur + 4.0 {
+        vadj.set_value((top - 6.0).max(vadj.lower()));
+    } else if bottom > cur + page - 4.0 {
+        let max_val = (vadj.upper() - page).max(vadj.lower());
+        vadj.set_value((bottom - page + 6.0).min(max_val));
+    }
+}
+
 /// Lienzo interactivo Cairo para la vista de **Abanico (Fan)** sin marco estilo macOS Tahoe:
 /// elementos dispuestos en arco ascendente con leve inclinación progresiva (`0° → 14°`),
 /// píldoras translúcidas de cristal a la izquierda y miniaturas/iconos a la derecha.
@@ -1073,12 +1562,24 @@ fn build_tahoe_fan_canvas(
     current_path: &Path,
     open_branches_label: &str,
     es: bool,
+    thumb_gen: u64,
     on_close: Rc<dyn Fn()>,
     on_navigate: Rc<dyn Fn(PathBuf)>,
-) -> DrawingArea {
+) -> (DrawingArea, crate::StackKeyHandler) {
     let mut slots: Vec<FanSlotData> = Vec::new();
-    for entry in entries.iter().take(MAX_FAN_ENTRIES) {
-        let thumb_pb = load_cached_image_pixbuf(&entry.path, entry.modified, FAN_THUMB_W);
+    let mut pending_thumbs: Vec<(usize, PathBuf, u64)> = Vec::new();
+    for (slot_idx, entry) in entries.iter().take(MAX_FAN_ENTRIES).enumerate() {
+        let thumb_pb = if is_image_path(&entry.path) {
+            match get_cached_image_pixbuf(&entry.path, entry.modified, FAN_THUMB_W) {
+                Some(hit) => hit,
+                None => {
+                    pending_thumbs.push((slot_idx, entry.path.clone(), entry.modified));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let icon_pb = if thumb_pb.is_none() {
             load_entry_icon_pixbuf(entry, FAN_THUMB_H)
         } else {
@@ -1115,7 +1616,7 @@ fn build_tahoe_fan_canvas(
 
     let count = slots.len();
     let canvas_h = ((count as f64) * FAN_STEP_Y + 58.0).max(120.0) as i32;
-    let slots_rc = Rc::new(slots);
+    let slots_rc = Rc::new(RefCell::new(slots));
     let pill_widths = Rc::new(RefCell::new(vec![160.0_f64; count]));
     let hovered_idx = Rc::new(Cell::new(None::<usize>));
 
@@ -1127,6 +1628,22 @@ fn build_tahoe_fan_canvas(
         .build();
     area.set_size_request(FAN_CANVAS_W, canvas_h);
 
+    for (slot_idx, path, modified) in pending_thumbs {
+        let slots_cb = slots_rc.clone();
+        let weak_area = area.downgrade();
+        request_image_pixbuf_async(&path, modified, FAN_THUMB_W, thumb_gen, move |maybe_pb| {
+            let Some(pb) = maybe_pb else {
+                return;
+            };
+            if let Some(slot) = slots_cb.borrow_mut().get_mut(slot_idx) {
+                slot.thumb_pb = Some(pb);
+            }
+            if let Some(area_ref) = weak_area.upgrade() {
+                area_ref.queue_draw();
+            }
+        });
+    }
+
     {
         let slots_d = slots_rc.clone();
         let widths_d = pill_widths.clone();
@@ -1137,7 +1654,8 @@ fn build_tahoe_fan_canvas(
             let opacity = malus_de_common::config::load_liquid_glass_opacity();
             let glass_scale = malus_de_common::config::liquid_glass_scale_for(opacity);
             let active_hov = hov_d.get();
-            let n = slots_d.len();
+            let slots_guard = slots_d.borrow();
+            let n = slots_guard.len();
             let mut measured = widths_d.borrow_mut();
 
             cr.select_font_face(
@@ -1147,7 +1665,7 @@ fn build_tahoe_fan_canvas(
             );
             cr.set_font_size(12.0);
 
-            for (idx, slot) in slots_d.iter().enumerate() {
+            for (idx, slot) in slots_guard.iter().enumerate() {
                 let (cx, cy, angle) = fan_item_layout(idx, n, hf);
                 let is_hov = active_hov == Some(idx);
 
@@ -1322,7 +1840,7 @@ fn build_tahoe_fan_canvas(
         let slots_h = slots_rc.clone();
         let widths_h = pill_widths.clone();
         move |px: f64, py: f64, h: f64| -> Option<usize> {
-            let n = slots_h.len();
+            let n = slots_h.borrow().len();
             let widths = widths_h.borrow();
             for idx in (0..n).rev() {
                 let (cx, cy, angle) = fan_item_layout(idx, n, h);
@@ -1374,19 +1892,24 @@ fn build_tahoe_fan_canvas(
     click.set_button(1);
     {
         let ht = hit_test;
-        let slots_c = slots_rc;
+        let slots_c = slots_rc.clone();
         let area_c = area.clone();
+        let close_click = on_close.clone();
+        let nav_click = on_navigate.clone();
         click.connect_released(move |_, _, x, y| {
             if let Some(idx) = ht(x, y, f64::from(area_c.height().max(1))) {
-                if let Some(slot) = slots_c.get(idx) {
-                    if slot.is_open_branches {
-                        on_close();
-                        open_path_with_default_app(&slot.target_path);
-                    } else if slot.is_dir {
-                        on_navigate(slot.target_path.clone());
+                let action = slots_c.borrow().get(idx).map(|slot| {
+                    (slot.is_open_branches, slot.is_dir, slot.target_path.clone())
+                });
+                if let Some((is_open_branches, is_dir, target_path)) = action {
+                    if is_open_branches {
+                        close_click();
+                        open_path_with_default_app(&target_path);
+                    } else if is_dir {
+                        nav_click(target_path);
                     } else {
-                        on_close();
-                        open_path_with_default_app(&slot.target_path);
+                        close_click();
+                        open_path_with_default_app(&target_path);
                     }
                 }
             }
@@ -1394,7 +1917,135 @@ fn build_tahoe_fan_canvas(
     }
     area.add_controller(click);
 
-    area
+    // Manejador de teclado completo para el Abanico (↑/↓/Tab/Home/End/Enter/Espacio/type-ahead/Esc)
+    let typeahead: Rc<RefCell<(String, Option<Instant>)>> =
+        Rc::new(RefCell::new((String::new(), None)));
+    let key_handler: crate::StackKeyHandler = {
+        let slots_k = slots_rc;
+        let hov_k = hovered_idx;
+        let area_k = area.clone();
+        let close_k = on_close;
+        let nav_k = on_navigate;
+        let ta_k = typeahead;
+        Rc::new(move |key, mods| {
+            let n = slots_k.borrow().len();
+            if n == 0 {
+                return false;
+            }
+            let cur = hov_k.get();
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            match key {
+                gdk::Key::Escape => {
+                    close_k();
+                    true
+                }
+                gdk::Key::Up | gdk::Key::Left => {
+                    if let Some(next) = crate::step_linear_index(cur, n, 1) {
+                        hov_k.set(Some(next));
+                        area_k.queue_draw();
+                    }
+                    true
+                }
+                gdk::Key::Down | gdk::Key::Right => {
+                    if let Some(next) = crate::step_linear_index(cur, n, -1) {
+                        hov_k.set(Some(next));
+                        area_k.queue_draw();
+                    }
+                    true
+                }
+                gdk::Key::Tab if !shift => {
+                    if let Some(next) = crate::step_linear_index(cur, n, 1) {
+                        hov_k.set(Some(next));
+                        area_k.queue_draw();
+                    }
+                    true
+                }
+                gdk::Key::Tab if shift => {
+                    if let Some(next) = crate::step_linear_index(cur, n, -1) {
+                        hov_k.set(Some(next));
+                        area_k.queue_draw();
+                    }
+                    true
+                }
+                gdk::Key::ISO_Left_Tab => {
+                    if let Some(next) = crate::step_linear_index(cur, n, -1) {
+                        hov_k.set(Some(next));
+                        area_k.queue_draw();
+                    }
+                    true
+                }
+                gdk::Key::Home => {
+                    hov_k.set(Some(0));
+                    area_k.queue_draw();
+                    true
+                }
+                gdk::Key::End => {
+                    hov_k.set(Some(n - 1));
+                    area_k.queue_draw();
+                    true
+                }
+                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
+                    let target_idx = cur.unwrap_or(0);
+                    let action = slots_k.borrow().get(target_idx).map(|slot| {
+                        (slot.is_open_branches, slot.is_dir, slot.target_path.clone())
+                    });
+                    if let Some((is_open_branches, is_dir, target_path)) = action {
+                        if is_open_branches {
+                            close_k();
+                            open_path_with_default_app(&target_path);
+                        } else if is_dir {
+                            nav_k(target_path);
+                        } else {
+                            close_k();
+                            open_path_with_default_app(&target_path);
+                        }
+                    }
+                    true
+                }
+                _ => {
+                    if !mods.intersects(
+                        gdk::ModifierType::CONTROL_MASK
+                            | gdk::ModifierType::ALT_MASK
+                            | gdk::ModifierType::SUPER_MASK,
+                    ) {
+                        if let Some(ch) = key.to_unicode() {
+                            if !ch.is_control() && !ch.is_whitespace() {
+                                let query = {
+                                    let mut buf = ta_k.borrow_mut();
+                                    let expired = buf
+                                        .1
+                                        .is_none_or(|t| t.elapsed() > Duration::from_millis(750));
+                                    if expired {
+                                        buf.0.clear();
+                                    }
+                                    buf.0.push(ch);
+                                    buf.1 = Some(Instant::now());
+                                    buf.0.clone()
+                                };
+                                let labels: Vec<String> = slots_k
+                                    .borrow()
+                                    .iter()
+                                    .map(|s| s.label.clone())
+                                    .collect();
+                                let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                                let start_after = if query.chars().count() == 1 { cur } else { None };
+                                if let Some(found) =
+                                    crate::find_typeahead_index(&refs, &query, start_after)
+                                {
+                                    hov_k.set(Some(found));
+                                    area_k.queue_draw();
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                    false
+                }
+            }
+        })
+    };
+
+    (area, key_handler)
 }
 
 fn populate_stack_bubble_content(
@@ -1405,13 +2056,19 @@ fn populate_stack_bubble_content(
     current_path: &Path,
     folder_cfg: &DockFolderConfig,
     on_navigate: Rc<dyn Fn(PathBuf)>,
-) -> DockFolderViewAs {
+) -> (DockFolderViewAs, crate::StackKeyHandler) {
     while let Some(child) = bubble_box.first_child() {
         bubble_box.remove(&child);
     }
 
     let es = malus_de_common::is_spanish_locale();
     let is_at_root = current_path == root_path;
+    let parent_dir_opt = if !is_at_root {
+        current_path.parent().map(Path::to_path_buf)
+    } else {
+        None
+    };
+    let thumb_gen = begin_active_popup_thumb_generation();
     let (entries, total_count) =
         load_folder_entries(current_path, folder_cfg.sort_by, MAX_BUBBLE_ENTRIES);
     let effective_view = resolve_effective_view(folder_cfg.view_as, total_count, is_at_root);
@@ -1422,7 +2079,7 @@ fn populate_stack_bubble_content(
         "Open in Branches"
     };
 
-    match effective_view {
+    let key_handler: crate::StackKeyHandler = match effective_view {
         DockFolderViewAs::List => {
             bubble_box.set_size_request(316, -1);
             if !is_at_root {
@@ -1440,6 +2097,9 @@ fn populate_stack_bubble_content(
                 .margin_end(4)
                 .build();
 
+            // (botón, etiqueta para type-ahead, es_en_scroll, es_dir_o_opciones)
+            let mut list_items: Vec<(Button, String, bool, bool)> = Vec::new();
+
             if entries.is_empty() {
                 let empty_lbl = Label::builder()
                     .label(if es { "Carpeta vacía" } else { "Empty folder" })
@@ -1455,7 +2115,7 @@ fn populate_stack_bubble_content(
                         .spacing(8)
                         .valign(Align::Center)
                         .build();
-                    row.append(&create_entry_visual_widget(entry, LIST_THUMB_PX));
+                    row.append(&create_entry_visual_widget(entry, LIST_THUMB_PX, thumb_gen));
                     let lbl = Label::builder()
                         .label(&entry.name)
                         .xalign(0.0)
@@ -1488,6 +2148,7 @@ fn populate_stack_bubble_content(
                             open_path_with_default_app(&target);
                         }
                     });
+                    list_items.push((btn.clone(), entry.name.clone(), true, entry.is_dir));
                     list_box.append(&btn);
                 }
             }
@@ -1516,13 +2177,14 @@ fn populate_stack_bubble_content(
                 .build();
 
             // Fila «Opciones ›» estilo macOS Tahoe
+            let opt_label_str = if es { "Opciones" } else { "Options" };
             let opt_row = GtkBox::builder()
                 .orientation(Orientation::Horizontal)
                 .spacing(8)
                 .valign(Align::Center)
                 .build();
             let opt_lbl = Label::builder()
-                .label(if es { "Opciones" } else { "Options" })
+                .label(opt_label_str)
                 .xalign(0.0)
                 .hexpand(true)
                 .build();
@@ -1540,6 +2202,7 @@ fn populate_stack_bubble_content(
             opt_btn.connect_clicked(move |_| {
                 on_open_options();
             });
+            list_items.push((opt_btn.clone(), opt_label_str.to_string(), false, true));
             footer_box.append(&opt_btn);
 
             let open_lbl = Label::builder()
@@ -1552,27 +2215,181 @@ fn populate_stack_bubble_content(
                 .child(&open_lbl)
                 .css_classes(["dock-stack-list-item"])
                 .build();
-            let close_open = on_close;
+            let close_open = on_close.clone();
             let curr_open = current_path.to_path_buf();
             open_btn.connect_clicked(move |_| {
                 close_open();
                 open_path_with_default_app(&curr_open);
             });
+            list_items.push((open_btn.clone(), open_branches_label.to_string(), false, false));
             footer_box.append(&open_btn);
             bubble_box.append(&footer_box);
+
+            let items_rc = Rc::new(list_items);
+            let sel_idx = Rc::new(Cell::new(None::<usize>));
+            let ta: Rc<RefCell<(String, Option<Instant>)>> =
+                Rc::new(RefCell::new((String::new(), None)));
+
+            // Limpiar selección por teclado si el ratón entra sobre la lista
+            {
+                let items_m = items_rc.clone();
+                let sel_m = sel_idx.clone();
+                let motion = EventControllerMotion::new();
+                motion.connect_motion(move |_, _, _| {
+                    if let Some(prev) = sel_m.replace(None) {
+                        if let Some((btn, _, _, _)) = items_m.get(prev) {
+                            btn.remove_css_class("dock-stack-list-kbd-selected");
+                        }
+                    }
+                });
+                bubble_box.add_controller(motion);
+            }
+
+            let select_row = {
+                let items_s = items_rc.clone();
+                let sel_s = sel_idx.clone();
+                let scroll_s = scroll;
+                Rc::new(move |next: usize| {
+                    if let Some(prev) = sel_s.get() {
+                        if let Some((b, _, _, _)) = items_s.get(prev) {
+                            b.remove_css_class("dock-stack-list-kbd-selected");
+                        }
+                    }
+                    if let Some((b, _, in_scroll, _)) = items_s.get(next) {
+                        b.add_css_class("dock-stack-list-kbd-selected");
+                        sel_s.set(Some(next));
+                        if *in_scroll {
+                            scroll_widget_into_view(&scroll_s, b.upcast_ref());
+                        }
+                    }
+                })
+            };
+
+            let close_k = on_close;
+            let nav_k = on_navigate;
+            let parent_k = parent_dir_opt;
+            Rc::new(move |key, mods| {
+                let n = items_rc.len();
+                let cur = sel_idx.get();
+                let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+                let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+                match key {
+                    gdk::Key::Escape => {
+                        close_k();
+                        true
+                    }
+                    gdk::Key::BackSpace => {
+                        if let Some(ref parent) = parent_k {
+                            nav_k(parent.clone());
+                            return true;
+                        }
+                        false
+                    }
+                    gdk::Key::Left => {
+                        if let Some(ref parent) = parent_k {
+                            nav_k(parent.clone());
+                            return true;
+                        }
+                        alt
+                    }
+                    gdk::Key::Down | gdk::Key::Tab if !shift => {
+                        if let Some(next) = crate::step_linear_index(cur, n, 1) {
+                            select_row(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Up | gdk::Key::ISO_Left_Tab => {
+                        if let Some(next) = crate::step_linear_index(cur, n, -1) {
+                            select_row(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Tab if shift => {
+                        if let Some(next) = crate::step_linear_index(cur, n, -1) {
+                            select_row(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Home => {
+                        if n > 0 {
+                            select_row(0);
+                        }
+                        true
+                    }
+                    gdk::Key::End => {
+                        if n > 0 {
+                            select_row(n - 1);
+                        }
+                        true
+                    }
+                    gdk::Key::Right => {
+                        if let Some((btn, _, _, can_enter)) = cur.and_then(|i| items_rc.get(i)) {
+                            if *can_enter {
+                                btn.emit_clicked();
+                                return true;
+                            }
+                        }
+                        true
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
+                        let target = cur.unwrap_or(0);
+                        if let Some((btn, _, _, _)) = items_rc.get(target) {
+                            btn.emit_clicked();
+                        }
+                        true
+                    }
+                    _ => {
+                        if !mods.intersects(
+                            gdk::ModifierType::CONTROL_MASK
+                                | gdk::ModifierType::ALT_MASK
+                                | gdk::ModifierType::SUPER_MASK,
+                        ) {
+                            if let Some(ch) = key.to_unicode() {
+                                if !ch.is_control() && !ch.is_whitespace() {
+                                    let query = {
+                                        let mut buf = ta.borrow_mut();
+                                        let expired = buf
+                                            .1
+                                            .is_none_or(|t| t.elapsed() > Duration::from_millis(750));
+                                        if expired {
+                                            buf.0.clear();
+                                        }
+                                        buf.0.push(ch);
+                                        buf.1 = Some(Instant::now());
+                                        buf.0.clone()
+                                    };
+                                    let refs: Vec<&str> =
+                                        items_rc.iter().map(|(_, l, _, _)| l.as_str()).collect();
+                                    let start_after =
+                                        if query.chars().count() == 1 { cur } else { None };
+                                    if let Some(found) =
+                                        crate::find_typeahead_index(&refs, &query, start_after)
+                                    {
+                                        select_row(found);
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                        false
+                    }
+                }
+            })
         }
         DockFolderViewAs::Fan => {
             bubble_box.set_size_request(FAN_CANVAS_W, -1);
-            let canvas = build_tahoe_fan_canvas(
+            let (canvas, fan_key_handler) = build_tahoe_fan_canvas(
                 &entries,
                 total_count,
                 current_path,
                 open_branches_label,
                 es,
+                thumb_gen,
                 on_close,
                 on_navigate,
             );
             bubble_box.append(&canvas);
+            fan_key_handler
         }
         DockFolderViewAs::Grid | DockFolderViewAs::Automatic => {
             let tree_header =
@@ -1597,6 +2414,8 @@ fn populate_stack_bubble_content(
                 .margin_end(14)
                 .build();
 
+            let mut grid_tiles: Vec<(Button, String)> = Vec::with_capacity(total_tiles);
+
             for entry in &entries {
                 let tile_box = GtkBox::builder()
                     .orientation(Orientation::Vertical)
@@ -1605,7 +2424,7 @@ fn populate_stack_bubble_content(
                     .valign(Align::Start)
                     .width_request(92)
                     .build();
-                tile_box.append(&create_grid_entry_visual(entry));
+                tile_box.append(&create_grid_entry_visual(entry, thumb_gen));
                 let lbl = Label::builder()
                     .label(&entry.name)
                     .ellipsize(pango::EllipsizeMode::Middle)
@@ -1633,6 +2452,7 @@ fn populate_stack_bubble_content(
                         open_path_with_default_app(&target);
                     }
                 });
+                grid_tiles.push((btn.clone(), entry.name.clone()));
                 flow.insert(&btn, -1);
             }
 
@@ -1667,12 +2487,13 @@ fn populate_stack_bubble_content(
                 .child(&open_tile)
                 .css_classes(["dock-stack-grid-item"])
                 .build();
-            let close_open = on_close;
+            let close_open = on_close.clone();
             let curr_open = current_path.to_path_buf();
             open_btn.connect_clicked(move |_| {
                 close_open();
                 open_path_with_default_app(&curr_open);
             });
+            grid_tiles.push((open_btn.clone(), open_branches_label.to_string()));
             flow.insert(&open_btn, -1);
 
             let scroll = ScrolledWindow::builder()
@@ -1683,10 +2504,175 @@ fn populate_stack_bubble_content(
                 .child(&flow)
                 .build();
             bubble_box.append(&scroll);
-        }
-    }
 
-    effective_view
+            let tiles_rc = Rc::new(grid_tiles);
+            let sel_idx = Rc::new(Cell::new(None::<usize>));
+            let ta: Rc<RefCell<(String, Option<Instant>)>> =
+                Rc::new(RefCell::new((String::new(), None)));
+
+            // Al mover el ratón en cuadrícula, quitar el marco de teclado para mantener la vista limpia
+            {
+                let tiles_m = tiles_rc.clone();
+                let sel_m = sel_idx.clone();
+                let motion = EventControllerMotion::new();
+                motion.connect_motion(move |_, _, _| {
+                    if let Some(prev) = sel_m.replace(None) {
+                        if let Some((btn, _)) = tiles_m.get(prev) {
+                            btn.remove_css_class("dock-stack-grid-kbd-selected");
+                        }
+                    }
+                });
+                flow.add_controller(motion);
+            }
+
+            let select_tile = {
+                let tiles_s = tiles_rc.clone();
+                let sel_s = sel_idx.clone();
+                let scroll_s = scroll;
+                Rc::new(move |next: usize| {
+                    if let Some(prev) = sel_s.get() {
+                        if let Some((b, _)) = tiles_s.get(prev) {
+                            b.remove_css_class("dock-stack-grid-kbd-selected");
+                        }
+                    }
+                    if let Some((b, _)) = tiles_s.get(next) {
+                        b.add_css_class("dock-stack-grid-kbd-selected");
+                        sel_s.set(Some(next));
+                        scroll_widget_into_view(&scroll_s, b.upcast_ref());
+                    }
+                })
+            };
+
+            let cols_usize = (cols as usize).max(1);
+            let close_k = on_close;
+            let nav_k = on_navigate;
+            let parent_k = parent_dir_opt;
+            Rc::new(move |key, mods| {
+                let n = tiles_rc.len();
+                let cur = sel_idx.get();
+                let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+                let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+                match key {
+                    gdk::Key::Escape => {
+                        close_k();
+                        true
+                    }
+                    gdk::Key::BackSpace => {
+                        if let Some(ref parent) = parent_k {
+                            nav_k(parent.clone());
+                            return true;
+                        }
+                        false
+                    }
+                    gdk::Key::Left if alt => {
+                        if let Some(ref parent) = parent_k {
+                            nav_k(parent.clone());
+                            return true;
+                        }
+                        false
+                    }
+                    gdk::Key::Left => {
+                        if let Some(next) = crate::step_grid_index(cur, n, cols_usize, -1, 0) {
+                            select_tile(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Right => {
+                        if let Some(next) = crate::step_grid_index(cur, n, cols_usize, 1, 0) {
+                            select_tile(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Up => {
+                        if let Some(next) = crate::step_grid_index(cur, n, cols_usize, 0, -1) {
+                            select_tile(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Down => {
+                        if let Some(next) = crate::step_grid_index(cur, n, cols_usize, 0, 1) {
+                            select_tile(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Tab if !shift => {
+                        if let Some(next) = crate::step_linear_index(cur, n, 1) {
+                            select_tile(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Tab if shift => {
+                        if let Some(next) = crate::step_linear_index(cur, n, -1) {
+                            select_tile(next);
+                        }
+                        true
+                    }
+                    gdk::Key::ISO_Left_Tab => {
+                        if let Some(next) = crate::step_linear_index(cur, n, -1) {
+                            select_tile(next);
+                        }
+                        true
+                    }
+                    gdk::Key::Home => {
+                        if n > 0 {
+                            select_tile(0);
+                        }
+                        true
+                    }
+                    gdk::Key::End => {
+                        if n > 0 {
+                            select_tile(n - 1);
+                        }
+                        true
+                    }
+                    gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::space => {
+                        let target = cur.unwrap_or(0);
+                        if let Some((btn, _)) = tiles_rc.get(target) {
+                            btn.emit_clicked();
+                        }
+                        true
+                    }
+                    _ => {
+                        if !mods.intersects(
+                            gdk::ModifierType::CONTROL_MASK
+                                | gdk::ModifierType::ALT_MASK
+                                | gdk::ModifierType::SUPER_MASK,
+                        ) {
+                            if let Some(ch) = key.to_unicode() {
+                                if !ch.is_control() && !ch.is_whitespace() {
+                                    let query = {
+                                        let mut buf = ta.borrow_mut();
+                                        let expired = buf
+                                            .1
+                                            .is_none_or(|t| t.elapsed() > Duration::from_millis(750));
+                                        if expired {
+                                            buf.0.clear();
+                                        }
+                                        buf.0.push(ch);
+                                        buf.1 = Some(Instant::now());
+                                        buf.0.clone()
+                                    };
+                                    let refs: Vec<&str> =
+                                        tiles_rc.iter().map(|(_, l)| l.as_str()).collect();
+                                    let start_after =
+                                        if query.chars().count() == 1 { cur } else { None };
+                                    if let Some(found) =
+                                        crate::find_typeahead_index(&refs, &query, start_after)
+                                    {
+                                        select_tile(found);
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                        false
+                    }
+                }
+            })
+        }
+    };
+
+    (effective_view, key_handler)
 }
 
 fn create_context_section_header(title: &str) -> Label {
@@ -1964,6 +2950,7 @@ fn build_folder_context_menu(
     sub_popover.set_child(Some(&sub_surface));
     sub_popover.set_parent(&options_btn);
     crate::apply_dock_popover_input_region(&sub_popover, 18, 0);
+    crate::register_dock_submenu_for_trigger(&options_btn, &sub_popover, &sub_box);
 
     let open_sub = {
         let sp = sub_popover.clone();
@@ -2053,13 +3040,18 @@ fn build_folder_context_menu(
     popover.set_child(Some(&popover_surface));
     popover.set_parent(anchor_btn);
     crate::apply_dock_popover_body_input_region(&popover);
+    crate::attach_dock_menu_keyboard_nav(&popover, &menu_box);
 
     let btn_show = anchor_btn.clone();
     let surf_show = popover_surface.clone();
+    let menu_box_show = menu_box.clone();
     popover.connect_show(move |_| {
         crate::DOCK_CONTEXT_MENU_OPEN.set(true);
         crate::hide_active_hover_tooltip();
         btn_show.add_css_class("dock-menu-open");
+        if crate::is_dock_keyboard_nav_active() {
+            crate::focus_first_item_in_menu_box(&menu_box_show);
+        }
         let surf_idle = surf_show.clone();
         glib::idle_add_local_once(move || {
             crate::queue_dock_icon_backgrounds(surf_idle.upcast_ref());
@@ -2227,8 +3219,6 @@ pub(crate) fn create_folder_dock_item(
         let open_flag = is_icon_open.clone();
         let cfg_vis = folder_cfg.clone();
         Rc::new(move || {
-            let dir_path = Path::new(&cfg_vis.path);
-            invalidate_folder_thumb_caches(dir_path);
             for old in closed_c.borrow().iter() {
                 overlay_c.remove_overlay(old);
             }
@@ -2240,6 +3230,7 @@ pub(crate) fn create_folder_dock_item(
             }
             *closed_c.borrow_mut() = new_widgets;
             overlay_c.queue_draw();
+            prewarm_pinned_folders_async(vec![cfg_vis.clone()]);
         })
     };
 
@@ -2291,6 +3282,7 @@ pub(crate) fn create_folder_dock_item(
             }
             dismissed_at_c.set(Some(Instant::now()));
             closing_c.set(true);
+            crate::set_active_stack_key_handler(None);
             let my_gen = gen_c.get().wrapping_add(1);
             gen_c.set(my_gen);
             set_open_c(false);
@@ -2315,11 +3307,27 @@ pub(crate) fn create_folder_dock_item(
         })
     };
 
-    // Escape dentro de la burbuja reproduce la animación de cierre
+    let current_dir = Rc::new(RefCell::new(PathBuf::from(&folder_cfg.path)));
+    let root_dir = PathBuf::from(&folder_cfg.path);
+    let cfg_for_nav = folder_cfg.clone();
+    let is_frameless_fan = Rc::new(Cell::new(false));
+    let open_options_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let active_stack_key_slot: Rc<RefCell<Option<crate::StackKeyHandler>>> =
+        Rc::new(RefCell::new(None));
+
+    // También capturar teclas si el popover de pila recibe foco GTK directo
     {
         let key_ctrl = EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let handler_slot = active_stack_key_slot.clone();
         let close_esc = close_stack_animated.clone();
-        key_ctrl.connect_key_pressed(move |_, key, _, _| {
+        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            let handler = handler_slot.borrow().clone();
+            if let Some(h) = handler {
+                if h(key, mods) {
+                    return glib::Propagation::Stop;
+                }
+            }
             if key == gdk::Key::Escape {
                 close_esc();
                 glib::Propagation::Stop
@@ -2330,16 +3338,11 @@ pub(crate) fn create_folder_dock_item(
         stack_popover.add_controller(key_ctrl);
     }
 
-    let current_dir = Rc::new(RefCell::new(PathBuf::from(&folder_cfg.path)));
-    let root_dir = PathBuf::from(&folder_cfg.path);
-    let cfg_for_nav = folder_cfg.clone();
-    let is_frameless_fan = Rc::new(Cell::new(false));
-    let open_options_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-
     let render_dir_slot: Rc<RefCell<Option<Rc<dyn Fn(PathBuf)>>>> = Rc::new(RefCell::new(None));
     {
         let slot_c = render_dir_slot.clone();
         let opt_slot_c = open_options_slot.clone();
+        let key_slot_c = active_stack_key_slot.clone();
         let bubble_c = bubble_box.clone();
         let close_c = close_stack_animated.clone();
         let surf_c = stack_surface.clone();
@@ -2360,7 +3363,7 @@ pub(crate) fn create_folder_dock_item(
                 .as_ref()
                 .cloned()
                 .unwrap_or_else(|| Rc::new(|| {}));
-            let effective = populate_stack_bubble_content(
+            let (effective, key_handler) = populate_stack_bubble_content(
                 &bubble_c,
                 close_c.clone(),
                 opt_cb,
@@ -2369,6 +3372,7 @@ pub(crate) fn create_folder_dock_item(
                 &cfg_c,
                 nav_cb,
             );
+            *key_slot_c.borrow_mut() = Some(key_handler.clone());
             let fan_mode = effective == DockFolderViewAs::Fan;
             let was_fan = frameless_c.replace(fan_mode);
             if let Some(bg_widget) = surf_c.child() {
@@ -2379,6 +3383,7 @@ pub(crate) fn create_folder_dock_item(
                 }
             }
             if pop_nav.is_visible() {
+                crate::set_active_stack_key_handler(Some(key_handler));
                 if was_fan != fan_mode && crate::DOCK_CURRENT_POSITION.get() == DockPosition::Bottom
                 {
                     let (ox, oy) = pop_nav.offset();
@@ -2411,6 +3416,7 @@ pub(crate) fn create_folder_dock_item(
         let closing_show = is_closing.clone();
         let close_reg = close_stack_animated.clone();
         let frameless_show = is_frameless_fan.clone();
+        let key_slot_show = active_stack_key_slot;
         stack_popover.connect_show(move |_| {
             gen_show.set(gen_show.get().wrapping_add(1));
             closing_show.set(false);
@@ -2418,6 +3424,7 @@ pub(crate) fn create_folder_dock_item(
             crate::hide_active_hover_tooltip();
             btn_show.add_css_class("dock-menu-open");
             set_open_show(true);
+            crate::set_active_stack_key_handler(key_slot_show.borrow().clone());
             ACTIVE_OPEN_FOLDER.with(|cell| {
                 *cell.borrow_mut() = Some((my_folder_id, close_reg.clone()));
             });
@@ -2455,6 +3462,7 @@ pub(crate) fn create_folder_dock_item(
                 is_mine
             });
             if was_active {
+                crate::set_active_stack_key_handler(None);
                 let _ = malus_de_common::ipc::send_ipc_message(
                     &malus_de_common::ipc::IpcMessage::DockFolderPopupState {
                         open: false,
@@ -2517,75 +3525,28 @@ pub(crate) fn create_folder_dock_item(
         *folder_monitor_slot.borrow_mut() = Some(monitor);
     }
 
-    // DropTarget sobre la carpeta fijada: soltar archivos o subcarpetas los mueve/copia dentro.
+    // Registrar la carpeta fijada como destino de drop centralizado en dock_root:
+    // soltar archivos o subcarpetas los mueve/copia dentro.
     {
-        let drop_target = gtk4::DropTarget::new(
-            gdk::FileList::static_type(),
-            gdk::DragAction::MOVE | gdk::DragAction::COPY,
-        );
-        drop_target.set_preload(true);
-        let btn_enter = btn.clone();
-        drop_target.connect_enter(move |target, _, _| {
-            btn_enter.add_css_class("dock-item-drop-hover");
-            let allowed = target
-                .current_drop()
-                .map(|d| d.actions())
-                .unwrap_or(gdk::DragAction::MOVE);
-            if allowed.contains(gdk::DragAction::MOVE) {
-                gdk::DragAction::MOVE
-            } else if allowed.contains(gdk::DragAction::COPY) {
-                gdk::DragAction::COPY
-            } else {
-                gdk::DragAction::MOVE
-            }
-        });
-        let btn_leave = btn.clone();
-        drop_target.connect_leave(move |_| {
-            btn_leave.remove_css_class("dock-item-drop-hover");
-        });
-        let btn_drop = btn.clone();
-        let dest_root = root_dir.clone();
         let refresh_drop = refresh_folder_visual.clone();
         let pop_drop = stack_popover.clone();
         let render_drop = render_dir_slot.clone();
         let curr_drop = current_dir.clone();
-        drop_target.connect_drop(move |target, value, _, _| {
-            btn_drop.remove_css_class("dock-item-drop-hover");
-            let Ok(file_list) = value.get::<gdk::FileList>() else {
-                return false;
-            };
-            let paths: Vec<PathBuf> = file_list
-                .files()
-                .into_iter()
-                .filter_map(|f| f.path())
-                .collect();
-            if paths.is_empty() {
-                return false;
-            }
-            let copy_only = target
-                .current_drop()
-                .is_some_and(|d| d.actions() == gdk::DragAction::COPY);
-            let moved = transfer_dropped_paths_into_folder(&paths, &dest_root, copy_only);
-            if moved > 0 {
-                info!(
-                    "📂 {} elemento(s) {} en carpeta del Dock: {}",
-                    moved,
-                    if copy_only { "copiados" } else { "movidos" },
-                    dest_root.display()
-                );
-                refresh_drop();
-                if pop_drop.is_visible() {
-                    let target_dir = curr_drop.borrow().clone();
-                    if let Some(render) = render_drop.borrow().as_ref() {
-                        render(target_dir);
+        crate::register_dock_button_drop_target(
+            &btn,
+            crate::DockButtonDropTarget::Folder {
+                dest_dir: root_dir.clone(),
+                on_transferred: Rc::new(move || {
+                    refresh_drop();
+                    if pop_drop.is_visible() {
+                        let target_dir = curr_drop.borrow().clone();
+                        if let Some(render) = render_drop.borrow().as_ref() {
+                            render(target_dir);
+                        }
                     }
-                }
-                true
-            } else {
-                false
-            }
-        });
-        btn.add_controller(drop_target);
+                }),
+            },
+        );
     }
 
     {
@@ -2765,6 +3726,15 @@ pub(crate) fn render_dock_folders(
         folders_box.append(&item);
     }
     folders_box.set_visible(!folders.is_empty());
+
+    // Precalentar en segundo plano las primeras miniaturas y dentries de cada carpeta anclada
+    // poco después del arranque para que incluso el primer clic abra instantáneamente.
+    if !folders.is_empty() {
+        let folders_prewarm = folders;
+        glib::timeout_add_local_once(Duration::from_millis(350), move || {
+            prewarm_pinned_folders_async(folders_prewarm);
+        });
+    }
 }
 
 struct FolderDragState {
@@ -3075,5 +4045,48 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn bounded_thumb_cache_evicts_oldest_entries_preserving_hot_keys() {
+        let mut cache = BoundedThumbCache::new(4);
+        let k1 = (PathBuf::from("/tmp/a.png"), 1, 82);
+        let k2 = (PathBuf::from("/tmp/b.png"), 2, 82);
+        let k3 = (PathBuf::from("/tmp/c.png"), 3, 82);
+        let k4 = (PathBuf::from("/tmp/d.png"), 4, 82);
+        let k5 = (PathBuf::from("/tmp/e.png"), 5, 82);
+
+        cache.insert(k1.clone(), 10u32);
+        cache.insert(k2.clone(), 20u32);
+        cache.insert(k3.clone(), 30u32);
+        cache.insert(k4.clone(), 40u32);
+
+        // Refresca k1 para que k2 pase a ser la entrada más antigua
+        assert_eq!(cache.get(&k1), Some(10u32));
+
+        // Insertar k5 supera el máximo (4) y desaloja solo la más antigua (k2), sin vaciar todo
+        cache.insert(k5.clone(), 50u32);
+        assert_eq!(cache.get(&k2), None);
+        assert_eq!(cache.get(&k1), Some(10u32));
+        assert_eq!(cache.get(&k3), Some(30u32));
+        assert_eq!(cache.get(&k4), Some(40u32));
+        assert_eq!(cache.get(&k5), Some(50u32));
+    }
+
+    #[test]
+    fn thumb_target_px_matches_folder_view_modes() {
+        assert_eq!(thumb_target_px_for_view(DockFolderViewAs::Grid), GRID_THUMB_W);
+        assert_eq!(thumb_target_px_for_view(DockFolderViewAs::Fan), FAN_THUMB_W);
+        assert_eq!(thumb_target_px_for_view(DockFolderViewAs::List), LIST_THUMB_PX);
+        assert_eq!(
+            thumb_target_px_for_view(DockFolderViewAs::Automatic),
+            GRID_THUMB_W
+        );
+    }
+
+    #[test]
+    fn decode_thumb_bytes_returns_none_for_missing_file() {
+        let missing = std::env::temp_dir().join("malus_nonexistent_thumb_987654.png");
+        assert!(decode_thumb_bytes(&missing, GRID_THUMB_W).is_none());
     }
 }

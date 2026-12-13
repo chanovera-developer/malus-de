@@ -36,3 +36,62 @@ popover.malus-popover-menu button.popover-menu-item.malus-squircle-menu-item:foc
     font-weight: 500;
     transition: none;
 }
+
+/* Elementos de Cuadrícula (Grid) en carpetas ancladas: prioridad USER+1 para anular
+   el fondo azul global de `popover.malus-popover-menu button:hover:not(:disabled)` en gtk.css */
+popover.malus-popover-menu button.dock-stack-grid-item,
+popover.malus-popover-menu button.dock-stack-grid-item.flat,
+popover.malus-popover-menu button.dock-stack-grid-item:hover,
+popover.malus-popover-menu button.dock-stack-grid-item:hover:not(:disabled),
+popover.malus-popover-menu button.dock-stack-grid-item.flat:hover,
+popover.malus-popover-menu button.dock-stack-grid-item.flat:hover:not(:disabled),
+popover.malus-popover-menu button.dock-stack-grid-item:active,
+popover.malus-popover-menu button.dock-stack-grid-item:active:not(:disabled),
+popover.malus-popover-menu button.dock-stack-grid-item.flat:active:not(:disabled),
+popover.malus-popover-menu button.dock-stack-grid-item:focus,
+popover.malus-popover-menu button.dock-stack-grid-item:focus-visible,
+popover.dock-folder-stack-popover button.dock-stack-grid-item,
+popover.dock-folder-stack-popover button.dock-stack-grid-item:hover:not(:disabled),
+popover.dock-folder-stack-popover button.dock-stack-grid-item:active:not(:disabled),
+popover.dock-folder-stack-popover flowboxchild,
+popover.dock-folder-stack-popover flowboxchild:hover,
+popover.dock-folder-stack-popover flowboxchild:active,
+popover.dock-folder-stack-popover flowboxchild:selected {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    color: alpha(@window_fg_color, 0.92);
+    transition: none;
+}
+
+popover.malus-popover-menu button.dock-stack-grid-item:hover:not(:disabled) label,
+popover.malus-popover-menu button.dock-stack-grid-item:active:not(:disabled) label,
+popover.dock-folder-stack-popover button.dock-stack-grid-item:hover:not(:disabled) label,
+popover.dock-folder-stack-popover button.dock-stack-grid-item:active:not(:disabled) label {
+    color: alpha(@window_fg_color, 0.92);
+}
+
+/* Foco explícito por teclado en Cuadrícula (nunca en hover de ratón) */
+popover.malus-popover-menu button.dock-stack-grid-item.dock-stack-grid-kbd-selected,
+popover.malus-popover-menu button.dock-stack-grid-item.dock-stack-grid-kbd-selected:hover:not(:disabled),
+popover.dock-folder-stack-popover button.dock-stack-grid-item.dock-stack-grid-kbd-selected,
+popover.dock-folder-stack-popover button.dock-stack-grid-item.dock-stack-grid-kbd-selected:hover:not(:disabled) {
+    background-color: alpha(@window_fg_color, 0.14);
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 1.5px alpha(@accent_bg_color, 0.84);
+}
+
+/* Foco explícito por teclado en Lista de carpeta */
+popover.malus-popover-menu button.dock-stack-list-item.dock-stack-list-kbd-selected,
+popover.dock-folder-stack-popover button.dock-stack-list-item.dock-stack-list-kbd-selected {
+    background-color: @accent_bg_color;
+    color: #ffffff;
+}
+
+popover.malus-popover-menu button.dock-stack-list-item.dock-stack-list-kbd-selected label,
+popover.dock-folder-stack-popover button.dock-stack-list-item.dock-stack-list-kbd-selected label {
+    color: #ffffff;
+}
