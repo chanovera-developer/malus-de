@@ -4,6 +4,36 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-12] — Integración de XWayland (`X11Wm`) en el Compositor y Soporte Wayland Nativo para Warp
+
+Se conecta **XWayland + `X11Wm`** directamente dentro de `malus-de-compositor` (reemplazando el proceso `Xwayland -rootless` suelto sin gestor de ventanas que lanzaba `malus-session`), se propaga automáticamente `DISPLAY` a toda la sesión y subprocesos aislados (resolviendo apps X11 como **VLC 3.0**, cuyo plugin Qt6 fuerza `xcb`), y se habilita por defecto `WARP_ENABLE_WAYLAND=1` para que **Warp Terminal** abra en Wayland nativo sin configuración manual.
+
+### Cambios Clave
+- **XWayland y `X11Wm` integrados en el compositor ([`crates/compositor/src/backend/mod.rs`](../crates/compositor/src/backend/mod.rs), [`xwayland.rs`](../crates/compositor/src/backend/xwayland.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs))**:
+  - Declarado el módulo `backend::xwayland` e iniciado `XWayland::spawn` + `X11Wm::start_wm` tanto en el backend DRM/KMS (sobre el `EventLoop` principal) como en el backend anidado Winit (mediante bucle `calloop` dedicado).
+  - Gestión completa de mapeo y desmapeo en `Space` diferenciando ventanas normales (con barra SSD semáforo vía `x11_window_uses_ssd`, centrado/acotamiento en `usable_zone` y foco de teclado) frente a ventanas `override_redirect` (menús desplegables y tooltips sin robo de foco ni aparición en Dock/AppSwitcher).
+  - Apilado y foco correcto para diálogos/transients X11 (`WM_TRANSIENT_FOR`, `_NET_WM_STATE_MODAL`, `WmWindowType::Dialog`/`Utility`/`Splash` y emparejamiento por grupo/PID/clase): cuando una ventana principal se mapea *después* de su diálogo inicial (como *«Políticas de privacidad y red»* de VLC), el diálogo se centra y permanece elevado por encima tanto en `Space` como en `X11Wm` (`update_stacking_order_downwards`) sin perder el foco ni sobrescribir la geometría guardada de la aplicación.
+  - Publicación atómica del display activo en `$XDG_RUNTIME_DIR/malus-xwayland-display` y actualización del entorno D-Bus/systemd (con respaldo automático vía `systemctl --user import-environment DISPLAY` en sistemas con `dbus-broker` sin `dbus-update-activation-environment`).
+  - Estado `is_fullscreen` / `is_maximized` extendido a `window.x11_surface()` en el renderizado de DRM y Winit.
+- **Protocolo `xwayland-shell`, `XwmHandler` y soporte de grabs X11 ([`crates/compositor/src/state.rs`](../crates/compositor/src/state.rs), [`grabs.rs`](../crates/compositor/src/grabs.rs))**:
+  - Registrados `XWaylandShellState`, `delegate_xwayland_shell!`, `XWaylandShellHandler` y `XwmHandler` en `MalusState` (`map_window_request`, `map_window_notify`, `mapped_override_redirect_window`, `unmapped_window`, `destroyed_window`, `configure_request` con `Reorder::Top`/`Above`, `configure_notify`, `property_notify`, `maximize`/`fullscreen` y `move`/`resize`).
+  - Soporte para `XWaylandClientData` en `CompositorHandler::client_compositor_state` para evitar pánicos al recibir commits del cliente XWayland.
+  - Almacenamiento de metadatos X11 (`X11SurfaceMetadata` con `class`/`instance` y `title`) consultado por `toplevel_info` para integrar apps X11 en Dock, Top Bar, App Switcher y barra SSD.
+  - Cierre (`close_active_window`, `close_window_by_id`), maximizado/restauración (`snap_window`, `is_window_snapped`, botones SSD), sincronización de apilado X11 preservando diálogos hijos por encima al cambiar foco o mover/redimensionar y envío de `x11.configure()` durante `MoveSurfaceGrab` y `ResizeSurfaceGrab`.
+- **Propagación de `DISPLAY`, `WARP_ENABLE_WAYLAND=1` e instalador ([`scripts/malus-session`](../scripts/malus-session), [`scripts/malus-session.sh`](../scripts/malus-session.sh), [`scripts/install-session.sh`](../scripts/install-session.sh), [`crates/common/src/config.rs`](../crates/common/src/config.rs))**:
+  - Eliminado el `Xwayland -rootless` independiente de `malus-session`; ahora la sesión espera brevemente a `$XDG_RUNTIME_DIR/malus-xwayland-display` tras detectar `WAYLAND_DISPLAY` y exporta `DISPLAY` antes de levantar el Shell y D-Bus/systemd.
+  - `scripts/install-session.sh` verifica e instala `Xwayland` automáticamente si falta (Fedora/Debian/Arch), complementando a `automate-install.sh`.
+  - `WARP_ENABLE_WAYLAND=1` exportado globalmente en `malus-session` / `malus-session.sh` e importado a D-Bus/systemd.
+  - `apply_isolated_environment` en `crates/common/src/config.rs` propaga `WARP_ENABLE_WAYLAND=1` y `DISPLAY` (leyendo `$XDG_RUNTIME_DIR/malus-xwayland-display` como respaldo) a cualquier aplicación lanzada desde Dock, Canopy, Branches o Wallpaper.
+
+### Verificación
+- `bash -n scripts/malus-session scripts/malus-session.sh scripts/install-session.sh automate-install.sh`: OK.
+- `cargo test -p malus-de-compositor`: **136 passed, 0 failed**.
+- `cargo test -p malus-de-common`: **95 passed, 0 failed**.
+- `cargo build --release -p malus-de-compositor -p malus-de-dock -p malus-de-top-bar -p malus-de-branches -p malus-de-wallpaper`: compilación limpia en `target/release/`.
+
+---
+
 ## [2026-12-06] — Vistas macOS Tahoe de Carpetas en el Dock, Menú de Separadores, Sombras Difusas GPU y Avance Beta (`ADR 0014` 4/5)
 
 Se rediseñan las vistas de carpetas fijadas del Dock (**Cuadrícula**, **Lista** y **Abanico curvo flotante sin caja**) con **sombras difusas GPU** en todos los popovers del Dock, se añade el **menú contextual en los separadores del Dock** sincronizado en vivo con Ajustes, y se completan los puntos **2, 3, 4 y 5** de [`ADR 0014`](decisiones/0014-dock-beta-pendiente.md) (dejando pendiente únicamente el progreso de descargas Chromium/Brave de `ADR 0013` para considerar Beta).
