@@ -105,6 +105,18 @@ a:hover {
   text-decoration: underline
 }
 
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #2997ff;
+  outline-offset: 3px;
+}
+
+main:focus {
+  outline: none;
+}
+
 /* ---------- Barra global ---------- */
 .globalnav {
   position: relative;
@@ -199,7 +211,7 @@ a:hover {
   top: 0;
   z-index: 20;
   height: 52px;
-  background: rgba(255, 255, 255, .72);
+  background: rgba(255, 255, 255, .96);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid rgba(0, 0, 0, .16);
@@ -207,7 +219,7 @@ a:hover {
 }
 
 .localnav.on-dark {
-  background: rgba(29, 29, 31, .72);
+  background: rgba(29, 29, 31, .96);
   border-bottom-color: rgba(255, 255, 255, .12)
 }
 
@@ -216,7 +228,12 @@ a:hover {
 }
 
 .localnav.on-dark .ln-links a {
-  color: rgba(255, 255, 255, .8)
+  color: #ffffff
+}
+
+.localnav.on-dark .ln-links a:hover,
+.localnav.on-dark .ln-links a[aria-current="location"] {
+  color: #2997ff
 }
 
 .localnav-inner {
@@ -250,14 +267,19 @@ a:hover {
 
 .ln-links a {
   font-size: 12px;
-  color: var(--ink);
-  opacity: .88;
+  color: #1d1d1f;
+  opacity: 1;
   transition: color .4s
 }
 
 .ln-links a:hover {
   color: var(--blue-link);
   text-decoration: none
+}
+
+.ln-links a[aria-current="location"] {
+  color: var(--blue-link);
+  font-weight: 600
 }
 
 .ln-cta {
@@ -271,7 +293,7 @@ a:hover {
 }
 
 .ln-cta:hover {
-  background: #0077ed;
+  background: #005bb5;
   text-decoration: none
 }
 
@@ -392,6 +414,10 @@ a:hover {
   overflow: hidden;
   background: var(--hd-bg);
   transition: background .35s var(--ease), color .3s var(--ease);
+
+  @media (width <= 640px) {
+    display: none;
+  }
 }
 
 @supports (corner-shape: squircle) {
@@ -2007,25 +2033,42 @@ a:hover {
   gap: 12px
 }
 
+.carousel-dots {
+  gap: 0
+}
+
 .carousel-dot {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--control-border-radius);
+  background: transparent;
+  cursor: pointer;
+}
+
+.carousel-dot::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
   width: 8px;
   height: 8px;
-  border: 0;
   border-radius: 999px;
   background: #a1a1a6;
-  cursor: pointer;
+  transform: translate(-50%, -50%);
   transition: width .3s var(--ease), background-color .3s var(--ease)
 }
 
-.carousel-dot[aria-current="true"] {
+.carousel-dot[aria-current="true"]::before {
   width: 24px;
   background: var(--blue)
 }
 
 .carousel-arrow {
   display: grid;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   place-items: center;
   border: 0;
   border-radius: var(--badge-border-radius);
@@ -3453,8 +3496,8 @@ a:hover {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 9px;
+  gap: 0;
+  padding: 0 2px;
   border-radius: 980px;
   background: rgba(18, 20, 26, .52);
   border: 1px solid rgba(255, 255, 255, .16);
@@ -3463,21 +3506,34 @@ a:hover {
 }
 
 .bw-gpu-dot {
-  width: 6px;
-  height: 6px;
+  position: relative;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
+  border-radius: var(--control-border-radius);
+  background: transparent;
+  cursor: pointer;
+}
+
+.bw-gpu-dot::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
   border-radius: 980px;
   background: rgba(255, 255, 255, .40);
-  cursor: pointer;
+  transform: translate(-50%, -50%);
   transition: width .24s cubic-bezier(.22, 1, .36, 1), background .2s ease;
 }
 
-.bw-gpu-dot:hover {
+.bw-gpu-dot:hover::before {
   background: rgba(255, 255, 255, .75);
 }
 
-.bw-gpu-dot.is-active {
+.bw-gpu-dot.is-active::before {
   width: 16px;
   background: #ffffff;
 }
@@ -4744,6 +4800,12 @@ a:hover {
 
   .feature-grid {
     grid-template-columns: repeat(2, 1fr)
+  }
+}
+
+@media (max-width:639px) {
+  .hero-desktop {
+    display: none
   }
 }
 
