@@ -1523,12 +1523,30 @@ impl CanopyState {
             }
             ResultExecuteAction::SystemReboot => {
                 malus_de_common::crash::mark_clean_session_exit();
-                spawn_shell_command("systemctl reboot");
+                std::thread::spawn(|| {
+                    let reopen = malus_de_common::session_restore::load_reopen_windows_pref();
+                    if malus_de_common::ipc::IpcClient::prepare_session_exit(reopen).is_err()
+                        && !reopen
+                    {
+                        malus_de_common::session_restore::clear_session_state();
+                    }
+                    let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
+                });
                 self.close();
             }
             ResultExecuteAction::SystemPowerOff => {
                 malus_de_common::crash::mark_clean_session_exit();
-                spawn_shell_command("systemctl poweroff");
+                std::thread::spawn(|| {
+                    let reopen = malus_de_common::session_restore::load_reopen_windows_pref();
+                    if malus_de_common::ipc::IpcClient::prepare_session_exit(reopen).is_err()
+                        && !reopen
+                    {
+                        malus_de_common::session_restore::clear_session_state();
+                    }
+                    let _ = std::process::Command::new("systemctl")
+                        .arg("poweroff")
+                        .spawn();
+                });
                 self.close();
             }
         }

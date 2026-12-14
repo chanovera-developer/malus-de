@@ -2453,6 +2453,11 @@ fn show_desktop_inline_rename(
                     let _ = remove_desktop_icon_widget(&f, &old_p);
                 }
                 insert_ref(&dest);
+                if let Some(f) = fixed_ref.upgrade() {
+                    if let Some(new_w) = find_desktop_icon_widget(&f, &dest) {
+                        new_w.grab_focus();
+                    }
+                }
             } else {
                 trig_ref();
             }
@@ -7032,8 +7037,9 @@ fn populate_wallpaper_role(
         trigger_refresh();
         watch_clipboard_for_desktop(&icons);
 
-        // Controladores de teclado en la ventana del escritorio:
-        // Flechas -> Navegar iconos, Espacio -> Quick Look, Enter -> Abrir, Delete -> Papelera, Ctrl/Cmd+C/X/V/D/A
+        // Controladores de teclado en la ventana del escritorio (como en Branches / macOS Finder):
+        // Flechas -> Navegar iconos, Espacio -> Quick Look, Enter/F2 -> Renombrar inline,
+        // Ctrl/Cmd+O o Ctrl/Cmd+↓ -> Abrir, Delete -> Papelera, Ctrl/Cmd+C/X/V/D/A
         let key_controller = EventControllerKey::new();
         key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let win_key = window.clone();
@@ -7042,6 +7048,9 @@ fn populate_wallpaper_role(
         let icons_key = icons.clone();
         let dir_key = desktop_dir.to_path_buf();
         let cfg_key = current_config.clone();
+        let pos_key = icon_positions.clone();
+        let rec_key = recently_dropped_paths.clone();
+        let insert_key = insert_single_icon.clone();
         let trigger_key = trigger_refresh.clone();
         let typeahead_key = Rc::new(RefCell::new(DesktopTypeAhead::new()));
         key_controller.connect_key_pressed(move |_, keyval, _, state| {
@@ -7138,6 +7147,16 @@ fn populate_wallpaper_role(
                         }
                         return glib::Propagation::Stop;
                     }
+                    Key::o | Key::O | Key::Down => {
+                        if let Some(path) =
+                            resolve_active_desktop_path(&icons_key, &sel_paths_key, &foc_path_key)
+                        {
+                            *foc_path_key.borrow_mut() = Some(path.clone());
+                            let file = gio::File::for_path(&path);
+                            launch_file(&file);
+                            return glib::Propagation::Stop;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -7188,14 +7207,30 @@ fn populate_wallpaper_role(
                         return glib::Propagation::Stop;
                     }
                 }
-                Key::Return | Key::KP_Enter => {
+                Key::F2 | Key::Return | Key::KP_Enter | Key::ISO_Enter
+                    if !is_ctrl && !is_alt && !is_command && !is_shift =>
+                {
+                    typeahead_key.borrow_mut().clear();
                     if let Some(path) =
                         resolve_active_desktop_path(&icons_key, &sel_paths_key, &foc_path_key)
                     {
                         *foc_path_key.borrow_mut() = Some(path.clone());
-                        let file = gio::File::for_path(&path);
-                        launch_file(&file);
-                        return glib::Propagation::Stop;
+                        if let Some(widget) = find_desktop_icon_widget(&icons_key, &path) {
+                            show_desktop_inline_rename(
+                                &icons_key,
+                                &widget,
+                                path.clone(),
+                                path.is_dir(),
+                                cfg_key.clone(),
+                                pos_key.clone(),
+                                sel_paths_key.clone(),
+                                foc_path_key.clone(),
+                                rec_key.clone(),
+                                insert_key.clone(),
+                                trigger_key.clone(),
+                            );
+                            return glib::Propagation::Stop;
+                        }
                     }
                 }
                 Key::Delete | Key::BackSpace => {

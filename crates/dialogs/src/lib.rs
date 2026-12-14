@@ -210,34 +210,12 @@ pub enum PowerDialogKind {
     Restart,
 }
 
-fn reopen_windows_pref_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    Some(home.join(".config/malus-de/session-reopen.conf"))
-}
-
 pub fn load_reopen_windows_pref() -> bool {
-    let Some(path) = reopen_windows_pref_path() else {
-        return true;
-    };
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return true;
-    };
-    for line in content.lines() {
-        if let Some(val) = line.trim().strip_prefix("reopen_windows=") {
-            return val.trim().eq_ignore_ascii_case("true") || val.trim() == "1";
-        }
-    }
-    true
+    malus_de_common::session_restore::load_reopen_windows_pref()
 }
 
 pub fn save_reopen_windows_pref(reopen: bool) {
-    let Some(path) = reopen_windows_pref_path() else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(path, format!("reopen_windows={}\n", reopen));
+    malus_de_common::session_restore::save_reopen_windows_pref(reopen);
 }
 
 pub fn power_dialog_copy(

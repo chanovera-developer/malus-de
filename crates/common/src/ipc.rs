@@ -117,6 +117,16 @@ pub enum IpcMessage {
     HideControlCenter,
     /// Notificación de bloqueo / desbloqueo de sesión (`ext-session-lock-v1`)
     SessionLockChanged { locked: bool },
+    /// Solicita al compositor guardar (o limpiar) la instantánea de ventanas abiertas antes de salir/reiniciar
+    PrepareSessionExit {
+        request_id: String,
+        reopen_windows: bool,
+    },
+    /// Confirma que la instantánea de ventanas de sesión ya fue persistida o limpiada en disco
+    SessionExitPrepared {
+        request_id: String,
+        saved_windows: usize,
+    },
     /// Invocación del Historial Visual del Portapapeles (Super + V)
     ToggleClipboardHistory,
     /// Invocación del Selector de Emojis y Símbolos (Super + .)
@@ -670,6 +680,56 @@ impl IpcClient {
             }
         }
     }
+
+    /// Solicita al compositor guardar (o limpiar) las ventanas abiertas de forma síncrona
+    /// antes de cerrar sesión, reiniciar o apagar.
+    pub fn prepare_session_exit(reopen_windows: bool) -> std::io::Result<Option<usize>> {
+        let request_id = format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let mut stream = UnixStream::connect(ipc_socket_path())?;
+        stream.set_read_timeout(Some(std::time::Duration::from_millis(1200)))?;
+        let request = IpcMessage::PrepareSessionExit {
+            request_id: request_id.clone(),
+            reopen_windows,
+        };
+        let json = serde_json::to_string(&request)?;
+        writeln!(stream, "{json}")?;
+
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => return Ok(None),
+                Ok(_) => {
+                    if let Ok(IpcMessage::SessionExitPrepared {
+                        request_id: prepared_id,
+                        saved_windows,
+                    }) = serde_json::from_str(&line)
+                    {
+                        if prepared_id == request_id {
+                            return Ok(Some(saved_windows));
+                        }
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1085,5 +1145,41 @@ mod tests {
             serde_json::from_str::<IpcMessage>(&hide_cc_json).expect("deserializar HideCC"),
             IpcMessage::HideControlCenter
         ));
+
+        let prep = IpcMessage::PrepareSessionExit {
+            request_id: "req-42".to_string(),
+            reopen_windows: true,
+        };
+        let prep_json = serde_json::to_string(&prep).expect("serializar PrepareSessionExit");
+        match serde_json::from_str::<IpcMessage>(&prep_json)
+            .expect("deserializar PrepareSessionExit")
+        {
+            IpcMessage::PrepareSessionExit {
+                request_id,
+                reopen_windows,
+            } => {
+                assert_eq!(request_id, "req-42");
+                assert!(reopen_windows);
+            }
+            other => panic!("mensaje inesperado: {other:?}"),
+        }
+
+        let ready = IpcMessage::SessionExitPrepared {
+            request_id: "req-42".to_string(),
+            saved_windows: 3,
+        };
+        let ready_json = serde_json::to_string(&ready).expect("serializar SessionExitPrepared");
+        match serde_json::from_str::<IpcMessage>(&ready_json)
+            .expect("deserializar SessionExitPrepared")
+        {
+            IpcMessage::SessionExitPrepared {
+                request_id,
+                saved_windows,
+            } => {
+                assert_eq!(request_id, "req-42");
+                assert_eq!(saved_windows, 3);
+            }
+            other => panic!("mensaje inesperado: {other:?}"),
+        }
     }
 }

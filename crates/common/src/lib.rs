@@ -22,6 +22,7 @@ pub mod live_text;
 pub mod logging;
 #[cfg(feature = "gtk-ui")]
 pub mod mac_switch;
+pub mod session_restore;
 #[cfg(feature = "gtk-ui")]
 pub mod sidebar_style;
 pub mod theme;

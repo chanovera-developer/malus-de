@@ -117,6 +117,18 @@ pub fn progressive_blur_radii(max_blur_radius: f32) -> [f32; 3] {
     [(max_r * 0.22).max(2.0), (max_r * 0.54).max(4.0), max_r]
 }
 
+/// Convierte el desplazamiento vertical (`scroll_y` en px) en una intensidad `[0.0 .. 1.0]`
+/// para mantener el velo y el desenfoque completamente transparentes en reposo (`scroll_y <= 0.5`)
+/// y revelarlos suavemente al desplazar el contenido bajo la cabecera.
+pub fn scroll_frost_strength(scroll_y: f64, ramp_px: f64) -> f32 {
+    if scroll_y <= 0.5 || ramp_px <= 0.0 {
+        return 0.0;
+    }
+    ((scroll_y - 0.5) / ramp_px).clamp(0.0, 1.0) as f32
+}
+
+const SIDEBAR_SCROLL_RAMP_PX: f64 = 20.0;
+
 mod imp {
     use super::*;
 
@@ -128,6 +140,7 @@ mod imp {
         pub header: RefCell<Option<gtk4::Widget>>,
         pub max_blur_radius: Cell<f32>,
         pub feather_below: Cell<f32>,
+        pub effect_strength: Cell<f32>,
         pub last_header_h: Cell<i32>,
         pub on_header_height: RefCell<Option<HeightChangedCb>>,
     }
@@ -140,6 +153,7 @@ mod imp {
                 header: RefCell::new(None),
                 max_blur_radius: Cell::new(24.0),
                 feather_below: Cell::new(5.0),
+                effect_strength: Cell::new(1.0),
                 last_header_h: Cell::new(0),
                 on_header_height: RefCell::new(None),
             }
@@ -277,8 +291,9 @@ mod imp {
                 .unwrap_or(0.0);
 
             let max_r = self.max_blur_radius.get();
+            let strength = self.effect_strength.get().clamp(0.0, 1.0);
             let reduce = crate::config::load_reduce_transparency();
-            let band = if !reduce && max_r > 0.5 {
+            let band = if !reduce && max_r > 0.5 && strength > 0.001 {
                 compute_progressive_blur_band(header_h, self.feather_below.get(), h)
             } else {
                 None
@@ -290,7 +305,8 @@ mod imp {
                     obj.snapshot_child(content, &content_snap);
                     if let Some(content_node) = content_snap.to_node() {
                         let band_h = band.band_h;
-                        let [r_light, r_mid, r_deep] = progressive_blur_radii(max_r);
+                        let effective_max_r = max_r * (0.35 + 0.65 * strength);
+                        let [r_light, r_mid, r_deep] = progressive_blur_radii(effective_max_r);
                         let (s0, s1, s2) = (band.s0, band.s1, band.s2);
 
                         // 1. Parte inferior [band_h .. h]: 100% nítido (ruta rápida)
@@ -303,6 +319,16 @@ mod imp {
                             ));
                             snapshot.append_node(&content_node);
                             snapshot.pop();
+                        }
+
+                        // En transición (0 < strength < 1), conservar el contenido nítido base
+                        // debajo de la banda desenfocada para un fundido completamente suave.
+                        let fading = strength < 0.999;
+                        if fading {
+                            snapshot.push_clip(&gtk4::graphene::Rect::new(0.0, 0.0, w, band_h));
+                            snapshot.append_node(&content_node);
+                            snapshot.pop();
+                            snapshot.push_opacity(strength as f64);
                         }
 
                         // 2. Desenfoque lineal progresivo en 4 niveles (menor -> mayor hacia y = 0)
@@ -371,6 +397,10 @@ mod imp {
                             r_deep,
                             &deep_stops,
                         );
+
+                        if fading {
+                            snapshot.pop();
+                        }
                     }
                 } else {
                     obj.snapshot_child(content, snapshot);
@@ -379,8 +409,14 @@ mod imp {
 
             // 3. Fondo lineal de transparencia (abajo) a opacidad (arriba) en el color del tema activo
             if let Some(ref veil) = veil_opt {
-                if header_h > 1.0 {
-                    obj.snapshot_child(veil, snapshot);
+                if header_h > 1.0 && strength > 0.001 {
+                    if strength < 0.999 {
+                        snapshot.push_opacity(strength as f64);
+                        obj.snapshot_child(veil, snapshot);
+                        snapshot.pop();
+                    } else {
+                        obj.snapshot_child(veil, snapshot);
+                    }
                 }
             }
 
@@ -437,7 +473,51 @@ impl FrostedHeaderOverlay {
         *imp.content.borrow_mut() = Some(c);
         *imp.veil.borrow_mut() = Some(veil);
         *imp.header.borrow_mut() = Some(h);
+
+        // En barras laterales (Ajustes y Branches), el fondo y el blur lineal permanecen
+        // transparentes hasta que el usuario empieza a hacer scroll.
+        if kind == FrostedHeaderKind::Sidebar {
+            if let Some(sw) = content.as_ref().downcast_ref::<gtk4::ScrolledWindow>() {
+                obj.bind_scrolled_window(sw);
+            }
+        }
+
         obj
+    }
+
+    /// Vincula la visibilidad del fondo lineal y el desenfoque progresivo al scroll vertical
+    /// de `scrolled` (0% cuando `value <= 0.5`, 100% tras desplazar `SIDEBAR_SCROLL_RAMP_PX`).
+    pub fn bind_scrolled_window(&self, scrolled: &gtk4::ScrolledWindow) {
+        let sync_from_adj = {
+            let weak = self.downgrade();
+            move |adj: &gtk4::Adjustment| {
+                if let Some(overlay) = weak.upgrade() {
+                    let next = scroll_frost_strength(adj.value(), SIDEBAR_SCROLL_RAMP_PX);
+                    let prev = overlay.imp().effect_strength.get();
+                    if (prev - next).abs() > 1e-4 {
+                        overlay.imp().effect_strength.set(next);
+                        overlay.queue_draw();
+                    }
+                }
+            }
+        };
+
+        let initial_adj = scrolled.vadjustment();
+        self.imp()
+            .effect_strength
+            .set(scroll_frost_strength(initial_adj.value(), SIDEBAR_SCROLL_RAMP_PX));
+        {
+            let sync = sync_from_adj.clone();
+            initial_adj.connect_value_changed(move |adj| sync(adj));
+        }
+
+        let sync_notify = sync_from_adj;
+        scrolled.connect_vadjustment_notify(move |sw| {
+            let adj = sw.vadjustment();
+            sync_notify(&adj);
+            let sync = sync_notify.clone();
+            adj.connect_value_changed(move |a| sync(a));
+        });
     }
 
     /// Registra un callback invocado cuando cambia la altura asignada a la cabecera flotante
@@ -475,5 +555,10 @@ mod tests {
 
         assert!(FROSTED_HEADER_CSS.contains("@window_bg_color"));
         assert!(FROSTED_HEADER_CSS.contains("@view_bg_color"));
+
+        assert_eq!(scroll_frost_strength(0.0, 20.0), 0.0);
+        assert_eq!(scroll_frost_strength(0.5, 20.0), 0.0);
+        assert!(scroll_frost_strength(10.5, 20.0) > 0.45 && scroll_frost_strength(10.5, 20.0) < 0.55);
+        assert_eq!(scroll_frost_strength(25.0, 20.0), 1.0);
     }
 }

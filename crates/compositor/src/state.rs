@@ -2611,6 +2611,126 @@ impl MalusState {
             });
     }
 
+    pub fn snapshot_or_clear_session_windows(&mut self, reopen_windows: bool) -> usize {
+        if !reopen_windows {
+            malus_de_common::session_restore::clear_session_state();
+            tracing::info!("🧹 [SessionRestore] Instantánea de sesión limpiada (reopen_windows=false)");
+            return 0;
+        }
+
+        let indexed_apps = malus_de_common::apps::index_applications();
+        let mut collected = Vec::new();
+        let mut geometries_to_save: Vec<(String, Size<i32, Logical>, Point<i32, Logical>)> =
+            Vec::new();
+
+        // 1. Ventanas visibles en orden de apilado (del fondo al frente)
+        for window in self.space.elements() {
+            if window
+                .x11_surface()
+                .is_some_and(|x| x.is_override_redirect())
+            {
+                continue;
+            }
+            let Some(surface) = window.wl_surface() else {
+                continue;
+            };
+            if is_system_action_confirmation_surface(&surface) {
+                continue;
+            }
+            let (app_id_opt, title_opt) = toplevel_info(&surface);
+            let Some(app_id) = app_id_opt
+                .filter(|id| !id.trim().is_empty())
+                .or_else(|| title_opt.clone().filter(|t| !t.trim().is_empty()))
+            else {
+                continue;
+            };
+            let title = title_opt.unwrap_or_default();
+            let pid = if let Some(x11) = window.x11_surface() {
+                x11.pid().map(|p| p as i32)
+            } else {
+                surface
+                    .client()
+                    .and_then(|c| c.get_credentials(&self.display_handle).ok())
+                    .map(|cred| cred.pid)
+            };
+            let loc = self.space.element_location(window).unwrap_or_default();
+            let geo = window.geometry();
+            let rect = (geo.size.w > 0 && geo.size.h > 0)
+                .then_some([loc.x, loc.y, geo.size.w, geo.size.h]);
+            if geo.size.w >= 200 && geo.size.h >= 200 {
+                geometries_to_save.push((app_id.clone(), geo.size, loc));
+            }
+            if let Some(saved) = malus_de_common::session_restore::build_saved_window(
+                &app_id,
+                &title,
+                pid,
+                false,
+                rect,
+                &indexed_apps,
+            ) {
+                collected.push(saved);
+            }
+        }
+
+        // 2. Ventanas minimizadas en el Dock
+        for (surface, (window, loc)) in &self.minimized_windows {
+            if is_system_action_confirmation_surface(surface) {
+                continue;
+            }
+            let (app_id_opt, title_opt) = toplevel_info(surface);
+            let Some(app_id) = app_id_opt
+                .filter(|id| !id.trim().is_empty())
+                .or_else(|| title_opt.clone().filter(|t| !t.trim().is_empty()))
+            else {
+                continue;
+            };
+            let title = title_opt.unwrap_or_default();
+            let pid = if let Some(x11) = window.x11_surface() {
+                x11.pid().map(|p| p as i32)
+            } else {
+                surface
+                    .client()
+                    .and_then(|c| c.get_credentials(&self.display_handle).ok())
+                    .map(|cred| cred.pid)
+            };
+            let geo = window.geometry();
+            let rect = (geo.size.w > 0 && geo.size.h > 0)
+                .then_some([loc.x, loc.y, geo.size.w, geo.size.h]);
+            if geo.size.w >= 200 && geo.size.h >= 200 {
+                geometries_to_save.push((app_id.clone(), geo.size, *loc));
+            }
+            if let Some(saved) = malus_de_common::session_restore::build_saved_window(
+                &app_id,
+                &title,
+                pid,
+                true,
+                rect,
+                &indexed_apps,
+            ) {
+                collected.push(saved);
+            }
+        }
+
+        for (app_id, size, loc) in geometries_to_save {
+            self.save_app_window_geometry(&app_id, size, Some(loc));
+        }
+
+        let state = malus_de_common::session_restore::build_session_state(collected);
+        let count = state.windows.len();
+        if count == 0 {
+            malus_de_common::session_restore::clear_session_state();
+            tracing::info!("🪟 [SessionRestore] No había ventanas de usuario abiertas que guardar");
+        } else if let Err(err) = malus_de_common::session_restore::save_session_state(&state) {
+            tracing::warn!("⚠️ [SessionRestore] No se pudo guardar la instantánea de sesión: {err}");
+        } else {
+            tracing::info!(
+                "💾 [SessionRestore] Guardadas {} ventana(s) para restaurar al iniciar sesión",
+                count
+            );
+        }
+        count
+    }
+
     pub fn notify_active_app(&self, surface: Option<&WlSurface>) {
         let (app_id, title) = if let Some(surf) = surface {
             toplevel_info(surf)
@@ -3075,6 +3195,20 @@ impl MalusState {
                     self.theme_transition_started_at = None;
                     self.pending_theme_transition_capture =
                         Some(ThemeTransitionCapture { request_id, origin });
+                }
+                IpcMessage::PrepareSessionExit {
+                    request_id,
+                    reopen_windows,
+                } => {
+                    tracing::info!(
+                        "📥 IPC PrepareSessionExit recibido: reopen_windows={}",
+                        reopen_windows
+                    );
+                    let saved_windows = self.snapshot_or_clear_session_windows(reopen_windows);
+                    self.ipc_broadcaster.broadcast(&IpcMessage::SessionExitPrepared {
+                        request_id,
+                        saved_windows,
+                    });
                 }
                 IpcMessage::ThemeChanged {
                     theme_name,
@@ -11172,6 +11306,37 @@ fn should_play_black_hole_for_close(
         );
     }
     true
+}
+
+/// Si existe una instantánea pendiente de ventanas de la sesión anterior,
+/// lanza un hilo en segundo plano que espera a que el shell y XWayland estén listos
+/// y restaura las aplicaciones de forma one-shot.
+pub fn spawn_pending_session_restore_thread(socket_name: String) {
+    if !malus_de_common::session_restore::has_pending_session_state() {
+        return;
+    }
+    std::thread::spawn(move || {
+        // Dar margen al arranque de wallpaper, top-bar, dock, XWayland y keyring
+        std::thread::sleep(std::time::Duration::from_millis(1800));
+        if std::env::var_os("DISPLAY").is_none() {
+            if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+                let x11_file = std::path::PathBuf::from(runtime_dir).join("malus-xwayland-display");
+                for _ in 0..30 {
+                    if x11_file.is_file() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        }
+        let restored = malus_de_common::session_restore::restore_pending_session_blocking(Some(
+            &socket_name,
+        ));
+        tracing::info!(
+            "✅ [SessionRestore] Restauración de sesión completada ({} app(s) lanzada(s))",
+            restored
+        );
+    });
 }
 
 #[cfg(test)]

@@ -389,10 +389,21 @@ pub fn create_system_menu() -> MenuButton {
         show_power_action_dialog(
             malus_de_dialogs::PowerDialogKind::Restart,
             parent.as_ref(),
-            |_reopen_windows| {
-                info!("Reiniciando el sistema...");
+            |reopen_windows| {
+                info!(
+                    "Reiniciando el sistema (reopen_windows={})...",
+                    reopen_windows
+                );
                 malus_de_common::crash::mark_clean_session_exit();
-                let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
+                std::thread::spawn(move || {
+                    if malus_de_common::ipc::IpcClient::prepare_session_exit(reopen_windows)
+                        .is_err()
+                        && !reopen_windows
+                    {
+                        malus_de_common::session_restore::clear_session_state();
+                    }
+                    let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
+                });
             },
         );
     });
@@ -410,12 +421,23 @@ pub fn create_system_menu() -> MenuButton {
         show_power_action_dialog(
             malus_de_dialogs::PowerDialogKind::Shutdown,
             parent.as_ref(),
-            |_reopen_windows| {
-                info!("Apagando el sistema...");
+            |reopen_windows| {
+                info!(
+                    "Apagando el sistema (reopen_windows={})...",
+                    reopen_windows
+                );
                 malus_de_common::crash::mark_clean_session_exit();
-                let _ = std::process::Command::new("systemctl")
-                    .arg("poweroff")
-                    .spawn();
+                std::thread::spawn(move || {
+                    if malus_de_common::ipc::IpcClient::prepare_session_exit(reopen_windows)
+                        .is_err()
+                        && !reopen_windows
+                    {
+                        malus_de_common::session_restore::clear_session_state();
+                    }
+                    let _ = std::process::Command::new("systemctl")
+                        .arg("poweroff")
+                        .spawn();
+                });
             },
         );
     });
@@ -457,15 +479,26 @@ pub fn create_system_menu() -> MenuButton {
         show_power_action_dialog(
             malus_de_dialogs::PowerDialogKind::Logout,
             parent.as_ref(),
-            |_reopen_windows| {
-                info!("Cerrando sesión de Malus DE...");
+            |reopen_windows| {
+                info!(
+                    "Cerrando sesión de Malus DE (reopen_windows={})...",
+                    reopen_windows
+                );
                 malus_de_common::crash::mark_clean_session_exit();
-                let _ = std::process::Command::new("pkill")
-                    .args(["-TERM", "-f", "malus-de-compositor"])
-                    .status();
-                let _ = std::process::Command::new("killall")
-                    .args(["-TERM", "malus-de-compositor"])
-                    .spawn();
+                std::thread::spawn(move || {
+                    if malus_de_common::ipc::IpcClient::prepare_session_exit(reopen_windows)
+                        .is_err()
+                        && !reopen_windows
+                    {
+                        malus_de_common::session_restore::clear_session_state();
+                    }
+                    let _ = std::process::Command::new("pkill")
+                        .args(["-TERM", "-f", "malus-de-compositor"])
+                        .status();
+                    let _ = std::process::Command::new("killall")
+                        .args(["-TERM", "malus-de-compositor"])
+                        .spawn();
+                });
             },
         );
     });

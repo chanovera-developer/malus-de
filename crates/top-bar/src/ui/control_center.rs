@@ -1979,11 +1979,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                     .can_target(false)
                     .build();
                 grid_c.attach(&ph, col as i32, row as i32, col_span as i32, row_span as i32);
-                targets_c.borrow_mut().push((
-                    ph.clone().upcast::<gtk4::Widget>(),
-                    CC_TILE_SQUIRCLE_RADIUS as f32,
-                    ph_is_circle,
-                ));
                 *placeholder_c.borrow_mut() = Some(ph);
             }
 
@@ -2078,11 +2073,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                             .valign(Align::Center)
                             .build();
                         grid_c.attach(&slot, c as i32, target_row as i32, 1, 1);
-                        targets_c.borrow_mut().push((
-                            slot.clone().upcast::<gtk4::Widget>(),
-                            CC_TILE_SQUIRCLE_RADIUS as f32,
-                            true,
-                        ));
                         slots_guard.push(slot);
                     }
                 }

@@ -103,6 +103,9 @@ enum Commands {
 
     /// Cierra la sesión actual de Malus DE de forma limpia y vuelve al gestor de sesión (GDM)
     Logout,
+
+    /// Restaura manualmente las ventanas guardadas de la sesión anterior (si existen)
+    RestoreSession,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1313,12 +1316,20 @@ fn main() -> Result<()> {
         Commands::Logout => {
             println!("{}", t("ctl.logout_msg"));
             malus_de_common::crash::mark_clean_session_exit();
+            let reopen = malus_de_common::session_restore::load_reopen_windows_pref();
+            if malus_de_common::ipc::IpcClient::prepare_session_exit(reopen).is_err() && !reopen {
+                malus_de_common::session_restore::clear_session_state();
+            }
             let _ = Command::new("pkill")
                 .args(["-TERM", "-f", "malus-de-compositor"])
                 .status();
             let _ = Command::new("killall")
                 .args(["-TERM", "malus-de-compositor"])
                 .status();
+        }
+        Commands::RestoreSession => {
+            let count = malus_de_common::session_restore::restore_pending_session_blocking(None);
+            println!("Session restore launched {} window(s).", count);
         }
     }
 
