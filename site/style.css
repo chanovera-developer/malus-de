@@ -167,12 +167,28 @@ a:hover {
   background: linear-gradient(135deg, #ff5f57 0%, #febc2e 50%, #28c840 100%)
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .gn-lang {
+  display: inline-flex;
+  align-items: center;
   background: none;
   border: 1px solid rgba(255, 255, 255, .3);
   border-radius: var(--minibadge-border-radius);
   padding: 2px 9px;
   font-family: inherit;
+  line-height: 1.3;
+  text-decoration: none;
   cursor: pointer;
   corner-shape: squircle;
 }
@@ -3824,7 +3840,7 @@ a:hover {
   gap: 56px 32px
 }
 
-.feature h4 {
+.feature h3 {
   font-size: 21px;
   font-weight: 600;
   letter-spacing: -.015em;

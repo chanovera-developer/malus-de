@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://chanovera-developer.github.io/malus-de/sitemap.xml

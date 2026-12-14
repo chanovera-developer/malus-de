@@ -3,8 +3,9 @@
 
   var T = {
     es: {
-      "meta.title": "Malus DE — El escritorio de macOS. Libre. Para Linux.",
-      "meta.desc": "Malus DE es una reimplementación libre del entorno de escritorio de macOS para Linux, construida sobre Wayland y Rust.",
+      "meta.title": "Malus DE — Escritorio estilo macOS para Linux (Wayland/Rust)",
+      "meta.desc": "Malus DE es un entorno de escritorio libre (GPL-3.0) estilo macOS para Linux en Wayland y Rust: Liquid Glass por GPU, Branches, Dock y menú global.",
+      "hero.h1sr": " — Entorno de escritorio estilo macOS para Linux en Wayland y Rust",
       "a11y.skip": "Saltar al contenido",
       "nav.menu": "Abrir menú de navegación",
       "lb.close": "Cerrar vista ampliada",
@@ -287,8 +288,9 @@
       "ft.license": "Licencia GPL-3.0 o posterior. Iconos Colloid (GPL-3.0), Phosphor (MIT), cursores macOS (GPL-3.0), fondo por defecto (Pexels License)."
     },
     en: {
-      "meta.title": "Malus DE — The macOS desktop. Free. For Linux.",
-      "meta.desc": "Malus DE is a free reimplementation of the macOS desktop environment for Linux, built on Wayland and Rust.",
+      "meta.title": "Malus DE — macOS-Style Linux Desktop on Wayland & Rust",
+      "meta.desc": "Malus DE is a free (GPL-3.0) macOS-style Linux desktop built on Wayland and Rust, with GPU Liquid Glass, Branches file manager, Dock, and global menu.",
+      "hero.h1sr": " — Free macOS-style Desktop Environment for Linux on Wayland and Rust",
       "a11y.skip": "Skip to content",
       "nav.menu": "Toggle navigation menu",
       "lb.close": "Close enlarged view",
@@ -577,8 +579,8 @@
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* noop */ } }
   };
-  var lang = store.get("malus-lang") ||
-    ((navigator.language || "es").toLowerCase().indexOf("es") === 0 ? "es" : "en");
+  var pageLang = (root.getAttribute("lang") || "es").toLowerCase().indexOf("en") === 0 ? "en" : "es";
+  var lang = pageLang;
 
   function applyLang() {
     root.lang = lang;
@@ -601,14 +603,28 @@
       var v = T[lang][el.getAttribute("data-i18n-alt")];
       if (v !== undefined) { el.setAttribute("alt", v); }
     });
-    document.getElementById("lang").textContent = lang === "es" ? "EN" : "ES";
+    var langEl = document.getElementById("lang");
+    if (langEl) {
+      langEl.textContent = lang === "es" ? "EN" : "ES";
+    }
   }
 
-  document.getElementById("lang").addEventListener("click", function () {
-    lang = lang === "es" ? "en" : "es";
-    store.set("malus-lang", lang);
-    applyLang();
-  });
+  var langToggle = document.getElementById("lang");
+  if (langToggle) {
+    langToggle.addEventListener("click", function (ev) {
+      var href = langToggle.getAttribute("href");
+      var nextLang = lang === "es" ? "en" : "es";
+      store.set("malus-lang", nextLang);
+      if (href && window.location.protocol !== "file:") {
+        ev.preventDefault();
+        window.location.assign(href + window.location.hash);
+        return;
+      }
+      if (href) { ev.preventDefault(); }
+      lang = nextLang;
+      applyLang();
+    });
+  }
 
   document.getElementById("copy").addEventListener("click", function () {
     var btn = this;
@@ -1379,7 +1395,9 @@
     });
   }
 
-  applyLang();
+  if (lang !== pageLang) {
+    applyLang();
+  }
   initHeroDesktop();
   initCarousels();
   initBranchesShowcase();
