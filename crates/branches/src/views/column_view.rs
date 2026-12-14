@@ -51,6 +51,7 @@ struct ColumnViewInner {
     syncing_selection: Cell<bool>,
     col_load_gen: Cell<u64>,
     preview_box: RefCell<Option<GtkBox>>,
+    preview_content: RefCell<Option<(GtkBox, i32)>>,
     current_root: RefCell<PathBuf>,
     pending_select_name: RefCell<Option<String>>,
     can_create: std::cell::Cell<bool>,
@@ -121,6 +122,7 @@ impl ColumnView {
             syncing_selection: Cell::new(false),
             col_load_gen: Cell::new(0),
             preview_box: RefCell::new(None),
+            preview_content: RefCell::new(None),
             current_root: RefCell::new(PathBuf::from("/")),
             pending_select_name: RefCell::new(None),
             can_create: std::cell::Cell::new(false),
@@ -149,8 +151,8 @@ impl ColumnView {
         for col in self.inner.columns.borrow().iter() {
             col.list_box.set_margin_top(next);
         }
-        if let Some(ref prev) = *self.inner.preview_box.borrow() {
-            prev.set_margin_top(next);
+        if let Some((ref content, base_margin)) = *self.inner.preview_content.borrow() {
+            content.set_margin_top(next + base_margin);
         }
     }
 
@@ -176,6 +178,7 @@ impl ColumnView {
 
         if prev_preview_col != cfg.column_show_preview_column {
             if !cfg.column_show_preview_column {
+                self.inner.preview_content.borrow_mut().take();
                 if let Some(prev) = self.inner.preview_box.borrow_mut().take() {
                     self.inner.root_box.remove(&prev);
                 }
@@ -430,6 +433,7 @@ impl ColumnViewInner {
         self.col_load_gen
             .set(self.col_load_gen.get().wrapping_add(1));
         self.active_col_idx.set(None);
+        self.preview_content.borrow_mut().take();
         let prev = self.preview_box.borrow_mut().take();
         if let Some(prev) = prev {
             self.root_box.remove(&prev);
@@ -475,6 +479,7 @@ impl ColumnViewInner {
     fn prune_after(self: &Rc<Self>, col_idx: usize) {
         self.col_load_gen
             .set(self.col_load_gen.get().wrapping_add(1));
+        self.preview_content.borrow_mut().take();
         let prev = self.preview_box.borrow_mut().take();
         if let Some(prev) = prev {
             self.root_box.remove(&prev);
@@ -971,9 +976,11 @@ impl ColumnViewInner {
             .halign(Align::Center)
             .valign(Align::Center)
             .vexpand(true)
+            .margin_top(self.top_inset.get())
             .margin_start(18)
             .margin_end(18)
             .build();
+        *self.preview_content.borrow_mut() = Some((center.clone(), 0));
 
         let icon_wrap = GtkBox::builder()
             .halign(Align::Center)
@@ -1048,10 +1055,11 @@ impl ColumnViewInner {
         preview_box.set_vexpand(true);
 
         let content_vbox = GtkBox::new(Orientation::Vertical, 0);
-        content_vbox.set_margin_top(22);
+        content_vbox.set_margin_top(self.top_inset.get() + 22);
         content_vbox.set_margin_bottom(12);
         content_vbox.set_margin_start(PREVIEW_CONTENT_MARGIN);
         content_vbox.set_margin_end(PREVIEW_CONTENT_MARGIN);
+        *self.preview_content.borrow_mut() = Some((content_vbox.clone(), 22));
 
         // 1. Pila visual de elementos seleccionados (miniaturas en abanico si son imágenes, o pila de iconos)
         let thumb_box = GtkBox::new(Orientation::Vertical, 0);
@@ -1562,10 +1570,11 @@ impl ColumnViewInner {
         preview_box.set_vexpand(true);
 
         let content_vbox = GtkBox::new(Orientation::Vertical, 0);
-        content_vbox.set_margin_top(22);
+        content_vbox.set_margin_top(self.top_inset.get() + 22);
         content_vbox.set_margin_bottom(12);
         content_vbox.set_margin_start(PREVIEW_CONTENT_MARGIN);
         content_vbox.set_margin_end(PREVIEW_CONTENT_MARGIN);
+        *self.preview_content.borrow_mut() = Some((content_vbox.clone(), 22));
 
         let ext_lower = item
             .path

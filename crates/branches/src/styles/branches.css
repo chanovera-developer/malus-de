@@ -297,6 +297,7 @@ list.branches-sidebar > row.branches-sidebar-row.branches-sidebar-row-collapsing
 .branches-content-pane .branches-folder-pane .branches-column-view viewport,
 .branches-content-pane .branches-folder-pane .branches-columns-box,
 .branches-content-pane .branches-folder-pane .branches-column,
+.branches-content-pane .branches-folder-pane .branches-column-preview,
 .branches-content-pane .branches-folder-pane .branches-gallery-view,
 .branches-content-pane .branches-folder-pane .branches-gallery-left-pane,
 .branches-content-pane .branches-folder-pane .branches-gallery-canvas,
@@ -342,7 +343,7 @@ list.branches-sidebar > row.branches-sidebar-row.branches-sidebar-row-collapsing
 .branches-pane-header {
     background-color: alpha(@window_bg_color, 0.90);
     border-bottom: 1px solid alpha(@borders, 0.35);
-    padding: 4px 10px;
+    padding: 4px 12px;
     min-height: 28px;
 }
 
@@ -420,9 +421,10 @@ button.branches-split-btn.active {
     border-bottom: none;
 }
 
-.branches-content-pane .branches-icon-view scrollbar.vertical,
-.branches-content-pane .branches-list-scroll scrollbar.vertical,
-.branches-content-pane .branches-column-view scrollbar.vertical {
+.branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-icon-view scrollbar.vertical,
+.branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-list-scroll scrollbar.vertical,
+.branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-column-view scrollbar.vertical,
+.branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-column-preview scrollbar.vertical {
     margin-top: 52px;
 }
 

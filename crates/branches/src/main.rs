@@ -442,6 +442,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static BRANCHES_TAGS_SYNC_MONITOR: std::cell::RefCell<Option<gio::FileMonitor>> =
         const { std::cell::RefCell::new(None) };
+    static BRANCHES_DISPLAYS_MONITOR: std::cell::RefCell<Option<gio::FileMonitor>> =
+        const { std::cell::RefCell::new(None) };
     static LAST_FOLDER_TINT_HEX: std::cell::RefCell<String> =
         const { std::cell::RefCell::new(String::new()) };
 }
@@ -625,6 +627,22 @@ fn load_custom_css() {
         BRANCHES_GLASS_MONITOR.with(|cell| {
             *cell.borrow_mut() = Some(monitor);
         });
+    }
+
+    if let Some(cfg_dir) = malus_de_common::config::appearance_settings_path().parent() {
+        let monitors_file = gio::File::for_path(cfg_dir.join("monitors.toml"));
+        if let Ok(mon) =
+            monitors_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+        {
+            mon.connect_changed(|_, _, _, _| {
+                let radius = malus_de_common::config::DisplaysConfig::load().window_corner_radius;
+                malus_de_common::config::DisplaysConfig::cache_window_corner_radius(radius);
+                app_window::redraw_all_open_windows();
+            });
+            BRANCHES_DISPLAYS_MONITOR.with(|cell| {
+                *cell.borrow_mut() = Some(mon);
+            });
+        }
     }
 
     let styles_file = gio::File::for_path(malus_de_common::folder_icon::folder_custom_styles_path());
@@ -924,6 +942,20 @@ mod tests {
             close_append_pos < icon_append_pos && icon_append_pos < title_append_pos,
             "El botón de cerrar panel dividido debe ubicarse a la izquierda antes del ícono y el título"
         );
+
+        // Radio squircle concéntrico: radio de ventana menos margen exterior (6 px)
+        assert_eq!(crate::folder_pane::split_pane_squircle_radius_for(32.0), 26.0);
+        assert_eq!(crate::folder_pane::split_pane_squircle_radius_for(18.0), 12.0);
+        assert_eq!(crate::folder_pane::split_pane_squircle_radius_for(4.0), 0.0);
+        assert!(folder_pane_src.contains("current_split_pane_squircle_radius()"));
+
+        // En modo Split View (F3), los paneles quedan debajo de la barra superior y no bajo el overlay
+        let app_window_src = include_str!("app_window.rs");
+        assert!(app_window_src.contains("tab.split_paned.set_margin_top(top_inset);"));
+        assert!(app_window_src.contains("tab.split_paned.set_margin_top(next);"));
+        assert!(css.contains(
+            ".branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-icon-view scrollbar.vertical"
+        ));
     }
 
     #[test]

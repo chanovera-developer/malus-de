@@ -79,7 +79,7 @@ fn compute_cover_slot(
     };
 
     let center_x = stage_w * 0.5 + dx;
-    let center_y = stage_h * 0.49;
+    let center_y = stage_h * 0.44;
     let scale = (1.0 - 0.22 * t_wing - 0.045 * (abs_off - 1.0).max(0.0)).max(0.50);
     // Las portadas izquierdas giran hacia la derecha (+yaw) y las derechas hacia la izquierda (-yaw)
     let yaw_rad = -sign * t_wing * 0.90;
@@ -102,8 +102,39 @@ fn compute_cover_slot(
 
 struct CoverSurface {
     surface: ImageSurface,
+    reflection: ImageSurface,
     width: f64,
     height: f64,
+    refl_height: f64,
+}
+
+/// Construye un `CoverSurface` pre-horneando el reflejo invertido y desvanecido en CPU Cairo
+/// para evitar artefactos de máscara con escala negativa y acelerar el renderizado a 120 Hz.
+fn build_cover_surface(surface: ImageSurface, w: i32, h: i32) -> Option<CoverSurface> {
+    let wf = w.max(1) as f64;
+    let hf = h.max(1) as f64;
+    let refl_h_px = (hf * 0.26).round().clamp(16.0, 180.0) as i32;
+    let reflection = ImageSurface::create(Format::ARgb32, w.max(1), refl_h_px).ok()?;
+    {
+        let rcr = cairo::Context::new(&reflection).ok()?;
+        rcr.translate(0.0, hf);
+        rcr.scale(1.0, -1.0);
+        let _ = rcr.set_source_surface(&surface, 0.0, 0.0);
+        rcr.source().set_filter(cairo::Filter::Good);
+        let mask = LinearGradient::new(0.0, hf, 0.0, (hf - refl_h_px as f64).max(0.0));
+        mask.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.36);
+        mask.add_color_stop_rgba(0.45, 0.0, 0.0, 0.0, 0.15);
+        mask.add_color_stop_rgba(0.80, 0.0, 0.0, 0.0, 0.04);
+        mask.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+        let _ = rcr.mask(&mask);
+    }
+    Some(CoverSurface {
+        surface,
+        reflection,
+        width: wf,
+        height: hf,
+        refl_height: refl_h_px as f64,
+    })
 }
 
 pub struct GalleryView {
@@ -972,7 +1003,7 @@ impl GalleryView {
         });
 
         let max_center_w = (stage_w * 0.76).clamp(160.0, 680.0);
-        let max_center_h = (stage_h * 0.80).clamp(140.0, 520.0);
+        let max_center_h = (stage_h * 0.72).clamp(132.0, 500.0);
         let cache = self.cover_cache.borrow();
         let mut new_hits = Vec::with_capacity(draw_order.len());
 
@@ -1299,20 +1330,6 @@ impl GalleryView {
                 let _ = open_file(&path_m);
             });
             actions_inner.append(&markup_btn);
-
-            let pdf_btn = make_quick_action_button(
-                "x-office-document-symbolic",
-                t("branches.finder_extra.quick_action_create_pdf"),
-            );
-            let path_pdf = item.path.clone();
-            let pdf_anchor = actions_inner.clone();
-            pdf_btn.connect_clicked(move |_| {
-                let _ = pdf_anchor.activate_action(
-                    "win.create_pdf",
-                    Some(&path_pdf.to_string_lossy().to_variant()),
-                );
-            });
-            actions_inner.append(&pdf_btn);
         } else {
             let open_btn = make_quick_action_button(
                 "document-open-symbolic",
@@ -1769,37 +1786,38 @@ fn draw_flat_center_cover(
     let dy = (slot.center_y - draw_h * 0.5).round();
     let radius = cover_squircle_radius(draw_w, draw_h);
 
-    // Reflejo sutil en el suelo (efecto Cover Flow)
-    let refl_h = (draw_h * 0.16).min(56.0);
-    if refl_h > 4.0 {
-        let _ = cr.save();
-        cr.rectangle(dx, dy + draw_h + 2.0, draw_w, refl_h);
-        cr.clip();
-        cr.translate(dx, dy + draw_h * 2.0 + 2.0);
-        cr.scale(draw_w / cover.width, -draw_h / cover.height);
-        let _ = cr.set_source_surface(&cover.surface, 0.0, 0.0);
-        cr.source().set_filter(cairo::Filter::Good);
-        let mask = LinearGradient::new(0.0, cover.height, 0.0, cover.height * (1.0 - refl_h / draw_h));
-        mask.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.14 * slot.opacity);
-        mask.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
-        let _ = cr.mask(&mask);
-        let _ = cr.restore();
-    }
-
-    // Sombra suave multicapa con contorno squircle
-    for (expand, off_y, alpha) in [(5.0, 7.0, 0.05), (2.5, 4.0, 0.08), (1.0, 1.5, 0.07)] {
+    // Sombra suave continua (10 capas muy tenues para evitar cortes o sombra triple)
+    const SHADOW_STEPS: usize = 10;
+    for step in 0..SHADOW_STEPS {
+        let t = 1.0 - (step as f64 / (SHADOW_STEPS - 1) as f64); // 1.0 (exterior) → 0.0 (interior)
+        let expand = 0.6 + 5.4 * t;
+        let off_y = 0.6 + 3.4 * t;
+        let falloff = (1.0 - t * 0.82).powi(2);
+        let alpha = 0.017 * falloff * slot.opacity;
         crate::app_window::squircle_path_corners(
             cr,
             dx - expand,
             dy - expand + off_y,
             draw_w + expand * 2.0,
             draw_h + expand * 2.0,
-            radius + expand * 0.4,
+            radius + expand * 0.35,
             true,
             true,
         );
-        cr.set_source_rgba(0.0, 0.0, 0.0, alpha * slot.opacity);
+        cr.set_source_rgba(0.0, 0.0, 0.0, alpha);
         let _ = cr.fill();
+    }
+
+    // Reflejo en el suelo (efecto Cover Flow) usando la superficie pre-horneada con escala positiva
+    let refl_h = (draw_h * 0.24).min(78.0);
+    if refl_h > 4.0 && cover.refl_height > 1.0 {
+        let _ = cr.save();
+        cr.translate(dx, dy + draw_h + 1.5);
+        cr.scale(draw_w / cover.width, refl_h / cover.refl_height);
+        let _ = cr.set_source_surface(&cover.reflection, 0.0, 0.0);
+        cr.source().set_filter(cairo::Filter::Good);
+        let _ = cr.paint_with_alpha(slot.opacity);
+        let _ = cr.restore();
     }
 
     // Imagen principal recortada en squircle continuo (n = 4.2)
@@ -1861,10 +1879,15 @@ fn draw_perspective_wing_cover(
     let min_y = top_l.min(top_r);
     let max_y = bot_l.max(bot_r);
 
-    // Sombra squircle proyectada en perspectiva
-    for (expand, off_y, alpha) in [(4.0, 7.0, 0.05), (1.5, 3.5, 0.08)] {
+    // Sombra squircle proyectada en perspectiva (suavizada sin escalones)
+    const WING_SHADOW_STEPS: usize = 8;
+    for step in 0..WING_SHADOW_STEPS {
+        let t = 1.0 - (step as f64 / (WING_SHADOW_STEPS - 1) as f64);
+        let expand = 0.5 + 4.0 * t;
+        let off_y = 0.5 + 3.5 * t;
+        let falloff = (1.0 - t * 0.82).powi(2);
         trace_projected_squircle_path(cr, slot, draw_w, draw_h, expand, off_y, radius, d);
-        cr.set_source_rgba(0.0, 0.0, 0.0, alpha * slot.opacity);
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.016 * falloff * slot.opacity);
         let _ = cr.fill();
     }
 
@@ -1903,31 +1926,23 @@ fn draw_perspective_wing_cover(
         let _ = cr.paint_with_alpha(slot.opacity);
         let _ = cr.restore();
 
-        // Reflejo en perspectiva debajo de cada franja
-        let refl_h = (seg_h * 0.14).min(42.0);
-        if refl_h > 3.0 {
+        // Reflejo en perspectiva debajo de cada franja usando la superficie pre-horneada
+        let refl_h = (seg_h * 0.22).min(62.0);
+        if refl_h > 3.0 && cover.refl_height > 1.0 {
             let _ = cr.save();
             cr.new_path();
-            cr.move_to(px0, b0 + 2.0);
-            cr.line_to(px1 + pad, b1 + 2.0);
-            cr.line_to(px1 + pad, b1 + 2.0 + refl_h);
-            cr.line_to(px0, b0 + 2.0 + refl_h);
+            cr.move_to(px0, b0 + 1.5);
+            cr.line_to(px1 + pad, b1 + 1.5);
+            cr.line_to(px1 + pad, b1 + 1.5 + refl_h);
+            cr.line_to(px0, b0 + 1.5 + refl_h);
             cr.close_path();
             cr.clip();
 
-            cr.translate(px0, bm + seg_h + 2.0);
-            cr.scale(seg_w / sw, -seg_h / cover.height);
-            let _ = cr.set_source_surface(&cover.surface, -sx, 0.0);
+            cr.translate(px0, bm + 1.5);
+            cr.scale(seg_w / sw, refl_h / cover.refl_height);
+            let _ = cr.set_source_surface(&cover.reflection, -sx, 0.0);
             cr.source().set_filter(cairo::Filter::Good);
-            let mask = LinearGradient::new(
-                0.0,
-                cover.height,
-                0.0,
-                cover.height * (1.0 - refl_h / seg_h),
-            );
-            mask.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.11 * slot.opacity);
-            mask.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
-            let _ = cr.mask(&mask);
+            let _ = cr.paint_with_alpha(slot.opacity * 0.80);
             let _ = cr.restore();
         }
     }
@@ -2034,11 +2049,8 @@ fn pixbuf_to_cover_surface(pb: &Pixbuf) -> Option<CoverSurface> {
     cr.clip();
     gtk4::prelude::GdkCairoContextExt::set_source_pixbuf(&cr, pb, 0.0, 0.0);
     let _ = cr.paint();
-    Some(CoverSurface {
-        surface,
-        width: w as f64,
-        height: h as f64,
-    })
+    drop(cr);
+    build_cover_surface(surface, w, h)
 }
 
 fn render_text_cover_surface(item: &FileItem) -> Option<CoverSurface> {
@@ -2093,11 +2105,8 @@ fn render_text_cover_surface(item: &FileItem) -> Option<CoverSurface> {
         }
     }
 
-    Some(CoverSurface {
-        surface,
-        width: w as f64,
-        height: h as f64,
-    })
+    drop(cr);
+    build_cover_surface(surface, w, h)
 }
 
 fn render_icon_cover_surface(item: &FileItem) -> Option<CoverSurface> {
@@ -2167,11 +2176,8 @@ fn render_icon_cover_surface(item: &FileItem) -> Option<CoverSurface> {
         let _ = cr.show_text(&label_txt);
     }
 
-    Some(CoverSurface {
-        surface,
-        width: w as f64,
-        height: h as f64,
-    })
+    drop(cr);
+    build_cover_surface(surface, w, h)
 }
 
 /// Construye la sección «Etiquetas» del panel inspector de Galería con persistencia real en BD/xattr.
@@ -2319,10 +2325,28 @@ fn build_single_more_action_button(item: &FileItem) -> Button {
 
     let pop_open = add_pop_item(&more_menu, t("branches.quick_look.open_file"));
     let pop_ql = add_pop_item(&more_menu, t("branches.menu.quick_look"));
+    let pop_pdf = if is_preview_image_path(&item.path) {
+        Some(add_pop_item(
+            &more_menu,
+            t("branches.finder_extra.quick_action_create_pdf"),
+        ))
+    } else {
+        None
+    };
     let pop_info = add_pop_item(&more_menu, t("branches.menu.get_info"));
     let pop_term = add_pop_item(&more_menu, t("branches.menu.open_in_terminal"));
     let pop_copy = add_pop_item(&more_menu, t("branches.menu.copy_path"));
     more_pop.set_child(Some(&more_menu));
+
+    if let Some(pop_pdf) = pop_pdf {
+        let p_str = item.path.to_string_lossy().to_string();
+        let pop = more_pop.clone();
+        let anchor = more_btn.clone();
+        pop_pdf.connect_clicked(move |_| {
+            pop.popdown();
+            let _ = anchor.activate_action("win.create_pdf", Some(&p_str.to_variant()));
+        });
+    }
 
     {
         let p = item.path.clone();
@@ -2414,5 +2438,42 @@ mod tests {
         let right2 = compute_cover_slot(2.0, 800.0, 500.0, 420.0, 320.0);
         assert!(right2.center_x > right1.center_x);
         assert!(right2.scale <= right1.scale);
+    }
+
+    #[test]
+    fn coverflow_reflection_fits_inside_stage_and_paints_visible_pixels() {
+        let stage_w = 720.0f64;
+        let stage_h = 420.0f64;
+        let max_center_h = (stage_h * 0.72).clamp(132.0, 500.0);
+        let slot = compute_cover_slot(0.0, stage_w, stage_h, max_center_h, max_center_h);
+        let draw_h = max_center_h * slot.scale;
+        let dy = (slot.center_y - draw_h * 0.5).round();
+        let refl_h = (draw_h * 0.24).min(78.0);
+        // El reflejo completo debe caber dentro de `stage_h` sin recortarse
+        assert!(dy + draw_h + 1.5 + refl_h <= stage_h);
+
+        // Render real en Cairo para comprobar que los píxeles del reflejo se pintan visibles
+        let cover_surf = ImageSurface::create(Format::ARgb32, 120, 120).unwrap();
+        {
+            let cc = cairo::Context::new(&cover_surf).unwrap();
+            cc.set_source_rgb(0.15, 0.55, 0.95);
+            let _ = cc.paint();
+        }
+        let cover = build_cover_surface(cover_surf, 120, 120).unwrap();
+        let mut dest = ImageSurface::create(Format::ARgb32, stage_w as i32, stage_h as i32).unwrap();
+        {
+            let cr = cairo::Context::new(&dest).unwrap();
+            cr.set_source_rgb(0.0, 0.0, 0.0);
+            let _ = cr.paint();
+            draw_flat_center_cover(&cr, &cover, &slot, draw_h, draw_h);
+        }
+        dest.flush();
+        let stride = dest.stride() as usize;
+        let data = dest.data().unwrap();
+        let sample_x = (slot.center_x as usize).min(stage_w as usize - 1);
+        let sample_y = ((dy + draw_h + 6.0) as usize).min(stage_h as usize - 1);
+        let off = sample_y * stride + sample_x * 4;
+        // ARgb32 little-endian: [B, G, R, A] — el azul del reflejo debe superar claramente a 0
+        assert!(data[off] > 40, "El canal azul del reflejo debería ser visible, fue {}", data[off]);
     }
 }

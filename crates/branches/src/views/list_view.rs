@@ -147,6 +147,7 @@ struct ListPopulateState {
     target_limit: Rc<Cell<usize>>,
     idle_running: Rc<Cell<bool>>,
     last_group_rendered: Rc<RefCell<Option<String>>>,
+    group_stripe_idx: Rc<Cell<usize>>,
     row_images: Rc<RefCell<Vec<(gtk4::Image, usize)>>>,
     tags_map: Rc<RefCell<std::collections::HashMap<PathBuf, Vec<(String, String)>>>>,
     pending_thumb_timer: Rc<Cell<Option<glib::SourceId>>>,
@@ -216,10 +217,13 @@ impl ListPopulateState {
                         .css_classes(["branches-list-group-row"])
                         .build();
                     self.list_box.append(&hdr_row);
+                    self.group_stripe_idx.set(0);
                 }
             }
             let depth = depths_guard.get(idx).copied().unwrap_or(0);
             let is_expanded = item.is_dir && expanded_guard.contains(&item.path);
+            let stripe_idx = self.group_stripe_idx.get();
+            self.group_stripe_idx.set(stripe_idx + 1);
             let (row, img) = create_list_row(
                 item,
                 self.items.clone(),
@@ -235,6 +239,7 @@ impl ListPopulateState {
             );
             unsafe {
                 row.set_data("list_item_idx", idx);
+                row.set_data("list_stripe_idx", stripe_idx);
             }
             self.list_box.append(&row);
             row_imgs.push((img, idx));
@@ -335,6 +340,7 @@ impl ListPopulateState {
         }
         self.materialized_count.set(0);
         *self.last_group_rendered.borrow_mut() = None;
+        self.group_stripe_idx.set(0);
         self.row_images.borrow_mut().clear();
         *self.tags_map.borrow_mut() = crate::views::load_tags_map();
 
@@ -733,21 +739,24 @@ impl ListView {
                 let Some(lb) = lb_weak.upgrade() else {
                     return;
                 };
-                let mut row_count = 0usize;
+                let mut tail_stripe_idx = 0usize;
                 let mut total_rows_h = 0.0f64;
                 let mut sample_row_h = 0.0f64;
+                let mut last_visible_child: Option<gtk4::Widget> = None;
                 let mut child = lb.first_child();
                 while let Some(w_child) = child {
                     if w_child.is_visible() {
                         let ch = w_child.height() as f64;
                         total_rows_h += ch;
-                        if sample_row_h <= 0.0
-                            && w_child.has_css_class("branches-list-row")
-                            && ch >= 16.0
-                        {
-                            sample_row_h = ch;
+                        if w_child.has_css_class("branches-list-group-row") {
+                            tail_stripe_idx = 0;
+                        } else if w_child.has_css_class("branches-list-row") {
+                            if sample_row_h <= 0.0 && ch >= 16.0 {
+                                sample_row_h = ch;
+                            }
+                            tail_stripe_idx += 1;
                         }
-                        row_count += 1;
+                        last_visible_child = Some(w_child.clone());
                     }
                     child = w_child.next_sibling();
                 }
@@ -756,18 +765,27 @@ impl ListView {
                 } else {
                     28.0
                 };
-                let start_y = (total_rows_h - vadj.value()).max(0.0);
-                if start_y >= height {
+                let raw_start_y = if let Some(ref last_w) = last_visible_child {
+                    last_w
+                        .compute_bounds(area)
+                        .map(|b| (b.y() + b.height()) as f64)
+                        .unwrap_or_else(|| lb.margin_top() as f64 + total_rows_h - vadj.value())
+                } else {
+                    lb.compute_bounds(area)
+                        .map(|b| b.y() as f64)
+                        .unwrap_or_else(|| lb.margin_top() as f64 - vadj.value())
+                };
+                if raw_start_y >= height {
                     return;
                 }
+                let (mut y, mut idx) =
+                    align_empty_zebra_start(raw_start_y, tail_stripe_idx, row_h);
                 let fg = area.color();
                 let draw_x = inset_f + LIST_ROW_INSET_X;
                 let draw_w = width - inset_f - LIST_ROW_INSET_X * 2.0;
                 let radius = (row_h * 0.38).clamp(7.0, 11.0);
-                let mut idx = row_count;
-                let mut y = start_y;
                 while y < height {
-                    if idx % 2 == 1 {
+                    if is_even_display_row_shaded(idx) {
                         let _ = cr.save();
                         crate::app_window::squircle_path_corners(
                             cr,
@@ -814,6 +832,7 @@ impl ListView {
             target_limit: Rc::new(Cell::new(0)),
             idle_running: Rc::new(Cell::new(false)),
             last_group_rendered: Rc::new(RefCell::new(None)),
+            group_stripe_idx: Rc::new(Cell::new(0)),
             row_images: Rc::new(RefCell::new(Vec::new())),
             tags_map: Rc::new(RefCell::new(std::collections::HashMap::new())),
             pending_thumb_timer: Rc::new(Cell::new(None)),
@@ -1400,9 +1419,11 @@ impl ListView {
         );
         {
             let lb_sync = list_box.clone();
+            let zebra_sync = zebra_bg.clone();
             frosted_list.connect_header_height_changed(move |hh| {
                 if hh > 0 && lb_sync.margin_top() != hh {
                     lb_sync.set_margin_top(hh);
+                    zebra_sync.queue_draw();
                 }
             });
         }
@@ -1934,6 +1955,26 @@ fn update_header_titles(hbox: &GtkBox, state: Option<(SortCol, bool)>) {
 
 fn row_item_index(row: &ListBoxRow) -> Option<usize> {
     unsafe { row.data::<usize>("list_item_idx").map(|p| *p.as_ref()) }
+}
+
+fn row_stripe_index(row: &ListBoxRow) -> Option<usize> {
+    unsafe { row.data::<usize>("list_stripe_idx").map(|p| *p.as_ref()) }
+}
+
+/// Solo las filas pares (1-based: 2, 4, 6... -> 0-based: 1, 3, 5...) llevan sombreado zebra.
+fn is_even_display_row_shaded(zero_based_stripe_idx: usize) -> bool {
+    zero_based_stripe_idx % 2 == 1
+}
+
+/// Si `raw_start_y` quedara por encima del borde superior visible (`< 0.0`), avanza
+/// en múltiplos exactos de `row_h` manteniendo sincronizada la paridad de franjas.
+fn align_empty_zebra_start(raw_start_y: f64, start_idx: usize, row_h: f64) -> (f64, usize) {
+    if raw_start_y < 0.0 && row_h > 0.0 {
+        let skip = ((-raw_start_y) / row_h).floor() as usize;
+        (raw_start_y + skip as f64 * row_h, start_idx + skip)
+    } else {
+        (raw_start_y, start_idx)
+    }
 }
 
 fn first_selected_item_index(list_box: &ListBox) -> Option<usize> {
@@ -2512,7 +2553,10 @@ fn create_list_row(
         let flags = r.state_flags();
         let selected = flags.contains(gtk4::StateFlags::SELECTED);
         let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
-        let is_odd_stripe = r.index() >= 0 && r.index() % 2 == 1;
+        let stripe_idx = row_stripe_index(&r)
+            .or_else(|| usize::try_from(r.index()).ok())
+            .unwrap_or(0);
+        let is_odd_stripe = is_even_display_row_shaded(stripe_idx);
         if !selected && !hovered && !is_odd_stripe {
             return;
         }
@@ -2867,5 +2911,27 @@ mod tests {
         sort_items_preserving_groups(&mut items, Some(&groups), Some((SortCol::Size, false)));
         let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(names, vec!["a_dir", "b_dir", "big.txt", "small.txt"]);
+    }
+
+    #[test]
+    fn zebra_stripes_shade_only_even_rows_and_preserve_parity_after_header_margin() {
+        // 1-based: fila 1 (idx 0) sin sombra, fila 2 (idx 1) con sombra, ..., fila 10 (idx 9) con sombra
+        assert!(!is_even_display_row_shaded(0));
+        assert!(is_even_display_row_shaded(1));
+        assert!(!is_even_display_row_shaded(8)); // fila 9
+        assert!(is_even_display_row_shaded(9)); // fila 10
+        assert!(!is_even_display_row_shaded(10)); // fila 11
+
+        // Con 10 filas (280 px) + 82 px de cabecera, el fondo vacío empieza en 362 px con idx 10 (fila 11 sin sombra)
+        let (y, idx) = align_empty_zebra_start(82.0 + 10.0 * 28.0, 10, 28.0);
+        assert_eq!(y, 362.0);
+        assert_eq!(idx, 10);
+        assert!(!is_even_display_row_shaded(idx));
+        assert!(is_even_display_row_shaded(idx + 1));
+
+        // Si el inicio estuviera arriba del viewport, avanza en pasos completos preservando la paridad
+        let (y2, idx2) = align_empty_zebra_start(-60.0, 10, 28.0);
+        assert_eq!(y2, -4.0);
+        assert_eq!(idx2, 12);
     }
 }

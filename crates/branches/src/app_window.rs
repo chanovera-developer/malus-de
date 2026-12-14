@@ -2347,8 +2347,15 @@ impl BranchesWindow {
                 if top_inset_cell.replace(next) != next {
                     if let Some(bw) = bw_inset.borrow().upgrade() {
                         for tab in bw.tabs.borrow().iter() {
-                            tab.primary_pane.set_top_inset(next);
-                            tab.secondary_pane.set_top_inset(next);
+                            if *tab.split_view_active.borrow() {
+                                tab.split_paned.set_margin_top(next);
+                                tab.primary_pane.set_top_inset(0);
+                                tab.secondary_pane.set_top_inset(0);
+                            } else {
+                                tab.split_paned.set_margin_top(0);
+                                tab.primary_pane.set_top_inset(next);
+                                tab.secondary_pane.set_top_inset(next);
+                            }
                         }
                     }
                 }
@@ -5807,12 +5814,19 @@ impl BranchesWindow {
             } else {
                 0
             };
+            let top_inset = self.current_top_inset.get();
             if active {
                 tab.split_paned.set_margin_start(inset);
+                tab.split_paned.set_margin_top(top_inset);
                 tab.primary_pane.set_sidebar_inset(0);
+                tab.primary_pane.set_top_inset(0);
+                tab.secondary_pane.set_top_inset(0);
             } else {
                 tab.split_paned.set_margin_start(0);
+                tab.split_paned.set_margin_top(0);
                 tab.primary_pane.set_sidebar_inset(inset);
+                tab.primary_pane.set_top_inset(top_inset);
+                tab.secondary_pane.set_top_inset(top_inset);
             }
             (
                 tab.secondary_pane.clone(),

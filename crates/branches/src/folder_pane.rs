@@ -16,14 +16,26 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
-pub(crate) const SPLIT_PANE_SQUIRCLE_RADIUS: f64 = 12.0;
+pub(crate) const SPLIT_PANE_OUTER_MARGIN: f64 = 6.0;
 pub(crate) const SPLIT_PANE_ACTIVE_BORDER_WIDTH: f64 = 2.0;
 pub(crate) const SPLIT_PANE_INACTIVE_BORDER_WIDTH: f64 = 1.0;
 
+/// Calcula el radio squircle concéntrico de cada panel dividido restando al radio
+/// de esquinas de la ventana el margen exterior de separación (`6 px`).
+pub(crate) fn split_pane_squircle_radius_for(window_corner_radius: f64) -> f64 {
+    (window_corner_radius - SPLIT_PANE_OUTER_MARGIN).max(0.0)
+}
+
+pub(crate) fn current_split_pane_squircle_radius() -> f64 {
+    split_pane_squircle_radius_for(
+        malus_de_common::config::DisplaysConfig::current_window_corner_radius(),
+    )
+}
+
 mod split_pane_frame {
     use super::{
-        SPLIT_PANE_ACTIVE_BORDER_WIDTH, SPLIT_PANE_INACTIVE_BORDER_WIDTH,
-        SPLIT_PANE_SQUIRCLE_RADIUS,
+        current_split_pane_squircle_radius, SPLIT_PANE_ACTIVE_BORDER_WIDTH,
+        SPLIT_PANE_INACTIVE_BORDER_WIDTH,
     };
     use gtk4::glib;
     use gtk4::prelude::*;
@@ -83,6 +95,7 @@ mod split_pane_frame {
                 }
 
                 let bounds = gtk4::graphene::Rect::new(0.0, 0.0, w, h);
+                let pane_radius = current_split_pane_squircle_radius();
 
                 // 1. Enmascarar el contenido del panel (cabecera + vista) con squircle continuo (n = 4.2)
                 let source_snap = gtk4::Snapshot::new();
@@ -93,12 +106,7 @@ mod split_pane_frame {
                 let mask_snap = gtk4::Snapshot::new();
                 {
                     let cr = mask_snap.append_cairo(&bounds);
-                    crate::app_window::squircle_path(
-                        &cr,
-                        w as f64,
-                        h as f64,
-                        SPLIT_PANE_SQUIRCLE_RADIUS,
-                    );
+                    crate::app_window::squircle_path(&cr, w as f64, h as f64, pane_radius);
                     cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
                     let _ = cr.fill();
                 }
@@ -130,7 +138,7 @@ mod split_pane_frame {
                 let inset = line_width * 0.5;
                 let inner_w = (w as f64 - line_width).max(1.0);
                 let inner_h = (h as f64 - line_width).max(1.0);
-                let inner_r = (SPLIT_PANE_SQUIRCLE_RADIUS - inset).max(1.0);
+                let inner_r = (pane_radius - inset).max(0.0);
                 crate::app_window::squircle_path_corners(
                     &cr,
                     inset,
