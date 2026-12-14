@@ -20,7 +20,7 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type PageStepCallback = Rc<dyn Fn(i32) -> bool>;
 
@@ -841,6 +841,18 @@ fn probe_image_dimensions(path: &Path) -> Option<(i32, i32)> {
 }
 
 fn default_open_app_name(path: &Path) -> Option<String> {
+    thread_local! {
+        static LAST_DEFAULT_APP: RefCell<Option<(PathBuf, Option<String>)>> = const { RefCell::new(None) };
+    }
+    if let Some(cached) = LAST_DEFAULT_APP.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .filter(|(p, _)| p == path)
+            .map(|(_, name)| name.clone())
+    }) {
+        return cached;
+    }
+
     let gfile = gio::File::for_path(path);
     let info = gfile
         .query_default_handler(gio::Cancellable::NONE)
@@ -855,14 +867,20 @@ fn default_open_app_name(path: &Path) -> Option<String> {
                 .ok()
                 .and_then(|fi| fi.content_type())?;
             gio::AppInfo::default_for_type(ctype.as_str(), false)
-        })?;
-    let name = info.display_name().to_string();
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
+        });
+    let resolved = info.and_then(|info| {
+        let name = info.display_name().to_string();
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
+    LAST_DEFAULT_APP.with(|cell| {
+        *cell.borrow_mut() = Some((path.to_path_buf(), resolved.clone()));
+    });
+    resolved
 }
 
 fn format_open_pill_label(path: &Path, compact: bool, es: bool) -> String {
@@ -949,41 +967,7 @@ pub enum QuickLookContentSizing {
     Document,
 }
 
-fn probe_video_dimensions_fast(path: &Path) -> Option<(u32, u32)> {
-    let output = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=width,height",
-            "-of",
-            "default=noprint_wrappers=1",
-        ])
-        .arg(safe_ffmpeg_input_arg(path))
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut w = None;
-    let mut h = None;
-    for line in text.lines() {
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        match k.trim() {
-            "width" => w = v.trim().parse::<u32>().ok().filter(|&n| n > 0),
-            "height" => h = v.trim().parse::<u32>().ok().filter(|&n| n > 0),
-            _ => {}
-        }
-    }
-    Some((w?, h?))
-}
-
-fn initial_content_sizing_for_item(item: &FileItem, probe_video: bool) -> QuickLookContentSizing {
+fn initial_content_sizing_for_item(item: &FileItem) -> QuickLookContentSizing {
     if item.is_dir {
         return QuickLookContentSizing::Compact;
     }
@@ -1001,19 +985,11 @@ fn initial_content_sizing_for_item(item: &FileItem, probe_video: bool) -> QuickL
         }
         return QuickLookContentSizing::Compact;
     }
-    if is_video_extension(&ext) {
-        if probe_video {
-            if let Some((vw, vh)) = probe_video_dimensions_fast(&item.path) {
-                let (pw, ph) = fit_video_dimensions(vw, vh, 760, 440);
-                return QuickLookContentSizing::Video {
-                    width: pw as i32,
-                    height: ph as i32,
-                };
-            }
-        }
-        return QuickLookContentSizing::Document;
-    }
-    if ext == "pdf" || is_archive_extension(&ext) || is_text_preview_candidate(&ext, &item.kind_str) {
+    if is_video_extension(&ext)
+        || ext == "pdf"
+        || is_archive_extension(&ext)
+        || is_text_preview_candidate(&ext, &item.kind_str)
+    {
         return QuickLookContentSizing::Document;
     }
     QuickLookContentSizing::Compact
@@ -1493,9 +1469,8 @@ impl QuickLook {
                 .map(|e| e.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
             let is_img = is_image_extension(&ext);
-            let is_standalone = self.host_overlay.borrow().is_none();
             self.content_sizing
-                .set(initial_content_sizing_for_item(item, is_standalone));
+                .set(initial_content_sizing_for_item(item));
             if let Some(rb) = self.rotate_btn.borrow().as_ref() {
                 rb.set_visible(is_img);
             }
@@ -1559,7 +1534,8 @@ impl QuickLook {
     }
 
     pub fn show_standalone(self: &Rc<Self>, app: &Application, item: &FileItem) {
-        let initial_sizing = initial_content_sizing_for_item(item, true);
+        let started = Instant::now();
+        let initial_sizing = initial_content_sizing_for_item(item);
         let (max_w, max_h) = primary_monitor_work_bounds();
         let (init_w, init_h, _) = compute_quicklook_card_size(initial_sizing, max_w, max_h, false);
 
@@ -1631,16 +1607,22 @@ impl QuickLook {
         self.apply_card_geometry();
         win.present();
         self.trigger_macos_enter_animation(&root_box, None);
+        tracing::info!(
+            "Quick Look standalone abierto en {} ms para {}",
+            started.elapsed().as_millis(),
+            item.name
+        );
     }
 
     fn show_in_overlay(self: &Rc<Self>, overlay: &Overlay, item: &FileItem) {
+        let started = Instant::now();
         let next_gen = self.anim_gen.get().wrapping_add(1);
         self.anim_gen.set(next_gen);
         self.closing.set(false);
         self.expanded.set(false);
 
         self.content_sizing
-            .set(initial_content_sizing_for_item(item, false));
+            .set(initial_content_sizing_for_item(item));
 
         let backdrop = GtkBox::new(Orientation::Vertical, 0);
         backdrop.add_css_class("branches-quicklook-backdrop");
@@ -1684,6 +1666,11 @@ impl QuickLook {
 
         overlay.add_overlay(&backdrop);
         self.trigger_macos_enter_animation(&card, Some(&backdrop));
+        tracing::info!(
+            "Quick Look overlay abierto en {} ms para {}",
+            started.elapsed().as_millis(),
+            item.name
+        );
     }
 
     fn trigger_macos_enter_animation(&self, card: &GtkBox, backdrop: Option<&GtkBox>) {
@@ -1885,10 +1872,44 @@ impl QuickLook {
 }
 
 /// Intenta delegar la vista previa al servicio dedicado `dev.malus.Preview` (ADR 0007).
+/// Comprueba primero si el servicio tiene dueño en D-Bus con caché negativa breve para evitar
+/// serializar todo el directorio ni bloquear el hilo de UI cuando el servicio no está activo.
 fn try_external_preview_dbus(path: &Path, items: &[FileItem]) -> bool {
+    const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(5);
+    thread_local! {
+        static LAST_MISS: RefCell<Option<Instant>> = const { RefCell::new(None) };
+    }
+    if LAST_MISS.with(|cell| {
+        cell.borrow()
+            .is_some_and(|t| t.elapsed() < NEGATIVE_CACHE_TTL)
+    }) {
+        return false;
+    }
+
     let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        LAST_MISS.with(|cell| *cell.borrow_mut() = Some(Instant::now()));
         return false;
     };
+    let has_owner = conn
+        .call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            Some(&("dev.malus.Preview",).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            25,
+            gio::Cancellable::NONE,
+        )
+        .ok()
+        .and_then(|v| v.child_value(0).get::<bool>())
+        .unwrap_or(false);
+    if !has_owner {
+        LAST_MISS.with(|cell| *cell.borrow_mut() = Some(Instant::now()));
+        return false;
+    }
+
     let paths: Vec<String> = items
         .iter()
         .map(|it| it.path.to_string_lossy().into_owned())
@@ -2182,6 +2203,7 @@ fn populate_preview_async(
     // Ruta rápida macOS (0 ms): si ya estaba precargado/cacheado en LRU, montarlo antes del Frame 0
     if let Ok(mut guard) = cache.lock() {
         if let Some(cached) = guard.get_if_fresh(&key) {
+            tracing::info!("Quick Look contenido desde caché (0 ms) para {}", item.name);
             let widget = build_widget_from_payload(
                 item,
                 cached,
@@ -2222,6 +2244,19 @@ fn populate_preview_async(
             if let Some(h) = holder_weak.upgrade() {
                 if gen_ref.get() == next_gen {
                     let elapsed_ms = opened_at.elapsed().as_millis() as u64;
+                    if elapsed_ms >= 500 {
+                        tracing::warn!(
+                            "Quick Look contenido tardó {} ms para {}",
+                            elapsed_ms,
+                            item_clone.name
+                        );
+                    } else {
+                        tracing::info!(
+                            "Quick Look contenido listo en {} ms para {}",
+                            elapsed_ms,
+                            item_clone.name
+                        );
+                    }
                     let remaining_delay = delay_playback_ms.saturating_sub(elapsed_ms);
                     let widget = build_widget_from_payload(
                         &item_clone,

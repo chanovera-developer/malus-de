@@ -572,7 +572,8 @@ fn validate_destination(destination: &Path) -> Result<()> {
         .context("La ruta de captura no tiene un nombre de archivo válido")?;
     if !destination.is_absolute()
         || destination.parent() != Some(runtime_dir.as_path())
-        || !filename.starts_with("malus-screenshot-")
+        || !(filename.starts_with("malus-screenshot-")
+            || filename.starts_with("malus-window-screenshot-"))
         || destination.extension().and_then(|ext| ext.to_str()) != Some("png")
     {
         bail!("La ruta de captura debe ser un PNG dentro de XDG_RUNTIME_DIR");
@@ -582,8 +583,22 @@ fn validate_destination(destination: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{orient_pixels, unpremultiply_rgba};
+    use super::{orient_pixels, unpremultiply_rgba, validate_destination};
     use smithay::utils::Transform;
+
+    #[test]
+    fn validates_screen_and_window_screenshot_destinations() {
+        let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") else {
+            return;
+        };
+        let base = std::path::PathBuf::from(runtime_dir);
+        assert!(validate_destination(&base.join("malus-screenshot-1-2.png")).is_ok());
+        assert!(validate_destination(&base.join("malus-screenshot-window-7-1-2.png")).is_ok());
+        assert!(validate_destination(&base.join("malus-window-screenshot-7-1-2.png")).is_ok());
+        assert!(validate_destination(&base.join("other-file.png")).is_err());
+        assert!(validate_destination(&base.join("malus-screenshot-1-2.jpg")).is_err());
+        assert!(validate_destination(std::path::Path::new("/tmp/malus-screenshot-1.png")).is_err());
+    }
 
     #[test]
     fn flips_image_vertically_without_rotating_it() {

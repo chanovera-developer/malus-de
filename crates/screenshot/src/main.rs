@@ -424,7 +424,7 @@ fn request_compositor_window_capture(
         .map(PathBuf::from)
         .context("XDG_RUNTIME_DIR no está definido")?;
     let token = format!(
-        "malus-window-screenshot-{}-{}-{}",
+        "malus-screenshot-window-{}-{}-{}",
         window_id,
         std::process::id(),
         std::time::SystemTime::now()
@@ -440,18 +440,23 @@ fn request_compositor_window_capture(
     };
     send_ipc_message(&message).context("No se pudo enviar la solicitud al compositor Malus")?;
 
+    let started = std::time::Instant::now();
     info!("Solicitud de captura aislada de ventana {window_id} enviada al compositor...");
     let error_path = destination.with_extension("error");
-    let deadline = std::time::Instant::now() + CAPTURE_TIMEOUT;
+    let deadline = started + CAPTURE_TIMEOUT;
     while std::time::Instant::now() < deadline {
         if destination.is_file() {
+            info!(
+                "Captura aislada de ventana {window_id} completada en {} ms",
+                started.elapsed().as_millis()
+            );
             return Ok(destination);
         }
         if let Ok(error) = fs::read_to_string(&error_path) {
             let _ = fs::remove_file(&error_path);
             anyhow::bail!("El compositor no pudo capturar la ventana aislada: {error}");
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(15));
     }
     anyhow::bail!(
         "El compositor no respondió a la captura de ventana en {} segundos",
@@ -657,18 +662,23 @@ fn request_compositor_capture(output_name: Option<&str>) -> Result<PathBuf> {
     };
     send_ipc_message(&message).context("No se pudo enviar la solicitud al compositor Malus")?;
 
+    let started = std::time::Instant::now();
     info!("Solicitud enviada al compositor; esperando el fotograma capturado...");
     let error_path = destination.with_extension("error");
-    let deadline = std::time::Instant::now() + CAPTURE_TIMEOUT;
+    let deadline = started + CAPTURE_TIMEOUT;
     while std::time::Instant::now() < deadline {
         if destination.is_file() {
+            info!(
+                "Fotograma recibido del compositor en {} ms",
+                started.elapsed().as_millis()
+            );
             return Ok(destination);
         }
         if let Ok(error) = fs::read_to_string(&error_path) {
             let _ = fs::remove_file(&error_path);
             anyhow::bail!("El compositor no pudo capturar la pantalla: {error}");
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(15));
     }
     anyhow::bail!(
         "El compositor no respondió a la solicitud de captura en {} segundos. \

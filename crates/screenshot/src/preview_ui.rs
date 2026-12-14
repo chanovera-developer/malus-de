@@ -18,7 +18,7 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::{error, info, warn};
 
 const THUMBNAIL_CSS: &str = include_str!("styles/thumbnail.css");
@@ -1133,6 +1133,7 @@ fn open_preview_editor_window(
     kind: PreviewKind,
     on_copy_clipboard: fn(&Path) -> anyhow::Result<()>,
 ) {
+    let preview_started = Instant::now();
     let current_path = Rc::new(RefCell::new(initial_path.clone()));
     let strokes: Rc<RefCell<Vec<MarkupStroke>>> = Rc::new(RefCell::new(Vec::new()));
     let active_tool = Rc::new(Cell::new(MarkupTool::Pen));
@@ -1144,48 +1145,19 @@ fn open_preview_editor_window(
     let media_handles: Rc<RefCell<Vec<Rc<MediaPlaybackHandle>>>> =
         Rc::new(RefCell::new(Vec::new()));
 
-    let initial_frame = if kind == PreviewKind::Image {
-        decode_png_to_rgba(&initial_path)
-    } else {
-        None
-    };
+    // Leer solo cabecera PNG (24 bytes, <0.1 ms) para dimensionar la tarjeta al instante
+    // y decodificar los píxeles RGBA en segundo plano sin bloquear la apertura de la ventana.
     let initial_img_dims = if kind == PreviewKind::Image {
-        initial_frame
-            .as_ref()
-            .map(|f| (f.width, f.height))
-            .or_else(|| read_png_dimensions(&initial_path).map(|(w, h)| (w as i32, h as i32)))
+        read_png_dimensions(&initial_path).map(|(w, h)| (w as i32, h as i32))
     } else {
         None
     };
     let current_image_dims = Rc::new(Cell::new(initial_img_dims));
-
-    let initial_video_dims = if kind == PreviewKind::Video {
-        let meta = probe_media_metadata(&initial_path);
-        let (pw, ph) = fit_video_dimensions(
-            meta.width.unwrap_or(720),
-            meta.height.unwrap_or(420),
-            760,
-            440,
-        );
-        Some((pw as i32, ph as i32))
-    } else {
-        None
-    };
+    let current_video_dims: Rc<Cell<Option<(i32, i32)>>> = Rc::new(Cell::new(None));
 
     let (max_w, max_h) = primary_monitor_work_bounds();
     let (init_w, init_h) = if let Some((iw, ih)) = initial_img_dims {
         let (cw, ch, _, _) = fit_quicklook_card_size(iw, ih, max_w, max_h);
-        (cw, ch)
-    } else if let Some((vw, vh)) = initial_video_dims {
-        let avail_w = (max_w - QL_VIDEO_CHROME_W).max(1) as f64;
-        let avail_h = (max_h - QL_VIDEO_CHROME_H).max(1) as f64;
-        let scale = (avail_w / vw.max(1) as f64)
-            .min(avail_h / vh.max(1) as f64)
-            .min(1.0);
-        let fit_w = (vw as f64 * scale).round().max(1.0) as i32;
-        let fit_h = (vh as f64 * scale).round().max(1.0) as i32;
-        let cw = (fit_w + QL_VIDEO_CHROME_W).clamp(QL_MIN_CARD_W.min(max_w), max_w);
-        let ch = (fit_h + QL_VIDEO_CHROME_H).clamp(QL_MIN_CARD_H.min(max_h), max_h);
         (cw, ch)
     } else {
         (max_w.clamp(480, 820), max_h.clamp(380, 600))
@@ -1246,6 +1218,7 @@ fn open_preview_editor_window(
         let win = window.clone();
         let exp = expanded.clone();
         let dims_cell = current_image_dims.clone();
+        let video_dims_cell = current_video_dims.clone();
         let slot_ref = image_slot.clone();
         Rc::new(move || {
             let (mw, mh) = primary_monitor_work_bounds();
@@ -1270,7 +1243,7 @@ fn open_preview_editor_window(
                 }
             } else if is_exp {
                 card.set_size_request(-1, -1);
-            } else if let Some((vw, vh)) = initial_video_dims {
+            } else if let Some((vw, vh)) = video_dims_cell.get() {
                 let avail_w = (mw - QL_VIDEO_CHROME_W).max(1) as f64;
                 let avail_h = (mh - QL_VIDEO_CHROME_H).max(1) as f64;
                 let scale = (avail_w / vw.max(1) as f64)
@@ -1768,12 +1741,7 @@ fn open_preview_editor_window(
         img_frame.add_css_class("branches-quicklook-image-frame");
         img_frame.set_child(Some(&size_spacer));
 
-        let picture = if let Some(ref frame) = initial_frame {
-            let tex = frame.to_texture();
-            Picture::for_paintable(&tex)
-        } else {
-            Picture::for_filename(&initial_path)
-        };
+        let picture = Picture::new();
         picture.set_content_fit(ContentFit::ScaleDown);
         picture.set_can_shrink(true);
         picture.set_vexpand(true);
@@ -1877,24 +1845,55 @@ fn open_preview_editor_window(
         stage.append(&img_frame);
         content_holder.append(&stage);
 
+        let frame_holder = Rc::new(RefCell::new(None));
         *image_slot.borrow_mut() = Some(ImageViewSlot {
-            frame: Rc::new(RefCell::new(initial_frame)),
-            picture,
+            frame: frame_holder.clone(),
+            picture: picture.clone(),
             img_frame,
             size_spacer,
             live_text,
         });
-    } else {
-        // Reproductor de video embebido estilo Quick Look de Branches
-        let meta = probe_media_metadata(&initial_path);
-        let poster_frame = extract_video_poster_rgba(&initial_path, meta.duration_secs);
-        let (play_w, play_h) = fit_video_dimensions(
-            meta.width.unwrap_or(720),
-            meta.height.unwrap_or(420),
-            760,
-            440,
-        );
 
+        let (tx, rx) = mpsc::channel::<Option<DecodedRgbaFrame>>();
+        let decode_path = initial_path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(decode_png_to_rgba(&decode_path));
+        });
+        let pic_async = picture;
+        let fallback_path = initial_path.clone();
+        let dims_async = current_image_dims.clone();
+        let apply_geo_async = apply_card_geometry.clone();
+        let closing_async = closing.clone();
+        glib::timeout_add_local(Duration::from_millis(8), move || {
+            if closing_async.get() {
+                return ControlFlow::Break;
+            }
+            match rx.try_recv() {
+                Ok(Some(frame)) => {
+                    let dims = (frame.width, frame.height);
+                    let tex = frame.to_texture();
+                    pic_async.set_paintable(Some(&tex));
+                    *frame_holder.borrow_mut() = Some(frame);
+                    if dims_async.get() != Some(dims) {
+                        dims_async.set(Some(dims));
+                        apply_geo_async();
+                    }
+                    info!(
+                        "Vista previa de imagen decodificada en {} ms",
+                        preview_started.elapsed().as_millis()
+                    );
+                    ControlFlow::Break
+                }
+                Ok(None) => {
+                    pic_async.set_filename(Some(&fallback_path));
+                    ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Empty) => ControlFlow::Continue,
+                Err(mpsc::TryRecvError::Disconnected) => ControlFlow::Break,
+            }
+        });
+    } else {
+        // Reproductor de video embebido estilo Quick Look de Branches (sondeo y póster en hilo secundario)
         let video_root = GtkBox::new(Orientation::Vertical, 0);
         video_root.set_vexpand(true);
         video_root.set_hexpand(true);
@@ -1913,10 +1912,6 @@ fn open_preview_editor_window(
         picture.set_can_shrink(true);
         picture.set_vexpand(true);
         picture.set_hexpand(true);
-        if let Some(frame) = poster_frame {
-            let poster = frame.to_texture();
-            picture.set_paintable(Some(&poster));
-        }
         stage.append(&picture);
         video_root.append(&stage);
 
@@ -1929,6 +1924,8 @@ fn open_preview_editor_window(
 
         let is_playing = Rc::new(Cell::new(true));
         let is_muted = Rc::new(Cell::new(false));
+        let video_has_audio = Rc::new(Cell::new(false));
+        let video_play_dims = Rc::new(Cell::new((720u32, 420u32)));
         let current_handle: Rc<RefCell<Option<Rc<MediaPlaybackHandle>>>> =
             Rc::new(RefCell::new(None));
 
@@ -1945,21 +1942,11 @@ fn open_preview_editor_window(
             .has_frame(false)
             .can_focus(false)
             .tooltip_text(t("screenshot.video_mute_tooltip"))
-            .visible(meta.has_audio)
+            .visible(false)
             .build();
 
-        let mut info_parts = Vec::new();
-        if let (Some(w), Some(h)) = (meta.width, meta.height) {
-            info_parts.push(format!("{}×{}", w, h));
-        }
-        if let Some(ref d) = meta.duration_str {
-            info_parts.push(d.clone());
-        }
-        if let Some(ref c) = meta.codec {
-            info_parts.push(c.clone());
-        }
         let meta_lbl = Label::builder()
-            .label(&info_parts.join(" • "))
+            .label("")
             .halign(Align::Start)
             .hexpand(true)
             .css_classes(["dim-label", "caption"])
@@ -1978,7 +1965,8 @@ fn open_preview_editor_window(
             let is_muted = is_muted.clone();
             let current_handle = current_handle.clone();
             let play_btn = play_btn.clone();
-            let has_audio = meta.has_audio;
+            let has_audio_cell = video_has_audio.clone();
+            let play_dims_cell = video_play_dims.clone();
             move || {
                 if let Some(h) = current_handle.borrow_mut().take() {
                     h.stop();
@@ -1995,12 +1983,13 @@ fn open_preview_editor_window(
                     play_btn_end.set_label(t("screenshot.video_play"));
                 });
 
+                let (pw, ph) = play_dims_cell.get();
                 let path = cur_path.borrow().clone();
                 let h = spawn_video_playback(
                     &path,
-                    play_w,
-                    play_h,
-                    has_audio && !is_muted.get(),
+                    pw,
+                    ph,
+                    has_audio_cell.get() && !is_muted.get(),
                     &picture,
                     &media_handles,
                     on_end,
@@ -2009,13 +1998,80 @@ fn open_preview_editor_window(
             }
         });
 
-        // Diferir arranque de ffmpeg/ffplay hasta completar la transición de apertura (185 ms, igual que Branches)
+        let (tx, rx) = mpsc::channel::<(MediaMetadata, Option<DecodedRgbaFrame>)>();
+        let probe_path = initial_path.clone();
+        std::thread::spawn(move || {
+            let meta = probe_media_metadata(&probe_path);
+            let poster = extract_video_poster_rgba(&probe_path, meta.duration_secs);
+            let _ = tx.send((meta, poster));
+        });
+
         {
-            let sp_delayed = start_playback.clone();
+            let sp_ready = start_playback.clone();
             let closing_check = closing.clone();
-            glib::timeout_add_local_once(Duration::from_millis(185), move || {
-                if !closing_check.get() {
-                    sp_delayed();
+            let pic_ready = picture.clone();
+            let meta_lbl_ready = meta_lbl.clone();
+            let mute_btn_ready = mute_btn.clone();
+            let has_audio_ready = video_has_audio.clone();
+            let play_dims_ready = video_play_dims.clone();
+            let video_dims_ready = current_video_dims.clone();
+            let apply_geo_ready = apply_card_geometry.clone();
+            glib::timeout_add_local(Duration::from_millis(8), move || {
+                if closing_check.get() {
+                    return ControlFlow::Break;
+                }
+                match rx.try_recv() {
+                    Ok((meta, poster_frame)) => {
+                        let (pw, ph) = fit_video_dimensions(
+                            meta.width.unwrap_or(720),
+                            meta.height.unwrap_or(420),
+                            760,
+                            440,
+                        );
+                        play_dims_ready.set((pw, ph));
+                        has_audio_ready.set(meta.has_audio);
+                        mute_btn_ready.set_visible(meta.has_audio);
+                        video_dims_ready.set(Some((pw as i32, ph as i32)));
+                        apply_geo_ready();
+
+                        let mut info_parts = Vec::new();
+                        if let (Some(w), Some(h)) = (meta.width, meta.height) {
+                            info_parts.push(format!("{}×{}", w, h));
+                        }
+                        if let Some(ref d) = meta.duration_str {
+                            info_parts.push(d.clone());
+                        }
+                        if let Some(ref c) = meta.codec {
+                            info_parts.push(c.clone());
+                        }
+                        meta_lbl_ready.set_label(&info_parts.join(" • "));
+
+                        if let Some(frame) = poster_frame {
+                            let poster = frame.to_texture();
+                            pic_ready.set_paintable(Some(&poster));
+                        }
+
+                        let elapsed_ms = preview_started.elapsed().as_millis() as u64;
+                        info!("Vista previa de video lista en {} ms", elapsed_ms);
+                        let remaining = 185u64.saturating_sub(elapsed_ms);
+                        let sp_start = sp_ready.clone();
+                        let closing_start = closing_check.clone();
+                        if remaining == 0 {
+                            sp_start();
+                        } else {
+                            glib::timeout_add_local_once(
+                                Duration::from_millis(remaining),
+                                move || {
+                                    if !closing_start.get() {
+                                        sp_start();
+                                    }
+                                },
+                            );
+                        }
+                        ControlFlow::Break
+                    }
+                    Err(mpsc::TryRecvError::Empty) => ControlFlow::Continue,
+                    Err(mpsc::TryRecvError::Disconnected) => ControlFlow::Break,
                 }
             });
         }
@@ -2226,6 +2282,11 @@ fn open_preview_editor_window(
 
     apply_card_geometry();
     window.present();
+    info!(
+        "Vista previa de captura abierta en {} ms ({:?})",
+        preview_started.elapsed().as_millis(),
+        kind
+    );
     // Evitar que el Entry capture foco al abrir para lucir idéntico al título de Branches Quick Look
     GtkWindowExt::set_focus(&window, gtk4::Widget::NONE);
 

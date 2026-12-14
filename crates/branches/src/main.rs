@@ -139,6 +139,7 @@ fn resolve_cli_target_path(raw: &str, home: &Path, xdg_data_home: Option<&Path>)
 }
 
 fn main() {
+    let process_start = std::time::Instant::now();
     let _ = malus_de_common::i18n::init();
     init_logging("malus_de_branches");
     let _ = malus_de_common::config::setup_isolated_session_environment();
@@ -187,6 +188,11 @@ fn main() {
             if let Some(item) = FileItem::from_path(&ql_path) {
                 let ql = QuickLook::new();
                 ql.show_standalone(app, &item);
+                tracing::info!(
+                    "Quick Look standalone listo desde arranque en {} ms ({:?})",
+                    process_start.elapsed().as_millis(),
+                    ql_path
+                );
             } else {
                 tracing::warn!("No se pudo crear vista Quick Look para {:?}", ql_path);
             }
