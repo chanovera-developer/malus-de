@@ -5,6 +5,7 @@
     es: {
       "meta.title": "Malus DE — El escritorio de macOS. Libre. Para Linux.",
       "meta.desc": "Malus DE es una reimplementación libre del entorno de escritorio de macOS para Linux, construida sobre Wayland y Rust.",
+      "a11y.skip": "Saltar al contenido",
       "nav.menu": "Abrir menú de navegación",
       "lb.close": "Cerrar vista ampliada",
       "alt.hero": "Escritorio de Malus DE",
@@ -28,7 +29,7 @@
       "alt.ap.corners": "Controles para ajustar la curvatura de ventanas y escritorio",
       "alt.ap.buttons": "Opción para cambiar la posición de los botones de ventana",
       "nav.overview": "Resumen", "nav.highlights": "Destacados", "nav.branches": "Branches", "nav.features": "Funciones",
-      "nav.install": "Instalar", "nav.roadmap": "Progreso", "nav.specs": "Especificaciones", "nav.get": "Instalar",
+      "nav.install": "Instalar", "nav.status": "Estado", "nav.faq": "FAQ", "nav.specs": "Especificaciones", "nav.sponsor": "Patrocinar", "nav.get": "Instalar",
       "hero.eyebrow": "Prototipo en desarrollo activo",
       "hero.sub": "El escritorio de macOS.<br>Libre. Para Linux.",
       "hero.install": "Instalar", "hero.repo": "Ver en GitHub",
@@ -162,31 +163,41 @@
       "perf.title": "Rust de punta a punta.<br><span class=\"grad\">Rápido por naturaleza.</span>",
       "perf.s1": "crates especializados en un monorepo",
       "perf.s2": "de GPU en reposo con idle sleeping DRM/KMS",
-      "perf.s3": "animaciones fluidas a la tasa de tu pantalla",
+      "perf.s3": "animaciones sincronizadas a la tasa de tu pantalla",
       "perf.s4": "esquinas squircle reales en cada ventana",
       "br.eyebrow": "Branches · Beta v0.2.0-beta.1", "br.title": "Tus archivos.<br>Mejor que en Finder.",
       "br.text": "Vista dividida, vista de lista, Columnas Miller, galería, etiquetas de color, Quick Look Liquid Glass, Texto en vivo, Malus Link y terminal integrada que sigue automáticamente tu carpeta.",
       "why.eyebrow": "Por qué Malus DE",
-      "why.title": "La elegancia de macOS.<br>Sin sus límites.",
+      "why.title": "La elegancia.<br>Sin sus límites.",
       "why.text": "Todo lo que hace especial a Malus DE en un solo vistazo: refinamiento de Mac con la velocidad, modularidad y libertad de Linux.",
       "why.glass.title": "Liquid Glass óptico por GPU",
       "why.link.title": "Malus Link · LocalSend",
       "why.link.sub": "Linux · Mac · iOS · Android",
       "why.snap.title": "Snap Layouts<br>y auto-tiling",
       "why.rust.title": "Rust nativo<br>0% GPU en reposo",
-      "why.displays.title": "TrueSize<br>1:1",
-      "why.displays.sub": "Escala física real y memoria multi-monitor",
-      "why.displays.hotplug": "Hotplug automático",
+      "why.displays.eyebrow": "Multi-monitor",
+      "why.displays.title": "TrueSize 1:1",
+      "why.displays.p1": "Escala independiente por monitor (100%–250%).",
+      "why.displays.p2": "Altura ajustable al píxel (±1 px) para continuidad real.",
+      "why.displays.p3": "Recuerda posición, escala y altura al reconectar.",
+      "why.displays.step": "±2.5%",
+      "why.displays.hotplug": "Hotplug · Restaura tu perfil",
       "why.focus.title": "Modos de Enfoque",
       "why.focus.sub": "Horarios y alertas inteligentes",
       "why.hero.sub": "macOS libre · Wayland · Rust",
-      "why.gpu.title": "Efectos GPU a 120 Hz",
+      "why.gpu.title": "Efectos por GPU",
+      "why.gpu.aria": "Animaciones por GPU",
+      "why.gpu.genie": "Genie",
+      "why.gpu.bh": "Black Hole",
+      "why.gpu.dark": "Modo oscuro",
+      "why.gpl.sub": "Código libre",
+      "why.clip.title": "Portapapeles",
       "why.accent.title": "Acento libre y tintado",
       "why.squircle.title": "Squircles",
       "why.squircle.sub": "Redondeado squircle real en todos los componentes",
       "why.canopy.title": "Búsqueda Canopy",
       "why.canopy.prompt": "Apps, archivos, 24 × 8…<i class=\"bw-caret\"></i>",
-      "why.branches.title": "Branches dividido",
+      "why.branches.title": "Branches con pantalla dividida",
       "why.notifs.title": "Notificaciones y Dock",
       "why.term.title": "Terminal",
       "why.term.sub": "Terminal embebida, rastreo de carpeta",
@@ -207,15 +218,68 @@
       "in.copy": "Copiar", "in.copied": "Copiado",
       "in.after": "Después, cierra sesión y elige Malus DE en tu gestor de inicio, o ejecuta /usr/local/bin/malus-session desde una TTY.",
       "in.opts": "Opciones del instalador", "in.tested": "Probado principalmente en Fedora 45.",
-      "rm.title": "Construido paso a paso.",
-      "rm.sub": "La infraestructura principal ya está construida. El trabajo actual se centra en estabilizar, validar y completar.",
-      "rm.done": "Hecho", "rm.wip": "En progreso", "rm.plan": "Planificado",
-      "rm.1.t": "Compositor, Dock, Menú global y Centro de Control",
-      "rm.2.t": "Portapapeles, captura y Ajustes nativos",
-      "rm.3.tag": "Beta",
-      "rm.3.t": "Branches v0.2.0-beta.1, Gestos, Enfoque y notificaciones",
-      "rm.4.t": "Malus Link, motor GPU, Accesibilidad y Ajustes completos",
-      "rm.5.t": "Navegador web nativo estilo Safari",
+      "in.uninstall.title": "Actualizar o desinstalar limpiamente",
+      "in.uninstall.code": "# Actualizar: vuelve a ejecutar el instalador (reutiliza tu carpeta y compila cambios)\ncurl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash\n\n# Desinstalar sin tocar GNOME, KDE ni Hyprland:\nsudo rm -f /usr/share/wayland-sessions/malus.desktop /usr/local/bin/malus-*\nsudo rm -rf /usr/local/share/malus-de /usr/share/applications/dev.malus.*.desktop\nrm -rf ~/.config/malus-de",
+      "sc.eyebrow": "Primeros pasos tras instalar",
+      "sc.title": "Atajos esenciales desde el minuto uno.",
+      "sc.note": "Usa modo macOS (⌘) por defecto, con traducción automática ⌘→Ctrl en apps Linux (preservando Ctrl+C en terminal) y modo Linux (Ctrl) opcional en Ajustes.",
+      "sc.canopy.t": "Canopy", "sc.canopy.d": "Buscador de apps, archivos y calculadora",
+      "sc.switch.t": "App Switcher", "sc.switch.d": "Cambia o cierra ventanas en HUD / Deck",
+      "sc.shot.t": "Captura y grabación", "sc.shot.d": "Barra interactiva · ⌘⇧4 área · ⌘⇧O texto OCR",
+      "sc.tile.t": "Auto-Tiling y Snap", "sc.tile.d": "Alterna mosaico · ⌘ + flechas para acoplar",
+      "sc.mc.t": "Mission Control", "sc.mc.d": "Exposé y espacios · también con 3 dedos en trackpad",
+      "sc.br.t": "Branches", "sc.br.d": "Pantalla dividida, Quick Look y Enter para renombrar",
+      "sc.lock.t": "Bloquear sesión", "sc.lock.d": "Bloqueo inmediato (Ctrl+Alt+L en modo Linux)",
+      "sc.rec.t": "Recuperación segura DRM", "sc.rec.d": "Cierra el compositor y vuelve al login · Ctrl+Alt+F1–F12 TTY",
+      "st.eyebrow": "Estado actual del proyecto",
+      "st.title": "Transparencia total.<br><span class=\"grad\">Qué funciona hoy y qué viene.</span>",
+      "st.sub": "Malus DE es un prototipo funcional en fase de maduración y estabilización. Su infraestructura principal ya corre a diario en pruebas, pero todavía no está pensado como reemplazo estable de producción en cualquier equipo.",
+      "st.meter.aria": "Progreso de hitos de Malus DE",
+      "st.meter.title": "Avance técnico por hitos (M1 – M25)",
+      "st.meter.done": "16 completados",
+      "st.meter.wip": "6 en progreso",
+      "st.meter.plan": "3 planificados",
+      "st.c1.tag": "Operativo hoy",
+      "st.c1.title": "Base diaria construida",
+      "st.c1.l1": "Compositor Wayland Smithay (DRM/KMS + XWayland), Snap Layouts y auto-tiling.",
+      "st.c1.l2": "Menú global, Barra superior, Centro de Control y Dock flotante con Pilas.",
+      "st.c1.l3": "Branches v0.2.0-beta.1 con 4 vistas, F3 dividido, Quick Look, OCR y terminal Rust.",
+      "st.c1.l4": "Canopy reactivo, Modos de Enfoque, notificaciones, Portapapeles, TrueSize 1:1 y Ajustes bilingües.",
+      "st.c2.tag": "En estabilización",
+      "st.c2.title": "Pulido y validación real",
+      "st.c2.l1": "Pruebas en hardware variado, distintas GPUs y configuraciones multi-monitor.",
+      "st.c2.l2": "Malus Link (LocalSend v2.1) y migración progresiva al motor gráfico nativo.",
+      "st.c2.l3": "Energía e inactividad (ext-idle-notify, tapa y suspensión) y Night Shift/VRR.",
+      "st.c2.l4": "Agente Polkit nativo, indicadores de cámara/micrófono y zoom GPU de accesibilidad.",
+      "st.c3.tag": "Próximos hitos",
+      "st.c3.title": "En el horizonte",
+      "st.c3.l1": "ScreenCast PipeWire vía xdg-desktop-portal (compartir pantalla en OBS y navegadores).",
+      "st.c3.l2": "IME (text-input-v3/Fcitx5), selector de emojis y bloqueo de puntero para juegos.",
+      "st.c3.l3": "Instalación empaquetada por distribución y flujo guiado de reversión.",
+      "st.c3.l4": "Navegador web nativo estilo Safari integrado con Malus DE (M25).",
+      "st.footnote": "Validado principalmente en Fedora 45. El alcance técnico refleja el estado actual del repositorio y puede variar según GPU, controladores o distribución.",
+      "faq.eyebrow": "Preguntas frecuentes",
+      "faq.title": "Antes de probarlo.",
+      "faq.q1": "¿Afecta o modifica mi GNOME, KDE o Hyprland actual?",
+      "faq.a1": "No. Malus DE ejecuta su propia sesión Wayland totalmente aislada: toda su configuración vive en <code>~/.config/malus-de/</code> y tus escritorios existentes permanecen intactos en el gestor de inicio de sesión.",
+      "faq.q2": "¿Qué GPUs, monitores y aplicaciones son compatibles?",
+      "faq.a2": "Funciona sobre DRM/KMS con soporte Wayland nativo y XWayland para aplicaciones clásicas (GTK, Qt, Electron y Flatpak). Incluye escalado fraccional independiente, TrueSize 1:1 y memoria multi-monitor al reconectar.",
+      "faq.q3": "¿En qué distribuciones puedo instalarlo?",
+      "faq.a3": "El entorno principal de validación es Fedora 45, pero <code>automate-install.sh</code> detecta automáticamente Fedora/RHEL, Arch Linux, Debian, Ubuntu y derivadas para instalar dependencias y compilar en Release.",
+      "faq.q4": "¿Es seguro probarlo en mi equipo principal?",
+      "faq.a4": "Sí, como sesión alternativa junto a tu escritorio habitual. Si en algún momento el compositor no responde, <code>Ctrl + Alt + BackSpace</code> fuerza un cierre limpio de vuelta al login y <code>Ctrl + Alt + F1–F12</code> cambia de TTY.",
+      "faq.q5": "¿Cómo reporto fallos o colaboro con el proyecto?",
+      "faq.a5": "Si ocurre un cierre inesperado, <code>malus-de-crash-reporter</code> muestra el diagnóstico y te permite guardarlo en un archivo de texto para adjuntarlo en un Issue de GitHub. Todo el monorepo está escrito en Rust bajo licencia GPL-3.0 y las pruebas en distintas distros y GPUs son de gran ayuda.",
+      "com.eyebrow": "Comunidad · Código abierto GPL-3.0",
+      "com.title": "Ayúdanos a construirlo.",
+      "com.text": "Prueba Malus DE en tu hardware, abre un Issue en GitHub si encuentras fallos o contribuye directamente al monorepo Rust.",
+      "com.issues": "Reportar un fallo",
+      "com.repo": "Explorar código",
+      "com.devlog": "Leer Devlog",
+      "sp.eyebrow": "Apoya el proyecto",
+      "sp.title": "Mantén Malus DE independiente.",
+      "sp.text": "Software libre GPL-3.0 sin patrocinadores corporativos. Tu apoyo financia tiempo de desarrollo y hardware de pruebas — el proyecto seguirá siendo 100 % gratuito.",
+      "sp.cta": "Patrocinar en GitHub",
       "rm.link": "Leer la hoja de ruta completa",
       "rm.devlog": "Ver diario de desarrollo",
       "final.title": "Pruébalo hoy.", "final.star": "Danos una estrella en GitHub",
@@ -225,6 +289,7 @@
     en: {
       "meta.title": "Malus DE — The macOS desktop. Free. For Linux.",
       "meta.desc": "Malus DE is a free reimplementation of the macOS desktop environment for Linux, built on Wayland and Rust.",
+      "a11y.skip": "Skip to content",
       "nav.menu": "Toggle navigation menu",
       "lb.close": "Close enlarged view",
       "alt.hero": "Malus DE desktop",
@@ -248,7 +313,7 @@
       "alt.ap.corners": "Window and desktop corner radius controls",
       "alt.ap.buttons": "Window button position setting",
       "nav.overview": "Overview", "nav.highlights": "Highlights", "nav.branches": "Branches", "nav.features": "Features",
-      "nav.install": "Install", "nav.roadmap": "Progress", "nav.specs": "Specs", "nav.get": "Install",
+      "nav.install": "Install", "nav.status": "Status", "nav.faq": "FAQ", "nav.specs": "Specs", "nav.sponsor": "Sponsor", "nav.get": "Install",
       "hero.eyebrow": "Prototype under active development",
       "hero.sub": "The macOS desktop.<br>Free. For Linux.",
       "hero.install": "Install", "hero.repo": "View on GitHub",
@@ -382,25 +447,35 @@
       "perf.title": "Rust, end to end.<br><span class=\"grad\">Fast by nature.</span>",
       "perf.s1": "specialized crates in one monorepo",
       "perf.s2": "GPU usage at idle with DRM/KMS idle sleeping",
-      "perf.s3": "smooth animations at your display's refresh rate",
+      "perf.s3": "animations synced to your display refresh rate",
       "perf.s4": "true squircle corners on every window",
       "br.eyebrow": "Branches · Beta v0.2.0-beta.1", "br.title": "Your files.<br>Better than Finder.",
       "br.text": "Split view, list view, Miller columns, gallery, color tags, Liquid Glass Quick Look, Live Text, Malus Link and an integrated terminal that automatically follows your folder.",
       "why.eyebrow": "Why Malus DE",
-      "why.title": "The elegance of macOS.<br>Without its limits.",
+      "why.title": "The elegance.<br>Without its limits.",
       "why.text": "Everything that makes Malus DE special at a glance: Mac-grade polish with the speed, modularity and freedom of Linux.",
       "why.glass.title": "GPU Optical Liquid Glass",
       "why.link.title": "Malus Link · LocalSend",
       "why.link.sub": "Linux · Mac · iOS · Android",
       "why.snap.title": "Snap Layouts<br>& auto-tiling",
       "why.rust.title": "Native Rust<br>0% idle GPU",
-      "why.displays.title": "TrueSize<br>1:1",
-      "why.displays.sub": "True physical scale & display memory",
-      "why.displays.hotplug": "Auto hotplug",
+      "why.displays.eyebrow": "Multi-display",
+      "why.displays.title": "TrueSize 1:1",
+      "why.displays.p1": "Independent scale per monitor (100%–250%).",
+      "why.displays.p2": "Pixel-exact height tuning (±1 px) for seamless continuity.",
+      "why.displays.p3": "Remembers position, scale & height on reconnect.",
+      "why.displays.step": "±2.5%",
+      "why.displays.hotplug": "Hotplug · Restores your profile",
       "why.focus.title": "Focus Modes",
       "why.focus.sub": "Schedules & smart alerts",
       "why.hero.sub": "Free macOS · Wayland · Rust",
-      "why.gpu.title": "120 Hz GPU Effects",
+      "why.gpu.title": "GPU Effects",
+      "why.gpu.aria": "GPU animations",
+      "why.gpu.genie": "Genie",
+      "why.gpu.bh": "Black Hole",
+      "why.gpu.dark": "Dark Mode",
+      "why.gpl.sub": "Open Source",
+      "why.clip.title": "Clipboard",
       "why.accent.title": "Custom accent & tint",
       "why.squircle.title": "Squircles",
       "why.squircle.sub": "True squircle rounding on every component",
@@ -427,15 +502,68 @@
       "in.copy": "Copy", "in.copied": "Copied",
       "in.after": "Then log out and choose Malus DE in your login manager, or run /usr/local/bin/malus-session from a TTY.",
       "in.opts": "Installer options", "in.tested": "Mainly tested on Fedora 45.",
-      "rm.title": "Built step by step.",
-      "rm.sub": "The core infrastructure is in place. Current work focuses on stabilizing, validating and completing.",
-      "rm.done": "Done", "rm.wip": "In progress", "rm.plan": "Planned",
-      "rm.1.t": "Compositor, Dock, Global menu and Control Center",
-      "rm.2.t": "Clipboard, capture and native Settings",
-      "rm.3.tag": "Beta",
-      "rm.3.t": "Branches v0.2.0-beta.1, Gestures, Focus and notifications",
-      "rm.4.t": "Malus Link, GPU engine, Accessibility and full Settings",
-      "rm.5.t": "Native Safari-style web browser",
+      "in.uninstall.title": "Update or uninstall cleanly",
+      "in.uninstall.code": "# Update: re-run the installer (reuses your checkout and rebuilds changes)\ncurl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash\n\n# Uninstall without touching GNOME, KDE or Hyprland:\nsudo rm -f /usr/share/wayland-sessions/malus.desktop /usr/local/bin/malus-*\nsudo rm -rf /usr/local/share/malus-de /usr/share/applications/dev.malus.*.desktop\nrm -rf ~/.config/malus-de",
+      "sc.eyebrow": "First steps after installing",
+      "sc.title": "Essential shortcuts from minute one.",
+      "sc.note": "Uses macOS mode (⌘) by default, with transparent ⌘→Ctrl remapping in Linux apps (preserving Ctrl+C in terminals) and an optional Linux mode (Ctrl) in Settings.",
+      "sc.canopy.t": "Canopy", "sc.canopy.d": "Launcher for apps, files and calculator",
+      "sc.switch.t": "App Switcher", "sc.switch.d": "Switch or close windows in HUD / Deck",
+      "sc.shot.t": "Capture & recording", "sc.shot.d": "Interactive bar · ⌘⇧4 area · ⌘⇧O OCR text",
+      "sc.tile.t": "Auto-Tiling & Snap", "sc.tile.d": "Toggle tiling · ⌘ + arrows to snap windows",
+      "sc.mc.t": "Mission Control", "sc.mc.d": "Exposé and spaces · also 3-finger trackpad swipe",
+      "sc.br.t": "Branches", "sc.br.d": "Split screen, Quick Look and Enter to rename",
+      "sc.lock.t": "Lock session", "sc.lock.d": "Instant lock (Ctrl+Alt+L in Linux mode)",
+      "sc.rec.t": "Safe DRM recovery", "sc.rec.d": "Cleanly exits compositor to login · Ctrl+Alt+F1–F12 TTY",
+      "st.eyebrow": "Current project status",
+      "st.title": "Full transparency.<br><span class=\"grad\">What works today and what's next.</span>",
+      "st.sub": "Malus DE is a functional prototype in active maturation and stabilization. Its core infrastructure already runs daily in testing, though it is not yet intended as a drop-in stable production desktop on every machine.",
+      "st.meter.aria": "Malus DE milestone progress",
+      "st.meter.title": "Technical progress across milestones (M1 – M25)",
+      "st.meter.done": "16 completed",
+      "st.meter.wip": "6 in progress",
+      "st.meter.plan": "3 planned",
+      "st.c1.tag": "Working today",
+      "st.c1.title": "Daily foundation built",
+      "st.c1.l1": "Smithay Wayland compositor (DRM/KMS + XWayland), Snap Layouts and auto-tiling.",
+      "st.c1.l2": "Global menu, Top Bar, Control Center and floating Dock with Stacks.",
+      "st.c1.l3": "Branches v0.2.0-beta.1 with 4 views, F3 split screen, Quick Look, OCR and Rust terminal.",
+      "st.c1.l4": "Reactive Canopy, Focus Modes, notifications, Clipboard, TrueSize 1:1 and bilingual Settings.",
+      "st.c2.tag": "Stabilizing",
+      "st.c2.title": "Real-world validation",
+      "st.c2.l1": "Testing across varied hardware, GPUs and external multi-monitor setups.",
+      "st.c2.l2": "Malus Link (LocalSend v2.1) and progressive migration to the native GPU engine.",
+      "st.c2.l3": "Power & idle handling (ext-idle-notify, lid close, suspend) and scheduled Night Shift/VRR.",
+      "st.c2.l4": "Native Polkit agent, camera/microphone indicators and GPU accessibility zoom.",
+      "st.c3.tag": "Up next",
+      "st.c3.title": "On the horizon",
+      "st.c3.l1": "PipeWire ScreenCast via xdg-desktop-portal (screen sharing in OBS and browsers).",
+      "st.c3.l2": "IME (text-input-v3/Fcitx5), emoji picker and pointer constraints for games.",
+      "st.c3.l3": "Distro-packaged installation and guided rollback workflow.",
+      "st.c3.l4": "Native Safari-style web browser integrated with Malus DE (M25).",
+      "st.footnote": "Primarily validated on Fedora 45. Technical scope reflects the current repository state and may vary across GPUs, drivers or distributions.",
+      "faq.eyebrow": "Frequently asked questions",
+      "faq.title": "Before you try it.",
+      "faq.q1": "Does it affect or modify my existing GNOME, KDE or Hyprland?",
+      "faq.a1": "No. Malus DE runs its own fully isolated Wayland session: all configuration lives under <code>~/.config/malus-de/</code>, leaving your existing desktops untouched in your login manager.",
+      "faq.q2": "Which GPUs, monitors and apps are supported?",
+      "faq.a2": "Runs on DRM/KMS with native Wayland and XWayland support for classic apps (GTK, Qt, Electron and Flatpak). Includes independent fractional scaling, TrueSize 1:1 and hotplug multi-monitor memory.",
+      "faq.q3": "Which distributions does the installer support?",
+      "faq.a3": "Primary validation runs on Fedora 45, and <code>automate-install.sh</code> automatically detects Fedora/RHEL, Arch Linux, Debian, Ubuntu and derivatives to install dependencies and build in Release mode.",
+      "faq.q4": "Is it safe to try on my main machine?",
+      "faq.a4": "Yes, as an alternate session alongside your daily desktop. If the compositor ever becomes unresponsive, <code>Ctrl + Alt + BackSpace</code> exits cleanly back to login and <code>Ctrl + Alt + F1–F12</code> switches TTY.",
+      "faq.q5": "How can I report bugs or contribute?",
+      "faq.a5": "On unexpected crashes, <code>malus-de-crash-reporter</code> shows the diagnostic details and lets you save a text report to attach to a GitHub Issue. The entire monorepo is written in Rust under GPL-3.0, and testing on varied distros and GPUs is hugely welcome.",
+      "com.eyebrow": "Community · Open source GPL-3.0",
+      "com.title": "Help us build it.",
+      "com.text": "Test Malus DE on your hardware, open a GitHub Issue if you hit any bugs or contribute directly to the Rust monorepo.",
+      "com.issues": "Report an issue",
+      "com.repo": "Explore code",
+      "com.devlog": "Read Devlog",
+      "sp.eyebrow": "Support the project",
+      "sp.title": "Keep Malus DE independent.",
+      "sp.text": "Free GPL-3.0 software with no corporate sponsors. Your support funds development time and test hardware — and the project will always remain 100% free.",
+      "sp.cta": "Sponsor on GitHub",
       "rm.link": "Read the full roadmap",
       "rm.devlog": "Read development log",
       "final.title": "Try it today.", "final.star": "Star us on GitHub",
@@ -1008,9 +1136,254 @@
     });
   }
 
+  function initGpuSlideshow() {
+    var card = document.querySelector("[data-gpu-slideshow]");
+    if (!card) { return; }
+    var slides = Array.prototype.slice.call(card.querySelectorAll("[data-gpu-slide]"));
+    var tabs = Array.prototype.slice.call(card.querySelectorAll("[data-gpu-tab]"));
+    var pill = card.querySelector("[data-gpu-next]");
+    var labelEl = card.querySelector("[data-gpu-label]");
+    if (!slides.length) { return; }
+
+    var activeIndex = 0;
+    var hovered = false;
+    var focused = false;
+    var timer = null;
+    var DURATION = 4600;
+
+    function isEngaged() {
+      return hovered || focused;
+    }
+
+    function stopTimer() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+
+    function restartProgress() {
+      if (!pill) { return; }
+      pill.classList.remove("is-active");
+      void pill.offsetWidth;
+      if (isEngaged() && !reduce) {
+        pill.classList.add("is-active");
+      }
+    }
+
+    function scheduleNext() {
+      stopTimer();
+      if (reduce || !isEngaged()) { return; }
+      timer = setTimeout(function () {
+        setSlide((activeIndex + 1) % slides.length, true);
+      }, DURATION);
+    }
+
+    function syncPlayback() {
+      var playing = isEngaged() && !reduce;
+      card.classList.toggle("is-engaged", playing);
+      slides.forEach(function (slide, i) {
+        var active = i === activeIndex;
+        var motion = slide.querySelector(".bw-gpu-motion");
+        if (active && playing && motion) {
+          var src = motion.getAttribute("data-animated-src");
+          if (motion.getAttribute("src") !== src) {
+            slide.classList.remove("is-playing");
+            motion.addEventListener("load", function () {
+              if (i === activeIndex && isEngaged()) {
+                slide.classList.add("is-playing");
+              }
+            }, { once: true });
+            motion.setAttribute("src", src);
+          } else {
+            slide.classList.add("is-playing");
+          }
+        } else {
+          if (motion && motion.hasAttribute("src")) {
+            motion.removeAttribute("src");
+          }
+          slide.classList.remove("is-playing");
+        }
+      });
+    }
+
+    function setSlide(index, forceRestartAnim) {
+      activeIndex = ((index % slides.length) + slides.length) % slides.length;
+      slides.forEach(function (slide, i) {
+        var active = i === activeIndex;
+        slide.classList.toggle("is-active", active);
+        slide.setAttribute("aria-current", active ? "true" : "false");
+      });
+      tabs.forEach(function (tab, i) {
+        var active = i === activeIndex;
+        tab.classList.toggle("is-active", active);
+        tab.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      if (labelEl) {
+        var key = slides[activeIndex].getAttribute("data-label-key");
+        if (key) {
+          labelEl.setAttribute("data-i18n", key);
+          if (T[lang] && T[lang][key] !== undefined) {
+            labelEl.textContent = T[lang][key];
+          }
+        }
+      }
+      if (forceRestartAnim) {
+        restartProgress();
+      }
+      syncPlayback();
+      scheduleNext();
+    }
+
+    function refreshEngagement() {
+      syncPlayback();
+      if (isEngaged()) {
+        restartProgress();
+        scheduleNext();
+      } else {
+        stopTimer();
+        if (pill) { pill.classList.remove("is-active"); }
+      }
+    }
+
+    if (pill) {
+      pill.addEventListener("click", function () {
+        setSlide(activeIndex + 1, true);
+      });
+    }
+
+    tabs.forEach(function (tab, i) {
+      tab.addEventListener("click", function () {
+        setSlide(i, true);
+      });
+      tab.addEventListener("keydown", function (event) {
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          var nextIdx = (activeIndex + 1) % slides.length;
+          setSlide(nextIdx, true);
+          tabs[nextIdx].focus();
+        } else if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          var prevIdx = (activeIndex - 1 + slides.length) % slides.length;
+          setSlide(prevIdx, true);
+          tabs[prevIdx].focus();
+        }
+      });
+    });
+
+    card.addEventListener("pointerenter", function () {
+      hovered = true;
+      refreshEngagement();
+    });
+    card.addEventListener("pointerleave", function () {
+      hovered = false;
+      refreshEngagement();
+    });
+    card.addEventListener("focusin", function () {
+      focused = true;
+      refreshEngagement();
+    });
+    card.addEventListener("focusout", function (event) {
+      if (card.contains(event.relatedTarget)) { return; }
+      focused = false;
+      refreshEngagement();
+    });
+
+    setSlide(0, false);
+  }
+
+  function initFaqAccordion() {
+    var list = document.querySelector("[data-faq-accordion]");
+    if (!list) { return; }
+    var items = Array.prototype.slice.call(list.querySelectorAll(".faq-item"));
+    if (!items.length) { return; }
+
+    var anims = new WeakMap();
+
+    function cancelAnim(item) {
+      var prev = anims.get(item);
+      if (prev) {
+        prev.cancel();
+        anims.delete(item);
+      }
+    }
+
+    function closeItem(item) {
+      if (!item.open) { return; }
+      var body = item.querySelector(".faq-body");
+      cancelAnim(item);
+      if (reduce || !body || !body.animate) {
+        item.classList.remove("is-closing");
+        item.open = false;
+        return;
+      }
+      var startHeight = body.getBoundingClientRect().height;
+      item.classList.add("is-closing");
+      var anim = body.animate([
+        { height: startHeight + "px", opacity: 1 },
+        { height: "0px", opacity: 0 }
+      ], {
+        duration: 280,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)"
+      });
+      anims.set(item, anim);
+      anim.onfinish = function () {
+        item.open = false;
+        item.classList.remove("is-closing");
+        anims.delete(item);
+      };
+      anim.oncancel = function () {
+        item.classList.remove("is-closing");
+      };
+    }
+
+    function openItem(item) {
+      var body = item.querySelector(".faq-body");
+      cancelAnim(item);
+      item.classList.remove("is-closing");
+
+      items.forEach(function (other) {
+        if (other !== item && other.open) {
+          closeItem(other);
+        }
+      });
+
+      item.open = true;
+      if (reduce || !body || !body.animate) { return; }
+
+      var targetHeight = body.scrollHeight;
+      var anim = body.animate([
+        { height: "0px", opacity: 0 },
+        { height: targetHeight + "px", opacity: 1 }
+      ], {
+        duration: 340,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)"
+      });
+      anims.set(item, anim);
+      anim.onfinish = function () {
+        anims.delete(item);
+      };
+    }
+
+    items.forEach(function (item) {
+      var summary = item.querySelector("summary");
+      if (!summary) { return; }
+      summary.addEventListener("click", function (event) {
+        event.preventDefault();
+        if (item.open && !item.classList.contains("is-closing")) {
+          closeItem(item);
+        } else {
+          openItem(item);
+        }
+      });
+    });
+  }
+
   applyLang();
   initHeroDesktop();
   initCarousels();
   initBranchesShowcase();
+  initGpuSlideshow();
+  initFaqAccordion();
   onScroll();
 })();

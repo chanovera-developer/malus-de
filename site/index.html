@@ -8,20 +8,24 @@
   <meta name="description"
     content="Malus DE es una reimplementación libre del entorno de escritorio de macOS para Linux, construida sobre Wayland y Rust.">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="canonical" href="https://chanovera-developer.github.io/malus-de/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://chanovera-developer.github.io/malus-de/">
   <meta property="og:title" content="Malus DE">
   <meta property="og:description" content="El escritorio de macOS. Libre. Para Linux.">
-  <meta property="og:image" content="https://chanovera-developer.github.io/malus-de/assets/escritorio.webp">
+  <meta property="og:image" content="https://chanovera-developer.github.io/malus-de/assets/og-cover.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Malus DE">
   <meta name="twitter:description" content="El escritorio de macOS. Libre. Para Linux.">
-  <meta name="twitter:image" content="https://chanovera-developer.github.io/malus-de/assets/escritorio.webp">
+  <meta name="twitter:image" content="https://chanovera-developer.github.io/malus-de/assets/og-cover.jpg">
   <meta name="theme-color" content="#000000">
   <link rel="stylesheet" href="style.css">
 </head>
 
 <body>
+  <a class="skip-link" href="#top" data-i18n="a11y.skip">Saltar al contenido</a>
 
   <!-- Barra global -->
   <nav class="globalnav" aria-label="Global">
@@ -32,13 +36,14 @@
             fill="#ffffff" />
         </svg></a>
       <div class="globalnav-links">
-        <a href="#summary" data-i18n="nav.overview">Resumen</a>
-        <a href="#highlights" data-i18n="nav.highlights">Destacados</a>
-        <a href="#branches" data-i18n="nav.branches">Branches</a>
-        <a href="#features" data-i18n="nav.features">Funciones</a>
-        <a href="#install" data-i18n="nav.install">Instalar</a>
-        <a href="#roadmap" data-i18n="nav.roadmap">Progreso</a>
-        <a href="https://github.com/chanovera-developer/malus-de" rel="noopener">GitHub</a>
+        <a href="https://github.com/chanovera-developer/malus-de" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/chanovera-developer/malus-de/blob/main/PRD.md" rel="noopener noreferrer"
+          data-i18n="nav.specs">Especificaciones</a>
+        <a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/DEVLOG.md"
+          rel="noopener noreferrer">Devlog</a>
+        <a href="https://github.com/chanovera-developer/malus-de/issues" rel="noopener noreferrer">Issues</a>
+        <a href="https://github.com/sponsors/chanovera-developer" rel="noopener noreferrer"
+          data-i18n="nav.sponsor">Patrocinar</a>
       </div>
       <div class="gn-actions">
         <button id="lang" class="gn-lang" aria-label="Idioma / Language">EN</button>
@@ -51,25 +56,35 @@
       </div>
     </div>
     <div id="mobileNav" class="mobile-nav" hidden>
-      <a href="#overview" data-i18n="nav.overview">Resumen</a>
+      <a href="#summary" data-i18n="nav.overview">Resumen</a>
       <a href="#highlights" data-i18n="nav.highlights">Destacados</a>
       <a href="#branches" data-i18n="nav.branches">Branches</a>
       <a href="#features" data-i18n="nav.features">Funciones</a>
       <a href="#install" data-i18n="nav.install">Instalar</a>
-      <a href="#roadmap" data-i18n="nav.roadmap">Progreso</a>
-      <a href="https://github.com/chanovera-developer/malus-de" rel="noopener">GitHub</a>
+      <a href="#status" data-i18n="nav.status">Estado</a>
+      <a href="#faq" data-i18n="nav.faq">FAQ</a>
+      <span class="mobile-nav-sep" aria-hidden="true"></span>
+      <a href="https://github.com/chanovera-developer/malus-de" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/chanovera-developer/malus-de/blob/main/PRD.md" rel="noopener noreferrer"
+        data-i18n="nav.specs">Especificaciones</a>
+      <a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/DEVLOG.md"
+        rel="noopener noreferrer">Devlog</a>
+      <a href="https://github.com/sponsors/chanovera-developer" rel="noopener noreferrer"
+        data-i18n="nav.sponsor">Patrocinar</a>
     </div>
   </nav>
 
   <!-- Barra local de producto -->
   <div class="localnav" id="localnav">
     <div class="localnav-inner">
-      <span class="ln-title">Malus DE</span>
+      <a class="ln-title" href="#top">Malus DE</a>
       <div class="ln-links">
-        <a href="#overview" data-i18n="nav.overview">Resumen</a>
+        <a href="#summary" data-i18n="nav.overview">Resumen</a>
+        <a href="#highlights" data-i18n="nav.highlights">Destacados</a>
+        <a href="#branches" data-i18n="nav.branches">Branches</a>
         <a href="#features" data-i18n="nav.features">Funciones</a>
-        <a href="https://github.com/chanovera-developer/malus-de/blob/main/PRD.md" rel="noopener"
-          data-i18n="nav.specs">Especificaciones</a>
+        <a href="#status" data-i18n="nav.status">Estado</a>
+        <a href="#faq" data-i18n="nav.faq">FAQ</a>
       </div>
       <a class="ln-cta" href="#install" data-i18n="nav.get">Instalar</a>
     </div>
@@ -85,7 +100,7 @@
         <p class="hero-sub" data-i18n="hero.sub">El escritorio de macOS.<br>Libre. Para Linux.</p>
         <div class="hero-ctas">
           <a class="btn-pill" href="#install" data-i18n="hero.install">Instalar</a>
-          <a class="link-more" href="https://github.com/chanovera-developer/malus-de" rel="noopener"
+          <a class="link-more" href="https://github.com/chanovera-developer/malus-de" rel="noopener noreferrer"
             data-i18n="hero.repo">Ver en GitHub</a>
         </div>
       </div>
@@ -140,7 +155,7 @@
               data-i18n-aria-label="hd.app.branches">
               <span class="hd-dock-tip">Branches</span>
               <span class="hd-dock-ico ic-branches">
-                <span class="hd-di-folder" aria-hidden="true"></span>
+                <img class="hd-branches-img" src="assets/branches-icon.svg" alt="" aria-hidden="true">
               </span>
             </button>
             <button type="button" class="hd-dock-item" data-hd-app="terminal" data-i18n-aria-label="hd.app.terminal">
@@ -397,8 +412,8 @@
             especializados en un monorepo</span></div>
         <div class="stat reveal"><span class="stat-num">0<small>%</small></span><span class="stat-label"
             data-i18n="perf.s2">de GPU en reposo con idle sleeping DRM/KMS</span></div>
-        <div class="stat reveal"><span class="stat-num">120<small>Hz</small></span><span class="stat-label"
-            data-i18n="perf.s3">animaciones fluidas a la tasa de tu pantalla</span></div>
+        <div class="stat reveal"><span class="stat-num">VSync</span><span class="stat-label"
+            data-i18n="perf.s3">animaciones sincronizadas a la tasa de tu pantalla</span></div>
         <div class="stat reveal"><span class="stat-num">n=4.2</span><span class="stat-label"
             data-i18n="perf.s4">esquinas squircle reales en cada ventana</span></div>
       </div>
@@ -504,7 +519,7 @@
     <section class="showcase alt" id="why-malus">
       <div class="showcase-copy reveal">
         <p class="eyebrow-color purple" data-i18n="why.eyebrow">Por qué Malus DE</p>
-        <h2 data-i18n="why.title">La elegancia de macOS.<br>Sin sus límites.</h2>
+        <h2 data-i18n="why.title">La elegancia.<br>Sin sus límites.</h2>
         <p class="showcase-text" data-i18n="why.text">Todo lo que hace especial a Malus DE en un solo vistazo:
           refinamiento de Mac con la velocidad, modularidad y libertad de Linux.</p>
       </div>
@@ -574,21 +589,34 @@
         <!-- 11. Top-Right (cols 9-12, rows 1-2): TrueSize 1:1 & Multi-monitor -->
         <article class="bw-tile bw-truesize reveal">
           <div class="bw-ts-copy">
-            <h3 data-i18n="why.displays.title">TrueSize<br>1:1</h3>
-            <p data-i18n="why.displays.sub">Escala física real y memoria multi-monitor</p>
+            <span class="bw-ts-eyebrow" data-i18n="why.displays.eyebrow">Multi-monitor</span>
+            <h3 data-i18n="why.displays.title">TrueSize 1:1</h3>
+            <ul class="bw-ts-points">
+              <li data-i18n="why.displays.p1">Escala independiente por monitor (100%–250%).</li>
+              <li data-i18n="why.displays.p2">Altura ajustable al píxel (±1 px) para continuidad real.</li>
+              <li data-i18n="why.displays.p3">Recuerda posición, escala y altura al reconectar.</li>
+            </ul>
           </div>
           <div class="bw-ts-sheet" aria-hidden="true">
             <div class="bw-ts-pill-row">
-              <span>14" · 150%</span>
-              <span>27" 4K · 125%</span>
+              <span>14" · 147.5%</span>
+              <b class="bw-ts-link">1:1</b>
+              <span>27" · 125%</span>
             </div>
             <div class="bw-ts-screens">
               <div class="bw-ts-mon sm"><i></i></div>
+              <span class="bw-ts-align">↕ 1px</span>
+              <span class="bw-ts-guide"></span>
               <div class="bw-ts-mon lg"><i></i></div>
+            </div>
+            <div class="bw-ts-slider-row">
+              <span>100%</span>
+              <div class="bw-ts-track"><b style="width:42%"></b><i></i></div>
+              <span data-i18n="why.displays.step">±2.5%</span>
             </div>
             <div class="bw-ts-footer">
               <span class="bw-ts-dot"></span>
-              <span data-i18n="why.displays.hotplug">Hotplug automático</span>
+              <span data-i18n="why.displays.hotplug">Hotplug · Restaura tu perfil</span>
             </div>
           </div>
         </article>
@@ -614,26 +642,58 @@
           </div>
         </article>
 
-        <!-- 12. Mid-Right (cols 9-12, rows 3-4): Efectos GPU 120 Hz (3 rounded visuals) -->
-        <article class="bw-tile bw-playground reveal">
-          <h3 class="bw-title-sm" data-i18n="why.gpu.title">Efectos GPU a 120 Hz</h3>
-          <div class="bw-trio">
-            <figure class="bw-trio-card">
-              <img src="assets/genie-poster.webp" alt="Efecto Genie" data-i18n-alt="alt.genie" data-zoomable
-                loading="lazy" decoding="async">
-              <figcaption>Genie</figcaption>
+        <!-- 12. Mid-Right (cols 9-11, rows 3-4): Efectos por GPU (slideshow full-bleed) -->
+        <article class="bw-tile bw-playground reveal" data-gpu-slideshow>
+          <div class="bw-gpu-stage" role="region" aria-roledescription="carousel" data-i18n-aria-label="why.gpu.aria">
+            <figure class="bw-gpu-slide is-active" data-gpu-slide="0" data-label-key="why.gpu.genie" aria-current="true">
+              <img class="bw-gpu-poster" src="assets/genie-poster.webp" alt="Efecto Genie" data-i18n-alt="alt.genie"
+                data-zoomable loading="lazy" decoding="async">
+              <img class="bw-gpu-motion" data-animated-src="assets/genie.webp" alt="Efecto Genie"
+                data-i18n-alt="alt.genie" data-zoomable decoding="async">
             </figure>
-            <figure class="bw-trio-card">
-              <img src="assets/black-hole-poster.webp" alt="Efecto Black Hole" data-i18n-alt="alt.bh" data-zoomable
-                loading="lazy" decoding="async">
-              <figcaption>Black Hole</figcaption>
+            <figure class="bw-gpu-slide" data-gpu-slide="1" data-label-key="why.gpu.bh" aria-current="false">
+              <img class="bw-gpu-poster" src="assets/black-hole-poster.webp" alt="Efecto Black Hole"
+                data-i18n-alt="alt.bh" data-zoomable loading="lazy" decoding="async">
+              <img class="bw-gpu-motion" data-animated-src="assets/black-hole.webp" alt="Efecto Black Hole"
+                data-i18n-alt="alt.bh" data-zoomable decoding="async">
             </figure>
-            <figure class="bw-trio-card">
-              <img src="assets/quick-look.webp" alt="Quick Look" data-i18n-alt="alt.br.quicklook" data-zoomable
-                loading="lazy" decoding="async">
-              <figcaption>Quick Look</figcaption>
+            <figure class="bw-gpu-slide" data-gpu-slide="2" data-label-key="why.gpu.dark" aria-current="false">
+              <img class="bw-gpu-poster" src="assets/dark-mode-poster.webp" alt="Modo oscuro"
+                data-i18n-alt="alt.dark" data-zoomable loading="lazy" decoding="async">
+              <img class="bw-gpu-motion" data-animated-src="assets/dark-mode.webp" alt="Modo oscuro"
+                data-i18n-alt="alt.dark" data-zoomable decoding="async">
             </figure>
+            <div class="bw-gpu-bar">
+              <button type="button" class="bw-gpu-pill is-active" data-gpu-next>
+                <span class="bw-gpu-label" data-gpu-label data-i18n="why.gpu.genie">Genie</span>
+              </button>
+              <div class="bw-gpu-dots" role="tablist" data-i18n-aria-label="why.gpu.aria">
+                <button type="button" class="bw-gpu-dot is-active" role="tab" aria-selected="true"
+                  data-gpu-tab="0" data-i18n-aria-label="hl.carousel.go.genie"></button>
+                <button type="button" class="bw-gpu-dot" role="tab" aria-selected="false"
+                  data-gpu-tab="1" data-i18n-aria-label="hl.carousel.go.black-hole"></button>
+                <button type="button" class="bw-gpu-dot" role="tab" aria-selected="false"
+                  data-gpu-tab="2" data-i18n-aria-label="hl.carousel.go.dark-mode"></button>
+              </div>
+            </div>
           </div>
+        </article>
+
+        <!-- 12b. Mid-Right Edge Top (col 12, row 3): GPL-3.0 -->
+        <article class="bw-tile bw-gpl reveal">
+          <span class="bw-micro-ico ico-green" aria-hidden="true">
+            <svg viewBox="0 0 20 20">
+              <path d="M7.2 6.5 3.7 10l3.5 3.5M12.8 6.5 16.3 10l-3.5 3.5M11 4.5 9 15.5" />
+            </svg>
+          </span>
+          <strong class="bw-micro-stat">GPL-3.0</strong>
+          <span class="bw-micro-label" data-i18n="why.gpl.sub">Código libre</span>
+        </article>
+
+        <!-- 12c. Mid-Right Edge Bottom (col 12, row 4): Portapapeles -->
+        <article class="bw-tile bw-clip reveal">
+          <kbd class="bw-clip-kbd" aria-hidden="true">⌘⇧V</kbd>
+          <span class="bw-micro-label" data-i18n="why.clip.title">Portapapeles</span>
         </article>
 
         <!-- 3a. Lower-Mid-Left (cols 1-2, row 4): Acento libre y tintado -->
@@ -670,29 +730,18 @@
           </div>
         </article>
 
-        <!-- 9. Bottom-Center-Left (cols 5-6, rows 5-6): Branches (rising split-pane mockup) -->
+        <!-- 9. Bottom-Center-Left (cols 5-6, rows 5-6): Branches dividido -->
         <article class="bw-tile bw-branches reveal">
-          <h3 class="bw-title-sm" data-i18n="why.branches.title">Branches dividido</h3>
-          <div class="bw-mini-app" aria-hidden="true">
-            <div class="bw-ma-bar">
-              <i class="r"></i><i class="y"></i><i class="g"></i>
-              <span>Branches</span>
-            </div>
-            <div class="bw-ma-body">
-              <div class="bw-ma-side">
-                <span class="act"></span>
-                <span></span>
-                <span></span>
-                <span></span>
-              </div>
-              <div class="bw-ma-pane">
-                <span></span><span></span><span></span>
-              </div>
-              <div class="bw-ma-pane active">
-                <span></span><span></span><span></span>
-              </div>
-            </div>
+          <div class="bw-br-head">
+            <img class="bw-br-ico" src="assets/branches-icon.svg" alt="" aria-hidden="true" loading="lazy"
+              decoding="async">
+            <kbd class="bw-br-kbd" aria-hidden="true">F3</kbd>
           </div>
+          <h3 class="bw-title-sm" data-i18n="why.branches.title">Branches con pantalla dividida</h3>
+          <figure class="bw-br-shot">
+            <img src="assets/vista-dividida.webp" alt="Vista dividida de Branches" data-i18n-alt="alt.br.split"
+              data-zoomable loading="lazy" decoding="async">
+          </figure>
         </article>
 
         <!-- 10. Bottom-Center-Right (cols 7-8, rows 5-6): Notificaciones y Menú Global -->
@@ -847,12 +896,25 @@
       </div>
       <p class="section-sub light small reveal" data-i18n="in.after">Después, cierra sesión y elige Malus DE en tu
         gestor de inicio, o ejecuta /usr/local/bin/malus-session desde una TTY.</p>
-      <details class="opts reveal">
-        <summary data-i18n="in.opts">Opciones del instalador</summary>
-        <pre>bash -s -- --dm sddm            # gdm | sddm | lightdm | greetd
-bash -s -- --tty-autostart       # TTY1
+      <div class="install-details reveal">
+        <details class="opts">
+          <summary data-i18n="in.opts">Opciones del instalador</summary>
+          <pre>bash -s -- --dm malus            # malus | greetd | sddm | lightdm | gdm | tuigreet
+bash -s -- --tty-autostart       # Autoinicio en TTY1 sin gestor gráfico
+bash -s -- --skip-build          # Reinstala sin recompilar si ya compilaste
 bash -s -- --dir ~/src/malus-de --branch main</pre>
-      </details>
+        </details>
+        <details class="opts">
+          <summary data-i18n="in.uninstall.title">Actualizar o desinstalar limpiamente</summary>
+          <pre data-i18n="in.uninstall.code"># Actualizar: vuelve a ejecutar el instalador (reutiliza tu carpeta y compila cambios)
+curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash
+
+# Desinstalar sin tocar GNOME, KDE ni Hyprland:
+sudo rm -f /usr/share/wayland-sessions/malus.desktop /usr/local/bin/malus-*
+sudo rm -rf /usr/local/share/malus-de /usr/share/applications/dev.malus.*.desktop
+rm -rf ~/.config/malus-de</pre>
+        </details>
+      </div>
       <ul class="req reveal">
         <li>Wayland</li>
         <li>PipeWire</li>
@@ -864,41 +926,224 @@ bash -s -- --dir ~/src/malus-de --branch main</pre>
         <li>Polkit</li>
       </ul>
       <p class="section-sub light small reveal" data-i18n="in.tested">Probado principalmente en Fedora 45.</p>
-    </section>
 
-    <!-- PROGRESO -->
-    <section class="roadmap" id="roadmap">
-      <h2 class="section-head reveal" data-i18n="rm.title">Construido paso a paso.</h2>
-      <p class="section-sub reveal" data-i18n="rm.sub">La infraestructura principal ya está construida. El trabajo
-        actual se centra en estabilizar, validar y completar.</p>
-      <div class="milestones">
-        <div class="ms done reveal"><span class="ms-tag" data-i18n="rm.done">Hecho</span>
-          <h4 data-i18n="rm.1.t">Compositor, Dock, Menú global y Centro de Control</h4>
-          <p>M1 – M5</p>
+      <!-- Guía rápida de atajos -->
+      <div class="shortcuts-card reveal" aria-labelledby="shortcutsHeading">
+        <div class="shortcuts-head">
+          <div>
+            <p class="shortcuts-eyebrow" data-i18n="sc.eyebrow">Primeros pasos tras instalar</p>
+            <h3 id="shortcutsHeading" data-i18n="sc.title">Atajos esenciales desde el minuto uno.</h3>
+          </div>
+          <p class="shortcuts-note" data-i18n="sc.note">Usa modo macOS (⌘) por defecto, con traducción automática ⌘→Ctrl
+            en apps Linux (preservando Ctrl+C en terminal) y modo Linux (Ctrl) opcional en Ajustes.</p>
         </div>
-        <div class="ms done reveal"><span class="ms-tag" data-i18n="rm.done">Hecho</span>
-          <h4 data-i18n="rm.2.t">Portapapeles, captura y Ajustes nativos</h4>
-          <p>M9 · M10 · M12</p>
-        </div>
-        <div class="ms done reveal"><span class="ms-tag" data-i18n="rm.3.tag">Beta</span>
-          <h4 data-i18n="rm.3.t">Branches v0.2.0-beta.1, Gestos, Enfoque y notificaciones</h4>
-          <p>M11 · M17 · M22</p>
-        </div>
-        <div class="ms wip reveal"><span class="ms-tag" data-i18n="rm.wip">En progreso</span>
-          <h4 data-i18n="rm.4.t">Malus Link, motor GPU, Accesibilidad y Ajustes completos</h4>
-          <p>M6 · M13 · M23 · M24</p>
-        </div>
-        <div class="ms plan reveal"><span class="ms-tag" data-i18n="rm.plan">Planificado</span>
-          <h4 data-i18n="rm.5.t">Navegador web nativo estilo Safari</h4>
-          <p>M25</p>
+        <div class="shortcuts-grid">
+          <div class="sc-item"><span class="sc-keys"><kbd>⌘</kbd><kbd>Espacio</kbd></span><strong
+              data-i18n="sc.canopy.t">Canopy</strong><span data-i18n="sc.canopy.d">Buscador de apps, archivos y
+              calculadora</span></div>
+          <div class="sc-item"><span class="sc-keys"><kbd>⌘</kbd><kbd>Tab</kbd></span><strong
+              data-i18n="sc.switch.t">App Switcher</strong><span data-i18n="sc.switch.d">Cambia o cierra ventanas en
+              HUD / Deck</span></div>
+          <div class="sc-item"><span class="sc-keys"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>5</kbd></span><strong
+              data-i18n="sc.shot.t">Captura y grabación</strong><span data-i18n="sc.shot.d">Barra interactiva · ⌘⇧4 área
+              · ⌘⇧O texto OCR</span></div>
+          <div class="sc-item"><span class="sc-keys"><kbd>⌘</kbd><kbd>Y</kbd></span><strong
+              data-i18n="sc.tile.t">Auto-Tiling y Snap</strong><span data-i18n="sc.tile.d">Alterna mosaico · ⌘ + flechas
+              para acoplar</span></div>
+          <div class="sc-item"><span class="sc-keys"><kbd>Ctrl</kbd><kbd>↑</kbd><kbd>←</kbd><kbd>→</kbd></span><strong
+              data-i18n="sc.mc.t">Mission Control</strong><span data-i18n="sc.mc.d">Exposé y espacios · también con 3
+              dedos en trackpad</span></div>
+          <div class="sc-item"><span class="sc-keys"><kbd>F3</kbd><kbd>Espacio</kbd></span><strong
+              data-i18n="sc.br.t">Branches</strong><span data-i18n="sc.br.d">Pantalla dividida, Quick Look y Enter para
+              renombrar</span></div>
+          <div class="sc-item"><span class="sc-keys"><kbd>Ctrl</kbd><kbd>⌘</kbd><kbd>Q</kbd></span><strong
+              data-i18n="sc.lock.t">Bloquear sesión</strong><span data-i18n="sc.lock.d">Bloqueo inmediato (Ctrl+Alt+L en
+              modo Linux)</span></div>
+          <div class="sc-item sc-safe"><span
+              class="sc-keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>⌫</kbd></span><strong
+              data-i18n="sc.rec.t">Recuperación segura DRM</strong><span data-i18n="sc.rec.d">Cierra el compositor y
+              vuelve al login · Ctrl+Alt+F1–F12 TTY</span></div>
         </div>
       </div>
-      <p class="center roadmap-links reveal">
-        <a class="link-more" href="https://github.com/chanovera-developer/malus-de/blob/main/PRD.md" rel="noopener"
-          data-i18n="rm.link">Leer la hoja de ruta completa</a>
-        <a class="link-more" href="https://github.com/chanovera-developer/malus-de/blob/main/docs/DEVLOG.md"
-          rel="noopener" data-i18n="rm.devlog">Ver diario de desarrollo</a>
-      </p>
+    </section>
+
+    <!-- ESTADO ACTUAL DEL PROYECTO -->
+    <section class="status-section" id="status">
+      <div class="status-inner">
+        <div class="status-head reveal">
+          <p class="eyebrow-color" data-i18n="st.eyebrow">Estado actual del proyecto</p>
+          <h2 class="section-head" data-i18n="st.title">Transparencia total.<br><span class="grad">Qué funciona hoy y
+              qué viene.</span></h2>
+          <p class="section-sub" data-i18n="st.sub">Malus DE es un prototipo funcional en fase de maduración y
+            estabilización. Su infraestructura principal ya corre a diario en pruebas, pero todavía no está pensado como
+            reemplazo estable de producción en cualquier equipo.</p>
+        </div>
+
+        <div class="status-meter reveal" role="group" data-i18n-aria-label="st.meter.aria">
+          <div class="status-meter-top">
+            <span class="status-meter-title" data-i18n="st.meter.title">Avance técnico por hitos (M1 – M25)</span>
+            <div class="status-meter-counts">
+              <span class="sm-pill done" data-i18n="st.meter.done">16 completados</span>
+              <span class="sm-pill wip" data-i18n="st.meter.wip">6 en progreso</span>
+              <span class="sm-pill plan" data-i18n="st.meter.plan">3 planificados</span>
+            </div>
+          </div>
+          <div class="status-bar" aria-hidden="true">
+            <span class="sb-done" style="width:64%"></span>
+            <span class="sb-wip" style="width:24%"></span>
+            <span class="sb-plan" style="width:12%"></span>
+          </div>
+        </div>
+
+        <div class="status-grid">
+          <article class="status-card is-done reveal">
+            <span class="status-tag done" data-i18n="st.c1.tag">Operativo hoy</span>
+            <h3 data-i18n="st.c1.title">Base diaria construida</h3>
+            <ul>
+              <li data-i18n="st.c1.l1">Compositor Wayland Smithay (DRM/KMS + XWayland), Snap Layouts y auto-tiling.</li>
+              <li data-i18n="st.c1.l2">Menú global, Barra superior, Centro de Control y Dock flotante con Pilas.</li>
+              <li data-i18n="st.c1.l3">Branches v0.2.0-beta.1 con 4 vistas, F3 dividido, Quick Look, OCR y terminal Rust.
+              </li>
+              <li data-i18n="st.c1.l4">Canopy reactivo, Modos de Enfoque, notificaciones, Portapapeles, TrueSize 1:1 y
+                Ajustes bilingües.</li>
+            </ul>
+          </article>
+
+          <article class="status-card is-wip reveal">
+            <span class="status-tag wip" data-i18n="st.c2.tag">En estabilización</span>
+            <h3 data-i18n="st.c2.title">Pulido y validación real</h3>
+            <ul>
+              <li data-i18n="st.c2.l1">Pruebas en hardware variado, distintas GPUs y configuraciones multi-monitor.</li>
+              <li data-i18n="st.c2.l2">Malus Link (LocalSend v2.1) y migración progresiva al motor gráfico nativo.</li>
+              <li data-i18n="st.c2.l3">Energía e inactividad (ext-idle-notify, tapa y suspensión) y Night Shift/VRR.
+              </li>
+              <li data-i18n="st.c2.l4">Agente Polkit nativo, indicadores de cámara/micrófono y zoom GPU de
+                accesibilidad.</li>
+            </ul>
+          </article>
+
+          <article class="status-card is-plan reveal">
+            <span class="status-tag plan" data-i18n="st.c3.tag">Próximos hitos</span>
+            <h3 data-i18n="st.c3.title">En el horizonte</h3>
+            <ul>
+              <li data-i18n="st.c3.l1">ScreenCast PipeWire vía xdg-desktop-portal (compartir pantalla en OBS y
+                navegadores).</li>
+              <li data-i18n="st.c3.l2">IME (text-input-v3/Fcitx5), selector de emojis y bloqueo de puntero para juegos.
+              </li>
+              <li data-i18n="st.c3.l3">Instalación empaquetada por distribución y flujo guiado de reversión.</li>
+              <li data-i18n="st.c3.l4">Navegador web nativo estilo Safari integrado con Malus DE (M25).</li>
+            </ul>
+          </article>
+        </div>
+
+        <p class="status-footnote reveal" data-i18n="st.footnote">Validado principalmente en Fedora 45. El alcance
+          técnico refleja el estado actual del repositorio y puede variar según GPU, controladores o distribución.</p>
+        <p class="center roadmap-links reveal">
+          <a class="link-more" href="https://github.com/chanovera-developer/malus-de/blob/main/PRD.md"
+            rel="noopener noreferrer" data-i18n="rm.link">Leer la hoja de ruta completa</a>
+          <a class="link-more" href="https://github.com/chanovera-developer/malus-de/blob/main/docs/DEVLOG.md"
+            rel="noopener noreferrer" data-i18n="rm.devlog">Ver diario de desarrollo</a>
+        </p>
+      </div>
+    </section>
+
+    <!-- PREGUNTAS FRECUENTES Y COMUNIDAD -->
+    <section class="faq-section" id="faq">
+      <div class="faq-inner">
+        <div class="faq-head reveal">
+          <p class="eyebrow-color purple" data-i18n="faq.eyebrow">Preguntas frecuentes</p>
+          <h2 class="section-head" data-i18n="faq.title">Antes de probarlo.</h2>
+        </div>
+
+        <div class="faq-list" data-faq-accordion>
+          <details class="faq-item reveal" open>
+            <summary data-i18n="faq.q1">¿Afecta o modifica mi GNOME, KDE o Hyprland actual?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a1">No. Malus DE ejecuta su propia sesión Wayland totalmente aislada: toda su
+                configuración vive en <code>~/.config/malus-de/</code> y tus escritorios existentes permanecen intactos
+                en el gestor de inicio de sesión.</p>
+            </div>
+          </details>
+          <details class="faq-item reveal">
+            <summary data-i18n="faq.q2">¿Qué GPUs, monitores y aplicaciones son compatibles?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a2">Funciona sobre DRM/KMS con soporte Wayland nativo y XWayland para aplicaciones
+                clásicas (GTK, Qt, Electron y Flatpak). Incluye escalado fraccional independiente, TrueSize 1:1 y
+                memoria multi-monitor al reconectar.</p>
+            </div>
+          </details>
+          <details class="faq-item reveal">
+            <summary data-i18n="faq.q3">¿En qué distribuciones puedo instalarlo?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a3">El entorno principal de validación es Fedora 45, pero
+                <code>automate-install.sh</code> detecta automáticamente Fedora/RHEL, Arch Linux, Debian, Ubuntu y
+                derivadas para instalar dependencias y compilar en Release.</p>
+            </div>
+          </details>
+          <details class="faq-item reveal">
+            <summary data-i18n="faq.q4">¿Es seguro probarlo en mi equipo principal?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a4">Sí, como sesión alternativa junto a tu escritorio habitual. Si en algún momento el
+                compositor no responde, <code>Ctrl + Alt + BackSpace</code> fuerza un cierre limpio de vuelta al login y
+                <code>Ctrl + Alt + F1–F12</code> cambia de TTY.</p>
+            </div>
+          </details>
+          <details class="faq-item reveal">
+            <summary data-i18n="faq.q5">¿Cómo reporto fallos o colaboro con el proyecto?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a5">Si ocurre un cierre inesperado, <code>malus-de-crash-reporter</code> muestra el
+                diagnóstico y te permite guardarlo en un archivo de texto para adjuntarlo en un Issue de GitHub. Todo el
+                monorepo está escrito en Rust bajo licencia GPL-3.0 y las pruebas en distintas distros y GPUs son de
+                gran ayuda.</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="community-grid">
+          <div class="community-band reveal">
+            <div class="community-copy">
+              <p class="eyebrow-color" data-i18n="com.eyebrow">Comunidad · Código abierto GPL-3.0</p>
+              <h3 data-i18n="com.title">Ayúdanos a construirlo.</h3>
+              <p data-i18n="com.text">Prueba Malus DE en tu hardware, abre un Issue en GitHub si encuentras fallos o
+                contribuye directamente al monorepo Rust.</p>
+              <code class="community-cmd">cargo build --release --workspace</code>
+            </div>
+            <div class="community-actions">
+              <a class="com-btn primary" href="https://github.com/chanovera-developer/malus-de/issues"
+                rel="noopener noreferrer" data-i18n="com.issues">Reportar un fallo</a>
+              <a class="com-btn" href="https://github.com/chanovera-developer/malus-de" rel="noopener noreferrer"
+                data-i18n="com.repo">Explorar código</a>
+              <a class="com-btn" href="https://github.com/chanovera-developer/malus-de/blob/main/docs/DEVLOG.md"
+                rel="noopener noreferrer" data-i18n="com.devlog">Leer Devlog</a>
+            </div>
+          </div>
+
+          <aside class="sponsor-card reveal" aria-labelledby="sponsorHeading">
+            <div class="sponsor-copy">
+              <p class="sponsor-eyebrow">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path
+                    d="M10 17.2 3.4 11a4.4 4.4 0 0 1 6.2-6.2L10 5.2l.4-.4a4.4 4.4 0 0 1 6.2 6.2L10 17.2z" />
+                </svg>
+                <span data-i18n="sp.eyebrow">Apoya el proyecto</span>
+              </p>
+              <h3 id="sponsorHeading" data-i18n="sp.title">Mantén Malus DE independiente.</h3>
+              <p class="sponsor-text" data-i18n="sp.text">Software libre GPL-3.0 sin patrocinadores corporativos. Tu
+                apoyo financia tiempo de desarrollo y hardware de pruebas — el proyecto seguirá siendo 100 % gratuito.
+              </p>
+            </div>
+            <div class="sponsor-actions">
+              <a class="sponsor-btn" href="https://github.com/sponsors/chanovera-developer" rel="noopener noreferrer">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path
+                    d="M10 17.2 3.4 11a4.4 4.4 0 0 1 6.2-6.2L10 5.2l.4-.4a4.4 4.4 0 0 1 6.2 6.2L10 17.2z" />
+                </svg>
+                <span data-i18n="sp.cta">Patrocinar en GitHub</span>
+              </a>
+            </div>
+          </aside>
+        </div>
+      </div>
     </section>
 
     <!-- CTA FINAL -->
@@ -906,7 +1151,7 @@ bash -s -- --dir ~/src/malus-de --branch main</pre>
       <h2 class="reveal" data-i18n="final.title">Pruébalo hoy.</h2>
       <div class="hero-ctas reveal">
         <a class="btn-pill" href="#install" data-i18n="hero.install">Instalar</a>
-        <a class="link-more" href="https://github.com/chanovera-developer/malus-de" rel="noopener"
+        <a class="link-more" href="https://github.com/chanovera-developer/malus-de" rel="noopener noreferrer"
           data-i18n="final.star">Danos una estrella en GitHub</a>
       </div>
     </section>
@@ -922,9 +1167,10 @@ bash -s -- --dir ~/src/malus-de --branch main</pre>
         <p data-i18n="ft.license">Licencia GPL-3.0 o posterior. Iconos Colloid (GPL-3.0), Phosphor (MIT), cursores macOS
           (GPL-3.0), fondo por defecto (Pexels License).</p>
         <p class="footer-links">
-          <a href="https://github.com/chanovera-developer/malus-de" rel="noopener">GitHub</a>
-          <a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/DEVLOG.md" rel="noopener">Devlog</a>
-          <a href="https://github.com/chanovera-developer/malus-de/issues" rel="noopener">Issues</a>
+          <a href="https://github.com/chanovera-developer/malus-de" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/chanovera-developer/malus-de/blob/main/docs/DEVLOG.md"
+            rel="noopener noreferrer">Devlog</a>
+          <a href="https://github.com/chanovera-developer/malus-de/issues" rel="noopener noreferrer">Issues</a>
         </p>
       </div>
     </div>
