@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-14] — SEO Técnico, Datos Estructurados JSON-LD, Optimización de Assets y Sitio Estático Bilingüe (`/` + `/en/`)
+
+Se implementa una arquitectura **bilingüe estática indexable** para el sitio web de Malus DE (`site/index.html` en español y `site/en/index.html` en inglés) con enlaces recíprocos `hreflang` (`es`, `en`, `x-default`) y conmutador de idioma mediante enlace `<a href>` rastreable; se añaden `robots.txt`, `sitemap.xml` con anotaciones `xhtml:link`, bloques **JSON-LD** (`WebSite`, `SoftwareApplication` y `FAQPage`), favicons PNG (`48×48` y `180×180`), jerarquía de encabezados limpia (`h2 → h3`) y optimización fuerte de imágenes (`quick-look.webp` y `branches-icon.webp`).
+
+### Cambios Clave
+- **Sitio estático bilingüe y generador reproducible ([`scripts/build-site-en.py`](../scripts/build-site-en.py), [`site/index.html`](../site/index.html), [`site/en/index.html`](../site/en/index.html), [`site/script.js`](../site/script.js), [`site/style.css`](../site/style.css))**:
+  - Nuevo script `scripts/build-site-en.py` que sincroniza los `aria-label` estáticos de `site/index.html` y genera `site/en/index.html` completamente pre-renderizado en inglés (`<html lang="en">`, metadatos SERP, Open Graph `en_US`, Twitter Cards, JSON-LD y rutas relativas `../`).
+  - El selector `#lang` pasa de `<button>` a enlace real `<a href="en/" hreflang="en">` / `<a href="../" hreflang="es">` preservando el `#ancla` activo en `script.js` y respetando siempre el idioma de la URL sin sobrescribirlo desde `localStorage` ni `navigator.language`.
+  - Títulos y `meta description` ajustados a rango óptimo SERP (ES `60`/`147` caracteres; EN `54`/`150` caracteres), `<meta name="robots">`, `<h1>` enriquecido con `.sr-only` sin alterar el diseño visual, corrección de `h4` → `h3` en `#features`, `<header class="hd-menubar">` → `<div class="hd-menubar">`, eliminación de `src=""` en `#lightboxImg` y carga diferida `defer` de `script.js`.
+- **Rastreo, JSON-LD y optimización de assets ([`site/robots.txt`](../site/robots.txt), [`site/sitemap.xml`](../site/sitemap.xml), [`site/favicon-48.png`](../site/favicon-48.png), [`site/apple-touch-icon.png`](../site/apple-touch-icon.png), [`site/assets/branches-icon.webp`](../site/assets/branches-icon.webp), [`site/assets/quick-look.webp`](../site/assets/quick-look.webp))**:
+  - Inclusión de `robots.txt`, `sitemap.xml` bilingüe con `hreflang` y JSON-LD `@graph` (`WebSite`, `SoftwareApplication` GPL-3.0 y `FAQPage` con las 5 preguntas frecuentes) en ambos idiomas.
+  - Nuevos favicons PNG (`favicon-48.png` de `1.1 KB` y `apple-touch-icon.png` de `4.0 KB`), compresión de `quick-look.webp` (`905 KB → 104.9 KB`), reemplazo de `branches-icon.svg` (`131 KB`) por `branches-icon.webp` (`4.2 KB`) y atributos explícitos `width`/`height` en todas las imágenes para evitar CLS.
+
+### Verificación
+- `python3 scripts/build-site-en.py`: generación limpia de `site/en/index.html` y 0 claves `data-i18n-aria-label` alteradas.
+- Validación automatizada de `site/index.html` y `site/en/index.html`: `canonical`, `hreflang` (×3), JSON-LD válido (`WebSite` + `SoftwareApplication` + `FAQPage`), 46 encabezados sin saltos de nivel, 0 rutas rotas, 0 imágenes sin `width`/`height`, 0 assets sin uso, `sitemap.xml` válido, `style.css` balanceado (`672` bloques) y `script.js` balanceado con **316 claves ES/EN** al 100 % de paridad.
+
+---
+
 ## [2026-12-14] — Corrección del Bloqueo de 15 s en Capturas de Ventana, Optimización de Quick Look, Nuevo Icono de Branches y Pulido Integral de la Web
 
 Se corrige el fallo que provocaba **15 segundos de espera** en cada captura aislada de ventana (desajuste entre el prefijo `malus-window-screenshot-*` y la validación `malus-screenshot-*` del compositor, que además descartaba el archivo `.error`); se optimiza la apertura de **Quick Look** tanto en **Branches** como en la vista previa de **Capturas** eliminando llamadas síncronas a `ffprobe`, decodificación bloqueante de PNG y consultas repetidas de D-Bus/GIO, y añadiendo trazas de tiempo en `session.log`; se estrena el **nuevo icono oficial de Branches** (árbol digital con sombra frondosa recortado en squircle exacto `512×512`); y se completa la **web oficial (`site/`)** con sección de estado actual, FAQ en acordeón animado, tarjeta de GitHub Sponsors + `.github/FUNDING.yml`, slideshow GPU interactivo al *hover*, Open Graph `og-cover.jpg` y limpieza de assets obsoletos.
