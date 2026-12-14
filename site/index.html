@@ -32,7 +32,7 @@
             fill="#ffffff" />
         </svg></a>
       <div class="globalnav-links">
-        <a href="#overview" data-i18n="nav.overview">Resumen</a>
+        <a href="#summary" data-i18n="nav.overview">Resumen</a>
         <a href="#highlights" data-i18n="nav.highlights">Destacados</a>
         <a href="#branches" data-i18n="nav.branches">Branches</a>
         <a href="#features" data-i18n="nav.features">Funciones</a>
@@ -89,10 +89,103 @@
             data-i18n="hero.repo">Ver en GitHub</a>
         </div>
       </div>
-      <figure class="hero-media" id="heroMedia">
-        <img src="assets/escritorio.webp" alt="Escritorio de Malus DE" data-i18n-alt="alt.hero" fetchpriority="high"
-          decoding="async">
-      </figure>
+      <div class="hero-media hero-desktop-wrap" id="heroMedia">
+        <div class="hero-desktop is-light" id="heroDesktop" data-tint="on" data-glass="on" role="region"
+          data-i18n-aria-label="hd.aria">
+          <!-- Barra superior fiel a Malus DE -->
+          <header class="hd-menubar">
+            <div class="hd-mb-left">
+              <svg class="hd-mb-logo" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M4.393 3.131 C5.568 6.608 15.585 6.172 19.322 10.219 C21.503 12.58 22.211 17.688 19.831 19.848 C17.243 22.197 11.733 21.825 9.362 19.257 C5.546 15.125 3.74 7.792 4.393 3.131 Z" />
+              </svg>
+              <span class="hd-mb-app">Malus DE</span>
+              <span class="hd-mb-menu" data-i18n="hd.menu.file">Archivo</span>
+              <span class="hd-mb-menu" data-i18n="hd.menu.edit">Edición</span>
+              <span class="hd-mb-menu" data-i18n="hd.menu.view">Ver</span>
+              <span class="hd-mb-menu" data-i18n="hd.menu.window">Ventana</span>
+              <span class="hd-mb-menu" data-i18n="hd.menu.help">Ayuda</span>
+            </div>
+            <div class="hd-mb-right">
+              <svg class="hd-mb-ic" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />
+              </svg>
+              <button type="button" class="hd-mb-btn" id="hdQuickCanopy" data-i18n-aria-label="hd.app.canopy">
+                <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="11" cy="11" r="6.5" />
+                  <path d="m20 20-4.2-4.2" />
+                </svg>
+              </button>
+              <button type="button" class="hd-mb-btn" id="hdQuickTheme" data-i18n-aria-label="hd.cc.theme">
+                <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+              <button type="button" class="hd-mb-btn is-active" id="hdToggleCc" data-i18n-aria-label="hd.cc.toggle"
+                aria-pressed="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="5" rx="2.5" />
+                  <circle cx="8" cy="7.5" r="1.4" />
+                  <rect x="3" y="14" width="18" height="5" rx="2.5" />
+                  <circle cx="16" cy="16.5" r="1.4" />
+                </svg>
+              </button>
+              <span class="hd-clock" id="hdClock">dom 13 dic 20:42</span>
+            </div>
+          </header>
+          <!-- Dock flotante fiel a escritorio.webp -->
+          <div class="hd-dock" role="toolbar" data-i18n-aria-label="hd.dock.aria">
+            <button type="button" class="hd-dock-item is-running" data-hd-app="branches"
+              data-i18n-aria-label="hd.app.branches">
+              <span class="hd-dock-tip">Branches</span>
+              <span class="hd-dock-ico ic-branches">
+                <span class="hd-di-folder" aria-hidden="true"></span>
+              </span>
+            </button>
+            <button type="button" class="hd-dock-item" data-hd-app="terminal" data-i18n-aria-label="hd.app.terminal">
+              <span class="hd-dock-tip">Terminal</span>
+              <span class="hd-dock-ico ic-term"><span>&gt;_</span></span>
+            </button>
+            <button type="button" class="hd-dock-item" data-hd-app="canopy" data-i18n-aria-label="hd.app.canopy">
+              <span class="hd-dock-tip">Canopy</span>
+              <span class="hd-dock-ico ic-canopy">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="11" cy="11" r="5.8" />
+                  <path d="m19.5 19.5-3.8-3.8" />
+                </svg>
+              </span>
+            </button>
+            <button type="button" class="hd-dock-item is-running" data-hd-app="settings"
+              data-i18n-aria-label="hd.app.settings">
+              <span class="hd-dock-tip" data-i18n="hd.app.settings">Ajustes</span>
+              <span class="hd-dock-ico ic-settings">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="3.2" />
+                  <path
+                    d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+                </svg>
+              </span>
+            </button>
+            <button type="button" class="hd-dock-item" data-hd-app="link" data-i18n-aria-label="hd.app.link">
+              <span class="hd-dock-tip">Malus Link</span>
+              <span class="hd-dock-ico ic-link">
+                <svg viewBox="0 0 24 24">
+                  <path d="M12 16V6M8.5 9.5 12 6l3.5 3.5M5.5 18h13" />
+                </svg>
+              </span>
+            </button>
+            <span class="hd-dock-sep" aria-hidden="true"></span>
+            <button type="button" class="hd-dock-item" data-hd-app="trash" data-i18n-aria-label="hd.app.trash">
+              <span class="hd-dock-tip" data-i18n="hd.app.trash">Papelera</span>
+              <span class="hd-dock-ico ic-trash">
+                <img class="hd-trash-img is-light-ico" src="assets/user-trash-light.svg" alt="" aria-hidden="true">
+                <img class="hd-trash-img is-dark-ico" src="assets/user-trash-dark.svg" alt="" aria-hidden="true">
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- INTRO -->
@@ -100,6 +193,108 @@
       <p class="intro-text reveal" data-i18n="intro.text">Un compositor Wayland propio escrito en Rust. Una barra
         superior con menú global. Un Dock que se siente en casa. <span>Todo lo que amas del Mac, sobre un stack abierto,
           modular y controlado por ti.</span></p>
+    </section>
+
+    <!-- RESUMEN COMPARATIVO -->
+    <section class="summary" id="summary">
+      <div class="summary-inner">
+        <div class="summary-head reveal">
+          <p class="summary-eyebrow" data-i18n="sum.eyebrow">En resumen</p>
+          <h2 class="section-head light" data-i18n="sum.title">Lo mejor de dos mundos.<br><span class="grad">Sin sus
+              renuncias.</span></h2>
+          <p class="section-sub light" data-i18n="sum.sub">Un vistazo rápido a lo que diferencia a Malus DE frente a
+            macOS y frente a los escritorios tradicionales de Linux.</p>
+        </div>
+
+        <div class="summary-pillars">
+          <article class="sum-card reveal">
+            <span class="sum-pill" data-i18n="sum.p1.tag">Frente a macOS</span>
+            <h3 data-i18n="sum.p1.title">El mismo refinamiento, sin hardware cautivo.</h3>
+            <p data-i18n="sum.p1.text">Corre en cualquier PC o portátil Linux bajo licencia GPL-3.0, con color de acento
+              libre, tintado de paneles, curvatura squircle ajustable y botones de ventana donde prefieras.</p>
+          </article>
+          <article class="sum-card reveal">
+            <span class="sum-pill purple" data-i18n="sum.p2.tag">Frente a otros Linux DE</span>
+            <h3 data-i18n="sum.p2.title">No es un tema parcheado sobre GNOME o KDE.</h3>
+            <p data-i18n="sum.p2.text">Compositor Wayland propio en Rust, menú global real, Branches, Dock, Canopy y
+              efectos Liquid Glass diseñados como un único sistema coherente de punta a punta.</p>
+          </article>
+          <article class="sum-card reveal">
+            <span class="sum-pill green" data-i18n="sum.p3.tag">Listo para convivir</span>
+            <h3 data-i18n="sum.p3.title">Sesión aislada y 0 % GPU en reposo.</h3>
+            <p data-i18n="sum.p3.text">Se instala como sesión independiente sin tocar tu escritorio actual, soporta
+              Wayland + XWayland y puede reabrir tus ventanas al volver a iniciar sesión.</p>
+          </article>
+        </div>
+
+        <div class="cmp-shell reveal">
+          <div class="cmp-scroll">
+            <table class="cmp-table">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="sum.col.feature">Característica</th>
+                  <th scope="col" class="cmp-malus-col">
+                    <span class="cmp-malus-badge">Malus DE</span>
+                  </th>
+                  <th scope="col">macOS</th>
+                  <th scope="col" data-i18n="sum.col.linux">Otros DE Linux</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row" data-i18n="sum.r1.k">Hardware y licencia</th>
+                  <td class="cmp-malus-col"><span class="cmp-check" aria-hidden="true">✓</span><span
+                      data-i18n="sum.r1.m">Cualquier PC · GPL-3.0</span></td>
+                  <td data-i18n="sum.r1.mac">Solo hardware Apple</td>
+                  <td data-i18n="sum.r1.lin">Cualquier PC · Libre</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="sum.r2.k">Diseño estilo Mac</th>
+                  <td class="cmp-malus-col"><span class="cmp-check" aria-hidden="true">✓</span><span
+                      data-i18n="sum.r2.m">Nativo (Liquid Glass + squircles)</span></td>
+                  <td data-i18n="sum.r2.mac">Nativo</td>
+                  <td data-i18n="sum.r2.lin">Temas y extensiones frágiles</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="sum.r3.k">Gestor de archivos</th>
+                  <td class="cmp-malus-col"><span class="cmp-check" aria-hidden="true">✓</span><span
+                      data-i18n="sum.r3.m">Branches (split, Miller, OCR, terminal)</span></td>
+                  <td data-i18n="sum.r3.mac">Finder (sin vista dividida ni terminal)</td>
+                  <td data-i18n="sum.r3.lin">Dolphin / Nautilus / Thunar</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="sum.r4.k">Envío local de archivos</th>
+                  <td class="cmp-malus-col"><span class="cmp-check" aria-hidden="true">✓</span><span
+                      data-i18n="sum.r4.m">Malus Link · LocalSend (multiplataforma)</span></td>
+                  <td data-i18n="sum.r4.mac">AirDrop (solo ecosistema Apple)</td>
+                  <td data-i18n="sum.r4.lin">Requiere app externa</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="sum.r5.k">Multi-monitor y escala</th>
+                  <td class="cmp-malus-col"><span class="cmp-check" aria-hidden="true">✓</span><span
+                      data-i18n="sum.r5.m">Escalado fraccional independiente</span></td>
+                  <td data-i18n="sum.r5.mac">HiDPI integrado</td>
+                  <td data-i18n="sum.r5.lin">Variable según compositor</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="sum.r6.k">Personalización visual</th>
+                  <td class="cmp-malus-col"><span class="cmp-check" aria-hidden="true">✓</span><span
+                      data-i18n="sum.r6.m">Acento libre, tintado, radio y semáforo</span></td>
+                  <td data-i18n="sum.r6.mac">Muy limitada</td>
+                  <td data-i18n="sum.r6.lin">Alta, pero heterogénea</td>
+                </tr>
+                <tr>
+                  <th scope="row" data-i18n="sum.r7.k">Stack y eficiencia</th>
+                  <td class="cmp-malus-col"><span class="cmp-check" aria-hidden="true">✓</span><span
+                      data-i18n="sum.r7.m">Rust + Wayland · 0 % GPU en reposo</span></td>
+                  <td data-i18n="sum.r7.mac">Propietario (Quartz)</td>
+                  <td data-i18n="sum.r7.lin">C / C++ / JavaScript</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- DESTACADOS -->
@@ -214,204 +409,356 @@
       <div class="showcase-copy reveal">
         <p class="eyebrow-color" data-i18n="br.eyebrow">Branches · Beta v0.2.0-beta.1</p>
         <h2 data-i18n="br.title">Tus archivos.<br>Mejor que en Finder.</h2>
-        <p class="showcase-text" data-i18n="br.text">Vista dividida, Columnas Miller, galería, etiquetas de color, Quick
-          Look Liquid Glass, Texto en vivo, Malus Link y terminal integrada que sigue automáticamente tu carpeta.</p>
+        <p class="showcase-text" data-i18n="br.text">Vista dividida, vista de lista, Columnas Miller, galería, etiquetas
+          de color, Quick Look Liquid Glass, Texto en vivo, Malus Link y terminal integrada que sigue automáticamente tu
+          carpeta.</p>
       </div>
-      <div class="highlight-carousel showcase-carousel" role="region" aria-roledescription="carousel"
+      <div class="branches-showcase reveal" role="region" data-branches-showcase
         data-i18n-aria-label="br.carousel.label">
-        <div class="carousel-viewport" data-carousel-viewport>
-          <div class="carousel-track" data-carousel-track>
-            <article class="highlight-slide" tabindex="0" role="group" aria-roledescription="slide" data-carousel-slide>
-              <div class="highlight-copy">
-                <h3 data-i18n="br.slide.split.title">Vista dividida</h3>
-                <p data-i18n="br.slide.split.text">Trabaja con dos ubicaciones lado a lado en una misma ventana.</p>
-              </div>
-              <figure class="highlight-media">
-                <img src="assets/vista-dividida.webp" alt="Vista dividida de Branches" data-i18n-alt="alt.br.split"
-                  data-zoomable loading="lazy" decoding="async">
-              </figure>
-            </article>
-            <article class="highlight-slide" tabindex="0" role="group" aria-roledescription="slide" data-carousel-slide>
-              <div class="highlight-copy">
-                <h3 data-i18n="br.slide.columns.title">Columnas Miller</h3>
-                <p data-i18n="br.slide.columns.text">Navega jerarquías de carpetas manteniendo visible cada nivel.</p>
-              </div>
-              <figure class="highlight-media">
-                <img src="assets/columnas-miller.webp" alt="Columnas Miller de Branches" data-i18n-alt="alt.br.columns"
-                  data-zoomable loading="lazy" decoding="async">
-              </figure>
-            </article>
-            <article class="highlight-slide" tabindex="0" role="group" aria-roledescription="slide" data-carousel-slide>
-              <div class="highlight-copy">
-                <h3 data-i18n="br.slide.gallery.title">Galería</h3>
-                <p data-i18n="br.slide.gallery.text">Explora tus imágenes en una vista amplia y visual.</p>
-              </div>
-              <figure class="highlight-media">
-                <img src="assets/galeria.webp" alt="Galería de Branches" data-i18n-alt="alt.br.gallery" data-zoomable
-                  loading="lazy" decoding="async">
-              </figure>
-            </article>
-            <article class="highlight-slide" tabindex="0" role="group" aria-roledescription="slide" data-carousel-slide>
-              <div class="highlight-copy">
-                <h3 data-i18n="br.slide.tags.title">Etiquetas de color</h3>
-                <p data-i18n="br.slide.tags.text">Organiza y reconoce archivos con etiquetas de color.</p>
-              </div>
-              <figure class="highlight-media">
-                <img src="assets/etiquetas-color.webp" alt="Etiquetas de color en Branches" data-i18n-alt="alt.br.tags"
-                  data-zoomable loading="lazy" decoding="async">
-              </figure>
-            </article>
-            <article class="highlight-slide" tabindex="0" role="group" aria-roledescription="slide" data-carousel-slide>
-              <div class="highlight-copy">
-                <h3 data-i18n="br.slide.quicklook.title">Quick Look</h3>
-                <p data-i18n="br.slide.quicklook.text">Previsualiza archivos en una ventana rápida.</p>
-              </div>
-              <figure class="highlight-media">
-                <img src="assets/quick-look.webp" alt="Quick Look Liquid Glass en Branches"
-                  data-i18n-alt="alt.br.quicklook" data-zoomable loading="lazy" decoding="async">
-              </figure>
-            </article>
-            <article class="highlight-slide" tabindex="0" role="group" aria-roledescription="slide" data-carousel-slide>
-              <div class="highlight-copy">
-                <h3 data-i18n="br.slide.livetext.title">Texto en vivo</h3>
-                <p data-i18n="br.slide.livetext.text">Copia texto directamente desde tus imágenes.</p>
-              </div>
-              <figure class="highlight-media">
-                <img src="assets/texto-en-vivo.webp" alt="Texto en vivo en Branches" data-i18n-alt="alt.br.livetext"
-                  data-zoomable loading="lazy" decoding="async">
-              </figure>
-            </article>
-            <article class="highlight-slide" tabindex="0" role="group" aria-roledescription="slide" data-carousel-slide>
-              <div class="highlight-copy">
-                <h3 data-i18n="br.slide.terminal.title">Terminal integrada</h3>
-                <p data-i18n="br.slide.terminal.text">Ejecuta comandos sin salir de Branches con seguimiento automático
-                  de carpeta.</p>
-              </div>
-              <figure class="highlight-media">
-                <img src="assets/terminal.webp" alt="Terminal integrada en Branches" data-i18n-alt="alt.br.terminal"
-                  data-zoomable loading="lazy" decoding="async">
-              </figure>
-            </article>
+        <div class="branches-tabs-wrap">
+          <div class="branches-tabs" role="tablist" data-i18n-aria-label="br.carousel.label">
+            <button type="button" class="branches-tab" role="tab" id="br-tab-0" aria-controls="br-panel-0"
+              aria-selected="true" tabindex="0" data-br-tab="0" data-title-key="br.slide.split.title"
+              data-text-key="br.slide.split.text" data-i18n="br.slide.split.title">Vista dividida</button>
+            <button type="button" class="branches-tab" role="tab" id="br-tab-1" aria-controls="br-panel-1"
+              aria-selected="false" tabindex="-1" data-br-tab="1" data-title-key="br.slide.list.title"
+              data-text-key="br.slide.list.text" data-i18n="br.slide.list.title">Vista de lista</button>
+            <button type="button" class="branches-tab" role="tab" id="br-tab-2" aria-controls="br-panel-2"
+              aria-selected="false" tabindex="-1" data-br-tab="2" data-title-key="br.slide.columns.title"
+              data-text-key="br.slide.columns.text" data-i18n="br.slide.columns.title">Columnas Miller</button>
+            <button type="button" class="branches-tab" role="tab" id="br-tab-3" aria-controls="br-panel-3"
+              aria-selected="false" tabindex="-1" data-br-tab="3" data-title-key="br.slide.gallery.title"
+              data-text-key="br.slide.gallery.text" data-i18n="br.slide.gallery.title">Galería</button>
+            <button type="button" class="branches-tab" role="tab" id="br-tab-4" aria-controls="br-panel-4"
+              aria-selected="false" tabindex="-1" data-br-tab="4" data-title-key="br.slide.tags.title"
+              data-text-key="br.slide.tags.text" data-i18n="br.slide.tags.title">Etiquetas de color</button>
+            <button type="button" class="branches-tab" role="tab" id="br-tab-5" aria-controls="br-panel-5"
+              aria-selected="false" tabindex="-1" data-br-tab="5" data-title-key="br.slide.quicklook.title"
+              data-text-key="br.slide.quicklook.text" data-i18n="br.slide.quicklook.title">Quick Look</button>
+            <button type="button" class="branches-tab" role="tab" id="br-tab-6" aria-controls="br-panel-6"
+              aria-selected="false" tabindex="-1" data-br-tab="6" data-title-key="br.slide.livetext.title"
+              data-text-key="br.slide.livetext.text" data-i18n="br.slide.livetext.title">Texto en vivo</button>
+            <button type="button" class="branches-tab" role="tab" id="br-tab-7" aria-controls="br-panel-7"
+              aria-selected="false" tabindex="-1" data-br-tab="7" data-title-key="br.slide.terminal.title"
+              data-text-key="br.slide.terminal.text" data-i18n="br.slide.terminal.title">Terminal integrada</button>
           </div>
         </div>
-        <div class="carousel-controls">
-          <div class="carousel-dots" role="group" data-i18n-aria-label="br.carousel.label">
-            <button type="button" class="carousel-dot" data-carousel-dot="0" data-i18n-aria-label="br.carousel.go.split"
-              aria-current="true"></button>
-            <button type="button" class="carousel-dot" data-carousel-dot="1"
-              data-i18n-aria-label="br.carousel.go.columns" aria-current="false"></button>
-            <button type="button" class="carousel-dot" data-carousel-dot="2"
-              data-i18n-aria-label="br.carousel.go.gallery" aria-current="false"></button>
-            <button type="button" class="carousel-dot" data-carousel-dot="3" data-i18n-aria-label="br.carousel.go.tags"
-              aria-current="false"></button>
-            <button type="button" class="carousel-dot" data-carousel-dot="4"
-              data-i18n-aria-label="br.carousel.go.quicklook" aria-current="false"></button>
-            <button type="button" class="carousel-dot" data-carousel-dot="5"
-              data-i18n-aria-label="br.carousel.go.livetext" aria-current="false"></button>
-            <button type="button" class="carousel-dot" data-carousel-dot="6"
-              data-i18n-aria-label="br.carousel.go.terminal" aria-current="false"></button>
-          </div>
-          <div class="carousel-arrows">
-            <button type="button" class="carousel-arrow" data-carousel-prev data-i18n-aria-label="br.carousel.previous">
-              <svg viewBox="0 0 20 20" aria-hidden="true">
-                <path d="m12.5 3.5-6.5 6.5 6.5 6.5" />
-              </svg>
-            </button>
-            <button type="button" class="carousel-arrow" data-carousel-next data-i18n-aria-label="br.carousel.next">
-              <svg viewBox="0 0 20 20" aria-hidden="true">
-                <path d="m7.5 3.5 6.5 6.5-6.5 6.5" />
-              </svg>
-            </button>
-          </div>
+
+        <div class="branches-stage">
+          <figure class="branches-panel is-active" id="br-panel-0" role="tabpanel" aria-labelledby="br-tab-0"
+            data-br-panel="0">
+            <img src="assets/vista-dividida.webp" width="1588" height="928" alt="Vista dividida de Branches"
+              data-i18n-alt="alt.br.split" data-zoomable loading="lazy" decoding="async">
+          </figure>
+          <figure class="branches-panel" id="br-panel-1" role="tabpanel" aria-labelledby="br-tab-1" data-br-panel="1"
+            aria-hidden="true">
+            <img src="assets/list.webp" width="1588" height="928" alt="Vista de lista en Branches"
+              data-i18n-alt="alt.br.list" data-zoomable loading="lazy" decoding="async">
+          </figure>
+          <figure class="branches-panel" id="br-panel-2" role="tabpanel" aria-labelledby="br-tab-2" data-br-panel="2"
+            aria-hidden="true">
+            <img src="assets/columnas-miller.webp" width="1588" height="928" alt="Columnas Miller de Branches"
+              data-i18n-alt="alt.br.columns" data-zoomable loading="lazy" decoding="async">
+          </figure>
+          <figure class="branches-panel" id="br-panel-3" role="tabpanel" aria-labelledby="br-tab-3" data-br-panel="3"
+            aria-hidden="true">
+            <img src="assets/galeria.webp" width="1588" height="928" alt="Galería de Branches"
+              data-i18n-alt="alt.br.gallery" data-zoomable loading="lazy" decoding="async">
+          </figure>
+          <figure class="branches-panel" id="br-panel-4" role="tabpanel" aria-labelledby="br-tab-4" data-br-panel="4"
+            aria-hidden="true">
+            <img src="assets/etiquetas-color.webp" width="1588" height="928" alt="Etiquetas de color en Branches"
+              data-i18n-alt="alt.br.tags" data-zoomable loading="lazy" decoding="async">
+          </figure>
+          <figure class="branches-panel" id="br-panel-5" role="tabpanel" aria-labelledby="br-tab-5" data-br-panel="5"
+            aria-hidden="true">
+            <img src="assets/quick-look.webp" width="1588" height="928" alt="Quick Look Liquid Glass en Branches"
+              data-i18n-alt="alt.br.quicklook" data-zoomable loading="lazy" decoding="async">
+          </figure>
+          <figure class="branches-panel" id="br-panel-6" role="tabpanel" aria-labelledby="br-tab-6" data-br-panel="6"
+            aria-hidden="true">
+            <img src="assets/texto-en-vivo.webp" width="1588" height="928" alt="Texto en vivo en Branches"
+              data-i18n-alt="alt.br.livetext" data-zoomable loading="lazy" decoding="async">
+          </figure>
+          <figure class="branches-panel" id="br-panel-7" role="tabpanel" aria-labelledby="br-tab-7" data-br-panel="7"
+            aria-hidden="true">
+            <img src="assets/terminal.webp" width="1588" height="928" alt="Terminal integrada en Branches"
+              data-i18n-alt="alt.br.terminal" data-zoomable loading="lazy" decoding="async">
+          </figure>
+          <button type="button" class="branches-zoom-btn" data-br-zoom data-i18n-aria-label="br.zoom">
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="branches-caption" aria-live="polite">
+          <h3 id="branchesCapTitle" data-i18n="br.slide.split.title">Vista dividida</h3>
+          <p id="branchesCapText" data-i18n="br.slide.split.text">Trabaja con dos ubicaciones lado a lado en una misma
+            ventana.</p>
         </div>
       </div>
     </section>
 
-    <!-- ASPECTO -->
-    <section class="showcase alt">
+    <!-- POR QUÉ MALUS DE (BENTO ESTILO APPLE KEYNOTE) -->
+    <section class="showcase alt" id="why-malus">
       <div class="showcase-copy reveal">
-        <p class="eyebrow-color purple" data-i18n="ap.eyebrow">Ajustes del Sistema</p>
-        <h2 data-i18n="ap.title">Tu escritorio.<br>A tu manera.</h2>
-        <p class="showcase-text" data-i18n="ap.text">Tema claro, oscuro o automático, color de acento, opacidad Liquid
-          Glass y estilos de iconos que se aplican en tiempo real.</p>
+        <p class="eyebrow-color purple" data-i18n="why.eyebrow">Por qué Malus DE</p>
+        <h2 data-i18n="why.title">La elegancia de macOS.<br>Sin sus límites.</h2>
+        <p class="showcase-text" data-i18n="why.text">Todo lo que hace especial a Malus DE en un solo vistazo:
+          refinamiento de Mac con la velocidad, modularidad y libertad de Linux.</p>
       </div>
-      <div class="bento">
-      <article class="bento-tile t-hero reveal">
-        <p class="bento-hero-title" data-i18n="ap.title">Tu escritorio.<br>A tu manera.</p>
-      </article>
-      <article class="bento-tile t-theme wide has-media reveal">
-        <div class="bento-copy">
-          <h3 data-i18n="ap.slide.theme.title">Tema adaptable</h3>
-          <p data-i18n="ap.slide.theme.text">Elige un tema claro, oscuro o automático.</p>
-        </div>
-        <figure class="bento-media"><img src="assets/aspecto-tema.webp" alt="Selector de tema en Ajustes del Sistema" data-i18n-alt="alt.ap.theme" data-zoomable loading="lazy" decoding="async"></figure>
-      </article>
-      <article class="bento-tile t-accent has-media reveal">
-        <div class="bento-copy">
-          <h3 data-i18n="ap.slide.accent.title">Color de acento</h3>
-          <p data-i18n="ap.slide.accent.text">Personaliza el color de acento de tu escritorio.</p>
-        </div>
-        <figure class="bento-media"><img src="assets/color-acento.webp" alt="Color de acento aplicado a la barra lateral" data-i18n-alt="alt.ap.accent" data-zoomable loading="lazy" decoding="async"></figure>
-      </article>
-      <article class="bento-tile t-corners has-media reveal">
-        <div class="bento-copy">
-          <h3 data-i18n="ap.slide.corners.title">Curvatura de ventanas y escritorio</h3>
-          <p data-i18n="ap.slide.corners.text">Ajusta por separado el radio de las esquinas de las ventanas y del escritorio.</p>
-        </div>
-        <figure class="bento-media"><img src="assets/curvatura-ventanas.webp" alt="Controles para ajustar la curvatura de ventanas y escritorio" data-i18n-alt="alt.ap.corners" data-zoomable loading="lazy" decoding="async"></figure>
-      </article>
-      <article class="bento-tile t-glass has-media reveal">
-        <div class="bento-copy">
-          <h3 data-i18n="ap.slide.glass.title">Opacidad Liquid Glass</h3>
-          <p data-i18n="ap.slide.glass.text">Ajusta la transparencia de las superficies Liquid Glass.</p>
-        </div>
-        <figure class="bento-media"><img src="assets/transparencia.webp" alt="Control de opacidad Liquid Glass" data-i18n-alt="alt.ap.glass" data-zoomable loading="lazy" decoding="async"></figure>
-      </article>
-      <article class="bento-tile t-sidebar has-media reveal">
-        <div class="bento-copy">
-          <h3 data-i18n="ap.slide.sidebar.title">Tintado de sidebar</h3>
-          <p data-i18n="ap.slide.sidebar.text">Aplica el color de acento seleccionado a la barra lateral.</p>
-        </div>
-        <figure class="bento-media"><img src="assets/acento-sidebar.webp" alt="Tintado de la barra lateral con el color de acento" data-i18n-alt="alt.ap.sidebar" data-zoomable loading="lazy" decoding="async"></figure>
-      </article>
-      <article class="bento-tile t-icons has-media reveal">
-        <div class="bento-copy">
-          <h3 data-i18n="ap.slide.icons.title">Estilos de iconos</h3>
-          <p data-i18n="ap.slide.icons.text">Cambia el estilo de los iconos y aplica el cambio al instante.</p>
-        </div>
-        <figure class="bento-media"><img src="assets/branches.webp" alt="Opciones de estilo de iconos" data-i18n-alt="alt.ap.icons" data-zoomable loading="lazy" decoding="async"></figure>
-      </article>
-      <article class="bento-tile t-buttons has-media reveal">
-        <div class="bento-copy">
-          <h3 data-i18n="ap.slide.buttons.title">Posición de los botones de ventana</h3>
-          <p data-i18n="ap.slide.buttons.text">Mueve los botones de cerrar, minimizar y maximizar al lado que prefieras.</p>
-        </div>
-        <figure class="bento-media"><img src="assets/botones-ventana.webp" alt="Opción para cambiar la posición de los botones de ventana" data-i18n-alt="alt.ap.buttons" data-zoomable loading="lazy" decoding="async"></figure>
-      </article>
-      <article class="bento-tile t-snap reveal">
-        <div class="bento-copy">
-          <span class="bento-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="16" rx="2"/><rect x="13" y="4" width="8" height="7" rx="2"/><rect x="13" y="13" width="8" height="7" rx="2"/></svg></span>
-          <span class="bento-tag" data-i18n="ap.tag">Solo en Malus</span>
-          <h3 data-i18n="ap.slide.snap.title">Snap Layouts y auto-tiling</h3>
-          <p data-i18n="ap.slide.snap.text">Organiza ventanas en cuadrículas y mosaicos, también en varios monitores.</p>
-        </div>
-      </article>
-      <article class="bento-tile t-split reveal">
-        <div class="bento-copy">
-          <span class="bento-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg></span>
-          <span class="bento-tag" data-i18n="ap.tag">Solo en Malus</span>
-          <h3 data-i18n="ap.slide.split.title">Vista dividida real</h3>
-          <p data-i18n="ap.slide.split.text">Dos ubicaciones lado a lado en una sola ventana, algo que Finder no ofrece.</p>
-        </div>
-      </article>
-      <article class="bento-tile t-terminal reveal">
-        <div class="bento-copy">
-          <span class="bento-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2-3 2M12 15h5"/></svg></span>
-          <span class="bento-tag" data-i18n="ap.tag">Solo en Malus</span>
-          <h3 data-i18n="ap.slide.terminal.title">Terminal que te sigue</h3>
-          <p data-i18n="ap.slide.terminal.text">La terminal integrada cambia de carpeta contigo, sin salir del explorador.</p>
-        </div>
-      </article>
+
+      <div class="bento-wall">
+        <!-- 1. Top-Left (cols 1-4, rows 1-2): Liquid Glass -->
+        <article class="bw-tile bw-glass reveal">
+          <h3 class="bw-title-sm" data-i18n="why.glass.title">Liquid Glass óptico por GPU</h3>
+          <div class="bw-device-frame" aria-hidden="true">
+            <div class="bw-device-screen">
+              <span class="bw-orb bw-orb-1"></span>
+              <span class="bw-orb bw-orb-2"></span>
+              <span class="bw-orb bw-orb-3"></span>
+              <div class="bw-glass-card">
+                <div class="bw-glass-top">
+                  <span class="bw-glass-dot on"></span>
+                  <span class="bw-glass-dot"></span>
+                  <span class="bw-glass-bar-label">WGPU · Refraction</span>
+                </div>
+                <div class="bw-glass-slider"><span style="width:76%"></span><i></i></div>
+                <div class="bw-glass-slider alt"><span style="width:58%"></span><i style="left:58%"></i></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 5. Top-Center-Left (cols 5-6, rows 1-2): Malus Link -->
+        <article class="bw-tile bw-link reveal">
+          <h3 class="bw-title-sm" data-i18n="why.link.title">Malus Link · LocalSend</h3>
+          <div class="bw-halo" aria-hidden="true">
+            <div class="bw-halo-inner">
+              <svg viewBox="0 0 24 24">
+                <rect x="6" y="2.5" width="12" height="19" rx="2.6" />
+                <path d="M12 15V8.5M9.5 11l2.5-2.5 2.5 2.5" />
+              </svg>
+            </div>
+          </div>
+          <p class="bw-micro" data-i18n="why.link.sub">Linux · Mac · iOS · Android</p>
+        </article>
+
+        <!-- 6. Top-Center-Right (cols 7-8, row 1): Snap Layouts -->
+        <article class="bw-tile bw-compact bw-snap reveal">
+          <div class="bw-inline-head">
+            <span class="bw-mini-ico ico-blue" aria-hidden="true">
+              <svg viewBox="0 0 20 20">
+                <rect x="2.5" y="3" width="6.5" height="14" rx="1.6" />
+                <rect x="11" y="3" width="6.5" height="6" rx="1.6" />
+                <rect x="11" y="11" width="6.5" height="6" rx="1.6" />
+              </svg>
+            </span>
+            <h3 class="bw-title-md" data-i18n="why.snap.title">Snap Layouts<br>y auto-tiling</h3>
+          </div>
+        </article>
+
+        <!-- 7. Upper-Center-Right (cols 7-8, row 2): Rust + 0% GPU -->
+        <article class="bw-tile bw-compact bw-rust reveal">
+          <div class="bw-inline-head">
+            <span class="bw-mini-ico ico-orange" aria-hidden="true">
+              <svg viewBox="0 0 20 20">
+                <path d="M11 2 4.5 11h5l-1 7L15.5 9h-5l.5-7z" />
+              </svg>
+            </span>
+            <h3 class="bw-title-md" data-i18n="why.rust.title">Rust nativo<br>0% GPU en reposo</h3>
+          </div>
+        </article>
+
+        <!-- 11. Top-Right (cols 9-12, rows 1-2): TrueSize 1:1 & Multi-monitor -->
+        <article class="bw-tile bw-truesize reveal">
+          <div class="bw-ts-copy">
+            <h3 data-i18n="why.displays.title">TrueSize<br>1:1</h3>
+            <p data-i18n="why.displays.sub">Escala física real y memoria multi-monitor</p>
+          </div>
+          <div class="bw-ts-sheet" aria-hidden="true">
+            <div class="bw-ts-pill-row">
+              <span>14" · 150%</span>
+              <span>27" 4K · 125%</span>
+            </div>
+            <div class="bw-ts-screens">
+              <div class="bw-ts-mon sm"><i></i></div>
+              <div class="bw-ts-mon lg"><i></i></div>
+            </div>
+            <div class="bw-ts-footer">
+              <span class="bw-ts-dot"></span>
+              <span data-i18n="why.displays.hotplug">Hotplug automático</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 2. Upper-Mid-Left (cols 1-4, row 3): Enfoque -->
+        <article class="bw-tile bw-focus reveal">
+          <div class="bw-focus-row">
+            <span class="bw-focus-ring" aria-hidden="true"></span>
+            <h3 class="bw-title-md" data-i18n="why.focus.title">Modos de Enfoque</h3>
+          </div>
+          <p class="bw-sub-sm" data-i18n="why.focus.sub">Horarios y alertas inteligentes</p>
+        </article>
+
+        <!-- 8. CENTER HERO (cols 5-8, rows 3-4): Malus DE -->
+        <article class="bw-tile bw-hero reveal">
+          <div class="bw-hero-inner">
+            <svg class="bw-hero-logo" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4.393 3.131 C5.568 6.608 15.585 6.172 19.322 10.219 C21.503 12.58 22.211 17.688 19.831 19.848 C17.243 22.197 11.733 21.825 9.362 19.257 C5.546 15.125 3.74 7.792 4.393 3.131 Z" />
+            </svg>
+            <p class="bw-hero-title">Malus DE</p>
+            <p class="bw-hero-sub" data-i18n="why.hero.sub">macOS libre · Wayland · Rust</p>
+          </div>
+        </article>
+
+        <!-- 12. Mid-Right (cols 9-12, rows 3-4): Efectos GPU 120 Hz (3 rounded visuals) -->
+        <article class="bw-tile bw-playground reveal">
+          <h3 class="bw-title-sm" data-i18n="why.gpu.title">Efectos GPU a 120 Hz</h3>
+          <div class="bw-trio">
+            <figure class="bw-trio-card">
+              <img src="assets/genie-poster.webp" alt="Efecto Genie" data-i18n-alt="alt.genie" data-zoomable
+                loading="lazy" decoding="async">
+              <figcaption>Genie</figcaption>
+            </figure>
+            <figure class="bw-trio-card">
+              <img src="assets/black-hole-poster.webp" alt="Efecto Black Hole" data-i18n-alt="alt.bh" data-zoomable
+                loading="lazy" decoding="async">
+              <figcaption>Black Hole</figcaption>
+            </figure>
+            <figure class="bw-trio-card">
+              <img src="assets/quick-look.webp" alt="Quick Look" data-i18n-alt="alt.br.quicklook" data-zoomable
+                loading="lazy" decoding="async">
+              <figcaption>Quick Look</figcaption>
+            </figure>
+          </div>
+        </article>
+
+        <!-- 3a. Lower-Mid-Left (cols 1-2, row 4): Acento libre y tintado -->
+        <article class="bw-tile bw-accent reveal">
+          <div class="bw-swatch-grid" aria-hidden="true">
+            <span class="sw s-multi"></span>
+            <span class="sw s-blue"></span>
+            <span class="sw s-purple"></span>
+            <span class="sw s-pink"></span>
+            <span class="sw s-orange"></span>
+            <span class="sw s-custom">+</span>
+          </div>
+          <h3 class="bw-title-xs" data-i18n="why.accent.title">Acento libre y tintado</h3>
+        </article>
+
+        <!-- 3b. Lower-Mid-Left (cols 3-4, row 4): Squircles -->
+        <article class="bw-tile bw-squircle reveal">
+          <span class="bw-sq-corner" aria-hidden="true"></span>
+          <span class="bw-sq-tag" aria-hidden="true">n=4.2</span>
+          <div class="bw-sq-copy">
+            <h3 class="bw-sq-title" data-i18n="why.squircle.title">Squircles</h3>
+            <p class="bw-sq-desc" data-i18n="why.squircle.sub">Redondeado squircle real en todos los componentes</p>
+          </div>
+        </article>
+
+        <!-- 4. Bottom-Left (cols 1-4, rows 5-6): Canopy (Create a Memory Movie pastel style) -->
+        <article class="bw-tile bw-canopy reveal">
+          <h3 class="bw-canopy-title" data-i18n="why.canopy.title">Búsqueda Canopy</h3>
+          <div class="bw-canopy-bar" aria-hidden="true">
+            <span class="bw-canopy-orb"></span>
+            <span class="bw-canopy-text" data-i18n="why.canopy.prompt">Apps, archivos, 24 × 8…<i
+                class="bw-caret"></i></span>
+            <span class="bw-canopy-kbd">⌘Space</span>
+          </div>
+        </article>
+
+        <!-- 9. Bottom-Center-Left (cols 5-6, rows 5-6): Branches (rising split-pane mockup) -->
+        <article class="bw-tile bw-branches reveal">
+          <h3 class="bw-title-sm" data-i18n="why.branches.title">Branches dividido</h3>
+          <div class="bw-mini-app" aria-hidden="true">
+            <div class="bw-ma-bar">
+              <i class="r"></i><i class="y"></i><i class="g"></i>
+              <span>Branches</span>
+            </div>
+            <div class="bw-ma-body">
+              <div class="bw-ma-side">
+                <span class="act"></span>
+                <span></span>
+                <span></span>
+                <span></span>
+              </div>
+              <div class="bw-ma-pane">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="bw-ma-pane active">
+                <span></span><span></span><span></span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 10. Bottom-Center-Right (cols 7-8, rows 5-6): Notificaciones y Menú Global -->
+        <article class="bw-tile bw-notifs reveal">
+          <div class="bw-notif-frame" aria-hidden="true">
+            <div class="bw-notif-card">
+              <span class="bw-notif-ic b"></span>
+              <div class="bw-notif-lines"><b></b><i></i></div>
+            </div>
+            <div class="bw-notif-card">
+              <span class="bw-notif-ic p"></span>
+              <div class="bw-notif-lines"><b></b><i></i></div>
+            </div>
+            <div class="bw-notif-card dim">
+              <span class="bw-notif-ic g"></span>
+              <div class="bw-notif-lines"><b></b><i></i></div>
+            </div>
+          </div>
+          <h3 class="bw-title-sm" data-i18n="why.notifs.title">Notificaciones y Dock</h3>
+        </article>
+
+        <!-- 13. Lower-Right-Left (cols 9-10, row 5): Terminal sincronizada -->
+        <article class="bw-tile bw-term reveal">
+          <div class="bw-term-head">
+            <span class="bw-term-dots" aria-hidden="true"><i class="r"></i><i class="y"></i><i class="g"></i></span>
+            <h3 class="bw-term-title" data-i18n="why.term.title">Terminal</h3>
+          </div>
+          <div class="bw-term-screen" aria-hidden="true">
+            <div class="bw-term-line"><span class="bw-term-path">~/malus-de</span></div>
+            <div class="bw-term-line"><span class="bw-term-p">$</span><span>git status</span><i class="bw-term-cur"></i>
+            </div>
+          </div>
+          <div class="bw-term-foot">
+            <span class="bw-term-sync" aria-hidden="true"></span>
+            <p class="bw-term-sub" data-i18n="why.term.sub">Terminal embebida, rastreo de carpeta</p>
+          </div>
+        </article>
+
+        <!-- 14. Lower-Right-Right (cols 11-12, row 5): Captura MP4 + OCR -->
+        <article class="bw-tile bw-capture reveal">
+          <h3 class="bw-title-xs" data-i18n="why.capture.title">Captura y OCR</h3>
+          <div class="bw-twin-icons" aria-hidden="true">
+            <span class="bw-app-ic ic-green">
+              <svg viewBox="0 0 24 24">
+                <rect x="4" y="6.5" width="16" height="11" rx="2.5" />
+                <circle cx="12" cy="12" r="2.8" />
+              </svg>
+            </span>
+            <span class="bw-app-ic ic-amber">
+              <svg viewBox="0 0 24 24">
+                <path
+                  d="M5 8V6a1 1 0 0 1 1-1h2M16 5h2a1 1 0 0 1 1 1v2M19 16v2a1 1 0 0 1-1 1h-2M8 19H6a1 1 0 0 1-1-1v-2" />
+                <path d="M8.5 10.5h7M8.5 13.5h5" />
+              </svg>
+            </span>
+          </div>
+          <p class="bw-micro" data-i18n="why.capture.sub">MP4 · Texto en vivo</p>
+        </article>
+
+        <!-- 15. Bottom-Right (cols 9-12, row 6): Sesión aislada y reanudable -->
+        <article class="bw-tile bw-session reveal">
+          <div class="bw-session-pill">
+            <span class="bw-session-dot" aria-hidden="true"></span>
+            <span data-i18n="why.session.pill">Sesión aislada · Reabre tus ventanas</span>
+          </div>
+        </article>
       </div>
     </section>
 
