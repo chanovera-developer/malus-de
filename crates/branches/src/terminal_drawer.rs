@@ -11,7 +11,7 @@ use gtk4::{
     EventControllerKey, EventControllerScroll, EventControllerScrollFlags, GestureClick,
     GestureDrag, Image, Label, Orientation, Popover, Revealer, RevealerTransitionType,
 };
-use malus_de_common::config::BranchesConfig;
+use malus_de_common::config::{BranchesConfig, InputConfig};
 use malus_de_common::i18n::t;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -630,7 +630,7 @@ impl TerminalDrawer {
         self.canvas.queue_draw();
     }
 
-    fn copy_selection(&self) {
+    fn copy_selection(&self) -> bool {
         let text = {
             let rt = self.runtime.borrow();
             rt.selection
@@ -641,6 +641,9 @@ impl TerminalDrawer {
             if let Some(display) = gdk::Display::default() {
                 display.clipboard().set_text(&text);
             }
+            true
+        } else {
+            false
         }
     }
 
@@ -866,19 +869,36 @@ impl TerminalDrawer {
                 let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
                 let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
                 let alt = state.contains(gdk::ModifierType::ALT_MASK);
+                let command = state.intersects(
+                    gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK,
+                );
+                let use_super_as_command = InputConfig::load().use_super_as_command;
 
                 // Atajo Ctrl+` para ocultar la terminal
                 if ctrl && !shift && !alt && matches!(keyval, gdk::Key::grave | gdk::Key::asciitilde) {
                     d.hide();
                     return glib::Propagation::Stop;
                 }
-                if ctrl && shift && matches!(keyval, gdk::Key::C | gdk::Key::c) {
-                    d.copy_selection();
+                let copy_shortcut = if use_super_as_command {
+                    (command
+                        && !ctrl
+                        && !alt
+                        && matches!(keyval, gdk::Key::C | gdk::Key::c))
+                        || (ctrl && shift && matches!(keyval, gdk::Key::C | gdk::Key::c))
+                } else {
+                    ctrl && matches!(keyval, gdk::Key::C | gdk::Key::c)
+                };
+                if copy_shortcut && d.copy_selection() {
                     return glib::Propagation::Stop;
                 }
-                if (ctrl && shift && matches!(keyval, gdk::Key::V | gdk::Key::v))
-                    || (shift && !ctrl && keyval == gdk::Key::Insert)
-                {
+                let paste_shortcut = if use_super_as_command {
+                    (command && !ctrl && !alt)
+                        && matches!(keyval, gdk::Key::V | gdk::Key::v)
+                        || (ctrl && shift && matches!(keyval, gdk::Key::V | gdk::Key::v))
+                } else {
+                    ctrl && matches!(keyval, gdk::Key::V | gdk::Key::v)
+                };
+                if paste_shortcut || (shift && !ctrl && keyval == gdk::Key::Insert) {
                     d.paste_from_clipboard();
                     return glib::Propagation::Stop;
                 }
@@ -913,49 +933,25 @@ impl TerminalDrawer {
 
         // 7. Clic, selección con ratón y menú contextual
         {
-            let click = GestureClick::new();
-            click.set_button(gdk::BUTTON_PRIMARY);
-            let weak = Rc::downgrade(self);
-            click.connect_pressed(move |_, n_press, x, y| {
-                let Some(d) = weak.upgrade() else {
-                    return;
-                };
-                d.canvas.grab_focus();
-                let mut rt = d.runtime.borrow_mut();
-                let pos = pixel_to_cell(&rt, x, y);
-                if n_press == 2 {
-                    if let Some(row) = rt.grid.visible_row(pos.0) {
-                        let (c0, c1) = word_bounds_in_row(row, pos.1);
-                        rt.selection = Some(((pos.0, c0), (pos.0, c1)));
-                    }
-                    rt.selecting = false;
-                } else if n_press >= 3 {
-                    let last_c = rt.grid.cols.saturating_sub(1);
-                    rt.selection = Some(((pos.0, 0), (pos.0, last_c)));
-                    rt.selecting = false;
-                } else {
-                    rt.selection = None;
-                    rt.selecting = false;
-                }
-                drop(rt);
-                d.canvas.queue_draw();
-            });
-            self.canvas.add_controller(click);
-        }
-        {
             let sel_drag = GestureDrag::new();
             sel_drag.set_button(gdk::BUTTON_PRIMARY);
+            sel_drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
             let anchor = Rc::new(Cell::new((0usize, 0usize)));
             let anchor_b = anchor.clone();
             let weak_b = Rc::downgrade(self);
-            sel_drag.connect_drag_begin(move |_, x, y| {
+            sel_drag.connect_drag_begin(move |gesture, x, y| {
                 let Some(d) = weak_b.upgrade() else {
                     return;
                 };
+                gesture.set_state(gtk4::EventSequenceState::Claimed);
+                d.canvas.grab_focus();
                 let mut rt = d.runtime.borrow_mut();
                 let pos = pixel_to_cell(&rt, x, y);
                 anchor_b.set(pos);
                 rt.selecting = true;
+                rt.selection = Some((pos, pos));
+                drop(rt);
+                d.canvas.queue_draw();
             });
             let anchor_u = anchor.clone();
             let weak_u = Rc::downgrade(self);
@@ -966,9 +962,6 @@ impl TerminalDrawer {
                 let Some((sx, sy)) = gesture.start_point() else {
                     return;
                 };
-                if dx.abs() < 3.0 && dy.abs() < 3.0 {
-                    return;
-                }
                 let mut rt = d.runtime.borrow_mut();
                 if !rt.selecting {
                     return;
@@ -982,6 +975,7 @@ impl TerminalDrawer {
             sel_drag.connect_drag_end(move |_, _, _| {
                 if let Some(d) = weak_e.upgrade() {
                     d.runtime.borrow_mut().selecting = false;
+                    d.canvas.queue_draw();
                 }
             });
             self.canvas.add_controller(sel_drag);
@@ -1328,26 +1322,6 @@ fn pixel_to_cell(rt: &TerminalRuntime, x: f64, y: f64) -> (usize, usize) {
     let row = (((y - PAD_Y).max(0.0) / rt.line_h).floor() as usize)
         .min(rt.grid.rows.saturating_sub(1));
     (row, col)
-}
-
-fn word_bounds_in_row(row: &[crate::terminal_emu::Cell], col: usize) -> (usize, usize) {
-    if row.is_empty() {
-        return (0, 0);
-    }
-    let idx = col.min(row.len() - 1);
-    let is_word = |ch: char| !ch.is_whitespace() && !matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | ',');
-    if !is_word(row[idx].ch) {
-        return (idx, idx);
-    }
-    let mut start = idx;
-    while start > 0 && is_word(row[start - 1].ch) {
-        start -= 1;
-    }
-    let mut end = idx;
-    while end + 1 < row.len() && is_word(row[end + 1].ch) {
-        end += 1;
-    }
-    (start, end)
 }
 
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
