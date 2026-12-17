@@ -1964,3 +1964,274 @@ button.sound-mixer-refresh-btn:hover {
     padding-top: 2px;
     padding-bottom: 2px;
 }
+
+/* ==========================================
+   Modal de Detalles de una red Wi-Fi (macOS Tahoe)
+   ========================================== */
+.wifi-details-sidebar {
+    padding: 10px 10px;
+}
+
+.wifi-details-nav-btn,
+.wifi-details-nav-btn:hover,
+.wifi-details-nav-btn:active,
+.wifi-details-nav-btn:focus,
+.wifi-details-nav-btn:focus-visible {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 28px;
+    padding: 0px 6px;
+    border-radius: 0px;
+}
+
+.wifi-details-sidebar > overlay + overlay {
+    margin-top: 2px;
+}
+
+.wifi-details-nav-header {
+    /* GTK4: min-height no incluye el padding. 47 px en total, como en macOS. */
+    min-height: 37px;
+    padding: 5px 1px;
+}
+
+/* El tema pone en negrita las etiquetas de los botones; en macOS son normales. */
+.wifi-details-nav-btn label,
+.wifi-details-row .wifi-compact-dropdown button label {
+    font-weight: 400;
+}
+
+.wifi-details-nav-title {
+    font-size: 13px;
+    font-weight: 400;
+    color: @window_fg_color;
+}
+
+.wifi-details-nav-status {
+    font-size: 11.5px;
+    color: alpha(@window_fg_color, 0.6);
+}
+
+.wifi-details-nav-label {
+    font-size: 13px;
+    color: @window_fg_color;
+}
+
+.wifi-details-nav-btn.selected .wifi-details-nav-title,
+.wifi-details-nav-btn.selected .wifi-details-nav-status,
+.wifi-details-nav-btn.selected .wifi-details-nav-label {
+    color: #ffffff;
+}
+
+.wifi-details-row {
+    /* GTK4: min-height no incluye el padding (18 + 9 + 9 = 36 px, como en macOS). */
+    min-height: 18px;
+    padding: 9px 10px;
+}
+
+.wifi-details-row .wifi-compact-dropdown button {
+    font-size: 13px;
+}
+
+.wifi-details-title {
+    font-size: 13px;
+    color: @window_fg_color;
+}
+
+.wifi-details-sub {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.55);
+}
+
+.wifi-details-value {
+    font-size: 13px;
+    color: alpha(@window_fg_color, 0.55);
+}
+
+.wifi-details-footer-sep {
+    min-height: 1px;
+    background-color: alpha(@window_fg_color, 0.1);
+}
+
+.wifi-details-footer {
+    padding: 20px 20px 20px 20px;
+}
+
+/* Campos de texto sin marco del modal de Detalles (ID de cliente DHCP, configuración manual). */
+entry.wifi-details-entry {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 0px;
+    padding: 0px 2px;
+    font-size: 13px;
+    color: alpha(@window_fg_color, 0.85);
+}
+
+entry.wifi-details-entry:focus-within {
+    background-color: alpha(currentColor, 0.06);
+    border-radius: 5px;
+}
+
+entry.wifi-details-entry > text > placeholder {
+    color: alpha(@window_fg_color, 0.4);
+}
+
+entry.wifi-details-entry.error {
+    color: #ff3b30;
+}
+
+/* Tabla de direcciones IPv6 (TCP/IP). */
+.wifi-details-table-header {
+    padding: 7px 10px 6px 8px;
+}
+
+.wifi-details-table-head {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.85);
+}
+
+.wifi-details-table-sep {
+    min-height: 1px;
+    background-color: alpha(@borders, 0.45);
+}
+
+.wifi-details-table-row {
+    padding: 4px 10px;
+    min-height: 16px;
+}
+
+.wifi-details-table-row.odd {
+    background-color: alpha(currentColor, 0.035);
+}
+
+/* Selector emergente estilo macOS (MacSelect): texto + círculo ⌃⌄, menú compacto con ✓. */
+button.mac-select,
+button.mac-select:hover,
+button.mac-select:active,
+button.mac-select:focus,
+button.mac-select:focus-visible {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 0px;
+    padding: 0px 0px 0px 4px;
+}
+
+button.mac-select:disabled {
+    opacity: 0.5;
+}
+
+.mac-select-value {
+    font-size: 13px;
+    font-weight: 400;
+    color: @window_fg_color;
+}
+
+.mac-select-menu {
+    margin: 4px;
+}
+
+button.wifi-menu-action-btn.mac-select-item {
+    /* 18 + 2 + 2 = 22 px por opción, como los menús de macOS. */
+    min-height: 18px;
+    padding: 2px 8px;
+    font-size: 13px;
+}
+
+.mac-select-separator {
+    min-height: 1px;
+    margin: 5px 8px;
+    background-color: alpha(@window_fg_color, 0.12);
+}
+
+/* Encabezados de sección del modal de Detalles (DNS). */
+.wifi-details-section-header {
+    margin: 0px 10px;
+}
+
+.wifi-details-section-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: @window_fg_color;
+}
+
+/* Lista editable estilo macOS (Servidores DNS, Dominios de búsqueda). */
+.details-list-row {
+    /* 18 + 3 + 3 = 24 px por fila. */
+    min-height: 18px;
+    padding: 3px 10px;
+}
+
+button.details-list-item,
+button.details-list-item:hover,
+button.details-list-item:active,
+button.details-list-item:focus,
+button.details-list-item:focus-visible {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    border-radius: 0px;
+    min-height: 18px;
+    padding: 3px 10px;
+}
+
+button.details-list-item label {
+    font-weight: 400;
+}
+
+button.details-list-item.selected {
+    background-color: @accent_bg_color;
+}
+
+button.details-list-item.selected label {
+    color: #ffffff;
+}
+
+.details-list-toolbar {
+    border-top: 1px solid alpha(@window_fg_color, 0.1);
+    background-color: alpha(currentColor, 0.025);
+    border-radius: 0px 0px 10px 10px;
+    padding: 0px 4px;
+    min-height: 24px;
+}
+
+button.details-list-tool,
+button.details-list-tool:hover,
+button.details-list-tool:active,
+button.details-list-tool:focus,
+button.details-list-tool:focus-visible {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 24px;
+    min-width: 24px;
+    padding: 0px 2px;
+    font-size: 16px;
+    font-weight: 400;
+    color: @window_fg_color;
+}
+
+button.details-list-tool:active label {
+    opacity: 0.6;
+}
+
+button.details-list-tool:disabled label {
+    opacity: 0.3;
+}
+
+.details-list-tool-sep {
+    min-width: 1px;
+    margin: 5px 2px;
+    background-color: alpha(@window_fg_color, 0.15);
+}
+
+/* Valores editables destacados (Nombre NetBIOS, Grupo de trabajo): en negro, como en macOS. */
+entry.wifi-details-entry.wifi-details-entry-strong {
+    color: @window_fg_color;
+}

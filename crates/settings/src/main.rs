@@ -1900,7 +1900,7 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
 
     let default_w = dialog.default_width();
     let target_w = if default_w > 0 {
-        default_w.clamp(320, 640)
+        default_w.clamp(320, 820)
     } else {
         420
     };
