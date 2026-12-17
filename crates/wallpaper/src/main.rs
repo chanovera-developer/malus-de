@@ -1724,12 +1724,35 @@ fn launch_file(file: &gio::File) {
     }
 }
 
-fn launch_quick_look(path: &Path) {
+/// Busca el widget del icono del escritorio que representa `path`.
+fn desktop_icon_widget_for_path(icons: &Fixed, path: &Path) -> Option<gtk4::Widget> {
+    let mut child = icons.first_child();
+    while let Some(item) = child {
+        child = item.next_sibling();
+        if item.has_css_class("desktop-icon")
+            && item.is_visible()
+            && widget_desktop_path(&item).as_deref() == Some(path)
+        {
+            return Some(item);
+        }
+    }
+    None
+}
+
+/// Abre Quick Look para `path`. Si se conoce el icono (`source`), el compositor amplía la vista
+/// previa desde él y la encoge de vuelta hacia él al cerrarla, como en macOS.
+fn launch_quick_look(path: &Path, source: Option<&gtk4::Widget>) {
+    let rect = source.and_then(malus_de_common::quicklook_zoom::source_rect_for_widget);
     let mut cmd = std::process::Command::new("malus-de-branches");
     cmd.arg("-q").arg(path);
     malus_de_common::config::set_cursor_environment(&mut cmd);
     match cmd.spawn() {
         Ok(mut child) => {
+            malus_de_common::quicklook_zoom::notify_open(
+                child.id(),
+                malus_de_common::ipc::QuickLookZoomSpace::DesktopIcons,
+                rect,
+            );
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
@@ -5291,8 +5314,9 @@ impl DesktopIconContextMenu {
             let target_c = target.clone();
             let pop_w = popover.downgrade();
             ql_button.connect_clicked(move |_| {
-                if let Some((path, _)) = target_c.borrow().as_ref() {
-                    launch_quick_look(path);
+                if let Some((path, item_w)) = target_c.borrow().as_ref() {
+                    let icon = item_w.upgrade().map(|b| b.upcast::<gtk4::Widget>());
+                    launch_quick_look(path, icon.as_ref());
                 }
                 if let Some(pop) = pop_w.upgrade() {
                     popdown_desktop_popover_lifo(&pop);
@@ -7203,7 +7227,8 @@ fn populate_wallpaper_role(
                         resolve_active_desktop_path(&icons_key, &sel_paths_key, &foc_path_key)
                     {
                         *foc_path_key.borrow_mut() = Some(path.clone());
-                        launch_quick_look(&path);
+                        let icon = desktop_icon_widget_for_path(&icons_key, &path);
+                        launch_quick_look(&path, icon.as_ref());
                         return glib::Propagation::Stop;
                     }
                 }
