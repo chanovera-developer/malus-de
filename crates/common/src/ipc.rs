@@ -76,7 +76,13 @@ pub enum QuickLookZoomPhase {
     Close,
 }
 
+/// Fuerza de lente por defecto de `SetControlCenterReveal` (clientes que no la envían).
+fn default_reveal_lens() -> f32 {
+    1.0
+}
+
 /// Mensajes IPC transmitidos por Unix Domain Socket entre el compositor y los clientes shell
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum IpcMessage {
     /// Invocación de Canopy (abrir / cerrar modal)
@@ -312,6 +318,15 @@ pub enum IpcMessage {
     /// Regiones individuales de cristal líquido con refracción GPU para el Centro de Control flotante
     SetControlCenterGlassRegions {
         regions: Vec<GlassRegion>,
+    },
+    /// Progreso de la animación por capas de entrada/salida del Centro de Control (0 = oculto,
+    /// 1 = visible): opacidad del telón desenfocado, opacidad de las tarjetas de cristal y fuerza
+    /// de su lente (refracción y esmerilado), que el compositor anima por separado.
+    SetControlCenterReveal {
+        backdrop: f32,
+        tiles: f32,
+        #[serde(default = "default_reveal_lens")]
+        lens: f32,
     },
     /// Regiones individuales de cristal líquido (tarjetas y píldoras) del Centro de Notificaciones flotante
     SetNotificationCenterGlassRegions {

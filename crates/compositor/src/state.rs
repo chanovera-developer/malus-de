@@ -584,6 +584,9 @@ pub struct MalusState {
     pub control_center_cfg: malus_de_common::config::ControlCenterConfig,
     pub notifications_cfg: malus_de_common::config::NotificationsConfig,
     pub control_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
+    /// Animación por capas del Centro de Control (`SetControlCenterReveal`): opacidad del telón,
+    /// opacidad de las tarjetas de cristal y fuerza de su lente.
+    pub control_center_reveal: (f32, f32, f32),
     pub notification_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
     pub input_cfg: malus_de_common::config::InputConfig,
     pub input_config_dirty: bool,
@@ -2230,6 +2233,7 @@ impl MalusState {
             control_center_cfg: malus_de_common::config::ControlCenterConfig::load(),
             notifications_cfg: malus_de_common::config::NotificationsConfig::load(),
             control_center_glass_regions: Vec::new(),
+            control_center_reveal: (1.0, 1.0, 1.0),
             notification_center_glass_regions: Vec::new(),
             input_cfg,
             input_config_dirty: false,
@@ -3491,6 +3495,14 @@ impl MalusState {
                 }
                 IpcMessage::SetControlCenterGlassRegions { regions } => {
                     self.control_center_glass_regions = regions;
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
+                IpcMessage::SetControlCenterReveal { backdrop, tiles, lens } => {
+                    self.control_center_reveal = (
+                        backdrop.clamp(0.0, 1.0),
+                        tiles.clamp(0.0, 1.0),
+                        lens.clamp(0.0, 1.0),
+                    );
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::SetNotificationCenterGlassRegions { regions } => {

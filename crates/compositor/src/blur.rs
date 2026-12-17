@@ -246,6 +246,27 @@ void main() {
 pub const CC_TILE_BODY_BLUR_PT: f32 = 9.0;
 /// Tarjetas del Centro de Control: ganancia del ancho y el desplazamiento de la lente del borde.
 pub const CC_TILE_LENS_GAIN: f32 = 1.35;
+/// Telón del Centro de Control: cuánto se extiende más allá de su borde izquierdo (px lógicos).
+pub const CC_BACKDROP_PAD_LEFT_PT: f64 = 56.0;
+/// Telón del Centro de Control: cuánto se extiende más allá de su borde inferior (px lógicos).
+pub const CC_BACKDROP_PAD_BOTTOM_PT: f64 = 80.0;
+
+/// Opacidad del cristal de una tarjeta del Centro de Control según su progreso `t`: aparece casi
+/// de golpe y ya con su tamaño final; el cristal se dibuja sobre el telón, no se funde.
+pub fn cc_tile_glass_alpha(t: f32) -> f32 {
+    (t.clamp(0.0, 1.0) * 6.0).min(1.0)
+}
+
+/// Morph de cristal líquido de la lente de una tarjeta según su progreso `t` (`0` = fondo nítido
+/// y sin deformar, `1` = en reposo): la refracción del fondo crece, se pasa ~13 % y se asienta
+/// con una ondulación amortiguada, como líquido que se posa sobre el fondo.
+pub fn cc_tile_lens_morph(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t >= 1.0 {
+        return 1.0;
+    }
+    1.0 - (-6.0 * t).exp() * (3.0 * std::f32::consts::PI * t).cos()
+}
 const BLUR_SLOT_COUNT: usize = 12;
 const BLUR_DOWNSAMPLE_DIVISOR: i32 = 3;
 const BLUR_GAUSSIAN_PASSES: usize = 3;
@@ -670,6 +691,9 @@ pub struct GaussianBlur {
     /// Desenfoque del cuerpo (px lógicos) y ganancia de lente para las siguientes refracciones
     /// (ver `set_refract_frost`): `(0, 1)` es el cristal nítido del Dock.
     refract_frost: (f32, f32),
+    /// Escala del radio del desenfoque gaussiano (`1` = normal, `0` = nítido) para las siguientes
+    /// pasadas: permite que el desenfoque crezca de forma gradual (ver `set_blur_spread`).
+    blur_spread: f32,
     feathered_program: Option<FeatheredBlurProgram>,
     split_radius_program: Option<SplitRadiusBlurProgram>,
 
@@ -922,6 +946,7 @@ impl GaussianBlur {
                 blit_program,
                 refract_program,
                 refract_frost: (0.0, 1.0),
+                blur_spread: 1.0,
                 feathered_program,
                 split_radius_program,
                 down_u_texture,
@@ -1003,7 +1028,8 @@ impl GaussianBlur {
             0.5 / source_size.0 as f32,
             0.5 / source_size.1 as f32,
         );
-        gl.Uniform1f(self.down_u_offset, 5.0);
+        let spread = self.blur_spread.clamp(0.0, 1.0);
+        gl.Uniform1f(self.down_u_offset, 5.0 * spread);
         gl.Uniform4f(
             self.down_u_source_rect,
             source_rect[0],
@@ -1022,13 +1048,13 @@ impl GaussianBlur {
             gl.BindFramebuffer(ffi::FRAMEBUFFER, slot.fbos[1]);
             gl.Viewport(0, 0, w0, h0);
             gl.BindTexture(ffi::TEXTURE_2D, slot.fbo_textures[0]);
-            gl.Uniform2f(self.gaussian_u_direction, 1.0, 0.0);
+            gl.Uniform2f(self.gaussian_u_direction, spread, 0.0);
             gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
 
             gl.BindFramebuffer(ffi::FRAMEBUFFER, slot.fbos[0]);
             gl.Viewport(0, 0, w0, h0);
             gl.BindTexture(ffi::TEXTURE_2D, slot.fbo_textures[1]);
-            gl.Uniform2f(self.gaussian_u_direction, 0.0, 1.0);
+            gl.Uniform2f(self.gaussian_u_direction, 0.0, spread);
             gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
         }
     }
@@ -1462,6 +1488,12 @@ impl GaussianBlur {
             intensity,
             from_capture,
         );
+    }
+
+    /// Escala el radio del desenfoque de las siguientes pasadas (`1` = normal, `0` = nítido).
+    /// Restablecer con `set_blur_spread(1.0)` al terminar.
+    pub fn set_blur_spread(&mut self, spread: f32) {
+        self.blur_spread = spread.clamp(0.0, 1.0);
     }
 
     /// Fija el desenfoque esmerilado del cuerpo (radio en px lógicos; `0` = cristal nítido) y la

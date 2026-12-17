@@ -45,15 +45,19 @@ struct ControlCenterRuntime {
     sync_theme_fn: Rc<dyn Fn(bool)>,
     set_edit_mode_fn: Rc<dyn Fn(bool)>,
     is_open: bool,
-    current_right: f64,
-    target_right: f64,
-    last_applied_right: i32,
+    /// Inicio de la animación de entrada/salida en curso (`None` = en reposo).
+    anim_start: Option<Instant>,
+    /// Capas al empezar la animación (permite invertirla a mitad).
+    anim_from: CcReveal,
+    /// Estado actual de las capas.
+    reveal: CcReveal,
 }
 
 thread_local! {
     static CC_RUNTIME: RefCell<Option<ControlCenterRuntime>> = const { RefCell::new(None) };
     static CC_ANIM_RUNNING: Cell<bool> = const { Cell::new(false) };
-    static CC_ANIM_LAST_TICK: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Proveedor CSS del desenfoque animado del contenido («sale del agua») y último radio aplicado.
+    static CC_CONTENT_BLUR: RefCell<Option<(gtk4::CssProvider, i32)>> = const { RefCell::new(None) };
 }
 
 /// Reconstruye la cuadrícula del Centro de Control y refresca la galería «Editar controles» si está abierta.
@@ -226,23 +230,162 @@ const CC_EDIT_BTN_SQUIRCLE_RADIUS: f64 = 16.0;
 const CC_TOP_MARGIN: i32 = 10;
 /// Separación del Centro de Control respecto al borde derecho de la pantalla.
 const CC_RIGHT_MARGIN: i32 = 10;
-const CC_OFFSCREEN_RIGHT: f64 = -360.0;
-const CC_ANIM_SPEED_IN: f64 = 15.5;
-const CC_ANIM_SPEED_OUT: f64 = 17.5;
-const CC_ANIM_EPSILON_PX: f64 = 0.65;
+// Animación de entrada/salida por capas con morph de cristal líquido. Sin desplazamiento ni
+// escala: las tarjetas aparecen ya con su tamaño final. Al abrir: 1) telón desenfocado, 2) el
+// cristal se dibuja sobre él y la lente va deformando y esmerilando el fondo hasta asentarse con
+// una ondulación (el compositor aplica la curva a `lens`), 3) el contenido aparece al final.
+// Al cerrar, en orden inverso: el contenido se va, la lente devuelve el fondo a nítido y el
+// cristal y el telón se desvanecen.
+/// Fundido de entrada del telón.
+const CC_OPEN_BACKDROP_MS: f64 = 90.0;
+/// El cristal se dibuja tras el inicio del telón (su opacidad sube casi de golpe).
+const CC_OPEN_GLASS_DELAY_MS: f64 = 30.0;
+const CC_OPEN_GLASS_MS: f64 = 320.0;
+/// Morph de la lente (lineal: la curva con ondulación la aplica el compositor).
+const CC_OPEN_LENS_DELAY_MS: f64 = 40.0;
+const CC_OPEN_LENS_MS: f64 = 340.0;
+/// El contenido aparece con el cristal casi asentado.
+const CC_OPEN_CONTENT_DELAY_MS: f64 = 210.0;
+const CC_OPEN_CONTENT_MS: f64 = 130.0;
+/// Fundido de salida del contenido.
+const CC_CLOSE_CONTENT_MS: f64 = 60.0;
+/// El cristal empieza a encogerse tras el contenido.
+const CC_CLOSE_GLASS_DELAY_MS: f64 = 30.0;
+/// Morph inverso de la lente y salida del cristal.
+const CC_CLOSE_GLASS_MS: f64 = 220.0;
+/// Fundido de salida del telón.
+const CC_CLOSE_BACKDROP_MS: f64 = 200.0;
 
-fn step_cc_damped(current: f64, target: f64, dt_secs: f64, speed: f64) -> f64 {
-    let diff = target - current;
-    if diff.abs() <= CC_ANIM_EPSILON_PX {
-        return target;
-    }
-    let alpha = 1.0 - (-dt_secs.clamp(0.001, 0.05) * speed).exp();
-    let next = current + diff * alpha;
-    if (target - next).abs() <= CC_ANIM_EPSILON_PX {
-        target
+/// Desenfoque máximo del contenido al empezar a emerger (y al terminar de hundirse al cerrar).
+const CC_CONTENT_MAX_BLUR_PX: f64 = 8.0;
+
+/// Desenfoca el contenido según su progreso (`0` = sumergido y borroso, `1` = nítido), como un
+/// objeto que sale del agua visto desde arriba.
+fn apply_cc_content_blur(content: f64) {
+    // Décimas de píxel: evita recargar el CSS cuando el radio no cambia de forma visible.
+    let tenths = ((1.0 - content.clamp(0.0, 1.0)) * CC_CONTENT_MAX_BLUR_PX * 10.0).round() as i32;
+    CC_CONTENT_BLUR.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            let Some(display) = gtk4::gdk::Display::default() else {
+                return;
+            };
+            let provider = gtk4::CssProvider::new();
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 20,
+            );
+            *slot = Some((provider, -1));
+        }
+        let Some((provider, last)) = slot.as_mut() else {
+            return;
+        };
+        if *last == tenths {
+            return;
+        }
+        *last = tenths;
+        if tenths <= 0 {
+            provider.load_from_string("");
+        } else {
+            provider.load_from_string(&format!(
+                "window.cc-floating-window .cc-reveal-root {{ filter: blur({:.1}px); }}",
+                tenths as f64 / 10.0
+            ));
+        }
+    });
+}
+
+/// Capas animadas del Centro de Control (0 = oculto, 1 = visible).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CcReveal {
+    /// Telón desenfocado (compositor).
+    backdrop: f64,
+    /// Texto, iconos y filos Cairo (opacidad de la ventana GTK).
+    content: f64,
+    /// Opacidad del cristal de las tarjetas (compositor).
+    glass: f64,
+    /// Fuerza de la lente: refracción y esmerilado (compositor).
+    lens: f64,
+}
+
+impl CcReveal {
+    const HIDDEN: Self = Self { backdrop: 0.0, content: 0.0, glass: 0.0, lens: 0.0 };
+    const SHOWN: Self = Self { backdrop: 1.0, content: 1.0, glass: 1.0, lens: 1.0 };
+}
+
+fn linear(t: f64) -> f64 {
+    t.clamp(0.0, 1.0)
+}
+
+fn ease_out_cubic(t: f64) -> f64 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+fn ease_in_out(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Lleva una capa de `from` a `to` con la curva dada; el retardo se acorta en proporción a lo que
+/// la capa ya avanzó, para que invertir la animación a mitad no la congele.
+fn cc_layer(from: f64, to: f64, elapsed_ms: f64, delay_ms: f64, dur_ms: f64, curve: fn(f64) -> f64) -> (f64, f64) {
+    let remaining = (to - from).abs();
+    let delay = delay_ms * remaining;
+    let end = delay + dur_ms * remaining.max(0.0);
+    let v = from + (to - from) * curve((elapsed_ms - delay) / (dur_ms * remaining).max(1.0));
+    (v, end)
+}
+
+/// Estado de las capas a `elapsed_ms` del inicio, partiendo de `from`, y si terminó.
+fn cc_reveal_at(is_open: bool, from: CcReveal, elapsed_ms: f64) -> (CcReveal, bool) {
+    let (target, specs) = if is_open {
+        (
+            1.0,
+            [
+                (0.0, CC_OPEN_BACKDROP_MS, ease_out_cubic as fn(f64) -> f64),
+                (CC_OPEN_CONTENT_DELAY_MS, CC_OPEN_CONTENT_MS, ease_out_cubic),
+                (CC_OPEN_GLASS_DELAY_MS, CC_OPEN_GLASS_MS, linear),
+                (CC_OPEN_LENS_DELAY_MS, CC_OPEN_LENS_MS, linear),
+            ],
+        )
     } else {
-        next
+        (
+            0.0,
+            [
+                (0.0, CC_CLOSE_BACKDROP_MS, ease_in_out as fn(f64) -> f64),
+                (0.0, CC_CLOSE_CONTENT_MS, ease_in_out),
+                (CC_CLOSE_GLASS_DELAY_MS, CC_CLOSE_GLASS_MS, linear),
+                (CC_CLOSE_GLASS_DELAY_MS, CC_CLOSE_GLASS_MS, linear),
+            ],
+        )
+    };
+    let froms = [from.backdrop, from.content, from.glass, from.lens];
+    let mut out = [0.0; 4];
+    let mut end = 0.0_f64;
+    for i in 0..4 {
+        let (delay, dur, curve) = specs[i];
+        let (v, e) = cc_layer(froms[i], target, elapsed_ms, delay, dur, curve);
+        out[i] = v;
+        end = end.max(e);
     }
+    let reveal = CcReveal { backdrop: out[0], content: out[1], glass: out[2], lens: out[3] };
+    (reveal, elapsed_ms >= end)
+}
+
+/// Inicia (o invierte) la animación hacia abierto/cerrado desde la opacidad actual.
+fn start_cc_reveal(rt: &mut ControlCenterRuntime, open: bool) {
+    rt.is_open = open;
+    rt.anim_from = rt.reveal;
+    rt.anim_start = Some(Instant::now());
+}
+
+fn send_cc_reveal(reveal: CcReveal) {
+    let _ = IpcClient::send_command(IpcMessage::SetControlCenterReveal {
+        backdrop: reveal.backdrop as f32,
+        tiles: reveal.glass as f32,
+        lens: reveal.lens as f32,
+    });
 }
 
 fn ensure_cc_animation_loop() {
@@ -257,76 +400,48 @@ fn ensure_cc_animation_loop() {
     if already {
         return;
     }
-    CC_ANIM_LAST_TICK.with(|t| t.set(Some(Instant::now())));
 
-    glib::timeout_add_local(Duration::from_millis(16), || {
+    glib::timeout_add_local(Duration::from_millis(8), || {
         let now = Instant::now();
-        let dt = CC_ANIM_LAST_TICK.with(|t| {
-            let prev = t.get().unwrap_or(now);
-            t.set(Some(now));
-            now.saturating_duration_since(prev)
-                .as_secs_f64()
-                .clamp(0.004, 0.05)
-        });
-
-        let supported = gtk4_layer_shell::is_supported();
         let mut keep_running = false;
         let mut sync_glass_cb: Option<Rc<dyn Fn()>> = None;
         let mut hide_window: Option<Window> = None;
-        let mut frame_apply: Option<(Window, Option<i32>, f64)> = None;
+        let mut frame_apply: Option<(Window, CcReveal)> = None;
 
         CC_RUNTIME.with(|cell| {
             let mut borrow = cell.borrow_mut();
             let Some(ref mut rt) = *borrow else {
                 return;
             };
+            let Some(start) = rt.anim_start else {
+                return;
+            };
             if !rt.window.is_visible() {
+                rt.anim_start = None;
                 return;
             }
-
-            let speed = if rt.is_open {
-                CC_ANIM_SPEED_IN
-            } else {
-                CC_ANIM_SPEED_OUT
-            };
-            rt.current_right = step_cc_damped(rt.current_right, rt.target_right, dt, speed);
-            let desired_right = rt.current_right.round() as i32;
-
-            let apply_right = if supported && desired_right != rt.last_applied_right {
-                rt.last_applied_right = desired_right;
-                Some(desired_right)
-            } else {
-                None
-            };
-
-            let offscreen = if rt.is_open {
-                CC_OFFSCREEN_RIGHT
-            } else {
-                rt.target_right
-            };
-            let span = (CC_RIGHT_MARGIN as f64 - offscreen).max(1.0);
-            let progress = ((rt.current_right - offscreen) / span).clamp(0.0, 1.0);
-            let settled = (rt.current_right - rt.target_right).abs() <= CC_ANIM_EPSILON_PX;
-            let opacity = if settled {
+            let elapsed_ms = now.saturating_duration_since(start).as_secs_f64() * 1000.0;
+            let (reveal, done) = cc_reveal_at(rt.is_open, rt.anim_from, elapsed_ms);
+            rt.reveal = reveal;
+            if done {
+                rt.anim_start = None;
                 if rt.is_open {
+                    rt.reveal = CcReveal::SHOWN;
                     sync_glass_cb = Some(rt.sync_glass.clone());
-                    1.0
                 } else {
+                    rt.reveal = CcReveal::HIDDEN;
                     hide_window = Some(rt.window.clone());
-                    0.0
                 }
             } else {
                 keep_running = true;
-                progress.powf(0.6)
-            };
-            frame_apply = Some((rt.window.clone(), apply_right, opacity));
+            }
+            frame_apply = Some((rt.window.clone(), rt.reveal));
         });
 
-        if let Some((win, apply_right, opacity)) = frame_apply {
-            if let Some(margin) = apply_right {
-                win.set_margin(Edge::Right, margin);
-            }
-            win.set_opacity(opacity);
+        if let Some((win, reveal)) = frame_apply {
+            win.set_opacity(reveal.content);
+            apply_cc_content_blur(reveal.content);
+            send_cc_reveal(reveal);
         }
         if let Some(win) = hide_window {
             win.set_visible(false);
@@ -339,7 +454,6 @@ fn ensure_cc_animation_loop() {
             glib::ControlFlow::Continue
         } else {
             CC_ANIM_RUNNING.with(|c| c.set(false));
-            CC_ANIM_LAST_TICK.with(|t| t.set(None));
             glib::ControlFlow::Break
         }
     });
@@ -347,33 +461,31 @@ fn ensure_cc_animation_loop() {
 
 fn show_control_center_animated() {
     let supported = gtk4_layer_shell::is_supported();
-    let plan: Option<(Window, bool, i32, Rc<dyn Fn()>, Rc<dyn Fn()>)> = CC_RUNTIME.with(|cell| {
+    let plan: Option<(Window, bool, Rc<dyn Fn()>, Rc<dyn Fn()>)> = CC_RUNTIME.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let rt = borrow.as_mut()?;
-        let offscreen = -(rt.window.width().max(CC_FULL_WIDTH + 24) + 40) as f64;
         let needs_present = !rt.window.is_visible();
-        let initial_right = offscreen.round() as i32;
         if needs_present {
-            rt.current_right = offscreen;
-            rt.last_applied_right = initial_right;
+            rt.reveal = CcReveal::HIDDEN;
         }
-        rt.is_open = true;
-        rt.target_right = CC_RIGHT_MARGIN as f64;
+        start_cc_reveal(rt, true);
         Some((
             rt.window.clone(),
             needs_present,
-            initial_right,
             rt.refresh_all.clone(),
             rt.sync_glass.clone(),
         ))
     });
-    if let Some((window, needs_present, initial_right, refresh_all, sync_glass)) = plan {
+    if let Some((window, needs_present, refresh_all, sync_glass)) = plan {
         let _ = IpcClient::send_command(IpcMessage::HideNotificationCenter);
         sync_cc_top_margin(&window);
         if needs_present {
+            // Sin desplazamiento: la ventana aparece ya en su sitio, invisible, y se materializa.
             if supported {
-                window.set_margin(Edge::Right, initial_right);
+                window.set_margin(Edge::Right, CC_RIGHT_MARGIN);
             }
+            send_cc_reveal(CcReveal::HIDDEN);
+            apply_cc_content_blur(0.0);
             window.set_opacity(0.0);
             window.present();
         }
@@ -397,9 +509,7 @@ fn hide_control_center_animated() {
             rt.is_open = false;
             return false;
         }
-        rt.is_open = false;
-        let offscreen = -(rt.window.width().max(CC_FULL_WIDTH + 24) + 44) as f64;
-        rt.target_right = offscreen;
+        start_cc_reveal(rt, false);
         true
     });
     if let Some(set_edit) = exit_edit_fn {
@@ -467,7 +577,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         cc_window.set_anchor(Edge::Top, true);
         cc_window.set_anchor(Edge::Right, true);
         sync_cc_top_margin(&cc_window);
-        cc_window.set_margin(Edge::Right, CC_OFFSCREEN_RIGHT.round() as i32);
+        cc_window.set_margin(Edge::Right, CC_RIGHT_MARGIN);
         cc_window.set_keyboard_mode(KeyboardMode::OnDemand);
     }
 
@@ -819,6 +929,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     let root_overlay = Overlay::builder()
         .halign(Align::Fill)
         .valign(Align::Fill)
+        .css_classes(["cc-reveal-root"])
         .build();
     root_overlay.set_child(Some(&morph_underlay));
     root_overlay.add_overlay(&stack);
@@ -2817,9 +2928,9 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             sync_theme_fn,
             set_edit_mode_fn: set_edit_mode,
             is_open: false,
-            current_right: CC_OFFSCREEN_RIGHT,
-            target_right: CC_OFFSCREEN_RIGHT,
-            last_applied_right: CC_OFFSCREEN_RIGHT.round() as i32,
+            anim_start: None,
+            anim_from: CcReveal::HIDDEN,
+            reveal: CcReveal::HIDDEN,
         });
     });
 }
@@ -7943,5 +8054,37 @@ mod tests {
         let a = vec![clipped.clone()];
         let b = vec![clipped];
         assert!(glass_regions_equal(&a, &b));
+    }
+}
+
+#[cfg(test)]
+mod cc_reveal_tests {
+    use super::*;
+
+    #[test]
+    fn open_reveals_backdrop_then_content_then_lens() {
+        let (r, done) = cc_reveal_at(true, CcReveal::HIDDEN, 80.0);
+        assert!(r.backdrop > 0.9 && r.content == 0.0 && r.glass > 0.1 && r.lens < 0.2 && !done);
+        let (r, _) = cc_reveal_at(true, CcReveal::HIDDEN, 220.0);
+        assert!(r.glass > 0.5 && r.content < 0.3);
+        let (r, done) = cc_reveal_at(true, CcReveal::HIDDEN, 400.0);
+        assert!(done && r == CcReveal::SHOWN);
+    }
+
+    #[test]
+    fn close_hides_content_before_lens() {
+        let (r, _) = cc_reveal_at(false, CcReveal::SHOWN, 50.0);
+        assert!(r.content < 0.2 && r.lens > 0.5 && r.glass > 0.5);
+        let (r, done) = cc_reveal_at(false, CcReveal::SHOWN, 260.0);
+        assert!(done && r == CcReveal::HIDDEN);
+    }
+
+    #[test]
+    fn reversing_mid_close_resumes_from_current_state() {
+        let (mid, _) = cc_reveal_at(false, CcReveal::SHOWN, 50.0);
+        let (r, _) = cc_reveal_at(true, mid, 0.0);
+        assert_eq!(r, mid);
+        let (r, done) = cc_reveal_at(true, mid, 450.0);
+        assert!(done && r == CcReveal::SHOWN);
     }
 }

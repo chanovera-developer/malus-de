@@ -6896,9 +6896,11 @@ pub fn run_drm() -> Result<()> {
                                         bool,
                                         f32,
                                     )> = Vec::new();
+                                    // (rect, bordes emplumados, opacidad, escala del radio del desenfoque)
                                     let mut feathered_backdrops: Vec<(
                                         Rectangle<i32, Physical>,
                                         [f32; 4],
+                                        f32,
                                         f32,
                                     )> = Vec::new();
                                     let mut nc_glass_items: Vec<(
@@ -6935,14 +6937,17 @@ pub fn run_drm() -> Result<()> {
                                                     let visible_frac = (visible_w as f32
                                                         / base.size.w.max(1) as f32)
                                                         .clamp(0.0, 1.0);
-                                                    let left_pad = (112.0 * scale).round() as i32;
-                                                    let bottom_pad = (165.0 * scale).round() as i32;
+                                                    // Fundido de entrada/salida (telón y tarjetas) que anima la barra superior.
+                                                    let (cc_backdrop_a, cc_tiles_a, _) = state.control_center_reveal;
+                                                    // Telón: se extiende un poco más allá de los bordes izquierdo e
+                                                    // inferior del Centro de Control (el degradado no cambia).
+                                                    let left_pad = (crate::blur::CC_BACKDROP_PAD_LEFT_PT * scale).round() as i32;
+                                                    let bottom_pad = (crate::blur::CC_BACKDROP_PAD_BOTTOM_PT * scale).round() as i32;
                                                     let bx0 = (base.loc.x - left_pad).max(0);
                                                     let by0 = 0;
                                                     let bx1 = screen_size.w;
-                                                    let by1 = (base.loc.y + base.size.h + bottom_pad)
-                                                        .min(screen_size.h);
-                                                    if visible_frac > 0.01 && bx1 > bx0 && by1 > by0
+                                                    let by1 = (base.loc.y + base.size.h + bottom_pad).min(screen_size.h);
+                                                    if visible_frac * cc_backdrop_a > 0.01 && bx1 > bx0 && by1 > by0
                                                     {
                                                         let backdrop_rect = Rectangle::new(
                                                             Point::from((bx0, by0)),
@@ -6960,11 +6965,13 @@ pub fn run_drm() -> Result<()> {
                                                                     0.0,
                                                                     (178.0 * scale) as f32,
                                                                 ],
-                                                                0.94 * visible_frac,
+                                                                0.94 * visible_frac * cc_backdrop_a.sqrt(),
+                                                                // El desenfoque del telón crece de forma gradual al abrir.
+                                                                cc_backdrop_a,
                                                             ));
                                                         }
                                                     }
-                                                    if visible_frac > 0.01 {
+                                                    if visible_frac * cc_tiles_a > 0.01 {
                                                         for r in &state.control_center_glass_regions
                                                         {
                                                             if r.width < 4 || r.height < 4 {
@@ -7051,6 +7058,7 @@ pub fn run_drm() -> Result<()> {
                                                                     (178.0 * scale) as f32,
                                                                 ],
                                                                 0.94 * visible_frac,
+                                                                1.0,
                                                             ));
                                                         }
                                                     }
@@ -7269,7 +7277,7 @@ pub fn run_drm() -> Result<()> {
                                             max_x = max_x.max(rect.loc.x + rect.size.w);
                                             max_y = max_y.max(rect.loc.y + rect.size.h);
                                         }
-                                        for (rect, _, _) in &feathered_backdrops {
+                                        for (rect, _, _, _) in &feathered_backdrops {
                                             min_x = min_x.min(rect.loc.x);
                                             min_y = min_y.min(rect.loc.y);
                                             max_x = max_x.max(rect.loc.x + rect.size.w);
@@ -7306,9 +7314,10 @@ pub fn run_drm() -> Result<()> {
                                                 } else {
                                                     0.30
                                                 };
-                                            for (backdrop_rect, feather_edges, opacity) in
+                                            for (backdrop_rect, feather_edges, opacity, spread) in
                                                 feathered_backdrops
                                             {
+                                                blur.set_blur_spread(spread);
                                                 blur.render_feathered_captured_blur(
                                                     gl,
                                                     &projection,
@@ -7319,6 +7328,7 @@ pub fn run_drm() -> Result<()> {
                                                     radial_shadow_strength,
                                                 );
                                             }
+                                            blur.set_blur_spread(1.0);
                                             for (phys_rect, radius, is_round, shadow_kind) in
                                                 layer_blur_items
                                             {
@@ -7447,11 +7457,21 @@ pub fn run_drm() -> Result<()> {
                                                 .control_center_cfg
                                                 .clamped_refraction_intensity();
                                             // Tarjetas del Centro de Control: cuerpo esmerilado (~9 pt) y lente de borde más ancha y marcada.
-                                            blur.set_refract_frost(crate::blur::CC_TILE_BODY_BLUR_PT, crate::blur::CC_TILE_LENS_GAIN);
+                                            // La lente crece desde 0 al abrir y se apaga al cerrar (animación por capas).
+                                            let cc_lens_t = state.control_center_reveal.2;
+                                            let cc_lens = crate::blur::cc_tile_lens_morph(cc_lens_t);
+                                            blur.set_refract_frost(
+                                                (crate::blur::CC_TILE_BODY_BLUR_PT * cc_lens.min(1.0)).max(0.05),
+                                                crate::blur::CC_TILE_LENS_GAIN,
+                                            );
+                                            // Morph de cristal líquido: tamaño final desde el inicio; cambia cómo se deforma el fondo.
+                                            let cc_morph_t = state.control_center_reveal.1;
                                             for (phys_rect, radius, is_capsule, vis_alpha) in
                                                 cc_refract_items
                                             {
                                                 let exp = if is_capsule { 2.0 } else { 4.2 };
+                                                let morph_a = crate::blur::cc_tile_glass_alpha(cc_morph_t);
+                                                let vis_alpha = vis_alpha * morph_a;
                                                 if let Some(shadow) = shadow_pipeline.as_ref() {
                                                     shadow.render_menu_shadow_alpha_with_exponent(
                                                         gl,
@@ -7472,7 +7492,7 @@ pub fn run_drm() -> Result<()> {
                                                         radius,
                                                         exp,
                                                         scale as f32,
-                                                        cc_refract_intensity,
+                                                        (cc_refract_intensity * cc_lens).max(0.002),
                                                         true,
                                                         vis_alpha.powf(0.6),
                                                     );
