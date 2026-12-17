@@ -4,6 +4,39 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-17] — Wi-Fi de Ajustes completo como en macOS Tahoe (Detalles, menús, «Otra…» y Avanzado con autorización de administrador), morph de entrada del Centro de Control, flechas en Quick Look y corrección del instalador
+
+El panel **Wi-Fi de Ajustes** queda rehecho pantalla por pantalla a partir de capturas de macOS Tahoe: el modal de **Detalles** (red, TCP/IP, DNS, WINS, 802.1X, Proxies y Hardware) con ajustes reales de NetworkManager, Samba y el sistema; un selector propio **`MacSelect`** sustituye a todos los `DropDown` de GTK; el menú **«⋯»** de Redes conocidas ya no se cierra con el refresco periódico; el diálogo **«Otra…»** y el modal **Avanzado** se rediseñan, y este último exige la **contraseña de un administrador** para cambiar de red o activar el Wi-Fi mediante una regla de polkit fija compatible con **SELinux**. Además, el **Centro de Control** entra por capas con un morph de la lente, **Quick Look** navega con las flechas en Branches y el escritorio, y el instalador corrige los permisos de una instalación anterior hecha con sudo.
+
+### Cambios Clave
+- **Modal de Detalles de Wi-Fi ([`wifi_pane.rs`](../crates/settings/src/wifi_pane.rs), [`macos-settings.css`](../crates/settings/src/styles/macos-settings.css), [`settings_network.toml`](../crates/common/locales/es/settings_network.toml))**:
+  - Barra lateral de `234 px` con la red y su estado, páginas en tarjetas squircle con filas de `36 px` y pie con «Olvidar esta red…», Cancelar y OK; OK valida, marca en rojo y salta a la pestaña con el error, y aplica todo en un único `nmcli connection modify` (más `device reapply` si cambió IP, DNS o MTU estando conectado).
+  - **TCP/IP**: IPv4 (DHCP, DHCP con dirección manual, Manual, Desactivado) e IPv6 (Automático, Manual, Solo enlace local) editables, renovación de la concesión DHCP, ID de cliente y tabla de direcciones IPv6. **DNS**: servidores y dominios de búsqueda con listas `+`/`−` (los del DHCP en gris). **WINS**: nombre NetBIOS, grupo de trabajo y servidores en el `[global]` de `smb.conf` (escrito con `pkexec install`).
+  - **Proxies**: detección automática (WPAD), archivo `.pac`, HTTP, HTTPS y SOCKS con credenciales, «Excluir nombres de servidor simples» y lista de exclusiones, guardados en `org.gnome.system.proxy` (en macOS los proxies son del servicio Wi-Fi, no de cada red); las credenciales de HTTPS y SOCKS van al llavero con `secret-tool`. GNOME tiene un solo modo: el automático gana al manual.
+  - **Hardware**: dirección MAC de fábrica (`permaddr` de `ip link`), Configurar Automáticamente/Manualmente y MTU estándar o personalizado (`1280–1500`) en `802-11-wireless.mtu`.
+  - **802.1X**: aviso de perfiles de configuración y lista del perfil empresarial de NetworkManager (identidad y métodos EAP), leído aparte porque `nmcli -g` omite los campos de ajustes que la conexión no tiene.
+- **`MacSelect` y menús emergentes ([`wifi_pane.rs`](../crates/settings/src/wifi_pane.rs))**:
+  - Botón con valor y círculo ⌃⌄, menú con ✓ cuya opción elegida queda sobre el botón y fondo gris al pasar el cursor, como en Tahoe; reemplaza los `DropDown` de la página principal, Dirección Wi-Fi privada y «Otra…».
+  - Menús «⋯» y de `MacSelect` con clase `mac-menu`: `5 px` del borde a la primera opción, igual que entre el texto y una división, en cualquier ventana (antes se sumaban `5 + 4 px` en la ventana principal); opciones de `24 px` y divisiones sangradas bajo el texto.
+  - El panel se refresca cada `10 s` y con cada señal de NetworkManager: la lista ya no se reconstruye si no cambió y espera a que se cierre un menú abierto (antes lo destruía).
+- **«Otra…» y Avanzado ([`wifi_pane.rs`](../crates/settings/src/wifi_pane.rs), [`49-malus-de-wifi.rules`](../data/polkit/49-malus-de-wifi.rules), [`setup-wifi-admin.sh`](../data/polkit/setup-wifi-admin.sh), [`install-session.sh`](../scripts/install-session.sh))**:
+  - «Agregar un perfil de red Wi-Fi»: nombre, seguridad (Ninguna / WPA2/WPA3 personal), contraseña y «Mostrar contraseña»; OK sólo con datos válidos (contraseña WPA de 8 a 63 caracteres).
+  - Avanzado: «Mostrar opciones y redes antiguas» (oculta WEP y WPA1 en Otras redes), dirección MAC y tabla de Redes conocidas con tipo de seguridad (de `key-mgmt`/`proto` del perfil) y menú «⋯» (Conexión automática, Copiar contraseña, Eliminar de la lista).
+  - «Solicitar la autorización del administrador»: regla de polkit fija que consulta con `polkit.spawn` archivos en `/var/lib/malus-de/wifi-admin` (carpeta `1777`), así que activar la opción no pide contraseña; con el archivo presente, `network-control` y `enable-disable-wifi` de NetworkManager devuelven `AUTH_ADMIN_KEEP`.
+  - **SELinux**: polkitd (`policykit_t`) no puede ver archivos `var_lib_t` (AVC `denied { getattr }`), así que la regla nunca pedía la contraseña; la carpeta se etiqueta `policykit_var_lib_t` con `semanage fcontext` + `restorecon`. El mismo script lo usan el instalador y Ajustes (que repara una vez, con `pkexec`, las instalaciones anteriores o mal etiquetadas).
+- **Centro de Control ([`control_center.rs`](../crates/top-bar/src/ui/control_center.rs), [`blur.rs`](../crates/compositor/src/blur.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs))**: entrada por capas (telón, cristal, lente y contenido) con un morph de la lente sobre el fondo sin escalar las tarjetas, y telón ampliado (`56 pt` a la izquierda, `80 pt` abajo).
+- **Quick Look ([`quick_look.rs`](../crates/branches/src/quick_look.rs), [`folder_pane.rs`](../crates/branches/src/folder_pane.rs), [`wallpaper/main.rs`](../crates/wallpaper/src/main.rs))**: las cuatro flechas recorren los archivos como en Finder, siguiendo la vista activa en Branches y los iconos del escritorio (canal stdin/stdout con el proceso de Quick Look).
+- **Instalador ([`automate-install.sh`](../automate-install.sh))**: con una instalación anterior hecha con sudo, corrige los permisos antes de actualizar y ejecuta git, rustup y cargo como el usuario, sin crear archivos de root (fallaba con `.git/FETCH_HEAD: Permission denied`).
+
+### Verificación
+- `cargo build --release -p malus-de-settings`: compilación limpia sin advertencias.
+- `cargo test --release -p malus-de-settings wifi`: **13 passed, 0 failed** (proxies, MTU, 802.1X, regla de polkit, etiquetas de seguridad, ajustes de NetworkManager y `smb.conf`); `cargo test -p malus-de-common`: **107 passed** (paridad de catálogos ES/EN).
+- `gtk_ui_smoke_checks` falla también sin estos cambios (ancho mínimo del Stack derecho `652` > `456`); `wallpaper_pane_builds_under_gtk_init` sólo falla junto al resto (GTK desde dos hilos).
+- Verificación en sesión real de la autorización de administrador para activar o desactivar el Wi-Fi: confirmada.
+- Pendiente: revisión visual completa de las páginas de Detalles, «Otra…» y Avanzado.
+
+---
+
 ## [2026-12-17] — Tarjetas esmeriladas del Centro de Control, píldoras en cápsula con contenido blanco, flecha de popovers sólo en menús, semáforo a 16 px y globo de Snap Layouts por aplicación
 
 Las tarjetas del **Centro de Control** pasan a refractar con **cuerpo esmerilado** (~9 pt) y una **lente de borde más ancha y marcada**, sin tocar el telón de fondo ni el Dock; las píldoras de conectividad y Enfoque adoptan **forma de cápsula** y todo el contenido pasa a **blanco vibrante también en modo claro**; el compositor asigna la **flecha de popover sólo a menús con grab** (nunca a tooltips) y la vuelve a emparejar en cada apertura; el **semáforo** queda a `16 px` del borde en GTK 3, Firefox y Chromium como en GTK 4; y el **globo de Snap Layouts** usa la cola del Dock con ancla ajustada por aplicación.
