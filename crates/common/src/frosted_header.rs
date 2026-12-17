@@ -39,6 +39,21 @@ const FROSTED_HEADER_CSS: &str = r#"
     );
 }
 
+.malus-frosted-header-veil.malus-frosted-veil-uniform {
+    background-image: none;
+    background-color: alpha(@view_bg_color, 0.74);
+}
+
+.malus-frosted-footer-veil-content {
+    background-image: linear-gradient(
+        to top,
+        alpha(@view_bg_color, 0.94) 0%,
+        alpha(@view_bg_color, 0.76) 40%,
+        alpha(@view_bg_color, 0.34) 74%,
+        alpha(@view_bg_color, 0.0) 100%
+    );
+}
+
 .malus-frosted-header-veil-content {
     background-image: linear-gradient(
         to bottom,
@@ -129,6 +144,18 @@ pub fn scroll_frost_strength(scroll_y: f64, ramp_px: f64) -> f32 {
 
 const SIDEBAR_SCROLL_RAMP_PX: f64 = 20.0;
 
+/// Desplazamiento (px) en el que el filete bajo la cabecera pasa de invisible a visible.
+const CONTENT_HAIRLINE_RAMP_PX: f64 = 8.0;
+
+/// Opacidad de los filetes de separación (sobre el color de texto del tema).
+const HAIRLINE_ALPHA: f32 = 0.11;
+
+/// Opacidad máxima del velo de los controles con fondo esmerilado propio (`add_backdrop`).
+const BACKDROP_VEIL_ALPHA: f32 = 0.78;
+
+/// En modo parejo, radio de desenfoque relativo a `max_blur_radius`.
+const UNIFORM_BLUR_FACTOR: f32 = 0.5;
+
 mod imp {
     use super::*;
 
@@ -138,11 +165,19 @@ mod imp {
         pub content: RefCell<Option<gtk4::Widget>>,
         pub veil: RefCell<Option<gtk4::Box>>,
         pub header: RefCell<Option<gtk4::Widget>>,
+        pub footer: RefCell<Option<gtk4::Widget>>,
+        pub footer_veil: RefCell<Option<gtk4::Box>>,
         pub max_blur_radius: Cell<f32>,
         pub feather_below: Cell<f32>,
         pub effect_strength: Cell<f32>,
+        pub hairlines: Cell<bool>,
+        pub uniform: Cell<bool>,
         pub last_header_h: Cell<i32>,
+        pub last_footer_h: Cell<i32>,
         pub on_header_height: RefCell<Option<HeightChangedCb>>,
+        pub on_footer_height: RefCell<Option<HeightChangedCb>>,
+        /// Widgets de la cabecera con fondo esmerilado propio: `(widget, radio de esquina)`.
+        pub backdrops: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, f32)>>,
     }
 
     impl Default for FrostedHeaderOverlay {
@@ -151,11 +186,18 @@ mod imp {
                 content: RefCell::new(None),
                 veil: RefCell::new(None),
                 header: RefCell::new(None),
+                footer: RefCell::new(None),
+                footer_veil: RefCell::new(None),
                 max_blur_radius: Cell::new(24.0),
                 feather_below: Cell::new(5.0),
                 effect_strength: Cell::new(1.0),
+                hairlines: Cell::new(false),
+                uniform: Cell::new(false),
                 last_header_h: Cell::new(0),
+                last_footer_h: Cell::new(0),
                 on_header_height: RefCell::new(None),
+                on_footer_height: RefCell::new(None),
+                backdrops: RefCell::new(Vec::new()),
             }
         }
     }
@@ -169,11 +211,15 @@ mod imp {
 
     impl ObjectImpl for FrostedHeaderOverlay {
         fn dispose(&self) {
-            if let Some(header) = self.header.borrow_mut().take() {
-                header.unparent();
+            for slot in [&self.header, &self.footer] {
+                if let Some(w) = slot.borrow_mut().take() {
+                    w.unparent();
+                }
             }
-            if let Some(veil) = self.veil.borrow_mut().take() {
-                veil.unparent();
+            for slot in [&self.veil, &self.footer_veil] {
+                if let Some(w) = slot.borrow_mut().take() {
+                    w.unparent();
+                }
             }
             if let Some(content) = self.content.borrow_mut().take() {
                 content.unparent();
@@ -181,20 +227,56 @@ mod imp {
         }
     }
 
+    /// Una franja de desenfoque pegada a un borde (superior o inferior) del widget.
+    struct EdgeBand {
+        /// `true` = borde superior (la rampa crece hacia `y = 0`); `false` = borde inferior.
+        top: bool,
+        band: ProgressiveBlurBand,
+    }
+
+    impl EdgeBand {
+        fn rect(&self, w: f32, total_h: f32) -> gtk4::graphene::Rect {
+            let y = if self.top { 0.0 } else { total_h - self.band.band_h };
+            gtk4::graphene::Rect::new(0.0, y, w, self.band.band_h)
+        }
+
+        /// Gradiente desde el borde exterior (máximo efecto) hacia el interior (nítido).
+        fn gradient(&self, total_h: f32) -> (gtk4::graphene::Point, gtk4::graphene::Point) {
+            if self.top {
+                (
+                    gtk4::graphene::Point::new(0.0, 0.0),
+                    gtk4::graphene::Point::new(0.0, self.band.band_h),
+                )
+            } else {
+                (
+                    gtk4::graphene::Point::new(0.0, total_h),
+                    gtk4::graphene::Point::new(0.0, total_h - self.band.band_h),
+                )
+            }
+        }
+
+        /// Región de origen del blur: la franja más un margen hacia el interior para que el
+        /// desenfoque no muestree vacío en el borde interno.
+        fn source_rect(&self, w: f32, total_h: f32, blur_radius: f32) -> gtk4::graphene::Rect {
+            let extra = blur_radius * 2.2;
+            let h = (self.band.band_h + extra).min(total_h);
+            let y = if self.top { 0.0 } else { total_h - h };
+            gtk4::graphene::Rect::new(0.0, y, w, h)
+        }
+    }
+
     fn append_masked_blur_stage(
         snapshot: &gtk4::Snapshot,
         content_node: &gtk4::gsk::RenderNode,
+        edge: &EdgeBand,
         w: f32,
         total_h: f32,
-        band_h: f32,
         blur_radius: f32,
         stops: &[gtk4::gsk::ColorStop],
     ) {
-        let band_rect = gtk4::graphene::Rect::new(0.0, 0.0, w, band_h);
-        let grad_start = gtk4::graphene::Point::new(0.0, 0.0);
-        let grad_end = gtk4::graphene::Point::new(0.0, band_h);
-        let src_rect =
-            gtk4::graphene::Rect::new(0.0, 0.0, w, (band_h + blur_radius * 2.2).min(total_h));
+        let band_rect = edge.rect(w, total_h);
+        let (grad_start, grad_end) = edge.gradient(total_h);
+        let src_rect = edge.source_rect(w, total_h, blur_radius);
 
         snapshot.push_clip(&band_rect);
         snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
@@ -213,38 +295,164 @@ mod imp {
         snapshot.pop();
     }
 
+    fn white(a: f32) -> gdk::RGBA {
+        gdk::RGBA::new(1.0, 1.0, 1.0, a)
+    }
+
+    /// Desenfoque lineal progresivo en 4 niveles (nítido → suave → medio → profundo hacia el borde).
+    fn append_progressive_band(
+        snapshot: &gtk4::Snapshot,
+        content_node: &gtk4::gsk::RenderNode,
+        edge: &EdgeBand,
+        w: f32,
+        total_h: f32,
+        max_r: f32,
+        strength: f32,
+    ) {
+        use gtk4::gsk::ColorStop;
+        let effective_max_r = max_r * (0.35 + 0.65 * strength);
+        let [r_light, r_mid, r_deep] = progressive_blur_radii(effective_max_r);
+        let (s0, s1, s2) = (edge.band.s0, edge.band.s1, edge.band.s2);
+
+        // En transición (0 < strength < 1), conservar el contenido nítido base debajo de la
+        // franja desenfocada para un fundido completamente suave.
+        let fading = strength < 0.999;
+        if fading {
+            snapshot.push_clip(&edge.rect(w, total_h));
+            snapshot.append_node(content_node);
+            snapshot.pop();
+            snapshot.push_opacity(strength as f64);
+        }
+
+        let sharp = [
+            ColorStop::new(0.0, white(0.0)),
+            ColorStop::new(s1, white(0.0)),
+            ColorStop::new(s2, white(0.55)),
+            ColorStop::new(1.0, white(1.0)),
+        ];
+        append_masked_blur_stage(snapshot, content_node, edge, w, total_h, 0.0, &sharp);
+
+        let light = [
+            ColorStop::new(0.0, white(0.0)),
+            ColorStop::new(s0, white(0.0)),
+            ColorStop::new(s1, white(0.60)),
+            ColorStop::new(s2, white(0.92)),
+            ColorStop::new(1.0, white(0.0)),
+        ];
+        append_masked_blur_stage(snapshot, content_node, edge, w, total_h, r_light, &light);
+
+        let mid = [
+            ColorStop::new(0.0, white(0.25)),
+            ColorStop::new(s0, white(0.65)),
+            ColorStop::new(s1, white(0.95)),
+            ColorStop::new(s2, white(0.0)),
+            ColorStop::new(1.0, white(0.0)),
+        ];
+        append_masked_blur_stage(snapshot, content_node, edge, w, total_h, r_mid, &mid);
+
+        let deep = [
+            ColorStop::new(0.0, white(1.0)),
+            ColorStop::new(s0, white(0.96)),
+            ColorStop::new(s1, white(0.0)),
+            ColorStop::new(1.0, white(0.0)),
+        ];
+        append_masked_blur_stage(snapshot, content_node, edge, w, total_h, r_deep, &deep);
+
+        if fading {
+            snapshot.pop();
+        }
+    }
+
+    /// Desenfoque parejo (mismo radio en toda la franja) con borde recto, estilo Finder Tahoe.
+    fn append_uniform_band(
+        snapshot: &gtk4::Snapshot,
+        content_node: &gtk4::gsk::RenderNode,
+        edge: &EdgeBand,
+        w: f32,
+        total_h: f32,
+        blur_radius: f32,
+    ) {
+        snapshot.push_clip(&edge.rect(w, total_h));
+        snapshot.push_blur(blur_radius as f64);
+        snapshot.push_clip(&edge.source_rect(w, total_h, blur_radius));
+        snapshot.append_node(content_node);
+        snapshot.pop();
+        snapshot.pop();
+        snapshot.pop();
+    }
+
+    /// Busca el `ScrolledWindow` que hay bajo el centro del contenido y devuelve
+    /// `(intensidad de scroll desde arriba [0..1], ¿queda contenido por debajo del borde inferior?)`.
+    fn content_scroll_edges(obj: &super::FrostedHeaderOverlay, content: &gtk4::Widget) -> (f32, bool) {
+        let (w, h) = (content.width() as f64, content.height() as f64);
+        let mut cur = content.pick(w * 0.5, h * 0.5, gtk4::PickFlags::DEFAULT);
+        while let Some(wd) = cur {
+            if let Some(sw) = wd.downcast_ref::<gtk4::ScrolledWindow>() {
+                let adj = sw.vadjustment();
+                let top = scroll_frost_strength(adj.value(), CONTENT_HAIRLINE_RAMP_PX);
+                let below = adj.upper() - adj.value() - adj.page_size() > 0.5;
+                return (top, below);
+            }
+            if wd.as_ptr() == obj.upcast_ref::<gtk4::Widget>().as_ptr() {
+                break;
+            }
+            cur = wd.parent();
+        }
+        (0.0, false)
+    }
+
+    fn natural_height(widget: &gtk4::Widget, w: i32, max_h: i32) -> i32 {
+        if !widget.is_visible() {
+            return 0;
+        }
+        let (_, nat_h, _, _) = widget.measure(gtk4::Orientation::Vertical, w.max(1));
+        nat_h.clamp(0, max_h)
+    }
+
+    fn notify_height(last: &Cell<i32>, cb: &RefCell<Option<HeightChangedCb>>, next: i32) {
+        if last.replace(next) != next {
+            if let Some(cb) = cb.borrow().clone() {
+                glib::idle_add_local_once(move || cb(next));
+            }
+        }
+    }
+
     impl WidgetImpl for FrostedHeaderOverlay {
         fn measure(&self, orientation: gtk4::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
-            let (c_min, c_nat) = self
-                .content
-                .borrow()
-                .as_ref()
-                .map(|c| {
-                    let (mn, nt, _, _) = c.measure(orientation, for_size);
-                    (mn, nt)
-                })
-                .unwrap_or((0, 0));
+            let measure_of = |w: &Option<gtk4::Widget>| -> (i32, i32) {
+                w.as_ref()
+                    .map(|c| {
+                        let (mn, nt, _, _) = c.measure(orientation, for_size);
+                        (mn, nt)
+                    })
+                    .unwrap_or((0, 0))
+            };
+            let (c_min, c_nat) = measure_of(&self.content.borrow());
+            let (h_min, h_nat) = measure_of(&self.header.borrow());
+            let (f_min, f_nat) = measure_of(&self.footer.borrow());
 
-            if let Some(veil) = self.veil.borrow().as_ref() {
-                let _ = veil.measure(orientation, for_size);
+            for veil in [&self.veil, &self.footer_veil] {
+                if let Some(v) = veil.borrow().as_ref() {
+                    let _ = v.measure(orientation, for_size);
+                }
             }
 
-            let (h_min, h_nat) = self
-                .header
-                .borrow()
-                .as_ref()
-                .map(|h| {
-                    let (mn, nt, _, _) = h.measure(orientation, for_size);
-                    (mn, nt)
-                })
-                .unwrap_or((0, 0));
-
-            (c_min.max(h_min), c_nat.max(h_nat), -1, -1)
+            if orientation == gtk4::Orientation::Vertical {
+                // Cabecera y pie flotan sobre el contenido, pero ambos deben caber a la vez.
+                (c_min.max(h_min + f_min), c_nat.max(h_nat + f_nat), -1, -1)
+            } else {
+                (c_min.max(h_min).max(f_min), c_nat.max(h_nat).max(f_nat), -1, -1)
+            }
         }
 
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             let w = width.max(0);
             let h = height.max(0);
+            let feather = if self.uniform.get() {
+                0
+            } else {
+                self.feather_below.get().round() as i32
+            };
 
             if let Some(content) = self.content.borrow().as_ref() {
                 content.allocate(w, h, baseline, None);
@@ -252,24 +460,30 @@ mod imp {
 
             let mut header_h = 0;
             if let Some(header) = self.header.borrow().as_ref() {
-                let (_, nat_h, _, _) = header.measure(gtk4::Orientation::Vertical, w.max(1));
-                header_h = nat_h.clamp(0, h);
+                header_h = natural_height(header, w, h);
                 header.allocate(w, header_h, baseline, None);
-
-                if self.last_header_h.replace(header_h) != header_h {
-                    if let Some(cb) = self.on_header_height.borrow().clone() {
-                        glib::idle_add_local_once(move || cb(header_h));
-                    }
-                }
+                notify_height(&self.last_header_h, &self.on_header_height, header_h);
             }
 
             if let Some(veil) = self.veil.borrow().as_ref() {
-                let veil_h = if header_h > 0 {
-                    (header_h + self.feather_below.get().round() as i32).clamp(0, h)
-                } else {
-                    0
-                };
+                let veil_h = if header_h > 0 { (header_h + feather).clamp(0, h) } else { 0 };
                 veil.allocate(w, veil_h, baseline, None);
+            }
+
+            let mut footer_h = 0;
+            if let Some(footer) = self.footer.borrow().as_ref() {
+                footer_h = natural_height(footer, w, (h - header_h).max(0));
+                let t = gtk4::gsk::Transform::new()
+                    .translate(&gtk4::graphene::Point::new(0.0, (h - footer_h) as f32));
+                footer.allocate(w, footer_h, -1, Some(t));
+                notify_height(&self.last_footer_h, &self.on_footer_height, footer_h);
+            }
+
+            if let Some(veil) = self.footer_veil.borrow().as_ref() {
+                let veil_h = if footer_h > 0 { (footer_h + feather).clamp(0, h) } else { 0 };
+                let t = gtk4::gsk::Transform::new()
+                    .translate(&gtk4::graphene::Point::new(0.0, (h - veil_h) as f32));
+                veil.allocate(w, veil_h, -1, Some(t));
             }
         }
 
@@ -281,134 +495,80 @@ mod imp {
                 return;
             }
 
-            let content_opt = self.content.borrow().clone();
-            let veil_opt = self.veil.borrow().clone();
-            let header_opt = self.header.borrow().clone();
-            let header_h = header_opt
-                .as_ref()
-                .filter(|hw| hw.is_visible())
-                .map(|hw| hw.height() as f32)
-                .unwrap_or(0.0);
+            let visible_height = |slot: &RefCell<Option<gtk4::Widget>>| {
+                slot.borrow()
+                    .as_ref()
+                    .filter(|wd| wd.is_visible())
+                    .map(|wd| wd.height() as f32)
+                    .unwrap_or(0.0)
+            };
+            let header_h = visible_height(&self.header);
+            let footer_h = visible_height(&self.footer);
 
             let max_r = self.max_blur_radius.get();
             let strength = self.effect_strength.get().clamp(0.0, 1.0);
             let reduce = crate::config::load_reduce_transparency();
-            let band = if !reduce && max_r > 0.5 && strength > 0.001 {
-                compute_progressive_blur_band(header_h, self.feather_below.get(), h)
-            } else {
-                None
-            };
+            let uniform = self.uniform.get();
+            let feather = if uniform { 0.0 } else { self.feather_below.get() };
+            let effects_on = !reduce && max_r > 0.5;
 
-            if let Some(ref content) = content_opt {
-                if let Some(band) = band {
+            let top = (effects_on && strength > 0.001)
+                .then(|| compute_progressive_blur_band(header_h, feather, h))
+                .flatten()
+                .map(|band| EdgeBand { top: true, band });
+            // El pie siempre está activo: el contenido llega hasta él en reposo.
+            let bottom = effects_on
+                .then(|| compute_progressive_blur_band(footer_h, feather, h))
+                .flatten()
+                .filter(|b| b.band_h + top.as_ref().map_or(0.0, |t| t.band.band_h) <= h)
+                .map(|band| EdgeBand { top: false, band });
+
+            let has_backdrops = effects_on && !self.backdrops.borrow().is_empty();
+            let mut backdrop_source: Option<gtk4::gsk::RenderNode> = None;
+            if let Some(content) = self.content.borrow().clone() {
+                if top.is_none() && bottom.is_none() && !has_backdrops {
+                    obj.snapshot_child(&content, snapshot);
+                } else if top.is_none() && bottom.is_none() {
                     let content_snap = gtk4::Snapshot::new();
-                    obj.snapshot_child(content, &content_snap);
-                    if let Some(content_node) = content_snap.to_node() {
-                        let band_h = band.band_h;
-                        let effective_max_r = max_r * (0.35 + 0.65 * strength);
-                        let [r_light, r_mid, r_deep] = progressive_blur_radii(effective_max_r);
-                        let (s0, s1, s2) = (band.s0, band.s1, band.s2);
-
-                        // 1. Parte inferior [band_h .. h]: 100% nítido (ruta rápida)
-                        if h > band_h {
-                            snapshot.push_clip(&gtk4::graphene::Rect::new(
-                                0.0,
-                                band_h,
-                                w,
-                                h - band_h,
-                            ));
-                            snapshot.append_node(&content_node);
-                            snapshot.pop();
-                        }
-
-                        // En transición (0 < strength < 1), conservar el contenido nítido base
-                        // debajo de la banda desenfocada para un fundido completamente suave.
-                        let fading = strength < 0.999;
-                        if fading {
-                            snapshot.push_clip(&gtk4::graphene::Rect::new(0.0, 0.0, w, band_h));
-                            snapshot.append_node(&content_node);
-                            snapshot.pop();
-                            snapshot.push_opacity(strength as f64);
-                        }
-
-                        // 2. Desenfoque lineal progresivo en 4 niveles (menor -> mayor hacia y = 0)
-                        let sharp_stops = [
-                            gtk4::gsk::ColorStop::new(0.0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                            gtk4::gsk::ColorStop::new(s1, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                            gtk4::gsk::ColorStop::new(s2, gdk::RGBA::new(1.0, 1.0, 1.0, 0.55)),
-                            gtk4::gsk::ColorStop::new(1.0, gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)),
-                        ];
-                        append_masked_blur_stage(
-                            snapshot,
-                            &content_node,
-                            w,
-                            h,
-                            band_h,
-                            0.0,
-                            &sharp_stops,
-                        );
-
-                        let light_stops = [
-                            gtk4::gsk::ColorStop::new(0.0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                            gtk4::gsk::ColorStop::new(s0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                            gtk4::gsk::ColorStop::new(s1, gdk::RGBA::new(1.0, 1.0, 1.0, 0.60)),
-                            gtk4::gsk::ColorStop::new(s2, gdk::RGBA::new(1.0, 1.0, 1.0, 0.92)),
-                            gtk4::gsk::ColorStop::new(1.0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                        ];
-                        append_masked_blur_stage(
-                            snapshot,
-                            &content_node,
-                            w,
-                            h,
-                            band_h,
-                            r_light,
-                            &light_stops,
-                        );
-
-                        let mid_stops = [
-                            gtk4::gsk::ColorStop::new(0.0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.25)),
-                            gtk4::gsk::ColorStop::new(s0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.65)),
-                            gtk4::gsk::ColorStop::new(s1, gdk::RGBA::new(1.0, 1.0, 1.0, 0.95)),
-                            gtk4::gsk::ColorStop::new(s2, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                            gtk4::gsk::ColorStop::new(1.0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                        ];
-                        append_masked_blur_stage(
-                            snapshot,
-                            &content_node,
-                            w,
-                            h,
-                            band_h,
-                            r_mid,
-                            &mid_stops,
-                        );
-
-                        let deep_stops = [
-                            gtk4::gsk::ColorStop::new(0.0, gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)),
-                            gtk4::gsk::ColorStop::new(s0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.96)),
-                            gtk4::gsk::ColorStop::new(s1, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                            gtk4::gsk::ColorStop::new(1.0, gdk::RGBA::new(1.0, 1.0, 1.0, 0.0)),
-                        ];
-                        append_masked_blur_stage(
-                            snapshot,
-                            &content_node,
-                            w,
-                            h,
-                            band_h,
-                            r_deep,
-                            &deep_stops,
-                        );
-
-                        if fading {
-                            snapshot.pop();
-                        }
+                    obj.snapshot_child(&content, &content_snap);
+                    if let Some(node) = content_snap.to_node() {
+                        snapshot.append_node(&node);
+                        backdrop_source = Some(node);
                     }
                 } else {
-                    obj.snapshot_child(content, snapshot);
+                    let content_snap = gtk4::Snapshot::new();
+                    obj.snapshot_child(&content, &content_snap);
+                    if let Some(node) = content_snap.to_node() {
+                        if has_backdrops {
+                            backdrop_source = Some(node.clone());
+                        }
+                        // Zona central 100% nítida (ruta rápida).
+                        let y0 = top.as_ref().map_or(0.0, |t| t.band.band_h);
+                        let y1 = h - bottom.as_ref().map_or(0.0, |b| b.band.band_h);
+                        if y1 > y0 {
+                            snapshot.push_clip(&gtk4::graphene::Rect::new(0.0, y0, w, y1 - y0));
+                            snapshot.append_node(&node);
+                            snapshot.pop();
+                        }
+                        if uniform {
+                            let r = (max_r * UNIFORM_BLUR_FACTOR).max(2.0);
+                            for edge in top.iter().chain(bottom.iter()) {
+                                append_uniform_band(snapshot, &node, edge, w, h, r);
+                            }
+                        } else {
+                            if let Some(ref edge) = top {
+                                append_progressive_band(snapshot, &node, edge, w, h, max_r, strength);
+                            }
+                            if let Some(ref edge) = bottom {
+                                append_progressive_band(snapshot, &node, edge, w, h, max_r, 1.0);
+                            }
+                        }
+                    }
                 }
             }
 
-            // 3. Fondo lineal de transparencia (abajo) a opacidad (arriba) en el color del tema activo
-            if let Some(ref veil) = veil_opt {
+            // Velos lineales de transparencia (interior) a opacidad (borde) en el color del tema.
+            if let Some(veil) = self.veil.borrow().as_ref() {
                 if header_h > 1.0 && strength > 0.001 {
                     if strength < 0.999 {
                         snapshot.push_opacity(strength as f64);
@@ -419,9 +579,86 @@ mod imp {
                     }
                 }
             }
+            if let Some(veil) = self.footer_veil.borrow().as_ref() {
+                if footer_h > 1.0 {
+                    obj.snapshot_child(veil, snapshot);
+                }
+            }
 
-            if let Some(ref header) = header_opt {
+            // Fondo esmerilado propio de ciertos controles de la cabecera (p. ej. el buscador de
+            // la barra lateral): desenfoque parejo del contenido que pasa justo por debajo.
+            if let Some(ref node) = backdrop_source {
+                // Desenfoque fuerte + velo denso en el color del tema: el texto que pasa por
+                // debajo no debe poder leerse. El velo aparece con el scroll (en reposo no hay
+                // nada debajo y el control conserva su aspecto normal).
+                let r_blur = max_r.max(2.0);
+                let fg = obj.color();
+                let dark = fg.red() * 0.299 + fg.green() * 0.587 + fg.blue() * 0.114 > 0.5;
+                let veil = if dark {
+                    gdk::RGBA::new(0.15, 0.15, 0.17, BACKDROP_VEIL_ALPHA * strength)
+                } else {
+                    gdk::RGBA::new(0.97, 0.97, 0.98, BACKDROP_VEIL_ALPHA * strength)
+                };
+                for (weak, radius) in self.backdrops.borrow().iter() {
+                    let Some(wd) = weak.upgrade() else { continue };
+                    if !wd.is_visible() || !wd.is_mapped() {
+                        continue;
+                    }
+                    let Some(rect) = wd.compute_bounds(&*obj) else { continue };
+                    if rect.width() < 1.0 || rect.height() < 1.0 {
+                        continue;
+                    }
+                    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
+                    let corner = gtk4::graphene::Size::new(r, r);
+                    let rounded =
+                        gtk4::gsk::RoundedRect::new(rect, corner, corner, corner, corner);
+                    let pad = r_blur * 2.2;
+                    let src = gtk4::graphene::Rect::new(
+                        rect.x() - pad,
+                        rect.y() - pad,
+                        rect.width() + pad * 2.0,
+                        rect.height() + pad * 2.0,
+                    );
+                    snapshot.push_rounded_clip(&rounded);
+                    snapshot.push_blur(r_blur as f64);
+                    snapshot.push_clip(&src);
+                    snapshot.append_node(node);
+                    snapshot.pop();
+                    snapshot.pop();
+                    if veil.alpha() > 0.001 {
+                        snapshot.append_color(&veil, &rect);
+                    }
+                    snapshot.pop();
+                }
+            }
+
+            // Filetes de separación finos (cabecera abajo, pie arriba), como en Finder.
+            // Sólo aparecen cuando hay contenido desplazado por debajo de cada borde.
+            if self.hairlines.get() {
+                if let Some(content) = self.content.borrow().as_ref() {
+                    let (top_k, below) = content_scroll_edges(&obj, content);
+                    let fg = obj.color();
+                    let line = |a: f32| gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), a);
+                    if header_h > 1.0 && top_k > 0.001 {
+                        snapshot.append_color(
+                            &line(HAIRLINE_ALPHA * top_k),
+                            &gtk4::graphene::Rect::new(0.0, header_h, w, 1.0),
+                        );
+                    }
+                    if footer_h > 1.0 && below {
+                        snapshot.append_color(
+                            &line(HAIRLINE_ALPHA),
+                            &gtk4::graphene::Rect::new(0.0, h - footer_h - 1.0, w, 1.0),
+                        );
+                    }
+                }
+            }
+
+            if let Some(header) = self.header.borrow().as_ref() {
                 obj.snapshot_child(header, snapshot);
+            }
+            if let Some(footer) = self.footer.borrow().as_ref() {
+                obj.snapshot_child(footer, snapshot);
             }
         }
     }
@@ -518,6 +755,79 @@ impl FrostedHeaderOverlay {
             let sync = sync_notify.clone();
             adj.connect_value_changed(move |a| sync(a));
         });
+    }
+
+    /// Da a `widget` (un control dentro de la cabecera, como un buscador) un fondo esmerilado propio:
+    /// el contenido que se desplaza por debajo se ve desenfocado dentro de sus límites, recortado
+    /// con esquinas de radio `corner_radius`. El control dibuja encima su relleno translúcido.
+    pub fn add_backdrop(&self, widget: &impl IsA<gtk4::Widget>, corner_radius: f32) {
+        self.imp()
+            .backdrops
+            .borrow_mut()
+            .push((widget.upcast_ref::<gtk4::Widget>().downgrade(), corner_radius.max(0.0)));
+        self.queue_draw();
+    }
+
+    /// Añade un pie flotante (barra de estado, ruta…) anclado abajo: el contenido se desplaza por
+    /// debajo con el mismo desenfoque progresivo y velo, en espejo respecto a la cabecera.
+    pub fn set_footer(&self, footer: &impl IsA<gtk4::Widget>) {
+        let imp = self.imp();
+        if let Some(old) = imp.footer.borrow_mut().take() {
+            old.unparent();
+        }
+        if imp.footer_veil.borrow().is_none() {
+            let veil = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+            veil.set_can_target(false);
+            veil.add_css_class("malus-frosted-header-veil");
+            veil.add_css_class("malus-frosted-footer-veil-content");
+            if imp.uniform.get() {
+                veil.add_css_class("malus-frosted-veil-uniform");
+            }
+            // Insertar el velo justo antes de la cabecera para respetar el orden de pintado.
+            let before = imp.header.borrow().clone();
+            veil.insert_before(self, before.as_ref());
+            *imp.footer_veil.borrow_mut() = Some(veil);
+        }
+        let f = footer.clone().upcast::<gtk4::Widget>();
+        f.set_parent(self);
+        *imp.footer.borrow_mut() = Some(f);
+        self.queue_resize();
+    }
+
+    /// Cambia de desenfoque lineal progresivo a desenfoque **parejo** con velo uniforme y borde
+    /// recto (barra de herramientas y barra de estado de Finder en macOS Tahoe).
+    pub fn set_uniform(&self, enabled: bool) {
+        let imp = self.imp();
+        imp.uniform.set(enabled);
+        for veil in [&imp.veil, &imp.footer_veil] {
+            if let Some(v) = veil.borrow().as_ref() {
+                if enabled {
+                    v.add_css_class("malus-frosted-veil-uniform");
+                } else {
+                    v.remove_css_class("malus-frosted-veil-uniform");
+                }
+            }
+        }
+        self.queue_resize();
+    }
+
+    /// Dibuja filetes de 1 px bajo la cabecera y sobre el pie (separadores estilo Finder) cuando
+    /// hay contenido desplazado por debajo de cada uno.
+    pub fn set_hairlines(&self, enabled: bool) {
+        self.imp().hairlines.set(enabled);
+        self.queue_draw();
+    }
+
+    /// Registra un callback invocado cuando cambia la altura asignada al pie flotante
+    /// (útil para sincronizar el margen inferior del contenido desplazable).
+    pub fn connect_footer_height_changed<F: Fn(i32) + 'static>(&self, cb: F) {
+        let imp = self.imp();
+        let cb: Rc<dyn Fn(i32)> = Rc::new(cb);
+        *imp.on_footer_height.borrow_mut() = Some(cb.clone());
+        let cur = imp.last_footer_h.get();
+        if cur > 0 {
+            glib::idle_add_local_once(move || cb(cur));
+        }
     }
 
     /// Registra un callback invocado cuando cambia la altura asignada a la cabecera flotante

@@ -498,6 +498,10 @@ pub fn content_subsection_tint_background_image_css(enabled: bool) -> &'static s
     }
 }
 
+/// Ancho (px lógicos) de la barra lateral esmerilada de Branches y Ajustes. El compositor
+/// desenfoca y aplica el reflejo de cristal exactamente sobre esta franja.
+pub const GLASS_SIDEBAR_WIDTH: i32 = 212;
+
 /// Degradado CSS (`background-image`) para paneles de contenido con barra lateral flotante de ancho `sidebar_px`:
 /// mantiene `[0..sidebar_px]` transparente y pinta `[sidebar_px..100%]` con `@view_bg_color` (y un tinte suave opcional).
 pub fn content_pane_split_background_image_css(sidebar_px: u32, enabled: bool) -> String {

@@ -15,10 +15,14 @@ pub mod folder_icon;
 pub mod frosted_header;
 pub mod i18n;
 #[cfg(feature = "gtk-ui")]
+pub mod glass_pill;
+#[cfg(feature = "gtk-ui")]
 pub mod icon_selection;
 pub mod ipc;
 #[cfg(feature = "gtk-ui")]
 pub mod live_text;
+#[cfg(feature = "gtk-ui")]
+pub mod quicklook_zoom;
 pub mod logging;
 #[cfg(feature = "gtk-ui")]
 pub mod mac_switch;

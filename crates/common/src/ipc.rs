@@ -48,6 +48,34 @@ pub struct AppSwitcherItem {
     pub is_minimized: bool,
 }
 
+/// Sistema de coordenadas del rectángulo de origen del zoom de Quick Look.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum QuickLookZoomSpace {
+    /// Coordenadas de superficie de la capa de iconos del escritorio (`malus-desktop-icons`).
+    DesktopIcons,
+    /// Coordenadas de superficie de la ventana (no Quick Look) más al frente del proceso `pid`.
+    ClientWindow,
+}
+
+/// Rectángulo (en píxeles lógicos) del icono desde el que Quick Look se amplía y al que vuelve.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct QuickLookZoomSource {
+    pub space: QuickLookZoomSpace,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Fase de la animación de zoom de Quick Look que dibuja el compositor.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum QuickLookZoomPhase {
+    /// La próxima ventana de Quick Look del proceso `pid` se abrirá ampliándose desde `source`.
+    Open,
+    /// La ventana de Quick Look del proceso `pid` se encoge hacia `source` y luego se oculta.
+    Close,
+}
+
 /// Mensajes IPC transmitidos por Unix Domain Socket entre el compositor y los clientes shell
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum IpcMessage {
@@ -291,6 +319,25 @@ pub enum IpcMessage {
     },
     /// Notificación de cambio de idioma activo del entorno (`"system"`, `"es"`, `"en"`)
     LanguageChanged { language: String },
+    /// Animación de zoom de apertura/cierre de Quick Look (estilo macOS) dibujada por el compositor.
+    /// `pid` es el proceso dueño de la ventana de Quick Look. En el cierre, si `source` falta y
+    /// `use_origin` es verdadero, vuelve al icono desde el que se abrió.
+    QuickLookZoom {
+        phase: QuickLookZoomPhase,
+        pid: u32,
+        #[serde(default)]
+        source: Option<QuickLookZoomSource>,
+        #[serde(default)]
+        use_origin: bool,
+    },
+    /// El próximo popup del proceso `pid` es un popover con flecha superior (estilo Finder): el
+    /// compositor desenfoca, sombrea y recorta en squircle (radio `radius`) solo su cuerpo, que
+    /// empieza `arrow_height` px lógicos por debajo del borde superior; la flecha la dibuja el cliente.
+    PopupArrow {
+        pid: u32,
+        arrow_height: f64,
+        radius: f64,
+    },
     /// Acción enviada desde la barra de menús superior hacia la ventana activa de Branches
     BranchesMenuAction {
         action: String,
