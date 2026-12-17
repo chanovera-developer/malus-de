@@ -294,6 +294,10 @@ impl MalusLinkView {
         self.root.set_margin_top(inset.max(0));
     }
 
+    pub fn set_bottom_inset(&self, inset: i32) {
+        self.root.set_margin_bottom(inset.max(0));
+    }
+
     pub fn set_sidebar_inset(&self, inset: i32) {
         self.root.set_margin_start(inset.max(0));
     }

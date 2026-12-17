@@ -121,6 +121,47 @@ pub fn quicklook_close_anim_state(
     (scale, opacity, offset_y)
 }
 
+/// `app_id` con el que el compositor identifica las ventanas de Quick Look (desenfoque completo).
+pub const QUICKLOOK_APP_ID: &str = "dev.malus.Branches.QuickLook";
+
+/// Asigna un `app_id` propio a una ventana concreta en Wayland. GTK4 usa el id de la aplicación
+/// para todas sus ventanas; GDK (≥ 4.10) permite cambiarlo por ventana con
+/// `gdk_wayland_toplevel_set_application_id`, que llamamos directamente desde `libgtk-4`.
+fn set_wayland_app_id_on_realize(win: &Window, app_id: &'static str) {
+    use gtk4::glib::translate::ToGlibPtr;
+    extern "C" {
+        fn gdk_wayland_toplevel_set_application_id(
+            toplevel: *mut gtk4::gdk::ffi::GdkToplevel,
+            application_id: *const std::ffi::c_char,
+        ) -> gtk4::glib::ffi::gboolean;
+    }
+    let apply = move |w: &Window| {
+        let Some(surface) = w.surface() else { return };
+        // Sólo en Wayland: en otros backends la función no aplica a este tipo de superficie.
+        if surface.type_().name() != "GdkWaylandToplevel" {
+            return;
+        }
+        let Ok(id) = std::ffi::CString::new(app_id) else { return };
+        let toplevel: *mut gtk4::gdk::ffi::GdkSurface = surface.to_glib_none().0;
+        unsafe {
+            gdk_wayland_toplevel_set_application_id(toplevel.cast(), id.as_ptr());
+        }
+    };
+    // `GtkApplication` vuelve a escribir el id de la aplicación al registrar la ventana, después
+    // de `realize`. Lo reaplicamos al mapear (GDK lo envía entonces como `xdg_toplevel.set_app_id`)
+    // y en el siguiente ciclo, para quedar siempre por encima del valor de la aplicación.
+    win.connect_realize(move |w| apply(w));
+    win.connect_map(move |w| {
+        apply(w);
+        let weak = w.downgrade();
+        glib::idle_add_local_once(move || {
+            if let Some(w) = weak.upgrade() {
+                apply(&w);
+            }
+        });
+    });
+}
+
 pub fn quicklook_card_squircle_radius() -> f64 {
     malus_de_common::config::DisplaysConfig::current_window_corner_radius()
 }
@@ -637,6 +678,16 @@ mod squircle_card {
             obj
         }
 
+        /// Deja la tarjeta en su estado final sin animar (el compositor anima la ventana entera).
+        pub fn settle(&self) {
+            let imp = self.imp();
+            imp.anim_gen.set(imp.anim_gen.get().wrapping_add(1));
+            imp.anim_scale.set(1.0);
+            imp.anim_opacity.set(1.0);
+            imp.anim_offset_y.set(0.0);
+            self.queue_draw();
+        }
+
         pub fn animate_open(&self) {
             let imp = self.imp();
             let gen = imp.anim_gen.get().wrapping_add(1);
@@ -1099,7 +1150,15 @@ pub struct QuickLook {
     page_step_cb: Rc<RefCell<Option<PageStepCallback>>>,
     preview_gen: Rc<Cell<u64>>,
     cache: Arc<Mutex<PreviewCache>>,
+    /// El compositor anima la ventana (zoom desde/hacia el icono, estilo macOS).
+    compositor_zoom: Cell<bool>,
+    /// Rectángulo del icono de un elemento en la ventana de Branches que abrió Quick Look.
+    zoom_source: RefCell<Option<ZoomSourceProvider>>,
 }
+
+/// Devuelve el rectángulo del icono de un elemento (coordenadas de superficie de la ventana que
+/// abrió Quick Look), o `None` si no está visible.
+pub type ZoomSourceProvider = Rc<dyn Fn(&FileItem) -> Option<(f64, f64, f64, f64)>>;
 
 impl QuickLook {
     pub fn new() -> Rc<Self> {
@@ -1127,7 +1186,23 @@ impl QuickLook {
             page_step_cb: Rc::new(RefCell::new(None)),
             preview_gen: Rc::new(Cell::new(0)),
             cache: Arc::new(Mutex::new(PreviewCache::new(24))),
+            compositor_zoom: Cell::new(false),
+            zoom_source: RefCell::new(None),
         })
+    }
+
+    /// Indica cómo localizar el icono de cada elemento para el zoom de apertura y cierre.
+    pub fn set_zoom_source_provider(&self, provider: Option<ZoomSourceProvider>) {
+        *self.zoom_source.borrow_mut() = provider;
+    }
+
+    fn zoom_source_rect(&self, item: &FileItem) -> Option<(f64, f64, f64, f64)> {
+        let provider = self.zoom_source.borrow().clone()?;
+        provider(item)
+    }
+
+    fn current_item(&self) -> Option<FileItem> {
+        self.items_list.borrow().get(self.current_index.get()).cloned()
     }
 
     pub fn is_open(&self) -> bool {
@@ -1159,8 +1234,21 @@ impl QuickLook {
             card.add_css_class("ql-closing");
         }
 
+        // Ventana propia: el compositor la encoge hacia el icono del elemento actual (o hacia el
+        // icono desde el que se abrió, si la abrió el escritorio) y la ventana se destruye al final.
+        let zoomed_close = has_window && self.compositor_zoom.get() && {
+            use malus_de_common::ipc::QuickLookZoomSpace;
+            let has_provider = self.zoom_source.borrow().is_some();
+            let rect = self.current_item().and_then(|it| self.zoom_source_rect(&it));
+            malus_de_common::quicklook_zoom::notify_close(
+                QuickLookZoomSpace::ClientWindow,
+                rect,
+                !has_provider,
+            )
+        };
+
         let anim_card_opt = self.anim_card.borrow().clone();
-        if let Some(anim_card) = anim_card_opt {
+        if let (Some(anim_card), false) = (anim_card_opt, zoomed_close) {
             let self_tick = self.clone();
             anim_card.animate_close(move || {
                 if self_tick.anim_gen.get() != next_gen {
@@ -1170,9 +1258,15 @@ impl QuickLook {
             });
         }
 
-        // Respaldo de seguridad por si el frame clock no dispara (ventana oculta/minimizada)
+        // Fin del zoom del compositor, o respaldo por si el frame clock no dispara
+        // (ventana oculta/minimizada).
+        let finish_ms = if zoomed_close {
+            malus_de_common::quicklook_zoom::QUICKLOOK_ZOOM_CLOSE_MS + 40
+        } else {
+            260
+        };
         let self_c = self.clone();
-        glib::timeout_add_local_once(Duration::from_millis(260), move || {
+        glib::timeout_add_local_once(Duration::from_millis(finish_ms), move || {
             if self_c.anim_gen.get() != next_gen {
                 return;
             }
@@ -1533,7 +1627,55 @@ impl QuickLook {
         false
     }
 
+    /// Abre Quick Look como ventana flotante propia desde una ventana de Branches, igual que el
+    /// Quick Look del escritorio: el compositor la reconoce por su `app_id` y le aplica el
+    /// desenfoque de fondo en GPU (fondo de pantalla y ventanas de detrás), el squircle y la sombra.
+    pub fn toggle_window(
+        self: &Rc<Self>,
+        app: &Application,
+        item: Option<FileItem>,
+        items: Vec<FileItem>,
+    ) {
+        if self.is_open() {
+            self.close();
+            return;
+        }
+        if self.closing.get() {
+            let next_gen = self.anim_gen.get().wrapping_add(1);
+            self.anim_gen.set(next_gen);
+            self.finish_close_immediately();
+        }
+        let Some(item) = item else { return };
+        if try_external_preview_dbus(&item.path, &items) {
+            return;
+        }
+        let idx = items.iter().position(|it| it.path == item.path).unwrap_or(0);
+        let list = if items.is_empty() { vec![item.clone()] } else { items };
+        let rect = self.zoom_source_rect(&item);
+        self.compositor_zoom.set(malus_de_common::quicklook_zoom::notify_open(
+            std::process::id(),
+            malus_de_common::ipc::QuickLookZoomSpace::ClientWindow,
+            rect,
+        ));
+        self.show_window(app, &item, list, idx);
+        self.prefetch_neighbors();
+    }
+
     pub fn show_standalone(self: &Rc<Self>, app: &Application, item: &FileItem) {
+        // Quien lanza `malus-de-branches -q` (el escritorio) ya anunció el icono de origen al
+        // compositor con el PID de este proceso.
+        self.compositor_zoom
+            .set(malus_de_common::ipc::ipc_socket_path().exists());
+        self.show_window(app, item, vec![item.clone()], 0);
+    }
+
+    fn show_window(
+        self: &Rc<Self>,
+        app: &Application,
+        item: &FileItem,
+        items: Vec<FileItem>,
+        index: usize,
+    ) {
         let started = Instant::now();
         let initial_sizing = initial_content_sizing_for_item(item);
         let (max_w, max_h) = primary_monitor_work_bounds();
@@ -1548,8 +1690,11 @@ impl QuickLook {
             .decorated(false)
             .css_classes(["branches-quicklook-window"])
             .build();
-        *self.items_list.borrow_mut() = vec![item.clone()];
-        self.current_index.set(0);
+        // Mismo `app_id` que el proceso `malus-de-branches -q`, aunque esta ventana viva dentro
+        // del proceso principal de Branches (todas sus ventanas comparten el `app_id` de la app).
+        set_wayland_app_id_on_realize(&win, QUICKLOOK_APP_ID);
+        *self.items_list.borrow_mut() = items;
+        self.current_index.set(index);
         self.expanded.set(false);
         self.content_sizing.set(initial_sizing);
 
@@ -1675,7 +1820,11 @@ impl QuickLook {
 
     fn trigger_macos_enter_animation(&self, card: &GtkBox, backdrop: Option<&GtkBox>) {
         if let Some(anim_card) = self.anim_card.borrow().clone() {
-            anim_card.animate_open();
+            if self.window.borrow().is_some() && self.compositor_zoom.get() {
+                anim_card.settle();
+            } else {
+                anim_card.animate_open();
+            }
         }
         let bd_opt = backdrop.cloned();
         card.add_tick_callback(move |widget, _| {

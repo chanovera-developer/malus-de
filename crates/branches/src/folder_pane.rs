@@ -789,6 +789,18 @@ impl FolderPane {
         self.malus_link_view.set_top_inset(next);
     }
 
+    /// Margen inferior para que el contenido pueda desplazarse por debajo del pie translúcido
+    /// (barra de estado / ruta) sin que el último elemento quede tapado.
+    pub fn set_bottom_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        self.icon_view.set_bottom_inset(next);
+        self.list_view.set_bottom_inset(next);
+        self.column_view.set_bottom_inset(next);
+        self.gallery_view.set_bottom_inset(next);
+        self.all_tags_scroll.set_margin_bottom(next);
+        self.malus_link_view.set_bottom_inset(next);
+    }
+
     /// Ajusta el desplazamiento izquierdo del contenido bajo la barra lateral translúcida
     /// para que los archivos puedan desplazarse horizontalmente detrás del vidrio esmerilado.
     pub fn set_sidebar_inset(&self, inset: i32) {
@@ -1529,6 +1541,16 @@ impl FolderPane {
             "gallery" => self.gallery_view.get_selected_item_and_widget(),
             _ => None,
         }
+    }
+
+    /// Rectángulo del icono de `item` (coordenadas de superficie de la ventana) si es el elemento
+    /// seleccionado y está visible: origen y destino del zoom de Quick Look.
+    pub fn quick_look_source_rect(&self, item: &FileItem) -> Option<(f64, f64, f64, f64)> {
+        let (selected, widget) = self.get_selected_item_and_widget()?;
+        if selected.path != item.path {
+            return None;
+        }
+        malus_de_common::quicklook_zoom::source_rect_for_widget(&widget)
     }
 
     pub fn get_selected_item(&self) -> Option<FileItem> {

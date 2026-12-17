@@ -4,6 +4,8 @@ mod db;
 mod file_manager_dbus;
 mod folder_pane;
 mod fs_backend;
+mod finder_popover;
+mod glass_pill;
 mod info_window;
 mod job_ui;
 mod jobs;
@@ -501,7 +503,10 @@ pub(crate) fn apply_branches_liquid_glass_opacity(opacity: f64) {
     );
     let content_tinted = malus_de_common::config::load_tint_content_pane();
     let content_split_bg =
-        malus_de_common::config::content_pane_split_background_image_css(210, content_tinted);
+        malus_de_common::config::content_pane_split_background_image_css(
+            malus_de_common::config::GLASS_SIDEBAR_WIDTH as u32,
+            content_tinted,
+        );
     let content_flat_tint =
         malus_de_common::config::content_pane_tint_background_image_css(content_tinted);
     let subsec_tint =
@@ -540,7 +545,24 @@ pub(crate) fn apply_branches_liquid_glass_opacity(opacity: f64) {
          popover.menu > contents, \
          popover.background > contents {{ \
              background-color: alpha(@window_bg_color, {pop_a:.3}); \
-         }}"
+         }} \
+         window.branches-window popover.branches-finder-popover > contents, \
+         popover.branches-finder-popover > contents {{ \
+             background-color: transparent; \
+         }} \
+         window.branches-window popover.branches-finder-popover .branches-finder-popover-body {{ \
+             background-color: transparent; \
+         }} \
+         .branches-terminal-drawer {{ \
+             background-color: {terminal_bg}; \
+         }}",
+        // Terminal esmerilada: los archivos se ven desenfocados por detrás (velo + blur del pie
+        // flotante). Con «Reducir transparencia» vuelve a ser opaca.
+        terminal_bg = if malus_de_common::config::load_reduce_transparency() {
+            "@view_bg_color"
+        } else {
+            "transparent"
+        },
     );
     BRANCHES_GLASS_PROVIDER.with(|cell| {
         if let Some(provider) = cell.borrow().as_ref() {
@@ -759,20 +781,23 @@ mod tests {
         assert!(selected_row_block.contains("color: @accent_bg_color;"));
         assert!(selected_row_block.contains("alpha(@accent_bg_color, 0.28)"));
 
-        // Contenedores squircle afilados en barra superior con altura uniforme + input 999px
+        // Cápsulas de cristal: el fondo squircle concéntrico lo dibuja `GlassPill` en Cairo,
+        // el CSS sólo fija el margen interior (4 px) que define el radio del resaltado.
         let pill_block = css
             .split(".branches-toolbar-pill {")
             .nth(1)
             .and_then(|s| s.split('}').next())
             .expect("Debe existir .branches-toolbar-pill");
-        assert!(pill_block.contains("border-radius: 8px;"));
+        assert!(pill_block.contains("background: none;"));
+        assert!(pill_block.contains("padding: 4px;"));
 
         let search_btn_block = css
             .split("button.branches-search-btn {")
             .nth(1)
             .and_then(|s| s.split('}').next())
             .expect("Debe existir button.branches-search-btn");
-        assert!(search_btn_block.contains("border-radius: 8px;"));
+        assert!(search_btn_block.contains("background: transparent;"));
+        assert!(search_btn_block.contains("border: none;"));
 
         assert!(css.contains(".branches-search-shell"));
         let search_entry_block = css
@@ -792,8 +817,8 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split('}').next())
             .expect("Debe existir button.branches-nav-btn");
-        assert!(nav_btn_block.contains("min-height: 26px;"));
-        assert!(nav_btn_block.contains("min-width: 26px;"));
+        assert!(nav_btn_block.contains("min-height: 29px;"));
+        assert!(nav_btn_block.contains("min-width: 32px;"));
         assert_eq!(nav_btn_block.contains("padding: 0;"), true);
 
         assert!(css.contains(".branches-quicklook-backdrop"));

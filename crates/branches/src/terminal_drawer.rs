@@ -1152,9 +1152,13 @@ fn draw_terminal_canvas(
     rt_cell: &Rc<RefCell<TerminalRuntime>>,
 ) {
     let is_dark = libadwaita::StyleManager::default().is_dark();
-    let (bg_r, bg_g, bg_b) = resolve_color_rgb(TermColor::DefaultBg, is_dark);
-    cr.set_source_rgb(bg_r, bg_g, bg_b);
-    let _ = cr.paint();
+    // Fondo esmerilado: sin relleno propio, se ve el desenfoque + velo del pie flotante.
+    // Con «Reducir transparencia» se pinta el fondo opaco del tema de la terminal.
+    if crate::BRANCHES_REDUCE_TRANSPARENCY.load(std::sync::atomic::Ordering::Relaxed) {
+        let (bg_r, bg_g, bg_b) = resolve_color_rgb(TermColor::DefaultBg, is_dark);
+        cr.set_source_rgb(bg_r, bg_g, bg_b);
+        let _ = cr.paint();
+    }
 
     let pango_ctx = area.pango_context();
     let mut font_desc = pango::FontDescription::from_string(

@@ -24,12 +24,15 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
-const BRANCHES_SIDEBAR_WIDTH: i32 = 210;
-const BRANCHES_SEARCH_HEIGHT: i32 = 32;
-const BRANCHES_SEARCH_COLLAPSED_WIDTH: i32 = 32;
+const BRANCHES_SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
+/// Tamaño de los iconos de la barra de herramientas. Los simbólicos de Adwaita dejan margen en su
+/// caja: a 18 px el trazo visible mide ~16 px, como los iconos de Finder (15–18 pt).
+const TOOLBAR_ICON_PX: i32 = 18;
+/// Cápsula de Finder: 37 pt de alto (botón de 29 + 4 de margen interior por lado).
+const BRANCHES_SEARCH_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
+const BRANCHES_SEARCH_COLLAPSED_WIDTH: i32 = 37;
 const BRANCHES_SEARCH_EXPANDED_WIDTH: i32 = 196;
 const BRANCHES_SEARCH_ANIM_MS: f64 = 180.0;
-const BRANCHES_SEARCH_SQUIRCLE_RADIUS: f64 = 16.0;
 const SEARCH_SQUIRCLE_EXPONENT: f64 = 4.2;
 const SEARCH_SQUIRCLE_SEGMENTS: usize = 20;
 
@@ -519,46 +522,19 @@ fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
         }
         let is_dark = libadwaita::StyleManager::default().is_dark();
         let focused = focus_state.contains_focus();
-
+        // Mismo cristal y radio concéntrico que las cápsulas de la barra de herramientas.
+        let radius = crate::glass_pill::toolbar_pill_radius(h);
         if cr.save().is_ok() {
-            squircle_path(cr, w, h, BRANCHES_SEARCH_SQUIRCLE_RADIUS);
+            squircle_path(cr, w, h, radius);
             if is_dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, if focused { 0.11 } else { 0.08 });
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
             } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, if focused { 0.075 } else { 0.055 });
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.94);
             }
             let _ = cr.fill();
             let _ = cr.restore();
         }
-
-        if cr.save().is_ok() {
-            let inset = 0.75;
-            cr.translate(inset, inset);
-            squircle_path(
-                cr,
-                (w - inset * 2.0).max(1.0),
-                (h - inset * 2.0).max(1.0),
-                (BRANCHES_SEARCH_SQUIRCLE_RADIUS - inset).max(2.0),
-            );
-            if focused {
-                let (red, green, blue) = malus_de_common::config::load_accent_color();
-                if is_dark {
-                    cr.set_source_rgba(red, green, blue, 0.85);
-                } else {
-                    cr.set_source_rgba(red, green, blue, 0.80);
-                }
-                cr.set_line_width(1.5);
-            } else {
-                if is_dark {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.15);
-                } else {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.13);
-                }
-                cr.set_line_width(1.0);
-            }
-            let _ = cr.stroke();
-            let _ = cr.restore();
-        }
+        crate::glass_pill::paint_glass_input_outline(cr, w, h, radius, is_dark, focused);
     });
 
     shell.set_overflow(gtk4::Overflow::Hidden);
@@ -909,6 +885,7 @@ pub struct BranchesWindow {
     show_path_bar: Rc<Cell<bool>>,
     show_status_bar: Rc<Cell<bool>>,
     current_top_inset: Rc<Cell<i32>>,
+    current_bottom_inset: Rc<Cell<i32>>,
     tabs: Rc<RefCell<Vec<BranchesTab>>>,
     active_tab_id: Rc<RefCell<u64>>,
     next_tab_id: Rc<Cell<u64>>,
@@ -949,6 +926,21 @@ pub struct BranchesWindow {
 }
 
 impl BranchesWindow {
+    /// Sincroniza el margen inferior del contenido con la altura del pie translúcido. En vista
+    /// dividida el margen va en el `Paned` (como el superior); si no, dentro de cada panel.
+    fn apply_bottom_inset_to_tab(&self, tab: &BranchesTab) {
+        let inset = self.current_bottom_inset.get();
+        if *tab.split_view_active.borrow() {
+            tab.split_paned.set_margin_bottom(inset);
+            tab.primary_pane.set_bottom_inset(0);
+            tab.secondary_pane.set_bottom_inset(0);
+        } else {
+            tab.split_paned.set_margin_bottom(0);
+            tab.primary_pane.set_bottom_inset(inset);
+            tab.secondary_pane.set_bottom_inset(inset);
+        }
+    }
+
     pub fn new(app: &Application, initial_path: PathBuf) -> Rc<Self> {
         let window = ApplicationWindow::builder()
             .application(app)
@@ -1017,7 +1009,7 @@ impl BranchesWindow {
                 .valign(Align::Center)
                 .build();
             let img = Image::from_icon_name(icon_name);
-            img.set_pixel_size(15);
+            img.set_pixel_size(TOOLBAR_ICON_PX);
             icon_wrap.append(&img);
             if show_chevron {
                 let chev = Image::from_icon_name("pan-down-symbolic");
@@ -1038,10 +1030,8 @@ impl BranchesWindow {
         };
 
         // 1. Botones de navegación [ < | > ] agrupados en cápsula estilo Finder
-        let nav_box = GtkBox::new(Orientation::Horizontal, 0);
-        nav_box.set_valign(Align::Center);
+        let nav_box = crate::glass_pill::GlassPill::new_box();
         nav_box.add_css_class("linked");
-        nav_box.add_css_class("branches-toolbar-pill");
         nav_box.add_css_class("branches-nav-group");
 
         let back_btn = Button::builder()
@@ -1162,10 +1152,8 @@ impl BranchesWindow {
         title_box.append(&title_label);
 
         // 3. Botón único de visualización con desplegable (el icono refleja la vista seleccionada)
-        let view_box = GtkBox::new(Orientation::Horizontal, 0);
-        view_box.add_css_class("branches-toolbar-pill");
+        let view_box = crate::glass_pill::GlassPill::new_box();
         view_box.add_css_class("branches-toolbar-solo-pill");
-        view_box.set_valign(Align::Center);
 
         let view_btn_content = GtkBox::builder()
             .orientation(Orientation::Horizontal)
@@ -1180,7 +1168,7 @@ impl BranchesWindow {
             .valign(Align::Center)
             .build();
         let view_mode_icon = Image::from_icon_name("view-grid-symbolic");
-        view_mode_icon.set_pixel_size(15);
+        view_mode_icon.set_pixel_size(TOOLBAR_ICON_PX);
         let view_chev = Image::from_icon_name("pan-down-symbolic");
         view_chev.set_pixel_size(10);
         view_chev.set_opacity(0.75);
@@ -1290,10 +1278,8 @@ impl BranchesWindow {
         view_box.append(&view_menu_btn);
 
         // 3b. Cápsula de agrupación (menú «Grupo» estilo Finder: Ninguno / separador / criterios)
-        let sort_pill_box = GtkBox::new(Orientation::Horizontal, 0);
-        sort_pill_box.add_css_class("branches-toolbar-pill");
+        let sort_pill_box = crate::glass_pill::GlassPill::new_box();
         sort_pill_box.add_css_class("branches-toolbar-solo-pill");
-        sort_pill_box.set_valign(Align::Center);
 
         let group_popover = Popover::builder()
             .has_arrow(false)
@@ -1412,10 +1398,8 @@ impl BranchesWindow {
         sort_pill_box.append(&sort_menu_btn);
 
         // 4. Botón de división de pantalla (Split View Dual Pane) en su propia cápsula
-        let split_pill_box = GtkBox::new(Orientation::Horizontal, 0);
-        split_pill_box.add_css_class("branches-toolbar-pill");
+        let split_pill_box = crate::glass_pill::GlassPill::new_box();
         split_pill_box.add_css_class("branches-toolbar-solo-pill");
-        split_pill_box.set_valign(Align::Center);
 
         let split_btn = Button::builder()
             .child(&make_dual_content(
@@ -1442,16 +1426,11 @@ impl BranchesWindow {
             .css_classes(["branches-tool-btn"])
             .build();
 
-        let share_popover = gtk4::Popover::builder()
-            .has_arrow(false)
-            .css_classes(["malus-popover-menu", "branches-share-popover"])
-            .build();
-        let share_box = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(2)
-            .width_request(248)
-            .build();
-        share_popover.set_child(Some(&share_box));
+        // Popover con flecha estilo Finder (240 pt de ancho, como en macOS)
+        let crate::finder_popover::FinderPopover {
+            popover: share_popover,
+            body: share_box,
+        } = crate::finder_popover::new("branches-share-popover", 240);
         {
             let bw_share = win_weak_holder.clone();
             let sb = share_box.clone();
@@ -1557,15 +1536,23 @@ impl BranchesWindow {
             .css_classes(["branches-tool-btn", "branches-search-btn"])
             .build();
 
+        // El botón de búsqueda vive en su propia cápsula de cristal; la cápsula se oculta con él
+        // mientras el campo de búsqueda está desplegado.
+        let search_pill = crate::glass_pill::GlassPill::new_box();
+        search_pill.add_css_class("branches-toolbar-solo-pill");
+        search_pill.append(&search_toggle_btn);
+        search_toggle_btn
+            .bind_property("visible", &search_pill, "visible")
+            .sync_create()
+            .build();
+
         search_container.append(&search_shell);
-        search_container.append(&search_toggle_btn);
+        search_container.append(&search_pill);
 
         // 8b. Herramientas personalizables adicionales (paleta «Personalizar barra de herramientas…»)
         let make_solo_pill = || {
-            let b = GtkBox::new(Orientation::Horizontal, 0);
-            b.add_css_class("branches-toolbar-pill");
+            let b = crate::glass_pill::GlassPill::new_box();
             b.add_css_class("branches-toolbar-solo-pill");
-            b.set_valign(Align::Center);
             b
         };
 
@@ -1733,16 +1720,10 @@ impl BranchesWindow {
         }
 
         // Editar etiquetas — deshabilitado sin selección, popover estilo Finder con buscador y lista de colores
-        let tags_direct_popover = Popover::builder()
-            .has_arrow(false)
-            .css_classes(["malus-popover-menu", "branches-tags-popover"])
-            .build();
-        let tags_direct_box = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(4)
-            .width_request(240)
-            .build();
-        tags_direct_popover.set_child(Some(&tags_direct_box));
+        let crate::finder_popover::FinderPopover {
+            popover: tags_direct_popover,
+            body: tags_direct_box,
+        } = crate::finder_popover::new("branches-tags-popover", 226);
         {
             let bw_tags = win_weak_holder.clone();
             let tb = tags_direct_box.clone();
@@ -2069,7 +2050,7 @@ impl BranchesWindow {
 
         let header_toolbar = GtkBox::builder()
             .orientation(Orientation::Horizontal)
-            .spacing(8)
+            .spacing(7)
             .css_classes(["branches-header-toolbar"])
             .valign(Align::Center)
             .build();
@@ -2102,9 +2083,10 @@ impl BranchesWindow {
             });
         }
 
+        // 7 pt entre cápsulas, medido en Finder.
         let toolbar_items_box = GtkBox::builder()
             .orientation(Orientation::Horizontal)
-            .spacing(8)
+            .spacing(7)
             .valign(Align::Center)
             .hexpand(true)
             .css_classes(["branches-toolbar-items-box"])
@@ -2362,10 +2344,37 @@ impl BranchesWindow {
             });
         }
 
+        // Pie flotante estilo Finder (Tahoe): terminal, ruta y barra de estado quedan sobre el
+        // contenido, que se desplaza por debajo con desenfoque progresivo y velo translúcido.
+        let bottom_chrome = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .hexpand(true)
+            .vexpand(false)
+            .build();
+        bottom_chrome.append(terminal_drawer.widget());
+        bottom_chrome.append(path_bar.widget());
+        bottom_chrome.append(status_bar.widget());
+        right_frosted.set_footer(&bottom_chrome);
+        right_frosted.set_uniform(true);
+        right_frosted.set_hairlines(true);
+
+        let current_bottom_inset = Rc::new(Cell::new(0i32));
+        {
+            let bw_inset = win_weak_holder.clone();
+            let bottom_inset_cell = current_bottom_inset.clone();
+            right_frosted.connect_footer_height_changed(move |fh| {
+                let next = fh.max(0);
+                if bottom_inset_cell.replace(next) != next {
+                    if let Some(bw) = bw_inset.borrow().upgrade() {
+                        for tab in bw.tabs.borrow().iter() {
+                            bw.apply_bottom_inset_to_tab(tab);
+                        }
+                    }
+                }
+            });
+        }
+
         right_pane.append(&right_frosted);
-        right_pane.append(terminal_drawer.widget());
-        right_pane.append(path_bar.widget());
-        right_pane.append(status_bar.widget());
 
         let split_host = frosted_sidebar::BranchesSplitBox::new(&right_pane, &sidebar_revealer);
 
@@ -2484,6 +2493,7 @@ impl BranchesWindow {
             show_path_bar: Rc::new(Cell::new(initial_cfg.show_path_bar)),
             show_status_bar: Rc::new(Cell::new(initial_cfg.show_status_bar)),
             current_top_inset,
+            current_bottom_inset,
             tabs: Rc::new(RefCell::new(Vec::new())),
             active_tab_id: Rc::new(RefCell::new(0)),
             next_tab_id: Rc::new(Cell::new(1)),
@@ -2655,8 +2665,11 @@ impl BranchesWindow {
 
         {
             let td_close = branches_window.terminal_drawer.clone();
+            let ql_close = branches_window.quick_look.clone();
             branches_window.window.connect_close_request(move |_| {
                 td_close.shutdown();
+                // El Quick Look es una ventana aparte: cerrarlo junto con su ventana de Branches.
+                ql_close.close();
                 glib::Propagation::Proceed
             });
         }
@@ -2968,9 +2981,7 @@ impl BranchesWindow {
                     idx += 1;
                 }
                 let run_len = idx - start;
-                let pill_box = GtkBox::new(Orientation::Horizontal, 0);
-                pill_box.add_css_class("branches-toolbar-pill");
-                pill_box.set_valign(Align::Center);
+                let pill_box = crate::glass_pill::GlassPill::new_box();
                 if run_len > 1 {
                     pill_box.add_css_class("linked");
                     pill_box.add_css_class("branches-action-pill");
@@ -3032,10 +3043,8 @@ impl BranchesWindow {
                 }
                 _ => match self.toolbar_pool.widget_for(kind) {
                     Some(w) if kind.is_pill_groupable() => {
-                        let solo = GtkBox::new(Orientation::Horizontal, 0);
-                        solo.add_css_class("branches-toolbar-pill");
+                        let solo = crate::glass_pill::GlassPill::new_box();
                         solo.add_css_class("branches-toolbar-solo-pill");
-                        solo.set_valign(Align::Center);
                         solo.append(w);
                         solo.upcast()
                     }
@@ -3527,6 +3536,40 @@ impl BranchesWindow {
         }
     }
 
+    /// Filas de la lista de etiquetas con el paso de Finder (19 pt) y el punto a 19 pt del borde.
+    fn compact_tag_row(row: &GtkBox) {
+        row.set_margin_top(1);
+        row.set_margin_bottom(1);
+        row.set_margin_start(14);
+    }
+
+    /// Icono de «Mostrar todo…» de Finder: dos círculos superpuestos en contorno.
+    fn make_show_all_tags_icon() -> DrawingArea {
+        let icon = DrawingArea::builder()
+            .content_width(13)
+            .content_height(11)
+            .valign(Align::Center)
+            .build();
+        icon.set_draw_func(|area, cr, w, h| {
+            let fg = area.color();
+            cr.set_source_rgba(
+                fg.red() as f64,
+                fg.green() as f64,
+                fg.blue() as f64,
+                fg.alpha() as f64 * 0.85,
+            );
+            cr.set_line_width(1.1);
+            let r = (h as f64) * 0.36;
+            let cy = h as f64 / 2.0;
+            for cx in [r + 0.7, w as f64 - r - 0.7] {
+                cr.new_sub_path();
+                cr.arc(cx, cy, r, 0.0, std::f64::consts::TAU);
+            }
+            let _ = cr.stroke();
+        });
+        icon
+    }
+
     fn make_tag_dot_area(color_hex: &str, size: i32, active: bool) -> DrawingArea {
         let dot = DrawingArea::builder()
             .content_width(size)
@@ -3583,18 +3626,19 @@ impl BranchesWindow {
         }
 
         // Encabezado con miniatura, nombre y metadatos ("Imagen PNG · 1.7 MB")
+        // Medidas de Finder (pt): miniatura de 40 a 12.5 del borde, título a 62.5, separador a 64.5.
         let header = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(10)
-            .margin_top(6)
-            .margin_bottom(6)
+            .margin_top(8)
+            .margin_bottom(7)
             .margin_start(8)
             .margin_end(8)
             .css_classes(["branches-share-header"])
             .build();
 
         let thumb_wrap = GtkBox::builder()
-            .width_request(38)
+            .width_request(40)
             .height_request(38)
             .halign(Align::Center)
             .valign(Align::Center)
@@ -3608,11 +3652,11 @@ impl BranchesWindow {
             && !first.is_dir
             && crate::views::is_desktop_picture_candidate(&first.path)
         {
-            if let Ok(pixbuf) = gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(&first.path, 76, 76, true) {
+            if let Ok(pixbuf) = gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(&first.path, 80, 80, true) {
                 let tex = gdk::Texture::for_pixbuf(&pixbuf);
                 let pic = gtk4::Picture::for_paintable(&tex);
-                pic.set_content_fit(gtk4::ContentFit::Cover);
-                pic.set_size_request(38, 38);
+                pic.set_content_fit(gtk4::ContentFit::Contain);
+                pic.set_size_request(40, 38);
                 thumb_wrap.append(&pic);
                 added_thumb = true;
             }
@@ -3677,22 +3721,27 @@ impl BranchesWindow {
 
         let sep1 = Separator::new(Orientation::Horizontal);
         sep1.add_css_class("menu-separator");
+        sep1.add_css_class("branches-finder-popover-separator");
+        sep1.set_margin_top(6);
+        sep1.set_margin_bottom(6);
         container.append(&sep1);
 
         // Destinos de compartir con insignias de color estilo macOS
         let make_share_row = |icon_name: &str, badge_class: Option<&str>, label: &str, action: &str| {
-            let row = GtkBox::new(Orientation::Horizontal, 9);
+            let row = GtkBox::new(Orientation::Horizontal, 8);
             row.set_valign(Align::Center);
             if let Some(cls) = badge_class {
                 let badge = GtkBox::builder()
-                    .width_request(20)
-                    .height_request(20)
+                    .width_request(16)
+                    .height_request(16)
                     .halign(Align::Center)
                     .valign(Align::Center)
                     .css_classes(["branches-share-app-badge", cls])
                     .build();
+                // Sin esto, el `hexpand` del icono se propaga a la insignia y la fila se centra.
+                badge.set_hexpand(false);
                 let ic = Image::from_icon_name(icon_name);
-                ic.set_pixel_size(12);
+                ic.set_pixel_size(10);
                 ic.set_halign(Align::Center);
                 ic.set_valign(Align::Center);
                 ic.set_hexpand(true);
@@ -3702,7 +3751,7 @@ impl BranchesWindow {
             } else {
                 let ic = Image::from_icon_name(icon_name);
                 ic.set_pixel_size(15);
-                ic.set_width_request(20);
+                ic.set_width_request(16);
                 ic.set_valign(Align::Center);
                 row.append(&ic);
             }
@@ -3745,6 +3794,9 @@ impl BranchesWindow {
 
         let sep2 = Separator::new(Orientation::Horizontal);
         sep2.add_css_class("menu-separator");
+        sep2.add_css_class("branches-finder-popover-separator");
+        sep2.set_margin_top(5);
+        sep2.set_margin_bottom(6);
         container.append(&sep2);
 
         container.append(&make_share_row(
@@ -3792,26 +3844,23 @@ impl BranchesWindow {
             .xalign(0.0)
             .ellipsize(gtk4::pango::EllipsizeMode::Middle)
             .max_width_chars(30)
-            .margin_top(4)
-            .margin_start(8)
-            .margin_end(8)
+            .margin_top(3)
+            .margin_start(9)
+            .margin_end(9)
             .css_classes(["branches-tags-popover-title"])
             .build();
         container.append(&header_lbl);
 
+        // Campo sin texto de ayuda, como en Finder: escribir filtra la lista o crea una etiqueta.
         let entry = gtk4::Entry::builder()
-            .placeholder_text(malus_de_common::i18n::t(
-                "branches.toolbar_customizer.tags_entry_placeholder",
-            ))
-            .margin_start(8)
-            .margin_end(8)
-            .margin_top(2)
-            .margin_bottom(4)
+            .margin_top(5)
             .css_classes(["branches-tags-popover-entry"])
             .build();
         container.append(&entry);
 
         let list_box = GtkBox::new(Orientation::Vertical, 1);
+        list_box.set_margin_top(16);
+        list_box.set_margin_bottom(2);
         container.append(&list_box);
 
         let show_all_flag = Rc::new(Cell::new(false));
@@ -3867,7 +3916,7 @@ impl BranchesWindow {
 
                 for meta in &visible_tags {
                     let is_applied = applied_ids.contains(&meta.tag_id);
-                    let row = GtkBox::new(Orientation::Horizontal, 8);
+                    let row = GtkBox::new(Orientation::Horizontal, 5);
                     row.set_valign(Align::Center);
                     let hex = crate::db::tag_color_hex(&meta.color_id);
                     let dot = Self::make_tag_dot_area(hex, 11, false);
@@ -3891,6 +3940,7 @@ impl BranchesWindow {
                         .css_classes(["popover-menu-item"])
                         .build();
                     attach_squircle_menu_hover(&btn);
+                    Self::compact_tag_row(&row);
                     let bw_t = bw_w.clone();
                     let tid = meta.tag_id.clone();
                     let p_vec = paths.clone();
@@ -3907,9 +3957,8 @@ impl BranchesWindow {
 
                 // Fila «Mostrar todo…» si hay etiquetas extra o «Quitar etiquetas» si hay aplicadas
                 if filter.is_empty() && !show_all_c.get() && visible_tags.len() < all_tags.len() {
-                    let more_row = GtkBox::new(Orientation::Horizontal, 8);
-                    let more_ic = Image::from_icon_name("view-more-symbolic");
-                    more_ic.set_pixel_size(13);
+                    let more_row = GtkBox::new(Orientation::Horizontal, 3);
+                    let more_ic = Self::make_show_all_tags_icon();
                     let more_lbl = Label::builder()
                         .label(malus_de_common::i18n::t(
                             "branches.toolbar_customizer.tags_show_all",
@@ -3925,6 +3974,7 @@ impl BranchesWindow {
                         .css_classes(["popover-menu-item"])
                         .build();
                     attach_squircle_menu_hover(&more_btn);
+                    Self::compact_tag_row(&more_row);
                     let flag_c = show_all_c.clone();
                     let rb_s = rb_slot.clone();
                     more_btn.connect_clicked(move |_| {
@@ -4745,6 +4795,8 @@ impl BranchesWindow {
             pane.queue_draw_frame();
         }
         self.window.queue_draw();
+        // Las cápsulas de cristal dependen del radio de la ventana (radios concéntricos).
+        crate::glass_pill::redraw_pills_in(self.window.upcast_ref());
     }
 
     fn folder_display_title(path: &PathBuf) -> String {
@@ -4996,6 +5048,9 @@ impl BranchesWindow {
         let top_inset = self.current_top_inset.get();
         primary_pane.set_top_inset(top_inset);
         secondary_pane.set_top_inset(top_inset);
+        let bottom_inset = self.current_bottom_inset.get();
+        primary_pane.set_bottom_inset(bottom_inset);
+        secondary_pane.set_bottom_inset(bottom_inset);
 
         let split_paned = Paned::builder()
             .orientation(Orientation::Horizontal)
@@ -5469,8 +5524,29 @@ impl BranchesWindow {
         let pane = self.active_pane();
         let item = pane.get_selected_item();
         let items = pane.items_snapshot();
-        self.quick_look
-            .toggle_in_overlay(&self.root_overlay, item, items);
+        self.toggle_quick_look_window(item, items);
+    }
+
+    /// Quick Look como ventana flotante propia (desenfoque del compositor, como en el escritorio).
+    /// Si no hay aplicación GTK asociada, recurre a la tarjeta superpuesta dentro de la ventana.
+    fn toggle_quick_look_window(
+        &self,
+        item: Option<crate::fs_backend::FileItem>,
+        items: Vec<crate::fs_backend::FileItem>,
+    ) {
+        if !self.quick_look.is_open() {
+            let pane = Rc::downgrade(&self.active_pane());
+            self.quick_look
+                .set_zoom_source_provider(Some(Rc::new(move |it: &crate::fs_backend::FileItem| {
+                    pane.upgrade()?.quick_look_source_rect(it)
+                })));
+        }
+        match self.window.application() {
+            Some(app) => self.quick_look.toggle_window(&app, item, items),
+            None => self
+                .quick_look
+                .toggle_in_overlay(&self.root_overlay, item, items),
+        }
     }
 
     pub fn open_quick_look_for_path(&self, target: &std::path::Path) {
@@ -5481,8 +5557,7 @@ impl BranchesWindow {
             .find(|i| i.path == target)
             .cloned()
             .or_else(|| crate::fs_backend::FileItem::from_path(target));
-        self.quick_look
-            .toggle_in_overlay(&self.root_overlay, item, items);
+        self.toggle_quick_look_window(item, items);
     }
 
     pub fn make_alias_for_paths(&self, sources: Vec<PathBuf>) {
@@ -5828,6 +5903,7 @@ impl BranchesWindow {
                 tab.primary_pane.set_top_inset(top_inset);
                 tab.secondary_pane.set_top_inset(top_inset);
             }
+            self.apply_bottom_inset_to_tab(tab);
             (
                 tab.secondary_pane.clone(),
                 tab.split_paned.clone(),
@@ -7410,13 +7486,22 @@ impl BranchesWindow {
         let next_gen = self.search_anim_gen.get().wrapping_add(1);
         self.search_anim_gen.set(next_gen);
 
-        let btn_h = self.search_toggle_btn.height();
+        // Medir la cápsula que envuelve al botón: el campo debe ocupar exactamente su lugar.
+        let search_btn_box = self
+            .search_toggle_btn
+            .parent()
+            .unwrap_or_else(|| self.search_toggle_btn.clone().upcast());
+        // `width()`/`height()` en GTK4 miden solo la caja de contenido (sin el relleno de 4 px de
+        // la cápsula): hay que usar la caja completa, o el campo queda 8 px más bajo que el botón.
+        let (btn_w, btn_h) = search_btn_box
+            .compute_bounds(&search_btn_box)
+            .map(|b| (b.width().round() as i32, b.height().round() as i32))
+            .unwrap_or((0, 0));
         let target_h = if btn_h > 0 {
             btn_h
         } else {
             BRANCHES_SEARCH_HEIGHT
         };
-        let btn_w = self.search_toggle_btn.width();
         let collapsed_w = if btn_w > 0 {
             btn_w
         } else {
@@ -8265,6 +8350,7 @@ impl BranchesWindow {
             show_path_bar: self.show_path_bar.clone(),
             show_status_bar: self.show_status_bar.clone(),
             current_top_inset: self.current_top_inset.clone(),
+            current_bottom_inset: self.current_bottom_inset.clone(),
             tabs: self.tabs.clone(),
             active_tab_id: self.active_tab_id.clone(),
             next_tab_id: self.next_tab_id.clone(),
@@ -8465,8 +8551,7 @@ mod tests {
     #[test]
     fn search_shell_matches_search_button_height() {
         assert_eq!(BRANCHES_SEARCH_HEIGHT, BRANCHES_SEARCH_COLLAPSED_WIDTH);
-        assert_eq!(BRANCHES_SEARCH_HEIGHT, 32);
-        assert_eq!(BRANCHES_SEARCH_SQUIRCLE_RADIUS, 16.0);
+        assert_eq!(BRANCHES_SEARCH_HEIGHT, 37);
 
         let css = include_str!("styles/branches.css");
         let btn_block = css
@@ -8474,8 +8559,8 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split('}').next())
             .expect("Debe existir button.branches-search-btn");
-        // 30px contenido + 1px borde superior + 1px borde inferior = 32px totales
-        assert!(btn_block.contains("min-height: 30px;"));
-        assert!(btn_block.contains("border: 1px solid"));
+        // 29px de botón + 4px de margen interior de la cápsula por lado = 37px (como Finder)
+        assert!(btn_block.contains("min-height: 29px;"));
+        assert!(btn_block.contains("border: none;"));
     }
 }

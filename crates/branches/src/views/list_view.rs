@@ -1417,6 +1417,7 @@ impl ListView {
             4.0,
             malus_de_common::frosted_header::FrostedHeaderKind::Content,
         );
+        frosted_list.set_uniform(true);
         {
             let lb_sync = list_box.clone();
             let zebra_sync = zebra_bg.clone();
@@ -1468,6 +1469,10 @@ impl ListView {
     pub fn set_top_inset(&self, inset: i32) {
         let next = inset.max(0);
         self.header_scroll.set_margin_top(next);
+    }
+
+    pub fn set_bottom_inset(&self, inset: i32) {
+        self.list_box.set_margin_bottom(inset.max(0));
     }
 
     pub fn set_sidebar_inset(&self, inset: i32) {

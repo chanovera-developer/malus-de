@@ -414,9 +414,11 @@ button.branches-split-btn.active {
 /* TOOLBAR / TOPBAR DEL PANEL DERECHO (ESTILO MACOS FINDER)  */
 /* ========================================================= */
 
+/* Espaciado de Finder (macOS Tahoe): 7,5 pt entre las cápsulas y los bordes de la barra
+   (redondeado a 8 px para no caer en medio píxel). Debe coincidir con `TOOLBAR_EDGE_GAP`. */
 .branches-header-toolbar {
-    min-height: 32px;
-    padding: 10px;
+    min-height: 37px;
+    padding: 8px;
     background-color: transparent;
     border-bottom: none;
 }
@@ -425,53 +427,59 @@ button.branches-split-btn.active {
 .branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-list-scroll scrollbar.vertical,
 .branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-column-view scrollbar.vertical,
 .branches-content-pane .branches-folder-pane:not(.branches-split-mode) .branches-column-preview scrollbar.vertical {
-    margin-top: 52px;
+    margin-top: 53px; /* alto de la barra: 37 + 8 + 8 */
 }
 
-.branches-content-pane.sidebar-visible .malus-frosted-header-veil-content {
-    margin-left: 210px;
+.branches-content-pane.sidebar-visible .malus-frosted-header-veil-content,
+.branches-content-pane.sidebar-visible .malus-frosted-footer-veil-content {
+    margin-left: 212px; /* GLASS_SIDEBAR_WIDTH: el velo no debe asomar bajo la barra lateral */
 }
 
 .branches-header-toolbar windowcontrols.end {
     margin: 0px 4px 0px 6px;
 }
 
-/* Contenedores squircle Liquid Glass de la barra superior (concéntricos al squircle de ventana) */
+/* Cápsulas Liquid Glass de la barra superior.
+   El fondo, el borde, la sombra y el resaltado de hover/pulsado los dibuja `GlassPill` en Cairo
+   con squircle concéntrico al de la ventana (radio_ventana − 10 px); aquí sólo van medidas. */
 .branches-toolbar-pill {
-    border-radius: 8px;
-    background-color: alpha(@window_fg_color, 0.025);
-    border: 1px solid alpha(@borders, 0.25);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-    padding: 2px;
-    min-height: 26px;
+    border-radius: 0;
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 4px;
+    min-height: 29px;
 }
 
 .branches-pill-divider {
     min-width: 1px;
-    min-height: 16px;
-    background-color: alpha(@borders, 0.32);
-    margin: 0 1px;
+    min-height: 18px;
+    background-color: alpha(@window_fg_color, 0.14);
+    margin: 0;
 }
 
 .branches-nav-group {
-    padding: 2px;
+    padding: 4px;
 }
 
+/* Medidas tomadas de Finder (macOS Tahoe): cápsula de navegación de 74 × 37 pt. */
 button.branches-nav-btn {
-    min-height: 26px;
-    min-width: 26px;
+    min-height: 29px;
+    min-width: 32px;
     padding: 0;
     margin: 0;
-    border-radius: 5px;
+    border-radius: 0;
     background: transparent;
     border: none;
     box-shadow: none;
+    outline: none;
     color: alpha(@window_fg_color, 0.86);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: color 120ms ease;
 }
 
-button.branches-nav-btn:hover {
-    background-color: alpha(@window_fg_color, 0.08);
+button.branches-nav-btn:hover,
+button.branches-nav-btn:active {
+    background: transparent;
     color: @window_fg_color;
 }
 
@@ -480,11 +488,11 @@ button.branches-nav-btn:disabled {
 }
 
 .branches-header-title-box {
-    margin-left: 4px;
+    margin-left: 5px; /* + 7 px de separación entre elementos = 12 pt, como Finder */
 }
 
 .branches-header-title {
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 700;
     color: @window_fg_color;
     letter-spacing: -0.2px;
@@ -504,36 +512,37 @@ menubutton.branches-tool-btn:checked {
     box-shadow: none;
 }
 
+/* Ojo: en GTK `min-width`/`min-height` miden la caja de contenido, sin el padding. Por eso los
+   botones no llevan padding y el ancho sale directo de `min-width` (medidas de Finder: 34 × 29). */
 .branches-toolbar-pill button.branches-tool-btn,
 .branches-toolbar-pill menubutton > button {
-    min-height: 26px;
-    min-width: 30px;
-    padding: 0 7px;
+    min-height: 29px;
+    min-width: 34px;
+    padding: 0;
     margin: 0;
-    border-radius: 5px;
+    border-radius: 0;
     background: transparent;
     border: none;
     box-shadow: none;
+    outline: none;
     color: alpha(@window_fg_color, 0.82);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: color 120ms ease;
 }
 
-.branches-toolbar-solo-pill button.branches-tool-btn {
-    min-width: 28px;
-    padding: 0 6px;
+.branches-toolbar-solo-pill button.branches-tool-btn,
+.branches-toolbar-solo-pill menubutton > button {
+    min-width: 38px; /* + 4 px de margen por lado = cápsula de 46, como en Finder */
+    padding: 0;
 }
 
+/* El resaltado (hover / pulsado / activo) lo pinta la cápsula; los botones sólo cambian de color. */
 .branches-toolbar-pill button.branches-tool-btn:hover,
-.branches-toolbar-pill menubutton > button:hover {
-    background-color: alpha(@window_fg_color, 0.09);
-    color: @window_fg_color;
-}
-
+.branches-toolbar-pill menubutton > button:hover,
 .branches-toolbar-pill button.branches-tool-btn:active,
 .branches-toolbar-pill button.branches-tool-btn:checked,
 .branches-toolbar-pill button.branches-tool-btn.active,
 .branches-toolbar-pill menubutton > button:checked {
-    background-color: alpha(@window_fg_color, 0.13);
+    background: transparent;
     color: @window_fg_color;
 }
 
@@ -548,31 +557,31 @@ menubutton.branches-tool-btn:checked {
 }
 
 button.branches-search-btn {
-    min-height: 30px;
-    min-width: 30px;
+    min-height: 29px;
+    min-width: 29px;
     padding: 0;
     margin: 0;
-    border-radius: 8px;
-    background-color: alpha(@window_fg_color, 0.025);
-    border: 1px solid alpha(@borders, 0.25);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    border-radius: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
     color: alpha(@window_fg_color, 0.84);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: color 120ms ease;
 }
 
-button.branches-search-btn:hover {
-    background-color: alpha(@window_fg_color, 0.075);
-    color: @window_fg_color;
-}
-
+button.branches-search-btn:hover,
 button.branches-search-btn:active,
 button.branches-search-btn:checked {
-    background-color: alpha(@window_fg_color, 0.12);
+    background: transparent;
     color: @window_fg_color;
+}
+
+.branches-toolbar-pill button.branches-tool-btn.branches-search-btn {
+    min-width: 29px;
+    padding: 0;
 }
 
 button.branches-search-btn.has-query {
-    border-color: alpha(@accent_bg_color, 0.65);
     color: @accent_bg_color;
 }
 
@@ -624,23 +633,6 @@ searchentry.branches-search-entry:focus,
     outline: none;
     box-shadow: none;
     border: none;
-}
-
-@media (prefers-color-scheme: dark) {
-    .branches-toolbar-pill,
-    button.branches-search-btn {
-        background-color: alpha(@window_fg_color, 0.10);
-        border-color: alpha(@window_fg_color, 0.14);
-    }
-
-    button.branches-search-btn:hover {
-        background-color: alpha(@window_fg_color, 0.15);
-    }
-
-    button.branches-search-btn:active,
-    button.branches-search-btn:checked {
-        background-color: alpha(@window_fg_color, 0.20);
-    }
 }
 
 .branches-icon-canvas,
@@ -764,7 +756,10 @@ searchentry.branches-search-entry:focus,
 /* Barra de ruta (Path Bar / Breadcrumbs) */
 .branches-pathbar {
     background-color: transparent;
-    border-top: 1px solid alpha(@borders, 0.25);
+    /* El filete superior lo dibuja el pie translúcido (sólo con contenido debajo);
+       éste separa la ruta de la barra de estado, como en Finder. */
+    border-top: none;
+    border-bottom: 1px solid alpha(@window_fg_color, 0.11);
     padding: 4px 14px;
     min-height: 26px;
 }
@@ -2970,6 +2965,14 @@ dropdown.branches-batch-dropdown > button {
     padding: 0 8px;
 }
 
+/* Con texto visible los botones vuelven a necesitar margen lateral. */
+.branches-header-toolbar.toolbar-mode-text-only .branches-toolbar-pill button.branches-tool-btn,
+.branches-header-toolbar.toolbar-mode-text-only .branches-toolbar-pill menubutton > button,
+.branches-header-toolbar.toolbar-mode-icon-and-text .branches-toolbar-pill button.branches-tool-btn,
+.branches-header-toolbar.toolbar-mode-icon-and-text .branches-toolbar-pill menubutton > button {
+    padding: 0 10px;
+}
+
 .branches-toolbar-drop-indicator {
     background-color: @accent_bg_color;
     border-radius: 2px;
@@ -3228,24 +3231,53 @@ button.branches-customizer-ok-btn:active {
 /* POPOVERS DE COMPARTIR, ETIQUETAS Y ACCIÓN (MACOS FINDER)  */
 /* ========================================================= */
 
+/* Popover con flecha estilo Finder: el contenedor de GTK es transparente (franja de la flecha
+   incluida); el cuerpo lleva el tinte y el compositor le aplica desenfoque, sombra y recorte
+   squircle concéntrico con la ventana. Medidas de Finder en pt. */
+window.branches-window popover.branches-finder-popover > contents {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+}
+
+/* El relleno y el reflejo (cuerpo + flecha) los dibuja finder_popover.rs con un único contorno. */
+.branches-finder-popover-body {
+    color: @window_fg_color;
+    padding: 5px;
+}
+
+popover.branches-finder-popover button.popover-menu-item label {
+    font-size: 13px;
+}
+
+separator.branches-finder-popover-separator {
+    min-height: 1px;
+    margin-left: 8px;
+    margin-right: 8px;
+    background-color: alpha(@window_fg_color, 0.10);
+}
+
 .branches-share-thumb {
-    border-radius: 7px;
-    background-color: alpha(@window_fg_color, 0.06);
+    border-radius: 4px;
+    background-color: transparent;
 }
 
 .branches-share-title {
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 700;
     color: @window_fg_color;
 }
 
 .branches-share-subtitle {
-    font-size: 11px;
-    color: alpha(@window_fg_color, 0.58);
+    font-size: 11.5px;
+    color: alpha(@window_fg_color, 0.55);
 }
 
 .branches-share-app-badge {
-    border-radius: 5px;
+    border-radius: 4px;
     color: #ffffff;
 }
 
@@ -3263,15 +3295,30 @@ button.branches-customizer-ok-btn:active {
 
 .branches-tags-popover-title {
     font-size: 11.5px;
-    font-weight: 600;
-    color: alpha(@window_fg_color, 0.72);
+    font-weight: 400;
+    color: alpha(@window_fg_color, 0.70);
 }
 
-entry.branches-tags-popover-entry {
-    min-height: 26px;
-    padding: 2px 8px;
+entry.branches-tags-popover-entry,
+entry.branches-tags-popover-entry:focus,
+entry.branches-tags-popover-entry:focus-within {
+    min-height: 23px;
+    padding: 0 7px;
     border-radius: 7px;
-    font-size: 12.5px;
+    font-size: 13px;
+    background-color: rgba(255, 255, 255, 0.92);
+    border: 1px solid alpha(@window_fg_color, 0.12);
+    box-shadow: none;
+    outline: none;
+}
+
+@media (prefers-color-scheme: dark) {
+    entry.branches-tags-popover-entry,
+    entry.branches-tags-popover-entry:focus,
+    entry.branches-tags-popover-entry:focus-within {
+        background-color: rgba(255, 255, 255, 0.07);
+        border-color: rgba(255, 255, 255, 0.12);
+    }
 }
 
 button.branches-action-tag-dot-btn {
@@ -3827,8 +3874,9 @@ dropdown.branches-link-mode-dropdown > button arrow {
     background: transparent;
 }
 
+/* El fondo (transparente u opaco según «Reducir transparencia») lo fija el CSS dinámico. */
 .branches-terminal-drawer {
-    background-color: @view_bg_color;
+    background-color: transparent;
     border-top: 1px solid alpha(@window_fg_color, 0.12);
     box-shadow: inset 0 1px 0 alpha(#ffffff, 0.04);
     transition: box-shadow 140ms ease;

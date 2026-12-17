@@ -63,6 +63,7 @@ struct ColumnViewInner {
     show_preview_column: Cell<bool>,
     auto_resize_columns: Cell<bool>,
     top_inset: Cell<i32>,
+    bottom_inset: Cell<i32>,
     on_navigate: NavigateCallback,
     on_selection_changed: SelectionCallback,
 }
@@ -134,6 +135,7 @@ impl ColumnView {
             show_preview_column: Cell::new(cfg.column_show_preview_column),
             auto_resize_columns: Cell::new(cfg.column_auto_resize),
             top_inset: Cell::new(0),
+            bottom_inset: Cell::new(0),
             on_navigate,
             on_selection_changed,
         });
@@ -153,6 +155,14 @@ impl ColumnView {
         }
         if let Some((ref content, base_margin)) = *self.inner.preview_content.borrow() {
             content.set_margin_top(next + base_margin);
+        }
+    }
+
+    pub fn set_bottom_inset(&self, inset: i32) {
+        let next = inset.max(0);
+        self.inner.bottom_inset.set(next);
+        for col in self.inner.columns.borrow().iter() {
+            col.list_box.set_margin_bottom(next);
         }
     }
 
@@ -570,6 +580,7 @@ impl ColumnViewInner {
             .selection_mode(gtk4::SelectionMode::Multiple)
             .activate_on_single_click(false)
             .margin_top(self.top_inset.get())
+            .margin_bottom(self.bottom_inset.get())
             .css_classes(["branches-column-list"])
             .build();
 

@@ -961,6 +961,10 @@ impl IconView {
         self.fixed_canvas.set_margin_top(inset.max(0));
     }
 
+    pub fn set_bottom_inset(&self, inset: i32) {
+        self.fixed_canvas.set_margin_bottom(inset.max(0));
+    }
+
     pub fn set_sidebar_inset(&self, inset: i32) {
         let next = inset.max(0);
         if self.sidebar_inset.replace(next) == next {
