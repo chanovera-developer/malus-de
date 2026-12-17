@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-17] — OSD de volumen y brillo con el cristal de los widgets del Centro de Control
+
+El globo **OSD** de volumen, brillo y brillo del teclado pasa a usar el mismo cristal líquido que las tarjetas del **Centro de Control**: refracción con cuerpo esmerilado y lente de borde ancha, el filo de cristal en degradado y forma de cápsula con extremos semicirculares.
+
+### Cambios Clave
+- **Refracción ([`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs))**: antes de dibujar el OSD se aplica `set_refract_frost(CC_TILE_BODY_BLUR_PT, CC_TILE_LENS_GAIN)` (cuerpo esmerilado de `9 pt` y lente `×1,35`), igual que en las tarjetas, y se restablece después para no afectar a otras superficies; la intensidad sale de la configuración del Centro de Control (los interruptores de blur y refracción del OSD siguen siendo los de Notificaciones).
+- **Filo de cristal ([`media_keys.rs`](../crates/compositor/src/media_keys.rs))**: la línea uniforme del borde se sustituye por el reflejo de `cc_dnd::draw_crystal_glass_rim` portado a Cairo en el compositor: capas emplumadas más intensas arriba que abajo que se desvanecen en los laterales, con los mismos valores según tema, refracción y «Reducir transparencia».
+- **Forma**: cápsula de extremos semicirculares (`OSD_CORNER_EXPONENT = 2.0`, radio = alto/2) en el relleno, la máscara, la refracción y la sombra (`render_menu_shadow_alpha_with_exponent`); el tamaño, la posición y el contenido del OSD no cambian.
+
+### Verificación
+- `cargo build --release -p malus-de-compositor`: compilación limpia sin advertencias.
+- `cargo test --release -p malus-de-compositor media_keys`: **5 passed, 0 failed**.
+- Pendiente: revisión visual en sesión real con el compositor instalado.
+
+---
+
 ## [2026-12-17] — Wi-Fi de Ajustes completo como en macOS Tahoe (Detalles, menús, «Otra…» y Avanzado con autorización de administrador), morph de entrada del Centro de Control, flechas en Quick Look y corrección del instalador
 
 El panel **Wi-Fi de Ajustes** queda rehecho pantalla por pantalla a partir de capturas de macOS Tahoe: el modal de **Detalles** (red, TCP/IP, DNS, WINS, 802.1X, Proxies y Hardware) con ajustes reales de NetworkManager, Samba y el sistema; un selector propio **`MacSelect`** sustituye a todos los `DropDown` de GTK; el menú **«⋯»** de Redes conocidas ya no se cierra con el refresco periódico; el diálogo **«Otra…»** y el modal **Avanzado** se rediseñan, y este último exige la **contraseña de un administrador** para cambiar de red o activar el Wi-Fi mediante una regla de polkit fija compatible con **SELinux**. Además, el **Centro de Control** entra por capas con un morph de la lente, **Quick Look** navega con las flechas en Branches y el escritorio, y el instalador corrige los permisos de una instalación anterior hecha con sudo.
