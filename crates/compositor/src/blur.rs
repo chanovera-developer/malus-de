@@ -2404,10 +2404,44 @@ impl GaussianBlur {
         scale: f64,
         is_dark: bool,
     ) {
+        self.render_glass_highlight_clipped(
+            gl,
+            projection,
+            screen_size,
+            win_rect,
+            None,
+            corner_radius,
+            exponent,
+            scale,
+            is_dark,
+        );
+    }
+
+    /// Igual que [`Self::render_glass_highlight`], pero solo pinta dentro de `clip`: el reflejo
+    /// sigue el contorno completo de `win_rect` y se recorta (p. ej. a la barra lateral).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_glass_highlight_clipped(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        win_rect: Rectangle<i32, Physical>,
+        clip: Option<Rectangle<i32, Physical>>,
+        corner_radius: f32,
+        exponent: f32,
+        scale: f64,
+        is_dark: bool,
+    ) {
         let screen_rect = Rectangle::from_size(screen_size);
-        let Some(visible_rect) = win_rect.intersection(screen_rect) else {
+        let Some(mut visible_rect) = win_rect.intersection(screen_rect) else {
             return;
         };
+        if let Some(clip) = clip {
+            let Some(clipped) = visible_rect.intersection(clip) else {
+                return;
+            };
+            visible_rect = clipped;
+        }
         if visible_rect.size.w < 4 || visible_rect.size.h < 4 {
             return;
         }
@@ -2545,7 +2579,7 @@ pub fn translucent_window_blur_rect(
     scale: f64,
     win_phys_r: Option<i32>,
 ) -> Rectangle<i32, Physical> {
-    let sidebar_blur_w = ((212.0 * scale).round() as i32 + win_phys_r.unwrap_or(0) as i32 + 4)
+    let sidebar_blur_w = ((malus_de_common::config::GLASS_SIDEBAR_WIDTH as f64 * scale).round() as i32 + win_phys_r.unwrap_or(0) as i32 + 4)
         .min(win_rect.size.w.max(0));
     Rectangle::new(win_rect.loc, (sidebar_blur_w, win_rect.size.h).into())
 }

@@ -296,7 +296,7 @@ pub fn translucent_window_blur_rect(
     if is_full_translucent {
         return win_rect;
     }
-    let sidebar_blur_w = ((212.0 * scale).round() as i32 + win_phys_r.unwrap_or(0) as i32 + 4)
+    let sidebar_blur_w = ((malus_de_common::config::GLASS_SIDEBAR_WIDTH as f64 * scale).round() as i32 + win_phys_r.unwrap_or(0) as i32 + 4)
         .min(win_rect.size.w);
     if is_branches {
         Rectangle::new(win_rect.loc, (sidebar_blur_w, win_rect.size.h).into())
@@ -309,6 +309,25 @@ pub fn translucent_window_blur_rect(
     } else {
         win_rect
     }
+}
+
+/// Recorte del reflejo de cristal de una ventana translúcida. Solo la parte esmerilada lleva
+/// reflejo: la barra lateral (212 pt) en Branches y Ajustes, y la tarjeta completa (`None`) en
+/// Quick Look y en los diálogos compactos.
+pub fn translucent_window_highlight_clip(
+    win_rect: Rectangle<i32, Physical>,
+    is_branches: bool,
+    is_full_translucent: bool,
+    scale: f64,
+) -> Option<Rectangle<i32, Physical>> {
+    if is_full_translucent {
+        return None;
+    }
+    if !is_branches && win_rect.size.w <= (480.0 * scale.max(1.0)).round() as i32 {
+        return None;
+    }
+    let sidebar_w = ((malus_de_common::config::GLASS_SIDEBAR_WIDTH as f64 * scale).round() as i32).min(win_rect.size.w);
+    Some(Rectangle::new(win_rect.loc, (sidebar_w, win_rect.size.h).into()))
 }
 
 /// Planifica si es necesario recapturar el snapshot del fondo para el desenfoque GPU en este cuadro.
@@ -571,6 +590,20 @@ pub fn build_cached_dnd_fallback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_highlight_is_clipped_to_sidebar_except_full_cards_and_compact_dialogs() {
+        let wide = Rectangle::new((100, 50).into(), (1200, 800).into());
+        let clip = translucent_window_highlight_clip(wide, true, false, 1.5).unwrap();
+        assert_eq!(clip, Rectangle::new((100, 50).into(), (318, 800).into()));
+        assert_eq!(
+            translucent_window_highlight_clip(wide, false, false, 1.5),
+            Some(clip)
+        );
+        assert_eq!(translucent_window_highlight_clip(wide, false, true, 1.5), None);
+        let compact = Rectangle::new((0, 0).into(), (420, 300).into());
+        assert_eq!(translucent_window_highlight_clip(compact, false, false, 1.0), None);
+    }
 
     #[test]
     fn rect_contains_rect_detects_complete_enclosure() {

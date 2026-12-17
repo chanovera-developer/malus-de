@@ -18,6 +18,7 @@ use smithay::{
             GlesError, GlesFrame, GlesRenderer, GlesTexProgram, Uniform, UniformName, UniformType,
             UniformValue,
         },
+        element::utils::RescaleRenderElement,
         utils::{draw_render_elements, CommitCounter, DamageSet, OpaqueRegions},
         Texture,
     },
@@ -680,8 +681,21 @@ pub fn render_window_elements(
     is_firefox: bool,
     is_maximized: bool,
     transition_clip: Option<Rectangle<i32, Physical>>,
+    zoom: Option<(Point<i32, Physical>, f64)>,
 ) {
     let scale_f = Scale::from(scale);
+    // Zoom de Quick Look: las superficies se crean a escala 1:1 con su origen en el origen ya
+    // ampliado de la ventana y se reescalan alrededor de él en el momento de dibujarlas.
+    fn zoom_element<'e>(
+        elem: &'e WaylandSurfaceRenderElement<GlesRenderer>,
+        zoom: Option<(Point<i32, Physical>, f64)>,
+    ) -> Option<RescaleRenderElement<&'e WaylandSurfaceRenderElement<GlesRenderer>>> {
+        zoom.map(|(origin, k)| RescaleRenderElement::from_element(elem, origin, Scale::from(k)))
+    }
+    let elem_geometry = |elem: &WaylandSurfaceRenderElement<GlesRenderer>| match zoom_element(elem, zoom) {
+        Some(z) => z.geometry(scale_f),
+        None => elem.geometry(scale_f),
+    };
     let surface_rect = transition_clip.unwrap_or(win_rect);
     let clipped_surface_damage: Vec<Rectangle<i32, Physical>>;
     let surface_damage = if transition_clip.is_some() {
@@ -723,7 +737,7 @@ pub fn render_window_elements(
             if surface_damage.is_empty() {
                 return;
             }
-            let elem_geo = elem.geometry(scale_f);
+            let elem_geo = elem_geometry(elem);
             let applied_shader = if let (Some((offset, size, r, border_strength)), Some(sh)) =
                 (clip_params, shader)
             {
@@ -743,7 +757,12 @@ pub fn render_window_elements(
                 false
             };
 
-            let _ = draw_render_elements(frame, scale, std::slice::from_ref(elem), surface_damage);
+            if let Some(z) = zoom_element(elem, zoom) {
+                let _ = draw_render_elements(frame, scale, std::slice::from_ref(&z), surface_damage);
+            } else {
+                let _ =
+                    draw_render_elements(frame, scale, std::slice::from_ref(elem), surface_damage);
+            }
 
             if applied_shader {
                 frame.clear_tex_program_override();
@@ -757,7 +776,7 @@ pub fn render_window_elements(
 
         for elem in win_elems.iter().rev() {
             let clip_params = clip_radius.and_then(|r| {
-                let elem_geo = elem.geometry(scale_f);
+                let elem_geo = elem_geometry(elem);
                 if unified_tree_clip {
                     let sub_offset = Point::from((
                         clip_target_rect.loc.x - elem_geo.loc.x,
@@ -812,7 +831,12 @@ pub fn render_window_elements(
         }
     } else {
         if !surface_damage.is_empty() {
-            let _ = draw_render_elements(frame, scale, win_elems, surface_damage);
+            if zoom.is_some() {
+                let rescaled: Vec<_> = win_elems.iter().filter_map(|e| zoom_element(e, zoom)).collect();
+                let _ = draw_render_elements(frame, scale, &rescaled, surface_damage);
+            } else {
+                let _ = draw_render_elements(frame, scale, win_elems, surface_damage);
+            }
         }
         if let Some(tb_elem) = ssd_elem {
             if !ssd_damage.is_empty() {

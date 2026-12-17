@@ -104,6 +104,17 @@ pub struct GenieAnimation {
 
 pub const SNAP_TRANSITION_DURATION: Duration = Duration::from_millis(220);
 
+/// Forma de un popover con flecha superior (estilo Finder), en px lógicos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PopupArrowShape {
+    pub arrow_height: f64,
+    pub radius: f64,
+}
+
+/// Ventana de tiempo para casar un aviso `PopupArrow` con el popup que lo motivó (el aviso IPC y
+/// la creación del popup por Wayland pueden llegar en cualquier orden).
+const POPUP_ARROW_MATCH_WINDOW: Duration = Duration::from_millis(800);
+
 /// Animación suave de interpolación geométrica para transiciones de maximizar, restaurar y Aero Snap
 #[derive(Debug, Clone)]
 pub struct SnapTransition {
@@ -503,6 +514,15 @@ pub struct MalusState {
         HashMap<WlSurface, (Vec<crate::black_hole::CachedSurfaceLayer>, Instant)>,
     pub pending_black_holes: Vec<crate::black_hole::PendingBlackHoleClose>,
     pub snap_transitions: HashMap<WlSurface, SnapTransition>,
+    /// Zoom de apertura/cierre de cada ventana de Quick Look (estilo macOS).
+    pub quicklook_zooms: HashMap<WlSurface, crate::quicklook_zoom::QuickLookZoom>,
+    /// Icono de origen anunciado por un cliente para la próxima ventana de Quick Look.
+    pub pending_quicklook_open: Option<crate::quicklook_zoom::PendingQuickLookOpen>,
+    /// Popovers con flecha superior (estilo Finder) y su forma.
+    pub popup_arrow_shapes: HashMap<WlSurface, PopupArrowShape>,
+    /// Primer instante en que se vio cada popup (para casarlo con un aviso `PopupArrow`).
+    pub popup_first_seen: HashMap<WlSurface, Instant>,
+    pub pending_popup_arrow: Option<(i32, PopupArrowShape, Instant)>,
     pub snap_preview: Option<Rectangle<i32, Logical>>,
     pub moving_window_surface: Option<WlSurface>,
     /// Última posición conocida del puntero; evita leer `PointerHandle::current_location()`
@@ -2147,6 +2167,11 @@ impl MalusState {
             cached_close_snapshots: HashMap::new(),
             pending_black_holes: Vec::new(),
             snap_transitions: HashMap::new(),
+            quicklook_zooms: HashMap::new(),
+            pending_quicklook_open: None,
+            popup_arrow_shapes: HashMap::new(),
+            popup_first_seen: HashMap::new(),
+            pending_popup_arrow: None,
             snap_preview: None,
             moving_window_surface: None,
             last_pointer_location: None,
@@ -3145,6 +3170,21 @@ impl MalusState {
                         fps,
                         lossless,
                     );
+                }
+                IpcMessage::QuickLookZoom {
+                    phase,
+                    pid,
+                    source,
+                    use_origin,
+                } => {
+                    self.handle_quicklook_zoom_request(phase, pid, source, use_origin);
+                }
+                IpcMessage::PopupArrow {
+                    pid,
+                    arrow_height,
+                    radius,
+                } => {
+                    self.handle_popup_arrow_request(pid, arrow_height, radius);
                 }
                 IpcMessage::StopScreenRecording => {
                     tracing::info!("📥 Solicitud IPC de parada de grabación recibida");
@@ -6843,6 +6883,252 @@ fn is_window_tileable(state: &MalusState, window: &smithay::desktop::Window) -> 
 }
 
 impl MalusState {
+    fn window_client_pid(&self, window: &smithay::desktop::Window) -> Option<i32> {
+        if let Some(x11) = window.x11_surface() {
+            return x11.pid().map(|p| p as i32);
+        }
+        window
+            .wl_surface()?
+            .client()
+            .and_then(|c| c.get_credentials(&self.display_handle).ok())
+            .map(|cred| cred.pid)
+    }
+
+    fn window_final_zoom_rect(
+        &self,
+        window: &smithay::desktop::Window,
+    ) -> Option<crate::quicklook_zoom::ZRect> {
+        let loc = self.space.element_location(window)?;
+        let geo = window.geometry();
+        Some(crate::quicklook_zoom::ZRect {
+            x: loc.x as f64,
+            y: loc.y as f64,
+            w: geo.size.w as f64,
+            h: geo.size.h as f64,
+        })
+    }
+
+    /// Traduce el rectángulo de icono que envía un cliente a coordenadas lógicas globales.
+    fn resolve_quicklook_zoom_source(
+        &self,
+        pid: u32,
+        source: malus_de_common::ipc::QuickLookZoomSource,
+    ) -> Option<crate::quicklook_zoom::ZRect> {
+        use malus_de_common::ipc::QuickLookZoomSpace;
+        if !(source.width >= 1.0 && source.height >= 1.0 && source.x.is_finite() && source.y.is_finite()) {
+            return None;
+        }
+        let origin: Point<f64, Logical> = match source.space {
+            QuickLookZoomSpace::DesktopIcons => {
+                let pointer = self.last_pointer_location;
+                let mut best: Option<(u8, Point<f64, Logical>)> = None;
+                for output in self.space.outputs() {
+                    let Some(out_geo) = self.space.output_geometry(output) else {
+                        continue;
+                    };
+                    let layer_map = smithay::desktop::layer_map_for_output(output);
+                    for layer in layer_map.layers() {
+                        if layer.namespace() != "malus-desktop-icons" {
+                            continue;
+                        }
+                        let Some(layer_geo) = layer_map.layer_geometry(layer) else {
+                            continue;
+                        };
+                        let rank = if pointer.is_some_and(|p| out_geo.to_f64().contains(p)) {
+                            2
+                        } else if self.is_primary_output(output) {
+                            1
+                        } else {
+                            0
+                        };
+                        if best.as_ref().is_none_or(|(r, _)| rank > *r) {
+                            best = Some((rank, (out_geo.loc + layer_geo.loc).to_f64()));
+                        }
+                    }
+                }
+                best?.1
+            }
+            QuickLookZoomSpace::ClientWindow => {
+                let window = self.space.elements().rev().find(|w| {
+                    !is_full_translucent_window(w)
+                        && self.window_client_pid(w) == Some(pid as i32)
+                })?;
+                let loc = self.space.element_location(window)?;
+                (loc - window.geometry().loc).to_f64()
+            }
+        };
+        Some(crate::quicklook_zoom::ZRect {
+            x: origin.x + source.x,
+            y: origin.y + source.y,
+            w: source.width,
+            h: source.height,
+        })
+    }
+
+    pub fn handle_quicklook_zoom_request(
+        &mut self,
+        phase: malus_de_common::ipc::QuickLookZoomPhase,
+        pid: u32,
+        source: Option<malus_de_common::ipc::QuickLookZoomSource>,
+        use_origin: bool,
+    ) {
+        use crate::quicklook_zoom::{PendingQuickLookOpen, QuickLookZoom};
+        let now = Instant::now();
+        let resolved = source.and_then(|s| self.resolve_quicklook_zoom_source(pid, s));
+        match phase {
+            malus_de_common::ipc::QuickLookZoomPhase::Open => {
+                self.pending_quicklook_open = Some(PendingQuickLookOpen {
+                    pid: pid as i32,
+                    source: resolved,
+                    at: now,
+                });
+            }
+            malus_de_common::ipc::QuickLookZoomPhase::Close => {
+                let targets: Vec<_> = self
+                    .space
+                    .elements()
+                    .filter(|w| {
+                        is_full_translucent_window(w)
+                            && self.window_client_pid(w) == Some(pid as i32)
+                    })
+                    .filter_map(|w| {
+                        let surface = w.wl_surface()?.into_owned();
+                        Some((surface, self.window_final_zoom_rect(w)?))
+                    })
+                    .collect();
+                for (surface, final_rect) in targets {
+                    let zoom = self
+                        .quicklook_zooms
+                        .entry(surface)
+                        .or_insert_with(|| {
+                            let mut z = QuickLookZoom::opening(None, now);
+                            z.phase = crate::quicklook_zoom::ZoomPhase::Shown;
+                            z
+                        });
+                    let target = resolved.or(if use_origin { zoom.origin } else { None });
+                    zoom.begin_close(final_rect, target, now);
+                }
+            }
+        }
+    }
+
+    /// Registra el zoom de apertura de las ventanas de Quick Look recién mapeadas (con su primer
+    /// búfer) y avanza o descarta los zooms terminados.
+    pub fn sync_quicklook_zooms(&mut self, now: Instant) {
+        use crate::quicklook_zoom::{QuickLookZoom, PENDING_OPEN_TTL};
+        self.quicklook_zooms.retain(|s, _| s.alive());
+        if self
+            .pending_quicklook_open
+            .is_some_and(|p| now.saturating_duration_since(p.at) > PENDING_OPEN_TTL)
+        {
+            self.pending_quicklook_open = None;
+        }
+        let fresh: Vec<_> = self
+            .space
+            .elements()
+            .filter(|w| is_full_translucent_window(w))
+            .filter(|w| {
+                let geo = w.geometry();
+                geo.size.w > 1 && geo.size.h > 1
+            })
+            .filter_map(|w| {
+                let surface = w.wl_surface()?.into_owned();
+                (!self.quicklook_zooms.contains_key(&surface))
+                    .then(|| (surface, self.window_client_pid(w)))
+            })
+            .collect();
+        for (surface, pid) in fresh {
+            let origin = match self.pending_quicklook_open {
+                Some(p) if pid == Some(p.pid) => {
+                    self.pending_quicklook_open = None;
+                    p.source
+                }
+                _ => None,
+            };
+            self.quicklook_zooms
+                .insert(surface, QuickLookZoom::opening(origin, now));
+        }
+        for zoom in self.quicklook_zooms.values_mut() {
+            zoom.advance(now);
+        }
+    }
+
+    fn surface_client_pid(&self, surface: &WlSurface) -> Option<i32> {
+        surface
+            .client()
+            .and_then(|c| c.get_credentials(&self.display_handle).ok())
+            .map(|cred| cred.pid)
+    }
+
+    fn all_popup_surfaces(&self) -> Vec<WlSurface> {
+        self.space
+            .elements()
+            .filter_map(|w| w.wl_surface().map(|s| s.into_owned()))
+            .flat_map(|root| {
+                smithay::desktop::PopupManager::popups_for_surface(&root)
+                    .map(|(popup, _)| popup.wl_surface().clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    pub fn handle_popup_arrow_request(&mut self, pid: u32, arrow_height: f64, radius: f64) {
+        if !(arrow_height.is_finite() && radius.is_finite()) || arrow_height < 0.0 || arrow_height > 64.0 {
+            return;
+        }
+        let shape = PopupArrowShape {
+            arrow_height,
+            radius: radius.clamp(0.0, 64.0),
+        };
+        let now = Instant::now();
+        // Si el popup ya apareció (el aviso llegó tarde), se asigna al más reciente sin forma.
+        let recent = self
+            .popup_first_seen
+            .iter()
+            .filter(|(s, seen)| {
+                s.alive()
+                    && !self.popup_arrow_shapes.contains_key(*s)
+                    && now.saturating_duration_since(**seen) <= POPUP_ARROW_MATCH_WINDOW
+                    && self.surface_client_pid(s) == Some(pid as i32)
+            })
+            .max_by_key(|(_, seen)| **seen)
+            .map(|(s, _)| s.clone());
+        match recent {
+            Some(surface) => {
+                self.popup_arrow_shapes.insert(surface, shape);
+            }
+            None => self.pending_popup_arrow = Some((pid as i32, shape, now)),
+        }
+    }
+
+    /// Registra los popups nuevos y les asigna la forma con flecha anunciada por su cliente.
+    pub fn sync_popup_arrow_shapes(&mut self, now: Instant) {
+        self.popup_first_seen.retain(|s, _| s.alive());
+        self.popup_arrow_shapes.retain(|s, _| s.alive());
+        if self
+            .pending_popup_arrow
+            .is_some_and(|(_, _, at)| now.saturating_duration_since(at) > POPUP_ARROW_MATCH_WINDOW)
+        {
+            self.pending_popup_arrow = None;
+        }
+        for surface in self.all_popup_surfaces() {
+            if self.popup_first_seen.contains_key(&surface) {
+                continue;
+            }
+            self.popup_first_seen.insert(surface.clone(), now);
+            if let Some((pid, shape, _)) = self.pending_popup_arrow {
+                if self.surface_client_pid(&surface) == Some(pid) {
+                    self.pending_popup_arrow = None;
+                    self.popup_arrow_shapes.insert(surface, shape);
+                }
+            }
+        }
+    }
+
+    pub fn quicklook_zoom_animating(&self) -> bool {
+        self.quicklook_zooms.values().any(|z| z.is_animating())
+    }
+
     fn ordered_auto_tiling_outputs(&self) -> Vec<Output> {
         let primary = self.primary_output();
         let mut outputs: Vec<Output> = self.space.outputs().cloned().collect();

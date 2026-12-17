@@ -536,6 +536,7 @@ pub fn capture_closing_window_texture(
                 pending.is_firefox,
                 false,
                 None,
+                None,
             );
         } else {
             let clip_radius = if should_round_surface && squircle_shader.is_some() {

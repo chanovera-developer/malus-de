@@ -3745,6 +3745,7 @@ pub fn run_drm() -> Result<()> {
             || !state.pending_black_holes.is_empty()
             || !active_black_holes.is_empty()
             || !state.snap_transitions.is_empty()
+            || state.quicklook_zoom_animating()
             || state.expose.is_animating()
             || state.snap_layouts.is_open()
             || state.media_keys.is_osd_open()
@@ -3901,6 +3902,7 @@ pub fn run_drm() -> Result<()> {
                         || out_surface.last_workspace_revision != state.workspace_revision
                         || active_black_holes.iter().any(|bh| bh.output_name == out_name)
                         || !state.snap_transitions.is_empty()
+                        || state.quicklook_zoom_animating()
                         || state.snap_preview.is_some()
                         || state.theme_transition_started_at.is_some()
                         || state.workspace_transition.is_some()
@@ -4301,6 +4303,8 @@ pub fn run_drm() -> Result<()> {
                 }
 
                 let is_dark_theme = crate::state::is_dark_color_scheme();
+                state.sync_quicklook_zooms(now);
+                state.sync_popup_arrow_shapes(now);
                 let mut window_render_data = Vec::new();
                 for window in state.space.elements() {
                     if let Some(loc) = state.space.element_location(window) {
@@ -4324,6 +4328,25 @@ pub fn run_drm() -> Result<()> {
                             window,
                             main_surface.as_ref(),
                         );
+                        // Zoom de apertura/cierre de Quick Look: (fotograma, rectángulo visible).
+                        let ql_zoom = if win_flags.is_full_translucent && !is_transitioning {
+                            let final_rect = crate::quicklook_zoom::ZRect {
+                                x: loc.x as f64,
+                                y: loc.y as f64,
+                                w: geo.size.w as f64,
+                                h: geo.size.h as f64,
+                            };
+                            state
+                                .quicklook_zooms
+                                .get(main_surface.as_ref())
+                                .and_then(|z| z.frame(final_rect, now))
+                                .map(|f| (f, crate::quicklook_zoom::frame_rect(final_rect, f)))
+                        } else {
+                            None
+                        };
+                        if ql_zoom.is_some_and(|(f, _)| f.alpha <= 0.001) {
+                            continue;
+                        }
                         let uses_ssd = win_flags.uses_ssd;
                         let ssd_top = if uses_ssd {
                             crate::ssd::SSD_TITLEBAR_HEIGHT
@@ -4345,6 +4368,30 @@ pub fn run_drm() -> Result<()> {
                                 transition_layout
                             {
                                 (pl, clip_rect, c_off, c_sz, w_rect)
+                            } else if let Some((zf, zr)) = ql_zoom {
+                                let k = zf.k;
+                                let sx = zr.x - geo.loc.x as f64 * k - output_geo.loc.x as f64;
+                                let sy = zr.y - geo.loc.y as f64 * k - output_geo.loc.y as f64;
+                                let pl = Point::from((
+                                    (sx * scale).round() as i32,
+                                    (sy * scale).round() as i32,
+                                ));
+                                let c_off = Point::from((
+                                    (geo.loc.x as f64 * k * scale).round() as i32,
+                                    (geo.loc.y as f64 * k * scale).round() as i32,
+                                ));
+                                let c_sz = Size::from((
+                                    ((geo.size.w as f64 * k * scale).round() as i32).max(1),
+                                    ((geo.size.h as f64 * k * scale).round() as i32).max(1),
+                                ));
+                                let w_rect = Rectangle::new(
+                                    Point::from((
+                                        ((zr.x - output_geo.loc.x as f64) * scale).round() as i32,
+                                        ((zr.y - output_geo.loc.y as f64) * scale).round() as i32,
+                                    )),
+                                    c_sz,
+                                );
+                                (pl, None, c_off, c_sz, w_rect)
                             } else {
                                 let pl = (loc - geo.loc - output_geo.loc)
                                     .to_physical_precise_round(scale);
@@ -4363,10 +4410,15 @@ pub fn run_drm() -> Result<()> {
                                     main_surface.as_ref(),
                                     phys_loc,
                                     smithay::utils::Scale::from(scale),
-                                    1.0,
+                                    ql_zoom.map_or(1.0, |(f, _)| f.alpha),
                                     Kind::Unspecified,
                                 );
-                            if !is_transitioning && state.desktop_dock_cfg.black_hole_close_effect {
+                            // (alfa, escala, origen físico de la superficie) del zoom de Quick Look.
+                            let zoom_fx = ql_zoom.map(|(f, _)| (f.alpha, f.k, phys_loc));
+                            if !is_transitioning
+                                && zoom_fx.is_none()
+                                && state.desktop_dock_cfg.black_hole_close_effect
+                            {
                                 let snap_root_id =
                                     smithay::backend::renderer::element::Id::from_wayland_resource(
                                         main_surface.as_ref(),
@@ -4381,10 +4433,13 @@ pub fn run_drm() -> Result<()> {
                                 );
                             }
 
+                            // (superficies, rectángulo del cuerpo, efectos, flecha superior estilo
+                            // Finder: franja de la flecha y radio del cuerpo en px físicos).
                             let mut popup_elems: Vec<(
                                 Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
                                 Rectangle<i32, Physical>,
                                 bool,
+                                Option<(Rectangle<i32, Physical>, f32)>,
                             )> = Vec::new();
                             let mut popup_shadow_rects = Vec::new();
                             let popup_effects_enabled = win_flags.popup_effects_enabled;
@@ -4403,6 +4458,27 @@ pub fn run_drm() -> Result<()> {
                                         + (geo.loc + popup_offset).to_physical_precise_round(scale),
                                     popup_geometry.size.to_physical_precise_round(scale),
                                 );
+                                let arrow_shape = state
+                                    .popup_arrow_shapes
+                                    .get(popup.wl_surface())
+                                    .copied()
+                                    .filter(|_| popup_effects_enabled);
+                                let (popup_rect, popup_arrow) = match arrow_shape {
+                                    Some(shape) => {
+                                        let ah = ((shape.arrow_height * scale).round() as i32)
+                                            .clamp(0, (popup_rect.size.h - 1).max(0));
+                                        let strip = Rectangle::new(
+                                            popup_rect.loc,
+                                            Size::from((popup_rect.size.w, ah)),
+                                        );
+                                        let body = Rectangle::new(
+                                            Point::from((popup_rect.loc.x, popup_rect.loc.y + ah)),
+                                            Size::from((popup_rect.size.w, popup_rect.size.h - ah)),
+                                        );
+                                        (body, Some((strip, (shape.radius * scale) as f32)))
+                                    }
+                                    None => (popup_rect, None),
+                                };
                                 if popup_effects_enabled {
                                     popup_shadow_rects.push(popup_rect);
                                 }
@@ -4416,7 +4492,12 @@ pub fn run_drm() -> Result<()> {
                                     1.0,
                                     Kind::Unspecified,
                                 );
-                                popup_elems.push((p_elems, popup_rect, popup_effects_enabled));
+                                popup_elems.push((
+                                    p_elems,
+                                    popup_rect,
+                                    popup_effects_enabled,
+                                    popup_arrow,
+                                ));
                             }
 
                             let (is_fullscreen, is_maximized) = window
@@ -4511,6 +4592,7 @@ pub fn run_drm() -> Result<()> {
                                 is_maximized,
                                 is_branches,
                                 is_full_translucent,
+                                zoom_fx,
                             ));
                         }
                     }
@@ -5130,9 +5212,10 @@ pub fn run_drm() -> Result<()> {
                             _,
                             is_branches,
                             is_full_translucent,
+                            _,
                         ) in window_render_data.iter().rev()
                         {
-                            for (popup_elems, popup_rect, popup_effects) in popups.iter().rev() {
+                            for (popup_elems, popup_rect, popup_effects, _) in popups.iter().rev() {
                                 let win_popup_r = super::window_popup_corner_radius(
                                     *popup_rect,
                                     win_phys_r,
@@ -5437,6 +5520,7 @@ pub fn run_drm() -> Result<()> {
                 let has_active_effects = !active_genies.is_empty()
                     || black_hole_active_on_output
                     || !state.snap_transitions.is_empty()
+                    || state.quicklook_zoom_animating()
                     || state.snap_preview.is_some()
                     || state.theme_transition_started_at.is_some()
                     || theme_capture_request.is_some()
@@ -5798,6 +5882,7 @@ pub fn run_drm() -> Result<()> {
                 // Daño por animaciones activas (Genie, Snap Preview, transiciones de tema)
                 if !active_genies.is_empty()
                     || !state.snap_transitions.is_empty()
+                    || state.quicklook_zoom_animating()
                     || state.snap_preview.is_some()
                     || state.theme_transition_started_at.is_some()
                 {
@@ -6270,6 +6355,7 @@ pub fn run_drm() -> Result<()> {
                                         _,
                                         is_branches,
                                         is_full_translucent,
+                                        _,
                                     )) = window_render_data.first()
                                     {
                                         let needs_transition_backdrop = transition_clip
@@ -6527,12 +6613,21 @@ pub fn run_drm() -> Result<()> {
                                         is_maximized,
                                         is_branches,
                                         is_full_translucent,
+                                        zoom_fx,
                                     ),
                                 ) in window_render_data.iter().enumerate()
                                 {
                                     if app_switcher_deck_frame.is_some() || win_elems.is_empty() {
                                         continue;
                                     }
+                                    // Zoom de Quick Look: opacidad común y radio escalado.
+                                    let zoom_alpha = zoom_fx.map_or(1.0, |(a, _, _)| a);
+                                    let zoom_draw = zoom_fx.map(|(_, k, origin)| (origin, k));
+                                    let win_phys_r = match zoom_fx {
+                                        Some((_, k, _)) => win_phys_r
+                                            .map(|r| ((r as f64 * k).round() as i32).max(0)),
+                                        None => win_phys_r,
+                                    };
 
                                     // Dibujar la previsualización de ajuste (Snap Preview) INMEDIATAMENTE ANTES
                                     // de la ventana activa que se está arrastrando, de modo que la ventana quede POR ENCIMA
@@ -6591,13 +6686,14 @@ pub fn run_drm() -> Result<()> {
                                             (win_phys_r, shadow_pipeline.as_ref())
                                         {
                                             let _ = frame.with_context(|gl| {
-                                                shadow.render_shadow(
+                                                shadow.render_shadow_alpha(
                                                     gl,
                                                     &projection,
                                                     *win_rect,
                                                     r as f32,
                                                     *is_active,
                                                     scale,
+                                                    zoom_alpha,
                                                 );
                                             });
                                         }
@@ -6639,13 +6735,24 @@ pub fn run_drm() -> Result<()> {
                                                         blur_rect,
                                                     );
                                                 }
-                                                blur.render_captured_blur(
-                                                    gl,
-                                                    &projection,
-                                                    screen_size,
-                                                    blur_rect,
-                                                    corner_radius,
-                                                );
+                                                if zoom_fx.is_some() {
+                                                    blur.render_captured_blur_alpha(
+                                                        gl,
+                                                        &projection,
+                                                        screen_size,
+                                                        blur_rect,
+                                                        corner_radius,
+                                                        zoom_alpha,
+                                                    );
+                                                } else {
+                                                    blur.render_captured_blur(
+                                                        gl,
+                                                        &projection,
+                                                        screen_size,
+                                                        blur_rect,
+                                                        corner_radius,
+                                                    );
+                                                }
                                             });
                                         }
                                     }
@@ -6696,10 +6803,11 @@ pub fn run_drm() -> Result<()> {
                                             *is_firefox,
                                             *is_maximized,
                                             *transition_clip,
+                                            zoom_draw,
                                         );
                                         if *is_translucent
-                                            && (*is_full_translucent || !*is_branches)
                                             && !*is_maximized
+                                            && zoom_fx.is_none()
                                         {
                                             if let Some(mut blur) =
                                                 blur_pipeline.as_ref().and_then(|b| b.lock().ok())
@@ -6710,11 +6818,17 @@ pub fn run_drm() -> Result<()> {
                                                     0.0
                                                 };
                                                 let _ = frame.with_context(|gl| {
-                                                    blur.render_glass_highlight(
+                                                    blur.render_glass_highlight_clipped(
                                                         gl,
                                                         &projection,
                                                         out_surface.size,
                                                         *win_rect,
+                                                        super::translucent_window_highlight_clip(
+                                                            *win_rect,
+                                                            *is_branches,
+                                                            *is_full_translucent,
+                                                            scale,
+                                                        ),
                                                         highlight_r,
                                                         4.2,
                                                         scale,
@@ -7482,15 +7596,26 @@ pub fn run_drm() -> Result<()> {
                                     if app_switcher_deck_frame.is_some() || body_occluded[idx] {
                                         continue;
                                     }
-                                    for (popup_elems, popup_rect, popup_effects_enabled) in popups {
-                                        if !damage.iter().any(|d| d.overlaps(*popup_rect)) {
+                                    for (popup_elems, popup_rect, popup_effects_enabled, popup_arrow) in
+                                        popups
+                                    {
+                                        let arrow_strip = popup_arrow.map(|(strip, _)| strip);
+                                        if !damage.iter().any(|d| {
+                                            d.overlaps(*popup_rect)
+                                                || arrow_strip.is_some_and(|a| d.overlaps(a))
+                                        }) {
                                             continue;
                                         }
-                                        let popup_r = super::window_popup_corner_radius(
-                                            *popup_rect,
-                                            win_phys_r,
-                                            scale,
-                                        );
+                                        let popup_r = match popup_arrow {
+                                            Some((_, r)) => r
+                                                .min(popup_rect.size.w as f32 * 0.5)
+                                                .min(popup_rect.size.h as f32 * 0.5),
+                                            None => super::window_popup_corner_radius(
+                                                *popup_rect,
+                                                win_phys_r,
+                                                scale,
+                                            ),
+                                        };
                                         let popup_r_i32 = popup_r.round() as i32;
                                         if *popup_effects_enabled {
                                             if let Some(mut blur) =
@@ -7553,8 +7678,26 @@ pub fn run_drm() -> Result<()> {
                                             if apply_clip {
                                                 frame.clear_tex_program_override();
                                             }
+                                            // La flecha (fuera del cuerpo recortado) se dibuja sin
+                                            // recorte, limitada a su franja.
+                                            if let Some(strip) = arrow_strip {
+                                                let strip_damage: Vec<_> = damage
+                                                    .iter()
+                                                    .filter_map(|d| d.intersection(strip))
+                                                    .collect();
+                                                if !strip_damage.is_empty() {
+                                                    let _ = draw_render_elements(
+                                                        &mut frame,
+                                                        scale,
+                                                        std::slice::from_ref(elem),
+                                                        &strip_damage,
+                                                    );
+                                                }
+                                            }
                                         }
-                                        if *popup_effects_enabled {
+                                        // Los popovers con flecha dibujan su propio reflejo siguiendo
+                                        // el contorno cuerpo + flecha (aquí cruzaría su base).
+                                        if *popup_effects_enabled && popup_arrow.is_none() {
                                             if let Some(mut blur) =
                                                 blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                             {

@@ -424,6 +424,7 @@ fn capture_window_offscreen(
                 is_firefox,
                 false,
                 None,
+                None,
             );
             let _ = frame.finish().map_err(|error| {
                 anyhow::anyhow!("No se pudo finalizar frame offscreen: {error:?}")

@@ -1155,6 +1155,26 @@ fn is_window_fullscreen(window: &Window) -> bool {
         .is_some_and(|t| t.current_state().states.contains(XdgState::Fullscreen))
 }
 
+/// Ventanas no redimensionables (p. ej. «Acerca de este equipo»): el cliente fija
+/// `min_size == max_size`. Como en macOS, su botón de maximizar está deshabilitado y no deben
+/// mostrar el menú de distribuciones.
+fn window_is_fixed_size(window: &Window) -> bool {
+    let Some(surf) = window.wl_surface() else {
+        return false;
+    };
+    smithay::wayland::compositor::with_states(&surf, |states| {
+        let mut guard = states
+            .cached_state
+            .get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
+        let cur = guard.current();
+        is_fixed_size(cur.min_size, cur.max_size)
+    })
+}
+
+fn is_fixed_size(min: Size<i32, Logical>, max: Size<i32, Logical>) -> bool {
+    min.w > 0 && min.h > 0 && min == max
+}
+
 fn detect_maximize_button_under(
     space: &Space<Window>,
     point: Point<f64, Logical>,
@@ -1174,7 +1194,8 @@ fn detect_maximize_button_under(
         let is_top_level_app = window.toplevel().is_some_and(|t| t.parent().is_none())
             && geo.size.w >= 260
             && geo.size.h >= 140
-            && !is_window_fullscreen(window);
+            && !is_window_fullscreen(window)
+            && !window_is_fixed_size(window);
 
         if window_uses_ssd(window) {
             let tb_x = loc.x as f64;
@@ -1399,6 +1420,15 @@ fn build_tahoe_speech_bubble_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_size_requires_equal_nonzero_bounds() {
+        let sz = |w, h| Size::<i32, Logical>::from((w, h));
+        assert!(is_fixed_size(sz(330, 480), sz(330, 480)));
+        assert!(!is_fixed_size(sz(330, 480), sz(0, 0)));
+        assert!(!is_fixed_size(sz(0, 0), sz(0, 0)));
+        assert!(!is_fixed_size(sz(200, 100), sz(800, 600)));
+    }
 
     #[test]
     fn windows_layout_cards_contain_expected_sections() {

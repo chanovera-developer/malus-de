@@ -2038,9 +2038,9 @@ pub fn run_winit() -> Result<()> {
                                     *is_firefox,
                                     *is_maximized,
                                     *transition_clip,
+                                    None,
                                 );
                                 if *is_translucent
-                                    && (*is_full_translucent || !*is_branches)
                                     && !*is_maximized
                                 {
                                     if let Some(blur) = blur_pipeline.as_mut() {
@@ -2050,11 +2050,17 @@ pub fn run_winit() -> Result<()> {
                                             0.0
                                         };
                                         let _ = frame.with_context(|gl| {
-                                            blur.render_glass_highlight(
+                                            blur.render_glass_highlight_clipped(
                                                 gl,
                                                 &projection,
                                                 size,
                                                 *win_rect,
+                                                super::translucent_window_highlight_clip(
+                                                    *win_rect,
+                                                    *is_branches,
+                                                    *is_full_translucent,
+                                                    1.0,
+                                                ),
                                                 highlight_r,
                                                 4.2,
                                                 1.0,
