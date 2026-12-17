@@ -1739,22 +1739,146 @@ fn desktop_icon_widget_for_path(icons: &Fixed, path: &Path) -> Option<gtk4::Widg
     None
 }
 
+/// Estado de una capa de iconos del escritorio que Quick Look necesita para navegar con las
+/// flechas (como en Finder: la vista previa sigue a la selección).
+struct DesktopQuickLookNav {
+    icons: glib::WeakRef<Fixed>,
+    selected_paths: Rc<RefCell<HashSet<PathBuf>>>,
+    focused_path: Rc<RefCell<Option<PathBuf>>>,
+    config: Rc<RefCell<DesktopIconsConfig>>,
+}
+
+thread_local! {
+    /// Capas de iconos del escritorio (una por monitor).
+    static DESKTOP_QL_NAV: RefCell<Vec<DesktopQuickLookNav>> = const { RefCell::new(Vec::new()) };
+    /// Quick Look abierto desde el escritorio: PID, capa de iconos de origen y su entrada.
+    static DESKTOP_QL_CHILD: RefCell<Option<(u32, glib::WeakRef<Fixed>, std::process::ChildStdin)>> =
+        const { RefCell::new(None) };
+}
+
+fn register_desktop_quick_look_nav(
+    icons: &Fixed,
+    selected_paths: &Rc<RefCell<HashSet<PathBuf>>>,
+    focused_path: &Rc<RefCell<Option<PathBuf>>>,
+    config: &Rc<RefCell<DesktopIconsConfig>>,
+) {
+    DESKTOP_QL_NAV.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|n| n.icons.upgrade().is_some());
+        list.push(DesktopQuickLookNav {
+            icons: icons.downgrade(),
+            selected_paths: selected_paths.clone(),
+            focused_path: focused_path.clone(),
+            config: config.clone(),
+        });
+    });
+}
+
+/// Flecha pulsada en el Quick Look abierto desde el escritorio: mueve la selección de iconos y
+/// le envía el nuevo elemento (con el rectángulo de su icono, para el zoom de cierre).
+fn handle_desktop_quick_look_nav(pid: u32, direction: DesktopNavDirection) {
+    let Some(icons) = DESKTOP_QL_CHILD.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|(p, _, _)| *p == pid)
+            .and_then(|(_, icons, _)| icons.upgrade())
+    }) else {
+        return;
+    };
+    let ctx = DESKTOP_QL_NAV.with(|cell| {
+        cell.borrow()
+            .iter()
+            .find(|n| n.icons.upgrade().as_ref() == Some(&icons))
+            .map(|n| (n.selected_paths.clone(), n.focused_path.clone(), n.config.clone()))
+    });
+    let Some((sel, foc, cfg)) = ctx else {
+        return;
+    };
+    let cfg_snap = cfg.borrow().clone();
+    if !navigate_desktop_icons_by_arrow(direction, false, &icons, &sel, &foc, &cfg_snap) {
+        return;
+    }
+    let Some(path) = resolve_active_desktop_path(&icons, &sel, &foc) else {
+        return;
+    };
+    *foc.borrow_mut() = Some(path.clone());
+    let rect = desktop_icon_widget_for_path(&icons, &path)
+        .as_ref()
+        .and_then(malus_de_common::quicklook_zoom::source_rect_for_widget);
+    let line = match rect {
+        Some((x, y, w, h)) => format!("show\t{x}\t{y}\t{w}\t{h}\t{}\n", path.display()),
+        None => format!("show\t\t\t\t\t{}\n", path.display()),
+    };
+    DESKTOP_QL_CHILD.with(|c| {
+        if let Some((p, _, stdin)) = c.borrow_mut().as_mut() {
+            if *p == pid {
+                use std::io::Write;
+                let _ = stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush());
+            }
+        }
+    });
+}
+
 /// Abre Quick Look para `path`. Si se conoce el icono (`source`), el compositor amplía la vista
-/// previa desde él y la encoge de vuelta hacia él al cerrarla, como en macOS.
+/// previa desde él y la encoge de vuelta hacia él al cerrarla, como en macOS. Las flechas en
+/// Quick Look mueven la selección del escritorio (canal por stdin/stdout con el proceso).
 fn launch_quick_look(path: &Path, source: Option<&gtk4::Widget>) {
     let rect = source.and_then(malus_de_common::quicklook_zoom::source_rect_for_widget);
     let mut cmd = std::process::Command::new("malus-de-branches");
     cmd.arg("-q").arg(path);
+    cmd.env("MALUS_QL_NAV", "1");
+    cmd.stdin(std::process::Stdio::piped());
+    cmd.stdout(std::process::Stdio::piped());
     malus_de_common::config::set_cursor_environment(&mut cmd);
     match cmd.spawn() {
         Ok(mut child) => {
+            let pid = child.id();
             malus_de_common::quicklook_zoom::notify_open(
-                child.id(),
+                pid,
                 malus_de_common::ipc::QuickLookZoomSpace::DesktopIcons,
                 rect,
             );
+            // Capa de iconos de origen: la del icono pulsado o, si no se conoce, la primera.
+            let icons = source
+                .and_then(|w| w.parent())
+                .and_then(|p| p.downcast::<Fixed>().ok())
+                .or_else(|| {
+                    DESKTOP_QL_NAV.with(|cell| cell.borrow().iter().find_map(|n| n.icons.upgrade()))
+                });
+            if let (Some(stdin), Some(icons)) = (child.stdin.take(), icons) {
+                DESKTOP_QL_CHILD.with(|c| *c.borrow_mut() = Some((pid, icons.downgrade(), stdin)));
+            }
+            let stdout = child.stdout.take();
+            let (tx, rx) = async_channel::unbounded::<DesktopNavDirection>();
             std::thread::spawn(move || {
+                if let Some(out) = stdout {
+                    use std::io::BufRead;
+                    for line in std::io::BufReader::new(out).lines() {
+                        let Ok(line) = line else { break };
+                        let dir = match line.trim() {
+                            "nav up" => DesktopNavDirection::Up,
+                            "nav down" => DesktopNavDirection::Down,
+                            "nav left" => DesktopNavDirection::Left,
+                            "nav right" => DesktopNavDirection::Right,
+                            _ => continue,
+                        };
+                        if tx.send_blocking(dir).is_err() {
+                            break;
+                        }
+                    }
+                }
                 let _ = child.wait();
+            });
+            glib::spawn_future_local(async move {
+                while let Ok(dir) = rx.recv().await {
+                    handle_desktop_quick_look_nav(pid, dir);
+                }
+                DESKTOP_QL_CHILD.with(|c| {
+                    let mut slot = c.borrow_mut();
+                    if slot.as_ref().is_some_and(|(p, _, _)| *p == pid) {
+                        *slot = None;
+                    }
+                });
             });
         }
         Err(err) => {
@@ -6970,6 +7094,7 @@ fn populate_wallpaper_role(
             Rc::new(RefCell::new(HashSet::new()));
 
         let current_config = Rc::new(RefCell::new(DesktopIconsConfig::load()));
+        register_desktop_quick_look_nav(&icons, &selected_paths, &focused_path, &current_config);
         let icon_context_menu = DesktopIconContextMenu::new(&overlay, &icons, &selected_paths);
 
         let icons_c = icons.clone();

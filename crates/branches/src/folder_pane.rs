@@ -1581,6 +1581,45 @@ impl FolderPane {
         }
     }
 
+    /// Flechas con Quick Look abierto (la ventana de Quick Look tiene el foco): en la vista de
+    /// iconos navegan la rejilla en las cuatro direcciones; en lista, columnas y galería pasan
+    /// al elemento anterior (`←`/`↑`) o siguiente (`→`/`↓`). Devuelve `true` si movió la selección.
+    pub fn navigate_selection_for_quick_look(&self, key: gdk::Key) -> bool {
+        if self.is_icon_view_active() {
+            return self.icon_view.navigate_by_arrow(key);
+        }
+        let delta: isize = match key {
+            gdk::Key::Left | gdk::Key::Up => -1,
+            gdk::Key::Right | gdk::Key::Down => 1,
+            _ => return false,
+        };
+        let (names, current) = match self.view_stack.visible_child_name().as_deref() {
+            Some("list") => (
+                self.list_view.item_names_ordered(),
+                self.list_view.selected_item_name(),
+            ),
+            Some("columns") => (
+                self.column_view.active_column_names(),
+                self.column_view.selected_item_name(),
+            ),
+            Some("gallery") => (
+                self.gallery_view.item_names_ordered(),
+                self.gallery_view.selected_item_name(),
+            ),
+            _ => return false,
+        };
+        if names.is_empty() {
+            return false;
+        }
+        let next = match current.and_then(|c| names.iter().position(|n| *n == c)) {
+            // Como en Finder: al llegar al primero o al último no da la vuelta.
+            Some(i) => (i as isize + delta).clamp(0, names.len() as isize - 1) as usize,
+            None => 0,
+        };
+        self.select_item_by_name_active(&names[next]);
+        true
+    }
+
     pub fn queue_select_name_active(&self, name: &str) {
         match self.view_stack.visible_child_name().as_deref() {
             Some("icons") => self.icon_view.queue_select_name(name),

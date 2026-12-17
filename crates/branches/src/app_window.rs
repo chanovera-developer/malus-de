@@ -5540,6 +5540,14 @@ impl BranchesWindow {
                 .set_zoom_source_provider(Some(Rc::new(move |it: &crate::fs_backend::FileItem| {
                     pane.upgrade()?.quick_look_source_rect(it)
                 })));
+            self.quick_look
+                .set_zoom_source_space(malus_de_common::ipc::QuickLookZoomSpace::ClientWindow);
+            // Las flechas en Quick Look mueven la selección del panel (la vista previa la sigue).
+            let pane = Rc::downgrade(&self.active_pane());
+            self.quick_look.set_navigate_handler(Some(Rc::new(move |key| {
+                pane.upgrade()
+                    .is_some_and(|p| p.navigate_selection_for_quick_look(key))
+            })));
         }
         match self.window.application() {
             Some(app) => self.quick_look.toggle_window(&app, item, items),
@@ -7153,12 +7161,15 @@ impl BranchesWindow {
                     bw.quick_look.close();
                     return glib::Propagation::Stop;
                 }
-                if !is_ctrl && !is_alt && !is_shift && keyval == gdk::Key::Left {
-                    bw.quick_look.step_item(-1);
-                    return glib::Propagation::Stop;
-                }
-                if !is_ctrl && !is_alt && !is_shift && keyval == gdk::Key::Right {
-                    bw.quick_look.step_item(1);
+                if !is_ctrl
+                    && !is_alt
+                    && !is_shift
+                    && matches!(
+                        keyval,
+                        gdk::Key::Left | gdk::Key::Right | gdk::Key::Up | gdk::Key::Down
+                    )
+                    && bw.quick_look.navigate(keyval)
+                {
                     return glib::Propagation::Stop;
                 }
                 if !is_ctrl && !is_alt && !is_shift && keyval == gdk::Key::Page_Up {

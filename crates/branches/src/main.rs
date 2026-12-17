@@ -140,6 +140,73 @@ fn resolve_cli_target_path(raw: &str, home: &Path, xdg_data_home: Option<&Path>)
     PathBuf::from(trimmed)
 }
 
+/// Quick Look abierto desde el escritorio (`MALUS_QL_NAV`): las flechas se envían al escritorio
+/// por stdout (`nav up|down|left|right`), que mueve su selección y responde por stdin con
+/// `show\t<x>\t<y>\t<w>\t<h>\t<ruta>` (rectángulo del icono, vacío si no se conoce).
+fn connect_desktop_quick_look_nav(ql: &std::rc::Rc<QuickLook>) {
+    use std::collections::HashMap;
+    use std::io::{BufRead, Write};
+
+    let rects: std::rc::Rc<std::cell::RefCell<HashMap<std::path::PathBuf, (f64, f64, f64, f64)>>> =
+        Default::default();
+    let rects_p = rects.clone();
+    ql.set_zoom_source_provider(Some(std::rc::Rc::new(move |it: &FileItem| {
+        rects_p.borrow().get(&it.path).copied()
+    })));
+    ql.set_zoom_source_space(malus_de_common::ipc::QuickLookZoomSpace::DesktopIcons);
+    ql.set_navigate_handler(Some(std::rc::Rc::new(|key| {
+        let dir = match key {
+            gtk4::gdk::Key::Up => "up",
+            gtk4::gdk::Key::Down => "down",
+            gtk4::gdk::Key::Left => "left",
+            gtk4::gdk::Key::Right => "right",
+            _ => return false,
+        };
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "nav {dir}").and_then(|_| out.flush()).is_ok()
+    })));
+
+    let (tx, rx) = async_channel::unbounded::<(std::path::PathBuf, Option<(f64, f64, f64, f64)>)>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            let mut parts = line.splitn(6, '\t');
+            if parts.next() != Some("show") {
+                continue;
+            }
+            let nums: Vec<Option<f64>> = (0..4).map(|_| parts.next().and_then(|v| v.parse().ok())).collect();
+            let Some(path) = parts.next().filter(|p| !p.is_empty()) else {
+                continue;
+            };
+            let rect = match nums.as_slice() {
+                [Some(x), Some(y), Some(w), Some(h)] => Some((*x, *y, *w, *h)),
+                _ => None,
+            };
+            if tx.send_blocking((std::path::PathBuf::from(path), rect)).is_err() {
+                break;
+            }
+        }
+    });
+    let ql_weak = std::rc::Rc::downgrade(ql);
+    gtk4::glib::spawn_future_local(async move {
+        while let Ok((path, rect)) = rx.recv().await {
+            let Some(ql) = ql_weak.upgrade() else { break };
+            let Some(item) = FileItem::from_path(&path) else {
+                continue;
+            };
+            match rect {
+                Some(r) => {
+                    rects.borrow_mut().insert(path, r);
+                }
+                None => {
+                    rects.borrow_mut().remove(&path);
+                }
+            }
+            ql.update_if_open(&item);
+        }
+    });
+}
+
 fn main() {
     let process_start = std::time::Instant::now();
     let _ = malus_de_common::i18n::init();
@@ -189,6 +256,9 @@ fn main() {
         app.connect_activate(move |app| {
             if let Some(item) = FileItem::from_path(&ql_path) {
                 let ql = QuickLook::new();
+                if std::env::var_os("MALUS_QL_NAV").is_some() {
+                    connect_desktop_quick_look_nav(&ql);
+                }
                 ql.show_standalone(app, &item);
                 tracing::info!(
                     "Quick Look standalone listo desde arranque en {} ms ({:?})",

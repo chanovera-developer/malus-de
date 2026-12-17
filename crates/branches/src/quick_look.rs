@@ -1154,7 +1154,16 @@ pub struct QuickLook {
     compositor_zoom: Cell<bool>,
     /// Rectángulo del icono de un elemento en la ventana de Branches que abrió Quick Look.
     zoom_source: RefCell<Option<ZoomSourceProvider>>,
+    /// Espacio de coordenadas de los rectángulos de `zoom_source` (ventana de Branches o escritorio).
+    zoom_space: Cell<malus_de_common::ipc::QuickLookZoomSpace>,
+    /// Mueve la selección de quien abrió Quick Look con una flecha (como en Finder: la vista
+    /// previa sigue a la selección). `None` = recorrer la lista propia de elementos.
+    nav_handler: RefCell<Option<NavigateHandler>>,
 }
+
+/// Mueve la selección de la vista que abrió Quick Look según la flecha pulsada. Devuelve `true`
+/// si la gestionó; la vista avisa después a Quick Look del nuevo elemento (`update_if_open`).
+pub type NavigateHandler = Rc<dyn Fn(Key) -> bool>;
 
 /// Devuelve el rectángulo del icono de un elemento (coordenadas de superficie de la ventana que
 /// abrió Quick Look), o `None` si no está visible.
@@ -1188,7 +1197,38 @@ impl QuickLook {
             cache: Arc::new(Mutex::new(PreviewCache::new(24))),
             compositor_zoom: Cell::new(false),
             zoom_source: RefCell::new(None),
+            zoom_space: Cell::new(malus_de_common::ipc::QuickLookZoomSpace::ClientWindow),
+            nav_handler: RefCell::new(None),
         })
+    }
+
+    /// Indica en qué espacio están los rectángulos de `set_zoom_source_provider`.
+    pub fn set_zoom_source_space(&self, space: malus_de_common::ipc::QuickLookZoomSpace) {
+        self.zoom_space.set(space);
+    }
+
+    /// Fija cómo mover la selección de quien abrió Quick Look con las flechas.
+    pub fn set_navigate_handler(&self, handler: Option<NavigateHandler>) {
+        *self.nav_handler.borrow_mut() = handler;
+    }
+
+    /// Flechas con Quick Look abierto: mueven la selección de la vista de origen (en las cuatro
+    /// direcciones, como en Finder) o, sin vista de origen, recorren la lista propia.
+    pub fn navigate(self: &Rc<Self>, key: Key) -> bool {
+        if !matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
+            return false;
+        }
+        let handler = self.nav_handler.borrow().clone();
+        if let Some(handler) = handler {
+            if handler(key) {
+                return true;
+            }
+        }
+        match key {
+            Key::Left | Key::Up => self.step_item(-1),
+            _ => self.step_item(1),
+        }
+        true
     }
 
     /// Indica cómo localizar el icono de cada elemento para el zoom de apertura y cierre.
@@ -1239,12 +1279,12 @@ impl QuickLook {
         let zoomed_close = has_window && self.compositor_zoom.get() && {
             use malus_de_common::ipc::QuickLookZoomSpace;
             let has_provider = self.zoom_source.borrow().is_some();
+            let space = self.zoom_space.get();
             let rect = self.current_item().and_then(|it| self.zoom_source_rect(&it));
-            malus_de_common::quicklook_zoom::notify_close(
-                QuickLookZoomSpace::ClientWindow,
-                rect,
-                !has_provider,
-            )
+            // El escritorio no siempre conoce el icono del elemento actual: entonces se vuelve
+            // al icono desde el que se abrió.
+            let use_origin = !has_provider || (space == QuickLookZoomSpace::DesktopIcons && rect.is_none());
+            malus_de_common::quicklook_zoom::notify_close(space, rect, use_origin)
         };
 
         let anim_card_opt = self.anim_card.borrow().clone();
@@ -1553,6 +1593,18 @@ impl QuickLook {
 
     pub fn update_if_open(self: &Rc<Self>, item: &FileItem) {
         if self.is_open() {
+            if self.current_path.borrow().as_deref() == Some(item.path.as_path()) {
+                return;
+            }
+            // Mantener el índice propio en sintonía con la selección de la vista de origen.
+            let pos = self.items_list.borrow().iter().position(|it| it.path == item.path);
+            match pos {
+                Some(i) => self.current_index.set(i),
+                None => {
+                    *self.items_list.borrow_mut() = vec![item.clone()];
+                    self.current_index.set(0);
+                }
+            }
             self.stop_active_media();
             *self.page_step_cb.borrow_mut() = None;
             *self.image_slot.borrow_mut() = None;
@@ -1720,12 +1772,11 @@ impl QuickLook {
                 self_key.close();
                 return glib::Propagation::Stop;
             }
-            if !has_mod && keyval == Key::Left {
-                self_key.step_item(-1);
-                return glib::Propagation::Stop;
-            }
-            if !has_mod && keyval == Key::Right {
-                self_key.step_item(1);
+            if !has_mod
+                && !state.contains(ModifierType::SHIFT_MASK)
+                && matches!(keyval, Key::Left | Key::Right | Key::Up | Key::Down)
+                && self_key.navigate(keyval)
+            {
                 return glib::Propagation::Stop;
             }
             if !has_mod && keyval == Key::Page_Up && self_key.step_pdf_page(-1) {
