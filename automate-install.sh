@@ -73,6 +73,29 @@ elif [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
     TARGET_USER="$SUDO_USER"
     TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6 || echo "$HOME")"
 fi
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+
+# Ejecuta un comando como el usuario destino. Si el script corre como root (p. ej. con
+# `sudo bash`), el código fuente, Rust y la compilación deben quedar a nombre del usuario:
+# archivos de root en su home rompen las siguientes actualizaciones sin sudo.
+as_user() {
+    if [ "$(id -u)" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        sudo -u "$TARGET_USER" -H env "PATH=$TARGET_HOME/.cargo/bin:$PATH" "$@"
+    else
+        "$@"
+    fi
+}
+
+# Devuelve al usuario destino los archivos de `dir` que pertenezcan a otro (normalmente root,
+# por una instalación anterior ejecutada con sudo).
+fix_ownership() {
+    local dir="$1"
+    [ -e "$dir" ] || return 0
+    if [ -n "$(find "$dir" ! -user "$TARGET_USER" -print -quit 2>/dev/null)" ]; then
+        echo "🔧 Hay archivos en $dir que no pertenecen a $TARGET_USER (¿instalación anterior con sudo?); corrigiendo permisos..."
+        $SUDO chown -R "$TARGET_USER:$TARGET_GROUP" "$dir"
+    fi
+}
 
 # Entrada interactiva incluso con `curl | bash` (stdin es la tubería)
 HAVE_TTY=false
@@ -204,7 +227,7 @@ $SUDO systemctl enable bluetooth >/dev/null 2>&1 || true
 
 if ! command -v cargo >/dev/null 2>&1; then
     echo "🦀 cargo no disponible en los repos; instalando Rust con rustup..."
-    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+    curl -fsSL https://sh.rustup.rs | as_user sh -s -- -y --profile minimal
     # shellcheck disable=SC1091
     . "$TARGET_HOME/.cargo/env"
 fi
@@ -228,24 +251,27 @@ if [ -z "$INSTALL_DIR" ]; then
 fi
 
 if [ -d "$INSTALL_DIR/.git" ]; then
-    if [ -n "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ]; then
+    fix_ownership "$INSTALL_DIR"
+    if [ -n "$(as_user git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ]; then
         echo "🔄 Hay cambios locales en $INSTALL_DIR; no se actualiza el repositorio."
     else
         echo "🔄 Actualizando $INSTALL_DIR ($BRANCH)..."
-        git -C "$INSTALL_DIR" fetch origin "$BRANCH"
-        git -C "$INSTALL_DIR" checkout "$BRANCH"
-        git -C "$INSTALL_DIR" pull --ff-only origin "$BRANCH"
+        as_user git -C "$INSTALL_DIR" fetch origin "$BRANCH"
+        as_user git -C "$INSTALL_DIR" checkout "$BRANCH"
+        as_user git -C "$INSTALL_DIR" pull --ff-only origin "$BRANCH"
     fi
 else
-    mkdir -p "$(dirname "$INSTALL_DIR")"
+    as_user mkdir -p "$(dirname "$INSTALL_DIR")"
     echo "⬇️  Clonando $REPO_URL en $INSTALL_DIR..."
-    git clone --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"
+    as_user git clone --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"
 fi
 
 if [ "$SKIP_BUILD" = false ]; then
     echo ""
     echo "🛠️  [3/5] Compilando en perfil Release (puede tardar varios minutos)..."
-    (cd "$INSTALL_DIR" && cargo build --release --workspace)
+    # `target/` de una compilación anterior como root también impediría compilar.
+    fix_ownership "$INSTALL_DIR/target"
+    (cd "$INSTALL_DIR" && as_user cargo build --release --workspace)
 else
     echo ""
     echo "⏭️  [3/5] Compilación omitida (--skip-build)."
