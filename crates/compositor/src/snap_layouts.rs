@@ -26,7 +26,7 @@ use smithay::{
     wayland::seat::WaylandFocus,
 };
 
-use crate::state::{is_gnome_window, window_uses_ssd, SnapMode};
+use crate::state::{is_browser_window, is_gnome_window, window_uses_ssd, SnapMode};
 
 /// Retardo de reposo sobre el botón de maximizar antes de abrir el menú (evita parpadeos accidentales).
 pub const HOVER_OPEN_DELAY: Duration = Duration::from_millis(240);
@@ -41,10 +41,13 @@ const SQUIRCLE_EXPONENT: f64 = 4.2;
 const SQUIRCLE_SEGMENTS: usize = 24;
 pub const POPUP_CORNER_RADIUS: f64 = 22.0;
 
-/// Dimensiones de la cola curva estilo macOS Tahoe (idénticas a los menús contextuales del Dock).
-pub const POPUP_TAIL_WIDTH: f64 = 24.0;
-pub const POPUP_TAIL_HEIGHT: f64 = 9.5;
-pub const POPUP_TAIL_SLOT: f64 = 10.0;
+/// Dimensiones de la cola curva estilo macOS Tahoe: las mismas de los menús contextuales del Dock
+/// (`CONTEXT_MENU_TAIL_W/H` en `dock/src/main.rs`) y de la flecha de los menús de Branches.
+pub const POPUP_TAIL_WIDTH: f64 = 28.0;
+pub const POPUP_TAIL_HEIGHT: f64 = 11.0;
+pub const POPUP_TAIL_SLOT: f64 = 11.0;
+/// Redondeo de la punta de la cola (el mismo del Dock y de Branches).
+const TAIL_TIP_ROUNDNESS: f64 = 2.4;
 const POPUP_ANCHOR_GAP: i32 = 4;
 
 const POPUP_PADDING: f64 = 14.0;
@@ -56,8 +59,40 @@ const ZONE_RADIUS: f64 = 4.5;
 
 const SSD_MAX_HALF_W: f64 = 9.5;
 const SSD_MAX_HALF_H: f64 = 11.0;
+/// Zona de hover del botón verde en ventanas CSD de GNOME (libadwaita).
 const CSD_MAX_MIN_X: f64 = 53.0;
 const CSD_MAX_MAX_X: f64 = 78.0;
+/// Ancla del globo en ventanas GNOME con semáforo a la izquierda: original (62, 15),
+/// ajuste manual de 5 px hacia abajo.
+const GNOME_LEFT_ANCHOR_X: i32 = 62;
+const GNOME_LEFT_ANCHOR_Y: i32 = 15 + 5;
+/// Desplazamiento manual sólo del globo (la cola sigue en el ancla) para TODAS las ventanas CSD
+/// con semáforo a la izquierda (Branches, Ajustes, Terminal, Firefox…): negativo = izquierda.
+const LEFT_CSD_BUBBLE_DX: i32 = -5;
+/// Desplazamiento del delta (ancla) para esas mismas ventanas, salvo VS Code/Antigravity, que usan
+/// `VSCODE_ANCHOR_EXTRA_DX`. Mover el ancla arrastra también el globo, así que el globo queda en
+/// `LEFT_CSD_ANCHOR_DX + LEFT_CSD_BUBBLE_DX` respecto a su posición centrada.
+const LEFT_CSD_ANCHOR_DX: i32 = -5;
+/// Corrección extra sólo para VS Code y Antigravity (barra de título más delgada): positivo = derecha.
+const VSCODE_BUBBLE_EXTRA_DX: i32 = 4;
+/// Corrección del ancla (flecha + globo juntos) sólo para VS Code y Antigravity: positivo = derecha.
+const VSCODE_ANCHOR_EXTRA_DX: i32 = 3;
+/// Corrección del ancla (delta + globo) sólo para Brave: positivo = derecha.
+const BRAVE_ANCHOR_EXTRA_DX: i32 = 17;
+/// Corrección vertical del globo (y su delta) sólo para Firefox: negativo = arriba.
+const FIREFOX_ANCHOR_EXTRA_DY: i32 = -5;
+/// Corrección horizontal del globo (y su delta) sólo para Firefox: negativo = izquierda.
+const FIREFOX_ANCHOR_EXTRA_DX: i32 = -2;
+/// Ancla del globo en CSD no-GNOME (Brave, Branches…): coordenadas originales (56, 13)
+/// con ajuste manual de 5 px a la izquierda y 3 px hacia abajo.
+const CSD_OTHER_ANCHOR_X: i32 = 56 - 5;
+const CSD_OTHER_ANCHOR_Y: i32 = 13 + 3;
+/// Navegadores Chromium/Brave con CSD propia: sus botones no siguen la métrica GTK, así que
+/// tienen zona de hover y ancla propias. AJUSTE MANUAL: medir con el log `[snap-calib]`.
+const BROWSER_MAX_MIN_X: f64 = 53.0;
+const BROWSER_MAX_MAX_X: f64 = 78.0;
+const BROWSER_ANCHOR_X: i32 = GNOME_LEFT_ANCHOR_X;
+const BROWSER_ANCHOR_Y: i32 = GNOME_LEFT_ANCHOR_Y;
 const CSD_MAX_MIN_Y: f64 = 7.0;
 const CSD_MAX_MAX_Y: f64 = 34.0;
 
@@ -266,6 +301,9 @@ pub struct MaximizeButtonTarget {
     pub window: Window,
     pub surface: WlSurface,
     pub anchor_rect: Rectangle<i32, Logical>,
+    /// Desplazamiento horizontal del globo respecto a su posición centrada en el ancla
+    /// (la cola sigue apuntando al ancla).
+    pub bubble_dx: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -273,6 +311,7 @@ struct HoverCandidate {
     window: Window,
     surface: WlSurface,
     anchor_rect: Rectangle<i32, Logical>,
+    bubble_dx: i32,
     started_at: Instant,
 }
 
@@ -427,6 +466,7 @@ impl SnapLayoutsState {
                             window: target.window.clone(),
                             surface: target.surface.clone(),
                             anchor_rect: target.anchor_rect,
+                            bubble_dx: target.bubble_dx,
                             started_at: now,
                         });
                         return;
@@ -463,12 +503,14 @@ impl SnapLayoutsState {
                 if keep_existing {
                     if let Some(ref mut c) = self.candidate {
                         c.anchor_rect = target.anchor_rect;
+                        c.bubble_dx = target.bubble_dx;
                     }
                 } else {
                     self.candidate = Some(HoverCandidate {
                         window: target.window,
                         surface: target.surface,
                         anchor_rect: target.anchor_rect,
+                        bubble_dx: target.bubble_dx,
                         started_at: now,
                     });
                 }
@@ -523,7 +565,18 @@ impl SnapLayoutsState {
                 if let Some((output_name, usable_zone)) =
                     resolve_output(&cand.window, anchor_center)
                 {
-                    let card_rect = compute_popup_rect(cand.anchor_rect, usable_zone);
+                    let mut card_rect = compute_popup_rect(cand.anchor_rect, usable_zone);
+                    card_rect.loc.x += cand.bubble_dx;
+                    tracing::info!(
+                        "[snap-calib] globo abierto: app_id={:?} ssd={} anchor={:?} bubble_dx={} card={:?}",
+                        cand.window
+                            .wl_surface()
+                            .and_then(|s| crate::state::toplevel_info(&s).0),
+                        window_uses_ssd(&cand.window),
+                        cand.anchor_rect,
+                        cand.bubble_dx,
+                        card_rect
+                    );
                     let tail_on_top = is_tail_on_top(cand.anchor_rect, card_rect);
                     let hovered_zone = self.last_pointer.and_then(|pt| {
                         hit_test_popup_zone(card_rect, usable_zone.size.w, tail_on_top, pt)
@@ -1224,6 +1277,7 @@ fn detect_maximize_button_under(
                                 )),
                                 Size::from((14, 14)),
                             ),
+                            bubble_dx: vscode_extra_dx(window),
                         });
                     }
                 }
@@ -1253,20 +1307,50 @@ fn detect_maximize_button_under(
                                 Point::from((ax, ay)),
                                 Size::from((14, 14)),
                             ),
+                            bubble_dx: vscode_extra_dx(window),
                         });
                     }
-                } else if (CSD_MAX_MIN_X..=CSD_MAX_MAX_X).contains(&lx)
-                    && (CSD_MAX_MIN_Y..=CSD_MAX_MAX_Y).contains(&ly)
-                {
-                    let (ax, ay) = if is_gnome_window(window) {
-                        (loc.x + 62, loc.y + 15)
+                } else {
+                    let browser = is_browser_window(window);
+                    if browser && lx < 160.0 && ly < 50.0 {
+                        log_snap_calibration(lx, ly);
+                    }
+                    let (min_x, max_x) = if browser {
+                        (BROWSER_MAX_MIN_X, BROWSER_MAX_MAX_X)
                     } else {
-                        (loc.x + 56, loc.y + 13)
+                        (CSD_MAX_MIN_X, CSD_MAX_MAX_X)
                     };
+                    if !((min_x..=max_x).contains(&lx)
+                        && (CSD_MAX_MIN_Y..=CSD_MAX_MAX_Y).contains(&ly))
+                    {
+                        return None;
+                    }
+                    let (ax, ay) = if browser {
+                        (loc.x + BROWSER_ANCHOR_X, loc.y + BROWSER_ANCHOR_Y)
+                    } else if is_gnome_window(window) {
+                        (loc.x + GNOME_LEFT_ANCHOR_X, loc.y + GNOME_LEFT_ANCHOR_Y)
+                    } else {
+                        (loc.x + CSD_OTHER_ANCHOR_X, loc.y + CSD_OTHER_ANCHOR_Y)
+                    };
+                    let ax = ax
+                        + if is_vscode_like_window(window) {
+                            VSCODE_ANCHOR_EXTRA_DX
+                        } else if window_app_id_contains(window, "brave") {
+                            LEFT_CSD_ANCHOR_DX + BRAVE_ANCHOR_EXTRA_DX
+                        } else if window_app_id_contains(window, "firefox") {
+                            LEFT_CSD_ANCHOR_DX + FIREFOX_ANCHOR_EXTRA_DX
+                        } else {
+                            LEFT_CSD_ANCHOR_DX
+                        };
+                    let ay = ay
+                        + if window_app_id_contains(window, "firefox") { FIREFOX_ANCHOR_EXTRA_DY } else { 0 };
+                    let anchor_rect = Rectangle::new(Point::from((ax, ay)), Size::from((14, 14)));
+                    let bubble_dx = LEFT_CSD_BUBBLE_DX + vscode_extra_dx(window);
                     return Some(MaximizeButtonTarget {
                         window: window.clone(),
                         surface: surf.into_owned(),
-                        anchor_rect: Rectangle::new(Point::from((ax, ay)), Size::from((14, 14))),
+                        anchor_rect,
+                        bubble_dx,
                     });
                 }
             }
@@ -1274,6 +1358,48 @@ fn detect_maximize_button_under(
         }
     }
     None
+}
+
+fn vscode_extra_dx(window: &Window) -> i32 {
+    if is_vscode_like_window(window) {
+        VSCODE_BUBBLE_EXTRA_DX
+    } else {
+        0
+    }
+}
+
+fn window_app_id_contains(window: &Window, needle: &str) -> bool {
+    window
+        .wl_surface()
+        .and_then(|s| crate::state::toplevel_info(&s).0)
+        .is_some_and(|id| id.to_lowercase().contains(needle))
+}
+
+/// VS Code y derivados (Antigravity, Code - OSS, VSCodium), identificados por `app_id`.
+fn is_vscode_like_window(window: &Window) -> bool {
+    let Some(surface) = window.wl_surface() else {
+        return false;
+    };
+    let (app_id, _) = crate::state::toplevel_info(&surface);
+    app_id.is_some_and(|id| {
+        let id = id.to_lowercase();
+        id == "code"
+            || id.contains("vscode")
+            || id.contains("code-oss")
+            || id.contains("vscodium")
+            || id.contains("antigravity")
+    })
+}
+
+/// Registra la posición local del cursor sobre la barra de un navegador (sólo cuando cambia de
+/// píxel) para calibrar `BROWSER_*` a mano.
+fn log_snap_calibration(lx: f64, ly: f64) {
+    use std::cell::Cell;
+    thread_local!(static LAST: Cell<(i32, i32)> = const { Cell::new((i32::MIN, i32::MIN)) });
+    let cur = (lx.round() as i32, ly.round() as i32);
+    if LAST.with(|l| l.replace(cur)) != cur {
+        tracing::info!("[snap-calib] navegador: cursor local x={} y={}", cur.0, cur.1);
+    }
 }
 
 fn append_rounded_rect_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
@@ -1304,6 +1430,39 @@ fn append_cairo_squircle_arc(
     }
 }
 
+/// Añade al trazado una cola con el perfil de la flecha de Branches y de los menús del Dock:
+/// flancos cóncavos que se funden con el borde y punta redondeada. `(cx, cy)` es el centro de la
+/// base sobre el borde, `du` la dirección en que avanza el trazado a lo largo del borde y `dn` la
+/// dirección hacia fuera. Empieza con un `line_to` hasta el inicio de la base.
+fn append_tahoe_tail(
+    ctx: &Context,
+    (cx, cy): (f64, f64),
+    du: (f64, f64),
+    dn: (f64, f64),
+    half: f64,
+    th: f64,
+) {
+    let tip = TAIL_TIP_ROUNDNESS.min(half * 0.5);
+    let p = |u: f64, n: f64| (cx + du.0 * u + dn.0 * n, cy + du.1 * u + dn.1 * n);
+    let (x, y) = p(-half, 0.0);
+    ctx.line_to(x, y);
+    let curve = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        let (a, b, c) = (p(a.0, a.1), p(b.0, b.1), p(c.0, c.1));
+        ctx.curve_to(a.0, a.1, b.0, b.1, c.0, c.1);
+    };
+    curve(
+        (-half * 0.52, 0.0),
+        (-half * 0.34, th - tip * 1.1),
+        (-tip, th - tip * 0.62),
+    );
+    curve((-tip * 0.45, th), (tip * 0.45, th), (tip, th - tip * 0.62));
+    curve(
+        (half * 0.34, th - tip * 1.1),
+        (half * 0.52, 0.0),
+        (half, 0.0),
+    );
+}
+
 /// Traza un globo de texto estilo macOS Tahoe con esquinas squircle (`n = 4.2`) y cola orgánica
 /// curva en el borde superior (apuntando al botón maximizar) o en el borde inferior si se voltea.
 fn build_tahoe_speech_bubble_path(
@@ -1329,31 +1488,7 @@ fn build_tahoe_speech_bubble_path(
             let min_cx = (bx + r + half).min(bx + bw * 0.5);
             let max_cx = (right - r - half).max(bx + bw * 0.5);
             let cx = center_x.clamp(min_cx, max_cx);
-            ctx.line_to(cx - half, by);
-            ctx.curve_to(
-                cx - half * 0.44,
-                by,
-                cx - 3.2,
-                by - th + 1.4,
-                cx - 1.6,
-                by - th + 0.5,
-            );
-            ctx.curve_to(
-                cx - 0.5,
-                by - th - 0.3,
-                cx + 0.5,
-                by - th - 0.3,
-                cx + 1.6,
-                by - th + 0.5,
-            );
-            ctx.curve_to(
-                cx + 3.2,
-                by - th + 1.4,
-                cx + half * 0.44,
-                by,
-                cx + half,
-                by,
-            );
+            append_tahoe_tail(ctx, (cx, by), (1.0, 0.0), (0.0, -1.0), half, th);
         }
     }
     ctx.line_to(right - r, by);
@@ -1372,31 +1507,7 @@ fn build_tahoe_speech_bubble_path(
             let min_cx = (bx + r + half).min(bx + bw * 0.5);
             let max_cx = (right - r - half).max(bx + bw * 0.5);
             let cx = center_x.clamp(min_cx, max_cx);
-            ctx.line_to(cx + half, bottom);
-            ctx.curve_to(
-                cx + half * 0.44,
-                bottom,
-                cx + 3.2,
-                bottom + th - 1.4,
-                cx + 1.6,
-                bottom + th - 0.5,
-            );
-            ctx.curve_to(
-                cx + 0.5,
-                bottom + th + 0.3,
-                cx - 0.5,
-                bottom + th + 0.3,
-                cx - 1.6,
-                bottom + th - 0.5,
-            );
-            ctx.curve_to(
-                cx - 3.2,
-                bottom + th - 1.4,
-                cx - half * 0.44,
-                bottom,
-                cx - half,
-                bottom,
-            );
+            append_tahoe_tail(ctx, (cx, bottom), (-1.0, 0.0), (0.0, 1.0), half, th);
         }
     }
     ctx.line_to(bx + r, bottom);
