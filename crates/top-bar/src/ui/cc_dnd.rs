@@ -14,6 +14,56 @@ pub const CC_DRAG_PREFIX: &str = "malus-cc:";
 pub const TRAY_DRAG_PREFIX: &str = "malus-tray:";
 
 const SQUIRCLE_EXPONENT: f64 = 4.2;
+/// Opacidad del velo blanco con el que brilla un widget al pasar el cursor.
+const CC_HOVER_GLOW_DARK: f64 = 0.04;
+const CC_HOVER_GLOW_LIGHT: f64 = 0.08;
+/// Duración del fundido del brillo al entrar y salir el cursor.
+const CC_HOVER_GLOW_FADE_US: f64 = 180_000.0;
+
+/// Progreso animado (0 → 1) del brillo de un widget al pasar el cursor.
+#[derive(Default)]
+struct HoverGlow {
+    value: Cell<f64>,
+    target: Cell<f64>,
+    ticking: Cell<bool>,
+    last_us: Cell<i64>,
+}
+
+impl HoverGlow {
+    /// Brillo actual con curva ease-in-out para que entre y salga sin saltos.
+    fn eased(&self) -> f64 {
+        let t = self.value.get().clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    /// Fija el destino (`true` = cursor encima) y anima el área hasta alcanzarlo.
+    fn set_hovered(self: &Rc<Self>, area: &DrawingArea, hovered: bool) {
+        let target = if hovered { 1.0 } else { 0.0 };
+        self.target.set(target);
+        if self.ticking.get() || (self.value.get() - target).abs() < 1e-3 {
+            return;
+        }
+        self.ticking.set(true);
+        self.last_us.set(0);
+        let glow = self.clone();
+        area.add_tick_callback(move |area, clock| {
+            let now = clock.frame_time();
+            let last = glow.last_us.replace(now);
+            let dt = if last == 0 { 16_667.0 } else { (now - last).max(0) as f64 };
+            let step = dt / CC_HOVER_GLOW_FADE_US;
+            let (v, t) = (glow.value.get(), glow.target.get());
+            let next = if t > v { (v + step).min(t) } else { (v - step).max(t) };
+            glow.value.set(next);
+            area.queue_draw();
+            if (next - t).abs() < 1e-3 {
+                glow.ticking.set(false);
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+}
 
 thread_local! {
     static ACTIVE_DRAG_PAYLOAD: Cell<Option<DragPayload>> = const { Cell::new(None) };
@@ -21,6 +71,38 @@ thread_local! {
     static CC_BG_OPACITY: Cell<f32> = const { Cell::new(DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY) };
     static CC_REFRACTION_ENABLED: Cell<bool> = const { Cell::new(false) };
     static CC_GLASS_AREAS: RefCell<Vec<glib::WeakRef<DrawingArea>>> = const { RefCell::new(Vec::new()) };
+    static CC_TEXT_CONTRAST_WIDGETS: RefCell<Vec<glib::WeakRef<gtk4::Widget>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Por debajo de este porcentaje de transparencia de los widgets (el que muestra Ajustes),
+/// el modo claro vuelve al texto negro: el cristal es demasiado opaco para el texto blanco.
+const CC_SOLID_TEXT_BELOW_TRANSPARENCY_PCT: f32 = 60.0;
+
+/// Transparencia en % tal como la muestra Ajustes (`opacidad 0,95` = 0 %, `0` = 100 %).
+fn cc_transparency_pct(opacity: f32) -> f32 {
+    ((1.0 - opacity.clamp(0.0, 0.95) / 0.95) * 100.0).round().clamp(0.0, 100.0)
+}
+
+fn apply_cc_text_contrast(widget: &gtk4::Widget) {
+    ensure_cc_appearance_loaded();
+    let opacity = CC_BG_OPACITY.with(|c| c.get());
+    if cc_transparency_pct(opacity) < CC_SOLID_TEXT_BELOW_TRANSPARENCY_PCT {
+        widget.add_css_class("cc-solid-text");
+    } else {
+        widget.remove_css_class("cc-solid-text");
+    }
+}
+
+/// Registra la ventana del Centro de Control para que reciba la clase `cc-solid-text` (texto negro
+/// en modo claro) cuando la transparencia de los widgets baja del 60 %, también al cambiarla en Ajustes.
+pub fn register_cc_text_contrast_widget<W: IsA<gtk4::Widget>>(widget: &W) {
+    let widget = widget.upcast_ref::<gtk4::Widget>();
+    apply_cc_text_contrast(widget);
+    CC_TEXT_CONTRAST_WIDGETS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|w| w.upgrade().is_some());
+        list.push(widget.downgrade());
+    });
 }
 
 fn ensure_cc_appearance_loaded() {
@@ -49,6 +131,15 @@ pub fn reload_control_center_appearance() {
     CC_BG_OPACITY.with(|c| c.set(cfg.clamped_background_opacity()));
     CC_REFRACTION_ENABLED.with(|c| c.set(cfg.effective_refraction_enabled()));
     CC_APPEARANCE_LOADED.with(|c| c.set(true));
+    CC_TEXT_CONTRAST_WIDGETS.with(|cell| {
+        cell.borrow_mut().retain(|w| match w.upgrade() {
+            Some(widget) => {
+                apply_cc_text_contrast(&widget);
+                true
+            }
+            None => false,
+        });
+    });
     CC_GLASS_AREAS.with(|cell| {
         let mut list = cell.borrow_mut();
         list.retain(|w| {
@@ -208,7 +299,7 @@ fn draw_crystal_glass_rim(
     exponent: f64,
     is_capsule: bool,
     is_dark: bool,
-    hovered: bool,
+    hover: f64,
     refraction_enabled: bool,
 ) {
     if w <= 4.0 || h <= 4.0 {
@@ -249,7 +340,7 @@ fn draw_crystal_glass_rim(
     }
 
     // 2. Capas emplumadas difuminadas + filo exterior (idéntico al Dock)
-    let hover_boost = if hovered { 1.15 } else { 1.0 };
+    let hover_boost = 1.0 + 0.15 * hover.clamp(0.0, 1.0);
     let (top_peak, bot_peak) = if reduce_transparency {
         if is_dark {
             (0.14 * hover_boost, 0.08 * hover_boost)
@@ -326,7 +417,7 @@ fn draw_glass_surface(
     h: i32,
     radius: f64,
     is_capsule: bool,
-    hovered: bool,
+    hover: f64,
     pressed: bool,
 ) {
     let wf = w as f64;
@@ -344,8 +435,6 @@ fn draw_glass_surface(
     };
     let fill_a = if pressed {
         (base_a + 0.10).min(0.98)
-    } else if hovered {
-        (base_a + 0.05).min(0.96)
     } else {
         base_a
     };
@@ -366,6 +455,20 @@ fn draw_glass_surface(
         let _ = cr.restore();
     }
 
+    // Brillo suave al pasar el cursor: velo blanco sobre todo el widget (en ambos modos).
+    if hover > 0.001 && !pressed {
+        let _ = cr.save();
+        if is_capsule {
+            capsule_path(cr, 0.0, 0.0, wf, hf);
+        } else {
+            squircle_path(cr, 0.0, 0.0, wf, hf, radius);
+        }
+        let glow_a = if dark { CC_HOVER_GLOW_DARK } else { CC_HOVER_GLOW_LIGHT };
+        cr.set_source_rgba(1.0, 1.0, 1.0, glow_a * hover.clamp(0.0, 1.0));
+        let _ = cr.fill();
+        let _ = cr.restore();
+    }
+
     draw_crystal_glass_rim(
         cr,
         0.0,
@@ -376,7 +479,7 @@ fn draw_glass_surface(
         SQUIRCLE_EXPONENT,
         is_capsule,
         dark,
-        hovered,
+        hover,
         refraction_enabled,
     );
 }
@@ -431,7 +534,7 @@ pub fn draw_morph_glass_surface(
         exponent,
         is_capsule,
         dark,
-        false,
+        0.0,
         refraction_enabled,
     );
 }
@@ -447,7 +550,7 @@ pub fn draw_squircle_glass_surface(
     hovered: bool,
     pressed: bool,
 ) {
-    draw_glass_surface(cr, w, h, radius, false, hovered, pressed);
+    draw_glass_surface(cr, w, h, radius, false, if hovered { 1.0 } else { 0.0 }, pressed);
 }
 
 /// Envuelve un contenedor del Centro de Control (tarjeta 2×2 o subvistas)
@@ -482,11 +585,13 @@ fn wrap_glass_container_inner<W: IsA<gtk4::Widget>>(
     bg.set_hexpand(true);
     bg.set_vexpand(true);
     register_cc_glass_area(&bg);
+    let glow = Rc::new(HoverGlow::default());
+    let glow_draw = glow.clone();
     bg.set_draw_func(move |_, cr, w, h| {
         if hide_bg.as_ref().is_some_and(|flag| flag.get()) {
             return;
         }
-        draw_glass_surface(cr, w, h, radius, is_capsule, false, false);
+        draw_glass_surface(cr, w, h, radius, is_capsule, glow_draw.eased(), false);
     });
 
     let bg_weak = bg.downgrade();
@@ -503,6 +608,16 @@ fn wrap_glass_container_inner<W: IsA<gtk4::Widget>>(
     overlay.set_child(Some(&bg));
     overlay.add_overlay(inner);
     overlay.set_measure_overlay(inner, true);
+
+    // Brillo al pasar el cursor por cualquier parte de la tarjeta (también sobre sus botones internos).
+    let motion = gtk4::EventControllerMotion::new();
+    let bg_hover = bg.downgrade();
+    motion.connect_contains_pointer_notify(move |m| {
+        if let Some(area) = bg_hover.upgrade() {
+            glow.set_hovered(&area, m.contains_pointer());
+        }
+    });
+    overlay.add_controller(motion);
     (overlay, bg)
 }
 
@@ -922,22 +1037,41 @@ fn apply_glass_button_inner(
     bg.set_vexpand(true);
     register_cc_glass_area(&bg);
 
+    let glow = Rc::new(HoverGlow::default());
+    let glow_draw = glow.clone();
     let btn_weak = btn.downgrade();
     bg.set_draw_func(move |_, cr, w, h| {
-        let (hovered, pressed, drop_hover, active_border) = btn_weak
+        let (pressed, drop_hover, active_border) = btn_weak
             .upgrade()
             .map(|b| {
                 let f = b.state_flags();
                 (
-                    f.contains(gtk4::StateFlags::PRELIGHT),
                     f.contains(gtk4::StateFlags::ACTIVE),
                     b.has_css_class("cc-drop-hover"),
                     b.has_css_class("cc-glass-circle-active"),
                 )
             })
-            .unwrap_or((false, false, false, false));
-        draw_glass_surface(cr, w, h, radius, is_capsule, hovered, pressed);
-        if drop_hover || active_border {
+            .unwrap_or((false, false, false));
+        draw_glass_surface(cr, w, h, radius, is_capsule, glow_draw.eased(), pressed);
+        // Widget activo (p. ej. Modo oscuro): fondo blanco sólido; el glifo pasa a negro por CSS.
+        if active_border && !drop_hover {
+            let wf = w as f64;
+            let hf = h as f64;
+            if wf > 2.0 && hf > 2.0 {
+                let _ = cr.save();
+                if is_capsule {
+                    capsule_path(cr, 0.0, 0.0, wf, hf);
+                } else {
+                    squircle_path(cr, 0.0, 0.0, wf, hf, radius);
+                }
+                // Atenuación ligera al pulsar para que se note la pulsación.
+                let v = if pressed { 0.88 } else { 1.0 };
+                cr.set_source_rgba(v, v, v, 0.96);
+                let _ = cr.fill();
+                let _ = cr.restore();
+            }
+        }
+        if drop_hover {
             let wf = w as f64;
             let hf = h as f64;
             if wf > 2.0 && hf > 2.0 {
@@ -948,15 +1082,10 @@ fn apply_glass_button_inner(
                 } else {
                     squircle_path(cr, 0.75, 0.75, wf - 1.5, hf - 1.5, radius);
                 }
-                if drop_hover {
-                    cr.set_source_rgba(r, g, b_col, 0.22);
-                    let _ = cr.fill_preserve();
-                    cr.set_source_rgba(r, g, b_col, 0.85);
-                    cr.set_line_width(1.5);
-                } else {
-                    cr.set_source_rgba(r, g, b_col, 0.55);
-                    cr.set_line_width(1.2);
-                }
+                cr.set_source_rgba(r, g, b_col, 0.22);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgba(r, g, b_col, 0.85);
+                cr.set_line_width(1.5);
                 let _ = cr.stroke();
                 let _ = cr.restore();
             }
@@ -964,7 +1093,8 @@ fn apply_glass_button_inner(
     });
 
     let bg_state = bg.clone();
-    btn.connect_state_flags_changed(move |_, _| {
+    btn.connect_state_flags_changed(move |b, _| {
+        glow.set_hovered(&bg_state, b.state_flags().contains(gtk4::StateFlags::PRELIGHT));
         bg_state.queue_draw();
     });
 

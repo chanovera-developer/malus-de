@@ -569,6 +569,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     if !malus_de_common::config::is_dark_mode_active() {
         cc_window.add_css_class("light-mode");
     }
+    crate::ui::cc_dnd::register_cc_text_contrast_widget(&cc_window);
 
     if gtk4_layer_shell::is_supported() {
         cc_window.init_layer_shell();
@@ -2189,6 +2190,27 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 }
             } else {
                 rows_c.set(cfg.max_row_end().max(1));
+                // Rellenar los huecos con celdas invisibles del tamaño de una celda: GtkGrid deja las
+                // filas sin controles propios a 0 px, y un control de 2 filas (p. ej. Reproduciendo)
+                // estiraría al vecino de la otra fila (Wi-Fi al quitar Bluetooth).
+                let mut slots_guard = slots_c.borrow_mut();
+                for target_row in 0..cfg.max_row_end() {
+                    for c in 0..ControlCenterConfig::GRID_COLS {
+                        if cfg.is_cell_occupied(c, target_row) {
+                            continue;
+                        }
+                        let filler = GtkBox::builder()
+                            .width_request(cell)
+                            .height_request(cell)
+                            .halign(Align::Center)
+                            .valign(Align::Center)
+                            .can_target(false)
+                            .build();
+                        grid_c.attach(&filler, c as i32, target_row as i32, 1, 1);
+                        slots_guard.push(filler);
+                    }
+                }
+                drop(slots_guard);
                 edit_btn_c.set_visible(true);
                 targets_c.borrow_mut().push((
                     edit_btn_c.clone().upcast::<gtk4::Widget>(),

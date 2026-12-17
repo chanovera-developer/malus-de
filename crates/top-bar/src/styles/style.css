@@ -3362,3 +3362,375 @@ window.cc-floating-window.light-mode scale.cc-tahoe-slider slider:active {
     box-shadow: none;
     outline: none;
 }
+
+/* ==========================================================================
+   Subvistas del Centro de Control (Wi-Fi, Bluetooth, AirDrop, Enfoque, Pantalla,
+   Sonido): texto blanco también en modo claro, con los mismos colores del modo oscuro.
+   ========================================================================== */
+window.cc-floating-window.light-mode .cc-subview-header {
+    border-bottom-color: rgba(255, 255, 255, 0.10);
+}
+
+window.cc-floating-window.light-mode .cc-back-btn {
+    color: #e4e4e7;
+}
+
+window.cc-floating-window.light-mode .cc-back-btn:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+    color: #ffffff;
+}
+
+window.cc-floating-window.light-mode .cc-subview-title {
+    color: #ffffff;
+}
+
+window.cc-floating-window.light-mode .cc-section-label {
+    color: rgba(255, 255, 255, 0.50);
+}
+
+window.cc-floating-window.light-mode .cc-refresh-btn {
+    color: rgba(255, 255, 255, 0.60);
+}
+
+window.cc-floating-window.light-mode .cc-refresh-btn:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+window.cc-floating-window.light-mode .cc-list-row {
+    background-color: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.04);
+    color: #f4f4f5;
+}
+
+window.cc-floating-window.light-mode .cc-list-row:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.06);
+    color: #f4f4f5;
+}
+
+window.cc-floating-window.light-mode .cc-list-row:hover label {
+    color: #f4f4f5;
+}
+
+window.cc-floating-window.light-mode .cc-list-row-active {
+    background-color: alpha(@accent_bg_color, 0.20);
+    border-color: alpha(@accent_bg_color, 0.40);
+}
+
+window.cc-floating-window.light-mode .cc-list-row-active:hover {
+    background-color: alpha(@accent_bg_color, 0.28);
+}
+
+window.cc-floating-window.light-mode .cc-item-title,
+window.cc-floating-window.light-mode .cc-tile-title {
+    color: #f4f4f5;
+}
+
+window.cc-floating-window.light-mode .cc-item-subtitle,
+window.cc-floating-window.light-mode .cc-tile-subtitle {
+    color: rgba(255, 255, 255, 0.60);
+}
+
+window.cc-floating-window.light-mode .cc-item-lock {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+window.cc-floating-window.light-mode button.cc-footer-btn,
+window.cc-floating-window.light-mode .cc-footer-btn,
+window.cc-floating-window.light-mode .cc-footer-btn:hover label {
+    color: #f4f4f5;
+}
+
+window.cc-floating-window.light-mode button.cc-footer-btn:hover,
+window.cc-floating-window.light-mode .cc-footer-btn:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #f4f4f5;
+}
+
+window.cc-floating-window.light-mode .cc-empty-label {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+window.cc-floating-window.light-mode .cc-airdrop-desc {
+    color: rgba(255, 255, 255, 0.65);
+}
+
+window.cc-floating-window.light-mode .cc-pill-btn {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #e4e4e7;
+}
+
+window.cc-floating-window.light-mode .cc-pill-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+/* Subvista Pantalla */
+window.cc-floating-window.light-mode .cc-display-label {
+    color: #f4f4f5;
+}
+
+window.cc-floating-window.light-mode .cc-display-value {
+    color: rgba(244, 244, 245, 0.68);
+}
+
+window.cc-floating-window.light-mode .cc-display-quick-circle {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #f4f4f5;
+}
+
+window.cc-floating-window.light-mode .cc-display-quick-caption {
+    color: rgba(244, 244, 245, 0.90);
+}
+
+window.cc-floating-window.light-mode button.cc-display-inline-btn {
+    background-color: rgba(255, 255, 255, 0.09);
+    color: rgba(244, 244, 245, 0.88);
+}
+
+window.cc-floating-window.light-mode button.cc-display-inline-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+window.cc-floating-window.light-mode button.cc-segmented-btn {
+    color: rgba(244, 244, 245, 0.78);
+}
+
+window.cc-floating-window.light-mode button.cc-segmented-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+}
+
+window.cc-floating-window.light-mode button.cc-segmented-btn.cc-segmented-btn-active {
+    background-color: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+window.cc-floating-window.light-mode separator.cc-display-sep {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+/* ==========================================================================
+   Modo claro con transparencia de los widgets < 60 % (clase `cc-solid-text`):
+   el cristal es casi opaco y claro, así que el texto y los glifos vuelven a negro
+   (los mismos colores del modo claro anterior). Va al final para ganar a los bloques blancos.
+   ========================================================================== */
+/* Tarjetas */
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-title,
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-media-title,
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-edit-label {
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-subtitle,
+window.cc-floating-window.light-mode.cc-solid-text .cc-focus-chevron {
+    color: rgba(29, 29, 31, 0.62);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-tahoe-icon-circle:not(.cc-icon-circle-active):not(.cc-focus-circle-active) {
+    background-color: rgba(0, 0, 0, 0.08);
+    border-color: rgba(0, 0, 0, 0.06);
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-tahoe-icon-circle:not(.cc-icon-circle-active):not(.cc-focus-circle-active):hover {
+    background-color: rgba(0, 0, 0, 0.13);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-glass-circle {
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-media-art {
+    background-color: rgba(0, 0, 0, 0.07);
+    color: rgba(29, 29, 31, 0.72);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-media-btn {
+    color: rgba(29, 29, 31, 0.80);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-media-btn:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-slider-icon {
+    color: rgba(29, 29, 31, 0.78);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-inline-icon-btn {
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-glass-inline-icon-btn:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+}
+
+/* Deslizadores: misma barra de 4 px, en oscuro para que se vea sobre el cristal claro */
+window.cc-floating-window.light-mode.cc-solid-text scale.cc-tahoe-slider trough,
+window.cc-floating-window.light-mode.cc-solid-text scale.cc-tahoe-slider:hover trough {
+    background-color: rgba(0, 0, 0, 0.12);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text scale.cc-tahoe-slider highlight {
+    background-color: rgba(29, 29, 31, 0.80);
+}
+
+/* Subvistas */
+window.cc-floating-window.light-mode.cc-solid-text .cc-subview-header {
+    border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-back-btn,
+window.cc-floating-window.light-mode.cc-solid-text .cc-subview-title {
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-back-btn:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+    color: #000000;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-section-label {
+    color: rgba(29, 29, 31, 0.52);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-refresh-btn {
+    color: rgba(29, 29, 31, 0.62);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-refresh-btn:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-list-row {
+    background-color: rgba(0, 0, 0, 0.045);
+    border-color: rgba(0, 0, 0, 0.05);
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-list-row:hover {
+    background-color: rgba(0, 0, 0, 0.085);
+    border-color: rgba(0, 0, 0, 0.08);
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-list-row:hover label {
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-list-row-active {
+    background-color: alpha(@accent_bg_color, 0.16);
+    border-color: alpha(@accent_bg_color, 0.36);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-list-row-active:hover {
+    background-color: alpha(@accent_bg_color, 0.22);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-item-title,
+window.cc-floating-window.light-mode.cc-solid-text .cc-tile-title {
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-item-subtitle,
+window.cc-floating-window.light-mode.cc-solid-text .cc-tile-subtitle {
+    color: rgba(29, 29, 31, 0.62);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-item-lock {
+    color: rgba(29, 29, 31, 0.45);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-footer-btn,
+window.cc-floating-window.light-mode.cc-solid-text .cc-footer-btn {
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-footer-btn:hover,
+window.cc-floating-window.light-mode.cc-solid-text .cc-footer-btn:hover,
+window.cc-floating-window.light-mode.cc-solid-text .cc-footer-btn:hover label {
+    background-color: rgba(0, 0, 0, 0.07);
+    color: #000000;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-footer-btn:hover label {
+    background-color: transparent;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-empty-label,
+window.cc-floating-window.light-mode.cc-solid-text .cc-airdrop-desc {
+    color: rgba(29, 29, 31, 0.58);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-pill-btn:not(.cc-pill-btn-active) {
+    background-color: rgba(0, 0, 0, 0.055);
+    border-color: rgba(0, 0, 0, 0.06);
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-pill-btn:not(.cc-pill-btn-active):hover {
+    background-color: rgba(0, 0, 0, 0.10);
+    color: #000000;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-display-label,
+window.cc-floating-window.light-mode.cc-solid-text .cc-display-quick-caption {
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text .cc-display-value {
+    color: rgba(29, 29, 31, 0.62);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-display-quick-tile:not(.cc-quick-active):not(.cc-quick-warm) .cc-display-quick-circle {
+    background-color: rgba(0, 0, 0, 0.08);
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-display-inline-btn {
+    background-color: rgba(0, 0, 0, 0.065);
+    color: rgba(29, 29, 31, 0.84);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-display-inline-btn:hover {
+    background-color: rgba(0, 0, 0, 0.11);
+    color: #000000;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-segmented-btn {
+    color: rgba(29, 29, 31, 0.74);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-segmented-btn:hover {
+    background-color: rgba(255, 255, 255, 0.45);
+    color: #1d1d1f;
+}
+
+window.cc-floating-window.light-mode.cc-solid-text button.cc-segmented-btn.cc-segmented-btn-active {
+    background-color: rgba(255, 255, 255, 0.92);
+    color: #1d1d1f;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+}
+
+window.cc-floating-window.light-mode.cc-solid-text separator.cc-display-sep {
+    background-color: rgba(0, 0, 0, 0.08);
+}
+
+/* Botones circulares activos (Modo oscuro, Organizador…): fondo blanco dibujado en Cairo y
+   glifo negro, en ambos modos y con cualquier transparencia. */
+window.cc-floating-window button.cc-glass-circle.cc-glass-circle-active,
+window.cc-floating-window button.cc-glass-circle.cc-glass-circle-active image,
+window.cc-floating-window.light-mode button.cc-glass-circle.cc-glass-circle-active,
+window.cc-floating-window.light-mode button.cc-glass-circle.cc-glass-circle-active image,
+window.cc-floating-window.light-mode.cc-solid-text button.cc-glass-circle.cc-glass-circle-active,
+window.cc-floating-window.light-mode.cc-solid-text button.cc-glass-circle.cc-glass-circle-active image {
+    color: #1d1d1f;
+    -gtk-icon-shadow: none;
+}
