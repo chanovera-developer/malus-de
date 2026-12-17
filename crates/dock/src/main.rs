@@ -184,9 +184,9 @@ fn compute_dock_popover_placement(
 ) -> DockPopoverPlacement {
     let extra = extra_px.max(0) as f64;
     let g = f64::from(POPOVER_SHADOW_GUTTER);
-    const CONTEXT_TAIL_H: f64 = 9.5;
+    const CONTEXT_TAIL_H: f64 = CONTEXT_MENU_TAIL_H;
     // En DockPosition::Bottom, la punta de la cola queda a `g + POPOVER_BODY_BOTTOM_INSET - tail_h`
-    // por encima del borde inferior de la superficie del popover (32 + 34.5 - 9.5 = 57.0 px).
+    // por encima del borde inferior de la superficie del popover (32 + 34.5 - 11 = 55.5 px).
     let tail_from_bottom = g + POPOVER_BODY_BOTTOM_INSET - CONTEXT_TAIL_H;
 
     match position {
@@ -2442,6 +2442,46 @@ fn find_dock_button_at_point(
     best.map(|(_, btn)| btn)
 }
 
+/// Cola de los menús contextuales y pilas del Dock: mismas medidas que la flecha de los menús de
+/// la barra de Branches (`finder_popover.rs`), base de 28 px y 11 px de alto.
+const CONTEXT_MENU_TAIL_W: f64 = 28.0;
+const CONTEXT_MENU_TAIL_H: f64 = 11.0;
+/// Redondeo de la punta de la cola (el mismo de Branches).
+const TAIL_TIP_ROUNDNESS: f64 = 2.4;
+
+/// Añade al trazado una cola con el perfil de la flecha de Branches: flancos cóncavos que se
+/// funden con el borde y punta redondeada. `(cx, cy)` es el centro de la base sobre el borde,
+/// `du` la dirección en que avanza el trazado a lo largo del borde y `dn` la dirección hacia
+/// fuera. Empieza con un `line_to` hasta el inicio de la base.
+fn append_tahoe_tail(
+    cr: &gtk4::cairo::Context,
+    (cx, cy): (f64, f64),
+    du: (f64, f64),
+    dn: (f64, f64),
+    half: f64,
+    th: f64,
+) {
+    let tip = TAIL_TIP_ROUNDNESS.min(half * 0.5);
+    let p = |u: f64, n: f64| (cx + du.0 * u + dn.0 * n, cy + du.1 * u + dn.1 * n);
+    let (x, y) = p(-half, 0.0);
+    cr.line_to(x, y);
+    let curve = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        let (a, b, c) = (p(a.0, a.1), p(b.0, b.1), p(c.0, c.1));
+        cr.curve_to(a.0, a.1, b.0, b.1, c.0, c.1);
+    };
+    curve(
+        (-half * 0.52, 0.0),
+        (-half * 0.34, th - tip * 1.1),
+        (-tip, th - tip * 0.62),
+    );
+    curve((-tip * 0.45, th), (tip * 0.45, th), (tip, th - tip * 0.62));
+    curve(
+        (half * 0.34, th - tip * 1.1),
+        (half * 0.52, 0.0),
+        (half, 0.0),
+    );
+}
+
 fn append_cairo_squircle_arc(
     cr: &gtk4::cairo::Context,
     cx: f64,
@@ -2492,31 +2532,7 @@ fn build_tahoe_bubble_path(
         let half = (tw * 0.5).min((bh * 0.5 - r).max(0.0));
         if half >= 4.0 && th >= 2.0 {
             let cy = center_y.clamp(by + r + half + 2.0, bottom - r - half - 2.0);
-            cr.line_to(right, cy - half);
-            cr.curve_to(
-                right,
-                cy - half * 0.44,
-                right + th - 1.4,
-                cy - 3.0,
-                right + th - 0.5,
-                cy - 1.6,
-            );
-            cr.curve_to(
-                right + th + 0.3,
-                cy - 0.5,
-                right + th + 0.3,
-                cy + 0.5,
-                right + th - 0.5,
-                cy + 1.6,
-            );
-            cr.curve_to(
-                right + th - 1.4,
-                cy + 3.0,
-                right,
-                cy + half * 0.44,
-                right,
-                cy + half,
-            );
+            append_tahoe_tail(cr, (right, cy), (0.0, 1.0), (1.0, 0.0), half, th);
         }
     }
     cr.line_to(right, bottom - r);
@@ -2538,31 +2554,7 @@ fn build_tahoe_bubble_path(
             let min_cx = (bx + r + half).min(bx + bw * 0.5);
             let max_cx = (right - r - half).max(bx + bw * 0.5);
             let cx = center_x.clamp(min_cx, max_cx);
-            cr.line_to(cx + half, bottom);
-            cr.curve_to(
-                cx + half * 0.44,
-                bottom,
-                cx + 3.2,
-                bottom + th - 1.4,
-                cx + 1.6,
-                bottom + th - 0.5,
-            );
-            cr.curve_to(
-                cx + 0.5,
-                bottom + th + 0.3,
-                cx - 0.5,
-                bottom + th + 0.3,
-                cx - 1.6,
-                bottom + th - 0.5,
-            );
-            cr.curve_to(
-                cx - 3.2,
-                bottom + th - 1.4,
-                cx - half * 0.44,
-                bottom,
-                cx - half,
-                bottom,
-            );
+            append_tahoe_tail(cr, (cx, bottom), (-1.0, 0.0), (0.0, 1.0), half, th);
         }
     }
     cr.line_to(bx + r, bottom);
@@ -2582,31 +2574,7 @@ fn build_tahoe_bubble_path(
         let half = (tw * 0.5).min((bh * 0.5 - r).max(0.0));
         if half >= 4.0 && th >= 2.0 {
             let cy = center_y.clamp(by + r + half + 2.0, bottom - r - half - 2.0);
-            cr.line_to(bx, cy + half);
-            cr.curve_to(
-                bx,
-                cy + half * 0.44,
-                bx - th + 1.4,
-                cy + 3.0,
-                bx - th + 0.5,
-                cy + 1.6,
-            );
-            cr.curve_to(
-                bx - th - 0.3,
-                cy + 0.5,
-                bx - th - 0.3,
-                cy - 0.5,
-                bx - th + 0.5,
-                cy - 1.6,
-            );
-            cr.curve_to(
-                bx - th + 1.4,
-                cy - 3.0,
-                bx,
-                cy - half * 0.44,
-                bx,
-                cy - half,
-            );
+            append_tahoe_tail(cr, (bx, cy), (0.0, -1.0), (-1.0, 0.0), half, th);
         }
     }
     cr.line_to(bx, by + r);
@@ -2657,7 +2625,9 @@ fn draw_tahoe_bubble_surface(
     };
     let (tw, th) = match kind {
         TahoeBubbleKind::TooltipPill => (22.0, 8.5),
-        TahoeBubbleKind::ContextMenu | TahoeBubbleKind::FolderStack => (24.0, 9.5),
+        TahoeBubbleKind::ContextMenu | TahoeBubbleKind::FolderStack => {
+            (CONTEXT_MENU_TAIL_W, CONTEXT_MENU_TAIL_H)
+        }
     };
     let default_center = match pos {
         DockPosition::Bottom => bx_center(g, bw),
@@ -2778,6 +2748,9 @@ fn draw_tahoe_bubble_surface(
         if iw <= 2.0 || ih <= 2.0 {
             continue;
         }
+        // El reflejo sigue también la curva de la cola (en vez de cruzar su base): la cola
+        // interior conserva la altura, así que su punta queda `inset` px por dentro de la real.
+        let inset_tail = tail.map(|(p, center, tw, th)| (p, center, (tw - inset * 1.6).max(8.0), th));
         build_tahoe_bubble_path(
             cr,
             bx + inset,
@@ -2785,7 +2758,7 @@ fn draw_tahoe_bubble_surface(
             iw,
             ih,
             (effective_r - inset).max(1.0),
-            None,
+            inset_tail,
         );
         let grad = gtk4::cairo::LinearGradient::new(bx, by, bx, by + bh);
         let tp = (top_peak * mult).min(1.0);
@@ -11344,7 +11317,9 @@ mod tests {
         assert_eq!(start.position, gtk4::PositionType::Top);
         assert_eq!(start.halign, gtk4::Align::Start);
         assert_eq!(start.offset_x + POPOVER_SHADOW_GUTTER, -12);
-        assert_eq!(start.offset_y, 49);
+        // La cola mide 11 px (como la flecha de Branches): el cuerpo sube para que la punta
+        // siga cayendo justo sobre el Dock.
+        assert_eq!(start.offset_y, 48);
         assert_eq!(
             start.tail_anchor,
             DockPopoverTailAnchor::FromStart(28.0 - (-44.0))
@@ -11363,7 +11338,7 @@ mod tests {
         assert_eq!(end.halign, gtk4::Align::End);
         // Borde visible derecho de la burbuja: `btn_w + offset_x - POPOVER_SHADOW_GUTTER == dock_right (68)`
         assert_eq!(56 + end.offset_x - POPOVER_SHADOW_GUTTER, 68);
-        assert_eq!(end.offset_y, 49);
+        assert_eq!(end.offset_y, 48);
         assert_eq!(
             end.tail_anchor,
             DockPopoverTailAnchor::FromEnd(28.0 + 44.0)
