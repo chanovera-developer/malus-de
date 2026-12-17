@@ -96,6 +96,13 @@ menu separator,
 }
 
 /* Controles de ventana macOS para GTK 3 y libdecor (Traffic Lights idénticos al SSD) */
+/* 12.5 px + 3.5 px de margen del botón = 16 px, igual que windowcontrols GTK4 (10 + 6 de headerbar).
+   Lo usan también Chromium/Electron (Brave, VS Code, Antigravity) para colocar sus botones. */
+headerbar {
+    padding-left: 12.5px;
+    padding-right: 12.5px;
+}
+
 headerbar button.titlebutton,
 headerbar button.close,
 headerbar button.minimize,
