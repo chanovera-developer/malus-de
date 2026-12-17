@@ -4,6 +4,36 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-17] — Tarjetas esmeriladas del Centro de Control, píldoras en cápsula con contenido blanco, flecha de popovers sólo en menús, semáforo a 16 px y globo de Snap Layouts por aplicación
+
+Las tarjetas del **Centro de Control** pasan a refractar con **cuerpo esmerilado** (~9 pt) y una **lente de borde más ancha y marcada**, sin tocar el telón de fondo ni el Dock; las píldoras de conectividad y Enfoque adoptan **forma de cápsula** y todo el contenido pasa a **blanco vibrante también en modo claro**; el compositor asigna la **flecha de popover sólo a menús con grab** (nunca a tooltips) y la vuelve a emparejar en cada apertura; el **semáforo** queda a `16 px` del borde en GTK 3, Firefox y Chromium como en GTK 4; y el **globo de Snap Layouts** usa la cola del Dock con ancla ajustada por aplicación.
+
+### Cambios Clave
+- **Tarjetas esmeriladas del Centro de Control ([`blur.rs`](../crates/compositor/src/blur.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs))**:
+  - Nuevos uniformes `u_body_blur_px` y `u_lens_gain` en el shader de refracción, fijados con `GaussianBlur::set_refract_frost` sólo para las tarjetas del Centro de Control y restablecidos a `(0, 1)` al terminar (Dock y notificaciones sin cambios).
+  - Cuerpo con desenfoque de `CC_TILE_BODY_BLUR_PT = 9.0` (×0,6 en el bisel) mediante `sample_frosted_glass`: disco de Vogel de 24 muestras con peso gaussiano y giro por píxel (ruido de gradiente entrelazado) para evitar copias fantasma; una sola lectura en vez de tres por canal, ya que el desenfoque disuelve la dispersión cromática.
+  - Lente del borde con `CC_TILE_LENS_GAIN = 1.35` sobre el ancho del bisel y sobre el espesor/desplazamiento máximo, limitada a `min_half` para no invadir el centro de tarjetas pequeñas.
+  - Se mantiene el diseño del telón emplumado (feather `124/178 px`, opacidad `0.94`, sombra radial `0.38/0.30`) y las sombras SDF bajo las tarjetas: se revirtió un intento no solicitado de cambiarlo.
+- **Píldoras en cápsula y contenido blanco ([`control_center.rs`](../crates/top-bar/src/ui/control_center.rs), [`cc_dnd.rs`](../crates/top-bar/src/ui/cc_dnd.rs), [`style.css`](../crates/top-bar/src/styles/style.css))**:
+  - Wi-Fi, Bluetooth, AirDrop y Enfoque pasan de squircle `n = 4.2` a cápsula (`wrap_capsule_glass_container`, `apply_capsule_glass_fill_button`) también en la refracción del compositor.
+  - Títulos, subtítulos, glifos, deslizadores (barra blanca de `4 px` sin tirador), reproductor y botón de salida de audio en blanco vibrante en ambos modos; círculos de icono de `36 px` (blancos con glifo de acento cuando están activos); iconos de los botones circulares de `20` a `26 px`.
+- **Flecha de popovers sólo en menús ([`state.rs`](../crates/compositor/src/state.rs))**:
+  - `popup_grab_requested` registra los popups que piden grab; `popup_arrow_candidate` sólo empareja el aviso `PopupArrow` con ellos, así que un tooltip que aparece justo antes ya no se queda con la forma de flecha.
+  - Como GTK reutiliza la `wl_surface` del popover, el registro y la forma se olvidan al dejar de mostrarse y cada apertura se reempareja.
+- **Semáforo a 16 px ([`gtk3.css`](../crates/common/src/styles/gtk3.css), [`firefox-userchrome.css`](../crates/common/src/styles/firefox-userchrome.css), [`config.rs`](../crates/common/src/config.rs))**:
+  - `headerbar` de GTK 3 con relleno de `12.5 px` (más `3.5 px` del botón), que también usan Chromium/Electron (Brave, VS Code, Antigravity); Firefox con margen de `16 px` en ambas disposiciones de botones.
+- **Globo de Snap Layouts ([`snap_layouts.rs`](../crates/compositor/src/snap_layouts.rs))**:
+  - Cola de `28 × 11 px` con punta redondeada (`2.4`), la misma del Dock y de Branches.
+  - Ancla y desplazamiento del globo (`bubble_dx`) propios para GNOME, VS Code/Antigravity, Brave, Firefox y demás CSD; zona de hover propia para navegadores y log `[snap-calib]` para calibrarlos.
+
+### Verificación
+- `cargo build --release -p malus-de-compositor -p malus-de-top-bar`: compilación limpia sin advertencias.
+- `cargo test --release -p malus-de-compositor blur`: **15 passed, 0 failed**.
+- Verificación visual en sesión real de las tarjetas esmeriladas del Centro de Control: confirmada.
+- Pendiente: verificación visual de la flecha de popovers, el semáforo a 16 px y el globo de Snap Layouts.
+
+---
+
 ## [2026-12-16] — Nueva ventana «Acerca de este equipo», zoom de Quick Look en el compositor, menús Finder con delta Liquid Glass y cápsulas de cristal compartidas entre Branches y Ajustes
 
 Se rediseña la ventana **«Acerca de este equipo»** con datos reales del sistema; el compositor anima la **apertura y el cierre de Quick Look con zoom desde y hacia el icono** (escritorio y Branches) y dibuja popovers con **delta (flecha) recortado aparte**; Branches estrena **menús de compartir y etiquetas clonados de Finder** con fondo esmerilado y reflejo de cristal que sigue la curva del delta (el Dock adopta el mismo delta); las **cápsulas de cristal (`GlassPill`)** pasan a `malus-de-common` y Ajustes las adopta en sus botones atrás/adelante; el **brillo de cristal del compositor se limita a la barra lateral** en Branches y Ajustes (ambas de `212 px`); y se unifican barra de herramientas esmerilada, buscadores y terminal embebida translúcida.
