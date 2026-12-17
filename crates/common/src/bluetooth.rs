@@ -663,6 +663,66 @@ pub async fn set_device_trusted(path: &str, trusted: bool) -> Result<(), String>
     Ok(())
 }
 
+/// Datos extra de un dispositivo para su modal de información: alias editable y versión.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BtDeviceExtraInfo {
+    pub alias: Option<String>,
+    /// Versión del dispositivo según su `Modalias` (`bluetooth:v004Cp200Fd0E41` → `0E41`).
+    pub version: Option<String>,
+}
+
+/// Extrae la versión (`d…`) de un `Modalias` de BlueZ (`bluetooth:` o `usb:`).
+pub fn parse_modalias_version(modalias: &str) -> Option<String> {
+    let (_, ids) = modalias.split_once(':')?;
+    let d = ids.rfind('d')?;
+    let ver = &ids[d + 1..];
+    (ver.len() == 4 && ver.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| ver.to_ascii_uppercase())
+}
+
+pub async fn read_device_extra_info(path: &str) -> Result<BtDeviceExtraInfo, String> {
+    let conn = shared_system_connection().await?;
+    let reply = conn
+        .call_method(
+            Some("org.bluez"),
+            path,
+            Some("org.freedesktop.DBus.Properties"),
+            "GetAll",
+            &("org.bluez.Device1",),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    let props = reply
+        .body()
+        .deserialize::<HashMap<String, OwnedValue>>()
+        .map_err(|e| e.to_string())?;
+    Ok(BtDeviceExtraInfo {
+        alias: props
+            .get("Alias")
+            .and_then(extract_string)
+            .filter(|s| !s.trim().is_empty()),
+        version: props
+            .get("Modalias")
+            .and_then(extract_string)
+            .and_then(|m| parse_modalias_version(&m)),
+    })
+}
+
+/// Cambia el nombre (`Alias`) con el que se muestra el dispositivo.
+pub async fn set_device_alias(path: &str, alias: &str) -> Result<(), String> {
+    let conn = shared_system_connection().await?;
+    conn.call_method(
+        Some("org.bluez"),
+        path,
+        Some("org.freedesktop.DBus.Properties"),
+        "Set",
+        &("org.bluez.Device1", "Alias", Value::from(alias)),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 async fn pause_discovery_temporarily(conn: &Connection) -> Option<String> {
     let (adapter_path, powered, discovering) = find_adapter_state(conn).await?;
     if powered && discovering {
@@ -952,6 +1012,14 @@ fn extract_string_array(val: &OwnedValue) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_version_from_modalias() {
+        assert_eq!(parse_modalias_version("bluetooth:v004Cp200Fd0e41").as_deref(), Some("0E41"));
+        assert_eq!(parse_modalias_version("usb:v046DpB33Ed1201").as_deref(), Some("1201"));
+        assert_eq!(parse_modalias_version("bluetooth:v004Cp200F"), None);
+        assert_eq!(parse_modalias_version(""), None);
+    }
 
     #[test]
     fn detects_audio_devices_from_uuids_class_and_name() {
