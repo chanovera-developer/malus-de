@@ -3175,7 +3175,7 @@ pub fn run_winit() -> Result<()> {
                             let osd_refract_enabled =
                                 state.notifications_cfg.effective_refraction_enabled();
                             let osd_refract_intensity =
-                                state.notifications_cfg.clamped_refraction_intensity();
+                                state.control_center_cfg.clamped_refraction_intensity();
                             if osd_refract_enabled {
                                 if let Some(blur) = blur_pipeline.as_mut() {
                                     let pad = 32;
@@ -3199,11 +3199,12 @@ pub fn run_winit() -> Result<()> {
                             }
                             if let Some(shadow) = shadow_pipeline.as_ref() {
                                 let _ = frame.with_context(|gl| {
-                                    shadow.render_menu_shadow_alpha(
+                                    shadow.render_menu_shadow_alpha_with_exponent(
                                         gl,
                                         &projection,
                                         osd_rect,
                                         crate::media_keys::OSD_CORNER_RADIUS as f32,
+                                        crate::media_keys::OSD_CORNER_EXPONENT as f32,
                                         1.0,
                                         osd_alpha,
                                     );
@@ -3213,6 +3214,11 @@ pub fn run_winit() -> Result<()> {
                                 if let Some(blur) = blur_pipeline.as_mut() {
                                     let _ = frame.with_context(|gl| {
                                         if osd_refract_enabled {
+                                            // Misma refracción que las tarjetas del Centro de Control: cuerpo esmerilado y lente de borde ancha.
+                                            blur.set_refract_frost(
+                                                crate::blur::CC_TILE_BODY_BLUR_PT,
+                                                crate::blur::CC_TILE_LENS_GAIN,
+                                            );
                                             blur.render_refraction_blur_with_exponent_alpha(
                                                 gl,
                                                 &projection,
@@ -3225,6 +3231,7 @@ pub fn run_winit() -> Result<()> {
                                                 true,
                                                 osd_alpha,
                                             );
+                                            blur.set_refract_frost(0.0, 1.0);
                                         } else {
                                             blur.render_blur_masked(
                                                 gl,

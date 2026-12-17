@@ -40,11 +40,11 @@ pub const REPEAT_INTERVAL: Duration = Duration::from_millis(65);
 pub const OSD_WIDTH: i32 = 264;
 pub const OSD_HEIGHT: i32 = 56;
 pub const OSD_CORNER_RADIUS: f64 = 28.0;
-pub const OSD_CORNER_EXPONENT: f64 = 4.2;
+/// Cápsula de extremos semicirculares (`n = 2.0`), como las cápsulas del Centro de Control.
+pub const OSD_CORNER_EXPONENT: f64 = 2.0;
 pub const NOTIFICATION_CORNER_RADIUS: f64 = 44.0;
 pub const NOTIFICATION_CORNER_EXPONENT: f64 = 4.2;
 pub const OSD_SEGMENTS: usize = 16;
-const SQUIRCLE_EXPONENT: f64 = OSD_CORNER_EXPONENT;
 
 /// Calcula la posición lógica del pill OSD en la esquina superior derecha, justo debajo del Top Bar.
 pub fn compute_osd_logical_rect(
@@ -950,15 +950,7 @@ impl MediaKeysState {
 
             // Fondo semitransparente aislado (NotificationsConfig::background_opacity)
             if fill_a > 0.001 {
-                append_squircle_path(
-                    &ctx,
-                    0.0,
-                    0.0,
-                    cw,
-                    ch,
-                    OSD_CORNER_RADIUS,
-                    SQUIRCLE_EXPONENT,
-                );
+                append_capsule_path(&ctx, 0.0, 0.0, cw, ch);
                 if is_dark {
                     ctx.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
                 } else {
@@ -967,29 +959,8 @@ impl MediaKeysState {
                 let _ = ctx.fill();
             }
 
-            // Borde acorde al tema (micro-filo especular limpio en modo refracción Liquid Glass)
-            append_squircle_path(
-                &ctx,
-                0.5,
-                0.5,
-                (cw - 1.0).max(2.0),
-                (ch - 1.0).max(2.0),
-                (OSD_CORNER_RADIUS - 0.5).max(1.0),
-                SQUIRCLE_EXPONENT,
-            );
-            ctx.set_line_width(if refraction_enabled { 0.85 } else { 1.0 });
-            if refraction_enabled {
-                if is_dark {
-                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.20);
-                } else {
-                    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.34);
-                }
-            } else if is_dark {
-                ctx.set_source_rgba(1.0, 1.0, 1.0, 0.15);
-            } else {
-                ctx.set_source_rgba(0.0, 0.0, 0.0, 0.09);
-            }
-            let _ = ctx.stroke();
+            // Filo de cristal en degradado, el mismo que llevan los widgets del Centro de Control
+            draw_crystal_glass_rim(&ctx, cw, ch, is_dark, refraction_enabled);
 
             // Colores de contenido adaptados al tema claro/oscuro
             let (fg_r, fg_g, fg_b) = if is_dark {
@@ -1085,15 +1056,7 @@ impl MediaKeysState {
             let _ = mctx.paint();
             mctx.set_operator(Operator::Over);
 
-            append_squircle_path(
-                &mctx,
-                0.0,
-                0.0,
-                cw,
-                ch,
-                OSD_CORNER_RADIUS,
-                SQUIRCLE_EXPONENT,
-            );
+            append_capsule_path(&mctx, 0.0, 0.0, cw, ch);
             mctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
             let _ = mctx.fill();
         }
@@ -1449,6 +1412,82 @@ fn draw_osd_vector_icon(
     let _ = ctx.restore();
 }
 
+/// Cápsula de extremos semicirculares exactos.
+fn append_capsule_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64) {
+    append_rounded_rect_path(ctx, x, y, w, h, (w * 0.5).min(h * 0.5));
+}
+
+/// Reflejo de cristal curvo de los widgets del Centro de Control (`cc_dnd::draw_crystal_glass_rim`)
+/// en versión cápsula: capas emplumadas que siguen los bordes superior e inferior y se desvanecen
+/// en los laterales, más intensas arriba que abajo.
+fn draw_crystal_glass_rim(ctx: &Context, w: f64, h: f64, is_dark: bool, refraction_enabled: bool) {
+    if w <= 4.0 || h <= 4.0 {
+        return;
+    }
+    let reduce_transparency = malus_de_common::config::load_reduce_transparency();
+    let effective_r = (w * 0.5).min(h * 0.5);
+    let curve_span = (effective_r * 0.92).max(16.0).min(h * 0.44);
+    let top_stop = (curve_span / h).clamp(0.05, 0.44);
+    let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
+
+    let _ = ctx.save();
+    append_capsule_path(ctx, 0.0, 0.0, w, h);
+    ctx.clip();
+
+    // 1. Velo interior sutil arriba y abajo (con refracción lo aporta el shader GPU)
+    if !reduce_transparency && !refraction_enabled {
+        let sheen = cairo::LinearGradient::new(0.0, 0.0, 0.0, h);
+        let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
+        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
+        sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
+        sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
+        sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
+        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
+        let _ = ctx.set_source(&sheen);
+        ctx.rectangle(0.0, 0.0, w, h);
+        let _ = ctx.fill();
+    }
+
+    // 2. Capas emplumadas + filo exterior
+    let (top_peak, bot_peak) = if reduce_transparency {
+        if is_dark { (0.14, 0.08) } else { (0.22, 0.14) }
+    } else if refraction_enabled {
+        if is_dark { (0.15, 0.11) } else { (0.20, 0.16) }
+    } else if is_dark {
+        (0.24, 0.15)
+    } else {
+        (0.34, 0.22)
+    };
+    let feather_layers: &[(f64, f64, f64)] = if refraction_enabled && !reduce_transparency {
+        &[(1.10, 2.2, 0.24), (0.55, 0.85, 0.72)]
+    } else {
+        &[(1.80, 5.2, 0.22), (1.20, 3.0, 0.34), (0.75, 1.3, 0.52), (0.55, 0.9, 0.78)]
+    };
+    for &(inset, line_width, mult) in feather_layers {
+        let iw = w - inset * 2.0;
+        let ih = h - inset * 2.0;
+        if iw <= 2.0 || ih <= 2.0 {
+            continue;
+        }
+        append_capsule_path(ctx, inset, inset, iw, ih);
+        let grad = cairo::LinearGradient::new(0.0, 0.0, 0.0, h);
+        let tp = (top_peak * mult).min(1.0);
+        let bp = (bot_peak * mult).min(1.0);
+        grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, tp);
+        grad.add_color_stop_rgba(top_stop * 0.39, 1.0, 1.0, 1.0, tp * 0.62);
+        grad.add_color_stop_rgba(top_stop * 0.78, 1.0, 1.0, 1.0, tp * 0.12);
+        grad.add_color_stop_rgba(top_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(bot_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(bot_stop + (1.0 - bot_stop) * 0.28, 1.0, 1.0, 1.0, bp * 0.15);
+        grad.add_color_stop_rgba(bot_stop + (1.0 - bot_stop) * 0.65, 1.0, 1.0, 1.0, bp * 0.65);
+        grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, bp);
+        ctx.set_line_width(line_width);
+        let _ = ctx.set_source(&grad);
+        let _ = ctx.stroke();
+    }
+    let _ = ctx.restore();
+}
+
 fn append_rounded_rect_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
     let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
     ctx.new_sub_path();
@@ -1456,51 +1495,6 @@ fn append_rounded_rect_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64, radiu
     ctx.arc(x + w - r, y + h - r, r, 0.0, FRAC_PI_2);
     ctx.arc(x + r, y + h - r, r, FRAC_PI_2, std::f64::consts::PI);
     ctx.arc(x + r, y + r, r, std::f64::consts::PI, 3.0 * FRAC_PI_2);
-    ctx.close_path();
-}
-
-fn append_squircle_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64, exponent: f64) {
-    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-    if r <= 0.5 {
-        ctx.rectangle(x, y, w, h);
-        return;
-    }
-
-    let steps = 18usize;
-    let inv_n = 1.0 / exponent;
-    ctx.new_sub_path();
-    ctx.move_to(x + r, y);
-    ctx.line_to(x + w - r, y);
-
-    let corner_point = |cx: f64, cy: f64, sx: f64, sy: f64, t: f64| -> (f64, f64) {
-        let angle = t * FRAC_PI_2;
-        let dx = angle.cos().abs().powf(2.0 * inv_n) * r * sx;
-        let dy = angle.sin().abs().powf(2.0 * inv_n) * r * sy;
-        (cx + dx, cy + dy)
-    };
-
-    for i in 0..=steps {
-        let (px, py) = corner_point(x + w - r, y + r, 1.0, -1.0, 1.0 - (i as f64 / steps as f64));
-        ctx.line_to(px, py);
-    }
-    ctx.line_to(x + w, y + h - r);
-
-    for i in 0..=steps {
-        let (px, py) = corner_point(x + w - r, y + h - r, 1.0, 1.0, i as f64 / steps as f64);
-        ctx.line_to(px, py);
-    }
-    ctx.line_to(x + r, y + h);
-
-    for i in 0..=steps {
-        let (px, py) = corner_point(x + r, y + h - r, -1.0, 1.0, 1.0 - (i as f64 / steps as f64));
-        ctx.line_to(px, py);
-    }
-    ctx.line_to(x, y + r);
-
-    for i in 0..=steps {
-        let (px, py) = corner_point(x + r, y + r, -1.0, -1.0, i as f64 / steps as f64);
-        ctx.line_to(px, py);
-    }
     ctx.close_path();
 }
 
