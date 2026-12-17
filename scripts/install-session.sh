@@ -158,6 +158,17 @@ if [ -f "$PROJECT_DIR/data/icons/branches-logo.svg" ]; then
     fi
     echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Branches.svg"
 fi
+# Ajustes > Wi-Fi > Avanzado: regla de polkit fija y carpeta de opciones (1777, como /tmp), para
+# que activar «Solicitar la autorización del administrador» no pida contraseña cada vez.
+if [ -d /etc/polkit-1/rules.d ] && [ -f "$PROJECT_DIR/data/polkit/49-malus-de-wifi.rules" ]; then
+    if sh "$PROJECT_DIR/data/polkit/setup-wifi-admin.sh" "$PROJECT_DIR/data/polkit/49-malus-de-wifi.rules"; then
+        echo "   ✔ /etc/polkit-1/rules.d/49-malus-de-wifi.rules"
+    else
+        echo "   ⚠ No se pudo preparar Wi-Fi > Avanzado (polkit/SELinux); Ajustes lo reintentará"
+    fi
+else
+    echo "   ⚠ polkit sin /etc/polkit-1/rules.d: Wi-Fi > Avanzado no podrá pedir autorización"
+fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
     echo "   ✔ Base de datos de lanzadores actualizada (/usr/share/applications)"

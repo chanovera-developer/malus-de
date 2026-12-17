@@ -1,0 +1,23 @@
+// Malus DE: Ajustes > Wi-Fi > Avanzado > «Solicitar la autorización del administrador».
+//
+// Cada opción activada es un archivo en /var/lib/malus-de/wifi-admin (carpeta 1777, como
+// /tmp: cualquiera puede activar una restricción, pero solo quien la creó puede quitarla).
+// Si el archivo existe, la acción de NetworkManager pide la contraseña de un administrador.
+// NetworkManager deja pasar siempre a root, así que los servicios del sistema no se ven afectados.
+polkit.addRule(function (action, subject) {
+    var flags = {
+        "org.freedesktop.NetworkManager.network-control": "change-networks",
+        "org.freedesktop.NetworkManager.enable-disable-wifi": "toggle-wifi"
+    };
+    var flag = flags[action.id];
+    if (!flag) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    try {
+        // polkit.spawn lanza una excepción si el comando termina con error.
+        polkit.spawn(["/usr/bin/test", "-e", "/var/lib/malus-de/wifi-admin/" + flag]);
+    } catch (error) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    return polkit.Result.AUTH_ADMIN_KEEP;
+});
