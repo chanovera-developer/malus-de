@@ -242,6 +242,10 @@ void main() {
 }
 "#;
 
+/// Tarjetas del Centro de Control: radio del desenfoque esmerilado del cuerpo (px lógicos).
+pub const CC_TILE_BODY_BLUR_PT: f32 = 9.0;
+/// Tarjetas del Centro de Control: ganancia del ancho y el desplazamiento de la lente del borde.
+pub const CC_TILE_LENS_GAIN: f32 = 1.35;
 const BLUR_SLOT_COUNT: usize = 12;
 const BLUR_DOWNSAMPLE_DIVISOR: i32 = 3;
 const BLUR_GAUSSIAN_PASSES: usize = 3;
@@ -294,6 +298,10 @@ uniform float u_corner_exponent;
 uniform float u_refract_strength;
 uniform float u_refract_scale;
 uniform float u_opacity;
+// Centro de Control: radio (px lógicos) del desenfoque esmerilado del cuerpo; 0 = cristal nítido del Dock.
+uniform float u_body_blur_px;
+// Centro de Control: ganancia del ancho y el desplazamiento de la lente del borde; 1 = Dock.
+uniform float u_lens_gain;
 
 float rounded_shape_sdf(vec2 p, vec2 b, float r) {
     vec2 d = abs(p) - b + vec2(r);
@@ -339,6 +347,30 @@ vec3 sample_tahoe_glass(vec2 uv, vec2 texel, float radius_px) {
     return c;
 }
 
+// Desenfoque esmerilado amplio: disco de Vogel de 24 muestras con peso gaussiano y giro por píxel
+// (ruido de gradiente entrelazado) para que no aparezcan copias fantasma de los bordes.
+vec3 sample_frosted_glass(vec2 uv, vec2 texel, float radius_px) {
+    float rot = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for (int i = 0; i < 24; i++) {
+        float fi = float(i);
+        float rn = sqrt((fi + 0.5) / 24.0);
+        float th = fi * 2.39996323 + rot;
+        vec2 o = vec2(cos(th), sin(th)) * rn * radius_px * texel;
+        float w = exp(-2.0 * rn * rn);
+        acc += texture(u_source_texture, clamp(uv + o, u_source_bounds.xy, u_source_bounds.zw)).rgb * w;
+        wsum += w;
+    }
+    return acc / wsum;
+}
+
+vec3 sample_glass(vec2 uv, vec2 texel, float radius_px) {
+    return (radius_px > 3.0)
+        ? sample_frosted_glass(uv, texel, radius_px)
+        : sample_tahoe_glass(uv, texel, radius_px);
+}
+
 void main() {
     vec2 half_size = u_win_size * 0.5;
     vec2 p = v_win_px - half_size;
@@ -364,7 +396,9 @@ void main() {
     // - Hombro perimetral convexo (~15-24px escalados) que magnifica ~1.8x el texto/bordes en el bisel
     // - Labio exterior pronunciado que envuelve bordes de ventanas alrededor de las puntas curvas
     float min_half = max(min(half_size.x, half_size.y), 1.0);
-    float bezel_w = clamp(min_half * 0.46, 15.0 * scale, 24.0 * scale);
+    float lens_gain = max(u_lens_gain, 0.1);
+    float bezel_w = clamp(min_half * 0.46 * lens_gain, 15.0 * scale * lens_gain, 24.0 * scale * lens_gain);
+    bezel_w = (lens_gain > 1.0) ? min(bezel_w, min_half) : bezel_w;
     float u = clamp(1.0 - d_in / bezel_w, 0.0, 1.0);
     float rim_mask = u * u * (3.0 - 2.0 * u);
 
@@ -374,7 +408,11 @@ void main() {
     vec2 src_texel = 1.0 / max(u_source_tex_size, vec2(1.0));
 
     // Cristal nítido con veladura mínima en el centro y máxima claridad en el bisel refractado
-    float glass_blur_px = mix(1.95, 0.55, rim_mask) * scale;
+    float frosted = step(0.01, u_body_blur_px);
+    float glass_blur_px = mix(
+        mix(1.95, 0.55, rim_mask),
+        mix(u_body_blur_px, u_body_blur_px * 0.6, rim_mask),
+        frosted) * scale;
 
     vec2 grad = rounded_shape_grad(p, half_size, effective_r);
     float corner_curve = abs(grad.x * grad.y) * 2.0;
@@ -398,14 +436,17 @@ void main() {
 
     // Espesor óptico calibrado con bezel_w para replicar el estiramiento en el bisel superior
     // y el envolvimiento curvo de bordes de ventanas sobre las esquinas del Dock
-    float thickness = bezel_w * (0.98 + 0.92 * strength);
-    float max_disp = bezel_w * (0.88 + 0.65 * strength);
+    float thickness = bezel_w * (0.98 + 0.92 * strength) * lens_gain;
+    float max_disp = bezel_w * (0.88 + 0.65 * strength) * lens_gain;
     vec2 off_r = clamp((r_r.xy / max(-r_r.z, 0.25)) * thickness, vec2(-max_disp), vec2(max_disp));
     vec2 off_g = clamp((r_g.xy / max(-r_g.z, 0.25)) * thickness, vec2(-max_disp), vec2(max_disp));
     vec2 off_b = clamp((r_b.xy / max(-r_b.z, 0.25)) * thickness, vec2(-max_disp), vec2(max_disp));
 
     vec3 glass_rgb;
-    if (rim_mask > 0.01 && strength > 0.001) {
+    if (frosted > 0.5) {
+        // El desenfoque amplio ya difumina la dispersión cromática: una sola lectura basta.
+        glass_rgb = sample_glass(base_src_uv + off_g * inv_src, src_texel, glass_blur_px);
+    } else if (rim_mask > 0.01 && strength > 0.001) {
         vec2 src_uv_r = base_src_uv + off_r * inv_src;
         vec2 src_uv_g = base_src_uv + off_g * inv_src;
         vec2 src_uv_b = base_src_uv + off_b * inv_src;
@@ -587,6 +628,8 @@ struct DockRefractProgram {
     u_refract_strength: ffi::types::GLint,
     u_refract_scale: ffi::types::GLint,
     u_opacity: ffi::types::GLint,
+    u_body_blur_px: ffi::types::GLint,
+    u_lens_gain: ffi::types::GLint,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -624,6 +667,9 @@ pub struct GaussianBlur {
     gaussian_program: ffi::types::GLuint,
     blit_program: ffi::types::GLuint,
     refract_program: Option<DockRefractProgram>,
+    /// Desenfoque del cuerpo (px lógicos) y ganancia de lente para las siguientes refracciones
+    /// (ver `set_refract_frost`): `(0, 1)` es el cristal nítido del Dock.
+    refract_frost: (f32, f32),
     feathered_program: Option<FeatheredBlurProgram>,
     split_radius_program: Option<SplitRadiusBlurProgram>,
 
@@ -776,6 +822,8 @@ impl GaussianBlur {
                     u_refract_strength: gl.GetUniformLocation(program, c"u_refract_strength".as_ptr()),
                     u_refract_scale: gl.GetUniformLocation(program, c"u_refract_scale".as_ptr()),
                     u_opacity: gl.GetUniformLocation(program, c"u_opacity".as_ptr()),
+                    u_body_blur_px: gl.GetUniformLocation(program, c"u_body_blur_px".as_ptr()),
+                    u_lens_gain: gl.GetUniformLocation(program, c"u_lens_gain".as_ptr()),
                 })
             })();
             if refract_program.is_some() {
@@ -873,6 +921,7 @@ impl GaussianBlur {
                 gaussian_program,
                 blit_program,
                 refract_program,
+                refract_frost: (0.0, 1.0),
                 feathered_program,
                 split_radius_program,
                 down_u_texture,
@@ -1415,6 +1464,13 @@ impl GaussianBlur {
         );
     }
 
+    /// Fija el desenfoque esmerilado del cuerpo (radio en px lógicos; `0` = cristal nítido) y la
+    /// ganancia de la lente del borde (`1` = Dock) para las siguientes refracciones.
+    /// Restablecer con `set_refract_frost(0.0, 1.0)` al terminar.
+    pub fn set_refract_frost(&mut self, body_blur_px: f32, lens_gain: f32) {
+        self.refract_frost = (body_blur_px.max(0.0), lens_gain.max(0.1));
+    }
+
     /// Aplica refracción óptica Liquid Glass (Ley de Snell + dispersión cromática) con exponente
     /// superelíptico y opacidad configurables (tarjetas del Centro de Control).
     #[allow(clippy::too_many_arguments)]
@@ -1851,6 +1907,8 @@ impl GaussianBlur {
                 gl.Uniform1f(rp.u_refract_strength, refract_strength);
                 gl.Uniform1f(rp.u_refract_scale, refract_scale.max(1.0));
                 gl.Uniform1f(rp.u_opacity, alpha.clamp(0.0, 1.0));
+                gl.Uniform1f(rp.u_body_blur_px, self.refract_frost.0);
+                gl.Uniform1f(rp.u_lens_gain, self.refract_frost.1);
 
                 gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
 

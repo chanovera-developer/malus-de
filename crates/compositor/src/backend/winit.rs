@@ -2555,6 +2555,8 @@ pub fn run_winit() -> Result<()> {
                                     let cc_refract_intensity = state
                                         .control_center_cfg
                                         .clamped_refraction_intensity();
+                                    // Tarjetas del Centro de Control: cuerpo esmerilado (~9 pt) y lente de borde más ancha y marcada.
+                                    blur.set_refract_frost(crate::blur::CC_TILE_BODY_BLUR_PT, crate::blur::CC_TILE_LENS_GAIN);
                                     for (phys_rect, radius, is_capsule, vis_alpha) in
                                         cc_refract_items
                                     {
@@ -2596,6 +2598,7 @@ pub fn run_winit() -> Result<()> {
                                             );
                                         }
                                     }
+                                    blur.set_refract_frost(0.0, 1.0);
                                     let nc_blur_enabled = state
                                         .notifications_cfg
                                         .effective_blur_enabled();
