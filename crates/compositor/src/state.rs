@@ -522,6 +522,9 @@ pub struct MalusState {
     pub popup_arrow_shapes: HashMap<WlSurface, PopupArrowShape>,
     /// Primer instante en que se vio cada popup (para casarlo con un aviso `PopupArrow`).
     pub popup_first_seen: HashMap<WlSurface, Instant>,
+    /// Popups que pidieron grab (menús). Los tooltips no lo piden, así que nunca reciben la forma
+    /// con flecha aunque aparezcan justo antes del popover.
+    pub popup_grab_requested: HashSet<WlSurface>,
     pub pending_popup_arrow: Option<(i32, PopupArrowShape, Instant)>,
     pub snap_preview: Option<Rectangle<i32, Logical>>,
     pub moving_window_surface: Option<WlSurface>,
@@ -2171,6 +2174,7 @@ impl MalusState {
             pending_quicklook_open: None,
             popup_arrow_shapes: HashMap::new(),
             popup_first_seen: HashMap::new(),
+            popup_grab_requested: HashSet::new(),
             pending_popup_arrow: None,
             snap_preview: None,
             moving_window_surface: None,
@@ -7081,19 +7085,8 @@ impl MalusState {
             radius: radius.clamp(0.0, 64.0),
         };
         let now = Instant::now();
-        // Si el popup ya apareció (el aviso llegó tarde), se asigna al más reciente sin forma.
-        let recent = self
-            .popup_first_seen
-            .iter()
-            .filter(|(s, seen)| {
-                s.alive()
-                    && !self.popup_arrow_shapes.contains_key(*s)
-                    && now.saturating_duration_since(**seen) <= POPUP_ARROW_MATCH_WINDOW
-                    && self.surface_client_pid(s) == Some(pid as i32)
-            })
-            .max_by_key(|(_, seen)| **seen)
-            .map(|(s, _)| s.clone());
-        match recent {
+        // Si el popup ya apareció (el aviso llegó tarde), se asigna al menú visible más reciente.
+        match self.popup_arrow_candidate(pid as i32, now) {
             Some(surface) => {
                 self.popup_arrow_shapes.insert(surface, shape);
             }
@@ -7101,26 +7094,45 @@ impl MalusState {
         }
     }
 
+    /// Popup visible del cliente `pid`, sin forma asignada, que pidió grab (no es un tooltip) y
+    /// apareció hace poco: el más reciente.
+    fn popup_arrow_candidate(&self, pid: i32, now: Instant) -> Option<WlSurface> {
+        self.popup_first_seen
+            .iter()
+            .filter(|(s, seen)| {
+                s.alive()
+                    && !self.popup_arrow_shapes.contains_key(*s)
+                    && self.popup_grab_requested.contains(*s)
+                    && now.saturating_duration_since(**seen) <= POPUP_ARROW_MATCH_WINDOW
+                    && self.surface_client_pid(s) == Some(pid)
+            })
+            .max_by_key(|(_, seen)| **seen)
+            .map(|(s, _)| s.clone())
+    }
+
     /// Registra los popups nuevos y les asigna la forma con flecha anunciada por su cliente.
+    ///
+    /// GTK reutiliza la `wl_surface` de un popover entre aperturas, así que el registro y la forma
+    /// se olvidan en cuanto el popup deja de mostrarse: cada apertura se empareja de nuevo con su
+    /// aviso `PopupArrow` (si no, un emparejamiento fallido duraría toda la vida del proceso).
     pub fn sync_popup_arrow_shapes(&mut self, now: Instant) {
-        self.popup_first_seen.retain(|s, _| s.alive());
-        self.popup_arrow_shapes.retain(|s, _| s.alive());
+        let mapped: HashSet<WlSurface> = self.all_popup_surfaces().into_iter().collect();
+        self.popup_first_seen.retain(|s, _| mapped.contains(s));
+        self.popup_arrow_shapes.retain(|s, _| mapped.contains(s));
+        self.popup_grab_requested.retain(|s| s.alive());
         if self
             .pending_popup_arrow
             .is_some_and(|(_, _, at)| now.saturating_duration_since(at) > POPUP_ARROW_MATCH_WINDOW)
         {
             self.pending_popup_arrow = None;
         }
-        for surface in self.all_popup_surfaces() {
-            if self.popup_first_seen.contains_key(&surface) {
-                continue;
-            }
-            self.popup_first_seen.insert(surface.clone(), now);
-            if let Some((pid, shape, _)) = self.pending_popup_arrow {
-                if self.surface_client_pid(&surface) == Some(pid) {
-                    self.pending_popup_arrow = None;
-                    self.popup_arrow_shapes.insert(surface, shape);
-                }
+        for surface in mapped {
+            self.popup_first_seen.entry(surface).or_insert(now);
+        }
+        if let Some((pid, shape, _)) = self.pending_popup_arrow {
+            if let Some(surface) = self.popup_arrow_candidate(pid, now) {
+                self.pending_popup_arrow = None;
+                self.popup_arrow_shapes.insert(surface, shape);
             }
         }
     }
@@ -10471,6 +10483,7 @@ impl XdgShellHandler for MalusState {
             "🎯 [XdgShell] grab request recibido para popup surface: {:?}",
             smithay::reexports::wayland_server::Resource::id(surface.wl_surface())
         );
+        self.popup_grab_requested.insert(surface.wl_surface().clone());
         if !self
             .active_popups
             .iter()
