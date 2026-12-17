@@ -4,6 +4,43 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-16] — Nueva ventana «Acerca de este equipo», zoom de Quick Look en el compositor, menús Finder con delta Liquid Glass y cápsulas de cristal compartidas entre Branches y Ajustes
+
+Se rediseña la ventana **«Acerca de este equipo»** con datos reales del sistema; el compositor anima la **apertura y el cierre de Quick Look con zoom desde y hacia el icono** (escritorio y Branches) y dibuja popovers con **delta (flecha) recortado aparte**; Branches estrena **menús de compartir y etiquetas clonados de Finder** con fondo esmerilado y reflejo de cristal que sigue la curva del delta (el Dock adopta el mismo delta); las **cápsulas de cristal (`GlassPill`)** pasan a `malus-de-common` y Ajustes las adopta en sus botones atrás/adelante; el **brillo de cristal del compositor se limita a la barra lateral** en Branches y Ajustes (ambas de `212 px`); y se unifican barra de herramientas esmerilada, buscadores y terminal embebida translúcida.
+
+### Cambios Clave
+- **«Acerca de este equipo» y ventanas de tamaño fijo ([`crates/top-bar/src/ui/about_this_computer.rs`](../crates/top-bar/src/ui/about_this_computer.rs), [`system_menu.rs`](../crates/top-bar/src/ui/system_menu.rs), [`style.css`](../crates/top-bar/src/styles/style.css), [`data/icons/about-laptop.svg`](../data/icons/about-laptop.svg), [`data/icons/about-desktop.svg`](../data/icons/about-desktop.svg), [`crates/compositor/src/snap_layouts.rs`](../crates/compositor/src/snap_layouts.rs), [`scripts/restart-top-bar.sh`](../scripts/restart-top-bar.sh))**:
+  - Sustituye el `adw::AboutDialog` por una ventana propia estilo macOS: ilustración portátil/sobremesa según el chasis DMI, nombre de modelo, tabla Chip / Memoria / Disco de arranque / Número de serie / Sistema leída de `/sys/class/dmi/id`, `/proc/cpuinfo`, `/proc/meminfo`, `findmnt` y `os-release`, botón «Más información…» y pie de licencia (claves i18n ES/EN nuevas).
+  - Ventanas con `min_size == max_size`: botón de minimizar deshabilitado y sin menú de Snap Layouts al pasar sobre maximizar (`window_is_fixed_size`, test `fixed_size_requires_equal_nonzero_bounds`).
+  - Nuevo `scripts/restart-top-bar.sh` (recompila en release y reinicia la barra superior sin cerrar sesión; `--no-build` sólo reinicia).
+- **Zoom de Quick Look en el compositor ([`crates/compositor/src/quicklook_zoom.rs`](../crates/compositor/src/quicklook_zoom.rs), [`state.rs`](../crates/compositor/src/state.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`window_corners.rs`](../crates/compositor/src/window_corners.rs), [`crates/common/src/quicklook_zoom.rs`](../crates/common/src/quicklook_zoom.rs), [`ipc.rs`](../crates/common/src/ipc.rs), [`crates/wallpaper/src/main.rs`](../crates/wallpaper/src/main.rs), [`crates/branches/src/quick_look.rs`](../crates/branches/src/quick_look.rs))**:
+  - IPC `QuickLookZoom { phase, pid, source, use_origin }`: el cliente informa del rectángulo del icono (escritorio o ventana de Branches) y el compositor escala la ventana con `RescaleRenderElement` (apertura `300 ms` ease-out quart, cierre `240 ms` ease-in-out cubic), escalando también sombra, blur y radio squircle; sin icono visible hace zoom desde el centro.
+  - Quick Look de Branches pasa a ventana propia (`dev.malus.Branches.QuickLook`) desenfocada completa por el compositor y omite su animación interna cuando anima el compositor.
+- **Menús Finder y delta Liquid Glass ([`crates/branches/src/finder_popover.rs`](../crates/branches/src/finder_popover.rs), [`app_window.rs`](../crates/branches/src/app_window.rs), [`crates/dock/src/main.rs`](../crates/dock/src/main.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs))**:
+  - Popovers de compartir (`240 px`) y etiquetas (`226 px`) con espaciados de Finder, relleno esmerilado y brillo de 4 capas dibujados en GTK sobre un único contorno cuerpo + delta (`11 × 28 px`, punta redondeada).
+  - IPC `PopupArrow`: el compositor recorta el cuerpo del popup sin la franja del delta, dibuja el delta aparte y omite su propio reflejo para que no cruce la base. Corrige la «barra detrás del delta» (contenedor del popover pintado por el CSS dinámico de cristal).
+  - Los menús contextuales y pilas de carpetas del Dock usan el mismo perfil de delta y sus capas de brillo siguen la cola.
+- **Cápsulas de cristal compartidas y barras de herramientas ([`crates/common/src/glass_pill.rs`](../crates/common/src/glass_pill.rs), [`crates/settings/src/main.rs`](../crates/settings/src/main.rs), [`macos-settings.css`](../crates/settings/src/styles/macos-settings.css), [`branches.css`](../crates/branches/src/styles/branches.css))**:
+  - `GlassPill` (medidas de Finder `74 × 37 pt`, radio concéntrico `radio_ventana − 8 px`, brillo Liquid Glass y resaltado hover/pulsado) se mueve a `malus-de-common`; Ajustes lo adopta en `‹ ›` y copia el espaciado de la barra de Branches (padding `8 px`, cápsula a `15 px` de la sidebar, semáforo alineado).
+  - Barra superior de Ajustes con desenfoque parejo y filete sólo al desplazar (`set_uniform` / `set_hairlines`), como Branches.
+  - Buscadores: alto común `SEARCH_FIELD_HEIGHT = 37`, contorno compartido `paint_glass_input_outline` (borde `1.5 px` con brillo en reposo, anillo de acento `2.5 px` con foco). El buscador de Branches mide su cápsula con `compute_bounds` (corrige `29` vs `37 px`).
+- **Barras laterales y brillo del compositor ([`blur.rs`](../crates/compositor/src/blur.rs), [`backend/mod.rs`](../crates/compositor/src/backend/mod.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs), [`config.rs`](../crates/common/src/config.rs), [`frosted_header.rs`](../crates/common/src/frosted_header.rs))**:
+  - `render_glass_highlight_clipped` + `translucent_window_highlight_clip`: el reflejo sigue el contorno completo de la ventana pero sólo se pinta sobre la barra lateral en Branches y Ajustes (antes cubría toda la ventana de Ajustes y faltaba en Branches); Quick Look y diálogos compactos lo mantienen completo.
+  - `GLASS_SIDEBAR_WIDTH = 212` compartido por Branches (antes `210`), Ajustes y el compositor.
+  - `FrostedHeaderOverlay::add_backdrop`: fondo esmerilado propio (blur `24 px` + velo del tema que aparece con el scroll) para el filtro de Ajustes, de modo que el texto de la lista no se lee a través del campo.
+- **Terminal embebida translúcida ([`terminal_drawer.rs`](../crates/branches/src/terminal_drawer.rs), [`main.rs`](../crates/branches/src/main.rs))**:
+  - La terminal deja de pintar fondo propio y muestra los archivos desenfocados con el velo del pie flotante (opaca con «Reducir transparencia»); el velo del pie empieza en la sidebar y ya no se mueve tras ella al abrir o redimensionar la terminal.
+
+### Verificación
+- `cargo check --workspace`: compilación limpia sin advertencias.
+- `cargo build --release -p malus-de-compositor -p malus-de-branches -p malus-de-settings`: limpia sin advertencias.
+- `cargo test -p malus-de-common --features gtk-ui`: **123 passed, 0 failed**.
+- `cargo test -p malus-de-compositor glass_highlight`: **1 passed** (recorte del brillo a la sidebar); tests de `quicklook_zoom` y de popovers del Dock actualizados.
+- `cargo test -p malus-de-branches`: **118 passed, 1 failed**; `cargo test -p malus-de-settings`: **55 passed, 2 failed**. Los 3 fallos (`multi_selection_helpers_and_views_work_across_list_columns_and_gallery`, `gtk_ui_smoke_checks`, `wallpaper_pane_builds_under_gtk_init`) son «Attempted to initialize GTK from two different threads» del arnés de tests, ajenos a estos cambios.
+- Pendiente: verificación visual en sesión real tras volver a iniciar sesión (compositor y Dock).
+
+---
+
 ## [2026-12-14] — SEO Técnico, Datos Estructurados JSON-LD, Optimización de Assets y Sitio Estático Bilingüe (`/` + `/en/`)
 
 Se implementa una arquitectura **bilingüe estática indexable** para el sitio web de Malus DE (`site/index.html` en español y `site/en/index.html` en inglés) con enlaces recíprocos `hreflang` (`es`, `en`, `x-default`) y conmutador de idioma mediante enlace `<a href>` rastreable; se añaden `robots.txt`, `sitemap.xml` con anotaciones `xhtml:link`, bloques **JSON-LD** (`WebSite`, `SoftwareApplication` y `FAQPage`), favicons PNG (`48×48` y `180×180`), jerarquía de encabezados limpia (`h2 → h3`) y optimización fuerte de imágenes (`quick-look.webp` y `branches-icon.webp`).
