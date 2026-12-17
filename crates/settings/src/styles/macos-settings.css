@@ -235,9 +235,10 @@ paned.settings-main-paned > separator {
     box-shadow: none;
 }
 
+/* Igual que `.branches-sidebar-windowcontrols`: el semáforo queda centrado con las cápsulas. */
 .sidebar-windowcontrols {
-    min-height: 48px;
-    padding: 0px 4px;
+    min-height: 52px;
+    padding: 0px 4px 0px 6px;
     background-color: transparent;
     background: transparent;
     border-color: transparent;
@@ -245,11 +246,11 @@ paned.settings-main-paned > separator {
 }
 
 .macos-sidebar scrolledwindow scrollbar.vertical {
-    margin-top: 94px;
+    margin-top: 101px;
 }
 
 .settings-content-pane scrolledwindow scrollbar.vertical {
-    margin-top: 48px;
+    margin-top: 53px;
 }
 
 .settings-content-pane .malus-frosted-header-veil {
@@ -393,9 +394,11 @@ searchentry.sidebar-search-input:focus,
 .badge-gray { background: linear-gradient(180deg, #8e8e93, #636366); }
 .badge-dark { background: linear-gradient(180deg, #545458, #2c2c2e); }
 
+/* Mismo espaciado que la barra de Branches: 8 px alrededor de las cápsulas (37 px de alto,
+   53 px en total, `SETTINGS_HEADER_HEIGHT`) y la cápsula de navegación a 15 px de la sidebar. */
 .content-header-toolbar {
-    min-height: 48px;
-    padding: 0px 4px 0px 24px;
+    min-height: 37px;
+    padding: 8px 8px 8px 15px;
     background-color: transparent;
     border-bottom: none;
 }
@@ -405,35 +408,39 @@ searchentry.sidebar-search-input:focus,
     border-bottom: none;
 }
 
-/* Contenedores squircle Liquid Glass estilo Branches para navegación [ < | > ] */
+/* Cápsula de navegación [ < | > ] idéntica a la de Branches (medidas de Finder: 74 × 37 pt).
+   El fondo, el borde, la sombra, el brillo y el resaltado los dibuja `GlassPill` en Cairo;
+   aquí sólo van medidas. */
 .branches-toolbar-pill {
-    border-radius: 8px;
-    background-color: alpha(@window_fg_color, 0.025);
-    border: 1px solid alpha(@borders, 0.25);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-    padding: 2px;
-    min-height: 26px;
+    border-radius: 0;
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 4px;
+    min-height: 29px;
 }
 
 .branches-nav-group {
-    padding: 2px;
+    padding: 4px;
 }
 
 button.branches-nav-btn {
-    min-height: 26px;
-    min-width: 26px;
+    min-height: 29px;
+    min-width: 32px;
     padding: 0;
     margin: 0;
-    border-radius: 5px;
+    border-radius: 0;
     background: transparent;
     border: none;
     box-shadow: none;
+    outline: none;
     color: alpha(@window_fg_color, 0.86);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: color 120ms ease;
 }
 
-button.branches-nav-btn:hover {
-    background-color: alpha(@window_fg_color, 0.08);
+button.branches-nav-btn:hover,
+button.branches-nav-btn:active {
+    background: transparent;
     color: @window_fg_color;
 }
 
@@ -443,9 +450,9 @@ button.branches-nav-btn:disabled {
 
 .branches-pill-divider {
     min-width: 1px;
-    min-height: 16px;
-    background-color: alpha(@borders, 0.4);
-    margin: 0 2px;
+    min-height: 18px;
+    background-color: alpha(@window_fg_color, 0.14);
+    margin: 0;
 }
 
 .nav-chevron-btn {

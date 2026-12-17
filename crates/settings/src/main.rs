@@ -46,12 +46,13 @@ mod wallpaper_pane;
 mod wifi_pane;
 
 const APP_ID: &str = "dev.malus.Settings";
-pub(crate) const SETTINGS_SIDEBAR_WIDTH: i32 = 212;
+pub(crate) const SETTINGS_SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const SETTINGS_RIGHT_PANE_MIN_WIDTH: i32 = 440;
-const SIDEBAR_SEARCH_MAX_HEIGHT: i32 = 36;
-const SIDEBAR_SEARCH_HEIGHT: i32 = 34;
-// Con superelipse n=4.2, r=17 px iguala la profundidad visual de esquina (~2.6 px) de `border-radius: 9px`.
-const SIDEBAR_SEARCH_SQUIRCLE_RADIUS: f64 = 17.0;
+// Mismo alto que el buscador de Branches (cápsulas de la barra de herramientas).
+const SIDEBAR_SEARCH_MAX_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
+const SIDEBAR_SEARCH_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
+// Radio squircle (n=4.2) de medio alto, igual que el buscador de Branches.
+const SIDEBAR_SEARCH_SQUIRCLE_RADIUS: f64 = SIDEBAR_SEARCH_HEIGHT as f64 / 2.0;
 const SQUIRCLE_EXPONENT: f64 = 4.2;
 const SQUIRCLE_SEGMENTS: usize = 20;
 
@@ -440,7 +441,7 @@ pub(crate) fn apply_liquid_glass_opacity_css(opacity: f64) {
     );
     let content_tinted = malus_de_common::config::load_tint_content_pane();
     let content_bg =
-        malus_de_common::config::content_pane_split_background_image_css(212, content_tinted);
+        malus_de_common::config::content_pane_split_background_image_css(SETTINGS_SIDEBAR_WIDTH as u32, content_tinted);
     let subsec_tint =
         malus_de_common::config::content_subsection_tint_background_image_css(content_tinted);
     let css = format!(
@@ -701,30 +702,14 @@ fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
             let _ = cr.restore();
         }
 
-        if cr.save().is_ok() {
-            let inset = 0.75;
-            cr.translate(inset, inset);
-            squircle_path(
-                cr,
-                (w - inset * 2.0).max(1.0),
-                (h - inset * 2.0).max(1.0),
-                (SIDEBAR_SEARCH_SQUIRCLE_RADIUS - inset).max(2.0),
-            );
-            if focused {
-                let (r, g, b) = accent_color();
-                cr.set_source_rgba(r, g, b, if is_dark { 0.85 } else { 0.80 });
-                cr.set_line_width(1.5);
-            } else {
-                if is_dark {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.15);
-                } else {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.13);
-                }
-                cr.set_line_width(1.0);
-            }
-            let _ = cr.stroke();
-            let _ = cr.restore();
-        }
+        malus_de_common::glass_pill::paint_glass_input_outline(
+            cr,
+            w,
+            h,
+            SIDEBAR_SEARCH_SQUIRCLE_RADIUS,
+            is_dark,
+            focused,
+        );
     });
 
     shell.set_child(Some(&bg));
@@ -1006,6 +991,9 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
             }
         });
     }
+    // El buscador tiene su propio fondo esmerilado: la lista se ve desenfocada al pasar por
+    // debajo (la franja progresiva de la cabecera casi no desenfoca a esa altura).
+    sidebar_frosted.add_backdrop(&search_shell, SIDEBAR_SEARCH_SQUIRCLE_RADIUS as f32);
     sidebar.append(&sidebar_frosted);
 
     // Filtro interactivo de búsqueda de la barra lateral
@@ -1396,16 +1384,19 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .valign(Align::Center)
         .build();
 
-    // 1. Botones de navegación [ < | > ] agrupados en cápsula estilo Branches
-    let nav_btn_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(0)
-        .css_classes(["branches-toolbar-pill", "branches-nav-group", "linked"])
-        .valign(Align::Center)
-        .build();
+    // 1. Botones de navegación [ < | > ] en la misma cápsula de cristal que Branches (squircle
+    //    concéntrico, brillo Liquid Glass y resaltado de hover/pulsado dibujados por `GlassPill`).
+    let nav_btn_box = malus_de_common::glass_pill::GlassPill::new_box();
+    nav_btn_box.add_css_class("branches-nav-group");
+    nav_btn_box.add_css_class("linked");
 
+    let nav_icon = |name: &str| {
+        let img = gtk4::Image::from_icon_name(name);
+        img.set_pixel_size(18);
+        img
+    };
     let btn_back = Button::builder()
-        .icon_name("go-previous-symbolic")
+        .child(&nav_icon("go-previous-symbolic"))
         .tooltip_text(t("settings_main.nav_back_tooltip"))
         .css_classes(["branches-nav-btn"])
         .has_frame(false)
@@ -1420,7 +1411,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .build();
 
     let btn_forward = Button::builder()
-        .icon_name("go-next-symbolic")
+        .child(&nav_icon("go-next-symbolic"))
         .tooltip_text(t("settings_main.nav_forward_tooltip"))
         .css_classes(["branches-nav-btn"])
         .has_frame(false)
@@ -1457,6 +1448,10 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         6.0,
         malus_de_common::frosted_header::FrostedHeaderKind::Content,
     );
+    // Igual que la barra de Branches (Finder en macOS Tahoe): desenfoque parejo con velo
+    // uniforme y borde recto, y filete de 1 px que sólo aparece al desplazar el contenido.
+    content_frosted.set_uniform(true);
+    content_frosted.set_hairlines(true);
     content_area.append(&content_frosted);
 
     configure_right_pane_stack(&stack);
@@ -2133,7 +2128,8 @@ fn choose_panel_transition(
     }
 }
 
-const SETTINGS_HEADER_HEIGHT: i32 = 48;
+/// Alto de la barra superior: cápsulas de 37 px + 8 px arriba y abajo (igual que Branches).
+const SETTINGS_HEADER_HEIGHT: i32 = 53;
 
 fn apply_scrolled_top_inset(sw: &ScrolledWindow, inset_px: i32) {
     sw.set_overlay_scrolling(true);
