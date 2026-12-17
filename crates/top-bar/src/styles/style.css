@@ -2044,7 +2044,7 @@ window.cc-floating-window.light-mode button.cc-glass-circle.cc-drop-hover {
     box-shadow: none;
     outline: none;
     outline-width: 0;
-    color: #1d1d1f;
+    color: #ffffff; /* macOS Tahoe: glifo blanco también en modo claro */
 }
 
 /* Tarjeta multimedia (2x2), sliders (>2 columnas) y subvistas: fondo squircle Cairo (n=4.2) */
@@ -3196,4 +3196,169 @@ window.about-computer-window.light-mode .about-computer-license link:visited {
 
 window.about-computer-window.light-mode .about-computer-copyright {
     color: #a1a1a6;
+}
+
+/* ==========================================================================
+   Centro de Control estilo macOS Tahoe (medido sobre capturas de referencia).
+   Contenido vibrante blanco sobre el cristal en modo claro y oscuro.
+   ========================================================================== */
+
+/* Textos */
+window.cc-floating-window .cc-glass-title,
+window.cc-floating-window.light-mode .cc-glass-title,
+window.cc-floating-window .cc-glass-media-title,
+window.cc-floating-window.light-mode .cc-glass-media-title {
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+window.cc-floating-window .cc-glass-subtitle,
+window.cc-floating-window.light-mode .cc-glass-subtitle {
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+window.cc-floating-window .cc-glass-edit-label,
+window.cc-floating-window.light-mode .cc-glass-edit-label {
+    color: rgba(235, 250, 245, 0.92);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+window.cc-floating-window .cc-focus-chevron,
+window.cc-floating-window.light-mode .cc-focus-chevron {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+/* Círculos de icono de las píldoras (Wi-Fi, Bluetooth, AirDrop, Enfoque): 36 px.
+   Encendido: círculo blanco con glifo de acento. Apagado: velo blanco con glifo blanco. */
+window.cc-floating-window .cc-tahoe-icon-circle,
+window.cc-floating-window.light-mode .cc-tahoe-icon-circle {
+    min-width: 36px;
+    min-height: 36px;
+    background-color: rgba(255, 255, 255, 0.20);
+    border-color: transparent;
+    color: #ffffff;
+}
+
+window.cc-floating-window .cc-tahoe-icon-circle:hover,
+window.cc-floating-window.light-mode .cc-tahoe-icon-circle:hover {
+    background-color: rgba(255, 255, 255, 0.28);
+}
+
+window.cc-floating-window .cc-tahoe-icon-circle.cc-icon-circle-active,
+window.cc-floating-window.light-mode .cc-tahoe-icon-circle.cc-icon-circle-active {
+    background-color: #ffffff;
+    border-color: #ffffff;
+    color: @accent_bg_color;
+}
+
+window.cc-floating-window .cc-tahoe-icon-circle.cc-icon-circle-active image,
+window.cc-floating-window.light-mode .cc-tahoe-icon-circle.cc-icon-circle-active image {
+    color: @accent_bg_color;
+}
+
+window.cc-floating-window .cc-focus-circle.cc-focus-circle-active,
+window.cc-floating-window.light-mode .cc-focus-circle.cc-focus-circle-active {
+    background-color: #ffffff;
+    border-color: #ffffff;
+    color: #5e5ce6;
+}
+
+window.cc-floating-window .cc-focus-circle.cc-focus-circle-active image,
+window.cc-floating-window.light-mode .cc-focus-circle.cc-focus-circle-active image {
+    color: #5e5ce6;
+}
+
+/* Botones circulares de 64 px: glifo blanco */
+window.cc-floating-window button.cc-glass-circle,
+window.cc-floating-window.light-mode button.cc-glass-circle {
+    color: #ffffff;
+}
+
+/* Reproductor */
+window.cc-floating-window .cc-glass-media-art,
+window.cc-floating-window.light-mode .cc-glass-media-art {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-color: transparent;
+    border-radius: 12px;
+    color: rgba(255, 255, 255, 0.80);
+}
+
+window.cc-floating-window .cc-glass-media-btn,
+window.cc-floating-window.light-mode .cc-glass-media-btn {
+    color: rgba(150, 200, 250, 0.95);
+}
+
+window.cc-floating-window .cc-glass-media-btn:hover,
+window.cc-floating-window.light-mode .cc-glass-media-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+/* Iconos de los deslizadores y botones en línea */
+window.cc-floating-window .cc-glass-slider-icon,
+window.cc-floating-window.light-mode .cc-glass-slider-icon,
+window.cc-floating-window .cc-glass-inline-icon-btn,
+window.cc-floating-window.light-mode .cc-glass-inline-icon-btn {
+    color: #ffffff;
+}
+
+window.cc-floating-window .cc-glass-inline-icon-btn:hover,
+window.cc-floating-window.light-mode .cc-glass-inline-icon-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Botón de salida de audio: círculo blanquecino con glifo oscuro */
+window.cc-floating-window .cc-glass-sound-output-btn,
+window.cc-floating-window.light-mode .cc-glass-sound-output-btn {
+    background-color: rgba(238, 240, 240, 0.86);
+    border-color: transparent;
+    color: #3a3f44;
+}
+
+window.cc-floating-window .cc-glass-sound-output-btn:hover,
+window.cc-floating-window.light-mode .cc-glass-sound-output-btn:hover {
+    background-color: #ffffff;
+}
+
+/* Deslizadores: barra blanca de 4 px sin tirador, pista blanca al 14 % */
+window.cc-floating-window scale.cc-tahoe-slider trough,
+window.cc-floating-window.light-mode scale.cc-tahoe-slider trough,
+window.cc-floating-window scale.cc-tahoe-slider:hover trough,
+window.cc-floating-window.light-mode scale.cc-tahoe-slider:hover trough {
+    min-height: 4px;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.14);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+window.cc-floating-window scale.cc-tahoe-slider highlight,
+window.cc-floating-window.light-mode scale.cc-tahoe-slider highlight {
+    min-height: 4px;
+    border-radius: 2px;
+    background-color: #ffffff;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+window.cc-floating-window scale.cc-tahoe-slider slider,
+window.cc-floating-window.light-mode scale.cc-tahoe-slider slider,
+window.cc-floating-window scale.cc-tahoe-slider slider:hover,
+window.cc-floating-window.light-mode scale.cc-tahoe-slider slider:hover,
+window.cc-floating-window scale.cc-tahoe-slider slider:active,
+window.cc-floating-window.light-mode scale.cc-tahoe-slider slider:active {
+    min-width: 4px;
+    min-height: 4px;
+    margin: 0;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
 }

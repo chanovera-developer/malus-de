@@ -23,9 +23,9 @@ use crate::services::brightness::BrightnessService;
 use crate::services::network::{NetworkService, WifiApInfo};
 use crate::ui::cc_dnd::{
     active_drag_payload, apply_capsule_glass_fill_button, apply_squircle_glass_button,
-    apply_squircle_glass_fill_button, apply_subview_squircle_button,
+    apply_subview_squircle_button,
     attach_drag_source_with_preview, draw_morph_glass_surface, unpin_widget_from_tray,
-    wrap_scrolled_with_edge_fade, wrap_squircle_glass_container,
+    wrap_capsule_glass_container, wrap_scrolled_with_edge_fade, wrap_squircle_glass_container,
     wrap_squircle_glass_container_conditional, wrap_subview_squircle_card, DragPayload,
 };
 use crate::ui::control_center_editor::{
@@ -500,14 +500,14 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             t("control_center.searching"),
             true,
         );
-    let wifi_surface = wrap_squircle_glass_container(&wifi_inner, CC_TILE_SQUIRCLE_RADIUS);
+    let wifi_surface = wrap_capsule_glass_container(&wifi_inner);
     let (bt_inner, bt_power_btn, bt_nav_btn, bt_icon, bt_sub) = create_tahoe_connectivity_pill(
         "bluetooth-active-symbolic",
         t("tray.bluetooth"),
         t("control_center.on"),
         true,
     );
-    let bt_surface = wrap_squircle_glass_container(&bt_inner, CC_TILE_SQUIRCLE_RADIUS);
+    let bt_surface = wrap_capsule_glass_container(&bt_inner);
     let (airdrop_inner, airdrop_power_btn, airdrop_nav_btn, airdrop_icon, airdrop_sub) =
         create_tahoe_connectivity_pill(
             "network-wireless-hotspot-symbolic",
@@ -515,7 +515,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             t("control_center.everyone"),
             false,
         );
-    let airdrop_surface = wrap_squircle_glass_container(&airdrop_inner, CC_TILE_SQUIRCLE_RADIUS);
+    let airdrop_surface = wrap_capsule_glass_container(&airdrop_inner);
 
     let (media_inner, refresh_media) = create_tahoe_now_playing_card();
     let media_surface = wrap_squircle_glass_container(&media_inner, CC_TILE_SQUIRCLE_RADIUS);
@@ -975,19 +975,19 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 (
                     wifi_surface.clone().upcast(),
                     wifi_inner.clone().upcast(),
-                    false,
+                    true,
                 ),
             ),
             (
                 ControlWidgetKind::Bluetooth,
-                (bt_surface.clone().upcast(), bt_inner.clone().upcast(), false),
+                (bt_surface.clone().upcast(), bt_inner.clone().upcast(), true),
             ),
             (
                 ControlWidgetKind::AirDrop,
                 (
                     airdrop_surface.clone().upcast(),
                     airdrop_inner.clone().upcast(),
-                    false,
+                    true,
                 ),
             ),
             (
@@ -1000,7 +1000,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             ),
             (
                 ControlWidgetKind::Focus,
-                (focus_btn.clone().upcast(), focus_row.clone().upcast(), false),
+                (focus_btn.clone().upcast(), focus_row.clone().upcast(), true),
             ),
             (
                 ControlWidgetKind::Sound,
@@ -1580,21 +1580,21 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             wifi_surface.clone().upcast(),
             wifi_surface.clone().upcast(),
             tile_r,
-            false,
+            true,
         ),
         (
             ControlWidgetKind::Bluetooth,
             bt_surface.clone().upcast(),
             bt_surface.clone().upcast(),
             tile_r,
-            false,
+            true,
         ),
         (
             ControlWidgetKind::AirDrop,
             airdrop_surface.clone().upcast(),
             airdrop_surface.clone().upcast(),
             tile_r,
-            false,
+            true,
         ),
         (
             ControlWidgetKind::NowPlaying,
@@ -1636,7 +1636,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             focus_btn.clone().upcast(),
             focus_btn.clone().upcast(),
             tile_r,
-            false,
+            true,
         ),
         (
             ControlWidgetKind::Display,
@@ -2960,7 +2960,7 @@ fn create_tahoe_circle_control(icon_name: &str, tooltip: &str) -> (Button, Image
 
     let icon = Image::builder()
         .icon_name(icon_name)
-        .pixel_size(20)
+        .pixel_size(26)
         .halign(Align::Center)
         .valign(Align::Center)
         .build();
@@ -3051,7 +3051,7 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, GtkBox, Image, Label, Label) {
     row.append(&text_box);
     row.append(&chevron);
     btn.set_child(Some(&row));
-    apply_squircle_glass_fill_button(&btn, CC_TILE_SQUIRCLE_RADIUS, 7, 10);
+    apply_capsule_glass_fill_button(&btn, 7, 10);
 
     (btn, row, icon_circle, icon, title_lbl, sub_lbl)
 }

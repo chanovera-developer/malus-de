@@ -467,7 +467,6 @@ pub fn wrap_squircle_glass_container_conditional<W: IsA<gtk4::Widget>>(
 }
 
 /// Envuelve un contenedor del Centro de Control con fondo semitransparente de cápsula circular (`n = 2.0`, `r = h/2`).
-#[allow(dead_code)]
 pub fn wrap_capsule_glass_container<W: IsA<gtk4::Widget>>(inner: &W) -> Overlay {
     wrap_glass_container_inner(inner, 0.0, true, None).0
 }
@@ -885,6 +884,7 @@ pub fn wrap_scrolled_with_edge_fade(
 
 /// Aplica fondo semitransparente squircle (`n = 4.2`) a un botón de tarjeta/tile del Centro de Control
 /// que llena completamente su celda de la cuadrícula.
+#[allow(dead_code)]
 pub fn apply_squircle_glass_fill_button(btn: &Button, radius: f64, pad_v: i32, pad_h: i32) {
     apply_glass_button_inner(btn, radius, false, pad_v, pad_h, true);
 }
