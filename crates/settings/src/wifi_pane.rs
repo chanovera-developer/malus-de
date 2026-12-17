@@ -1,8 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, DropDown, Entry, Image, Label,
-    MenuButton, Orientation, Overlay, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner,
-    StateFlags, StringList,
+    Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Entry, Image, Label, MenuButton,
+    Orientation, Overlay, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner, StateFlags,
 };
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::mac_switch::MacSwitch as Switch;
@@ -452,6 +451,9 @@ pub struct WifiPreferences {
     /// Redes con «Limitar rastreo de dirección IP» desactivado (activado por defecto).
     #[serde(default)]
     pub ip_tracking_unlimited: Vec<String>,
+    /// Avanzado: mostrar redes con seguridad antigua (WEP, WPA) en «Otras redes».
+    #[serde(default)]
+    pub show_legacy_networks: bool,
 }
 
 impl Default for WifiPreferences {
@@ -460,6 +462,7 @@ impl Default for WifiPreferences {
             ask_to_join: 0,        // Notificar
             ask_before_hotspot: 0, // Preguntar al conectar
             ip_tracking_unlimited: Vec::new(),
+            show_legacy_networks: false,
         }
     }
 }
@@ -1082,9 +1085,19 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
                     &snap,
                     &trigger_reload,
                 );
+                // Las redes con seguridad antigua solo se muestran si se pidió en Avanzado.
+                let others: Vec<WifiDisplayNetwork> = if WifiPreferences::load().show_legacy_networks {
+                    snap.other_networks.clone()
+                } else {
+                    snap.other_networks
+                        .iter()
+                        .filter(|n| !is_legacy_wifi_security(&n.security))
+                        .cloned()
+                        .collect()
+                };
                 populate_wifi_list_card(
                     &others_c,
-                    &snap.other_networks,
+                    &others,
                     false,
                     &win,
                     &banner,
@@ -1358,6 +1371,29 @@ fn set_status_dot(dot: &Label, state: &str) {
     }
 }
 
+thread_local! {
+    /// Última lista dibujada en cada tarjeta de redes (clave: puntero de la tarjeta).
+    static WIFI_LIST_SIGNATURES: RefCell<std::collections::HashMap<usize, String>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// Primer `Popover` visible dentro de `widget` (el menú «⋯» de una fila, si está abierto).
+fn open_popover_in(widget: &gtk4::Widget) -> Option<Popover> {
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if let Some(p) = c.downcast_ref::<Popover>() {
+            if p.is_visible() {
+                return Some(p.clone());
+            }
+        }
+        if let Some(found) = open_popover_in(&c) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
 fn populate_wifi_list_card(
     card: &GtkBox,
     networks: &[WifiDisplayNetwork],
@@ -1367,6 +1403,39 @@ fn populate_wifi_list_card(
     snapshot: &WifiSnapshot,
     trigger_reload: &Rc<dyn Fn(bool)>,
 ) {
+    // El panel se refresca cada 10 s y con cada cambio de NetworkManager. Reconstruir las filas
+    // destruiría el menú «⋯» que esté abierto, así que se espera a que se cierre.
+    if let Some(open) = open_popover_in(card.upcast_ref()) {
+        const PENDING: &str = "wifi-refresh-pending";
+        if !open.has_css_class(PENDING) {
+            open.add_css_class(PENDING);
+            let rel = trigger_reload.clone();
+            open.connect_closed(move |p| {
+                p.remove_css_class(PENDING);
+                let rel = rel.clone();
+                // Tras el cierre: si una opción del menú abrió un diálogo, que llegue primero.
+                glib::idle_add_local_once(move || rel(false));
+            });
+        }
+        return;
+    }
+    // Sin cambios no se reconstruye (evita parpadeos y que se pierda el estado del cursor).
+    // Las filas guardan el snapshot (IP, interfaz) que usa el modal de Detalles: también cuenta.
+    let signature = format!(
+        "{is_known_section}|{}|{:?}|{:?}|{:?}|{networks:?}",
+        snapshot.radio_enabled, snapshot.interface_name, snapshot.active_connection, snapshot.details
+    );
+    let key = card.as_ptr() as usize;
+    let unchanged = WIFI_LIST_SIGNATURES.with(|m| {
+        let mut m = m.borrow_mut();
+        let same = m.get(&key) == Some(&signature) && card.first_child().is_some();
+        m.insert(key, signature);
+        same
+    });
+    if unchanged {
+        return;
+    }
+
     while let Some(child) = card.first_child() {
         card.remove(&child);
     }
@@ -1498,15 +1567,11 @@ fn populate_wifi_list_card(
 
             let popover = Popover::builder()
                 .has_arrow(false)
-                .css_classes(["wifi-macos-popover"])
+                .css_classes(["wifi-macos-popover", "mac-menu"])
                 .build();
             let menu_box = GtkBox::builder()
                 .orientation(Orientation::Vertical)
-                .spacing(1)
-                .margin_top(4)
-                .margin_bottom(4)
-                .margin_start(4)
-                .margin_end(4)
+                .spacing(0)
                 .build();
 
             let (auto_wrap, auto_btn) = make_popover_menu_row(
@@ -1515,30 +1580,15 @@ fn populate_wifi_list_card(
             );
             let pop_c = popover.clone();
             let ssid_c = net.ssid.clone();
-            let next_val = if net.autoconnect { "no" } else { "yes" };
+            let next_val = !net.autoconnect;
             let rel_c = trigger_reload.clone();
             auto_btn.connect_clicked(move |_| {
                 pop_c.popdown();
-                let s = ssid_c.clone();
-                let r = rel_c.clone();
-                let (tx, rx) = async_channel::bounded::<()>(1);
-                std::thread::spawn(move || {
-                    let _ = run_nmcli(&[
-                        "connection",
-                        "modify",
-                        "id",
-                        &s,
-                        "connection.autoconnect",
-                        next_val,
-                    ]);
-                    let _ = tx.send_blocking(());
-                });
-                glib::spawn_future_local(async move {
-                    let _ = rx.recv().await;
-                    r(false);
-                });
+                set_wifi_autoconnect_async(ssid_c.clone(), next_val, rel_c.clone());
             });
+            auto_wrap.add_css_class("wifi-known-menu-item");
             menu_box.append(&auto_wrap);
+            menu_box.append(&GtkBox::builder().css_classes(["wifi-menu-separator"]).build());
 
             let (copy_pw_wrap, copy_pw_btn) = make_popover_menu_row(None, t("settings_wifi.copy_password"));
             copy_pw_btn.set_sensitive(net.is_secured());
@@ -1547,39 +1597,9 @@ fn populate_wifi_list_card(
             let ban_c = banner.clone();
             copy_pw_btn.connect_clicked(move |_| {
                 pop_c.popdown();
-                let s = ssid_c.clone();
-                let b = ban_c.clone();
-                let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
-                std::thread::spawn(move || {
-                    let res = run_nmcli(&[
-                        "-s",
-                        "-g",
-                        "802-11-wireless-security.psk",
-                        "connection",
-                        "show",
-                        "id",
-                        &s,
-                    ]);
-                    let _ = tx.send_blocking(res);
-                });
-                glib::spawn_future_local(async move {
-                    match rx.recv().await {
-                        Ok(Ok(pw)) if !pw.trim().is_empty() => {
-                            if let Some(display) = gtk4::gdk::Display::default() {
-                                display.clipboard().set_text(pw.trim());
-                                b.set_label(t("settings_wifi.password_copied"));
-                            } else {
-                                b.set_label(t("settings_wifi.clipboard_unavailable"));
-                            }
-                            b.set_visible(true);
-                        }
-                        _ => {
-                            b.set_label(t("settings_wifi.password_not_accessible"));
-                            b.set_visible(true);
-                        }
-                    }
-                });
+                copy_wifi_password_async(ssid_c.clone(), &ban_c);
             });
+            copy_pw_wrap.add_css_class("wifi-known-menu-item");
             menu_box.append(&copy_pw_wrap);
 
             let (det_wrap, det_item) = make_popover_menu_row(None, t("settings_wifi.network_settings"));
@@ -1593,7 +1613,9 @@ fn populate_wifi_list_card(
                 pop_c.popdown();
                 show_network_details_dialog(&win_c, &snap_c, Some(&net_c), &ban_c, &rel_c);
             });
+            det_wrap.add_css_class("wifi-known-menu-item");
             menu_box.append(&det_wrap);
+            menu_box.append(&GtkBox::builder().css_classes(["wifi-menu-separator"]).build());
 
             let (forget_wrap, forget_item) = make_popover_menu_row(None, t("settings_wifi.forget_network_ellipsis"));
             let pop_c = popover.clone();
@@ -1604,6 +1626,7 @@ fn populate_wifi_list_card(
                 pop_c.popdown();
                 forget_wifi_async(ssid_c.clone(), &ban_c, &rel_c);
             });
+            forget_wrap.add_css_class("wifi-known-menu-item");
             menu_box.append(&forget_wrap);
 
             popover.set_child(Some(&menu_box));
@@ -1972,15 +1995,17 @@ fn show_private_wifi_address_dialog(
     text_col.append(&title_lbl);
     text_col.append(&sub_lbl);
 
-    let mode_list = StringList::new(&[t("settings_wifi.private_mode_fixed"), t("settings_wifi.private_mode_off"), t("settings_wifi.private_mode_rotating")]);
-    let mode_dd = DropDown::builder()
-        .model(&mode_list)
-        .selected(0)
-        .valign(Align::Start)
-        .css_classes(["wifi-compact-dropdown"])
-        .build();
+    let mode_dd = MacSelect::new(
+        &[
+            t("settings_wifi.private_mode_fixed"),
+            t("settings_wifi.private_mode_off"),
+            t("settings_wifi.private_mode_rotating"),
+        ],
+        0,
+    );
+    mode_dd.widget.set_valign(Align::Start);
     mode_row.append(&text_col);
-    mode_row.append(&mode_dd);
+    mode_row.append(&mode_dd.widget);
 
     let sep = GtkBox::builder()
         .css_classes(["wifi-row-separator"])
@@ -2016,7 +2041,7 @@ fn show_private_wifi_address_dialog(
     let addr_val_c = addr_val.clone();
     let fixed_c = fixed_mac.clone();
     let hw_c = hw_mac.clone();
-    mode_dd.connect_selected_notify(move |dd| match dd.selected() {
+    mode_dd.connect_changed(move |sel| match sel {
         0 => addr_val_c.set_label(&fixed_c),
         1 => addr_val_c.set_label(&hw_c),
         _ => addr_val_c.set_label(t("settings_wifi.rotating_random")),
@@ -2212,6 +2237,55 @@ fn connect_wifi_async(
     });
 }
 
+/// Activa o desactiva «Conexión automática» de un perfil y refresca el panel.
+fn set_wifi_autoconnect_async(ssid: String, on: bool, reload: Rc<dyn Fn(bool)>) {
+    let (tx, rx) = async_channel::bounded::<()>(1);
+    std::thread::spawn(move || {
+        let value = if on { "yes" } else { "no" };
+        let _ = run_nmcli(&["connection", "modify", "id", &ssid, "connection.autoconnect", value]);
+        let _ = tx.send_blocking(());
+    });
+    glib::spawn_future_local(async move {
+        let _ = rx.recv().await;
+        reload(false);
+    });
+}
+
+/// Copia al portapapeles la contraseña guardada de una red y lo avisa en el banner.
+fn copy_wifi_password_async(ssid: String, banner: &Label) {
+    let b = banner.clone();
+    let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
+    std::thread::spawn(move || {
+        let res = run_nmcli(&[
+            "-s",
+            "-g",
+            "802-11-wireless-security.psk",
+            "connection",
+            "show",
+            "id",
+            &ssid,
+        ]);
+        let _ = tx.send_blocking(res);
+    });
+    glib::spawn_future_local(async move {
+        match rx.recv().await {
+            Ok(Ok(pw)) if !pw.trim().is_empty() => {
+                if let Some(display) = gtk4::gdk::Display::default() {
+                    display.clipboard().set_text(pw.trim());
+                    b.set_label(t("settings_wifi.password_copied"));
+                } else {
+                    b.set_label(t("settings_wifi.clipboard_unavailable"));
+                }
+                b.set_visible(true);
+            }
+            _ => {
+                b.set_label(t("settings_wifi.password_not_accessible"));
+                b.set_visible(true);
+            }
+        }
+    });
+}
+
 fn forget_wifi_async(ssid: String, banner: &Label, trigger_reload: &Rc<dyn Fn(bool)>) {
     banner.set_label(&tf("settings_wifi.forgetting_network", &[("ssid", &ssid)]));
     banner.set_visible(true);
@@ -2313,60 +2387,139 @@ fn show_hidden_network_dialog(
     banner: &Label,
     trigger_reload: &Rc<dyn Fn(bool)>,
 ) {
+    // Como en macOS Tahoe: tarjeta con encabezado, nombre, seguridad y contraseña; pie con
+    // Cancelar y OK (activo solo cuando los datos permiten conectarse).
     let dialog = gtk4::Window::builder()
         .transient_for(parent)
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
         .title(t("settings_wifi.hidden_dialog_title"))
-        .default_width(380)
+        .default_width(400)
         .build();
 
-    let vbox = GtkBox::builder()
-        .orientation(Orientation::Vertical)
+    let header = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
         .spacing(10)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
+        .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-hidden-header"])
         .build();
-
-    let hdr = Label::builder()
-        .label(t("settings_wifi.hidden_dialog_prompt"))
-        .css_classes(["card-section-sub"])
-        .wrap(true)
-        .xalign(0.0)
-        .build();
-
-    let ssid_entry = Entry::builder()
-        .placeholder_text(t("settings_wifi.hidden_ssid_placeholder"))
+    let badge = make_squircle_wifi_badge(26, 15, WIFI_BADGE_SQUIRCLE_RADIUS * 0.85);
+    badge.set_valign(Align::Start);
+    header.append(&badge);
+    let header_text = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
         .hexpand(true)
         .build();
+    header_text.append(
+        &Label::builder()
+            .label(t("settings_wifi.hidden_dialog_title"))
+            .css_classes(["wifi-details-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    header_text.append(
+        &Label::builder()
+            .label(t("settings_wifi.hidden_dialog_prompt"))
+            .css_classes(["wifi-details-sub", "wifi-hidden-prompt"])
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(40)
+            .build(),
+    );
+    header.append(&header_text);
 
-    let sec_list = StringList::new(&[t("settings_wifi.security_wpa_personal"), t("settings_wifi.security_none_open")]);
-    let sec_dd = DropDown::builder().model(&sec_list).selected(0).build();
+    let field_row = |title: &str, secret: bool| {
+        let row = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(16)
+            .css_classes(["wifi-pref-row", "wifi-details-row"])
+            .build();
+        row.append(
+            &Label::builder()
+                .label(title)
+                .css_classes(["wifi-details-title"])
+                .xalign(0.0)
+                .build(),
+        );
+        let entry = Entry::builder()
+            .xalign(1.0)
+            .hexpand(true)
+            .visibility(!secret)
+            .css_classes(["wifi-details-entry", "wifi-details-entry-strong"])
+            .build();
+        if secret {
+            entry.set_input_purpose(gtk4::InputPurpose::Password);
+        }
+        row.append(&entry);
+        (row, entry)
+    };
+    let (ssid_row, ssid_entry) = field_row(t("settings_wifi.hidden_network_name"), false);
+    let sec_dd = MacSelect::new(
+        &[t("settings_wifi.security_none_open"), t("settings_wifi.security_wpa_personal")],
+        1,
+    )
+    .with_separator_before(1);
+    let sec_row =
+        details_control_row(t("settings_wifi.hidden_security"), None, sec_dd.widget.upcast_ref());
+    let (pw_row, pw_entry) = field_row(t("settings_wifi.password_label"), true);
+    let show_sw = Switch::builder().active(false).css_classes(["macos-switch"]).build();
+    let show_row =
+        details_control_row(t("settings_wifi.show_password"), None, show_sw.upcast_ref());
 
-    let pw_entry = PasswordEntry::builder()
-        .show_peek_icon(true)
-        .placeholder_text(t("settings_wifi.password_placeholder"))
-        .hexpand(true)
-        .build();
+    let card = details_card(&[header, ssid_row, sec_row, pw_row.clone(), show_row.clone()]);
+    card.set_margin_top(20);
+    card.set_margin_start(20);
+    card.set_margin_end(20);
+    card.set_margin_bottom(20);
 
-    let pw_c = pw_entry.clone();
-    sec_dd.connect_selected_notify(move |dd| {
-        pw_c.set_sensitive(dd.selected() == 0);
-    });
-
-    let actions = GtkBox::builder()
+    let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
-        .margin_top(6)
+        .css_classes(["wifi-details-footer"])
         .build();
     let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (join_wrap, join_btn) = make_squircle_button(t("settings_wifi.join_button"), true, None);
-    actions.append(&cancel_wrap);
-    actions.append(&join_wrap);
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    cancel_wrap.set_width_request(78);
+    ok_wrap.set_width_request(78);
+    footer.append(&cancel_wrap);
+    footer.append(&ok_wrap);
+
+    // OK se activa con un nombre y, si la red es protegida, una contraseña WPA válida (8–63).
+    let update_ok: Rc<dyn Fn()> = {
+        let (ssid_e, pw_e, sec, ok_b, ok_w) =
+            (ssid_entry.clone(), pw_entry.clone(), sec_dd.clone(), ok_btn.clone(), ok_wrap.clone());
+        Rc::new(move || {
+            let open = sec.selected() == 0;
+            let pw_len = pw_e.text().chars().count();
+            let ready =
+                !ssid_e.text().trim().is_empty() && (open || (8..=63).contains(&pw_len));
+            ok_b.set_sensitive(ready);
+            ok_w.set_sensitive(ready);
+        })
+    };
+    update_ok();
+    for e in [&ssid_entry, &pw_entry] {
+        let u = update_ok.clone();
+        e.connect_changed(move |_| u());
+    }
+    {
+        let u = update_ok.clone();
+        let (pw_r, show_r) = (pw_row.clone(), show_row.clone());
+        sec_dd.connect_changed(move |sel| {
+            pw_r.set_visible(sel != 0);
+            show_r.set_visible(sel != 0);
+            u();
+        });
+    }
+    {
+        let pw_e = pw_entry.clone();
+        show_sw.connect_state_set(move |_, on| {
+            pw_e.set_visibility(on);
+            glib::Propagation::Proceed
+        });
+    }
 
     let d_cancel = dialog.clone();
     cancel_btn.connect_clicked(move |_| crate::close_attached_modal(&d_cancel));
@@ -2377,12 +2530,12 @@ fn show_hidden_network_dialog(
     let pw_e_c = pw_entry.clone();
     let ban_c = banner.clone();
     let rel_c = trigger_reload.clone();
-    join_btn.connect_clicked(move |_| {
+    ok_btn.connect_clicked(move |_| {
         let ssid = ssid_e_c.text().trim().to_string();
         if ssid.is_empty() {
             return;
         }
-        let open = sec_dd_c.selected() == 1;
+        let open = sec_dd_c.selected() == 0;
         let pw = pw_e_c.text().to_string();
         crate::close_attached_modal(&d_join);
 
@@ -2412,11 +2565,10 @@ fn show_hidden_network_dialog(
         });
     });
 
-    vbox.append(&hdr);
-    vbox.append(&ssid_entry);
-    vbox.append(&sec_dd);
-    vbox.append(&pw_entry);
-    vbox.append(&actions);
+    let vbox = GtkBox::builder().orientation(Orientation::Vertical).build();
+    vbox.append(&card);
+    vbox.append(&GtkBox::builder().css_classes(["wifi-details-footer-sep"]).build());
+    vbox.append(&footer);
     dialog.set_child(Some(&vbox));
     crate::present_attached_modal(&dialog, parent);
 }
@@ -2683,6 +2835,11 @@ fn details_card(rows: &[GtkBox]) -> Overlay {
     for (i, row) in rows.iter().enumerate() {
         if i > 0 {
             let sep = GtkBox::builder().css_classes(["wifi-row-separator"]).build();
+            // Entre dos filas sangradas la línea empieza en la sangría, como en macOS.
+            let sub = "wifi-details-subrow";
+            if row.has_css_class(sub) && rows[i - 1].has_css_class(sub) {
+                sep.add_css_class("wifi-details-subsep");
+            }
             // El separador desaparece con su fila (filas que dependen del modo elegido).
             row.bind_property("visible", &sep, "visible").sync_create().build();
             card.append(&sep);
@@ -2792,13 +2949,19 @@ impl MacSelect {
             let (w, h) = (w as f64, h as f64);
             let dark = libadwaita::StyleManager::default().is_dark();
             let fg = area.color();
-            cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.06);
+            // Con el cursor encima el fondo lo pone el botón y el círculo desaparece.
+            let hovered = area
+                .ancestor(Button::static_type())
+                .is_some_and(|b| b.is_sensitive() && b.state_flags().contains(StateFlags::PRELIGHT));
+            if !hovered {
+                cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);
+                if dark {
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
+                } else {
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.06);
+                }
+                let _ = cr.fill();
             }
-            let _ = cr.fill();
             cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.85);
             cr.set_line_width(1.5);
             cr.set_line_cap(gtk4::cairo::LineCap::Round);
@@ -2824,11 +2987,13 @@ impl MacSelect {
             .valign(Align::Center)
             .css_classes(["mac-select"])
             .build();
+        let chev_c = chevrons.clone();
+        widget.connect_state_flags_changed(move |_, _| chev_c.queue_draw());
         let popover = Popover::builder()
             .has_arrow(false)
             .autohide(true)
             .position(gtk4::PositionType::Right)
-            .css_classes(["wifi-macos-popover", "mac-select-popover"])
+            .css_classes(["wifi-macos-popover", "mac-select-popover", "mac-menu"])
             .build();
         popover.set_parent(&widget);
         let pop_c = popover.clone();
@@ -2950,8 +3115,8 @@ impl MacSelect {
             .compute_point(&self.widget, &gtk4::graphene::Point::new(0.0, 0.0))
             .map(|p| p.x() as i32)
             .unwrap_or(0);
-        // Margen del menú + relleno de la fila + columna de la ✓ + separación.
-        let text_inset = 4 + 8 + 14 + 6;
+        // Relleno del menú (`.mac-menu`) + relleno de la fila + columna de la ✓ + separación.
+        let text_inset = 5 + 8 + 14 + 6;
         self.popover.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(
             text_x - text_inset - 1,
             bh / 2,
@@ -3386,14 +3551,27 @@ fn is_netbios_name(s: &str) -> bool {
 
 /// Escribe `smb.conf` con privilegios (pkexec pide la contraseña). Bloqueante: llamar en un hilo.
 fn write_smb_conf_privileged(content: &str) -> Result<(), String> {
-    let tmp = std::env::temp_dir().join(format!("malus-smb-{}.conf", std::process::id()));
+    install_file_privileged(SMB_CONF_PATH, content)
+}
+
+/// Escribe un archivo de sistema (root, 644) con `pkexec install`.
+fn install_file_privileged(path: &str, content: &str) -> Result<(), String> {
+    let tmp = std::env::temp_dir().join(format!("malus-priv-{}.tmp", std::process::id()));
     std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
     let status = Command::new("pkexec")
         .args(["install", "-m", "644", "-o", "root", "-g", "root"])
         .arg(&tmp)
-        .arg(SMB_CONF_PATH)
+        .arg(path)
         .status();
     let _ = std::fs::remove_file(&tmp);
+    pkexec_result(status)
+}
+
+fn remove_file_privileged(path: &str) -> Result<(), String> {
+    pkexec_result(Command::new("pkexec").args(["rm", "-f", path]).status())
+}
+
+fn pkexec_result(status: std::io::Result<std::process::ExitStatus>) -> Result<(), String> {
     match status {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("pkexec: {s}")),
@@ -3441,6 +3619,851 @@ fn split_first_cidr(list: &str) -> (String, Option<u8>) {
     match first.split_once('/') {
         Some((a, p)) => (a.to_string(), p.parse().ok()),
         None => (first.to_string(), None),
+    }
+}
+
+// ---------- Proxies ----------
+//
+// En macOS los proxies pertenecen al servicio Wi-Fi (no a cada red), así que se guardan en la
+// configuración de proxy del sistema (`org.gnome.system.proxy`), la que leen las apps GIO,
+// Chromium, Firefox («usar proxy del sistema») y libproxy. Ese esquema solo guarda credenciales
+// para HTTP; las de HTTPS y SOCKS van al llavero (Secret Service) mediante `secret-tool`.
+
+const PROXY_SCHEMA: &str = "org.gnome.system.proxy";
+const PROXY_SECRET_SERVICE: &str = "malus-de-proxy";
+/// Entrada de `ignore-hosts` que Chromium interpreta como «nombres de servidor sin punto».
+const PROXY_SIMPLE_HOSTS: &str = "<local>";
+
+/// Servidor proxy manual tal como se muestra en el modal.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ProxyServer {
+    enabled: bool,
+    host: String,
+    port: i32,
+    auth: bool,
+    user: String,
+    password: String,
+}
+
+/// Ajustes de la página Proxies.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ProxySettings {
+    auto_discovery: bool,
+    auto_config: bool,
+    pac_url: String,
+    http: ProxyServer,
+    https: ProxyServer,
+    socks: ProxyServer,
+    exclude_simple: bool,
+    bypass: Vec<String>,
+}
+
+/// Valores de `org.gnome.system.proxy` y sus subesquemas que usa el modal.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct GnomeProxy {
+    mode: String,
+    autoconfig_url: String,
+    ignore_hosts: Vec<String>,
+    http_host: String,
+    http_port: i32,
+    http_enabled: bool,
+    http_use_auth: bool,
+    http_user: String,
+    http_password: String,
+    https_host: String,
+    https_port: i32,
+    socks_host: String,
+    socks_port: i32,
+}
+
+impl GnomeProxy {
+    fn available() -> bool {
+        let Some(source) = gtk4::gio::SettingsSchemaSource::default() else {
+            return false;
+        };
+        ["", ".http", ".https", ".socks"]
+            .iter()
+            .all(|sub| source.lookup(&format!("{PROXY_SCHEMA}{sub}"), true).is_some())
+    }
+
+    fn read() -> Option<Self> {
+        if !Self::available() {
+            return None;
+        }
+        use gtk4::gio::Settings;
+        let root = Settings::new(PROXY_SCHEMA);
+        let http = Settings::new(&format!("{PROXY_SCHEMA}.http"));
+        let https = Settings::new(&format!("{PROXY_SCHEMA}.https"));
+        let socks = Settings::new(&format!("{PROXY_SCHEMA}.socks"));
+        Some(Self {
+            mode: root.string("mode").to_string(),
+            autoconfig_url: root.string("autoconfig-url").to_string(),
+            ignore_hosts: root.strv("ignore-hosts").iter().map(|s| s.to_string()).collect(),
+            http_host: http.string("host").to_string(),
+            http_port: http.int("port"),
+            http_enabled: http.boolean("enabled"),
+            http_use_auth: http.boolean("use-authentication"),
+            http_user: http.string("authentication-user").to_string(),
+            http_password: http.string("authentication-password").to_string(),
+            https_host: https.string("host").to_string(),
+            https_port: https.int("port"),
+            socks_host: socks.string("host").to_string(),
+            socks_port: socks.int("port"),
+        })
+    }
+
+    fn write(&self) -> Result<(), String> {
+        use gtk4::gio::Settings;
+        let root = Settings::new(PROXY_SCHEMA);
+        let http = Settings::new(&format!("{PROXY_SCHEMA}.http"));
+        let https = Settings::new(&format!("{PROXY_SCHEMA}.https"));
+        let socks = Settings::new(&format!("{PROXY_SCHEMA}.socks"));
+        // Los servidores primero y el modo al final: las apps reaccionan al cambio de modo.
+        for s in [&http, &https, &socks, &root] {
+            s.delay();
+        }
+        let hosts: Vec<&str> = self.ignore_hosts.iter().map(String::as_str).collect();
+        let results = [
+            http.set_string("host", &self.http_host),
+            http.set_int("port", self.http_port),
+            http.set_boolean("enabled", self.http_enabled),
+            http.set_boolean("use-authentication", self.http_use_auth),
+            http.set_string("authentication-user", &self.http_user),
+            http.set_string("authentication-password", &self.http_password),
+            https.set_string("host", &self.https_host),
+            https.set_int("port", self.https_port),
+            socks.set_string("host", &self.socks_host),
+            socks.set_int("port", self.socks_port),
+            root.set_boolean("use-same-proxy", false),
+            root.set_strv("ignore-hosts", hosts.as_slice()),
+            root.set_string("autoconfig-url", &self.autoconfig_url),
+            root.set_string("mode", &self.mode),
+        ];
+        let failed = results.iter().find_map(|r| r.as_ref().err().map(|e| e.to_string()));
+        if let Some(err) = failed {
+            for s in [&http, &https, &socks, &root] {
+                s.revert();
+            }
+            return Err(err);
+        }
+        for s in [&http, &https, &socks, &root] {
+            s.apply();
+        }
+        Settings::sync();
+        Ok(())
+    }
+}
+
+/// Interpreta la configuración del sistema como los interruptores de macOS.
+fn proxy_settings_from_gnome(g: &GnomeProxy) -> ProxySettings {
+    let manual = g.mode == "manual";
+    let auto = g.mode == "auto";
+    let server = |host: &str, port: i32| ProxyServer {
+        enabled: manual && !host.is_empty(),
+        host: host.to_string(),
+        port,
+        ..Default::default()
+    };
+    let mut http = server(&g.http_host, g.http_port);
+    http.auth = g.http_use_auth;
+    http.user = g.http_user.clone();
+    http.password = g.http_password.clone();
+    ProxySettings {
+        auto_discovery: auto && g.autoconfig_url.is_empty(),
+        auto_config: auto && !g.autoconfig_url.is_empty(),
+        pac_url: g.autoconfig_url.clone(),
+        http,
+        https: server(&g.https_host, g.https_port),
+        socks: server(&g.socks_host, g.socks_port),
+        exclude_simple: g.ignore_hosts.iter().any(|h| h == PROXY_SIMPLE_HOSTS),
+        bypass: g
+            .ignore_hosts
+            .iter()
+            .filter(|h| *h != PROXY_SIMPLE_HOSTS)
+            .cloned()
+            .collect(),
+    }
+}
+
+/// Lleva los interruptores a la configuración del sistema. GNOME tiene un solo modo: la
+/// configuración automática (PAC) gana a la detección (WPAD), y ambas a los proxies manuales.
+fn proxy_settings_to_gnome(s: &ProxySettings) -> GnomeProxy {
+    let any_manual = [&s.http, &s.https, &s.socks].iter().any(|p| p.enabled);
+    let mode = if s.auto_config || s.auto_discovery {
+        "auto"
+    } else if any_manual {
+        "manual"
+    } else {
+        "none"
+    };
+    let host = |p: &ProxyServer| if p.enabled { p.host.clone() } else { String::new() };
+    let mut ignore_hosts = s.bypass.clone();
+    if s.exclude_simple {
+        ignore_hosts.push(PROXY_SIMPLE_HOSTS.to_string());
+    }
+    GnomeProxy {
+        mode: mode.to_string(),
+        // Solo con la detección: la URL vacía es lo que hace que libproxy use WPAD.
+        autoconfig_url: if s.auto_discovery && !s.auto_config { String::new() } else { s.pac_url.clone() },
+        ignore_hosts,
+        http_host: host(&s.http),
+        http_port: s.http.port,
+        http_enabled: mode == "manual" && s.http.enabled,
+        http_use_auth: s.http.auth,
+        http_user: s.http.user.clone(),
+        http_password: s.http.password.clone(),
+        https_host: host(&s.https),
+        https_port: s.https.port,
+        socks_host: host(&s.socks),
+        socks_port: s.socks.port,
+    }
+}
+
+/// Lista de servidores y dominios excluidos: separados por comas, espacios o saltos de línea.
+fn parse_proxy_bypass(text: &str) -> Vec<String> {
+    text.split(|c: char| c == ',' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != PROXY_SIMPLE_HOSTS)
+        .map(String::from)
+        .collect()
+}
+
+fn is_proxy_host(host: &str) -> bool {
+    !host.is_empty() && !host.contains(char::is_whitespace) && !host.contains("://")
+}
+
+fn is_pac_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    !url.contains(char::is_whitespace)
+        && ["http://", "https://", "file://"]
+            .iter()
+            .any(|p| lower.starts_with(p) && lower.len() > p.len())
+}
+
+/// Credenciales de HTTPS o SOCKS guardadas en el llavero (`usuario\ncontraseña`).
+fn read_proxy_secret(protocol: &str) -> Option<(String, String)> {
+    let out = std::process::Command::new("secret-tool")
+        .args(["lookup", "service", PROXY_SECRET_SERVICE, "protocol", protocol])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout).to_string();
+    let (user, pass) = raw.split_once('\n')?;
+    Some((user.to_string(), pass.to_string()))
+}
+
+fn write_proxy_secret(protocol: &str, cred: Option<&(String, String)>) -> Result<(), String> {
+    use std::io::Write;
+    let mut cmd = std::process::Command::new("secret-tool");
+    match cred {
+        Some(_) => cmd.args([
+            "store",
+            "--label",
+            &format!("Malus DE proxy ({})", protocol.to_ascii_uppercase()),
+            "service",
+            PROXY_SECRET_SERVICE,
+            "protocol",
+            protocol,
+        ]),
+        None => cmd.args(["clear", "service", PROXY_SECRET_SERVICE, "protocol", protocol]),
+    };
+    let mut child = cmd
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("secret-tool: {e}"))?;
+    if let (Some((user, pass)), Some(mut stdin)) = (cred, child.stdin.take()) {
+        stdin
+            .write_all(format!("{user}\n{pass}").as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    // `clear` sin nada guardado también termina bien; cualquier otro fallo se informa.
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// Fila secundaria (sangrada) con un campo de texto alineado a la derecha.
+fn details_entry_row(title: &str, placeholder: &str, secret: bool) -> (GtkBox, Entry) {
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(16)
+        .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-details-subrow"])
+        .build();
+    row.append(
+        &Label::builder()
+            .label(title)
+            .css_classes(["wifi-details-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    let entry = Entry::builder()
+        .placeholder_text(placeholder)
+        .xalign(1.0)
+        .hexpand(true)
+        .visibility(!secret)
+        .css_classes(["wifi-details-entry", "wifi-details-entry-strong"])
+        .build();
+    if secret {
+        entry.set_input_purpose(gtk4::InputPurpose::Password);
+    }
+    entry.connect_changed(|e| e.remove_css_class("error"));
+    row.append(&entry);
+    (row, entry)
+}
+
+/// Tarjeta de un proxy manual: interruptor, servidor, puerto y credenciales opcionales.
+struct ProxyServerUi {
+    card: Overlay,
+    enabled: Switch,
+    host: Entry,
+    port: Entry,
+    auth: Switch,
+    user: Entry,
+    password: Entry,
+    refresh: Rc<dyn Fn()>,
+}
+
+impl ProxyServerUi {
+    fn new(title: &str, s: &ProxyServer) -> Self {
+        let enabled = Switch::builder().active(s.enabled).css_classes(["macos-switch"]).build();
+        let header = details_control_row(title, None, enabled.upcast_ref());
+        let (host_row, host) =
+            details_entry_row(t("settings_wifi.proxy_server"), t("settings_wifi.proxy_server"), false);
+        host.set_text(&s.host);
+        let (port_row, port) =
+            details_entry_row(t("settings_wifi.proxy_port"), t("settings_wifi.proxy_port"), false);
+        port.set_input_purpose(gtk4::InputPurpose::Digits);
+        port.set_max_length(5);
+        if s.port > 0 {
+            port.set_text(&s.port.to_string());
+        }
+        let auth = Switch::builder().active(s.auth).css_classes(["macos-switch"]).build();
+        let auth_row = details_control_row(
+            t("settings_wifi.proxy_requires_password"),
+            Some(t("settings_wifi.proxy_password_warning")),
+            auth.upcast_ref(),
+        );
+        auth_row.add_css_class("wifi-details-subrow");
+        let (user_row, user) =
+            details_entry_row(t("settings_wifi.proxy_username"), t("settings_wifi.proxy_username"), false);
+        user.set_text(&s.user);
+        let (pass_row, password) =
+            details_entry_row(t("settings_wifi.proxy_password"), t("settings_wifi.proxy_password"), true);
+        password.set_text(&s.password);
+        let card = details_card(&[
+            header,
+            host_row.clone(),
+            port_row.clone(),
+            auth_row.clone(),
+            user_row.clone(),
+            pass_row.clone(),
+        ]);
+        let refresh: Rc<dyn Fn()> = {
+            let (en, au) = (enabled.clone(), auth.clone());
+            Rc::new(move || {
+                let on = en.is_active();
+                for r in [&host_row, &port_row, &auth_row] {
+                    r.set_visible(on);
+                }
+                for r in [&user_row, &pass_row] {
+                    r.set_visible(on && au.is_active());
+                }
+            })
+        };
+        refresh();
+        for sw in [&enabled, &auth] {
+            let r = refresh.clone();
+            sw.connect_state_set(move |_, _| {
+                r();
+                glib::Propagation::Proceed
+            });
+        }
+        Self { card, enabled, host, port, auth, user, password, refresh }
+    }
+
+    fn set_credentials(&self, cred: Option<&(String, String)>) {
+        self.auth.set_active(cred.is_some());
+        if let Some((u, p)) = cred {
+            self.user.set_text(u);
+            self.password.set_text(p);
+        }
+        (self.refresh)();
+    }
+
+    fn value(&self) -> ProxyServer {
+        ProxyServer {
+            enabled: self.enabled.is_active(),
+            host: self.host.text().trim().to_string(),
+            port: self.port.text().trim().parse().unwrap_or(0),
+            auth: self.auth.is_active(),
+            user: self.user.text().to_string(),
+            password: self.password.text().to_string(),
+        }
+    }
+
+    /// Credenciales para el llavero (solo si el proxy y la contraseña están activados).
+    fn credentials(&self) -> Option<(String, String)> {
+        let v = self.value();
+        (v.enabled && v.auth).then_some((v.user, v.password))
+    }
+
+    /// Marca en rojo el servidor o el puerto que no son válidos.
+    fn validate(&self) -> bool {
+        if !self.enabled.is_active() {
+            return true;
+        }
+        let v = self.value();
+        let mut ok = true;
+        if !is_proxy_host(&v.host) {
+            self.host.add_css_class("error");
+            ok = false;
+        }
+        if !(1..=65535).contains(&v.port) {
+            self.port.add_css_class("error");
+            ok = false;
+        }
+        ok
+    }
+}
+
+/// Página Proxies del modal de Detalles.
+struct WifiProxyPage {
+    page: GtkBox,
+    loaded: GnomeProxy,
+    discovery: Switch,
+    auto_config: Switch,
+    pac_url: Entry,
+    http: ProxyServerUi,
+    https: ProxyServerUi,
+    socks: ProxyServerUi,
+    exclude_simple: Switch,
+    bypass: gtk4::TextView,
+    /// Credenciales de HTTPS y SOCKS tal como estaban en el llavero al abrir el modal.
+    secrets: Rc<RefCell<[Option<(String, String)>; 2]>>,
+}
+
+impl WifiProxyPage {
+    fn new(loaded: GnomeProxy) -> Rc<Self> {
+        let s = proxy_settings_from_gnome(&loaded);
+        let page = details_page_box();
+        let switch = |on: bool| Switch::builder().active(on).css_classes(["macos-switch"]).build();
+
+        let discovery = switch(s.auto_discovery);
+        page.append(&details_card(&[details_control_row(
+            t("settings_wifi.proxy_auto_discovery"),
+            None,
+            discovery.upcast_ref(),
+        )]));
+
+        // Configuración automática: URL del archivo .pac.
+        let auto_config = switch(s.auto_config);
+        let file_row = GtkBox::builder()
+            .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-details-subrow"])
+            .build();
+        file_row.append(
+            &Label::builder()
+                .label(t("settings_wifi.proxy_config_file"))
+                .css_classes(["wifi-details-title"])
+                .xalign(0.0)
+                .build(),
+        );
+        let (url_row, pac_url) =
+            details_entry_row(t("settings_wifi.proxy_url"), t("settings_wifi.proxy_url"), false);
+        pac_url.set_input_purpose(gtk4::InputPurpose::Url);
+        pac_url.set_text(&s.pac_url);
+        let note_row = GtkBox::builder()
+            .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-details-subrow"])
+            .build();
+        note_row.append(
+            &Label::builder()
+                .label(t("settings_wifi.proxy_pac_note"))
+                .css_classes(["wifi-details-sub"])
+                .xalign(0.0)
+                .hexpand(true)
+                .wrap(true)
+                .build(),
+        );
+        page.append(&details_card(&[
+            details_control_row(t("settings_wifi.proxy_auto_config"), None, auto_config.upcast_ref()),
+            file_row.clone(),
+            url_row.clone(),
+            note_row.clone(),
+        ]));
+        let pac_rows = [file_row, url_row, note_row];
+        let sync_pac = {
+            let sw = auto_config.clone();
+            move || {
+                for r in &pac_rows {
+                    r.set_visible(sw.is_active());
+                }
+            }
+        };
+        sync_pac();
+        auto_config.connect_state_set(move |_, _| {
+            sync_pac();
+            glib::Propagation::Proceed
+        });
+
+        let http = ProxyServerUi::new(t("settings_wifi.proxy_http"), &s.http);
+        let https = ProxyServerUi::new(t("settings_wifi.proxy_https"), &s.https);
+        let socks = ProxyServerUi::new(t("settings_wifi.proxy_socks"), &s.socks);
+        for p in [&http, &https, &socks] {
+            page.append(&p.card);
+        }
+
+        let exclude_simple = switch(s.exclude_simple);
+        page.append(&details_card(&[details_control_row(
+            t("settings_wifi.proxy_exclude_simple"),
+            None,
+            exclude_simple.upcast_ref(),
+        )]));
+
+        let bypass_row = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(8)
+            .css_classes(["wifi-pref-row", "wifi-details-row"])
+            .build();
+        bypass_row.append(
+            &Label::builder()
+                .label(t("settings_wifi.proxy_bypass"))
+                .css_classes(["wifi-details-title"])
+                .xalign(0.0)
+                .wrap(true)
+                .build(),
+        );
+        let bypass = gtk4::TextView::builder()
+            .wrap_mode(gtk4::WrapMode::WordChar)
+            .accepts_tab(false)
+            .css_classes(["wifi-details-textview"])
+            .build();
+        bypass.buffer().set_text(&s.bypass.join(","));
+        bypass_row.append(&bypass);
+        page.append(&details_card(&[bypass_row]));
+
+        let this = Rc::new(Self {
+            page,
+            loaded,
+            discovery,
+            auto_config,
+            pac_url,
+            http,
+            https,
+            socks,
+            exclude_simple,
+            bypass,
+            secrets: Rc::new(RefCell::new([None, None])),
+        });
+
+        // Las credenciales de HTTPS y SOCKS se leen del llavero sin bloquear la interfaz.
+        let (tx, rx) = async_channel::bounded::<[Option<(String, String)>; 2]>(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking([read_proxy_secret("https"), read_proxy_secret("socks")]);
+        });
+        let weak = Rc::downgrade(&this);
+        glib::spawn_future_local(async move {
+            let Ok(found) = rx.recv().await else { return };
+            let Some(this) = weak.upgrade() else { return };
+            this.https.set_credentials(found[0].as_ref());
+            this.socks.set_credentials(found[1].as_ref());
+            *this.secrets.borrow_mut() = found;
+        });
+        this
+    }
+
+    fn settings(&self) -> ProxySettings {
+        let buf = self.bypass.buffer();
+        let text = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+        let mut https = self.https.value();
+        let mut socks = self.socks.value();
+        // GNOME no guarda credenciales para HTTPS ni SOCKS: van al llavero.
+        for p in [&mut https, &mut socks] {
+            p.auth = false;
+            p.user.clear();
+            p.password.clear();
+        }
+        ProxySettings {
+            auto_discovery: self.discovery.is_active(),
+            auto_config: self.auto_config.is_active(),
+            pac_url: self.pac_url.text().trim().to_string(),
+            http: self.http.value(),
+            https,
+            socks,
+            exclude_simple: self.exclude_simple.is_active(),
+            bypass: parse_proxy_bypass(&text),
+        }
+    }
+
+    fn validate(&self) -> bool {
+        let mut ok = true;
+        if self.auto_config.is_active() && !is_pac_url(self.pac_url.text().trim()) {
+            self.pac_url.add_css_class("error");
+            ok = false;
+        }
+        for p in [&self.http, &self.https, &self.socks] {
+            ok &= p.validate();
+        }
+        ok
+    }
+
+    /// Guarda lo que cambió. La configuración del sistema se escribe al momento; el llavero, en
+    /// un hilo, y su resultado llega por el canal devuelto.
+    fn apply(&self) -> Result<Option<async_channel::Receiver<Result<(), String>>>, String> {
+        let mut new = proxy_settings_to_gnome(&self.settings());
+        // Sin proxy HTTP activo se conservan las credenciales guardadas.
+        if !self.http.enabled.is_active() {
+            new.http_use_auth = self.loaded.http_use_auth;
+            new.http_user = self.loaded.http_user.clone();
+            new.http_password = self.loaded.http_password.clone();
+        }
+        if new != self.loaded {
+            new.write()?;
+        }
+        let wanted = [self.https.credentials(), self.socks.credentials()];
+        let before = self.secrets.borrow().clone();
+        if wanted == before {
+            return Ok(None);
+        }
+        let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
+        std::thread::spawn(move || {
+            let mut result = Ok(());
+            for ((proto, want), had) in ["https", "socks"].iter().zip(&wanted).zip(&before) {
+                if want != had {
+                    if let Err(e) = write_proxy_secret(proto, want.as_ref()) {
+                        result = Err(e);
+                    }
+                }
+            }
+            let _ = tx.send_blocking(result);
+        });
+        Ok(Some(rx))
+    }
+}
+
+// ---------- 802.1X ----------
+
+/// Ajustes 802.1X (WPA Empresa) de un perfil de NetworkManager.
+#[derive(Clone, Debug, PartialEq)]
+struct Dot1xProfile {
+    /// Métodos EAP en mayúsculas (`PEAP`, `TTLS`, `TLS`…).
+    methods: Vec<String>,
+    identity: String,
+}
+
+/// Salida de `nmcli -g 802-1x.eap,802-1x.identity`: vacía si el perfil no tiene 802.1X
+/// (nmcli omite los campos de ajustes que la conexión no tiene).
+fn parse_dot1x_profile(raw: &str) -> Option<Dot1xProfile> {
+    let mut lines = raw.lines();
+    let eap = lines.next()?.trim();
+    if eap.is_empty() {
+        return None;
+    }
+    Some(Dot1xProfile {
+        methods: eap
+            .split(',')
+            .map(|m| m.trim().to_ascii_uppercase())
+            .filter(|m| !m.is_empty())
+            .collect(),
+        identity: split_nmcli_terse(lines.next().unwrap_or("").trim()).join(":"),
+    })
+}
+
+fn read_dot1x_profile(ssid: &str) -> Option<Dot1xProfile> {
+    run_nmcli(&["-g", "802-1x.eap,802-1x.identity", "connection", "show", "id", ssid])
+        .ok()
+        .and_then(|raw| parse_dot1x_profile(&raw))
+}
+
+/// Página 802.1X como en macOS: el aviso sobre los perfiles de configuración y, debajo, la
+/// lista de perfiles 802.1X (vacía en las redes personales).
+fn build_dot1x_page() -> (GtkBox, GtkBox) {
+    let page = details_page_box();
+    let card = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(0)
+        .css_classes(["wifi-card-compact"])
+        .build();
+    let hint_row = GtkBox::builder()
+        .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-details-dot1x-hint"])
+        .build();
+    hint_row.append(
+        &Label::builder()
+            .label(t("settings_wifi.dot1x_profile_hint"))
+            .css_classes(["wifi-details-title"])
+            .xalign(0.0)
+            .hexpand(true)
+            .wrap(true)
+            .build(),
+    );
+    card.append(&hint_row);
+    card.append(
+        &GtkBox::builder()
+            .css_classes(["wifi-row-separator", "wifi-details-fullsep"])
+            .build(),
+    );
+    let list = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(0)
+        .css_classes(["wifi-details-dot1x-list"])
+        .build();
+    card.append(&list);
+    page.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    (page, list)
+}
+
+/// Muestra el perfil 802.1X de la red: nombre e identidad a la izquierda, métodos EAP a la
+/// derecha.
+fn fill_dot1x_list(list: &GtkBox, ssid: &str, profile: &Dot1xProfile) {
+    while let Some(c) = list.first_child() {
+        list.remove(&c);
+    }
+    let sub = (!profile.identity.is_empty()).then_some(profile.identity.as_str());
+    let methods = Label::builder()
+        .label(profile.methods.join(", "))
+        .css_classes(["wifi-details-value"])
+        .build();
+    list.append(&details_control_row(ssid, sub, methods.upcast_ref()));
+}
+
+// ---------- Hardware ----------
+
+/// MTU estándar de Ethernet y Wi-Fi, y el rango que acepta macOS para un valor personalizado.
+const MTU_STANDARD: u32 = 1500;
+const MTU_CUSTOM_RANGE: std::ops::RangeInclusive<u32> = 1280..=1500;
+
+/// Dirección MAC de fábrica en la salida de `ip -o link show`: `permaddr` cuando la interfaz
+/// usa otra (dirección privada) y, si no, la actual.
+fn parse_ip_link_mac(out: &str) -> Option<String> {
+    let toks: Vec<&str> = out.split_whitespace().collect();
+    let after = |key: &str| {
+        toks.iter()
+            .position(|t| *t == key)
+            .and_then(|i| toks.get(i + 1))
+            .map(|s| s.trim_end_matches('\\').to_lowercase())
+    };
+    after("permaddr").or_else(|| after("link/ether"))
+}
+
+fn read_permanent_mac(iface: &str) -> Option<String> {
+    if iface.is_empty() {
+        return None;
+    }
+    let out = std::process::Command::new("ip")
+        .args(["-o", "link", "show", "dev", iface])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| parse_ip_link_mac(&String::from_utf8_lossy(&out.stdout)))
+        .flatten()
+}
+
+/// `802-11-wireless.mtu` como número (`auto`, `0` o vacío → 0, automático).
+fn parse_wifi_mtu(raw: &str) -> u32 {
+    raw.trim().parse().unwrap_or(0)
+}
+
+/// Selectores Configurar y MTU para un MTU guardado: (manual, personalizado).
+fn mtu_selection(mtu: u32) -> (bool, bool) {
+    match mtu {
+        0 => (false, false),
+        MTU_STANDARD => (true, false),
+        _ => (true, true),
+    }
+}
+
+/// Página Hardware del modal de Detalles: dirección MAC y MTU.
+struct WifiHardwarePage {
+    page: GtkBox,
+    configure: Rc<MacSelect>,
+    mtu: Rc<MacSelect>,
+    custom: Entry,
+}
+
+impl WifiHardwarePage {
+    fn new(mac: &str) -> Rc<Self> {
+        let page = details_page_box();
+        let configure = MacSelect::new(
+            &[t("settings_wifi.config_automatic"), t("settings_wifi.config_manual")],
+            0,
+        );
+        let standard = tf("settings_wifi.mtu_standard", &[("mtu", &MTU_STANDARD.to_string())]);
+        let mtu = MacSelect::new(&[&standard, t("settings_wifi.mtu_custom")], 0);
+        let range = format!("{}–{}", MTU_CUSTOM_RANGE.start(), MTU_CUSTOM_RANGE.end());
+        let (custom_row, custom) =
+            details_entry_row(t("settings_wifi.mtu_custom_value"), &range, false);
+        custom.set_input_purpose(gtk4::InputPurpose::Digits);
+        custom.set_max_length(4);
+        page.append(&details_card(&[
+            details_value_row(t("settings_wifi.hw_mac_address"), mac).0,
+            details_control_row(t("settings_wifi.hw_configure"), None, configure.widget.upcast_ref()),
+            details_control_row(t("settings_wifi.field_mtu"), None, mtu.widget.upcast_ref()),
+            custom_row.clone(),
+        ]));
+        let this = Rc::new(Self { page, configure, mtu, custom });
+        let sync = {
+            let weak = Rc::downgrade(&this);
+            move || {
+                let Some(this) = weak.upgrade() else { return };
+                let manual = this.configure.selected() == 1;
+                this.mtu.set_sensitive(manual);
+                custom_row.set_visible(manual && this.mtu.selected() == 1);
+            }
+        };
+        sync();
+        let sync = Rc::new(sync);
+        for sel in [&this.configure, &this.mtu] {
+            let s = sync.clone();
+            sel.connect_changed(move |_| s());
+        }
+        this
+    }
+
+    fn load(&self, raw_mtu: &str) {
+        let mtu = parse_wifi_mtu(raw_mtu);
+        let (manual, custom) = mtu_selection(mtu);
+        if custom {
+            self.custom.set_text(&mtu.to_string());
+        }
+        self.mtu.set_selected(custom as u32);
+        self.configure.set_selected(manual as u32);
+    }
+
+    /// MTU elegido (0 = automático); `None` si el valor personalizado no es válido.
+    fn value(&self) -> Option<u32> {
+        match (self.configure.selected(), self.mtu.selected()) {
+            (0, _) => Some(0),
+            (_, 0) => Some(MTU_STANDARD),
+            _ => self
+                .custom
+                .text()
+                .trim()
+                .parse()
+                .ok()
+                .filter(|v| MTU_CUSTOM_RANGE.contains(v)),
+        }
+    }
+
+    fn validate(&self) -> bool {
+        let ok = self.value().is_some();
+        if !ok {
+            self.custom.add_css_class("error");
+        }
+        ok
+    }
+
+    fn nmcli_args(&self, cfg: &WifiConnectionSettings) -> Vec<String> {
+        match self.value() {
+            Some(v) if v != parse_wifi_mtu(&cfg.mtu) => {
+                vec!["802-11-wireless.mtu".into(), v.to_string()]
+            }
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -4161,61 +5184,34 @@ fn show_network_details_dialog(
     }
     stack.add_named(&wins_page, Some("wins"));
 
-    // ---------- 802.1X ----------
-    let security = net
-        .map(|n| {
-            if n.is_secured() {
-                n.security.clone()
-            } else {
-                t("settings_wifi.security_none").to_string()
-            }
-        })
-        .unwrap_or_else(|| "—".to_string());
-    let dot1x_page = if security.contains("802.1X") {
-        let p = details_page_box();
-        p.append(&details_card(&[details_value_row(t("settings_wifi.field_security"), &security).0]));
-        p
-    } else {
-        details_empty_page(t("settings_wifi.dot1x_none"))
-    };
+    // ---------- 802.1X (perfil empresarial del perfil de NetworkManager) ----------
+    let (dot1x_page, dot1x_list) = build_dot1x_page();
     stack.add_named(&dot1x_page, Some("8021x"));
+    if is_known {
+        let (tx, rx) = async_channel::bounded::<Option<Dot1xProfile>>(1);
+        let ssid_d = title_ssid.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(read_dot1x_profile(&ssid_d));
+        });
+        let ssid_d = title_ssid.clone();
+        glib::spawn_future_local(async move {
+            if let Ok(Some(profile)) = rx.recv().await {
+                fill_dot1x_list(&dot1x_list, &ssid_d, &profile);
+            }
+        });
+    }
 
-    // ---------- Proxies ----------
-    stack.add_named(&details_empty_page(t("settings_wifi.proxies_none")), Some("proxies"));
+    // ---------- Proxies (configuración de proxy del sistema) ----------
+    let proxy = GnomeProxy::read().map(WifiProxyPage::new);
+    match &proxy {
+        Some(p) => stack.add_named(&p.page, Some("proxies")),
+        None => stack.add_named(&details_empty_page(t("settings_wifi.proxy_unavailable")), Some("proxies")),
+    };
 
     // ---------- Hardware ----------
-    let hw_page = details_page_box();
-    let (mtu_row, mtu_val) = details_value_row(
-        t("settings_wifi.field_mtu"),
-        &tf("settings_wifi.mtu_standard", &[("mtu", "1500")]),
-    );
-    let mut hw_rows = vec![
-        details_value_row(t("settings_wifi.field_wifi_mac"), &hw_mac).0,
-        details_value_row(t("settings_wifi.field_security"), &security).0,
-    ];
-    if let Some(n) = net {
-        if !n.channel.is_empty() || !n.freq.is_empty() {
-            hw_rows.push(
-                details_value_row(
-                    t("settings_wifi.field_channel_freq"),
-                    &tf(
-                        "settings_wifi.channel_freq_value",
-                        &[("channel", &n.channel), ("freq", &n.freq)],
-                    ),
-                )
-                .0,
-            );
-        }
-        if !n.rate.is_empty() {
-            hw_rows.push(details_value_row(t("settings_wifi.field_tx_rate"), &n.rate).0);
-        }
-        if !n.bssid.is_empty() {
-            hw_rows.push(details_value_row(t("settings_wifi.field_bssid"), &n.bssid).0);
-        }
-    }
-    hw_rows.push(mtu_row);
-    hw_page.append(&details_card(&hw_rows));
-    stack.add_named(&hw_page, Some("hardware"));
+    let factory_mac = snap.interface_name.as_deref().and_then(read_permanent_mac).unwrap_or_else(|| hw_mac.clone());
+    let hw = WifiHardwarePage::new(&factory_mac);
+    stack.add_named(&hw.page, Some("hardware"));
 
     // ---------- Contenido + pie ----------
     let content_scroll = ScrolledWindow::builder()
@@ -4322,7 +5318,7 @@ fn show_network_details_dialog(
         let metered_c = metered_sw.clone();
         let dns_c = dns_list.clone();
         let search_c = search_list.clone();
-        let mtu_c = mtu_val.clone();
+        let hw_c = hw.clone();
         let tcp_c = tcp.clone();
         glib::spawn_future_local(async move {
             let Ok(Some(cfg)) = rx.recv().await else { return };
@@ -4334,11 +5330,7 @@ fn show_network_details_dialog(
                 dns_c.set_values(cfg.dns_servers.clone());
             }
             search_c.set_values(cfg.dns_search.clone());
-            if let Ok(mtu) = cfg.mtu.parse::<u32>() {
-                if mtu > 0 {
-                    mtu_c.set_label(&mtu.to_string());
-                }
-            }
+            hw_c.load(&cfg.mtu);
             *loaded_c.borrow_mut() = Some(cfg);
         });
     }
@@ -4394,6 +5386,37 @@ fn show_network_details_dialog(
                 b.emit_clicked();
             }
             return;
+        }
+        if !hw.validate() {
+            if let Some((_, b)) = nav_ok.borrow().get(6) {
+                b.emit_clicked();
+            }
+            return;
+        }
+        if proxy.as_ref().is_some_and(|p| !p.validate()) {
+            if let Some((_, b)) = nav_ok.borrow().get(5) {
+                b.emit_clicked();
+            }
+            return;
+        }
+        // Proxies: configuración del sistema al momento y credenciales en el llavero.
+        if let Some(p) = &proxy {
+            let report = |ban: &Label, err: &str| {
+                ban.set_label(&tf("settings_wifi.proxy_save_error", &[("err", err)]));
+                ban.set_visible(true);
+            };
+            match p.apply() {
+                Err(err) => report(&ban_ok, &err),
+                Ok(Some(rx)) => {
+                    let ban = ban_ok.clone();
+                    glib::spawn_future_local(async move {
+                        if let Ok(Err(err)) = rx.recv().await {
+                            report(&ban, &err);
+                        }
+                    });
+                }
+                Ok(None) => {}
+            }
         }
         // Solo se escriben los valores que cambiaron respecto a lo que se mostró.
         let new_smb = SmbGlobalSettings {
@@ -4453,8 +5476,10 @@ fn show_network_details_dialog(
                 dns_args.push(domains.join(","));
             }
         }
-        // Cambiar la configuración IP o DNS requiere reaplicar el perfil para que surta efecto.
-        let reactivate = (!tcp_args.is_empty() || !dns_args.is_empty()) && is_connected;
+        let hw_args = loaded.borrow().as_ref().map(|cfg| hw.nmcli_args(cfg)).unwrap_or_default();
+        // Cambiar la configuración IP, DNS o MTU requiere reaplicar el perfil para que surta efecto.
+        let reactivate =
+            (!tcp_args.is_empty() || !dns_args.is_empty() || !hw_args.is_empty()) && is_connected;
         let mut prefs = WifiPreferences::load();
         let unlimited = !limit_ip_sw.is_active();
         let had = prefs.ip_tracking_unlimited.contains(&ssid_ok);
@@ -4490,6 +5515,7 @@ fn show_network_details_dialog(
         }
         args.extend(tcp_args);
         args.extend(dns_args);
+        args.extend(hw_args);
         if !args.is_empty() {
             let s = ssid_ok.clone();
             let r = rel_ok.clone();
@@ -4522,6 +5548,123 @@ fn show_network_details_dialog(
     crate::present_attached_modal(&dialog, parent);
 }
 
+// «Solicitar la autorización del administrador» (Avanzado). La regla de polkit es fija
+// (data/polkit, la instala install-session.sh) y cada opción activada es un archivo en una
+// carpeta 1777: activarla o desactivarla no pide contraseña, como en macOS.
+const WIFI_POLKIT_RULES: &str = include_str!("../../../data/polkit/49-malus-de-wifi.rules");
+const WIFI_ADMIN_FLAG_DIR: &str = "/var/lib/malus-de/wifi-admin";
+const WIFI_ADMIN_CHANGE_NETWORKS: &str = "change-networks";
+const WIFI_ADMIN_TOGGLE_WIFI: &str = "toggle-wifi";
+
+fn wifi_admin_flag(name: &str) -> bool {
+    std::path::Path::new(WIFI_ADMIN_FLAG_DIR).join(name).exists()
+}
+
+const WIFI_ADMIN_SETUP_SCRIPT: &str = include_str!("../../../data/polkit/setup-wifi-admin.sh");
+/// Etiqueta SELinux que polkitd puede leer (la de /var/lib/polkit-1).
+const WIFI_ADMIN_SELINUX_TYPE: &str = "policykit_var_lib_t";
+
+/// La carpeta de opciones existe y, con SELinux activo, tiene la etiqueta que polkitd puede
+/// leer (sin ella la regla no ve los archivos y nunca pide la contraseña).
+fn wifi_admin_support_ready() -> bool {
+    if !std::path::Path::new(WIFI_ADMIN_FLAG_DIR).is_dir() {
+        return false;
+    }
+    if !std::path::Path::new("/sys/fs/selinux/enforce").exists() {
+        return true;
+    }
+    Command::new("stat")
+        .args(["-c", "%C", WIFI_ADMIN_FLAG_DIR])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains(WIFI_ADMIN_SELINUX_TYPE))
+        .unwrap_or(false)
+}
+
+/// Prepara la regla, la carpeta y su etiqueta SELinux si faltan (instalaciones anteriores):
+/// una sola vez, con la contraseña de un administrador. Mismo script que install-session.sh.
+fn ensure_wifi_admin_support() -> Result<(), String> {
+    if wifi_admin_support_ready() {
+        return Ok(());
+    }
+    let tmp = std::env::temp_dir().join(format!("malus-wifi-rules-{}.tmp", std::process::id()));
+    std::fs::write(&tmp, WIFI_POLKIT_RULES).map_err(|e| e.to_string())?;
+    let status = Command::new("pkexec")
+        .args(["sh", "-c", WIFI_ADMIN_SETUP_SCRIPT, "setup-wifi-admin"])
+        .arg(&tmp)
+        .status();
+    let _ = std::fs::remove_file(&tmp);
+    pkexec_result(status)
+}
+
+/// Crea o borra el archivo de una opción. Uno creado por otro usuario no se puede borrar en
+/// una carpeta 1777: entonces se pide la contraseña de un administrador.
+fn set_wifi_admin_flag(name: &str, on: bool) -> Result<(), String> {
+    let path = std::path::Path::new(WIFI_ADMIN_FLAG_DIR).join(name);
+    match (on, path.exists()) {
+        (true, false) => std::fs::write(&path, format!("{}\n", std::env::var("USER").unwrap_or_default()))
+            .map_err(|e| e.to_string()),
+        (false, true) => match std::fs::remove_file(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                remove_file_privileged(&path.to_string_lossy())
+            }
+            other => other.map_err(|e| e.to_string()),
+        },
+        _ => Ok(()),
+    }
+}
+
+fn apply_wifi_admin_flags(change_networks: bool, toggle_wifi: bool) -> Result<(), String> {
+    if change_networks || toggle_wifi {
+        ensure_wifi_admin_support()?;
+    }
+    set_wifi_admin_flag(WIFI_ADMIN_CHANGE_NETWORKS, change_networks)?;
+    set_wifi_admin_flag(WIFI_ADMIN_TOGGLE_WIFI, toggle_wifi)
+}
+
+/// Seguridad antigua que macOS oculta salvo con «Mostrar opciones y redes antiguas».
+fn is_legacy_wifi_security(security: &str) -> bool {
+    let s = security.to_ascii_uppercase();
+    s.contains("WEP") || (s.contains("WPA1") && !s.contains("WPA2") && !s.contains("WPA3"))
+}
+
+/// Tipo de seguridad de un perfil guardado a partir de `key-mgmt` y `proto` de NetworkManager.
+fn wifi_profile_security_label(key_mgmt: &str, proto: &str) -> &'static str {
+    let wpa1_only = proto.split(',').all(|p| p.trim() == "wpa") && !proto.trim().is_empty();
+    match key_mgmt.trim() {
+        "" => t("settings_wifi.sec_none"),
+        "none" | "ieee8021x" => t("settings_wifi.sec_wep"),
+        "owe" => t("settings_wifi.sec_enhanced_open"),
+        "sae" => t("settings_wifi.sec_wpa3_personal"),
+        "wpa-psk" if wpa1_only => t("settings_wifi.sec_wpa_personal"),
+        "wpa-psk" => t("settings_wifi.sec_wpa2_personal"),
+        "wpa-eap-suite-b-192" => t("settings_wifi.sec_wpa3_enterprise"),
+        "wpa-eap" if wpa1_only => t("settings_wifi.sec_wpa_enterprise"),
+        "wpa-eap" => t("settings_wifi.sec_wpa2_enterprise"),
+        _ => t("settings_wifi.sec_none"),
+    }
+}
+
+/// (etiqueta, protegida) del perfil guardado `ssid`.
+fn read_wifi_profile_security(ssid: &str) -> (String, bool) {
+    let raw = run_nmcli(&[
+        "-g",
+        "802-11-wireless-security.key-mgmt,802-11-wireless-security.proto",
+        "connection",
+        "show",
+        "id",
+        ssid,
+    ])
+    .unwrap_or_default();
+    let mut lines = raw.lines();
+    let key_mgmt = lines.next().unwrap_or("").to_string();
+    let proto = lines.next().unwrap_or("").to_string();
+    let secured = !key_mgmt.trim().is_empty() && key_mgmt.trim() != "owe";
+    (wifi_profile_security_label(&key_mgmt, &proto).to_string(), secured)
+}
+
+/// Ancho de la columna «Nombre de la red» en la tabla de Redes conocidas.
+const ADV_NAME_COL_WIDTH: i32 = 228;
+
 fn show_advanced_dialog(
     parent: &ApplicationWindow,
     snap: &WifiSnapshot,
@@ -4534,107 +5677,312 @@ fn show_advanced_dialog(
         .modal(true)
         .resizable(false)
         .title(t("settings_wifi.advanced_dialog_title"))
-        .default_width(450)
+        .default_width(549)
         .build();
+    let prefs = WifiPreferences::load();
+    let switch = |on: bool| Switch::builder().active(on).css_classes(["macos-switch"]).build();
 
-    let vbox = GtkBox::builder()
+    let content = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
+        .spacing(10)
+        .margin_top(20)
+        .margin_bottom(20)
         .margin_start(20)
         .margin_end(20)
         .build();
 
-    let hw_card = GtkBox::builder()
+    // Autorización del administrador (regla de polkit para NetworkManager).
+    let change_was = wifi_admin_flag(WIFI_ADMIN_CHANGE_NETWORKS);
+    let toggle_was = wifi_admin_flag(WIFI_ADMIN_TOGGLE_WIFI);
+    let change_sw = switch(change_was);
+    let toggle_sw = switch(toggle_was);
+    let admin_section = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(6)
-        .css_classes(["wifi-card-compact", "wifi-header-section"])
+        .spacing(10)
         .build();
-    hw_card.append(&detail_kv_row(
-        t("settings_wifi.field_physical_interface"),
-        snap.interface_name.as_deref().unwrap_or("—"),
-    ));
-    hw_card.append(&detail_kv_row(
-        t("settings_wifi.field_wifi_mac"),
-        if snap.details.hwaddr.is_empty() {
-            "—"
-        } else {
-            &snap.details.hwaddr
-        },
-    ));
-    hw_card.append(&detail_kv_row(
-        t("settings_wifi.field_active_dns"),
-        &if snap.details.ip4_dns.is_empty() {
-            "—".to_string()
-        } else {
-            snap.details.ip4_dns.join(", ")
-        },
-    ));
-    vbox.append(&wrap_squircle_card(&hw_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    admin_section.append(&details_section_header(t("settings_wifi.admin_auth_heading"), None));
+    admin_section.append(&details_card(&[
+        details_control_row(t("settings_wifi.admin_change_networks"), None, change_sw.upcast_ref()),
+        details_control_row(t("settings_wifi.admin_toggle_wifi"), None, toggle_sw.upcast_ref()),
+    ]));
+    content.append(&admin_section);
 
-    let known_lbl = Label::builder()
-        .label(t("settings_wifi.known_profiles_heading"))
-        .css_classes(["wifi-section-title"])
-        .xalign(0.0)
-        .build();
-    vbox.append(&known_lbl);
+    let legacy_sw = switch(prefs.show_legacy_networks);
+    content.append(&details_card(&[details_control_row(
+        t("settings_wifi.show_legacy_networks"),
+        None,
+        legacy_sw.upcast_ref(),
+    )]));
 
-    let profiles_card = GtkBox::builder()
+    let mac = if snap.details.hwaddr.is_empty() {
+        "—".to_string()
+    } else {
+        snap.details.hwaddr.to_lowercase()
+    };
+    content.append(&details_card(&[details_value_row(t("settings_wifi.adv_wifi_mac"), &mac).0]));
+
+    // Redes conocidas: tabla con nombre, tipo de seguridad y menú «⋯».
+    let known_section = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(6)
-        .css_classes(["wifi-card-compact", "wifi-header-section"])
+        .spacing(10)
+        .margin_top(20)
         .build();
+    known_section.append(&details_section_header(t("settings_wifi.known_networks"), None));
+    let table = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(0)
+        .css_classes(["wifi-card-compact"])
+        .build();
+    let header = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(0)
+        .css_classes(["wifi-details-table-header", "wifi-adv-table-header"])
+        .build();
+    header.append(
+        &Label::builder()
+            .label(t("settings_wifi.col_network_name"))
+            .css_classes(["wifi-adv-table-head"])
+            .xalign(0.0)
+            .width_request(ADV_NAME_COL_WIDTH)
+            .build(),
+    );
+    header.append(
+        &Label::builder()
+            .label(t("settings_wifi.col_security_type"))
+            .css_classes(["wifi-adv-table-head"])
+            .xalign(0.0)
+            .hexpand(true)
+            .build(),
+    );
+    table.append(&header);
+    table.append(&GtkBox::builder().css_classes(["wifi-details-table-sep"]).build());
+    let rows_box = GtkBox::builder().orientation(Orientation::Vertical).build();
+    table.append(&rows_box);
+    known_section.append(&wrap_squircle_card(&table, WIFI_CARD_SQUIRCLE_RADIUS));
+    content.append(&known_section);
 
+    // Filas alternas: se recalculan al eliminar una red de la lista.
+    let restripe = {
+        let rb = rows_box.clone();
+        move || {
+            let mut i = 0;
+            let mut child = rb.first_child();
+            while let Some(c) = child {
+                if c.is_visible() {
+                    if i % 2 == 1 {
+                        c.add_css_class("odd");
+                    } else {
+                        c.remove_css_class("odd");
+                    }
+                    i += 1;
+                }
+                child = c.next_sibling();
+            }
+        }
+    };
+    let restripe: Rc<dyn Fn()> = Rc::new(restripe);
+    let mut security_slots: Vec<(String, Image, Label)> = Vec::new();
     if snap.known_networks.is_empty() {
-        profiles_card.append(
+        let row = GtkBox::builder()
+            .css_classes(["wifi-details-table-row", "wifi-adv-table-row"])
+            .build();
+        row.append(
             &Label::builder()
-                .label(t("settings_wifi.no_saved_profiles"))
-                .css_classes(["card-section-sub"])
+                .label(t("settings_wifi.empty_known"))
+                .css_classes(["wifi-details-sub"])
                 .xalign(0.0)
+                .hexpand(true)
                 .build(),
         );
-    } else {
-        for net in &snap.known_networks {
-            let r = GtkBox::builder()
-                .orientation(Orientation::Horizontal)
-                .spacing(8)
-                .build();
-            let lbl = Label::builder()
-                .label(&if net.autoconnect {
-                    tf("settings_wifi.profile_auto_label", &[("ssid", &net.ssid)])
-                } else {
-                    net.ssid.clone()
-                })
-                .css_classes(["wifi-row-title"])
-                .hexpand(true)
-                .xalign(0.0)
-                .build();
-            let (forget_wrap, forget) = make_squircle_button(t("settings_wifi.forget_button"), false, None);
-            let d_c = dialog.clone();
-            let ssid_c = net.ssid.clone();
-            let ban_c = banner.clone();
-            let rel_c = trigger_reload.clone();
-            forget.connect_clicked(move |_| {
-                crate::close_attached_modal(&d_c);
-                forget_wifi_async(ssid_c.clone(), &ban_c, &rel_c);
-            });
-            r.append(&lbl);
-            r.append(&forget_wrap);
-            profiles_card.append(&r);
-        }
+        rows_box.append(&row);
     }
-    vbox.append(&wrap_squircle_card(
-        &profiles_card,
-        WIFI_CARD_SQUIRCLE_RADIUS,
-    ));
+    for net in &snap.known_networks {
+        let row = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(0)
+            .css_classes(["wifi-details-table-row", "wifi-adv-table-row"])
+            .build();
+        let name_col = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(8)
+            .width_request(ADV_NAME_COL_WIDTH)
+            .build();
+        let lock = Image::builder()
+            .icon_name("channel-secure-symbolic")
+            .pixel_size(13)
+            .opacity(0.0)
+            .build();
+        name_col.append(&lock);
+        name_col.append(
+            &Label::builder()
+                .label(&net.ssid)
+                .css_classes(["wifi-details-title"])
+                .xalign(0.0)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                .max_width_chars(1)
+                .hexpand(true)
+                .build(),
+        );
+        row.append(&name_col);
+        let sec_lbl = Label::builder()
+            .label("")
+            .css_classes(["wifi-details-title"])
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        row.append(&sec_lbl);
+        security_slots.push((net.ssid.clone(), lock, sec_lbl));
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
-    ok_wrap.set_halign(Align::End);
-    let d_c = dialog.clone();
-    ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
-    vbox.append(&ok_wrap);
+        let more_btn = MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .css_classes(["wifi-more-btn"])
+            .has_frame(false)
+            .always_show_arrow(false)
+            .valign(Align::Center)
+            .tooltip_text(t("settings_wifi.network_options_tooltip"))
+            .build();
+        row.append(&wrap_squircle_round_control(&more_btn, 18, RoundControlStyle::CircleOutline));
+        let popover = Popover::builder()
+            .has_arrow(false)
+            .css_classes(["wifi-macos-popover", "mac-menu"])
+            .build();
+        let menu_box = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(0)
+            .build();
+        let separator = || GtkBox::builder().css_classes(["wifi-menu-separator"]).build();
 
+        // «Conexión automática»: la ✓ refleja el estado actual del menú.
+        let auto_on = Rc::new(Cell::new(net.autoconnect));
+        let (auto_wrap, auto_btn) = make_popover_menu_row(
+            if net.autoconnect { Some("✓") } else { None },
+            t("settings_wifi.auto_join"),
+        );
+        {
+            let (pop, ssid, rel, on) = (popover.clone(), net.ssid.clone(), trigger_reload.clone(), auto_on.clone());
+            let btn = auto_btn.clone();
+            auto_btn.connect_clicked(move |_| {
+                pop.popdown();
+                let next = !on.get();
+                on.set(next);
+                // La ✓ es la primera etiqueta de la fila.
+                if let Some(check) = btn
+                    .child()
+                    .and_then(|c| c.first_child())
+                    .and_then(|c| c.downcast::<Label>().ok())
+                {
+                    check.set_label(if next { "✓" } else { "" });
+                }
+                set_wifi_autoconnect_async(ssid.clone(), next, rel.clone());
+            });
+        }
+        auto_wrap.add_css_class("wifi-known-menu-item");
+        menu_box.append(&auto_wrap);
+        menu_box.append(&separator());
+
+        let (copy_wrap, copy_btn) = make_popover_menu_row(None, t("settings_wifi.copy_password"));
+        {
+            let (pop, ssid, ban) = (popover.clone(), net.ssid.clone(), banner.clone());
+            copy_btn.connect_clicked(move |_| {
+                pop.popdown();
+                copy_wifi_password_async(ssid.clone(), &ban);
+            });
+        }
+        copy_wrap.add_css_class("wifi-known-menu-item");
+        menu_box.append(&copy_wrap);
+        menu_box.append(&separator());
+
+        let (remove_wrap, remove_btn) =
+            make_popover_menu_row(None, t("settings_wifi.adv_remove_from_list"));
+        {
+            let (pop, ssid, ban, rel) =
+                (popover.clone(), net.ssid.clone(), banner.clone(), trigger_reload.clone());
+            let (row_c, restripe_c) = (row.clone(), restripe.clone());
+            remove_btn.connect_clicked(move |_| {
+                pop.popdown();
+                row_c.set_visible(false);
+                restripe_c();
+                forget_wifi_async(ssid.clone(), &ban, &rel);
+            });
+        }
+        remove_wrap.add_css_class("wifi-known-menu-item");
+        menu_box.append(&remove_wrap);
+        popover.set_child(Some(&menu_box));
+        more_btn.set_popover(Some(&popover));
+        rows_box.append(&row);
+    }
+    restripe();
+
+    // Tipo de seguridad de cada perfil (también los que no están al alcance).
+    if !security_slots.is_empty() {
+        let ssids: Vec<String> = security_slots.iter().map(|(s, _, _)| s.clone()).collect();
+        let (tx, rx) = async_channel::bounded::<Vec<(String, bool)>>(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(ssids.iter().map(|s| read_wifi_profile_security(s)).collect());
+        });
+        glib::spawn_future_local(async move {
+            let Ok(found) = rx.recv().await else { return };
+            for ((_, lock, lbl), (label, secured)) in security_slots.iter().zip(found) {
+                lbl.set_label(&label);
+                lock.set_opacity(if secured { 1.0 } else { 0.0 });
+            }
+        });
+    }
+
+    let scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .propagate_natural_height(true)
+        .max_content_height(600)
+        .child(&content)
+        .build();
+
+    let footer = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .halign(Align::End)
+        .css_classes(["wifi-details-footer"])
+        .build();
+    let (done_wrap, done_btn) = make_squircle_button(t("settings_wifi.adv_done"), true, None);
+    done_wrap.set_width_request(64);
+    footer.append(&done_wrap);
+
+    let d_done = dialog.clone();
+    let ban_done = banner.clone();
+    let rel_done = trigger_reload.clone();
+    done_btn.connect_clicked(move |_| {
+        let mut prefs = WifiPreferences::load();
+        let (change, toggle) = (change_sw.is_active(), toggle_sw.is_active());
+        // También si una opción ya activa no funciona aún (carpeta sin preparar o sin la
+        // etiqueta SELinux de una versión anterior).
+        let admin_changed = change != change_was
+            || toggle != toggle_was
+            || ((change || toggle) && !wifi_admin_support_ready());
+        let legacy_changed = legacy_sw.is_active() != prefs.show_legacy_networks;
+        prefs.show_legacy_networks = legacy_sw.is_active();
+        crate::close_attached_modal(&d_done);
+        if admin_changed {
+            let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(apply_wifi_admin_flags(change, toggle));
+            });
+            let ban = ban_done.clone();
+            glib::spawn_future_local(async move {
+                if let Ok(Err(err)) = rx.recv().await {
+                    ban.set_label(&tf("settings_wifi.admin_save_error", &[("err", &err)]));
+                    ban.set_visible(true);
+                }
+            });
+        }
+        prefs.save();
+        if legacy_changed {
+            rel_done(false);
+        }
+    });
+
+    let vbox = GtkBox::builder().orientation(Orientation::Vertical).build();
+    vbox.append(&scroll);
+    vbox.append(&GtkBox::builder().css_classes(["wifi-details-footer-sep"]).build());
+    vbox.append(&footer);
     dialog.set_child(Some(&vbox));
     crate::present_attached_modal(&dialog, parent);
 }
@@ -5105,5 +6453,108 @@ no:Red\\:ConDosPuntos:11\\:22\\:33\\:44\\:55\\:66:Infra:6:2437 MHz:130 Mbit/s:45
         assert_eq!(det.hwaddr, "9A:61:39:D9:A6:9A");
         assert_eq!(det.ip4_addresses, vec!["192.168.1.8/24"]);
         assert_eq!(det.ip4_gateway, "192.168.1.1");
+    }
+
+    #[test]
+    fn proxy_settings_round_trip_with_gnome_modes() {
+        let gnome = GnomeProxy {
+            mode: "manual".into(),
+            ignore_hosts: vec!["*.local".into(), "169.254/16".into(), "<local>".into()],
+            http_host: "proxy.lan".into(),
+            http_port: 3128,
+            http_enabled: true,
+            http_use_auth: true,
+            http_user: "ana".into(),
+            http_password: "x".into(),
+            https_port: 443,
+            socks_host: "socks.lan".into(),
+            socks_port: 1080,
+            ..Default::default()
+        };
+        let s = proxy_settings_from_gnome(&gnome);
+        assert!(s.http.enabled && s.http.auth && s.socks.enabled);
+        assert!(!s.https.enabled && !s.auto_config && !s.auto_discovery);
+        assert!(s.exclude_simple);
+        assert_eq!(s.bypass, vec!["*.local", "169.254/16"]);
+        assert_eq!(proxy_settings_to_gnome(&s), gnome);
+
+        // WPAD: modo automático con la URL vacía, aunque haya una URL escrita.
+        let mut wpad = s.clone();
+        wpad.auto_discovery = true;
+        wpad.pac_url = "http://wpad/x.pac".into();
+        let g = proxy_settings_to_gnome(&wpad);
+        assert_eq!((g.mode.as_str(), g.autoconfig_url.as_str()), ("auto", ""));
+        assert!(!g.http_enabled);
+
+        // PAC gana a la detección.
+        let mut pac = wpad.clone();
+        pac.auto_config = true;
+        let g = proxy_settings_to_gnome(&pac);
+        assert_eq!((g.mode.as_str(), g.autoconfig_url.as_str()), ("auto", "http://wpad/x.pac"));
+        let back = proxy_settings_from_gnome(&g);
+        assert!(back.auto_config && !back.auto_discovery && !back.http.enabled);
+
+        // Todo apagado: sin proxy y sin servidores.
+        let off = ProxySettings::default();
+        let g = proxy_settings_to_gnome(&off);
+        assert_eq!(g.mode, "none");
+        assert!(g.http_host.is_empty() && g.ignore_hosts.is_empty());
+    }
+
+    #[test]
+    fn proxy_bypass_and_validators() {
+        assert_eq!(
+            parse_proxy_bypass("*.local, 169.254/16\nlocalhost,,<local>"),
+            vec!["*.local", "169.254/16", "localhost"]
+        );
+        assert!(is_proxy_host("proxy.example.com") && is_proxy_host("10.0.0.1"));
+        assert!(!is_proxy_host("") && !is_proxy_host("http://proxy") && !is_proxy_host("a b"));
+        assert!(is_pac_url("http://wpad/proxy.pac") && is_pac_url("FILE:///etc/p.pac"));
+        assert!(!is_pac_url("wpad/proxy.pac") && !is_pac_url("https://") && !is_pac_url("http://a b"));
+    }
+
+    #[test]
+    fn hardware_mac_and_mtu() {
+        let private = "3: wlp4s0: <BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state UP \\    link/ether 96:6a:42:e2:cd:5b brd ff:ff:ff:ff:ff:ff permaddr 4C:49:6C:28:66:99\\    altname wlx4c496c286699";
+        assert_eq!(parse_ip_link_mac(private).as_deref(), Some("4c:49:6c:28:66:99"));
+        let plain = "3: wlp4s0: <UP> mtu 1500 \\    link/ether 74:0e:a4:91:bf:d5 brd ff:ff:ff:ff:ff:ff";
+        assert_eq!(parse_ip_link_mac(plain).as_deref(), Some("74:0e:a4:91:bf:d5"));
+        assert_eq!(parse_wifi_mtu("auto"), 0);
+        assert_eq!(parse_wifi_mtu("1400"), 1400);
+        assert_eq!(mtu_selection(0), (false, false));
+        assert_eq!(mtu_selection(1500), (true, false));
+        assert_eq!(mtu_selection(1400), (true, true));
+    }
+
+    #[test]
+    fn dot1x_profile_parsing() {
+        assert_eq!(parse_dot1x_profile(""), None);
+        assert_eq!(parse_dot1x_profile("\n"), None);
+        let p = parse_dot1x_profile("peap,ttls\nDOMINIO\\\\ana\\:1\n").unwrap();
+        assert_eq!(p.methods, vec!["PEAP", "TTLS"]);
+        assert_eq!(p.identity, "DOMINIO\\ana:1");
+    }
+
+    #[test]
+    fn advanced_polkit_rules_and_security_labels() {
+        // La regla instalada consulta los mismos archivos que crea Ajustes.
+        for flag in [WIFI_ADMIN_CHANGE_NETWORKS, WIFI_ADMIN_TOGGLE_WIFI] {
+            assert!(WIFI_POLKIT_RULES.contains(&format!("\"{flag}\"")));
+        }
+        assert!(WIFI_POLKIT_RULES.contains(&format!("{WIFI_ADMIN_FLAG_DIR}/")));
+        assert!(WIFI_POLKIT_RULES.contains("org.freedesktop.NetworkManager.network-control"));
+        assert!(WIFI_POLKIT_RULES.contains("org.freedesktop.NetworkManager.enable-disable-wifi"));
+        assert!(WIFI_POLKIT_RULES.contains("AUTH_ADMIN_KEEP"));
+
+        assert!(is_legacy_wifi_security("WEP"));
+        assert!(is_legacy_wifi_security("WPA1"));
+        assert!(!is_legacy_wifi_security("WPA1 WPA2"));
+        assert!(!is_legacy_wifi_security("WPA3") && !is_legacy_wifi_security(""));
+
+        assert_eq!(wifi_profile_security_label("sae", ""), t("settings_wifi.sec_wpa3_personal"));
+        assert_eq!(wifi_profile_security_label("wpa-psk", ""), t("settings_wifi.sec_wpa2_personal"));
+        assert_eq!(wifi_profile_security_label("wpa-psk", "wpa"), t("settings_wifi.sec_wpa_personal"));
+        assert_eq!(wifi_profile_security_label("", ""), t("settings_wifi.sec_none"));
+        assert_eq!(wifi_profile_security_label("wpa-eap", "rsn"), t("settings_wifi.sec_wpa2_enterprise"));
     }
 }

@@ -2118,7 +2118,13 @@ button.mac-select:focus-visible {
     box-shadow: none;
     outline: none;
     min-height: 0px;
-    padding: 0px 0px 0px 4px;
+    padding: 2px 4px 2px 12px;
+    border-radius: 7px;
+}
+
+/* Como en macOS Tahoe: al pasar el cursor el botón entero toma un fondo gris redondeado. */
+button.mac-select:hover:not(:disabled) {
+    background-color: alpha(@window_fg_color, 0.08);
 }
 
 button.mac-select:disabled {
@@ -2132,7 +2138,15 @@ button.mac-select:disabled {
 }
 
 .mac-select-menu {
-    margin: 4px;
+    margin: 0px;
+}
+
+/* Menús emergentes estilo macOS («⋯» y MacSelect): del borde a la primera y la última opción
+   hay el mismo espacio que entre el texto y una línea de separación (5 px), en cualquier
+   ventana. El selector con «window» gana a la regla general de la ventana de Ajustes. */
+window popover.wifi-macos-popover.mac-menu > contents,
+popover.wifi-macos-popover.mac-menu > contents {
+    padding: 5px;
 }
 
 button.wifi-menu-action-btn.mac-select-item {
@@ -2234,4 +2248,73 @@ button.details-list-tool:disabled label {
 /* Valores editables destacados (Nombre NetBIOS, Grupo de trabajo): en negro, como en macOS. */
 entry.wifi-details-entry.wifi-details-entry-strong {
     color: @window_fg_color;
+}
+
+/* Proxies: filas sangradas bajo un interruptor y lista de exclusiones. */
+.wifi-details-row.wifi-details-subrow {
+    padding-left: 40px;
+}
+
+.wifi-row-separator.wifi-details-subsep {
+    margin-left: 40px;
+    margin-right: 10px;
+}
+
+textview.wifi-details-textview,
+textview.wifi-details-textview > text {
+    background: transparent;
+    font-size: 13px;
+    color: @window_fg_color;
+}
+
+/* 802.1X: aviso, línea de borde a borde y lista de perfiles (vacía en redes personales). */
+.wifi-details-row.wifi-details-dot1x-hint {
+    padding: 12px 10px;
+}
+
+.wifi-row-separator.wifi-details-fullsep {
+    margin: 0px;
+}
+
+.wifi-details-dot1x-list {
+    min-height: 75px;
+}
+
+/* Divisiones del menú «⋯» de Redes conocidas: empiezan donde el texto, no bajo la ✓. */
+.wifi-menu-separator {
+    min-height: 1px;
+    margin: 5px 12px 5px 28px;
+    background-color: alpha(@window_fg_color, 0.12);
+}
+
+/* Menú «⋯» de Redes conocidas: 18 + 3 + 3 = 24 px por opción, como en macOS. */
+.wifi-known-menu-item button.wifi-menu-action-btn {
+    min-height: 18px;
+    padding: 3px 8px;
+    font-size: 13px;
+}
+
+/* Diálogo «Otra…» (Agregar un perfil de red Wi-Fi). */
+.wifi-details-row.wifi-hidden-header {
+    padding: 12px 10px;
+}
+
+.wifi-hidden-prompt {
+    font-size: 12px;
+}
+
+/* Avanzado: tabla de Redes conocidas (cabecera gris, filas de 24 px alternas). */
+.wifi-adv-table-header {
+    padding: 6px 10px 5px 16px;
+    background-color: alpha(currentColor, 0.04);
+}
+
+.wifi-adv-table-head {
+    font-size: 12px;
+    color: alpha(@window_fg_color, 0.85);
+}
+
+.wifi-details-table-row.wifi-adv-table-row {
+    padding: 3px 14px 3px 10px;
+    min-height: 18px;
 }
