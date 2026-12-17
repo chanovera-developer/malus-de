@@ -272,7 +272,7 @@ pub fn create_system_menu() -> MenuButton {
     let popover_clone = popover.clone();
     item_about.connect_clicked(move |_| {
         popover_clone.popdown();
-        show_about_dialog();
+        crate::ui::about_this_computer::show_about_this_computer();
     });
     content_box.append(&item_about);
 
@@ -897,20 +897,6 @@ fn create_divider() -> Separator {
     let sep = Separator::new(Orientation::Horizontal);
     sep.add_css_class("menu-separator");
     sep
-}
-
-fn show_about_dialog() {
-    let about_window = adw::AboutDialog::builder()
-        .application_name("Malus Desktop Environment")
-        .version("0.1.0-alpha")
-        .developer_name(t("apple_menu.about_developer"))
-        .comments(t("apple_menu.about_comments"))
-        .website("https://github.com/cristian/malus-de")
-        .issue_url("https://github.com/cristian/malus-de/issues")
-        .license_type(gtk4::License::Gpl30)
-        .build();
-
-    about_window.present(None as Option<&gtk4::Window>);
 }
 
 fn show_power_action_dialog(

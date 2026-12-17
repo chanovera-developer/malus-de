@@ -477,7 +477,7 @@ fn spawn_branches(args: &[&str]) {
     }
 }
 
-fn spawn_settings_panel(panel: &str) {
+pub(crate) fn spawn_settings_panel(panel: &str) {
     let exe = resolve_sibling_binary("malus-de-settings");
     let wayland_display =
         std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".to_string());

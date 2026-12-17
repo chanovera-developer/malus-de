@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="220" viewBox="0 0 320 220">
+  <defs>
+    <linearGradient id="screen" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#4f8bc9"/>
+      <stop offset="1" stop-color="#6fb0ee"/>
+    </linearGradient>
+    <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2a2d"/>
+      <stop offset="1" stop-color="#151517"/>
+    </linearGradient>
+    <linearGradient id="chin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9d9dd"/>
+      <stop offset="1" stop-color="#a8a8ae"/>
+    </linearGradient>
+    <linearGradient id="stand" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#9c9ca2"/>
+      <stop offset="0.5" stop-color="#d2d2d6"/>
+      <stop offset="1" stop-color="#9c9ca2"/>
+    </linearGradient>
+    <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#000" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="160" cy="210" rx="70" ry="5" fill="url(#shadow)"/>
+  <!-- Pie -->
+  <path d="M138 160 H182 L190 204 H130 Z" fill="url(#stand)"/>
+  <rect x="122" y="202" width="76" height="5" rx="2.5" fill="#b4b4b9"/>
+  <!-- Monitor -->
+  <rect x="20" y="8" width="280" height="162" rx="10" fill="url(#bezel)"/>
+  <rect x="28" y="16" width="264" height="134" rx="2" fill="url(#screen)"/>
+  <path d="M20 150 H300 V160 C300 165.5 295.5 170 290 170 H30 C24.5 170 20 165.5 20 160 Z" fill="url(#chin)"/>
+</svg>

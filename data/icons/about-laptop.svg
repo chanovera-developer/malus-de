@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <defs>
+    <linearGradient id="screen" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#4f8bc9"/>
+      <stop offset="1" stop-color="#6fb0ee"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2a2d"/>
+      <stop offset="1" stop-color="#151517"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e4e4e7"/>
+      <stop offset="0.45" stop-color="#b9b9be"/>
+      <stop offset="1" stop-color="#7d7d83"/>
+    </linearGradient>
+    <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#000" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="160" cy="186" rx="150" ry="7" fill="url(#shadow)"/>
+  <!-- Tapa -->
+  <rect x="44" y="10" width="232" height="160" rx="9" fill="url(#lid)"/>
+  <rect x="45.5" y="11.5" width="229" height="157" rx="8" fill="none" stroke="#5a5a60" stroke-width="1"/>
+  <rect x="53" y="19" width="214" height="142" rx="2" fill="url(#screen)"/>
+  <circle cx="160" cy="14.8" r="1.4" fill="#3c3c40"/>
+  <!-- Base -->
+  <path d="M14 170 H306 V174 C306 179 300 182 292 182 H28 C20 182 14 179 14 174 Z" fill="url(#base)"/>
+  <rect x="14" y="170" width="292" height="1.6" fill="#f2f2f4"/>
+  <path d="M136 170 H184 C184 173 181 174.5 178 174.5 H142 C139 174.5 136 173 136 170 Z" fill="#8e8e94"/>
+</svg>

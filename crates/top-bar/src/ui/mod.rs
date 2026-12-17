@@ -1,3 +1,4 @@
+pub mod about_this_computer;
 pub mod auto_tiling;
 pub mod branches_menu;
 pub mod cc_dnd;
