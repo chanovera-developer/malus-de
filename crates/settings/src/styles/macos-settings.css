@@ -2318,3 +2318,12 @@ textview.wifi-details-textview > text {
     padding: 3px 14px 3px 10px;
     min-height: 18px;
 }
+
+/* Nombre editable del modal de información de un dispositivo Bluetooth: gris como un valor. */
+entry.wifi-details-entry.bt-details-name-entry {
+    color: alpha(@window_fg_color, 0.55);
+}
+
+entry.wifi-details-entry.bt-details-name-entry:focus-within {
+    color: @window_fg_color;
+}

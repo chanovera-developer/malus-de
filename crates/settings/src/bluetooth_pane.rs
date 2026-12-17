@@ -1,12 +1,12 @@
 use crate::wifi_pane::{
-    detail_kv_row, make_help_circle_button, make_squircle_badge, make_squircle_button,
+    details_card, details_control_row, details_value_row, detail_kv_row, make_help_circle_button, make_squircle_badge, make_squircle_button,
     wrap_squircle_card, wrap_squircle_round_control, RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS,
     WIFI_CARD_SQUIRCLE_RADIUS,
 };
 use malus_de_common::i18n::{t, tf};
 use gtk4::prelude::*;
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, EventControllerMotion, Image, Label,
+    Align, ApplicationWindow, Box as GtkBox, Button, Entry, EventControllerMotion, Image, Label,
     Orientation, PolicyType, Popover, ScrolledWindow, Spinner,
 };
 use malus_de_common::mac_switch::MacSwitch as Switch;
@@ -970,76 +970,45 @@ fn show_bt_device_details_dialog(
         .modal(true)
         .resizable(false)
         .title(&dev.name)
-        .default_width(400)
+        .default_width(500)
         .build();
 
-    let vbox = GtkBox::builder()
+    let content = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
+        .spacing(10)
+        .margin_top(20)
+        .margin_bottom(20)
         .margin_start(20)
         .margin_end(20)
         .build();
 
-    let hdr = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .build();
-    let badge = make_squircle_badge(36, &dev.icon_name, 20, WIFI_BADGE_SQUIRCLE_RADIUS);
-    let hdr_text = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
+    // Nombre (alias de BlueZ), editable como en macOS: texto gris alineado a la derecha.
+    let name_entry = Entry::builder()
+        .text(&dev.name)
+        .css_classes(["wifi-details-entry", "bt-details-name-entry"])
+        .xalign(1.0)
         .hexpand(true)
-        .valign(Align::Center)
+        .has_frame(false)
         .build();
-    hdr_text.append(
+    let name_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(16)
+        .css_classes(["wifi-pref-row", "wifi-details-row"])
+        .build();
+    name_row.append(
         &Label::builder()
-            .label(&dev.name)
-            .css_classes(["card-section-title"])
+            .label(t("settings_bluetooth.field_name"))
+            .css_classes(["wifi-details-title"])
             .xalign(0.0)
             .build(),
     );
-    hdr_text.append(
-        &Label::builder()
-            .label(&format_my_device_subtitle(dev.connected, dev.battery))
-            .css_classes(["card-section-sub"])
-            .xalign(0.0)
-            .build(),
-    );
-    hdr.append(&badge);
-    hdr.append(&hdr_text);
-    vbox.append(&hdr);
+    name_row.append(&name_entry);
+    content.append(&details_card(&[name_row]));
 
-    let card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["wifi-card-compact", "wifi-header-section"])
-        .build();
-    card.append(&detail_kv_row(t("settings_bluetooth.field_type"), &dev.device_type_label));
-    card.append(&detail_kv_row(t("settings_bluetooth.field_address"), &dev.address));
-    card.append(&detail_kv_row(
-        t("settings_bluetooth.field_bonded"),
-        if dev.bonded {
-            t("settings_bluetooth.yes")
-        } else {
-            t("settings_bluetooth.no")
-        },
-    ));
-    if let Some(pct) = dev.battery {
-        card.append(&detail_kv_row(t("settings_bluetooth.field_battery"), &format!("{pct}%")));
-    }
-
-    let trust_row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .build();
-    let trust_lbl = Label::builder()
-        .label(t("settings_bluetooth.trusted_toggle"))
-        .css_classes(["card-section-sub"])
-        .xalign(0.0)
-        .hexpand(true)
-        .build();
+    // Tipo, dirección MAC, versión (si BlueZ la conoce) y reconexión automática (`Trusted`).
+    let (version_row, version_lbl) =
+        details_value_row(t("settings_bluetooth.field_version"), "");
+    version_row.set_visible(false);
     let trust_sw = Switch::builder()
         .active(dev.trusted)
         .css_classes(["macos-switch"])
@@ -1056,14 +1025,39 @@ fn show_bt_device_details_dialog(
         });
         glib::Propagation::Proceed
     });
-    trust_row.append(&trust_lbl);
-    trust_row.append(&*trust_sw);
-    card.append(&trust_row);
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    content.append(&details_card(&[
+        details_value_row(t("settings_bluetooth.field_device_type"), &dev.device_type_label).0,
+        details_value_row(t("settings_bluetooth.field_mac_address"), &dev.address).0,
+        version_row.clone(),
+        details_control_row(t("settings_bluetooth.auto_reconnect"), None, trust_sw.upcast_ref()),
+    ]));
 
+    // Alias y versión se leen aparte: la instantánea de la lista no los trae.
+    {
+        let path = dev.path.clone();
+        let original = dev.name.clone();
+        let (entry, row, lbl) = (name_entry.clone(), version_row.clone(), version_lbl.clone());
+        glib::spawn_future_local(async move {
+            let Ok(info) = malus_de_common::bluetooth::read_device_extra_info(&path).await else {
+                return;
+            };
+            if let Some(alias) = info.alias {
+                if entry.text() == original.as_str() {
+                    entry.set_text(&alias);
+                }
+            }
+            if let Some(ver) = info.version {
+                lbl.set_label(&ver);
+                row.set_visible(true);
+            }
+        });
+    }
+
+    // Pie: Olvidar…, Conectar/Desconectar (según el estado) y Listo.
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
+        .css_classes(["wifi-details-footer"])
         .build();
 
     let (forget_wrap, forget_btn) =
@@ -1097,56 +1091,98 @@ fn show_bt_device_details_dialog(
     });
     footer.append(&forget_wrap);
 
-    let spacer = GtkBox::builder().hexpand(true).build();
-    footer.append(&spacer);
-
-    let (toggle_wrap, toggle_btn) = make_squircle_button(
-        if dev.has_audio_profile_issue {
+    // (conectado, audio sin perfil): decide la acción y el texto del botón.
+    let link_state = Rc::new(Cell::new((dev.connected, dev.has_audio_profile_issue)));
+    let link_label = |(connected, audio_issue): (bool, bool)| {
+        if audio_issue {
             t("settings_bluetooth.reconnect_audio_button")
-        } else if dev.connected {
+        } else if connected {
             t("settings_bluetooth.disconnect_button")
         } else {
             t("settings_bluetooth.connect_button")
-        },
-        false,
-        None,
-    );
-    let d_t = dialog.clone();
+        }
+    };
+    let (toggle_wrap, toggle_btn) =
+        make_squircle_button(link_label(link_state.get()), false, None);
     let dev_t = dev.clone();
     let ban_t = banner.clone();
     let rel_t = trigger_reload.clone();
-    toggle_btn.connect_clicked(move |_| {
-        crate::close_attached_modal(&d_t);
+    let wrap_t = toggle_wrap.clone();
+    toggle_btn.connect_clicked(move |btn| {
+        let (connected, audio_issue) = link_state.get();
+        btn.set_sensitive(false);
+        wrap_t.set_sensitive(false);
         let d = dev_t.clone();
         let b = ban_t.clone();
         let r = rel_t.clone();
+        let (btn, wrap, state) = (btn.clone(), wrap_t.clone(), link_state.clone());
         glib::spawn_future_local(async move {
-            let res = if d.has_audio_profile_issue {
+            let res = if audio_issue {
                 reconnect_bt_audio_device(&d.path, &d.address).await
-            } else if d.connected {
+            } else if connected {
                 disconnect_bt_device(&d.path).await
             } else {
                 connect_bt_device(&d.path, &d.address, d.is_audio).await
             };
-            if let Err(err) = res {
-                b.set_label(&tf(
-                    "settings_bluetooth.device_error",
-                    &[("name", &d.name), ("err", &err)],
-                ));
-                b.set_visible(true);
-            } else {
-                b.set_visible(false);
+            match res {
+                Ok(()) => {
+                    let next = if audio_issue || !connected { (true, false) } else { (false, false) };
+                    state.set(next);
+                    btn.set_label(link_label(next));
+                    b.set_visible(false);
+                }
+                Err(err) => {
+                    b.set_label(&tf(
+                        "settings_bluetooth.device_error",
+                        &[("name", &d.name), ("err", &err)],
+                    ));
+                    b.set_visible(true);
+                }
             }
+            btn.set_sensitive(true);
+            wrap.set_sensitive(true);
             r(false);
         });
     });
     footer.append(&toggle_wrap);
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
-    let d_ok = dialog.clone();
-    ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_ok));
-    footer.append(&ok_wrap);
+    footer.append(&GtkBox::builder().hexpand(true).build());
 
+    let (done_wrap, done_btn) =
+        make_squircle_button(t("settings_bluetooth.done_button"), true, None);
+    done_wrap.set_width_request(64);
+    let d_ok = dialog.clone();
+    let entry_ok = name_entry.clone();
+    let path_ok = dev.path.clone();
+    let name_ok = dev.name.clone();
+    let ban_ok = banner.clone();
+    let rel_ok = trigger_reload.clone();
+    let apply_and_close = Rc::new(move || {
+        let new_name = entry_ok.text().trim().to_string();
+        crate::close_attached_modal(&d_ok);
+        if new_name.is_empty() || new_name == name_ok {
+            return;
+        }
+        let (p, n, b, r) = (path_ok.clone(), name_ok.clone(), ban_ok.clone(), rel_ok.clone());
+        glib::spawn_future_local(async move {
+            if let Err(err) = malus_de_common::bluetooth::set_device_alias(&p, &new_name).await {
+                b.set_label(&tf(
+                    "settings_bluetooth.rename_failed",
+                    &[("name", &n), ("err", &err)],
+                ));
+                b.set_visible(true);
+            }
+            r(false);
+        });
+    });
+    let apply_c = apply_and_close.clone();
+    done_btn.connect_clicked(move |_| apply_c());
+    name_entry.connect_activate(move |_| apply_and_close());
+    footer.append(&done_wrap);
+
+    let vbox = GtkBox::builder().orientation(Orientation::Vertical).build();
+    vbox.append(&content);
+    vbox.append(&GtkBox::builder().css_classes(["wifi-details-footer-sep"]).build());
     vbox.append(&footer);
     dialog.set_child(Some(&vbox));
     crate::present_attached_modal(&dialog, parent);

@@ -2761,7 +2761,7 @@ pub fn ipv4_prefix_to_mask(prefix: u8) -> String {
 }
 
 /// Fila de ajuste estilo macOS: título, subtítulo opcional y un control a la derecha.
-fn details_control_row(title: &str, subtitle: Option<&str>, control: &gtk4::Widget) -> GtkBox {
+pub(crate) fn details_control_row(title: &str, subtitle: Option<&str>, control: &gtk4::Widget) -> GtkBox {
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(16)
@@ -2799,7 +2799,7 @@ fn details_control_row(title: &str, subtitle: Option<&str>, control: &gtk4::Widg
 }
 
 /// Fila clave–valor del modal de Detalles (valor gris alineado a la derecha y seleccionable).
-fn details_value_row(title: &str, value: &str) -> (GtkBox, Label) {
+pub(crate) fn details_value_row(title: &str, value: &str) -> (GtkBox, Label) {
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(16)
@@ -2826,7 +2826,7 @@ fn details_value_row(title: &str, value: &str) -> (GtkBox, Label) {
 }
 
 /// Tarjeta squircle con filas separadas por una línea fina, como en Ajustes de macOS.
-fn details_card(rows: &[GtkBox]) -> Overlay {
+pub(crate) fn details_card(rows: &[GtkBox]) -> Overlay {
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(0)
