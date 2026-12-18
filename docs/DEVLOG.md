@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-17] — VPN L2TP: tipos de autenticación del usuario, selector de certificados, configuraciones y diálogos de respuesta
+
+El modal **L2TP sobre IPSec** se completa con lo que faltaba de macOS Tahoe: los cinco tipos de «Autenticación del usuario», la fila de certificado con «N seleccionados — Seleccionar…» y el aviso «No se encontró ningún certificado», y el selector **Configuración** con varias configuraciones por VPN. Los diálogos de respuesta (aviso, confirmación y petición de nombre) quedan como piezas reutilizables.
+
+### Cambios Clave
+- **Autenticación del usuario ([`vpn_l2tp.rs`](../crates/settings/src/vpn_l2tp.rs))**: Contraseña, RSA SecurID, Certificado, Kerberos y CryptoCard. NetworkManager-l2tp sólo admite contraseña o certificado, así que SecurID, Kerberos y CryptoCard se guardan como contraseña que se pide al conectar (`password-flags = 2`) y el tipo elegido se recuerda en las preferencias de la VPN.
+- **Certificados**: «Seleccionar…» busca `.p12`, `.pfx`, `.pem`, `.crt`, `.cer` y `.der` en `~/.local/share/malus-de/certificates`, `~/.cert` y `~/.certs`; sin ninguno muestra el aviso de macOS (con la carpeta donde copiarlos) y, si los hay, una lista para elegir uno. Cisco IPSec usa la misma fila.
+- **Configuraciones ([`vpn_prefs.rs`](../crates/common/src/vpn_prefs.rs), [`wifi_pane.rs`](../crates/settings/src/wifi_pane.rs))**: «Predeterminado», «Agregar configuración…», «Renombrar “…”…» y «Eliminar …» (desactivados en la predeterminada). Cada configuración guarda servidor, cuenta, autenticación y grupo; la activa va a NetworkManager, las demás a las preferencias y sus secretos al llavero. `MacSelect` admite opciones que cambian y entradas de acción tras un separador.
+- **Diálogos de respuesta ([`mac_dialogs.rs`](../crates/settings/src/mac_dialogs.rs))**: aviso con «OK» a todo lo ancho, confirmación con dos botones y «Crear configuración nueva con el siguiente nombre:», anclados encima del modal abierto.
+
+### Verificación
+- `cargo build --release` de `malus-de-settings`, `malus-de-top-bar` y `malus-de-ctl`: compilación limpia sin advertencias.
+- `cargo test --release`: `malus-de-common` **112 passed**; `malus-de-settings vpn` **11 passed**.
+- Prueba GTK temporal: el modal con dos configuraciones, el aviso, la petición de nombre y la lista de certificados se muestran sin avisos.
+- Limitación: Malus no tiene agente de secretos de NetworkManager, así que SecurID, Kerberos y CryptoCard sólo conectan por ahora con `nmcli connection up … --ask`.
+- Pendiente: revisión visual en sesión real.
+
+---
+
 ## [2026-12-17] — VPN: modales «L2TP sobre IPSec» y «Cisco IPSec» como en macOS, proxies por VPN y desconexión al cerrar la sesión
 
 **Ajustes > VPN** gana los modales de **L2TP sobre IPSec** y **Cisco IPSec** rehechos a partir de capturas de macOS Tahoe, para crear y editar perfiles reales de NetworkManager. Cada VPN guarda sus **proxies**, que la barra superior aplica al sistema mientras está conectada, y puede **desconectarse al cerrar la sesión**. El instalador añade los plugins necesarios. Detalle en el [ADR 0009](decisiones/0009-vpn-pendiente.md).

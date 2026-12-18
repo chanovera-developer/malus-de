@@ -14,7 +14,7 @@
   - Botón **`?`** circular centrado con popover de ayuda.
 
 - **Modal «L2TP sobre IPSec» (plugin `NetworkManager-l2tp`)**, como en macOS Tahoe:
-  - Configuración: nombre mostrado, servidor, cuenta, autenticación del usuario (contraseña o certificado), del equipo (secreto compartido o certificado) y nombre del grupo. «Crear» se activa con servidor, cuenta y la credencial del equipo.
+  - Configuración: nombre mostrado, selector de configuraciones (Agregar, Renombrar, Eliminar; las inactivas en las preferencias y sus secretos en el llavero), servidor, cuenta, autenticación del usuario (Contraseña, RSA SecurID, Certificado, Kerberos o CryptoCard; las tres de token se piden al conectar), del equipo (secreto compartido o certificado) y nombre del grupo. «Crear» se activa con servidor, cuenta y la credencial del equipo.
   - Pestañas **Opciones** (desconectarse al cambiar de cuenta o al cerrar la sesión, enviar todo el tráfico por la VPN = `never-default`, registro detallado = `debug`), **TCP/IP** («Usar PPP» o manual en IPv4; automático, sólo enlace local o desactivado en IPv6), **DNS** y **Proxies**.
   - Se guarda por D-Bus (`AddConnection` / `Update`) con los secretos en `vpn.secrets`; las claves de `vpn.data` que no gestiona el modal (IKE, ESP, MTU…) se conservan.
 - **Modal «Cisco IPSec» (plugin `NetworkManager-vpnc`)**, como en macOS Tahoe: nombre, servidor, cuenta y contraseña (Xauth); Autenticación con secreto compartido o certificado y nombre del grupo; pestañas **DNS** y **Proxies**.
@@ -29,6 +29,7 @@
 - Si falta un plugin, el modal muestra qué paquete se necesita y «Crear» queda desactivado.
 
 ## 3. Mejoras futuras
-1. **Multiusuario**: «Desconectarse al cambiar de cuenta de usuario» debe responder al cambio rápido de usuario cuando exista.
-2. **IKEv2**: modal propio como los de L2TP y Cisco (hoy usa el diálogo genérico).
-3. **VPN bajo demanda / apps VPN de terceros (Apple NEVPNManager)**: macOS permite extensiones de proveedor con reglas `OnDemand`. En Linux el equivalente queda mapeado a `connection.autoconnect` y a los plugins `NetworkManager-*`.
+1. **Agente de secretos de NetworkManager**: una hoja propia que pida la contraseña al conectar (RSA SecurID, Kerberos, CryptoCard en L2TP usan `password-flags = 2`).
+2. **Multiusuario**: «Desconectarse al cambiar de cuenta de usuario» debe responder al cambio rápido de usuario cuando exista.
+3. **IKEv2**: modal propio como los de L2TP y Cisco (hoy usa el diálogo genérico).
+4. **VPN bajo demanda / apps VPN de terceros (Apple NEVPNManager)**: macOS permite extensiones de proveedor con reglas `OnDemand`. En Linux el equivalente queda mapeado a `connection.autoconnect` y a los plugins `NetworkManager-*`.
