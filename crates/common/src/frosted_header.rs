@@ -503,7 +503,14 @@ mod imp {
                     .unwrap_or(0.0)
             };
             let header_h = visible_height(&self.header);
-            let footer_h = visible_height(&self.footer);
+            // `height()` excluye relleno, borde y márgenes CSS: con un pie con `padding` el filete
+            // y la banda de desenfoque caían a media barra. Se usa la altura asignada en
+            // `size_allocate`, que lo incluye todo.
+            let footer_h = if visible_height(&self.footer) > 0.0 {
+                self.last_footer_h.get() as f32
+            } else {
+                0.0
+            };
 
             let max_r = self.max_blur_radius.get();
             let strength = self.effect_strength.get().clamp(0.0, 1.0);

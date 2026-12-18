@@ -1473,10 +1473,12 @@ pub fn setup_isolated_session_environment() -> std::io::Result<PathBuf> {
 
     // 1.1. Configuración de portales para Malus DE (~/.config/malus-de/xdg-desktop-portal/portals.conf)
     // Dirigir Settings hacia xdg-desktop-portal-gtk para evitar contaminación desde el host GNOME.
+    // Abrir/Guardar va al backend propio (`malus-de-portal`, ADR 0016) y, si falta, a GTK.
     let portal_dir = malus_config_dir.join("xdg-desktop-portal");
     let _ = std::fs::create_dir_all(&portal_dir);
     let portal_content = r#"[preferred]
 default=gtk;
+org.freedesktop.impl.portal.FileChooser=malus;gtk;
 org.freedesktop.impl.portal.Settings=gtk;
 org.freedesktop.impl.portal.Secret=gnome-keyring;
 "#;

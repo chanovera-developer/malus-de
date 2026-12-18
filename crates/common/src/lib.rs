@@ -9,6 +9,7 @@ pub mod audio;
 pub mod bluetooth;
 pub mod config;
 pub mod crash;
+pub mod file_chooser;
 #[cfg(feature = "gtk-ui")]
 pub mod folder_icon;
 #[cfg(feature = "gtk-ui")]
