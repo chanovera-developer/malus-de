@@ -7,7 +7,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use tracing::{info, warn};
 
-use crate::services::dbusmenu::{DbusMenuCategory, DbusMenuItem, DbusMenuService};
+use crate::services::dbusmenu::{
+    ActiveWindowKeys, DbusMenuCategory, DbusMenuItem, DbusMenuService,
+};
 
 #[derive(Clone)]
 pub struct GlobalMenuHandles {
@@ -21,7 +23,7 @@ pub struct GlobalMenuHandles {
     pub quit_btn: Rc<RefCell<Option<Button>>>,
     pub menus_container: GtkBox,
     pub dbus_menu_service: Arc<DbusMenuService>,
-    pub current_active: Rc<RefCell<(Option<String>, Option<String>, Option<u64>)>>,
+    pub current_active: Rc<RefCell<(Option<String>, Option<String>, ActiveWindowKeys)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -677,7 +679,7 @@ pub fn create_global_menu_widget(dbus_menu_service: Arc<DbusMenuService>) -> Glo
         .build();
     container.append(&menus_container);
 
-    let current_active = Rc::new(RefCell::new((None, None, None)));
+    let current_active = Rc::new(RefCell::new((None, None, ActiveWindowKeys::default())));
 
     let handles = GlobalMenuHandles {
         container,
@@ -696,7 +698,7 @@ pub fn create_global_menu_widget(dbus_menu_service: Arc<DbusMenuService>) -> Glo
     populate_generic_app_menu(&handles, "Malus DE");
 
     // Inicializar con el menú por defecto
-    update_global_menu(&handles, None, None, None);
+    update_global_menu(&handles, None, None, ActiveWindowKeys::default());
 
     handles
 }
@@ -798,7 +800,7 @@ pub fn update_global_menu(
     handles: &GlobalMenuHandles,
     app_id: Option<&str>,
     title: Option<&str>,
-    window_id: Option<u64>,
+    window_id: ActiveWindowKeys,
 ) {
     // Actualizar estado activo en handles
     *handles.current_active.borrow_mut() =
@@ -807,7 +809,7 @@ pub fn update_global_menu(
     // Intentar buscar menú D-Bus registrado dinámico
     if let Some((service, path)) = handles.dbus_menu_service.find_menu(window_id, app_id) {
         info!(
-            "🔍 Menú D-Bus encontrado para {:?} (id={:?}): {}:{}",
+            "🔍 Menú D-Bus encontrado para {:?} ({:?}): {}:{}",
             app_id, window_id, service, path
         );
         let h_clone = handles.clone();
@@ -852,7 +854,7 @@ fn is_current_menu(
     handles: &GlobalMenuHandles,
     app_id: &Option<String>,
     title: &Option<String>,
-    window_id: Option<u64>,
+    window_id: ActiveWindowKeys,
     service: &str,
     path: &str,
 ) -> bool {

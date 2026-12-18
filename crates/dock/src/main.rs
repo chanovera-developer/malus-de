@@ -5302,6 +5302,7 @@ fn build_dock_ui(app: &Application) {
                     app_id,
                     title,
                     window_id,
+                    ..
                 } => {
                     ACTIVE_WINDOW_ID.with(|cell| cell.set(window_id));
                     let mut active_app = active_app_ipc.borrow_mut();

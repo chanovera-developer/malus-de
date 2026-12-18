@@ -329,10 +329,13 @@ fn build_ui(app: &Application) {
                 let cur = handles_for_reg.current_active.borrow();
                 (cur.0.clone(), cur.1.clone(), cur.2)
             };
-            let should_update = match window_id {
-                Some(wid) => (wid as u32) == reg.window_id,
-                None => true,
-            };
+            // Qt registra su menú poco después de mostrar la ventana: si el nuevo
+            // registro es el de la ventana activa, hay que pintarlo ya.
+            let should_update = window_id == Default::default()
+                || handles_for_reg
+                    .dbus_menu_service
+                    .find_menu(window_id, app_id.as_deref())
+                    .is_some_and(|(service, path)| service == reg.service && path == reg.path);
             if should_update {
                 info!(
                     "🔄 [TopBar] Actualizando menú dinámico tras registro D-Bus de ventana {}",
@@ -374,7 +377,14 @@ fn build_ui(app: &Application) {
                     app_id,
                     title,
                     window_id,
+                    pid,
+                    x11_window,
                 } => {
+                    let window_keys = crate::services::dbusmenu::ActiveWindowKeys {
+                        window_id,
+                        pid,
+                        x11_window,
+                    };
                     ui::control_center::close_control_center_if_not_editing();
                     active_app_ipc.set(app_id.as_ref().is_some_and(|id| !id.is_empty()));
                     if let Some(ref f) = *sync_slot_ipc.borrow() {
@@ -398,7 +408,7 @@ fn build_ui(app: &Application) {
                         &handles_clone,
                         app_id.as_deref(),
                         title.as_deref(),
-                        window_id,
+                        window_keys,
                     );
                     if ui::branches_menu::is_branches_app(app_id.as_deref(), title.as_deref()) {
                         ui::branches_menu::request_live_branches_state_sync();

@@ -221,6 +221,7 @@ fn main() -> Result<()> {
                                     app_id,
                                     title,
                                     window_id,
+                                    ..
                                 } => {
                                     {
                                         let mut g = active_state.lock().unwrap();

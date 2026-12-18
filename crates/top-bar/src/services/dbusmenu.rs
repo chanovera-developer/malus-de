@@ -1,5 +1,6 @@
 use anyhow::Result;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{info, warn};
@@ -11,6 +12,39 @@ pub struct RegisteredMenu {
     pub window_id: u32,
     pub service: String,
     pub path: String,
+    /// Proceso dueño de la conexión D-Bus que registró el menú.
+    pub pid: Option<u32>,
+    /// Orden de registro: entre varios menús del mismo proceso gana el último.
+    pub serial: u64,
+}
+
+/// Lo que el compositor dice de la ventana activa para encontrar su menú.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActiveWindowKeys {
+    /// Identificador de ventana del compositor.
+    pub window_id: Option<u64>,
+    pub pid: Option<u32>,
+    /// Identificador X11 si la ventana es de XWayland.
+    pub x11_window: Option<u32>,
+}
+
+impl RegisteredMenu {
+    /// Un menú de otro proceso no es de esta ventana aunque coincida el número.
+    fn belongs_to_pid(&self, pid: Option<u32>) -> bool {
+        match (self.pid, pid) {
+            (Some(ours), Some(theirs)) => ours == theirs,
+            _ => true,
+        }
+    }
+}
+
+static NEXT_SERIAL: AtomicU64 = AtomicU64::new(1);
+
+/// PID del dueño de un nombre de bus (único o conocido).
+async fn bus_name_pid(conn: &zbus::Connection, name: &str) -> Option<u32> {
+    let name = zbus::names::BusName::try_from(name).ok()?;
+    let proxy = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+    proxy.get_connection_unix_process_id(name).await.ok()
 }
 
 #[derive(Debug, Clone)]
@@ -46,22 +80,26 @@ impl AppMenuRegistrar {
         window_id: u32,
         menu_object_path: OwnedObjectPath,
         #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<()> {
         let sender = header
             .sender()
             .map(|s| s.as_str().to_string())
             .unwrap_or_default();
         let path = menu_object_path.as_str().to_string();
+        let pid = bus_name_pid(conn, &sender).await;
 
         info!(
-            "📥 [AppMenu.Registrar] Window {} registrado por servicio '{}' (path '{}')",
-            window_id, sender, path
+            "📥 [AppMenu.Registrar] Window {} registrado por servicio '{}' (path '{}', pid {:?})",
+            window_id, sender, path, pid
         );
 
         let reg = RegisteredMenu {
             window_id,
             service: sender.clone(),
             path,
+            pid,
+            serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
         };
 
         self.registrations_by_window
@@ -122,17 +160,21 @@ impl AppMenuRegistrar {
         window_id: u32,
         service: String,
         menu_object_path: OwnedObjectPath,
+        #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<()> {
         let path = menu_object_path.as_str().to_string();
+        let pid = bus_name_pid(conn, &service).await;
         info!(
-            "📥 [AppMenu.Registrar] WindowNick {} registrado con service '{}', path '{}'",
-            window_id, service, path
+            "📥 [AppMenu.Registrar] WindowNick {} registrado con service '{}', path '{}', pid {:?}",
+            window_id, service, path, pid
         );
 
         let reg = RegisteredMenu {
             window_id,
             service: service.clone(),
             path,
+            pid,
+            serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
         };
 
         self.registrations_by_window
@@ -213,25 +255,52 @@ impl DbusMenuService {
     /// Busca un menú D-Bus registrado asociado a la ventana o al app_id
     pub fn find_menu(
         &self,
-        window_id: Option<u64>,
+        keys: ActiveWindowKeys,
         app_id: Option<&str>,
     ) -> Option<(String, String)> {
-        // 1. Buscar por window_id (si la ventana lo registró directamente)
-        if let Some(wid) = window_id {
+        let found = |reg: &RegisteredMenu| Some((reg.service.clone(), reg.path.clone()));
+        {
             let by_win = self.registrations_by_window.lock().unwrap();
-            if let Some(reg) = by_win.get(&(wid as u32)) {
-                return Some((reg.service.clone(), reg.path.clone()));
+
+            // 1. Ventanas XWayland: registran su identificador X11 (apps Qt como VLC).
+            if let Some(reg) = keys
+                .x11_window
+                .and_then(|xid| by_win.get(&xid))
+                .filter(|reg| reg.belongs_to_pid(keys.pid))
+            {
+                return found(reg);
+            }
+
+            // 2. El identificador de ventana del compositor, si la app lo registró.
+            if let Some(reg) = keys
+                .window_id
+                .and_then(|wid| by_win.get(&(wid as u32)))
+                .filter(|reg| reg.belongs_to_pid(keys.pid))
+            {
+                return found(reg);
+            }
+
+            // 3. El proceso: Qt en Wayland registra un número propio desde una
+            //    conexión anónima, y solo el PID lo une a su ventana.
+            if let Some(pid) = keys.pid {
+                if let Some(reg) = by_win
+                    .values()
+                    .filter(|reg| reg.pid == Some(pid))
+                    .max_by_key(|reg| reg.serial)
+                {
+                    return found(reg);
+                }
             }
         }
 
-        // 2. Buscar por app_id cuando el publicador usa un nombre de servicio reconocible.
+        // 4. Buscar por app_id cuando el publicador usa un nombre de servicio reconocible.
         if let Some(id) = app_id {
             let id_normalized = normalize_app_id(id);
             let by_srv = self.registrations_by_service.lock().unwrap();
 
             for (srv, reg) in by_srv.iter() {
-                if normalize_app_id(srv) == id_normalized {
-                    return Some((reg.service.clone(), reg.path.clone()));
+                if normalize_app_id(srv) == id_normalized && reg.belongs_to_pid(keys.pid) {
+                    return found(reg);
                 }
             }
         }
@@ -570,6 +639,8 @@ mod tests {
             window_id: 1234,
             service: ":1.99".to_string(),
             path: path.as_str().to_string(),
+            pid: None,
+            serial: 0,
         };
 
         service
@@ -583,7 +654,13 @@ mod tests {
             .unwrap()
             .insert(":1.99".to_string(), reg);
 
-        let found = service.find_menu(Some(1234), Some("my-app"));
+        let found = service.find_menu(
+            ActiveWindowKeys {
+                window_id: Some(1234),
+                ..Default::default()
+            },
+            Some("my-app"),
+        );
         assert_eq!(found, Some((":1.99".to_string(), "/MenuBar/1".to_string())));
     }
 
@@ -594,6 +671,8 @@ mod tests {
             window_id: 1234,
             service: ":1.99".to_string(),
             path: "/MenuBar/1".to_string(),
+            pid: None,
+            serial: 0,
         };
         service
             .registrations_by_service
@@ -601,7 +680,7 @@ mod tests {
             .unwrap()
             .insert(reg.service.clone(), reg);
 
-        assert_eq!(service.find_menu(None, Some("code")), None);
+        assert_eq!(service.find_menu(ActiveWindowKeys::default(), Some("code")), None);
     }
 
     #[test]
@@ -611,6 +690,8 @@ mod tests {
             window_id: 1234,
             service: "org.example.Editor".to_string(),
             path: "/MenuBar/1".to_string(),
+            pid: None,
+            serial: 0,
         };
         service
             .registrations_by_service
@@ -619,8 +700,76 @@ mod tests {
             .insert(reg.service.clone(), reg);
 
         assert_eq!(
-            service.find_menu(None, Some("org.example.Editor.desktop")),
+            service.find_menu(ActiveWindowKeys::default(), Some("org.example.Editor.desktop")),
             Some(("org.example.Editor".to_string(), "/MenuBar/1".to_string()))
         );
+    }
+
+    fn register(service: &DbusMenuService, window_id: u32, srv: &str, pid: u32, serial: u64) {
+        let reg = RegisteredMenu {
+            window_id,
+            service: srv.to_string(),
+            path: format!("/MenuBar/{serial}"),
+            pid: Some(pid),
+            serial,
+        };
+        service
+            .registrations_by_window
+            .lock()
+            .unwrap()
+            .insert(window_id, reg.clone());
+        service
+            .registrations_by_service
+            .lock()
+            .unwrap()
+            .insert(srv.to_string(), reg);
+    }
+
+    #[test]
+    fn finds_menus_of_anonymous_connections_by_pid() {
+        let (service, _registrar) = DbusMenuService::new();
+        // Qt en Wayland: número de ventana propio y conexión anónima.
+        register(&service, 77, ":1.202", 4242, 1);
+        register(&service, 78, ":1.202", 4242, 2);
+
+        let keys = ActiveWindowKeys {
+            window_id: Some(5),
+            pid: Some(4242),
+            x11_window: None,
+        };
+        assert_eq!(
+            service.find_menu(keys, Some("vlc")),
+            Some((":1.202".to_string(), "/MenuBar/2".to_string()))
+        );
+    }
+
+    #[test]
+    fn prefers_the_x11_window_of_xwayland_apps() {
+        let (service, _registrar) = DbusMenuService::new();
+        register(&service, 6291464, ":1.202", 4242, 1);
+        register(&service, 6291500, ":1.202", 4242, 2);
+
+        let keys = ActiveWindowKeys {
+            window_id: Some(5),
+            pid: Some(4242),
+            x11_window: Some(6291464),
+        };
+        assert_eq!(
+            service.find_menu(keys, Some("vlc")),
+            Some((":1.202".to_string(), "/MenuBar/1".to_string()))
+        );
+    }
+
+    #[test]
+    fn ignores_a_window_id_registered_by_another_process() {
+        let (service, _registrar) = DbusMenuService::new();
+        register(&service, 5, ":1.300", 999, 1);
+
+        let keys = ActiveWindowKeys {
+            window_id: Some(5),
+            pid: Some(4242),
+            x11_window: None,
+        };
+        assert_eq!(service.find_menu(keys, Some("vlc")), None);
     }
 }

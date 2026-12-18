@@ -2843,11 +2843,21 @@ impl MalusState {
             (None, None)
         };
         let window_id = surface.and_then(|surf| self.window_ids.get(surf).copied());
+        let window = surface.and_then(|surf| self.window_for_surface(surf));
+        let pid = window
+            .as_ref()
+            .and_then(|w| self.window_client_pid(w))
+            .and_then(|pid| u32::try_from(pid).ok());
+        let x11_window = window
+            .as_ref()
+            .and_then(|w| w.x11_surface().map(|x11| x11.window_id()));
         self.ipc_broadcaster
             .broadcast(&IpcMessage::ActiveAppChanged {
                 app_id,
                 title,
                 window_id,
+                pid,
+                x11_window,
             });
     }
 

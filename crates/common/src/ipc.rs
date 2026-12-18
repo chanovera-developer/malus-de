@@ -132,6 +132,15 @@ pub enum IpcMessage {
         title: Option<String>,
         #[serde(default)]
         window_id: Option<u64>,
+        /// Proceso dueño de la ventana: con él la barra superior asocia los menús
+        /// que se registran en `com.canonical.AppMenu.Registrar` desde una conexión
+        /// D-Bus anónima (Qt).
+        #[serde(default)]
+        pid: Option<u32>,
+        /// Identificador X11 de la ventana si es de XWayland: es el que esas apps
+        /// pasan a `RegisterWindow`.
+        #[serde(default)]
+        x11_window: Option<u32>,
     },
     /// Notificación de lista de aplicaciones en ejecución (app_ids o títulos)
     RunningAppsChanged { running_apps: Vec<String> },
