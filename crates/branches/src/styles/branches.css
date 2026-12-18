@@ -4049,7 +4049,7 @@ button.branches-fc-location:hover:not(:disabled) {
     background-color: alpha(@window_fg_color, 0.08);
 }
 
-/* En la barra del panel expandido va dentro de una cápsula: 29 + 2 × 4 = 37 px. */
+/* En la barra del panel expandido va dentro de una cápsula (medidas en .branches-fc-toolbar). */
 button.branches-fc-location.branches-fc-location-toolbar,
 button.branches-fc-location.branches-fc-location-toolbar:hover,
 button.branches-fc-location.branches-fc-location-toolbar:active,
@@ -4062,6 +4062,37 @@ button.branches-fc-location.branches-fc-location-toolbar:focus-visible {
 
 button.branches-fc-location.branches-fc-location-toolbar:hover:not(:disabled) {
     background-color: alpha(@window_fg_color, 0.08);
+}
+
+/* Barra del panel Abrir/Guardar: cápsulas bajas de 28 px (22 + 2 × 3), con el contenido a la
+   altura de los botones del pie. El buscador usa el mismo alto (SEARCH_HEIGHT). */
+.branches-header-toolbar.branches-fc-toolbar {
+    min-height: 28px;
+}
+
+/* GlassPill añade .branches-toolbar-pill (mín. 29 px): aquí la cápsula mide 22 + 2 × 3. */
+.branches-fc-toolbar .branches-toolbar-pill.branches-nav-group {
+    min-height: 22px;
+    padding: 3px;
+}
+
+.branches-fc-toolbar button.branches-nav-btn {
+    min-height: 22px;
+    min-width: 28px;
+}
+
+.branches-fc-toolbar .branches-pill-divider {
+    min-height: 14px;
+}
+
+.branches-fc-toolbar button.branches-fc-location.branches-fc-location-toolbar,
+.branches-fc-toolbar button.branches-fc-location.branches-fc-location-toolbar:hover,
+.branches-fc-toolbar button.branches-fc-location.branches-fc-location-toolbar:active,
+.branches-fc-toolbar button.branches-fc-location.branches-fc-location-toolbar:focus,
+.branches-fc-toolbar button.branches-fc-location.branches-fc-location-toolbar:focus-visible {
+    min-height: 22px;
+    padding: 0px 4px 0px 8px;
+    border-radius: 11px;
 }
 
 .branches-fc-location-value {

@@ -27,7 +27,9 @@ pub const STANDALONE_APP_ID: &str = "dev.malus.Branches.Panel";
 
 const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 /// Buscador de la barra: mismo alto que las cápsulas de cristal.
-const SEARCH_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
+/// Alto de las cápsulas de la barra del panel: más bajas que las de Branches (37 px), con el
+/// contenido a 22 px como los botones del pie (`.branches-fc-toolbar` en el CSS).
+const SEARCH_HEIGHT: i32 = 28;
 /// Campo «Guardar como»: squircle de 28 px con el radio de los campos de texto de macOS.
 const NAME_FIELD_HEIGHT: i32 = 28;
 const NAME_FIELD_RADIUS: f64 = 9.0;
@@ -762,7 +764,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         view_buttons.push((mode.to_string(), btn));
     }
 
-    // Buscador como el de la ventana de Branches: cápsula squircle de 37 px.
+    // Buscador como el de la ventana de Branches, a la altura de las cápsulas del panel.
     let search = SearchEntry::builder()
         .placeholder_text(if es { "Buscar" } else { "Search" })
         .width_chars(1)
@@ -779,7 +781,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     let header_toolbar = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(7)
-        .css_classes(["branches-header-toolbar"])
+        .css_classes(["branches-header-toolbar", "branches-fc-toolbar"])
         .valign(Align::Center)
         .margin_start(SIDEBAR_WIDTH)
         .build();
@@ -791,7 +793,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         header_toolbar.append(&view_box);
         let lead = GtkBox::builder().hexpand(true).build();
         let trail = GtkBox::builder().hexpand(true).build();
-        // En la barra van en cápsulas de cristal como [< >] y las vistas (37 px de alto).
+        // En la barra van en cápsulas de cristal como [< >] y las vistas.
         let (loc_btn, loc_icon, loc_label) = location_button();
         loc_btn.set_width_request(220);
         loc_btn.add_css_class("branches-fc-location-toolbar");
