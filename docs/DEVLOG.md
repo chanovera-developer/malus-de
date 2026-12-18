@@ -4,6 +4,37 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Apps Qt en el panel Abrir/Guardar, menú global de Qt y barra del panel más baja
+
+Tres ajustes tras probar el panel con más apps. VLC (Qt) abría el diálogo de GTK y su menú no aparecía en la barra superior. Además, la barra de herramientas del panel pasa a cápsulas bajas.
+
+### Cambios Clave
+- **Apps Qt en el panel ([`malus-session`](../scripts/malus-session), [`malus-de-session`](../data/malus-de-session))**:
+  - Con `XDG_CURRENT_DESKTOP=Malus:GNOME`, Qt elegía su tema `gtk3`, que abre el diálogo de archivos de GTK sin pasar por el portal.
+  - La sesión exporta `QT_QPA_PLATFORMTHEME=xdgdesktopportal` y lo pasa a D-Bus y a systemd. Ese tema conserva el aspecto de `gtk3` y solo cambia el diálogo por el portal.
+- **Menú global de apps Qt ([`dbusmenu.rs`](../crates/top-bar/src/services/dbusmenu.rs), [`state.rs`](../crates/compositor/src/state.rs))**:
+  - VLC publicaba su menú en `com.canonical.AppMenu.Registrar`, pero desde una conexión D-Bus anónima y con un número de ventana que no era el del compositor. Ninguna de las dos vías de búsqueda lo encontraba.
+  - Es una app de XWayland, así que ese número era su identificador X11.
+  - `ActiveAppChanged` lleva ahora el `pid` y el `x11_window` de la ventana activa. Los dos campos son opcionales y compatibles con clientes viejos.
+  - El registrar guarda el PID de quien registra cada menú (`GetConnectionUnixProcessID`).
+  - `find_menu` busca en este orden: identificador X11, `window_id` del compositor, PID (gana el registro más reciente) y nombre de servicio. Rechaza un menú de otro proceso aunque coincida el número.
+  - Cuando un registro llega después de que la ventana ya tiene el foco, la barra lo pinta si es el de la ventana activa.
+- **Barra del panel ([`file_chooser.rs`](../crates/branches/src/file_chooser.rs), [`branches.css`](../crates/branches/src/styles/branches.css))**:
+  - Navegación, vistas, «Ubicación», ⌃ y buscador miden 28 px en lugar de 37, con el contenido a 22 px como los botones del pie.
+  - `GlassPill` añade `.branches-toolbar-pill`, con un mínimo de 29 px que dejaba las cápsulas en 35. La regla `.branches-fc-toolbar` lo baja solo dentro del panel. Branches no cambia.
+
+### Verificación
+- `cargo build --release --workspace`: compilación limpia sin advertencias.
+- `cargo test --release`:
+  - `malus-de-top-bar dbusmenu`: **8 passed**, 3 de ellas nuevas (conexión anónima por PID, preferencia X11 y rechazo de otro proceso).
+  - `malus-de-common ipc`: **16 passed**.
+  - `malus-de-compositor`: **153 passed**.
+- VLC con `QT_QPA_PLATFORMTHEME=xdgdesktopportal` abre el panel de Malus (probado por el usuario).
+- Con `busctl` y `session.log`: VLC exporta `/MenuBar/2` y se registra como la ventana X11 `6291464`. Falta probar el menú global en vivo tras reiniciar la sesión.
+- Barra medida con un volcado temporal de alturas, ya retirado: cápsulas y buscador de 28 px y barra de 44 px (antes 51).
+
+---
+
 ## [2026-12-18] — Panel Abrir/Guardar propio: hoja anclada a la app, portal de escritorio y diseño de macOS
 
 Malus tiene ya su propio **panel Abrir/Guardar**: Branches lo presenta como una **hoja** centrada sobre la ventana que lo pide, con el diseño de macOS. Llega a las apps de terceros por un **backend de xdg-desktop-portal** y a las de Malus directamente. Plan y estado en el [ADR 0016](decisiones/0016-file-chooser-pendiente.md).
