@@ -40,6 +40,8 @@ mod siri_pane;
 mod sound_pane;
 mod trackpad_pane;
 mod users_pane;
+mod vpn_cisco;
+mod vpn_l2tp;
 mod vpn_pane;
 mod wallet_pane;
 mod wallpaper_pane;

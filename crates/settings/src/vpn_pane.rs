@@ -70,6 +70,9 @@ pub struct VpnProfileEntry {
     pub connecting: bool,
     pub autoconnect: bool,
     pub remote_server: String,
+    /// Perfil L2TP sobre IPSec (se edita en su modal propio).
+    pub is_l2tp: bool,
+    pub is_cisco: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -225,6 +228,7 @@ fn populate_vpn_profiles_card(
     banner: &Label,
     trigger_reload: &Rc<dyn Fn()>,
 ) {
+    let installed_plugins = &snap.installed_plugins;
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }
@@ -351,8 +355,15 @@ fn populate_vpn_profiles_card(
         let prof_i = profile.clone();
         let ban_i = banner.clone();
         let rel_i = trigger_reload.clone();
+        let plugins_i = installed_plugins.clone();
         info_btn.connect_clicked(move |_| {
-            show_vpn_details_dialog(&win_i, &prof_i, &ban_i, &rel_i);
+            if prof_i.is_l2tp {
+                crate::vpn_l2tp::open_l2tp_dialog(&win_i, &prof_i.uuid, &plugins_i, &ban_i, &rel_i);
+            } else if prof_i.is_cisco {
+                crate::vpn_cisco::open_cisco_dialog(&win_i, &prof_i.uuid, &plugins_i, &ban_i, &rel_i);
+            } else {
+                show_vpn_details_dialog(&win_i, &prof_i, &ban_i, &rel_i);
+            }
         });
 
         row.append(&badge);
@@ -397,7 +408,26 @@ fn build_add_vpn_popover(
         btn.connect_clicked(move |_| {
             pop_c.popdown();
             let plugins = snap_c.borrow().installed_plugins.clone();
-            show_create_vpn_dialog(&win_c, proto, &plugins, &ban_c, &rel_c);
+            if proto == VpnProtocolKind::L2tpIpsec {
+                crate::vpn_l2tp::show_l2tp_dialog(
+                    &win_c,
+                    crate::vpn_l2tp::L2tpConfig::default(),
+                    crate::vpn_l2tp::VpnActiveIp::default(),
+                    &plugins,
+                    &ban_c,
+                    &rel_c,
+                );
+            } else if proto == VpnProtocolKind::CiscoIpsec {
+                crate::vpn_cisco::show_cisco_dialog(
+                    &win_c,
+                    crate::vpn_cisco::CiscoConfig::default(),
+                    &plugins,
+                    &ban_c,
+                    &rel_c,
+                );
+            } else {
+                show_create_vpn_dialog(&win_c, proto, &plugins, &ban_c, &rel_c);
+            }
         });
         menu_box.append(&wrap);
     }
@@ -480,7 +510,7 @@ fn build_vpn_help_popover() -> Popover {
     pop
 }
 
-fn attach_scrim(dialog: &gtk4::Window, parent: &ApplicationWindow) {
+pub(crate) fn attach_scrim(dialog: &gtk4::Window, parent: &ApplicationWindow) {
     crate::set_modal_scrim_visible(parent, true);
     let p1 = parent.clone();
     dialog.connect_close_request(move |_| {
@@ -909,7 +939,7 @@ fn prompt_import_vpn_file(
 // Backend NetworkManager (nmcli) y utilidades testables
 // ============================================================================
 
-fn run_nmcli(args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_nmcli(args: &[&str]) -> Result<String, String> {
     let out = Command::new("nmcli")
         .args(args)
         .output()
@@ -926,7 +956,7 @@ fn run_nmcli(args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn validate_vpn_field(label: &str, value: &str, allow_separators: bool) -> Result<(), String> {
+pub(crate) fn validate_vpn_field(label: &str, value: &str, allow_separators: bool) -> Result<(), String> {
     if value.chars().any(|c| c.is_control()) {
         return Err(tf("settings_vpn.err_field_control_chars", &[("label", label)]));
     }
@@ -1178,6 +1208,8 @@ pub(crate) fn parse_nmcli_vpn_connections(
             connecting,
             autoconnect,
             remote_server: String::new(),
+            is_l2tp: false,
+            is_cisco: false,
         });
     }
 
@@ -1194,6 +1226,8 @@ fn enrich_vpn_profile_metadata(profile: &mut VpnProfileEntry, detail_raw: &str) 
         if let Some((k, v)) = line.split_once(':') {
             if k == "vpn.service-type" {
                 profile.protocol_label = friendly_vpn_service_label(v.trim());
+                profile.is_l2tp = v.trim().to_lowercase().contains("l2tp");
+                profile.is_cisco = v.trim().to_lowercase().contains("vpnc");
             } else if k == "vpn.data" {
                 for kv in v.split(',') {
                     if let Some((dk, dv)) = kv.trim().split_once('=') {

@@ -1,4 +1,8 @@
 use gtk4::prelude::*;
+use malus_de_common::system_proxy::{
+    is_pac_url, is_proxy_host, parse_proxy_bypass, proxy_settings_from_gnome, proxy_settings_to_gnome,
+    read_proxy_secret, write_proxy_secret, GnomeProxy, ProxyServer, ProxySettings,
+};
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Entry, Image, Label, MenuButton,
     Orientation, Overlay, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner, StateFlags,
@@ -2656,7 +2660,7 @@ fn show_adapter_info_dialog(parent: &ApplicationWindow, snap: &WifiSnapshot) {
 }
 
 /// Ancho del modal de Detalles de una red Wi-Fi (px lógicos, medido de macOS Tahoe).
-const WIFI_DETAILS_WIDTH: i32 = 783;
+pub(crate) const WIFI_DETAILS_WIDTH: i32 = 783;
 /// Alto del modal de Detalles de una red Wi-Fi.
 const WIFI_DETAILS_HEIGHT: i32 = 425;
 /// Ancho de la barra lateral del modal de Detalles.
@@ -2871,7 +2875,7 @@ fn details_empty_page(text: &str) -> GtkBox {
     page
 }
 
-fn details_page_box() -> GtkBox {
+pub(crate) fn details_page_box() -> GtkBox {
     GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(10)
@@ -3351,11 +3355,11 @@ impl DetailsEditableList {
     }
 }
 
-fn is_ip_address(s: &str) -> bool {
+pub(crate) fn is_ip_address(s: &str) -> bool {
     s.parse::<std::net::IpAddr>().is_ok()
 }
 
-fn is_search_domain(s: &str) -> bool {
+pub(crate) fn is_search_domain(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 253
         && s.split('.').all(|label| {
@@ -3366,7 +3370,7 @@ fn is_search_domain(s: &str) -> bool {
 }
 
 /// Encabezado de sección del modal de Detalles (título en negrita y subtítulo opcional).
-fn details_section_header(title: &str, subtitle: Option<&str>) -> GtkBox {
+pub(crate) fn details_section_header(title: &str, subtitle: Option<&str>) -> GtkBox {
     let b = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
@@ -3625,268 +3629,7 @@ fn split_first_cidr(list: &str) -> (String, Option<u8>) {
 // ---------- Proxies ----------
 //
 // En macOS los proxies pertenecen al servicio Wi-Fi (no a cada red), así que se guardan en la
-// configuración de proxy del sistema (`org.gnome.system.proxy`), la que leen las apps GIO,
-// Chromium, Firefox («usar proxy del sistema») y libproxy. Ese esquema solo guarda credenciales
-// para HTTP; las de HTTPS y SOCKS van al llavero (Secret Service) mediante `secret-tool`.
-
-const PROXY_SCHEMA: &str = "org.gnome.system.proxy";
-const PROXY_SECRET_SERVICE: &str = "malus-de-proxy";
-/// Entrada de `ignore-hosts` que Chromium interpreta como «nombres de servidor sin punto».
-const PROXY_SIMPLE_HOSTS: &str = "<local>";
-
-/// Servidor proxy manual tal como se muestra en el modal.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct ProxyServer {
-    enabled: bool,
-    host: String,
-    port: i32,
-    auth: bool,
-    user: String,
-    password: String,
-}
-
-/// Ajustes de la página Proxies.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct ProxySettings {
-    auto_discovery: bool,
-    auto_config: bool,
-    pac_url: String,
-    http: ProxyServer,
-    https: ProxyServer,
-    socks: ProxyServer,
-    exclude_simple: bool,
-    bypass: Vec<String>,
-}
-
-/// Valores de `org.gnome.system.proxy` y sus subesquemas que usa el modal.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct GnomeProxy {
-    mode: String,
-    autoconfig_url: String,
-    ignore_hosts: Vec<String>,
-    http_host: String,
-    http_port: i32,
-    http_enabled: bool,
-    http_use_auth: bool,
-    http_user: String,
-    http_password: String,
-    https_host: String,
-    https_port: i32,
-    socks_host: String,
-    socks_port: i32,
-}
-
-impl GnomeProxy {
-    fn available() -> bool {
-        let Some(source) = gtk4::gio::SettingsSchemaSource::default() else {
-            return false;
-        };
-        ["", ".http", ".https", ".socks"]
-            .iter()
-            .all(|sub| source.lookup(&format!("{PROXY_SCHEMA}{sub}"), true).is_some())
-    }
-
-    fn read() -> Option<Self> {
-        if !Self::available() {
-            return None;
-        }
-        use gtk4::gio::Settings;
-        let root = Settings::new(PROXY_SCHEMA);
-        let http = Settings::new(&format!("{PROXY_SCHEMA}.http"));
-        let https = Settings::new(&format!("{PROXY_SCHEMA}.https"));
-        let socks = Settings::new(&format!("{PROXY_SCHEMA}.socks"));
-        Some(Self {
-            mode: root.string("mode").to_string(),
-            autoconfig_url: root.string("autoconfig-url").to_string(),
-            ignore_hosts: root.strv("ignore-hosts").iter().map(|s| s.to_string()).collect(),
-            http_host: http.string("host").to_string(),
-            http_port: http.int("port"),
-            http_enabled: http.boolean("enabled"),
-            http_use_auth: http.boolean("use-authentication"),
-            http_user: http.string("authentication-user").to_string(),
-            http_password: http.string("authentication-password").to_string(),
-            https_host: https.string("host").to_string(),
-            https_port: https.int("port"),
-            socks_host: socks.string("host").to_string(),
-            socks_port: socks.int("port"),
-        })
-    }
-
-    fn write(&self) -> Result<(), String> {
-        use gtk4::gio::Settings;
-        let root = Settings::new(PROXY_SCHEMA);
-        let http = Settings::new(&format!("{PROXY_SCHEMA}.http"));
-        let https = Settings::new(&format!("{PROXY_SCHEMA}.https"));
-        let socks = Settings::new(&format!("{PROXY_SCHEMA}.socks"));
-        // Los servidores primero y el modo al final: las apps reaccionan al cambio de modo.
-        for s in [&http, &https, &socks, &root] {
-            s.delay();
-        }
-        let hosts: Vec<&str> = self.ignore_hosts.iter().map(String::as_str).collect();
-        let results = [
-            http.set_string("host", &self.http_host),
-            http.set_int("port", self.http_port),
-            http.set_boolean("enabled", self.http_enabled),
-            http.set_boolean("use-authentication", self.http_use_auth),
-            http.set_string("authentication-user", &self.http_user),
-            http.set_string("authentication-password", &self.http_password),
-            https.set_string("host", &self.https_host),
-            https.set_int("port", self.https_port),
-            socks.set_string("host", &self.socks_host),
-            socks.set_int("port", self.socks_port),
-            root.set_boolean("use-same-proxy", false),
-            root.set_strv("ignore-hosts", hosts.as_slice()),
-            root.set_string("autoconfig-url", &self.autoconfig_url),
-            root.set_string("mode", &self.mode),
-        ];
-        let failed = results.iter().find_map(|r| r.as_ref().err().map(|e| e.to_string()));
-        if let Some(err) = failed {
-            for s in [&http, &https, &socks, &root] {
-                s.revert();
-            }
-            return Err(err);
-        }
-        for s in [&http, &https, &socks, &root] {
-            s.apply();
-        }
-        Settings::sync();
-        Ok(())
-    }
-}
-
-/// Interpreta la configuración del sistema como los interruptores de macOS.
-fn proxy_settings_from_gnome(g: &GnomeProxy) -> ProxySettings {
-    let manual = g.mode == "manual";
-    let auto = g.mode == "auto";
-    let server = |host: &str, port: i32| ProxyServer {
-        enabled: manual && !host.is_empty(),
-        host: host.to_string(),
-        port,
-        ..Default::default()
-    };
-    let mut http = server(&g.http_host, g.http_port);
-    http.auth = g.http_use_auth;
-    http.user = g.http_user.clone();
-    http.password = g.http_password.clone();
-    ProxySettings {
-        auto_discovery: auto && g.autoconfig_url.is_empty(),
-        auto_config: auto && !g.autoconfig_url.is_empty(),
-        pac_url: g.autoconfig_url.clone(),
-        http,
-        https: server(&g.https_host, g.https_port),
-        socks: server(&g.socks_host, g.socks_port),
-        exclude_simple: g.ignore_hosts.iter().any(|h| h == PROXY_SIMPLE_HOSTS),
-        bypass: g
-            .ignore_hosts
-            .iter()
-            .filter(|h| *h != PROXY_SIMPLE_HOSTS)
-            .cloned()
-            .collect(),
-    }
-}
-
-/// Lleva los interruptores a la configuración del sistema. GNOME tiene un solo modo: la
-/// configuración automática (PAC) gana a la detección (WPAD), y ambas a los proxies manuales.
-fn proxy_settings_to_gnome(s: &ProxySettings) -> GnomeProxy {
-    let any_manual = [&s.http, &s.https, &s.socks].iter().any(|p| p.enabled);
-    let mode = if s.auto_config || s.auto_discovery {
-        "auto"
-    } else if any_manual {
-        "manual"
-    } else {
-        "none"
-    };
-    let host = |p: &ProxyServer| if p.enabled { p.host.clone() } else { String::new() };
-    let mut ignore_hosts = s.bypass.clone();
-    if s.exclude_simple {
-        ignore_hosts.push(PROXY_SIMPLE_HOSTS.to_string());
-    }
-    GnomeProxy {
-        mode: mode.to_string(),
-        // Solo con la detección: la URL vacía es lo que hace que libproxy use WPAD.
-        autoconfig_url: if s.auto_discovery && !s.auto_config { String::new() } else { s.pac_url.clone() },
-        ignore_hosts,
-        http_host: host(&s.http),
-        http_port: s.http.port,
-        http_enabled: mode == "manual" && s.http.enabled,
-        http_use_auth: s.http.auth,
-        http_user: s.http.user.clone(),
-        http_password: s.http.password.clone(),
-        https_host: host(&s.https),
-        https_port: s.https.port,
-        socks_host: host(&s.socks),
-        socks_port: s.socks.port,
-    }
-}
-
-/// Lista de servidores y dominios excluidos: separados por comas, espacios o saltos de línea.
-fn parse_proxy_bypass(text: &str) -> Vec<String> {
-    text.split(|c: char| c == ',' || c.is_whitespace())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != PROXY_SIMPLE_HOSTS)
-        .map(String::from)
-        .collect()
-}
-
-fn is_proxy_host(host: &str) -> bool {
-    !host.is_empty() && !host.contains(char::is_whitespace) && !host.contains("://")
-}
-
-fn is_pac_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    !url.contains(char::is_whitespace)
-        && ["http://", "https://", "file://"]
-            .iter()
-            .any(|p| lower.starts_with(p) && lower.len() > p.len())
-}
-
-/// Credenciales de HTTPS o SOCKS guardadas en el llavero (`usuario\ncontraseña`).
-fn read_proxy_secret(protocol: &str) -> Option<(String, String)> {
-    let out = std::process::Command::new("secret-tool")
-        .args(["lookup", "service", PROXY_SECRET_SERVICE, "protocol", protocol])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout).to_string();
-    let (user, pass) = raw.split_once('\n')?;
-    Some((user.to_string(), pass.to_string()))
-}
-
-fn write_proxy_secret(protocol: &str, cred: Option<&(String, String)>) -> Result<(), String> {
-    use std::io::Write;
-    let mut cmd = std::process::Command::new("secret-tool");
-    match cred {
-        Some(_) => cmd.args([
-            "store",
-            "--label",
-            &format!("Malus DE proxy ({})", protocol.to_ascii_uppercase()),
-            "service",
-            PROXY_SECRET_SERVICE,
-            "protocol",
-            protocol,
-        ]),
-        None => cmd.args(["clear", "service", PROXY_SECRET_SERVICE, "protocol", protocol]),
-    };
-    let mut child = cmd
-        .stdin(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("secret-tool: {e}"))?;
-    if let (Some((user, pass)), Some(mut stdin)) = (cred, child.stdin.take()) {
-        stdin
-            .write_all(format!("{user}\n{pass}").as_bytes())
-            .map_err(|e| e.to_string())?;
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    // `clear` sin nada guardado también termina bien; cualquier otro fallo se informa.
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
-}
+// configuración de proxy del sistema (ver `malus_de_common::system_proxy`).
 
 /// Fila secundaria (sangrada) con un campo de texto alineado a la derecha.
 fn details_entry_row(title: &str, placeholder: &str, secret: bool) -> (GtkBox, Entry) {
@@ -4032,9 +3775,9 @@ impl ProxyServerUi {
     }
 }
 
-/// Página Proxies del modal de Detalles.
-struct WifiProxyPage {
-    page: GtkBox,
+/// Página Proxies del modal de Detalles (Wi-Fi y VPN).
+pub(crate) struct WifiProxyPage {
+    pub(crate) page: GtkBox,
     loaded: GnomeProxy,
     discovery: Switch,
     auto_config: Switch,
@@ -4051,6 +3794,16 @@ struct WifiProxyPage {
 impl WifiProxyPage {
     fn new(loaded: GnomeProxy) -> Rc<Self> {
         let s = proxy_settings_from_gnome(&loaded);
+        Self::build(&s, loaded, || [None, read_proxy_secret("https"), read_proxy_secret("socks")])
+    }
+
+    /// Página con los ajustes `s`; las credenciales de HTTP, HTTPS y SOCKS las da
+    /// `load_secrets` (en un hilo, porque leen el llavero). `None` en HTTP conserva las de `s`.
+    pub(crate) fn build(
+        s: &ProxySettings,
+        loaded: GnomeProxy,
+        load_secrets: impl FnOnce() -> [Option<(String, String)>; 3] + Send + 'static,
+    ) -> Rc<Self> {
         let page = details_page_box();
         let switch = |on: bool| Switch::builder().active(on).css_classes(["macos-switch"]).build();
 
@@ -4161,17 +3914,21 @@ impl WifiProxyPage {
         });
 
         // Las credenciales de HTTPS y SOCKS se leen del llavero sin bloquear la interfaz.
-        let (tx, rx) = async_channel::bounded::<[Option<(String, String)>; 2]>(1);
+        let (tx, rx) = async_channel::bounded::<[Option<(String, String)>; 3]>(1);
         std::thread::spawn(move || {
-            let _ = tx.send_blocking([read_proxy_secret("https"), read_proxy_secret("socks")]);
+            let _ = tx.send_blocking(load_secrets());
         });
         let weak = Rc::downgrade(&this);
         glib::spawn_future_local(async move {
             let Ok(found) = rx.recv().await else { return };
             let Some(this) = weak.upgrade() else { return };
-            this.https.set_credentials(found[0].as_ref());
-            this.socks.set_credentials(found[1].as_ref());
-            *this.secrets.borrow_mut() = found;
+            let [http, https, socks] = found;
+            if http.is_some() {
+                this.http.set_credentials(http.as_ref());
+            }
+            this.https.set_credentials(https.as_ref());
+            this.socks.set_credentials(socks.as_ref());
+            *this.secrets.borrow_mut() = [https, socks];
         });
         this
     }
@@ -4199,7 +3956,16 @@ impl WifiProxyPage {
         }
     }
 
-    fn validate(&self) -> bool {
+    /// Ajustes completos, con las credenciales de los tres proxies (los de una VPN se guardan
+    /// aparte del sistema y sus contraseñas van al llavero).
+    pub(crate) fn full_settings(&self) -> ProxySettings {
+        let mut s = self.settings();
+        s.https = self.https.value();
+        s.socks = self.socks.value();
+        s
+    }
+
+    pub(crate) fn validate(&self) -> bool {
         let mut ok = true;
         if self.auto_config.is_active() && !is_pac_url(self.pac_url.text().trim()) {
             self.pac_url.add_css_class("error");
@@ -4874,6 +4640,119 @@ impl WifiTcpIpPage {
     }
 }
 
+/// Barra lateral, contenido desplazable y pie de un modal de Detalles con pestañas (Wi-Fi y
+/// VPN), con el fondo de la barra lateral recortado a la forma squircle del modal. Devuelve la
+/// raíz y los botones de la barra lateral (para saltar a una pestaña con un error).
+pub(crate) fn details_modal_layout(
+    nav_items: &[(gtk4::Widget, &str)],
+    stack: &gtk4::Stack,
+    footer: &GtkBox,
+) -> (Overlay, Rc<RefCell<Vec<(DrawingArea, Button)>>>) {
+    let selected = Rc::new(Cell::new(0usize));
+    let sidebar = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .width_request(WIFI_DETAILS_SIDEBAR_WIDTH)
+        .hexpand(false)
+        .valign(Align::Start)
+        .css_classes(["wifi-details-sidebar"])
+        .build();
+
+    let nav_areas: Rc<RefCell<Vec<(DrawingArea, Button)>>> = Rc::new(RefCell::new(Vec::new()));
+    for (i, (child, name)) in nav_items.iter().enumerate() {
+        let radius = if i == 0 { WIFI_CARD_SQUIRCLE_RADIUS } else { 15.0 };
+        let (wrap, btn, bg) = details_sidebar_item(child, radius, i, &selected);
+        if i == 0 {
+            btn.add_css_class("selected");
+        }
+        sidebar.append(&wrap);
+        nav_areas.borrow_mut().push((bg, btn.clone()));
+        let name = name.to_string();
+        let sel = selected.clone();
+        let stack_c = stack.clone();
+        let areas = nav_areas.clone();
+        btn.connect_clicked(move |_| {
+            sel.set(i);
+            stack_c.set_visible_child_name(&name);
+            for (j, (area, b)) in areas.borrow().iter().enumerate() {
+                if j == i {
+                    b.add_css_class("selected");
+                } else {
+                    b.remove_css_class("selected");
+                }
+                area.queue_draw();
+            }
+        });
+    }
+
+    // ---------- Contenido + pie ----------
+    let content_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .vexpand(true)
+        .hexpand(true)
+        .child(stack)
+        .build();
+
+    let right = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .hexpand(true)
+        .build();
+    right.append(&content_scroll);
+    right.append(&GtkBox::builder().css_classes(["wifi-details-footer-sep"]).build());
+    right.append(footer);
+
+    let columns = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .height_request(WIFI_DETAILS_HEIGHT)
+        .build();
+    columns.append(&sidebar);
+    columns.append(&right);
+
+    // Fondo de la barra lateral recortado a la forma squircle del modal.
+    let sidebar_bg = DrawingArea::new();
+    sidebar_bg.set_can_target(false);
+    sidebar_bg.set_draw_func(|_, cr, w, h| {
+        if w <= 2 || h <= 2 {
+            return;
+        }
+        let dark = libadwaita::StyleManager::default().is_dark();
+        let radius = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
+        let sw = WIFI_DETAILS_SIDEBAR_WIDTH as f64;
+        let _ = cr.save();
+        cr.translate(0.5, 0.5);
+        crate::squircle_path(cr, w as f64 - 1.0, h as f64 - 1.0, radius);
+        cr.clip();
+        cr.rectangle(-1.0, -1.0, sw + 1.0, h as f64 + 2.0);
+        if dark {
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.045);
+        } else {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
+        }
+        let _ = cr.fill();
+        let _ = cr.restore();
+        cr.rectangle(sw - 1.0, 0.0, 1.0, h as f64);
+        if dark {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.45);
+        } else {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.09);
+        }
+        let _ = cr.fill();
+    });
+    let sb_weak = sidebar_bg.downgrade();
+    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
+        if let Some(a) = sb_weak.upgrade() {
+            a.queue_draw();
+        }
+    });
+    let root = Overlay::new();
+    root.set_child(Some(&sidebar_bg));
+    root.add_overlay(&columns);
+    root.set_measure_overlay(&columns, true);
+
+    (root, nav_areas)
+}
+
 fn show_network_details_dialog(
     parent: &ApplicationWindow,
     snap: &WifiSnapshot,
@@ -4900,20 +4779,10 @@ fn show_network_details_dialog(
         .build();
 
     // ---------- Barra lateral ----------
-    let selected = Rc::new(Cell::new(0usize));
     let stack = gtk4::Stack::builder()
         .transition_type(gtk4::StackTransitionType::None)
         .hhomogeneous(true)
         .vhomogeneous(false)
-        .build();
-
-    let sidebar = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .width_request(WIFI_DETAILS_SIDEBAR_WIDTH)
-        .hexpand(false)
-        .valign(Align::Start)
-        .css_classes(["wifi-details-sidebar"])
         .build();
 
     let header_row = GtkBox::builder()
@@ -4976,33 +4845,6 @@ fn show_network_details_dialog(
             .xalign(0.0)
             .build();
         nav_items.push((lbl.upcast(), name));
-    }
-
-    let nav_areas: Rc<RefCell<Vec<(DrawingArea, Button)>>> = Rc::new(RefCell::new(Vec::new()));
-    for (i, (child, name)) in nav_items.iter().enumerate() {
-        let radius = if i == 0 { WIFI_CARD_SQUIRCLE_RADIUS } else { 15.0 };
-        let (wrap, btn, bg) = details_sidebar_item(child, radius, i, &selected);
-        if i == 0 {
-            btn.add_css_class("selected");
-        }
-        sidebar.append(&wrap);
-        nav_areas.borrow_mut().push((bg, btn.clone()));
-        let name = name.to_string();
-        let sel = selected.clone();
-        let stack_c = stack.clone();
-        let areas = nav_areas.clone();
-        btn.connect_clicked(move |_| {
-            sel.set(i);
-            stack_c.set_visible_child_name(&name);
-            for (j, (area, b)) in areas.borrow().iter().enumerate() {
-                if j == i {
-                    b.add_css_class("selected");
-                } else {
-                    b.remove_css_class("selected");
-                }
-                area.queue_draw();
-            }
-        });
     }
 
     // ---------- Página principal (la red) ----------
@@ -5213,15 +5055,7 @@ fn show_network_details_dialog(
     let hw = WifiHardwarePage::new(&factory_mac);
     stack.add_named(&hw.page, Some("hardware"));
 
-    // ---------- Contenido + pie ----------
-    let content_scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(PolicyType::Never)
-        .vscrollbar_policy(PolicyType::Automatic)
-        .vexpand(true)
-        .hexpand(true)
-        .child(&stack)
-        .build();
-
+    // ---------- Pie ----------
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
@@ -5248,61 +5082,7 @@ fn show_network_details_dialog(
     footer.append(&cancel_wrap);
     footer.append(&ok_wrap);
 
-    let right = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .hexpand(true)
-        .build();
-    right.append(&content_scroll);
-    right.append(&GtkBox::builder().css_classes(["wifi-details-footer-sep"]).build());
-    right.append(&footer);
-
-    let columns = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .height_request(WIFI_DETAILS_HEIGHT)
-        .build();
-    columns.append(&sidebar);
-    columns.append(&right);
-
-    // Fondo de la barra lateral recortado a la forma squircle del modal.
-    let sidebar_bg = DrawingArea::new();
-    sidebar_bg.set_can_target(false);
-    sidebar_bg.set_draw_func(|_, cr, w, h| {
-        if w <= 2 || h <= 2 {
-            return;
-        }
-        let dark = libadwaita::StyleManager::default().is_dark();
-        let radius = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
-        let sw = WIFI_DETAILS_SIDEBAR_WIDTH as f64;
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        crate::squircle_path(cr, w as f64 - 1.0, h as f64 - 1.0, radius);
-        cr.clip();
-        cr.rectangle(-1.0, -1.0, sw + 1.0, h as f64 + 2.0);
-        if dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.045);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
-        }
-        let _ = cr.fill();
-        let _ = cr.restore();
-        cr.rectangle(sw - 1.0, 0.0, 1.0, h as f64);
-        if dark {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.45);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.09);
-        }
-        let _ = cr.fill();
-    });
-    let sb_weak = sidebar_bg.downgrade();
-    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(a) = sb_weak.upgrade() {
-            a.queue_draw();
-        }
-    });
-    let root = Overlay::new();
-    root.set_child(Some(&sidebar_bg));
-    root.add_overlay(&columns);
-    root.set_measure_overlay(&columns, true);
+    let (root, nav_areas) = details_modal_layout(&nav_items, &stack, &footer);
 
     // ---------- Valores actuales del perfil (NetworkManager) ----------
     let loaded: Rc<RefCell<Option<WifiConnectionSettings>>> = Rc::new(RefCell::new(None));
@@ -6455,63 +6235,6 @@ no:Red\\:ConDosPuntos:11\\:22\\:33\\:44\\:55\\:66:Infra:6:2437 MHz:130 Mbit/s:45
         assert_eq!(det.ip4_gateway, "192.168.1.1");
     }
 
-    #[test]
-    fn proxy_settings_round_trip_with_gnome_modes() {
-        let gnome = GnomeProxy {
-            mode: "manual".into(),
-            ignore_hosts: vec!["*.local".into(), "169.254/16".into(), "<local>".into()],
-            http_host: "proxy.lan".into(),
-            http_port: 3128,
-            http_enabled: true,
-            http_use_auth: true,
-            http_user: "ana".into(),
-            http_password: "x".into(),
-            https_port: 443,
-            socks_host: "socks.lan".into(),
-            socks_port: 1080,
-            ..Default::default()
-        };
-        let s = proxy_settings_from_gnome(&gnome);
-        assert!(s.http.enabled && s.http.auth && s.socks.enabled);
-        assert!(!s.https.enabled && !s.auto_config && !s.auto_discovery);
-        assert!(s.exclude_simple);
-        assert_eq!(s.bypass, vec!["*.local", "169.254/16"]);
-        assert_eq!(proxy_settings_to_gnome(&s), gnome);
-
-        // WPAD: modo automático con la URL vacía, aunque haya una URL escrita.
-        let mut wpad = s.clone();
-        wpad.auto_discovery = true;
-        wpad.pac_url = "http://wpad/x.pac".into();
-        let g = proxy_settings_to_gnome(&wpad);
-        assert_eq!((g.mode.as_str(), g.autoconfig_url.as_str()), ("auto", ""));
-        assert!(!g.http_enabled);
-
-        // PAC gana a la detección.
-        let mut pac = wpad.clone();
-        pac.auto_config = true;
-        let g = proxy_settings_to_gnome(&pac);
-        assert_eq!((g.mode.as_str(), g.autoconfig_url.as_str()), ("auto", "http://wpad/x.pac"));
-        let back = proxy_settings_from_gnome(&g);
-        assert!(back.auto_config && !back.auto_discovery && !back.http.enabled);
-
-        // Todo apagado: sin proxy y sin servidores.
-        let off = ProxySettings::default();
-        let g = proxy_settings_to_gnome(&off);
-        assert_eq!(g.mode, "none");
-        assert!(g.http_host.is_empty() && g.ignore_hosts.is_empty());
-    }
-
-    #[test]
-    fn proxy_bypass_and_validators() {
-        assert_eq!(
-            parse_proxy_bypass("*.local, 169.254/16\nlocalhost,,<local>"),
-            vec!["*.local", "169.254/16", "localhost"]
-        );
-        assert!(is_proxy_host("proxy.example.com") && is_proxy_host("10.0.0.1"));
-        assert!(!is_proxy_host("") && !is_proxy_host("http://proxy") && !is_proxy_host("a b"));
-        assert!(is_pac_url("http://wpad/proxy.pac") && is_pac_url("FILE:///etc/p.pac"));
-        assert!(!is_pac_url("wpad/proxy.pac") && !is_pac_url("https://") && !is_pac_url("http://a b"));
-    }
 
     #[test]
     fn hardware_mac_and_mtu() {
