@@ -150,6 +150,7 @@ mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings" "$XDG_CONFIG_HOME/gtk-3.0" "$XDG_C
 cat << 'EOF' > "$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
 [preferred]
 default=gtk;
+org.freedesktop.impl.portal.FileChooser=malus;gtk;
 org.freedesktop.impl.portal.Settings=gtk;
 org.freedesktop.impl.portal.Secret=gnome-keyring;
 EOF

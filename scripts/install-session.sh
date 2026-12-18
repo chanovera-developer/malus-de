@@ -61,6 +61,7 @@ BINARIES=(
     "malus-de-ctl"
     "malus-de-settings"
     "malus-de-branches"
+    "malus-de-portal"
     "malus-de-crash-reporter"
 )
 
@@ -272,6 +273,17 @@ done
 echo "   ✔ /etc/xdg/xdg-desktop-portal/malus-portals.conf"
 echo "   ✔ /usr/share/xdg-desktop-portal/malus-portals.conf"
 
+# Backend de portal propio (panel Abrir/Guardar como hoja, ADR 0016). xdg-desktop-portal sólo
+# busca los `.portal` en /usr/share; el servicio D-Bus puede ir en /usr/local/share.
+mkdir -p /usr/share/xdg-desktop-portal/portals /usr/local/share/dbus-1/services
+cp -f "$PROJECT_DIR/data/malus.portal" /usr/share/xdg-desktop-portal/portals/malus.portal
+cp -f "$PROJECT_DIR/data/org.freedesktop.impl.portal.desktop.malus.service" \
+    /usr/local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.malus.service
+chmod 644 /usr/share/xdg-desktop-portal/portals/malus.portal \
+    /usr/local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.malus.service
+echo "   ✔ /usr/share/xdg-desktop-portal/portals/malus.portal"
+echo "   ✔ /usr/local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.malus.service"
+
 # Asegurar que XWayland esté instalado (solo como respaldo para apps sin soporte nativo de Wayland)
 if ! command -v Xwayland >/dev/null 2>&1; then
     echo "🪟 Instalando servidor XWayland..."
@@ -331,7 +343,8 @@ if ! command -v gnome-keyring-daemon >/dev/null 2>&1; then
     fi
 fi
 
-# Instalar políticas globales para soporte nativo de userChrome.css en Firefox
+# Instalar políticas globales para soporte nativo de userChrome.css en Firefox y para que
+# Abrir/Guardar pase por el portal (la hoja de Malus, ADR 0016)
 echo "🦊 Instalando políticas de distribución para Mozilla Firefox..."
 mkdir -p /etc/firefox/policies
 cat << 'EOF' > /etc/firefox/policies/policies.json
@@ -340,6 +353,10 @@ cat << 'EOF' > /etc/firefox/policies/policies.json
     "Preferences": {
       "toolkit.legacyUserProfileCustomizations.stylesheets": {
         "Value": true,
+        "Status": "default"
+      },
+      "widget.use-xdg-desktop-portal.file-picker": {
+        "Value": 1,
         "Status": "default"
       }
     }

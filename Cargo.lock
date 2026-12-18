@@ -2124,6 +2124,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-portal"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-process",
+ "futures-lite",
+ "libc",
+ "malus-de-common",
+ "serde",
+ "serde_json",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "malus-de-render"
 version = "0.1.0"
 dependencies = [
