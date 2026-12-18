@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-11-19  
 **Referencia visual:** `assets/screenshots/VPN.png`  
-**Módulo afectado:** `crates/settings/src/vpn_pane.rs`
+**Módulos afectados:** `crates/settings/src/vpn_pane.rs`, `vpn_l2tp.rs`, `vpn_cisco.rs`; `crates/common/src/vpn_prefs.rs`, `system_proxy.rs`; `crates/top-bar/src/services/vpn_proxy.rs`; `crates/ctl`
 
 ---
 
@@ -13,10 +13,22 @@
   - Menú inferior derecho **`+ ⌄`** transparente (estilo unificado del compositor) con las 3 entradas de referencia (`L2TP sobre IPSec...`, `Cisco IPSec...`, `IKEv2...`) además de importación directa de archivos `.ovpn` (OpenVPN) y `.conf` (WireGuard) vía `nmcli connection import`.
   - Botón **`?`** circular centrado con popover de ayuda.
 
-## 2. Adaptaciones pendientes / dependencias de plugins en Fedora
-1. **L2TP sobre IPSec (`l2tp`) y Cisco IPSec (`vpnc`)**:
-   - **Estado del sistema:** El sistema base trae instalados `NetworkManager-libreswan` (**IKEv2**), `NetworkManager-openvpn` (**OpenVPN**), `NetworkManager-openconnect` y soporte kernel para **WireGuard**, pero no `NetworkManager-l2tp` ni `NetworkManager-vpnc`.
-   - **Comportamiento actual:** La UI detecta dinámicamente los descriptores `/usr/lib*/NetworkManager/VPN/nm-*-service.name`. Para **IKEv2**, **OpenVPN** y **WireGuard** la creación/importación funciona de extremo a extremo; para **L2TP sobre IPSec** y **Cisco IPSec**, si falta el plugin, el diálogo informa qué paquete (`NetworkManager-l2tp` / `NetworkManager-vpnc`) requiere antes de activar el botón **Crear**.
-2. **VPN bajo demanda / App VPN de terceros (Apple NEVPNManager)**:
-   - macOS permite extensiones de proveedor VPN de App Store con reglas `OnDemand`. En Linux el equivalente actual queda mapeado a `connection.autoconnect` en NetworkManager y perfiles `NetworkManager-*`.
+- **Modal «L2TP sobre IPSec» (plugin `NetworkManager-l2tp`)**, como en macOS Tahoe:
+  - Configuración: nombre mostrado, servidor, cuenta, autenticación del usuario (contraseña o certificado), del equipo (secreto compartido o certificado) y nombre del grupo. «Crear» se activa con servidor, cuenta y la credencial del equipo.
+  - Pestañas **Opciones** (desconectarse al cambiar de cuenta o al cerrar la sesión, enviar todo el tráfico por la VPN = `never-default`, registro detallado = `debug`), **TCP/IP** («Usar PPP» o manual en IPv4; automático, sólo enlace local o desactivado en IPv6), **DNS** y **Proxies**.
+  - Se guarda por D-Bus (`AddConnection` / `Update`) con los secretos en `vpn.secrets`; las claves de `vpn.data` que no gestiona el modal (IKE, ESP, MTU…) se conservan.
+- **Modal «Cisco IPSec» (plugin `NetworkManager-vpnc`)**, como en macOS Tahoe: nombre, servidor, cuenta y contraseña (Xauth); Autenticación con secreto compartido o certificado y nombre del grupo; pestañas **DNS** y **Proxies**.
+  - «Certificado» usa el modo híbrido de vpnc (`IKE Authmode = hybrid` y `CA-File`): vpnc no admite certificado del usuario, así que se elige el certificado de la CA del servidor.
+- **Lo que NetworkManager no guarda** va a `~/.config/malus-de/vpn-settings.toml` (`vpn_prefs`, permisos `0600`), por UUID:
+  - **Proxies de la VPN**: la barra superior vigila `ActiveConnections` de NetworkManager y el archivo de preferencias; al conectar aplica los proxies de la VPN a `org.gnome.system.proxy` (credenciales en el llavero) tras guardar los anteriores en `vpn-proxy-backup.toml`, y los restaura al desconectar.
+  - **Desconectar al salir**: el script de sesión ejecuta `malus-de-ctl vpn session-end` al cerrar la sesión. «Cambiar de cuenta de usuario» equivale por ahora a cerrar la sesión.
+- Las piezas comunes (ventana, barra lateral, DNS, Proxies, pie y guardado) se comparten entre ambos modales; Proxies reutiliza la página de Wi-Fi.
 
+## 2. Dependencias de plugins
+- `automate-install.sh` instala `NetworkManager-l2tp`, `go-l2tp` (Fedora 45 ya no trae `xl2tpd`), `libreswan`, `kernel-modules-extra` y `NetworkManager-vpnc` en Fedora, y sus equivalentes en Arch y Debian. Además quita el bloqueo de los módulos `l2tp_netlink` y `l2tp_ppp` y activa `ikev1-policy=accept` en `/etc/ipsec.conf` (libreswan ≥ 5).
+- Si falta un plugin, el modal muestra qué paquete se necesita y «Crear» queda desactivado.
+
+## 3. Mejoras futuras
+1. **Multiusuario**: «Desconectarse al cambiar de cuenta de usuario» debe responder al cambio rápido de usuario cuando exista.
+2. **IKEv2**: modal propio como los de L2TP y Cisco (hoy usa el diálogo genérico).
+3. **VPN bajo demanda / apps VPN de terceros (Apple NEVPNManager)**: macOS permite extensiones de proveedor con reglas `OnDemand`. En Linux el equivalente queda mapeado a `connection.autoconnect` y a los plugins `NetworkManager-*`.

@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-17] — VPN: modales «L2TP sobre IPSec» y «Cisco IPSec» como en macOS, proxies por VPN y desconexión al cerrar la sesión
+
+**Ajustes > VPN** gana los modales de **L2TP sobre IPSec** y **Cisco IPSec** rehechos a partir de capturas de macOS Tahoe, para crear y editar perfiles reales de NetworkManager. Cada VPN guarda sus **proxies**, que la barra superior aplica al sistema mientras está conectada, y puede **desconectarse al cerrar la sesión**. El instalador añade los plugins necesarios. Detalle en el [ADR 0009](decisiones/0009-vpn-pendiente.md).
+
+### Cambios Clave
+- **Modal L2TP ([`vpn_l2tp.rs`](../crates/settings/src/vpn_l2tp.rs))**: configuración (servidor, cuenta, autenticación del usuario y del equipo con contraseña, secreto compartido o certificado, nombre del grupo) y pestañas Opciones, TCP/IP, DNS y Proxies. Se guarda por D-Bus con los secretos en `vpn.secrets` y conserva las claves de `vpn.data` que no gestiona. La (i) de un perfil L2TP existente abre el mismo modal con «OK» y «Eliminar configuración…».
+- **Modal Cisco IPSec ([`vpn_cisco.rs`](../crates/settings/src/vpn_cisco.rs))**: nombre, servidor, cuenta y contraseña; Autenticación con secreto compartido o certificado (modo híbrido de vpnc con la CA del servidor) y nombre del grupo; pestañas DNS y Proxies. Comparte con L2TP la ventana, la barra lateral, DNS, Proxies, el pie y el guardado.
+- **Proxies y preferencias por VPN ([`system_proxy.rs`](../crates/common/src/system_proxy.rs), [`vpn_prefs.rs`](../crates/common/src/vpn_prefs.rs), [`vpn_proxy.rs`](../crates/top-bar/src/services/vpn_proxy.rs), [`wifi_pane.rs`](../crates/settings/src/wifi_pane.rs))**: el código de proxies de Wi-Fi pasa a `malus-de-common`; las preferencias van a `~/.config/malus-de/vpn-settings.toml` (`0600`). La barra superior escucha `ActiveConnections` de NetworkManager y aplica los proxies de la VPN conectada, guardando antes los del sistema y restaurándolos al desconectar.
+- **Desconexión al salir ([`ctl`](../crates/ctl/src/main.rs), [`malus-session.sh`](../scripts/malus-session.sh), [`malus-session`](../scripts/malus-session))**: nuevo `malus-de-ctl vpn session-end`, llamado al cerrar la sesión, que desconecta las VPN marcadas. «Cambiar de cuenta de usuario» equivale por ahora a cerrar la sesión (el multiusuario vendrá después).
+- **Instalador ([`automate-install.sh`](../automate-install.sh))**: `NetworkManager-l2tp`, `go-l2tp` (Fedora 45 ya no trae `xl2tpd`), `libreswan`, `kernel-modules-extra` y `NetworkManager-vpnc`, con sus equivalentes en Arch y Debian; desbloquea los módulos `l2tp` y activa `ikev1-policy=accept` en `/etc/ipsec.conf`.
+
+### Verificación
+- `cargo build --release` de `malus-de-settings`, `malus-de-top-bar`, `malus-de-ctl` y `malus-de-compositor`: compilación limpia sin advertencias.
+- `cargo test --release`: `malus-de-common` **112 passed** (incluida la paridad de traducciones ES/EN); `malus-de-settings vpn` **10 passed**.
+- Prueba GTK temporal: ambos modales (nuevo y existente) se muestran sin avisos.
+- Pendiente: revisión visual en sesión real y conexión contra servidores L2TP y Cisco reales.
+
+---
+
 ## [2026-12-17] — Firewall: la contraseña sólo se pide al aplicar cambios; sección de Red concluida
 
 **Ajustes > Red > Firewall** ya no pide la contraseña de administrador para abrir «Opciones…»: la zona, los servicios, los puertos y el modo encubierto se leen por D-Bus sin autenticación, y la contraseña sólo se pide al pulsar OK para aplicar cambios. Con esto la sección de **Red** queda concluida; el [ADR 0008](decisiones/0008-red-pendiente.md) se reescribe con el estado final.
