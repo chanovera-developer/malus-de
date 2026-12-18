@@ -3,6 +3,7 @@ pub mod bluetooth;
 pub mod brightness;
 pub mod dbusmenu;
 pub mod network;
+pub mod vpn_proxy;
 
 #[cfg(test)]
 mod tests {

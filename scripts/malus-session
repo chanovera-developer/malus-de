@@ -843,6 +843,10 @@ cleanup() {
     if command -v systemctl >/dev/null 2>&1; then
         systemctl --user unset-environment XDG_CONFIG_HOME GSETTINGS_BACKEND GTK_USE_PORTAL 2>/dev/null || true
     fi
+    # VPN marcadas para desconectarse al cerrar la sesión (Ajustes > VPN > Opciones).
+    if command -v malus-de-ctl >/dev/null 2>&1; then
+        timeout 5 malus-de-ctl vpn session-end 2>/dev/null || true
+    fi
     if [ -n "${POLKIT_PID_FILE:-}" ] && [ -f "$POLKIT_PID_FILE" ]; then
         kill "$(cat "$POLKIT_PID_FILE" 2>/dev/null || true)" 2>/dev/null || true
         rm -f "$POLKIT_PID_FILE" 2>/dev/null || true

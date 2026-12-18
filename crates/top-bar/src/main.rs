@@ -309,6 +309,9 @@ fn build_ui(app: &Application) {
         .spacing(4)
         .build();
 
+    // Proxies de la VPN conectada (Ajustes > VPN > Proxies).
+    crate::services::vpn_proxy::start();
+
     let (dbus_menu_service, registrar) = crate::services::dbusmenu::DbusMenuService::new();
     crate::services::dbusmenu::DbusMenuService::start_registrar_server(registrar);
     let dbus_service_arc = std::sync::Arc::new(dbus_menu_service);

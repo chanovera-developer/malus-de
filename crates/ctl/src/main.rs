@@ -106,6 +106,19 @@ enum Commands {
 
     /// Restaura manualmente las ventanas guardadas de la sesión anterior (si existen)
     RestoreSession,
+
+    /// Acciones sobre las VPN de NetworkManager configuradas en Ajustes
+    Vpn {
+        #[command(subcommand)]
+        action: VpnAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum VpnAction {
+    /// Desconecta las VPN marcadas para desconectarse al cerrar la sesión o cambiar de cuenta
+    /// (lo llama el script de sesión al terminar)
+    SessionEnd,
 }
 
 #[derive(Subcommand, Debug)]
@@ -374,6 +387,19 @@ fn main() -> Result<()> {
                     );
                 } else {
                     println!("{}", t("ctl.recording_stopped"));
+                }
+            }
+        },
+        Commands::Vpn { action } => match action {
+            VpnAction::SessionEnd => {
+                use malus_de_common::vpn_prefs::{
+                    active_vpn_uuids, vpns_to_disconnect_on_session_end, VpnPreferences,
+                };
+                let prefs = VpnPreferences::load();
+                for uuid in vpns_to_disconnect_on_session_end(&prefs, &active_vpn_uuids()) {
+                    let _ = Command::new("nmcli")
+                        .args(["connection", "down", "uuid", &uuid])
+                        .status();
                 }
             }
         },

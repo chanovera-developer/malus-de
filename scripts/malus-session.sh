@@ -427,6 +427,10 @@ cleanup() {
         dbus-update-activation-environment --systemd XDG_CONFIG_HOME="" GSETTINGS_BACKEND="" GTK_USE_PORTAL="" 2>/dev/null || true
         systemctl --user restart xdg-desktop-portal 2>/dev/null || true
     fi
+    # VPN marcadas para desconectarse al cerrar la sesión (Ajustes > VPN > Opciones).
+    if command -v malus-de-ctl >/dev/null 2>&1; then
+        timeout 5 malus-de-ctl vpn session-end 2>/dev/null || true
+    fi
     [ -n "$POLKIT_AGENT_PID" ] && kill "$POLKIT_AGENT_PID" 2>/dev/null || true
     kill "$CALC_PID" 2>/dev/null || true
     kill "$LINK_PID" 2>/dev/null || true
