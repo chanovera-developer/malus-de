@@ -125,6 +125,10 @@ export GTK_MODULES="${GTK_MODULES:+$GTK_MODULES:}appmenu-gtk-module"
 export GDK_BACKEND="wayland"
 export GSK_RENDERER="cairo"
 export QT_QPA_PLATFORM="wayland;xcb"
+# Qt toma el tema gtk3 por el «GNOME» de XDG_CURRENT_DESKTOP y abre el
+# diálogo de archivos de GTK; con el del portal conserva ese aspecto y
+# usa el panel Abrir/Guardar de Malus.
+export QT_QPA_PLATFORMTHEME="xdgdesktopportal"
 export SDL_VIDEODRIVER="wayland"
 export CLUTTER_BACKEND="wayland"
 export MOZ_ENABLE_WAYLAND=1
@@ -591,9 +595,9 @@ if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
 fi
 
 # Propagar el entorno Wayland y la configuración aislada antes de levantar el Shell
-dbus-update-activation-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
+dbus-update-activation-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CURRENT_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND 2>/dev/null || true
 if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user import-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND || echo "⚠️ No se pudo importar el entorno de Malus a systemd --user."
+    systemctl --user import-environment WAYLAND_DISPLAY ${DISPLAY:+DISPLAY} XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME WARP_ENABLE_WAYLAND XCURSOR_THEME XCURSOR_SIZE XDG_CONFIG_HOME GSETTINGS_BACKEND || echo "⚠️ No se pudo importar el entorno de Malus a systemd --user."
     systemctl --user start malus-session.target || echo "⚠️ No se pudo iniciar malus-session.target."
 fi
 export MALUS_ISOLATED_ENV_READY=1

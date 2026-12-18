@@ -16,6 +16,10 @@ export XDG_SESSION_DESKTOP="malus-de"
 export XDG_SESSION_TYPE="wayland"
 export GDK_BACKEND="wayland"
 export QT_QPA_PLATFORM="wayland;xcb"
+# Qt toma el tema gtk3 por el «GNOME» de XDG_CURRENT_DESKTOP y abre el
+# diálogo de archivos de GTK; con el del portal conserva ese aspecto y
+# usa el panel Abrir/Guardar de Malus.
+export QT_QPA_PLATFORMTHEME="xdgdesktopportal"
 export MOZ_ENABLE_WAYLAND=1
 
 mkdir -p "$XDG_CONFIG_HOME/glib-2.0/settings"
