@@ -2109,6 +2109,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-polkit-agent"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gio",
+ "glib",
+ "gtk4",
+ "gtk4-layer-shell",
+ "libc",
+ "malus-de-common",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "malus-de-render"
 version = "0.1.0"
 dependencies = [

@@ -398,3 +398,13 @@ cc_display = "Display"
 cc_sound = "Sound"
 cc_sound_muted = "Sound (Muted)"
 cc_edit_controls = "Edit Controls"
+
+[polkit_agent]
+window_title = "Administrator Authorization"
+subtitle_password = "Enter your password to continue."
+subtitle_biometric = "Use your fingerprint or enter your password to continue."
+username_placeholder = "User Name"
+password_placeholder = "Password"
+confirm = "Modify Settings"
+use_password = "Use Password…"
+cancel = "Cancel"
