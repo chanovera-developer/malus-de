@@ -3802,6 +3802,7 @@ impl MalusState {
             y: geo.loc.y - out_geo.loc.y,
             width: geo.size.w,
             height: geo.size.h,
+            app_id: self.focused_window_app_id(),
         })
     }
 

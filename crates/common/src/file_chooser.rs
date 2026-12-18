@@ -221,6 +221,8 @@ pub use wayland_foreign::{drop_exported_handle, export_toplevel_handle, set_tran
 
 /// Variable con la ventana padre para el panel (`wayland:<handle>` como en el portal).
 pub const PARENT_ENV: &str = "MALUS_FILE_CHOOSER_PARENT";
+/// App que pide el panel (para recordar su última carpeta).
+pub const APP_ID_ENV: &str = "MALUS_FILE_CHOOSER_APP_ID";
 
 /// `xdg_foreign` de GDK sobre Wayland, por FFI: las funciones están en libgtk-4, que ya se
 /// enlaza, y así no hace falta el crate `gdk4-wayland`.
@@ -355,6 +357,10 @@ mod gtk_client {
         let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::STDOUT_PIPE);
         if let Some(h) = &handle {
             launcher.setenv(super::PARENT_ENV, format!("wayland:{h}"), true);
+        }
+        // La app de Malus que lo pide, para que el panel recuerde su última carpeta.
+        if let Some(app_id) = gio::Application::default().and_then(|a| a.application_id()) {
+            launcher.setenv(super::APP_ID_ENV, app_id.as_str(), true);
         }
         let release = {
             let parent = parent.clone();

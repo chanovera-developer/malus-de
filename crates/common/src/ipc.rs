@@ -46,6 +46,10 @@ pub struct WindowGeometry {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// `app_id` (o `WM_CLASS` en XWayland) de la ventana; lo usa el portal Abrir/Guardar para
+    /// saber qué app pide el panel cuando xdg-desktop-portal no lo dice.
+    #[serde(default)]
+    pub app_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

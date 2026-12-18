@@ -7,7 +7,8 @@
 //! portal pueda cerrarlo (`Close` termina el proceso).
 
 use malus_de_common::file_chooser::{
-    branches_binary, parse_output, ChooserMode as Mode, ChooserOutput, ChooserRequest,
+    branches_binary, parse_output, ChooserMode as Mode, ChooserOutput, ChooserRequest, APP_ID_ENV,
+    PARENT_ENV,
 };
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -162,6 +163,15 @@ fn to_owned_value<'a>(v: impl Into<Value<'a>>) -> Option<OwnedValue> {
     OwnedValue::try_from(v.into()).ok()
 }
 
+/// `app_id` de la ventana enfocada según el compositor (espera como mucho 250 ms).
+fn focused_app_id() -> Option<String> {
+    malus_de_common::ipc::IpcClient::query_focused_window()
+        .ok()
+        .flatten()
+        .and_then(|g| g.app_id)
+        .filter(|id| !id.trim().is_empty())
+}
+
 fn build_results(out: ChooserOutput) -> Results {
     let mut results = Results::new();
     if let Some(v) = to_owned_value(out.uris) {
@@ -232,11 +242,18 @@ impl FileChooser {
             .stdin(async_process::Stdio::null())
             .stdout(async_process::Stdio::piped())
             .stderr(async_process::Stdio::inherit());
+        // Sin app_id (apps sin sandbox como ZapFast), la app que pide el panel es la que tiene
+        // el foco: se lo pregunta al compositor para recordar su última carpeta.
+        let app_id = if app_id.is_empty() {
+            focused_app_id().unwrap_or_default()
+        } else {
+            app_id.to_string()
+        };
         if !app_id.is_empty() {
-            cmd.env("MALUS_FILE_CHOOSER_APP_ID", app_id);
+            cmd.env(APP_ID_ENV, &app_id);
         }
         if !parent_window.is_empty() {
-            cmd.env("MALUS_FILE_CHOOSER_PARENT", parent_window);
+            cmd.env(PARENT_ENV, parent_window);
         }
 
         let outcome = match cmd.spawn() {
