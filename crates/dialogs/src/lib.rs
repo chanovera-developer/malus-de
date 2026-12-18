@@ -1,9 +1,8 @@
 use gtk4::gdk::Key;
-use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DrawingArea,
-    EventControllerKey, Expander, FileDialog, GestureClick, Label, Orientation, PolicyType,
+    EventControllerKey, Expander, GestureClick, Label, Orientation, PolicyType,
     ScrolledWindow, TextView, Window, WrapMode,
 };
 use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
@@ -883,29 +882,26 @@ pub fn show_crash_report_dialog(
     let dialog_for_save = dialog.clone();
     let status_for_save = status_label.clone();
     save_btn.connect_clicked(move |_| {
-        let chooser = FileDialog::builder()
-            .title(t("crash_reporter.save_dialog_title"))
-            .initial_name(&default_name)
-            .build();
-        if let Some(folder) = default_export_folder() {
-            chooser.set_initial_folder(Some(&gio::File::for_path(folder)));
-        }
+        let request = malus_de_common::file_chooser::ChooserRequest::save(
+            t("crash_reporter.save_dialog_title"),
+            default_name.clone(),
+        )
+        .folder(default_export_folder());
         let text_to_write = report_for_save.clone();
         let status_done = status_for_save.clone();
-        chooser.save(Some(&dialog_for_save), gio::Cancellable::NONE, move |res| {
-            if let Ok(file) = res {
-                if let Some(dest_path) = file.path() {
-                    status_done.set_visible(true);
-                    match std::fs::write(&dest_path, text_to_write.as_bytes()) {
-                        Ok(()) => status_done.set_text(&tf(
-                            "crash_reporter.saved_to",
-                            &[("path", &dest_path.display().to_string())],
-                        )),
-                        Err(err) => status_done.set_text(&tf(
-                            "crash_reporter.save_failed",
-                            &[("err", &err.to_string())],
-                        )),
-                    }
+        let parent = dialog_for_save.clone().upcast::<gtk4::Window>();
+        malus_de_common::file_chooser::choose(Some(&parent), request, move |paths| {
+            if let Some(dest_path) = paths.into_iter().next() {
+                status_done.set_visible(true);
+                match std::fs::write(&dest_path, text_to_write.as_bytes()) {
+                    Ok(()) => status_done.set_text(&tf(
+                        "crash_reporter.saved_to",
+                        &[("path", &dest_path.display().to_string())],
+                    )),
+                    Err(err) => status_done.set_text(&tf(
+                        "crash_reporter.save_failed",
+                        &[("err", &err.to_string())],
+                    )),
                 }
             }
         });

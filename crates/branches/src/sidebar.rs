@@ -2071,23 +2071,20 @@ fn show_add_bookmark_popover(
         if let Some(p) = pop_p.upgrade() {
             p.popdown();
         }
-        let dialog = gtk4::FileDialog::builder()
-            .title(t("branches.sidebar.select_bookmark_folder_title"))
-            .modal(true)
-            .build();
+        let request = malus_de_common::file_chooser::ChooserRequest::open_folder(t(
+            "branches.sidebar.select_bookmark_folder_title",
+        ));
         let win = parent_for_dialog
             .root()
             .and_then(|r| r.downcast::<gtk4::Window>().ok());
-        dialog.select_folder(win.as_ref(), gio::Cancellable::NONE, |res| {
-            if let Ok(file) = res {
-                if let Some(path) = file.path() {
-                    if can_bookmark_path(&path) {
-                        if let Ok(conn) = crate::db::open_db() {
-                            if !crate::db::unhide_sidebar_path(&conn, &path).unwrap_or(false) {
-                                let _ = crate::db::add_bookmark(&conn, &path, None);
-                            }
-                            refresh_all_sidebars();
+        malus_de_common::file_chooser::choose(win.as_ref(), request, |paths| {
+            if let Some(path) = paths.into_iter().next() {
+                if can_bookmark_path(&path) {
+                    if let Ok(conn) = crate::db::open_db() {
+                        if !crate::db::unhide_sidebar_path(&conn, &path).unwrap_or(false) {
+                            let _ = crate::db::add_bookmark(&conn, &path, None);
                         }
+                        refresh_all_sidebars();
                     }
                 }
             }

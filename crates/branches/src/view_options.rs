@@ -811,22 +811,22 @@ impl ViewOptionsWindow {
             let this = self.clone();
             let def_c = defaults_btn.clone();
             img_btn.connect_clicked(move |_| {
-                let filter = gtk4::FileFilter::new();
-                filter.add_pixbuf_formats();
-                let filters = gio::ListStore::new::<gtk4::FileFilter>();
-                filters.append(&filter);
-                let dlg = gtk4::FileDialog::builder().filters(&filters).build();
+                let request = malus_de_common::file_chooser::ChooserRequest::open(t(
+                    "branches.view_options.bg_choose_image",
+                ))
+                .filter(
+                    if malus_de_common::is_spanish_locale() { "Imágenes" } else { "Images" },
+                    &[(1, "image/*")],
+                );
                 let this2 = this.clone();
                 let def_c2 = def_c.clone();
-                dlg.open(Some(&this.window), gio::Cancellable::NONE, move |res| {
-                    if let Ok(file) = res {
-                        if let Some(path) = file.path() {
-                            let p_str = path.to_string_lossy().to_string();
-                            this2.apply_cfg_change(false, Some(&def_c2), move |c| {
-                                c.icon_bg_mode = "image".to_string();
-                                c.icon_bg_image = p_str;
-                            });
-                        }
+                malus_de_common::file_chooser::choose(Some(this.window.upcast_ref()), request, move |paths| {
+                    if let Some(path) = paths.into_iter().next() {
+                        let p_str = path.to_string_lossy().to_string();
+                        this2.apply_cfg_change(false, Some(&def_c2), move |c| {
+                            c.icon_bg_mode = "image".to_string();
+                            c.icon_bg_image = p_str;
+                        });
                     }
                 });
             });

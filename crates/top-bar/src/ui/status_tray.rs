@@ -2740,34 +2740,28 @@ fn populate_airdrop_peers_list(
 }
 
 fn pick_and_send_airdrop_file(target: String) {
-    let dialog = gtk4::FileDialog::builder()
-        .title(t("tray.airdrop_file_dialog_title"))
-        .build();
-    dialog.open(
-        None::<&gtk4::Window>,
-        None::<&gtk4::gio::Cancellable>,
-        move |res| {
-            if let Ok(file) = res {
-                if let Some(path) = file.path() {
-                    let path_str = path.to_string_lossy().into_owned();
-                    let target_c = target.clone();
-                    glib::MainContext::default().spawn_local(async move {
-                        if let Ok(conn) = zbus::Connection::session().await {
-                            let _ = conn
-                                .call_method(
-                                    Some("org.malus_de.Link"),
-                                    "/org/malus_de/Link",
-                                    Some("org.malus_de.Link"),
-                                    "SendAirDropFile",
-                                    &(target_c, path_str),
-                                )
-                                .await;
-                        }
-                    });
+    // Sin ventana padre: el panel se abre como ventana suelta, no como hoja.
+    let request =
+        malus_de_common::file_chooser::ChooserRequest::open(t("tray.airdrop_file_dialog_title"));
+    malus_de_common::file_chooser::choose(None, request, move |paths| {
+        if let Some(path) = paths.into_iter().next() {
+            let path_str = path.to_string_lossy().into_owned();
+            let target_c = target.clone();
+            glib::MainContext::default().spawn_local(async move {
+                if let Ok(conn) = zbus::Connection::session().await {
+                    let _ = conn
+                        .call_method(
+                            Some("org.malus_de.Link"),
+                            "/org/malus_de/Link",
+                            Some("org.malus_de.Link"),
+                            "SendAirDropFile",
+                            &(target_c, path_str),
+                        )
+                        .await;
                 }
-            }
-        },
-    );
+            });
+        }
+    });
 }
 
 fn create_link_option_row(title: &str, subtitle: &str) -> (Button, Image) {

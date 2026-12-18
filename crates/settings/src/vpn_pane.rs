@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, FileDialog, FileFilter,
+    Align, ApplicationWindow, Box as GtkBox, Button,
     Label, Orientation, PolicyType, Popover, ScrolledWindow,
 };
 use malus_de_common::mac_switch::MacSwitch as Switch;
@@ -726,55 +726,44 @@ fn prompt_import_vpn_file(
     banner: &Label,
     trigger_reload: &Rc<dyn Fn()>,
 ) {
-    let filter = FileFilter::new();
-    filter.set_name(Some(filter_name));
-    for pat in patterns {
-        filter.add_suffix(pat);
-    }
-    let filters = gtk4::gio::ListStore::new::<FileFilter>();
-    filters.append(&filter);
-
-    let dialog = FileDialog::builder()
-        .title(t("settings_vpn.import_dialog_title"))
-        .accept_label(t("settings_vpn.import_accept_label"))
-        .modal(true)
-        .filters(&filters)
-        .default_filter(&filter)
-        .build();
+    let globs: Vec<String> = patterns.iter().map(|p| format!("*.{p}")).collect();
+    let rules: Vec<(u32, &str)> = globs.iter().map(|g| (0, g.as_str())).collect();
+    let request =
+        malus_de_common::file_chooser::ChooserRequest::open(t("settings_vpn.import_dialog_title"))
+            .accept_label(t("settings_vpn.import_accept_label"))
+            .filter(filter_name, &rules);
 
     let b = banner.clone();
     let r = trigger_reload.clone();
-    dialog.open(Some(parent), None::<&gtk4::gio::Cancellable>, move |res| {
-        if let Ok(file) = res {
-            if let Some(path) = file.path() {
-                let path_str = path.to_string_lossy().to_string();
-                let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
-                std::thread::spawn(move || {
-                    let res = run_nmcli(&[
-                        "connection",
-                        "import",
-                        "type",
-                        nm_import_type,
-                        "file",
-                        &path_str,
-                    ])
-                    .map(|_| ());
-                    let _ = tx.send_blocking(res);
-                });
-                let b_d = b.clone();
-                let r_d = r.clone();
-                glib::spawn_future_local(async move {
-                    match rx.recv().await {
-                        Ok(Ok(())) => b_d.set_visible(false),
-                        Ok(Err(err)) => {
-                            b_d.set_label(&tf("settings_vpn.import_failed", &[("err", &err)]));
-                            b_d.set_visible(true);
-                        }
-                        Err(_) => {}
+    malus_de_common::file_chooser::choose(Some(parent.upcast_ref()), request, move |paths| {
+        if let Some(path) = paths.into_iter().next() {
+            let path_str = path.to_string_lossy().to_string();
+            let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
+            std::thread::spawn(move || {
+                let res = run_nmcli(&[
+                    "connection",
+                    "import",
+                    "type",
+                    nm_import_type,
+                    "file",
+                    &path_str,
+                ])
+                .map(|_| ());
+                let _ = tx.send_blocking(res);
+            });
+            let b_d = b.clone();
+            let r_d = r.clone();
+            glib::spawn_future_local(async move {
+                match rx.recv().await {
+                    Ok(Ok(())) => b_d.set_visible(false),
+                    Ok(Err(err)) => {
+                        b_d.set_label(&tf("settings_vpn.import_failed", &[("err", &err)]));
+                        b_d.set_visible(true);
                     }
-                    r_d();
-                });
-            }
+                    Err(_) => {}
+                }
+                r_d();
+            });
         }
     });
 }

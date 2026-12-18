@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, ColorDialog, DrawingArea, DropDown,
-    EventControllerMotion, FileDialog, FileFilter, FlowBox, Image, Label, Orientation, Overlay,
+    EventControllerMotion, FlowBox, Image, Label, Orientation, Overlay,
     PolicyType, ScrolledWindow, StringList,
 };
 use malus_de_common::config::{
@@ -96,10 +96,16 @@ struct WallpaperItem {
     kind: WallpaperKind,
 }
 
-pub fn build_wallpaper_file_filter() -> FileFilter {
-    let filter = FileFilter::new();
+/// Formatos aceptados al añadir una foto de fondo.
+pub const WALLPAPER_MIME_TYPES: [&str; 4] =
+    ["image/jpeg", "image/png", "image/webp", "image/svg+xml"];
+
+/// Filtro GTK equivalente (lo usa el test del diálogo de GTK en `main.rs`).
+#[cfg(test)]
+pub fn build_wallpaper_file_filter() -> gtk4::FileFilter {
+    let filter = gtk4::FileFilter::new();
     filter.set_name(Some(t("settings_wallpaper.file_filter_images")));
-    for mime in ["image/jpeg", "image/png", "image/webp", "image/svg+xml"] {
+    for mime in WALLPAPER_MIME_TYPES {
         filter.add_mime_type(mime);
     }
     filter
@@ -2088,49 +2094,41 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         let rebuild_p = rebuild_photos_grid.clone();
         let sync_c = sync_visuals.clone();
         add_photo_btn.connect_clicked(move |_| {
-            let filter = build_wallpaper_file_filter();
-            let filters = gtk4::gio::ListStore::new::<FileFilter>();
-            filters.append(&filter);
-
-            let chooser = FileDialog::builder()
-                .title(t("settings_wallpaper.dlg_choose_wallpaper_title"))
-                .accept_label(t("settings_wallpaper.dlg_choose_wallpaper_accept"))
-                .modal(true)
-                .filters(&filters)
-                .default_filter(&filter)
-                .build();
-
-            if let Some(folder) = wallpaper_chooser_initial_folder() {
-                chooser.set_initial_folder(Some(&gtk4::gio::File::for_path(folder)));
-            }
+            let request = malus_de_common::file_chooser::ChooserRequest::open(t(
+                "settings_wallpaper.dlg_choose_wallpaper_title",
+            ))
+            .accept_label(t("settings_wallpaper.dlg_choose_wallpaper_accept"))
+            .filter(
+                t("settings_wallpaper.file_filter_images"),
+                &WALLPAPER_MIME_TYPES.map(|m| (1, m)),
+            )
+            .folder(wallpaper_chooser_initial_folder());
 
             let cfg_sub = cfg_c.clone();
             let photos_sub = photos_c.clone();
             let rebuild_sub = rebuild_p.clone();
             let sync_sub = sync_c.clone();
-            chooser.open(Some(&win_c), gtk4::gio::Cancellable::NONE, move |res| {
-                if let Ok(file) = res {
-                    if let Some(path) = file.path() {
-                        if let Some(path_str) = path.to_str().map(str::to_string) {
-                            let stem = path
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or_else(|| t("settings_wallpaper.fallback_photo_title"));
-                            {
-                                let mut cfg = cfg_sub.borrow_mut();
-                                cfg.custom_photos.retain(|p| p != &path_str);
-                                cfg.custom_photos.insert(0, path_str.clone());
-                                cfg.mode = WallpaperMode::Image;
-                                cfg.image_path = Some(path_str);
-                                cfg.light_image_path = None;
-                                cfg.dark_image_path = None;
-                                cfg.active_title = Some(friendly_stem_title(stem));
-                                save_and_apply_wallpaper_config(&cfg);
-                                *photos_sub.borrow_mut() = discover_user_photos(&cfg);
-                            }
-                            rebuild_sub();
-                            sync_sub();
+            malus_de_common::file_chooser::choose(Some(win_c.upcast_ref()), request, move |paths| {
+                if let Some(path) = paths.into_iter().next() {
+                    if let Some(path_str) = path.to_str().map(str::to_string) {
+                        let stem = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or_else(|| t("settings_wallpaper.fallback_photo_title"));
+                        {
+                            let mut cfg = cfg_sub.borrow_mut();
+                            cfg.custom_photos.retain(|p| p != &path_str);
+                            cfg.custom_photos.insert(0, path_str.clone());
+                            cfg.mode = WallpaperMode::Image;
+                            cfg.image_path = Some(path_str);
+                            cfg.light_image_path = None;
+                            cfg.dark_image_path = None;
+                            cfg.active_title = Some(friendly_stem_title(stem));
+                            save_and_apply_wallpaper_config(&cfg);
+                            *photos_sub.borrow_mut() = discover_user_photos(&cfg);
                         }
+                        rebuild_sub();
+                        sync_sub();
                     }
                 }
             });

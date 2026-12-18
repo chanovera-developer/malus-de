@@ -1,5 +1,4 @@
 use gtk4::gdk;
-use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, Box as GtkBox, Button, CenterBox, DragSource, DrawingArea, DropTarget,
@@ -802,17 +801,14 @@ fn build_general_tab(parent_window: &Window) -> GtkBox {
             let win_weak = parent_win_weak.clone();
             other_btn.connect_clicked(move |_| {
                 pop_other.popdown();
-                let dialog = gtk4::FileDialog::builder()
-                    .title(t("branches.settings.choose_folder_title"))
-                    .modal(true)
-                    .build();
-                let parent = win_weak.upgrade();
+                let request = malus_de_common::file_chooser::ChooserRequest::open_folder(t(
+                    "branches.settings.choose_folder_title",
+                ));
+                let parent = win_weak.upgrade().map(|w| w.upcast::<gtk4::Window>());
                 let apply_cb = apply_other.clone();
-                dialog.select_folder(parent.as_ref(), gio::Cancellable::NONE, move |res| {
-                    if let Ok(file) = res {
-                        if let Some(path) = file.path() {
-                            apply_cb(path.to_string_lossy().to_string());
-                        }
+                malus_de_common::file_chooser::choose(parent.as_ref(), request, move |paths| {
+                    if let Some(path) = paths.into_iter().next() {
+                        apply_cb(path.to_string_lossy().to_string());
                     }
                 });
             });

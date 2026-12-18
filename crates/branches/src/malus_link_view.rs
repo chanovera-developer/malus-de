@@ -523,27 +523,14 @@ fn build_peer_card(peer: &DiscoveredPeer) -> GtkBox {
         let card_ref = card.clone();
         click.connect_released(move |_, _, _, _| {
             let parent = card_ref.root().and_downcast::<gtk4::Window>();
-            let dialog = gtk4::FileDialog::builder()
-                .title(t("branches.malus_link_view.choose_files_title"))
-                .modal(true)
-                .build();
+            let request = malus_de_common::file_chooser::ChooserRequest::open(t(
+                "branches.malus_link_view.choose_files_title",
+            ))
+            .multiple(true);
             let pid = peer_id.clone();
             let st = status_click.clone();
             let dsub = default_sub.clone();
-            dialog.open_multiple(parent.as_ref(), gio::Cancellable::NONE, move |res| {
-                let Ok(list) = res else {
-                    return;
-                };
-                let mut paths = Vec::new();
-                for i in 0..list.n_items() {
-                    if let Some(obj) = list.item(i) {
-                        if let Ok(file) = obj.downcast::<gio::File>() {
-                            if let Some(p) = file.path() {
-                                paths.push(p);
-                            }
-                        }
-                    }
-                }
+            malus_de_common::file_chooser::choose(parent.as_ref(), request, move |paths| {
                 if !paths.is_empty() {
                     send_files_to_peer(pid.clone(), paths, st.clone(), dsub.clone());
                 }
