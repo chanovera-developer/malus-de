@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-17] — VPN: modal «IKEv2» como en macOS sobre strongSwan y menú «+» con el relleno de los menús de macOS
+
+El modal **IKEv2** de Ajustes > VPN se rehace a partir de capturas de macOS Tahoe y pasa del plugin de libreswan al de **strongSwan**, el único cliente IKEv2 de NetworkManager con nombre de usuario (EAP) y certificados en archivo. El menú **«+»** toma el relleno de los menús «⋯» y `MacSelect`.
+
+### Cambios Clave
+- **Modal IKEv2 ([`vpn_ikev2.rs`](../crates/settings/src/vpn_ikev2.rs))**: nombre mostrado; servidor, ID remoto e ID local; Autenticación del usuario (Certificado, Nombre de usuario o Ninguno) y del equipo (Secreto compartido o Certificado); pestañas DNS y Proxies. Se guarda por D-Bus con `NetworkManager-strongswan` y conserva las claves de `vpn.data` que no gestiona.
+- **Combinaciones de macOS en strongSwan** (una sola forma de autenticación por conexión): Ninguno + secreto compartido → `psk` (mínimo 20 caracteres, con aviso si es más corto); Ninguno + certificado → `key` (con la clave `.key` hermana o el propio archivo); Nombre de usuario → `eap` y Certificado → `eap-tls`, con el servidor identificado por el certificado elegido o los del sistema. Secreto compartido junto a autenticación del usuario no es posible: el modal lo explica y deja «Crear» desactivado.
+- **Panel de VPN ([`vpn_pane.rs`](../crates/settings/src/vpn_pane.rs))**: IKEv2 apunta a `org.freedesktop.NetworkManager.strongswan`; la (i) de un perfil strongSwan abre el modal; se elimina el diálogo genérico de crear VPN (ya ningún protocolo lo usa) y los tres modales toman el tipo de servicio de `VpnProtocolKind`. El menú «+» usa `.mac-menu` (5 px del borde a la primera y última opción, filas de 22 px y el separador de `MacSelect`).
+- **Instalador ([`automate-install.sh`](../automate-install.sh))**: `NetworkManager-strongswan` en Fedora y sus equivalentes en Arch y Debian.
+
+### Verificación
+- `cargo build --release -p malus-de-settings`: compilación limpia sin advertencias.
+- `cargo test --release`: `malus-de-common` **112 passed**; `malus-de-settings vpn` **13 passed**.
+- Prueba GTK temporal: el modal IKEv2 (nuevo y existente) se muestra sin avisos.
+- Pendiente: revisión visual en sesión real y conexión contra un servidor IKEv2.
+
+---
+
 ## [2026-12-17] — VPN L2TP: tipos de autenticación del usuario, selector de certificados, configuraciones y diálogos de respuesta
 
 El modal **L2TP sobre IPSec** se completa con lo que faltaba de macOS Tahoe: los cinco tipos de «Autenticación del usuario», la fila de certificado con «N seleccionados — Seleccionar…» y el aviso «No se encontró ningún certificado», y el selector **Configuración** con varias configuraciones por VPN. Los diálogos de respuesta (aviso, confirmación y petición de nombre) quedan como piezas reutilizables.
