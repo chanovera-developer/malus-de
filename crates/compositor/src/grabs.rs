@@ -531,35 +531,46 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
 
         // Mantener ancladas ventanas padre e hijas modales/transients durante el arrastre:
         // mover el modal arrastra la ventana padre y mover la ventana padre arrastra sus modales.
+        // Las hojas sin padre explícito (panel Abrir/Guardar pedido sin ventana, p. ej. ZapFast)
+        // cuentan con el padre que les asignó el compositor (`sheet_parents`).
         if let Some(prev) = prev_loc {
             let step = new_loc_i32 - prev;
             if step.x != 0 || step.y != 0 {
+                let my_surface = self.window.wl_surface().map(|s| s.into_owned());
                 let parent_win = self
                     .window
                     .toplevel()
                     .and_then(|t| t.parent())
-                    .and_then(|p| {
-                        let ps = p.wl_surface();
-                        ps.as_deref().and_then(|s| data.window_for_surface(s))
-                    });
+                    .or_else(|| {
+                        my_surface
+                            .as_ref()
+                            .and_then(|s| data.sheet_parents.get(s).cloned())
+                    })
+                    .and_then(|p| data.window_for_surface(&p));
                 if let Some(parent) = parent_win {
                     if let Some(p_loc) = data.space.element_location(&parent) {
                         data.space.map_element(parent.clone(), p_loc + step, false);
                     }
                     data.space.raise_element(&self.window, true);
-                } else if let Some(my_surf) = self.window.wl_surface() {
+                } else if let Some(my_surf) = my_surface.as_ref() {
                     let children: Vec<Window> = data
                         .space
                         .elements()
                         .filter(|w| {
                             w.toplevel()
                                 .and_then(|t| t.parent())
-                                .and_then(|p| p.wl_surface().map(|s| s.into_owned()))
+                                .or_else(|| {
+                                    w.wl_surface()
+                                        .and_then(|s| data.sheet_parents.get(s.as_ref()).cloned())
+                                })
                                 .is_some_and(|ps| ps == *my_surf)
                         })
                         .cloned()
                         .collect();
                     for child in children {
+                        if let Some(cs) = child.wl_surface() {
+                            data.snap_transitions.remove(cs.as_ref());
+                        }
                         if let Some(c_loc) = data.space.element_location(&child) {
                             data.space.map_element(child.clone(), c_loc + step, false);
                             data.space.raise_element(&child, true);

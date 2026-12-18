@@ -103,6 +103,8 @@ pub struct GenieAnimation {
 }
 
 pub const SNAP_TRANSITION_DURATION: Duration = Duration::from_millis(220);
+/// Cambio de tamaño de una hoja (Guardar compacto ↔ expandido).
+pub const SHEET_RESIZE_DURATION: Duration = Duration::from_millis(280);
 
 /// Forma de un popover con flecha superior (estilo Finder), en px lógicos.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,6 +126,11 @@ pub struct SnapTransition {
     pub start_size: Size<i32, Logical>,
     pub target_loc: Point<i32, Logical>,
     pub target_size: Size<i32, Logical>,
+    /// Hoja que cambia de tamaño en su sitio: el búfer nuevo queda quieto en su posición final
+    /// (`target_loc`) y lo que se anima es el rectángulo visible (recorte, esquinas y sombra),
+    /// que crece o encoge alrededor del centro. Donde el rectángulo sobresale del búfer (al
+    /// contraer) lo cubre el respaldo de transición.
+    pub centered_reveal: bool,
 }
 
 impl SnapTransition {
@@ -141,6 +148,21 @@ impl SnapTransition {
             start_size: Size::from((start_size.w.max(1), start_size.h.max(1))),
             target_loc,
             target_size: Size::from((target_size.w.max(1), target_size.h.max(1))),
+            centered_reveal: false,
+        }
+    }
+
+    /// Transición de una hoja entre dos tamaños (ver `centered_reveal`). Los rectángulos son
+    /// los visibles (posición de la ventana + `geometry().loc`).
+    pub fn sheet_resize(
+        start_loc: Point<i32, Logical>,
+        start_size: Size<i32, Logical>,
+        target_loc: Point<i32, Logical>,
+        target_size: Size<i32, Logical>,
+    ) -> Self {
+        Self {
+            centered_reveal: true,
+            ..Self::new(start_loc, start_size, target_loc, target_size, SHEET_RESIZE_DURATION)
         }
     }
 
@@ -190,6 +212,36 @@ impl SnapTransition {
         Rectangle<i32, smithay::utils::Physical>,
     ) {
         let (effective_loc, effective_size) = self.current_geometry(now);
+        if self.centered_reveal {
+            let to_phys = |p: Point<i32, Logical>| -> Point<i32, smithay::utils::Physical> {
+                Point::from((
+                    ((p.x - output_origin.x) as f64 * output_scale).round() as i32,
+                    ((p.y - output_origin.y) as f64 * output_scale).round() as i32,
+                ))
+            };
+            // El búfer, quieto en su sitio final.
+            let surface_rect = Rectangle::new(
+                to_phys(self.target_loc),
+                window_geo.size.to_physical_precise_round(output_scale),
+            );
+            let phys_loc = surface_rect.loc - window_geo.loc.to_physical_precise_round(output_scale);
+            let win_screen_rect = Rectangle::new(
+                to_phys(effective_loc),
+                effective_size.to_physical_precise_round(output_scale),
+            );
+            let clip = win_screen_rect
+                .intersection(surface_rect)
+                .unwrap_or_else(|| Rectangle::new(win_screen_rect.loc, Size::from((0, 0))));
+            return (
+                effective_loc,
+                effective_size,
+                phys_loc,
+                Some(clip),
+                win_screen_rect.loc - phys_loc,
+                win_screen_rect.size,
+                win_screen_rect,
+            );
+        }
         let surface_origin_x = effective_loc.x - window_geo.loc.x;
         let surface_origin_y = effective_loc.y - window_geo.loc.y;
         let phys_loc = Point::from((
@@ -461,6 +513,9 @@ pub struct MalusState {
     pub greeter_mode: bool,
     pub fractional_scale_manager_state: FractionalScaleManagerState,
     pub viewporter_state: ViewporterState,
+    /// `zxdg_foreign_v2`: el panel Abrir/Guardar importa la ventana de la app que lo pidió
+    /// (handle del portal) y queda como su hijo exacto (ADR 0016, fase 4).
+    pub xdg_foreign_state: smithay::wayland::xdg_foreign::XdgForeignState,
     pub presentation_state: smithay::wayland::presentation::PresentationState,
     pub shm_state: ShmState,
     pub dmabuf_state: DmabufState,
@@ -492,6 +547,12 @@ pub struct MalusState {
     pub command_remap: crate::shortcuts::CommandRemapState,
     pub window_restore_geometries: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
     pub centered_transient_windows: HashMap<WlSurface, (Point<i32, Logical>, Size<i32, Logical>)>,
+    /// Hojas y diálogos centrados que el usuario está redimensionando: al soltar el borde
+    /// vuelven al centro de su ventana padre con un desplazamiento animado.
+    pub recenter_after_resize: HashSet<WlSurface>,
+    /// Hojas ancladas de otro proceso (paneles Abrir/Guardar de Branches) y la ventana que las
+    /// pidió: la hoja se centra sobre ella y el render la oscurece mientras la hoja exista.
+    pub sheet_parents: HashMap<WlSurface, WlSurface>,
     /// Ventanas normales ya posicionadas en el centro del área útil tras su primer `commit` válido.
     pub initially_placed_windows: HashSet<WlSurface>,
     /// Ventanas a las que ya se les envió un `configure` de acotamiento para evitar bucles si exceden el escritorio.
@@ -988,6 +1049,12 @@ pub fn is_browser_window(window: &smithay::desktop::Window) -> bool {
         }
     }
     false
+}
+
+/// Panel Abrir/Guardar de Malus (`malus-de-branches --file-chooser`), que se presenta como
+/// hoja anclada sobre la ventana de la app que lo pidió.
+pub fn is_sheet_identifier(lower: &str) -> bool {
+    lower.contains("branches.filechooser")
 }
 
 /// Identifica si un `app_id` (en minúsculas) corresponde a una ventana flotante Quick Look / Preview
@@ -2089,6 +2156,8 @@ impl MalusState {
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, |_| true);
         let fractional_scale_manager_state = FractionalScaleManagerState::new::<Self>(&dh);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
+        let xdg_foreign_state =
+            smithay::wayland::xdg_foreign::XdgForeignState::new::<Self>(&dh);
         let presentation_state =
             smithay::wayland::presentation::PresentationState::new::<Self>(&dh, 1);
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
@@ -2134,6 +2203,7 @@ impl MalusState {
             greeter_mode: crate::is_greeter_mode(),
             fractional_scale_manager_state,
             viewporter_state,
+            xdg_foreign_state,
             presentation_state,
             shm_state,
             dmabuf_state,
@@ -2158,6 +2228,8 @@ impl MalusState {
             command_remap: crate::shortcuts::CommandRemapState::default(),
             window_restore_geometries: HashMap::new(),
             centered_transient_windows: HashMap::new(),
+            recenter_after_resize: HashSet::new(),
+            sheet_parents: HashMap::new(),
             initially_placed_windows: HashSet::new(),
             clamped_oversized_windows: HashSet::new(),
             minimized_windows: HashMap::new(),
@@ -4784,6 +4856,21 @@ impl MalusState {
                 focus = Some(lock_surf);
             }
         }
+        // Una ventana con una hoja anclada (panel Abrir/Guardar) no recibe el foco: va a la
+        // hoja, que vuelve a quedar encima, como en macOS.
+        if let Some(f) = focus.as_ref() {
+            let sheet = self
+                .sheet_parents
+                .iter()
+                .find(|(s, p)| *p == f && s.alive())
+                .map(|(s, _)| s.clone());
+            if let Some(sheet) = sheet {
+                if let Some(w) = self.window_for_surface(&sheet) {
+                    self.space.raise_element(&w, true);
+                }
+                focus = Some(sheet);
+            }
+        }
         let Some(kb) = self.seat.get_keyboard() else {
             return;
         };
@@ -6913,6 +7000,8 @@ fn is_window_tileable(state: &MalusState, window: &smithay::desktop::Window) -> 
         let lower = id.to_lowercase();
         if is_quicklook_identifier(&lower)
             || is_get_info_identifier(&lower)
+            || is_sheet_identifier(&lower)
+            || lower.contains("branches.panel")
             || lower.contains("malus-de-dialogs")
         {
             return false;
@@ -7351,6 +7440,67 @@ impl MalusState {
         self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
     }
 
+    /// Ventana sobre la que se ancla una hoja (panel Abrir/Guardar): la que fijó xdg-foreign
+    /// o, si la app no dio ventana, la que tiene el foco del teclado (y si no, la más alta).
+    pub fn sheet_parent_for(
+        &mut self,
+        surface: &WlSurface,
+        window: &smithay::desktop::Window,
+    ) -> Option<WlSurface> {
+        let is_sheet = app_id_for_surface(surface)
+            .is_some_and(|id| is_sheet_identifier(&id.to_lowercase()));
+        if !is_sheet {
+            return None;
+        }
+        // Padre exacto por xdg-foreign (el portal pasa el handle de la ventana que lo pidió).
+        if let Some(parent) = window
+            .toplevel()
+            .and_then(|t| t.parent())
+            .filter(|p| p.alive())
+        {
+            if self.sheet_parents.get(surface) != Some(&parent) {
+                self.sheet_parents.insert(surface.clone(), parent.clone());
+            }
+            return Some(parent);
+        }
+        if let Some(parent) = self.sheet_parents.get(surface) {
+            return parent.alive().then(|| parent.clone());
+        }
+        let candidate = |s: &WlSurface| {
+            s != surface
+                && !self.minimized_windows.contains_key(s)
+                && !app_id_for_surface(s).is_some_and(|id| is_sheet_identifier(&id.to_lowercase()))
+        };
+        // La app que lo pidió es casi siempre la que tiene el foco del teclado; la más alta de
+        // la pila puede estar en otra pantalla, así que sólo se usa si no hay foco válido.
+        let focused = self
+            .seat
+            .get_keyboard()
+            .and_then(|kb| self.effective_active_window_surface(kb.current_focus().as_ref()))
+            .filter(|s| candidate(s) && self.window_for_surface(s).is_some());
+        let parent = match focused {
+            Some(f) => f,
+            None => self
+                .space
+                .elements()
+                .rev()
+                .filter(|w| *w != window)
+                .filter_map(|w| w.wl_surface().map(|s| s.into_owned()))
+                .find(|s| candidate(s))?,
+        };
+        self.sheet_parents.insert(surface.clone(), parent.clone());
+        Some(parent)
+    }
+
+    /// Pares (hoja, ventana que la pidió) vigentes, para oscurecer la ventana en el render.
+    pub fn live_sheet_parents(&self) -> Vec<(WlSurface, WlSurface)> {
+        self.sheet_parents
+            .iter()
+            .filter(|(s, p)| s.alive() && p.alive())
+            .map(|(s, p)| (s.clone(), p.clone()))
+            .collect()
+    }
+
     /// Coloca una ventana recién abierta aplicando el límite por resolución de cada pantalla,
     /// llenando pantallas secundarias antes de pasar a otro escritorio virtual (al cual cambia automáticamente).
     pub fn place_new_window_with_auto_tiling(&mut self, window: &smithay::desktop::Window) {
@@ -7698,6 +7848,13 @@ delegate_primary_selection!(MalusState);
 delegate_data_control!(MalusState);
 delegate_fractional_scale!(MalusState);
 delegate_viewporter!(MalusState);
+
+impl smithay::wayland::xdg_foreign::XdgForeignHandler for MalusState {
+    fn xdg_foreign_state(&mut self) -> &mut smithay::wayland::xdg_foreign::XdgForeignState {
+        &mut self.xdg_foreign_state
+    }
+}
+smithay::delegate_xdg_foreign!(MalusState);
 delegate_presentation!(MalusState);
 delegate_xdg_decoration!(MalusState);
 delegate_xwayland_shell!(MalusState);
@@ -9118,6 +9275,8 @@ impl MalusState {
         self.window_restore_geometries.retain(|s, _| s.alive());
         self.snap_transitions.retain(|s, _| s.alive());
         self.centered_transient_windows.retain(|s, _| s.alive());
+        self.recenter_after_resize.retain(|s| s.alive());
+        self.sheet_parents.retain(|s, p| s.alive() && p.alive());
         self.initially_placed_windows.retain(|s| s.alive());
         self.clamped_oversized_windows.retain(|s| s.alive());
         self.minimized_windows.retain(|s, _| s.alive());
@@ -9897,30 +10056,43 @@ impl CompositorHandler for MalusState {
             window.on_commit();
             if is_root_window_surface(&window, surface) {
                 if let Some(toplevel) = window.toplevel() {
+                    let sheet_parent = self.sheet_parent_for(surface, &window);
                     let is_system_action_confirmation = toplevel.parent().is_some()
+                        || sheet_parent.is_some()
                         || is_system_action_confirmation_surface(surface);
                     let geometry = window.geometry();
-                    if is_system_action_confirmation
+                    // Redimensionado a mano (agarre de un borde): manda el agarre. Recentrar o
+                    // animar aquí peleaba con él en cada commit y la hoja temblaba. Al soltar
+                    // (primer commit sin `Resizing`) vuelve al centro con un desplazamiento.
+                    let is_user_resizing = toplevel
+                        .current_state()
+                        .states
+                        .contains(XdgState::Resizing);
+                    if is_system_action_confirmation && is_user_resizing {
+                        self.centered_transient_windows.remove(surface);
+                        self.recenter_after_resize.insert(surface.clone());
+                    } else if is_system_action_confirmation
                         && self.centered_transient_windows.get(surface)
                             != Some(&(geometry.loc, geometry.size))
                     {
                         if geometry.size.w > 1 && geometry.size.h > 1 {
-                            let parent_win = toplevel.parent().and_then(|parent| {
-                                let parent_surface = parent.wl_surface();
-                                parent_surface
-                                    .as_deref()
-                                    .and_then(|surface| self.window_for_surface(surface))
-                            });
+                            let parent_win = toplevel
+                                .parent()
+                                .and_then(|parent| {
+                                    let parent_surface = parent.wl_surface();
+                                    parent_surface
+                                        .as_deref()
+                                        .and_then(|surface| self.window_for_surface(surface))
+                                })
+                                .or_else(|| {
+                                    sheet_parent
+                                        .as_ref()
+                                        .and_then(|p| self.window_for_surface(p))
+                                });
+                            // Rectángulo visible del padre: su posición ya es la de la geometría.
                             let parent_rect = parent_win.as_ref().and_then(|parent| {
                                 let location = self.space.element_location(parent)?;
-                                let parent_geometry = parent.geometry();
-                                Some(Rectangle::new(
-                                    Point::<i32, Logical>::from((
-                                        location.x + parent_geometry.loc.x,
-                                        location.y + parent_geometry.loc.y,
-                                    )),
-                                    parent_geometry.size,
-                                ))
+                                Some(Rectangle::new(location, parent.geometry().size))
                             });
                             let parent_output = parent_rect.and_then(|pr| {
                                 let center = Point::<i32, Logical>::from((
@@ -9936,9 +10108,14 @@ impl CompositorHandler for MalusState {
                             });
                             let window_location =
                                 self.space.element_location(&window).unwrap_or_default();
+                            // Tamaño visible anterior de la hoja (si ya estaba colocada).
+                            let previous_sheet_rect = sheet_parent
+                                .as_ref()
+                                .and(self.centered_transient_windows.get(surface).copied())
+                                .map(|(_, prev_size)| (window_location, prev_size));
                             let current_center = Point::<i32, Logical>::from((
-                                window_location.x + geometry.loc.x + geometry.size.w / 2,
-                                window_location.y + geometry.loc.y + geometry.size.h / 2,
+                                window_location.x + geometry.size.w / 2,
+                                window_location.y + geometry.size.h / 2,
                             ));
                             let output = parent_output
                                 .or_else(|| {
@@ -9956,34 +10133,72 @@ impl CompositorHandler for MalusState {
                             if let Some(output) = output {
                                 if let Some(output_geometry) = self.space.output_geometry(&output) {
                                     let usable = self.usable_zone_for_output(&output);
+                                    // La posición de un elemento del `Space` es la esquina de su
+                                    // geometría visible (el búfer se dibuja en `loc - geometry.loc`),
+                                    // así que no se resta el margen de sombra CSD: antes la hoja
+                                    // quedaba desplazada esos píxeles arriba a la izquierda.
                                     let mut centered_location = if let Some(pr) = parent_rect {
                                         Point::<i32, Logical>::from((
-                                            pr.loc.x + (pr.size.w - geometry.size.w) / 2
-                                                - geometry.loc.x,
-                                            pr.loc.y + (pr.size.h - geometry.size.h) / 2
-                                                - geometry.loc.y,
+                                            pr.loc.x + (pr.size.w - geometry.size.w) / 2,
+                                            pr.loc.y + (pr.size.h - geometry.size.h) / 2,
                                         ))
                                     } else {
                                         Point::<i32, Logical>::from((
                                             output_geometry.loc.x
-                                                + (output_geometry.size.w - geometry.size.w) / 2
-                                                - geometry.loc.x,
+                                                + (output_geometry.size.w - geometry.size.w) / 2,
                                             output_geometry.loc.y
-                                                + (output_geometry.size.h - geometry.size.h) / 2
-                                                - geometry.loc.y,
+                                                + (output_geometry.size.h - geometry.size.h) / 2,
                                         ))
                                     };
-                                    let min_x = usable.loc.x - geometry.loc.x;
-                                    let max_x = (usable.loc.x + usable.size.w - geometry.size.w
-                                        - geometry.loc.x)
-                                        .max(min_x);
-                                    let min_y = usable.loc.y - geometry.loc.y;
-                                    let max_y = (usable.loc.y + usable.size.h - geometry.size.h
-                                        - geometry.loc.y)
-                                        .max(min_y);
+                                    let min_x = usable.loc.x;
+                                    let max_x =
+                                        (usable.loc.x + usable.size.w - geometry.size.w).max(min_x);
+                                    let min_y = usable.loc.y;
+                                    let max_y =
+                                        (usable.loc.y + usable.size.h - geometry.size.h).max(min_y);
                                     centered_location.x = centered_location.x.clamp(min_x, max_x);
                                     centered_location.y = centered_location.y.clamp(min_y, max_y);
 
+                                    // Fin de un redimensionado a mano: desplazamiento animado de
+                                    // donde quedó al centro (mismo tamaño, el búfer se mueve).
+                                    if self.recenter_after_resize.remove(surface) {
+                                        let from = window_location;
+                                        let to = centered_location;
+                                        if from != to {
+                                            self.snap_transitions.insert(
+                                                surface.clone(),
+                                                SnapTransition::new(
+                                                    from,
+                                                    geometry.size,
+                                                    to,
+                                                    geometry.size,
+                                                    SNAP_TRANSITION_DURATION,
+                                                ),
+                                            );
+                                        }
+                                    }
+                                    // Hoja que cambia de tamaño (Guardar compacto ↔ expandido):
+                                    // el rectángulo visible pasa del tamaño anterior al nuevo.
+                                    if let Some((prev_loc, prev_size)) = previous_sheet_rect
+                                        .filter(|(_, size)| *size != geometry.size)
+                                    {
+                                        let now = Instant::now();
+                                        let (start_loc, start_size) = self
+                                            .snap_transitions
+                                            .get(surface)
+                                            .filter(|t| t.centered_reveal && !t.is_finished(now))
+                                            .map(|t| t.current_geometry(now))
+                                            .unwrap_or((prev_loc, prev_size));
+                                        self.snap_transitions.insert(
+                                            surface.clone(),
+                                            SnapTransition::sheet_resize(
+                                                start_loc,
+                                                start_size,
+                                                centered_location,
+                                                geometry.size,
+                                            ),
+                                        );
+                                    }
                                     self.space
                                         .map_element(window.clone(), centered_location, true);
                                     self.space.raise_element(&window, true);
@@ -10872,11 +11087,22 @@ impl XdgShellHandler for MalusState {
         self.minimize_toplevel(&surface);
     }
 
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        // Una hoja que recibe su padre exacto (xdg-foreign) después de colocarse con la
+        // heurística se vuelve a centrar en el siguiente commit sobre la ventana correcta.
+        let surf = surface.wl_surface();
+        if self.sheet_parents.contains_key(surf) {
+            self.sheet_parents.remove(surf);
+            self.centered_transient_windows.remove(surf);
+        }
+    }
+
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         tracing::info!("🗑️ [XdgShell] Ventana toplevel destruida");
         self.snap_layouts.close();
         let surf = surface.wl_surface();
         self.centered_transient_windows.remove(surf);
+        self.sheet_parents.remove(surf);
         self.initially_placed_windows.remove(surf);
         self.clamped_oversized_windows.remove(surf);
         self.secondary_window_anchors.remove(surf);
@@ -10889,8 +11115,11 @@ impl XdgShellHandler for MalusState {
 
         // Guardar el tamaño final no maximizado/no tiled de la aplicación.
         // Las ventanas secundarias no sobrescriben la geometría de la principal.
+        // Las hojas (panel Abrir/Guardar) tampoco: su tamaño lo decide el panel.
         if surface.parent().is_none() && !self.has_other_window_for_same_app(surf) {
-            if let Some(id) = app_id_for_surface(surf) {
+            if let Some(id) = app_id_for_surface(surf)
+                .filter(|id| !is_sheet_identifier(&id.to_lowercase()))
+            {
                 let states = &surface.current_state().states;
                 let is_snapped = states.contains(XdgState::Maximized)
                     || states.contains(XdgState::TiledLeft)
@@ -11076,7 +11305,10 @@ impl XdgShellHandler for MalusState {
                 let is_browser_ssd_popup = pending_or_current_ssd && has_other_same_browser_window;
                 // Solo la ventana principal de la app restaura la geometría guardada.
                 let is_secondary_window = self.has_other_window_for_same_app(surface.wl_surface());
-                if !is_browser_ssd_popup && !is_secondary_window {
+                // Las hojas eligen su tamaño (Guardar compacto o expandido) y se centran en
+                // la ventana padre: nada de tamaño recordado.
+                let is_sheet = is_sheet_identifier(&id.to_lowercase());
+                if !is_browser_ssd_popup && !is_secondary_window && !is_sheet {
                     if let Some(saved) = self.get_saved_window_size(&id) {
                         let win_opt = self.window_for_surface(surface.wl_surface());
                         let cur_geo = win_opt.as_ref().map(|w| w.geometry());
@@ -11834,6 +12066,7 @@ mod tests {
             start_size: Size::from((800, 600)),
             target_loc: Point::from((0, 32)),
             target_size: Size::from((1920, 1048)),
+            centered_reveal: false,
         };
 
         // Inicio exacto (t = 0)
@@ -12421,6 +12654,47 @@ mod tests {
     }
 
     #[test]
+    fn sheet_resize_reveals_fixed_buffer_around_center() {
+        use smithay::utils::{Logical, Point, Rectangle, Size};
+
+        // Guardar compacto (432×146) → expandido (914×560), ambos centrados en (716, 473).
+        let trans = super::SnapTransition::sheet_resize(
+            Point::from((500, 400)),
+            Size::from((432, 146)),
+            Point::from((259, 193)),
+            Size::from((914, 560)),
+        );
+        assert!(trans.centered_reveal);
+        // El búfer nuevo (márgenes CSD de 10 px) ya tiene el tamaño final.
+        let geo: Rectangle<i32, Logical> = Rectangle::new(Point::from((10, 10)), Size::from((914, 560)));
+        let t0 = trans.start_time;
+        let (eloc, esize, phys_loc, clip, c_off, c_size, win_rect) =
+            trans.render_geometry(geo, Point::from((0, 0)), 1.0, t0);
+        assert_eq!((eloc, esize), (Point::from((500, 400)), Size::from((432, 146))));
+        // Búfer quieto en su sitio final; se ve sólo el rectángulo animado.
+        assert_eq!(phys_loc, Point::from((249, 183)));
+        assert_eq!(win_rect, Rectangle::new(Point::from((500, 400)), Size::from((432, 146))));
+        assert_eq!(clip, Some(win_rect));
+        assert_eq!(phys_loc + c_off, win_rect.loc);
+        assert_eq!(c_size, win_rect.size);
+
+        // Al contraer, el rectángulo grande sobresale del búfer pequeño: el recorte es más
+        // estrecho y el compositor pinta el respaldo de transición.
+        let back = super::SnapTransition::sheet_resize(
+            Point::from((259, 193)),
+            Size::from((914, 560)),
+            Point::from((500, 400)),
+            Size::from((432, 146)),
+        );
+        let small: Rectangle<i32, Logical> = Rectangle::new(Point::from((0, 0)), Size::from((432, 146)));
+        let (_, _, _, clip, _, _, win_rect) =
+            back.render_geometry(small, Point::from((0, 0)), 1.0, back.start_time);
+        let clip = clip.expect("recorte");
+        assert_eq!(clip, Rectangle::new(Point::from((500, 400)), Size::from((432, 146))));
+        assert!(clip.size.w < win_rect.size.w);
+    }
+
+    #[test]
     fn snap_transition_render_geometry_keeps_static_1_to_1_scale() {
         use smithay::utils::{Logical, Point, Rectangle, Size};
         use std::time::Duration;
@@ -12433,6 +12707,7 @@ mod tests {
             start_size: Size::from((800, 600)),
             target_loc: Point::from((0, 32)),
             target_size: Size::from((1920, 1048)),
+            centered_reveal: false,
         };
 
         let mid = start_time + Duration::from_millis(110);

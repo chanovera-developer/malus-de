@@ -6607,6 +6607,24 @@ pub fn run_drm() -> Result<()> {
                                     }
                                 }
 
+                                // Hojas Abrir/Guardar: la ventana que las pidió se oscurece justo
+                                // debajo de la hoja (rectángulo del padre indexado por la hoja).
+                                let sheet_dim_rects: std::collections::HashMap<
+                                    smithay::backend::renderer::element::Id,
+                                    Rectangle<i32, Physical>,
+                                > = state
+                                    .live_sheet_parents()
+                                    .into_iter()
+                                    .filter_map(|(sheet, parent)| {
+                                        let parent_id = smithay::backend::renderer::element::Id::from_wayland_resource(&parent);
+                                        let rect = window_render_data
+                                            .iter()
+                                            .find(|w| w.0 == parent_id)
+                                            .map(|w| w.6)?;
+                                        Some((smithay::backend::renderer::element::Id::from_wayland_resource(&sheet), rect))
+                                    })
+                                    .collect();
+
                                 for (
                                     idx,
                                     (
@@ -6679,6 +6697,26 @@ pub fn run_drm() -> Result<()> {
 
                                     if !is_body_occluded {
                                         visible_surface_ids.insert(root_id.clone());
+                                    }
+
+                                    if let Some(parent_rect) = sheet_dim_rects.get(root_id) {
+                                        if let Some(mut blur) =
+                                            blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                        {
+                                            let r = win_phys_r.unwrap_or(0) as f32;
+                                            let _ = frame.with_context(|gl| {
+                                                blur.render_squircle_tint(
+                                                    gl,
+                                                    &projection,
+                                                    out_surface.size,
+                                                    *parent_rect,
+                                                    r,
+                                                    [0.0, 0.0, 0.0, 0.22],
+                                                    0.0,
+                                                    [0.0; 4],
+                                                );
+                                            });
+                                        }
                                     }
 
                                     // 2.1. SOMBRA PROYECTADA (Window Drop Shadow con Squircle SDF n=4.2)
