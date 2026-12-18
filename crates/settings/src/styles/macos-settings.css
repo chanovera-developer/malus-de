@@ -2323,3 +2323,18 @@ entry.wifi-details-entry.bt-details-name-entry {
 entry.wifi-details-entry.bt-details-name-entry:focus-within {
     color: @window_fg_color;
 }
+
+/* Avisos de respuesta como en macOS (mac_dialogs.rs) */
+.mac-alert-title {
+    font-weight: 700;
+    font-size: 14px;
+}
+
+.mac-alert-body {
+    font-size: 13px;
+    line-height: 1.3;
+}
+
+.vpn-cert-count {
+    margin-right: 2px;
+}

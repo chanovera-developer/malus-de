@@ -413,6 +413,8 @@ fn build_add_vpn_popover(
                     &win_c,
                     crate::vpn_l2tp::L2tpConfig::default(),
                     crate::vpn_l2tp::VpnActiveIp::default(),
+                    Vec::new(),
+                    0,
                     &plugins,
                     &ban_c,
                     &rel_c,

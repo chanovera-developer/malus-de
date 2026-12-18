@@ -12,15 +12,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, Entry, FileDialog, FileFilter, Label,
-    Orientation,
-};
+use gtk4::{Align, ApplicationWindow, Box as GtkBox, Button, Entry, Label, Orientation};
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use malus_de_common::system_proxy::GnomeProxy;
 use malus_de_common::vpn_prefs::{
-    read_vpn_proxy_secret, write_vpn_proxy_secret, VpnPreferences, VpnProfilePrefs,
+    clear_vpn_config_secrets, read_vpn_config_secret, read_vpn_proxy_secret, write_vpn_config_secret,
+    write_vpn_proxy_secret, VpnConfiguration, VpnPreferences, VpnProfilePrefs,
 };
 use zbus::zvariant::{OwnedValue, Value};
 
@@ -29,7 +27,7 @@ use crate::wifi_pane::{
     details_card, details_control_row, details_modal_layout, details_page_box,
     details_section_header, details_value_row, ipv4_mask_to_prefix, ipv4_prefix_to_mask,
     is_ip_address, is_search_domain, make_squircle_badge, make_squircle_button,
-    DetailsEditableList, MacSelect, WifiProxyPage, WIFI_BADGE_SQUIRCLE_RADIUS,
+    DetailsEditableList, MacSelect, MacSelectAction, WifiProxyPage, WIFI_BADGE_SQUIRCLE_RADIUS,
     WIFI_DETAILS_WIDTH,
 };
 
@@ -59,8 +57,7 @@ pub(crate) struct L2tpConfig {
     pub name: String,
     pub gateway: String,
     pub user: String,
-    /// Autenticación del usuario con certificado (si no, con contraseña).
-    pub user_tls: bool,
+    pub user_auth: UserAuth,
     pub password: String,
     pub user_cert: String,
     /// Autenticación del equipo con certificado (si no, con secreto compartido).
@@ -89,7 +86,7 @@ impl Default for L2tpConfig {
             name: t("settings_vpn.default_shown_name").to_string(),
             gateway: String::new(),
             user: String::new(),
-            user_tls: false,
+            user_auth: UserAuth::Password,
             password: String::new(),
             user_cert: String::new(),
             machine_tls: false,
@@ -107,6 +104,57 @@ impl Default for L2tpConfig {
             dns_search: Vec::new(),
             data_extra: BTreeMap::new(),
         }
+    }
+}
+
+/// «Autenticación del usuario» de macOS. En NetworkManager-l2tp sólo hay contraseña y
+/// certificado: RSA SecurID, Kerberos y CryptoCard se guardan como contraseña que se pide en
+/// cada conexión (`password-flags = 2`, el código de un solo uso o la clave del momento).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum UserAuth {
+    #[default]
+    Password,
+    SecurId,
+    Certificate,
+    Kerberos,
+    CryptoCard,
+}
+
+impl UserAuth {
+    pub const ALL: [UserAuth; 5] =
+        [Self::Password, Self::SecurId, Self::Certificate, Self::Kerberos, Self::CryptoCard];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::SecurId => "securid",
+            Self::Certificate => "certificate",
+            Self::Kerberos => "kerberos",
+            Self::CryptoCard => "cryptocard",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        Self::ALL.into_iter().find(|a| a.id() == id).unwrap_or_default()
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Password => t("settings_vpn.auth_password"),
+            Self::SecurId => t("settings_vpn.auth_securid"),
+            Self::Certificate => t("settings_vpn.auth_certificate"),
+            Self::Kerberos => t("settings_vpn.auth_kerberos"),
+            Self::CryptoCard => t("settings_vpn.auth_cryptocard"),
+        }
+    }
+
+    fn index(self) -> u32 {
+        Self::ALL.iter().position(|a| *a == self).unwrap_or(0) as u32
+    }
+
+    /// Se pide la credencial al conectar (no se guarda).
+    pub fn asks_each_time(self) -> bool {
+        matches!(self, Self::SecurId | Self::Kerberos | Self::CryptoCard)
     }
 }
 
@@ -191,7 +239,13 @@ pub(crate) fn parse_l2tp_config(uuid: &str, fields_raw: &str, secrets_raw: &str)
 
     let gateway = take("gateway");
     let user = take("user");
-    let user_tls = take("user-auth-type") == "tls";
+    let user_auth = if take("user-auth-type") == "tls" {
+        UserAuth::Certificate
+    } else if take("password-flags") == "2" {
+        UserAuth::SecurId
+    } else {
+        UserAuth::Password
+    };
     let user_cert = take("user-cert");
     let machine_tls = take("machine-auth-type") == "tls";
     let machine_cert = take("machine-cert");
@@ -215,7 +269,7 @@ pub(crate) fn parse_l2tp_config(uuid: &str, fields_raw: &str, secrets_raw: &str)
         name: nmcli_unescape(field(0)),
         gateway,
         user,
-        user_tls,
+        user_auth,
         password: secrets.get("password").cloned().unwrap_or_default(),
         user_cert,
         machine_tls,
@@ -302,14 +356,21 @@ pub(crate) fn l2tp_vpn_maps(cfg: &L2tpConfig) -> (HashMap<String, String>, HashM
     if !cfg.user.trim().is_empty() {
         put("user", cfg.user.trim());
     }
-    if cfg.user_tls {
-        put("user-auth-type", "tls");
-        put("user-cert", &cfg.user_cert);
-    } else {
-        put("user-auth-type", "password");
-        put("password-flags", "0");
-        if !cfg.password.is_empty() {
-            secrets.insert("password".to_string(), cfg.password.clone());
+    match cfg.user_auth {
+        UserAuth::Certificate => {
+            put("user-auth-type", "tls");
+            put("user-cert", &cfg.user_cert);
+        }
+        auth if auth.asks_each_time() => {
+            put("user-auth-type", "password");
+            put("password-flags", "2");
+        }
+        _ => {
+            put("user-auth-type", "password");
+            put("password-flags", "0");
+            if !cfg.password.is_empty() {
+                secrets.insert("password".to_string(), cfg.password.clone());
+            }
         }
     }
     if cfg.machine_tls {
@@ -533,54 +594,213 @@ pub(crate) fn field_row(title: &str, placeholder: &str, text: &str, secret: bool
     (row, entry)
 }
 
-/// Fila de certificado: botón que abre el selector de archivos y muestra el elegido.
-pub(crate) fn certificate_row(parent: &gtk4::Window, path: &Rc<RefCell<String>>, on_change: Rc<dyn Fn()>) -> GtkBox {
-    let btn_label = |p: &str| {
-        if p.is_empty() {
-            t("settings_vpn.choose_certificate").to_string()
-        } else {
-            std::path::Path::new(p)
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| p.to_string())
-        }
-    };
-    let btn = Button::builder()
-        .label(btn_label(&path.borrow()))
-        .has_frame(false)
-        .valign(Align::Center)
-        .css_classes(["mac-select"])
-        .build();
-    if !path.borrow().is_empty() {
-        btn.set_tooltip_text(Some(path.borrow().as_str()));
+/// Carpeta de certificados de Malus DE (el «llavero» de certificados del modal).
+pub(crate) fn certificate_store_dir() -> std::path::PathBuf {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share")
+        });
+    data.join("malus-de/certificates")
+}
+
+const CERT_EXTENSIONS: &[&str] = &["p12", "pfx", "pem", "crt", "cer", "der"];
+
+/// Certificados disponibles: los de la carpeta de Malus DE y los de `~/.cert` y `~/.certs`.
+pub(crate) fn find_certificates() -> Vec<String> {
+    let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let mut found = Vec::new();
+    for dir in [certificate_store_dir(), home.join(".cert"), home.join(".certs")] {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut files: Vec<String> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| CERT_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+            })
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        files.sort();
+        found.extend(files);
     }
-    let parent = parent.clone();
-    let path_c = path.clone();
-    btn.connect_clicked(move |b| {
-        let filter = FileFilter::new();
-        filter.set_name(Some(t("settings_vpn.filter_certificates")));
-        for ext in ["p12", "pfx", "pem", "crt", "cer", "der"] {
-            filter.add_suffix(ext);
-        }
-        let filters = gtk4::gio::ListStore::new::<FileFilter>();
-        filters.append(&filter);
-        let dialog = FileDialog::builder()
-            .title(t("settings_vpn.certificate_dialog_title"))
-            .modal(true)
-            .filters(&filters)
-            .build();
-        let (b, path_c, on_change) = (b.clone(), path_c.clone(), on_change.clone());
-        dialog.open(Some(&parent), gtk4::gio::Cancellable::NONE, move |res| {
-            if let Some(p) = res.ok().and_then(|f| f.path()) {
-                let p = p.to_string_lossy().to_string();
-                b.set_label(&btn_label(&p));
-                b.set_tooltip_text(Some(&p));
-                *path_c.borrow_mut() = p;
-                on_change();
+    found
+}
+
+fn file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// Fila «Certificado — N seleccionados — Seleccionar…». Sin certificados disponibles avisa
+/// como macOS («No se encontró ningún certificado»). Devuelve la fila y cómo refrescarla
+/// cuando `path` cambia desde fuera.
+pub(crate) fn certificate_row(
+    parent: &ApplicationWindow,
+    path: &Rc<RefCell<String>>,
+    on_change: Rc<dyn Fn()>,
+) -> (GtkBox, Rc<dyn Fn()>) {
+    let count = Label::builder()
+        .css_classes(["wifi-details-sub", "vpn-cert-count"])
+        .xalign(1.0)
+        .hexpand(true)
+        .build();
+    let (btn_wrap, btn) = make_squircle_button(t("settings_vpn.choose_certificate"), false, None);
+    btn_wrap.set_valign(Align::Center);
+    let controls = GtkBox::builder().orientation(Orientation::Horizontal).spacing(10).build();
+    controls.append(&count);
+    controls.append(&btn_wrap);
+
+    let refresh: Rc<dyn Fn()> = {
+        let (count, path) = (count.clone(), path.clone());
+        Rc::new(move || {
+            let p = path.borrow();
+            if p.is_empty() {
+                count.set_label(t("settings_vpn.certs_selected_none"));
+                count.set_tooltip_text(None);
+            } else {
+                count.set_label(t("settings_vpn.certs_selected_one"));
+                count.set_tooltip_text(Some(&file_name(&p)));
             }
+        })
+    };
+    refresh();
+
+    let (parent, path_c, refresh_c) = (parent.clone(), path.clone(), refresh.clone());
+    btn.connect_clicked(move |_| {
+        let mut certs = find_certificates();
+        let current = path_c.borrow().clone();
+        if !current.is_empty() && !certs.contains(&current) && std::path::Path::new(&current).exists() {
+            certs.insert(0, current.clone());
+        }
+        if certs.is_empty() {
+            crate::mac_dialogs::show_mac_alert(
+                &parent,
+                t("settings_vpn.no_certificate_title"),
+                &tf(
+                    "settings_vpn.no_certificate_body",
+                    &[("dir", &certificate_store_dir().to_string_lossy())],
+                ),
+            );
+            return;
+        }
+        let (path_c, refresh_c, on_change) = (path_c.clone(), refresh_c.clone(), on_change.clone());
+        show_certificate_picker(&parent, certs, &current, move |picked| {
+            *path_c.borrow_mut() = picked;
+            refresh_c();
+            on_change();
         });
     });
-    details_control_row(t("settings_vpn.field_certificate"), None, btn.upcast_ref())
+    (details_control_row(t("settings_vpn.field_certificate"), None, controls.upcast_ref()), refresh)
+}
+
+/// Lista de certificados para elegir uno, con «Cancelar» / «OK».
+fn show_certificate_picker(
+    parent: &ApplicationWindow,
+    certs: Vec<String>,
+    current: &str,
+    on_pick: impl Fn(String) + 'static,
+) {
+    let dialog = gtk4::Window::builder()
+        .transient_for(parent)
+        .destroy_with_parent(true)
+        .modal(true)
+        .resizable(false)
+        .decorated(false)
+        .title(t("settings_vpn.choose_certificate"))
+        .default_width(480)
+        .build();
+    attach_scrim(&dialog, parent);
+    let selected: Rc<RefCell<String>> = Rc::new(RefCell::new(current.to_string()));
+
+    let page = details_page_box();
+    page.append(&details_section_header(t("settings_vpn.certificate_picker_prompt"), None));
+    let checks: Rc<RefCell<Vec<(String, Label)>>> = Rc::new(RefCell::new(Vec::new()));
+    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    let mut rows = Vec::new();
+    for cert in &certs {
+        let row = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(8)
+            .css_classes(["wifi-pref-row", "wifi-details-row"])
+            .build();
+        let check = Label::builder()
+            .label(if cert == current { "✓" } else { "" })
+            .width_request(14)
+            .build();
+        let texts = GtkBox::builder().orientation(Orientation::Vertical).hexpand(true).build();
+        texts.append(
+            &Label::builder()
+                .label(file_name(cert))
+                .css_classes(["wifi-details-title"])
+                .xalign(0.0)
+                .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+                .build(),
+        );
+        texts.append(
+            &Label::builder()
+                .label(
+                    std::path::Path::new(cert)
+                        .parent()
+                        .map(|d| d.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                )
+                .css_classes(["wifi-details-sub"])
+                .xalign(0.0)
+                .ellipsize(gtk4::pango::EllipsizeMode::Middle)
+                .build(),
+        );
+        row.append(&check);
+        row.append(&texts);
+        checks.borrow_mut().push((cert.clone(), check));
+        let click = gtk4::GestureClick::new();
+        let (cert_c, sel, checks_c, ok_b, ok_w) =
+            (cert.clone(), selected.clone(), checks.clone(), ok_btn.clone(), ok_wrap.clone());
+        click.connect_released(move |_, _, _, _| {
+            *sel.borrow_mut() = cert_c.clone();
+            for (c, l) in checks_c.borrow().iter() {
+                l.set_label(if *c == cert_c { "✓" } else { "" });
+            }
+            ok_b.set_sensitive(true);
+            ok_w.set_sensitive(true);
+        });
+        row.add_controller(click);
+        rows.push(row);
+    }
+    page.append(&details_card(&rows));
+
+    let vbox = GtkBox::builder().orientation(Orientation::Vertical).build();
+    vbox.append(&page);
+    vbox.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    let footer = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
+        .css_classes(["wifi-details-footer"])
+        .build();
+    footer.append(&GtkBox::builder().hexpand(true).build());
+    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    cancel_wrap.set_width_request(78);
+    ok_wrap.set_width_request(78);
+    footer.append(&cancel_wrap);
+    footer.append(&ok_wrap);
+    vbox.append(&footer);
+    let ready = !current.is_empty();
+    ok_btn.set_sensitive(ready);
+    ok_wrap.set_sensitive(ready);
+
+    let d = dialog.clone();
+    cancel_btn.connect_clicked(move |_| crate::close_attached_modal(&d));
+    let d = dialog.clone();
+    ok_btn.connect_clicked(move |_| {
+        crate::close_attached_modal(&d);
+        on_pick(selected.borrow().clone());
+    });
+    dialog.set_child(Some(&vbox));
+    crate::present_attached_modal(&dialog, parent);
 }
 
 fn switch(on: bool) -> Switch {
@@ -595,17 +815,23 @@ pub(crate) fn open_l2tp_dialog(
     banner: &Label,
     trigger_reload: &Rc<dyn Fn()>,
 ) {
-    let (tx, rx) = async_channel::bounded::<Result<(L2tpConfig, VpnActiveIp), String>>(1);
+    type Loaded = (L2tpConfig, VpnActiveIp, Vec<ConfigSet>, usize);
+    let (tx, rx) = async_channel::bounded::<Result<Loaded, String>>(1);
     let uuid_r = uuid.to_string();
     std::thread::spawn(move || {
-        let res = read_l2tp_config(&uuid_r).map(|cfg| (cfg, read_vpn_active_ip(&uuid_r)));
+        let res = read_l2tp_config(&uuid_r).map(|cfg| {
+            let (sets, active) = load_config_sets(&uuid_r);
+            (cfg, read_vpn_active_ip(&uuid_r), sets, active)
+        });
         let _ = tx.send_blocking(res);
     });
     let (parent, plugins, banner, reload) =
         (parent.clone(), installed_plugins.clone(), banner.clone(), trigger_reload.clone());
     glib::spawn_future_local(async move {
         match rx.recv().await {
-            Ok(Ok((cfg, ip))) => show_l2tp_dialog(&parent, cfg, ip, &plugins, &banner, &reload),
+            Ok(Ok((cfg, ip, sets, active))) => {
+                show_l2tp_dialog(&parent, cfg, ip, sets, active, &plugins, &banner, &reload)
+            }
             Ok(Err(err)) => {
                 banner.set_label(&tf("settings_vpn.load_failed", &[("err", &err)]));
                 banner.set_visible(true);
@@ -615,11 +841,77 @@ pub(crate) fn open_l2tp_dialog(
     });
 }
 
+/// Una configuración del selector «Configuración» con sus secretos.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ConfigSet {
+    pub conf: VpnConfiguration,
+    pub password: String,
+    pub psk: String,
+}
+
+/// Configuraciones guardadas de la VPN `uuid` (con los secretos de las inactivas, del
+/// llavero) y la activa. Vacío si sólo tiene la predeterminada.
+fn load_config_sets(uuid: &str) -> (Vec<ConfigSet>, usize) {
+    let prefs = VpnPreferences::load().profiles.get(uuid).cloned().unwrap_or_default();
+    let active = prefs.active_configuration.min(prefs.configurations.len().saturating_sub(1));
+    let sets = prefs
+        .configurations
+        .into_iter()
+        .enumerate()
+        .map(|(i, conf)| {
+            let secret = |kind| {
+                (i != active)
+                    .then(|| read_vpn_config_secret(uuid, i, kind))
+                    .flatten()
+                    .unwrap_or_default()
+            };
+            ConfigSet { password: secret("password"), psk: secret("psk"), conf }
+        })
+        .collect();
+    (sets, active)
+}
+
+/// La configuración activa tal como está en NetworkManager (`stored` conserva el nombre y el
+/// tipo de autenticación que NetworkManager no distingue: SecurID, Kerberos o CryptoCard).
+fn config_set_from_nm(cfg: &L2tpConfig, stored: Option<&ConfigSet>) -> ConfigSet {
+    let stored_auth = stored.map(|s| UserAuth::from_id(&s.conf.user_auth));
+    let user_auth = match stored_auth {
+        Some(a) if a.asks_each_time() && cfg.user_auth.asks_each_time() => a,
+        _ => cfg.user_auth,
+    };
+    ConfigSet {
+        conf: VpnConfiguration {
+            name: stored.map(|s| s.conf.name.clone()).unwrap_or_default(),
+            gateway: cfg.gateway.clone(),
+            user: cfg.user.clone(),
+            user_auth: user_auth.id().to_string(),
+            user_cert: cfg.user_cert.clone(),
+            machine_auth: if cfg.machine_tls { "certificate" } else { "psk" }.to_string(),
+            machine_cert: cfg.machine_cert.clone(),
+            group_name: cfg.group_name.clone(),
+        },
+        password: cfg.password.clone(),
+        psk: cfg.psk.clone(),
+    }
+}
+
+fn config_display_name(index: usize, set: &ConfigSet) -> String {
+    if index == 0 || set.conf.name.is_empty() {
+        t("settings_vpn.config_default").to_string()
+    } else {
+        set.conf.name.clone()
+    }
+}
+
 /// Modal de una VPN L2TP: nueva (`cfg.uuid == None`, botón «Crear») o existente («OK»).
+/// `sets`/`active`: configuraciones guardadas (vacío: sólo la predeterminada).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn show_l2tp_dialog(
     parent: &ApplicationWindow,
     cfg: L2tpConfig,
     active_ip: VpnActiveIp,
+    sets: Vec<ConfigSet>,
+    active: usize,
     installed_plugins: &BTreeSet<String>,
     banner: &Label,
     trigger_reload: &Rc<dyn Fn()>,
@@ -653,25 +945,39 @@ pub(crate) fn show_l2tp_dialog(
     let (name_row, name_entry) = field_row(t("settings_vpn.field_shown_name"), "", &cfg.name, false);
     page.append(&details_card(&[name_row]));
 
-    let config_sel = MacSelect::new(&[t("settings_vpn.config_default")], 0);
+    // Configuraciones: la activa sale de NetworkManager; las demás, de las preferencias.
+    let mut sets = sets;
+    let active = if sets.is_empty() { 0 } else { active.min(sets.len() - 1) };
+    let current_set = config_set_from_nm(&cfg, sets.get(active));
+    if sets.is_empty() {
+        sets.push(current_set.clone());
+    } else {
+        sets[active] = current_set.clone();
+    }
+    let sets = Rc::new(RefCell::new(sets));
+    let cur = Rc::new(std::cell::Cell::new(active));
+
+    let config_names: Vec<String> =
+        sets.borrow().iter().enumerate().map(|(i, s)| config_display_name(i, s)).collect();
+    let config_names_ref: Vec<&str> = config_names.iter().map(String::as_str).collect();
+    let config_sel = MacSelect::new(&config_names_ref, active as u32);
     let (server_row, server_entry) =
-        field_row(t("settings_vpn.field_server_address"), required, &cfg.gateway, false);
+        field_row(t("settings_vpn.field_server_address"), required, &current_set.conf.gateway, false);
     let (account_row, account_entry) =
-        field_row(t("settings_vpn.field_account_name"), required, &cfg.user, false);
+        field_row(t("settings_vpn.field_account_name"), required, &current_set.conf.user, false);
     page.append(&details_card(&[
         details_control_row(t("settings_vpn.field_configuration"), None, config_sel.widget.upcast_ref()),
         server_row,
         account_row,
     ]));
 
-    let user_auth = MacSelect::new(
-        &[t("settings_vpn.auth_password"), t("settings_vpn.auth_certificate")],
-        u32::from(cfg.user_tls),
-    );
+    let auth_labels: Vec<&str> = UserAuth::ALL.iter().map(|a| a.label()).collect();
+    let user_auth =
+        MacSelect::new(&auth_labels, UserAuth::from_id(&current_set.conf.user_auth).index());
     let (password_row, password_entry) =
-        field_row(t("settings_vpn.auth_password"), "", &cfg.password, true);
-    let user_cert = Rc::new(RefCell::new(cfg.user_cert.clone()));
-    let user_cert_row = certificate_row(dialog.upcast_ref(), &user_cert, refresh_ok.clone());
+        field_row(t("settings_vpn.auth_password"), "", &current_set.password, true);
+    let user_cert = Rc::new(RefCell::new(current_set.conf.user_cert.clone()));
+    let (user_cert_row, refresh_user_cert) = certificate_row(parent, &user_cert, refresh_ok.clone());
     page.append(&details_card(&[
         details_control_row(
             t("settings_vpn.field_user_authentication"),
@@ -684,11 +990,13 @@ pub(crate) fn show_l2tp_dialog(
 
     let machine_auth = MacSelect::new(
         &[t("settings_vpn.auth_shared_secret"), t("settings_vpn.auth_certificate")],
-        u32::from(cfg.machine_tls),
+        u32::from(current_set.conf.machine_auth == "certificate"),
     );
-    let (psk_row, psk_entry) = field_row(t("settings_vpn.auth_shared_secret"), required, &cfg.psk, true);
-    let machine_cert = Rc::new(RefCell::new(cfg.machine_cert.clone()));
-    let machine_cert_row = certificate_row(dialog.upcast_ref(), &machine_cert, refresh_ok.clone());
+    let (psk_row, psk_entry) =
+        field_row(t("settings_vpn.auth_shared_secret"), required, &current_set.psk, true);
+    let machine_cert = Rc::new(RefCell::new(current_set.conf.machine_cert.clone()));
+    let (machine_cert_row, refresh_machine_cert) =
+        certificate_row(parent, &machine_cert, refresh_ok.clone());
     page.append(&details_card(&[
         details_control_row(
             t("settings_vpn.field_machine_authentication"),
@@ -702,7 +1010,7 @@ pub(crate) fn show_l2tp_dialog(
     let (group_row, group_entry) = field_row(
         t("settings_vpn.field_group_name"),
         t("settings_vpn.placeholder_optional"),
-        &cfg.group_name,
+        &current_set.conf.group_name,
         false,
     );
     page.append(&details_card(&[group_row]));
@@ -712,8 +1020,9 @@ pub(crate) fn show_l2tp_dialog(
         let (ua, ma) = (user_auth.clone(), machine_auth.clone());
         let rows = (password_row, user_cert_row, psk_row, machine_cert_row);
         move || {
-            rows.0.set_visible(ua.selected() == 0);
-            rows.1.set_visible(ua.selected() == 1);
+            let auth = UserAuth::ALL[ua.selected() as usize];
+            rows.0.set_visible(auth == UserAuth::Password);
+            rows.1.set_visible(auth == UserAuth::Certificate);
             rows.2.set_visible(ma.selected() == 0);
             rows.3.set_visible(ma.selected() == 1);
         }
@@ -725,6 +1034,239 @@ pub(crate) fn show_l2tp_dialog(
         sel.connect_changed(move |_| {
             s();
             r();
+        });
+    }
+
+    // Leer y escribir los campos de la configuración en pantalla.
+    let capture: Rc<dyn Fn() -> ConfigSet> = {
+        let (sets, cur) = (sets.clone(), cur.clone());
+        let (srv, acc, ua, pw, uc, ma, psk, mc, grp) = (
+            server_entry.clone(),
+            account_entry.clone(),
+            user_auth.clone(),
+            password_entry.clone(),
+            user_cert.clone(),
+            machine_auth.clone(),
+            psk_entry.clone(),
+            machine_cert.clone(),
+            group_entry.clone(),
+        );
+        Rc::new(move || ConfigSet {
+            conf: VpnConfiguration {
+                name: sets.borrow().get(cur.get()).map(|s| s.conf.name.clone()).unwrap_or_default(),
+                gateway: srv.text().trim().to_string(),
+                user: acc.text().trim().to_string(),
+                user_auth: UserAuth::ALL[ua.selected() as usize].id().to_string(),
+                user_cert: uc.borrow().clone(),
+                machine_auth: if ma.selected() == 1 { "certificate" } else { "psk" }.to_string(),
+                machine_cert: mc.borrow().clone(),
+                group_name: grp.text().trim().to_string(),
+            },
+            password: pw.text().to_string(),
+            psk: psk.text().to_string(),
+        })
+    };
+    let load_set: Rc<dyn Fn(&ConfigSet)> = {
+        let (srv, acc, ua, pw, uc, ma, psk, mc, grp) = (
+            server_entry.clone(),
+            account_entry.clone(),
+            user_auth.clone(),
+            password_entry.clone(),
+            user_cert.clone(),
+            machine_auth.clone(),
+            psk_entry.clone(),
+            machine_cert.clone(),
+            group_entry.clone(),
+        );
+        let (ruc, rmc, sync, r) =
+            (refresh_user_cert, refresh_machine_cert, sync_auth_rows.clone(), refresh_ok.clone());
+        Rc::new(move |set: &ConfigSet| {
+            srv.set_text(&set.conf.gateway);
+            acc.set_text(&set.conf.user);
+            ua.set_selected(UserAuth::from_id(&set.conf.user_auth).index());
+            pw.set_text(&set.password);
+            *uc.borrow_mut() = set.conf.user_cert.clone();
+            ma.set_selected(u32::from(set.conf.machine_auth == "certificate"));
+            psk.set_text(&set.psk);
+            *mc.borrow_mut() = set.conf.machine_cert.clone();
+            grp.set_text(&set.conf.group_name);
+            ruc();
+            rmc();
+            sync();
+            r();
+        })
+    };
+
+    // Menú «Configuración»: opciones y «Agregar…», «Renombrar…», «Eliminar…».
+    let rebuild_menu: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let rebuild: Rc<dyn Fn()> = {
+        let holder = rebuild_menu.clone();
+        Rc::new(move || {
+            let f = holder.borrow().clone();
+            if let Some(f) = f {
+                f();
+            }
+        })
+    };
+    *rebuild_menu.borrow_mut() = Some({
+        let sel_w = Rc::downgrade(&config_sel);
+        let (sets, cur, parent, capture, load_set, rebuild) =
+            (sets.clone(), cur.clone(), parent.clone(), capture.clone(), load_set.clone(), rebuild.clone());
+        Rc::new(move || {
+            let Some(sel) = sel_w.upgrade() else { return };
+            let names: Vec<String> =
+                sets.borrow().iter().enumerate().map(|(i, s)| config_display_name(i, s)).collect();
+            let idx = cur.get();
+            let current_name = names.get(idx).cloned().unwrap_or_default();
+            sel.set_items(names.clone(), idx as u32);
+            let is_custom = idx != 0;
+            let unique = {
+                let names = names.clone();
+                move |n: &str, except: Option<usize>| {
+                    !n.is_empty()
+                        && !names.iter().enumerate().any(|(i, x)| Some(i) != except && x == n)
+                }
+            };
+
+            let add: Rc<dyn Fn()> = {
+                let (sets, cur, parent, capture, load_set, rebuild, unique) = (
+                    sets.clone(),
+                    cur.clone(),
+                    parent.clone(),
+                    capture.clone(),
+                    load_set.clone(),
+                    rebuild.clone(),
+                    unique.clone(),
+                );
+                Rc::new(move || {
+                    let (sets, cur, capture, load_set, rebuild) =
+                        (sets.clone(), cur.clone(), capture.clone(), load_set.clone(), rebuild.clone());
+                    let unique = unique.clone();
+                    crate::mac_dialogs::show_name_prompt(
+                        &parent,
+                        t("settings_vpn.config_add_prompt"),
+                        "",
+                        move |n| unique(n, None),
+                        move |name| {
+                            let captured = capture();
+                            let new_set = ConfigSet {
+                                conf: VpnConfiguration {
+                                    name,
+                                    user_auth: UserAuth::Password.id().to_string(),
+                                    machine_auth: "psk".to_string(),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            };
+                            {
+                                let mut all = sets.borrow_mut();
+                                all[cur.get()] = captured;
+                                all.push(new_set.clone());
+                                cur.set(all.len() - 1);
+                            }
+                            rebuild();
+                            load_set(&new_set);
+                        },
+                    );
+                })
+            };
+            let rename: Rc<dyn Fn()> = {
+                let (sets, cur, parent, rebuild, unique, current_name) = (
+                    sets.clone(),
+                    cur.clone(),
+                    parent.clone(),
+                    rebuild.clone(),
+                    unique.clone(),
+                    current_name.clone(),
+                );
+                Rc::new(move || {
+                    let (sets, cur, rebuild) = (sets.clone(), cur.clone(), rebuild.clone());
+                    let unique = unique.clone();
+                    let idx = cur.get();
+                    crate::mac_dialogs::show_name_prompt(
+                        &parent,
+                        t("settings_vpn.config_rename_prompt"),
+                        &current_name,
+                        move |n| unique(n, Some(idx)),
+                        move |name| {
+                            if let Some(s) = sets.borrow_mut().get_mut(cur.get()) {
+                                s.conf.name = name;
+                            }
+                            rebuild();
+                        },
+                    );
+                })
+            };
+            let delete: Rc<dyn Fn()> = {
+                let (sets, cur, parent, load_set, rebuild, current_name) = (
+                    sets.clone(),
+                    cur.clone(),
+                    parent.clone(),
+                    load_set.clone(),
+                    rebuild.clone(),
+                    current_name.clone(),
+                );
+                Rc::new(move || {
+                    let (sets, cur, load_set, rebuild) =
+                        (sets.clone(), cur.clone(), load_set.clone(), rebuild.clone());
+                    crate::mac_dialogs::show_mac_confirm(
+                        &parent,
+                        &tf("settings_vpn.config_delete_title", &[("name", &current_name)]),
+                        t("settings_vpn.config_delete_body"),
+                        t("settings_vpn.delete_button"),
+                        move || {
+                            let first = {
+                                let mut all = sets.borrow_mut();
+                                if cur.get() == 0 || cur.get() >= all.len() {
+                                    return;
+                                }
+                                all.remove(cur.get());
+                                cur.set(0);
+                                all[0].clone()
+                            };
+                            rebuild();
+                            load_set(&first);
+                        },
+                    );
+                })
+            };
+            sel.set_actions(vec![
+                MacSelectAction {
+                    label: t("settings_vpn.config_add").to_string(),
+                    enabled: true,
+                    on_activate: add,
+                },
+                MacSelectAction {
+                    label: tf("settings_vpn.config_rename", &[("name", &current_name)]),
+                    enabled: is_custom,
+                    on_activate: rename,
+                },
+                MacSelectAction {
+                    label: tf("settings_vpn.config_delete", &[("name", &current_name)]),
+                    enabled: is_custom,
+                    on_activate: delete,
+                },
+            ]);
+        })
+    });
+    rebuild();
+    {
+        let (sets, cur, capture, load_set, rebuild) =
+            (sets.clone(), cur.clone(), capture.clone(), load_set.clone(), rebuild.clone());
+        config_sel.connect_changed(move |new| {
+            let new = new as usize;
+            if new == cur.get() {
+                return;
+            }
+            let captured = capture();
+            let next = {
+                let mut all = sets.borrow_mut();
+                all[cur.get()] = captured;
+                cur.set(new);
+                all.get(new).cloned().unwrap_or_default()
+            };
+            rebuild();
+            load_set(&next);
         });
     }
 
@@ -821,12 +1363,14 @@ pub(crate) fn show_l2tp_dialog(
 
     // «Crear» se activa con servidor, cuenta y la credencial del equipo (como en macOS).
     *update_ok.borrow_mut() = Some({
-        let (srv, acc, psk, ma, mc, ok_b, ok_w) = (
+        let (srv, acc, psk, ma, mc, ua, uc, ok_b, ok_w) = (
             server_entry.clone(),
             account_entry.clone(),
             psk_entry.clone(),
             machine_auth.clone(),
             machine_cert.clone(),
+            user_auth.clone(),
+            user_cert.clone(),
             ok_btn.clone(),
             ok_wrap.clone(),
         );
@@ -837,10 +1381,13 @@ pub(crate) fn show_l2tp_dialog(
             } else {
                 !mc.borrow().is_empty()
             };
+            let user_ok = UserAuth::ALL[ua.selected() as usize] != UserAuth::Certificate
+                || !uc.borrow().is_empty();
             let ready = plugin_ok
                 && !srv.text().trim().is_empty()
                 && !acc.text().trim().is_empty()
-                && machine_ok;
+                && machine_ok
+                && user_ok;
             ok_b.set_sensitive(ready);
             ok_w.set_sensitive(ready);
         })
@@ -897,7 +1444,7 @@ pub(crate) fn show_l2tp_dialog(
             },
             gateway: server_entry.text().trim().to_string(),
             user: account_entry.text().trim().to_string(),
-            user_tls: user_auth.selected() == 1,
+            user_auth: UserAuth::ALL[user_auth.selected() as usize],
             password: password_entry.text().to_string(),
             user_cert: user_cert.borrow().clone(),
             machine_tls: machine_auth.selected() == 1,
@@ -915,14 +1462,45 @@ pub(crate) fn show_l2tp_dialog(
             dns_search: search_list.values(),
             data_extra: base.data_extra.clone(),
         };
+        let captured = capture();
+        let all_sets = {
+            let mut all = sets.borrow_mut();
+            all[cur.get()] = captured;
+            all.clone()
+        };
+        let active = cur.get();
+        // Sin configuraciones añadidas no hace falta guardarlas.
+        let configurations = if all_sets.len() > 1 {
+            all_sets.iter().map(|s| s.conf.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        let inactive_secrets: Vec<(usize, String, String)> = all_sets
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != active)
+            .map(|(i, s)| (i, s.password.clone(), s.psk.clone()))
+            .collect();
         let profile_prefs = VpnProfilePrefs {
             disconnect_on_user_switch: switch_user_sw.is_active(),
             disconnect_on_logout: logout_sw.is_active(),
             proxy: proxy.full_settings(),
+            active_configuration: if configurations.is_empty() { 0 } else { active },
+            configurations,
         };
         crate::close_attached_modal(&d_ok);
         let name = new_cfg.name.clone();
-        spawn_vpn_save(&ban_ok, &rel_ok, &name, move || save_l2tp_config(&new_cfg), profile_prefs);
+        spawn_vpn_save(
+            &ban_ok,
+            &rel_ok,
+            &name,
+            move || {
+                let uuid = save_l2tp_config(&new_cfg)?;
+                save_config_secrets(&uuid, &inactive_secrets)?;
+                Ok(uuid)
+            },
+            profile_prefs,
+        );
     });
 
     dialog.set_child(Some(&root));
@@ -1151,6 +1729,16 @@ pub(crate) fn spawn_vpn_save(
     });
 }
 
+/// Sustituye en el llavero los secretos de las configuraciones inactivas.
+fn save_config_secrets(uuid: &str, secrets: &[(usize, String, String)]) -> Result<(), String> {
+    let _ = clear_vpn_config_secrets(uuid);
+    for (i, password, psk) in secrets {
+        write_vpn_config_secret(uuid, *i, "password", password)?;
+        write_vpn_config_secret(uuid, *i, "psk", psk)?;
+    }
+    Ok(())
+}
+
 /// Guarda en el llavero las credenciales de los proxies activos con contraseña (y borra las
 /// de los demás).
 fn save_proxy_secrets(uuid: &str, p: &malus_de_common::system_proxy::ProxySettings) -> Result<(), String> {
@@ -1177,6 +1765,7 @@ fn delete_vpn_async(uuid: String, banner: &Label, trigger_reload: &Rc<dyn Fn()>)
             for proto in ["http", "https", "socks"] {
                 let _ = write_vpn_proxy_secret(&uuid, proto, None);
             }
+            let _ = clear_vpn_config_secrets(&uuid);
         }
         let _ = tx.send_blocking(res);
     });
@@ -1250,7 +1839,7 @@ link-local\n\
         assert_eq!(cfg.name, "Oficina");
         assert_eq!(cfg.gateway, "vpn.example.com");
         assert_eq!(cfg.user, "ana");
-        assert!(!cfg.user_tls && !cfg.machine_tls);
+        assert!(cfg.user_auth == UserAuth::Password && !cfg.machine_tls);
         assert_eq!(cfg.password, "s3cr3t");
         assert_eq!(cfg.psk, "psk!");
         assert!(cfg.debug);
@@ -1286,7 +1875,7 @@ link-local\n\
         assert_eq!(secrets["password"], "pw");
         assert_eq!(secrets["ipsec-psk"], "psk");
 
-        cfg.user_tls = true;
+        cfg.user_auth = UserAuth::Certificate;
         cfg.user_cert = "/home/ana/cert.p12".into();
         cfg.machine_tls = true;
         cfg.machine_cert = "/home/ana/maquina.pem".into();
@@ -1295,6 +1884,38 @@ link-local\n\
         assert_eq!(data["user-cert"], "/home/ana/cert.p12");
         assert_eq!(data["machine-auth-type"], "tls");
         assert!(secrets.is_empty());
+    }
+
+    #[test]
+    fn token_user_auth_asks_for_the_password_on_connect() {
+        let cfg = L2tpConfig {
+            gateway: "vpn.example.com".into(),
+            password: "no-se-guarda".into(),
+            psk: "psk".into(),
+            user_auth: UserAuth::CryptoCard,
+            ..Default::default()
+        };
+        let (data, secrets) = l2tp_vpn_maps(&cfg);
+        assert_eq!(data["user-auth-type"], "password");
+        assert_eq!(data["password-flags"], "2");
+        assert!(!secrets.contains_key("password"));
+
+        // NetworkManager no distingue los tipos de token: se conserva el guardado.
+        let fields = "VPN\ngateway = vpn.example.com, user-auth-type = password, password-flags = 2\n";
+        let read = parse_l2tp_config("u-1", fields, "");
+        assert!(read.user_auth.asks_each_time());
+        let stored = ConfigSet {
+            conf: VpnConfiguration { name: "Casa".into(), user_auth: "kerberos".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let set = config_set_from_nm(&read, Some(&stored));
+        assert_eq!(set.conf.user_auth, "kerberos");
+        assert_eq!(set.conf.name, "Casa");
+        assert_eq!(set.conf.gateway, "vpn.example.com");
+        // Si en NetworkManager pasó a contraseña guardada, manda NetworkManager.
+        let pw = L2tpConfig { user_auth: UserAuth::Password, ..read };
+        assert_eq!(config_set_from_nm(&pw, Some(&stored)).conf.user_auth, "password");
+        assert_eq!(UserAuth::from_id("desconocido"), UserAuth::Password);
     }
 
     #[test]
@@ -1309,3 +1930,4 @@ link-local\n\
         assert!(ip.ipv6_router.is_empty());
     }
 }
+

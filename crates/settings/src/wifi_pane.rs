@@ -2923,13 +2923,23 @@ fn details_sidebar_item(
     (overlay, btn, bg)
 }
 
+/// Entrada de acción de un `MacSelect`.
+#[derive(Clone)]
+pub(crate) struct MacSelectAction {
+    pub label: String,
+    pub enabled: bool,
+    pub on_activate: Rc<dyn Fn()>,
+}
+
 /// Selector emergente estilo macOS (pop-up button): el botón muestra la opción elegida y un
 /// círculo con ⌃⌄; el menú se abre encima con la opción elegida justo sobre el botón y una ✓.
 pub(crate) struct MacSelect {
     pub widget: Button,
     value: Label,
     popover: Popover,
-    items: Vec<String>,
+    items: RefCell<Vec<String>>,
+    /// Entradas de acción al final del menú, tras un separador («Agregar configuración…»).
+    actions: RefCell<Vec<MacSelectAction>>,
     /// Opciones que solo se muestran como valor actual (no aparecen en el menú).
     hidden: RefCell<Vec<bool>>,
     /// Índices delante de los que el menú dibuja un separador.
@@ -3006,7 +3016,8 @@ impl MacSelect {
             widget,
             value,
             popover,
-            items: items.iter().map(|s| s.to_string()).collect(),
+            items: RefCell::new(items.iter().map(|s| s.to_string()).collect()),
+            actions: RefCell::new(Vec::new()),
             hidden: RefCell::new(vec![false; items.len()]),
             separators_before: RefCell::new(Vec::new()),
             selected: Cell::new(selected),
@@ -3046,11 +3057,25 @@ impl MacSelect {
         self.selected.get()
     }
 
+    /// Sustituye las opciones y elige `selected` sin avisar a `connect_changed`.
+    pub fn set_items(&self, items: Vec<String>, selected: u32) {
+        let selected = selected.min(items.len().saturating_sub(1) as u32);
+        self.value.set_label(items.get(selected as usize).map(String::as_str).unwrap_or(""));
+        *self.hidden.borrow_mut() = vec![false; items.len()];
+        *self.items.borrow_mut() = items;
+        self.selected.set(selected);
+    }
+
+    /// Entradas de acción del final del menú (no cambian la opción elegida).
+    pub fn set_actions(&self, actions: Vec<MacSelectAction>) {
+        *self.actions.borrow_mut() = actions;
+    }
+
     pub fn set_selected(&self, index: u32) {
-        if index as usize >= self.items.len() {
+        let Some(label) = self.items.borrow().get(index as usize).cloned() else {
             return;
-        }
-        self.value.set_label(&self.items[index as usize]);
+        };
+        self.value.set_label(&label);
         let changed = self.selected.replace(index) != index;
         if changed {
             let cbs: Vec<_> = self.on_changed.borrow().clone();
@@ -3076,7 +3101,8 @@ impl MacSelect {
             .build();
         let current = self.selected.get() as usize;
         let mut selected_row: Option<gtk4::Widget> = None;
-        for (i, item) in self.items.iter().enumerate() {
+        let items = self.items.borrow().clone();
+        for (i, item) in items.iter().enumerate() {
             if self.hidden.borrow()[i] {
                 continue;
             }
@@ -3095,6 +3121,26 @@ impl MacSelect {
             if i == current {
                 selected_row = Some(row.clone().upcast());
             }
+            menu.append(&row);
+        }
+        let actions: Vec<_> = self.actions.borrow().clone();
+        if !actions.is_empty() {
+            menu.append(&GtkBox::builder().css_classes(["mac-select-separator"]).build());
+        }
+        for action in actions {
+            let (row, btn) = make_popover_action_row(&action.label, true, None);
+            btn.add_css_class("mac-select-item");
+            btn.set_sensitive(action.enabled);
+            let weak = Rc::downgrade(self);
+            let cb = action.on_activate.clone();
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.popover.popdown();
+                }
+                // Tras cerrar el menú: la acción puede abrir otro modal.
+                let cb = cb.clone();
+                glib::idle_add_local_once(move || cb());
+            });
             menu.append(&row);
         }
         self.popover.set_child(Some(&menu));

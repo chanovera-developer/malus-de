@@ -309,7 +309,7 @@ pub(crate) fn show_cisco_dialog(
     let (secret_row, secret_entry) =
         field_row(t("settings_vpn.auth_shared_secret"), required, &cfg.secret, true);
     let ca_file = Rc::new(RefCell::new(cfg.ca_file.clone()));
-    let cert_row = certificate_row(dialog.upcast_ref(), &ca_file, refresh_ok.clone());
+    let (cert_row, _) = certificate_row(parent, &ca_file, refresh_ok.clone());
     let (group_row, group_entry) = field_row(t("settings_vpn.field_group_name"), "", &cfg.group_name, false);
     let auth_section = GtkBox::builder().orientation(Orientation::Vertical).spacing(10).build();
     auth_section.append(&details_section_header(t("settings_vpn.section_authentication"), None));
