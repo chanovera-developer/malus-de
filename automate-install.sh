@@ -142,6 +142,7 @@ PKGS_FEDORA=(
     rsms-inter-fonts rsms-inter-vf-fonts
     pipewire wireplumber pipewire-utils pipewire-pulseaudio
     NetworkManager NetworkManager-wifi bluez bluez-tools
+    NetworkManager-l2tp go-l2tp libreswan kernel-modules-extra NetworkManager-vpnc
     power-profiles-daemon gvfs udisks2 libcanberra-gtk3
     polkit gnome-keyring gnome-keyring-pam libsecret
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam
@@ -155,6 +156,7 @@ PKGS_FEDORA=(
 PKGS_ARCH=(
     mesa vulkan-radeon vulkan-intel libva-mesa-driver xorg-xwayland seatd
     pipewire pipewire-pulse wireplumber networkmanager bluez bluez-utils
+    networkmanager-l2tp xl2tpd strongswan networkmanager-vpnc
     power-profiles-daemon polkit gnome-keyring libsecret
     gtk4 libadwaita gtk4-layer-shell
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra libnotify
@@ -167,6 +169,7 @@ PKGS_ARCH=(
 PKGS_DEBIAN=(
     mesa-va-drivers mesa-vulkan-drivers xwayland libseat1
     pipewire pipewire-pulse wireplumber network-manager bluez bluez-tools
+    network-manager-l2tp xl2tpd strongswan network-manager-vpnc
     power-profiles-daemon policykit-1 gnome-keyring libpam-gnome-keyring
     libsecret-1-0 libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra-gtk3-module
@@ -224,6 +227,17 @@ pkg_install "${PKGS[@]}"
 
 $SUDO systemctl enable NetworkManager >/dev/null 2>&1 || true
 $SUDO systemctl enable bluetooth >/dev/null 2>&1 || true
+
+# VPN L2TP sobre IPSec (Ajustes > VPN): Fedora bloquea los módulos L2TP del kernel y
+# Libreswan >= 5 desactiva IKEv1, que es el que usa L2TP (ver README.Fedora de NetworkManager-l2tp).
+for f in /etc/modprobe.d/l2tp_netlink-blacklist.conf /etc/modprobe.d/l2tp_ppp-blacklist.conf; do
+    if [ -f "$f" ]; then
+        $SUDO sed -i -e 's/^blacklist l2tp/#blacklist l2tp/' "$f"
+    fi
+done
+if [ -f /etc/ipsec.conf ] && grep -q '^[[:space:]]*#[[:space:]]*ikev1-policy=' /etc/ipsec.conf; then
+    $SUDO sed -i -e 's/^[[:space:]]*#[[:space:]]*ikev1-policy=.*/\tikev1-policy=accept/' /etc/ipsec.conf
+fi
 
 if ! command -v cargo >/dev/null 2>&1; then
     echo "🦀 cargo no disponible en los repos; instalando Rust con rustup..."
