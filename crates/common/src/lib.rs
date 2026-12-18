@@ -27,6 +27,8 @@ pub mod logging;
 #[cfg(feature = "gtk-ui")]
 pub mod mac_switch;
 pub mod session_restore;
+pub mod system_proxy;
+pub mod vpn_prefs;
 #[cfg(feature = "gtk-ui")]
 pub mod sidebar_style;
 pub mod theme;
