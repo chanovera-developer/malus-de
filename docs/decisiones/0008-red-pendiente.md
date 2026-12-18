@@ -1,4 +1,4 @@
-# ADR 0008 — Panel de Red y Firewall: estado final y diferencias con macOS en Linux
+# ADR 0008 — Panel de Red y Firewall: estado final
 
 **Fecha:** 2026-11-19 (revisado el 2026-12-17, sección de Red concluida)  
 **Referencias visuales:** `assets/screenshots/Red00.png` … `Red03.png` y capturas de macOS Tahoe de Wi-Fi, Bluetooth y Firewall  
@@ -20,14 +20,7 @@
 
 ---
 
-## 2. Diferencias con macOS que no se adaptan (no aplica en Linux)
+## 2. Mejoras futuras (no bloquean la sección)
 
-- **Filtrado por aplicación firmada:** el Application Firewall de macOS filtra por socket y firma de código. firewalld/nftables filtran por zona, servicio y puerto, no por ejecutable. Se eliminó «Permitir automáticamente que el software firmado descargado…»; «software integrado» se reinterpreta como los servicios de serie de la zona. Un filtrado real por ejecutable exigiría un servicio eBPF/LSM o integrar OpenSnitch, fuera del alcance del panel.
-
----
-
-## 3. Mejoras futuras (no bloquean la sección)
-
-1. **Ubicaciones (`Ubicaciones…`):** guarda la ubicación activa en `~/.config/malus-de/network-locations.toml`, pero al cambiar no aplica aún DNS, proxy ni rutas propias de cada ubicación. Siguiente paso: asociar cada ubicación a overlays de NetworkManager (`ipv4.dns`, `proxy.*`) o a un script del dispatcher.
-2. **Orden de servicios:** sólo ajusta `ipv4.route-metric`. Con métricas de DHCPv6 o conexiones sin perfil persistente falta ajustar `ipv6.route-metric` y reactivar la interfaz para aplicarlo en vivo.
-3. **Puente Thunderbolt automático:** aparece sólo si `thunderbolt_net` expone `thunderbolt*` o existe un perfil `bridge`. Siguiente paso: detectarlo en `/sys/bus/thunderbolt/devices` y crear el perfil P2P si no existe (necesita hardware para probarlo).
+1. **Orden de servicios:** sólo ajusta `ipv4.route-metric`. Con métricas de DHCPv6 o conexiones sin perfil persistente falta ajustar `ipv6.route-metric` y reactivar la interfaz para aplicarlo en vivo.
+2. **Puente Thunderbolt automático:** aparece sólo si `thunderbolt_net` expone `thunderbolt*` o existe un perfil `bridge`. Siguiente paso: detectarlo en `/sys/bus/thunderbolt/devices` y crear el perfil P2P si no existe (necesita hardware para probarlo).

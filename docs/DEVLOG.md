@@ -11,7 +11,7 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 ### Cambios Clave
 - **Lectura por D-Bus ([`network_pane.rs`](../crates/settings/src/network_pane.rs))**: `read_firewall_details_dbus` llama a `getDefaultZone`, `zone.getServices`, `zone.getPorts` y `zone.queryIcmpBlock` de firewalld con zbus. Esas consultas usan la acción `org.fedoraproject.FirewallD1.info`, permitida sin contraseña también con la política de servidor de Fedora (`firewall-cmd` lee la configuración permanente y la pedía). Aplicar termina con `firewall-cmd --reload`, así que lo leído coincide con lo guardado. Si D-Bus falla, se vuelve a la lectura con `pkexec`.
 - **Lectura con `pkexec` más robusta**: la salida del script se separa por líneas `@@` (tolera `\r`, espacios y avisos previos) y, si no se reconoce, el aviso del panel incluye lo que devolvió el comando.
-- **[ADR 0008](decisiones/0008-red-pendiente.md)**: estado final del panel; el filtrado por aplicación firmada queda como «no aplica en Linux» y Ubicaciones, el orden de servicios IPv6 y el puente Thunderbolt automático, como mejoras futuras.
+- **[ADR 0008](decisiones/0008-red-pendiente.md)**: estado final del panel, con el orden de servicios IPv6 y el puente Thunderbolt automático como mejoras futuras.
 
 ### Verificación
 - `cargo build --release -p malus-de-settings`: compilación limpia sin advertencias.
