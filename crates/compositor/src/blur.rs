@@ -732,7 +732,13 @@ pub struct GaussianBlur {
 
     slots: [BlurSlot; BLUR_SLOT_COUNT],
     use_counter: u64,
+
+    /// FBO y textura de `LUMA_PROBE_SIZE`² donde se reduce el fondo para medir su brillo.
+    luma_probe: Option<(ffi::types::GLuint, ffi::types::GLuint)>,
 }
+
+/// Lado de la miniatura del fondo que se lee para medir su brillo (16×16 = 1 KiB).
+const LUMA_PROBE_SIZE: i32 = 16;
 
 impl GaussianBlur {
     pub fn new(gl: &ffi::Gles2) -> Option<Self> {
@@ -979,6 +985,7 @@ impl GaussianBlur {
                 canopy_mask_size: (0, 0),
                 slots,
                 use_counter: 0,
+                luma_probe: None,
             })
         }
     }
@@ -1319,6 +1326,134 @@ impl GaussianBlur {
             gl.ReadBuffer(prev_read_buffer as u32);
             gl.BindTexture(ffi::TEXTURE_2D, prev_texture as u32);
             gl.ActiveTexture(prev_active_texture as u32);
+        }
+    }
+
+    /// Brillo medio (`0` negro … `1` blanco) de `region` en el framebuffer que se está
+    /// componiendo: la reduce a 16×16 con `glBlitFramebuffer` y lee esos píxeles. Se llama justo
+    /// después de `capture_background_region`, así mide el mismo fondo que desenfoca el cristal.
+    /// La lectura sincroniza la GPU, así que el llamador la limita (ver `backdrop_luma::due`).
+    pub fn sample_luma(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        region: Rectangle<i32, Physical>,
+    ) -> Option<f32> {
+        let screen_rect = Rectangle::from_size(screen_size);
+        let visible = region.intersection(screen_rect)?;
+        if visible.size.w < 2 || visible.size.h < 2 {
+            return None;
+        }
+        let is_drm = projection[4] > 0.0;
+        let src_y = if is_drm {
+            visible.loc.y
+        } else {
+            screen_size.h - (visible.loc.y + visible.size.h)
+        };
+        let n = LUMA_PROBE_SIZE;
+        unsafe {
+            let (probe_fbo, probe_tex) = match self.luma_probe {
+                Some(p) => p,
+                None => {
+                    let mut tex = 0;
+                    gl.GenTextures(1, &mut tex);
+                    let mut prev_tex = 0;
+                    gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut prev_tex);
+                    gl.BindTexture(ffi::TEXTURE_2D, tex);
+                    gl.TexImage2D(
+                        ffi::TEXTURE_2D,
+                        0,
+                        ffi::RGBA as i32,
+                        n,
+                        n,
+                        0,
+                        ffi::RGBA,
+                        ffi::UNSIGNED_BYTE,
+                        std::ptr::null(),
+                    );
+                    gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::LINEAR as i32);
+                    gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::LINEAR as i32);
+                    gl.BindTexture(ffi::TEXTURE_2D, prev_tex as u32);
+                    let mut fbo = 0;
+                    gl.GenFramebuffers(1, &mut fbo);
+                    let mut prev_draw = 0;
+                    gl.GetIntegerv(ffi::DRAW_FRAMEBUFFER_BINDING, &mut prev_draw);
+                    gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, fbo);
+                    gl.FramebufferTexture2D(
+                        ffi::DRAW_FRAMEBUFFER,
+                        ffi::COLOR_ATTACHMENT0,
+                        ffi::TEXTURE_2D,
+                        tex,
+                        0,
+                    );
+                    let complete = gl.CheckFramebufferStatus(ffi::DRAW_FRAMEBUFFER)
+                        == ffi::FRAMEBUFFER_COMPLETE;
+                    gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, prev_draw as u32);
+                    if !complete {
+                        gl.DeleteFramebuffers(1, &fbo);
+                        gl.DeleteTextures(1, &tex);
+                        return None;
+                    }
+                    self.luma_probe = Some((fbo, tex));
+                    (fbo, tex)
+                }
+            };
+            let _ = probe_tex;
+
+            let mut prev_read = 0;
+            let mut prev_draw = 0;
+            let mut prev_read_buffer = 0;
+            gl.GetIntegerv(ffi::READ_FRAMEBUFFER_BINDING, &mut prev_read);
+            gl.GetIntegerv(ffi::DRAW_FRAMEBUFFER_BINDING, &mut prev_draw);
+            gl.GetIntegerv(ffi::READ_BUFFER, &mut prev_read_buffer);
+            let prev_scissor = gl.IsEnabled(ffi::SCISSOR_TEST) == ffi::TRUE;
+            if prev_scissor {
+                gl.Disable(ffi::SCISSOR_TEST);
+            }
+
+            gl.ReadBuffer(if is_drm { ffi::COLOR_ATTACHMENT0 } else { ffi::BACK });
+            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, probe_fbo);
+            gl.BlitFramebuffer(
+                visible.loc.x,
+                src_y,
+                visible.loc.x + visible.size.w,
+                src_y + visible.size.h,
+                0,
+                0,
+                n,
+                n,
+                ffi::COLOR_BUFFER_BIT,
+                ffi::LINEAR,
+            );
+
+            let mut pixels = vec![0u8; (n * n * 4) as usize];
+            gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, probe_fbo);
+            gl.ReadBuffer(ffi::COLOR_ATTACHMENT0);
+            let mut prev_pack = 0;
+            gl.GetIntegerv(ffi::PACK_ALIGNMENT, &mut prev_pack);
+            gl.PixelStorei(ffi::PACK_ALIGNMENT, 4);
+            gl.ReadPixels(
+                0,
+                0,
+                n,
+                n,
+                ffi::RGBA,
+                ffi::UNSIGNED_BYTE,
+                pixels.as_mut_ptr() as *mut _,
+            );
+            gl.PixelStorei(ffi::PACK_ALIGNMENT, prev_pack);
+
+            gl.BindFramebuffer(ffi::READ_FRAMEBUFFER, prev_read as u32);
+            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, prev_draw as u32);
+            gl.ReadBuffer(prev_read_buffer as u32);
+            if prev_scissor {
+                gl.Enable(ffi::SCISSOR_TEST);
+            }
+            if gl.GetError() != ffi::NO_ERROR {
+                return None;
+            }
+            crate::backdrop_luma::average_luma(&pixels)
         }
     }
 

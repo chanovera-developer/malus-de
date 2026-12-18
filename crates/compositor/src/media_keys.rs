@@ -302,6 +302,8 @@ struct OsdCacheKey {
     subtitle: String,
     level_permille: Option<i32>,
     muted_style: bool,
+    /// Tinte de legibilidad en centésimas (cambia con el brillo del fondo).
+    tint_centi: i32,
 }
 
 /// Estado compartido para sincronización asíncrona con PipeWire / WirePlumber (`wpctl`).
@@ -864,6 +866,16 @@ impl MediaKeysState {
         } else {
             bg_opacity.clamp(0.0, 0.95)
         };
+        // Tinte de legibilidad según el brillo del fondo, como los widgets del Centro de Control
+        // (con «Reducir transparencia» el relleno ya es opaco).
+        let legibility_tint = if malus_de_common::config::load_reduce_transparency() {
+            0.0
+        } else {
+            malus_de_common::config::glass_legibility_tint(
+                is_dark,
+                crate::backdrop_luma::current(crate::backdrop_luma::Glass::Osd),
+            )
+        };
         let key = OsdCacheKey {
             phys_w,
             phys_h,
@@ -876,6 +888,7 @@ impl MediaKeysState {
             subtitle: osd.subtitle.clone(),
             level_permille: osd.level_pct.map(|v| (v * 10.0).round() as i32),
             muted_style: osd.muted_style,
+            tint_centi: (legibility_tint * 100.0).round() as i32,
         };
 
         let needs_rebuild = self.cache_key.as_ref() != Some(&key)
@@ -891,6 +904,7 @@ impl MediaKeysState {
                 is_dark,
                 effective_opacity as f64,
                 refraction_enabled,
+                legibility_tint,
                 &osd_clone,
             )?;
             self.cache_key = Some(key);
@@ -932,6 +946,7 @@ impl MediaKeysState {
         is_dark: bool,
         fill_a: f64,
         refraction_enabled: bool,
+        legibility_tint: f64,
         osd: &ActiveOsd,
     ) -> Option<()> {
         let mut surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
@@ -956,6 +971,13 @@ impl MediaKeysState {
                 } else {
                     ctx.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
                 }
+                let _ = ctx.fill();
+            }
+
+            // Tinte oscuro de legibilidad, el mismo de los widgets del Centro de Control.
+            if legibility_tint > 0.001 {
+                append_capsule_path(&ctx, 0.0, 0.0, cw, ch);
+                ctx.set_source_rgba(0.0, 0.0, 0.0, legibility_tint);
                 let _ = ctx.fill();
             }
 

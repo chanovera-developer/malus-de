@@ -2419,6 +2419,25 @@ pub fn run_winit() -> Result<()> {
                                         screen_size,
                                         capture_region,
                                     );
+                                    // Brillo del fondo de las tarjetas: ajusta su tinte de legibilidad.
+                                    if !cc_refract_items.is_empty()
+                                        && crate::backdrop_luma::due(crate::backdrop_luma::Glass::ControlCenter)
+                                    {
+                                        let bounds = cc_refract_items
+                                            .iter()
+                                            .map(|(rect, _, _, _)| *rect)
+                                            .reduce(|a, b| a.merge(b));
+                                        if let Some(luma) = bounds
+                                            .and_then(|b| blur.sample_luma(gl, &projection, screen_size, b))
+                                        {
+                                            crate::backdrop_luma::record(crate::backdrop_luma::Glass::ControlCenter, luma);
+                                            if let Some(v) = crate::backdrop_luma::take_control_center_broadcast() {
+                                                state.ipc_broadcaster.broadcast(
+                                                    &malus_de_common::ipc::IpcMessage::BackdropLuminance { control_center: v },
+                                                );
+                                            }
+                                        }
+                                    }
                                     let radial_shadow_strength =
                                         if malus_de_common::config::is_dark_mode_active() {
                                             0.38
@@ -3194,6 +3213,12 @@ pub fn run_winit() -> Result<()> {
                                             size,
                                             cap_rect,
                                         );
+                                        // Brillo del fondo del OSD: ajusta su tinte de legibilidad.
+                                        if crate::backdrop_luma::due(crate::backdrop_luma::Glass::Osd) {
+                                            if let Some(luma) = blur.sample_luma(gl, &projection, size, osd_rect) {
+                                                crate::backdrop_luma::record(crate::backdrop_luma::Glass::Osd, luma);
+                                            }
+                                        }
                                     });
                                 }
                             }

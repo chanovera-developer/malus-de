@@ -409,6 +409,25 @@ fn draw_crystal_glass_rim(
     let _ = cr.restore();
 }
 
+thread_local! {
+    /// Brillo medio del fondo detrás de los widgets, medido por el compositor
+    /// (`IpcMessage::BackdropLuminance`).
+    static CC_BACKDROP_LUMA: Cell<f64> =
+        const { Cell::new(malus_de_common::config::DEFAULT_BACKDROP_LUMA) };
+}
+
+/// Guarda el brillo del fondo que mide el compositor; devuelve `true` si cambió.
+pub fn set_backdrop_luma(luma: f64) -> bool {
+    let luma = if luma.is_finite() { luma.clamp(0.0, 1.0) } else { return false };
+    CC_BACKDROP_LUMA.with(|c| c.replace(luma) != luma)
+}
+
+/// Tinte oscuro de legibilidad de los widgets, como en macOS Tahoe: oscurece el cristal más
+/// cuanto más claro es lo que hay detrás, para que el texto se lea (más suave en modo claro).
+fn legibility_tint(dark: bool) -> f64 {
+    malus_de_common::config::glass_legibility_tint(dark, CC_BACKDROP_LUMA.with(Cell::get))
+}
+
 /// Dibuja el mismo fondo semitransparente con reflejo de cristal curvo usado en el Dock
 /// con geometría squircle (`n = 4.2`) o cápsula circular (`n = 2.0`).
 fn draw_glass_surface(
@@ -451,6 +470,20 @@ fn draw_glass_surface(
         } else {
             cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
         }
+        let _ = cr.fill();
+        let _ = cr.restore();
+    }
+
+    // Tinte de legibilidad, independiente de la opacidad del fondo (con «Reducir transparencia»
+    // el relleno ya es opaco).
+    if !load_reduce_transparency() {
+        let _ = cr.save();
+        if is_capsule {
+            capsule_path(cr, 0.0, 0.0, wf, hf);
+        } else {
+            squircle_path(cr, 0.0, 0.0, wf, hf, radius);
+        }
+        cr.set_source_rgba(0.0, 0.0, 0.0, legibility_tint(dark));
         let _ = cr.fill();
         let _ = cr.restore();
     }
@@ -520,6 +553,18 @@ pub fn draw_morph_glass_surface(
         } else {
             cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
         }
+        let _ = cr.fill();
+        let _ = cr.restore();
+    }
+
+    if !load_reduce_transparency() {
+        let _ = cr.save();
+        if is_capsule {
+            capsule_path(cr, x, y, w, h);
+        } else {
+            superellipse_path(cr, x, y, w, h, radius, exponent);
+        }
+        cr.set_source_rgba(0.0, 0.0, 0.0, legibility_tint(dark));
         let _ = cr.fill();
         let _ = cr.restore();
     }

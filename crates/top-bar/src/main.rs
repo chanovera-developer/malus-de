@@ -466,6 +466,11 @@ fn build_ui(app: &Application) {
                     ui::control_center::redraw_control_center_surfaces();
                     win_ipc.queue_draw();
                 }
+                malus_de_common::ipc::IpcMessage::BackdropLuminance { control_center } => {
+                    if ui::cc_dnd::set_backdrop_luma(control_center as f64) {
+                        ui::control_center::redraw_control_center_surfaces();
+                    }
+                }
                 malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig => {
                     info!("🖥 [TopBar] IPC ReloadDisplaysConfig recibido — reajustando top bar");
                     win_ipc.queue_resize();

@@ -682,6 +682,21 @@ pub fn liquid_glass_scale_for(opacity: f64) -> f64 {
     (opacity.clamp(0.15, 0.95) / DEFAULT_LIQUID_GLASS_OPACITY).clamp(0.25, 1.85)
 }
 
+/// Brillo medio del fondo que se supone hasta que el compositor mide el real.
+pub const DEFAULT_BACKDROP_LUMA: f64 = 0.5;
+
+/// Opacidad del tinte negro de legibilidad del cristal (widgets del Centro de Control y OSD de
+/// volumen/brillo), según el brillo medio de lo que hay detrás (`0` negro … `1` blanco). Como en
+/// macOS Tahoe, el cristal se oscurece más sobre fondos claros para que el texto se lea.
+pub fn glass_legibility_tint(dark: bool, backdrop_luma: f64) -> f64 {
+    let l = if backdrop_luma.is_finite() { backdrop_luma.clamp(0.0, 1.0) } else { DEFAULT_BACKDROP_LUMA };
+    if dark {
+        0.14 + 0.18 * l
+    } else {
+        0.05 + 0.11 * l
+    }
+}
+
 /// Factor multiplicativo actual de Liquid Glass leído desde `appearance-settings.toml`.
 pub fn current_liquid_glass_scale() -> f64 {
     let s = load_cached_appearance_settings();

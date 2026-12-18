@@ -246,6 +246,9 @@ pub enum IpcMessage {
     AccentColorChanged { index: usize },
     /// Notificación de cambio en el nivel de transparencia / opacidad de Liquid Glass (`[0.15, 0.95]`)
     LiquidGlassOpacityChanged { opacity: f64 },
+    /// Brillo medio (`0` negro … `1` blanco) del fondo que hay detrás de los widgets del Centro de
+    /// Control, medido por el compositor: la barra superior ajusta con él el tinte de legibilidad.
+    BackdropLuminance { control_center: f32 },
     /// Notificación de cambio de lado de los botones de ventana (`false` = izquierda macOS, `true` = derecha)
     WindowButtonsLayoutChanged { right: bool },
     /// Solicita al compositor capturar el fotograma actual antes de cambiar el tema.
