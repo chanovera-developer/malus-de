@@ -28,8 +28,6 @@ use crate::wifi_pane::{
     details_section_header, MacSelect,
 };
 
-const VPNC_SERVICE: &str = "org.freedesktop.NetworkManager.vpnc";
-
 const KEY_GATEWAY: &str = "IPSec gateway";
 const KEY_GROUP: &str = "IPSec ID";
 const KEY_SECRET: &str = "IPSec secret";
@@ -199,7 +197,7 @@ fn apply_cisco_settings(
 
     let (data, secrets) = cisco_vpn_maps(cfg);
     let vpn = settings.entry("vpn".to_string()).or_default();
-    vpn.insert("service-type".into(), ov(VPNC_SERVICE)?);
+    vpn.insert("service-type".into(), ov(VpnProtocolKind::CiscoIpsec.nm_vpn_service_type())?);
     vpn.insert("data".into(), ov(data)?);
     // Siempre se envían: `Update` sustituye el perfil entero, secretos incluidos.
     vpn.insert("secrets".into(), ov(secrets)?);

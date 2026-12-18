@@ -1,8 +1,8 @@
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, FileDialog, FileFilter,
-    Label, Orientation, PasswordEntry, PolicyType, Popover, ScrolledWindow, StringList,
+    Align, ApplicationWindow, Box as GtkBox, Button, FileDialog, FileFilter,
+    Label, Orientation, PolicyType, Popover, ScrolledWindow,
 };
 use malus_de_common::mac_switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
@@ -38,7 +38,7 @@ impl VpnProtocolKind {
         match self {
             Self::L2tpIpsec => Some("l2tp"),
             Self::CiscoIpsec => Some("vpnc"),
-            Self::Ikev2 => Some("libreswan"),
+            Self::Ikev2 => Some("strongswan"),
         }
     }
 
@@ -46,7 +46,7 @@ impl VpnProtocolKind {
         match self {
             Self::L2tpIpsec => "org.freedesktop.NetworkManager.l2tp",
             Self::CiscoIpsec => "org.freedesktop.NetworkManager.vpnc",
-            Self::Ikev2 => "org.freedesktop.NetworkManager.libreswan",
+            Self::Ikev2 => "org.freedesktop.NetworkManager.strongswan",
         }
     }
 
@@ -54,7 +54,7 @@ impl VpnProtocolKind {
         match self {
             Self::L2tpIpsec => "NetworkManager-l2tp",
             Self::CiscoIpsec => "NetworkManager-vpnc",
-            Self::Ikev2 => "NetworkManager-libreswan",
+            Self::Ikev2 => "NetworkManager-strongswan",
         }
     }
 }
@@ -73,6 +73,7 @@ pub struct VpnProfileEntry {
     /// Perfil L2TP sobre IPSec (se edita en su modal propio).
     pub is_l2tp: bool,
     pub is_cisco: bool,
+    pub is_ikev2: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -361,6 +362,8 @@ fn populate_vpn_profiles_card(
                 crate::vpn_l2tp::open_l2tp_dialog(&win_i, &prof_i.uuid, &plugins_i, &ban_i, &rel_i);
             } else if prof_i.is_cisco {
                 crate::vpn_cisco::open_cisco_dialog(&win_i, &prof_i.uuid, &plugins_i, &ban_i, &rel_i);
+            } else if prof_i.is_ikev2 {
+                crate::vpn_ikev2::open_ike_dialog(&win_i, &prof_i.uuid, &plugins_i, &ban_i, &rel_i);
             } else {
                 show_vpn_details_dialog(&win_i, &prof_i, &ban_i, &rel_i);
             }
@@ -382,16 +385,13 @@ fn build_add_vpn_popover(
 ) -> Popover {
     let pop = Popover::builder()
         .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
+        .css_classes(["wifi-macos-popover", "mac-menu"])
         .build();
 
+    // Mismo relleno que los menús «⋯» y MacSelect (`.mac-menu`, filas de 22 px).
     let menu_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(1)
-        .margin_top(4)
-        .margin_bottom(4)
-        .margin_start(4)
-        .margin_end(4)
+        .spacing(0)
         .build();
 
     for (label, proto) in [
@@ -400,6 +400,7 @@ fn build_add_vpn_popover(
         (t("settings_vpn.menu_ikev2"), VpnProtocolKind::Ikev2),
     ] {
         let (wrap, btn) = make_popover_action_row(label, false, None);
+        btn.add_css_class("mac-select-item");
         let pop_c = pop.clone();
         let win_c = parent_window.clone();
         let snap_c = latest_snap.clone();
@@ -428,17 +429,25 @@ fn build_add_vpn_popover(
                     &rel_c,
                 );
             } else {
-                show_create_vpn_dialog(&win_c, proto, &plugins, &ban_c, &rel_c);
+                crate::vpn_ikev2::show_ike_dialog(
+                    &win_c,
+                    crate::vpn_ikev2::IkeConfig::default(),
+                    &plugins,
+                    &ban_c,
+                    &rel_c,
+                );
             }
         });
         menu_box.append(&wrap);
     }
 
     // Separador sutil + importación nativa Linux (.ovpn / WireGuard .conf)
-    menu_box.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    menu_box.append(&GtkBox::builder().css_classes(["mac-select-separator"]).build());
 
     let (ovpn_wrap, ovpn_btn) = make_popover_action_row(t("settings_vpn.menu_import_openvpn"), false, None);
     let (wg_wrap, wg_btn) = make_popover_action_row(t("settings_vpn.menu_import_wireguard"), false, None);
+    ovpn_btn.add_css_class("mac-select-item");
+    wg_btn.add_css_class("mac-select-item");
 
     let pop_o = pop.clone();
     let win_o = parent_window.clone();
@@ -575,173 +584,6 @@ fn show_vpn_privacy_dialog(parent: &ApplicationWindow) {
 
     dialog.set_child(Some(&vbox));
     crate::present_attached_modal(&dialog, parent);
-}
-
-fn show_create_vpn_dialog(
-    parent: &ApplicationWindow,
-    proto: VpnProtocolKind,
-    installed_plugins: &BTreeSet<String>,
-    banner: &Label,
-    trigger_reload: &Rc<dyn Fn()>,
-) {
-    let plugin_installed = proto
-        .nm_vpn_type()
-        .is_none_or(|t| installed_plugins.contains(t));
-
-    let dialog = gtk4::Window::builder()
-        .transient_for(parent)
-        .destroy_with_parent(true)
-        .modal(true)
-        .resizable(false)
-        .title(&tf("settings_vpn.create_dialog_title", &[("proto", proto.title())]))
-        .default_width(420)
-        .build();
-    attach_scrim(&dialog, parent);
-
-    let vbox = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-
-    let card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["wifi-card-compact", "wifi-header-section"])
-        .build();
-
-    if !plugin_installed {
-        // TODO(malus-vpn): L2TP (NetworkManager-l2tp) y Cisco IPSec (NetworkManager-vpnc) requieren sus plugins NM en Fedora.
-        card.append(
-            &Label::builder()
-                .label(&tf(
-                    "settings_vpn.plugin_missing_warning",
-                    &[
-                        ("proto", proto.title()),
-                        ("pkg", proto.required_fedora_package()),
-                    ],
-                ))
-                .css_classes(["card-section-sub"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-    }
-
-    let name_entry = Entry::builder().placeholder_text(t("settings_vpn.field_display_name")).build();
-    let server_entry = Entry::builder()
-        .placeholder_text(t("settings_vpn.placeholder_server_address"))
-        .build();
-    let remote_id_entry = Entry::builder()
-        .placeholder_text(t("settings_vpn.placeholder_remote_id"))
-        .build();
-    let user_entry = Entry::builder()
-        .placeholder_text(t("settings_vpn.placeholder_account_user"))
-        .build();
-    let pass_entry = PasswordEntry::builder()
-        .show_peek_icon(true)
-        .placeholder_text(t("settings_vpn.field_password"))
-        .build();
-    let psk_entry = PasswordEntry::builder()
-        .show_peek_icon(true)
-        .placeholder_text(t("settings_vpn.placeholder_shared_secret"))
-        .build();
-
-    let auth_types = StringList::new(&[t("settings_vpn.auth_username"), t("settings_vpn.auth_cert_psk")]);
-    let auth_dd = DropDown::builder().model(&auth_types).selected(0).build();
-
-    card.append(&labeled_field(t("settings_vpn.field_display_name"), &name_entry));
-    card.append(&labeled_field(t("settings_vpn.field_server_address"), &server_entry));
-    if matches!(proto, VpnProtocolKind::Ikev2) {
-        card.append(&labeled_field(t("settings_vpn.field_remote_id"), &remote_id_entry));
-        card.append(&labeled_field(t("settings_vpn.field_user_auth"), &auth_dd));
-    }
-    card.append(&labeled_field(t("settings_vpn.field_account_user"), &user_entry));
-    card.append(&labeled_field(t("settings_vpn.field_password"), &pass_entry));
-    if matches!(
-        proto,
-        VpnProtocolKind::L2tpIpsec | VpnProtocolKind::CiscoIpsec
-    ) {
-        card.append(&labeled_field(t("settings_vpn.field_shared_secret"), &psk_entry));
-    }
-
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    let footer = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .halign(Align::End)
-        .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (create_wrap, create_btn) = make_squircle_button(t("settings_vpn.create_button"), true, None);
-    create_btn.set_sensitive(plugin_installed);
-    footer.append(&cancel_wrap);
-    footer.append(&create_wrap);
-
-    let d_c = dialog.clone();
-    cancel_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
-
-    let d_ok = dialog.clone();
-    let ban_c = banner.clone();
-    let rel_c = trigger_reload.clone();
-    create_btn.connect_clicked(move |_| {
-        let name = name_entry.text().trim().to_string();
-        let server = server_entry.text().trim().to_string();
-        let remote_id = remote_id_entry.text().trim().to_string();
-        let user = user_entry.text().trim().to_string();
-        let pass = pass_entry.text().to_string();
-        let psk = psk_entry.text().to_string();
-        if name.is_empty() || server.is_empty() {
-            return;
-        }
-        crate::close_attached_modal(&d_ok);
-
-        ban_c.set_label(&tf("settings_vpn.creating_profile", &[("name", &name)]));
-        ban_c.set_visible(true);
-
-        let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
-        std::thread::spawn(move || {
-            let res = create_nm_vpn_profile(proto, &name, &server, &remote_id, &user, &pass, &psk);
-            let _ = tx.send_blocking(res);
-        });
-        let b = ban_c.clone();
-        let r = rel_c.clone();
-        glib::spawn_future_local(async move {
-            match rx.recv().await {
-                Ok(Ok(())) => b.set_visible(false),
-                Ok(Err(err)) => {
-                    b.set_label(&tf("settings_vpn.create_failed", &[("err", &err)]));
-                    b.set_visible(true);
-                }
-                Err(_) => b.set_visible(false),
-            }
-            r();
-        });
-    });
-
-    vbox.append(&footer);
-    dialog.set_child(Some(&vbox));
-    crate::present_attached_modal(&dialog, parent);
-}
-
-fn labeled_field<W: IsA<gtk4::Widget>>(label: &str, widget: &W) -> GtkBox {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(10)
-        .build();
-    let lbl = Label::builder()
-        .label(label)
-        .css_classes(["card-section-sub"])
-        .width_request(145)
-        .xalign(0.0)
-        .build();
-    widget.as_ref().set_hexpand(true);
-    row.append(&lbl);
-    row.append(widget);
-    row
 }
 
 fn show_vpn_details_dialog(
@@ -968,124 +810,6 @@ pub(crate) fn validate_vpn_field(label: &str, value: &str, allow_separators: boo
     Ok(())
 }
 
-fn create_nm_vpn_profile(
-    proto: VpnProtocolKind,
-    name: &str,
-    server: &str,
-    remote_id: &str,
-    user: &str,
-    password: &str,
-    psk: &str,
-) -> Result<(), String> {
-    use zbus::zvariant::Value;
-
-    let Some(_vpn_type) = proto.nm_vpn_type() else {
-        return Err(t("settings_vpn.err_use_import_wireguard").to_string());
-    };
-
-    validate_vpn_field(t("settings_vpn.validate_name"), name, false)?;
-    validate_vpn_field(t("settings_vpn.field_server"), server, false)?;
-    validate_vpn_field(t("settings_vpn.field_remote_id"), remote_id, false)?;
-    validate_vpn_field(t("settings_vpn.validate_user"), user, false)?;
-    validate_vpn_field(t("settings_vpn.field_password"), password, true)?;
-    validate_vpn_field(t("settings_vpn.validate_psk"), psk, true)?;
-
-    if name.trim().is_empty() || server.trim().is_empty() {
-        return Err(t("settings_vpn.err_name_server_required").to_string());
-    }
-
-    let mut data: HashMap<String, String> = HashMap::new();
-    let mut secrets: HashMap<String, String> = HashMap::new();
-
-    match proto {
-        VpnProtocolKind::Ikev2 => {
-            data.insert("right".to_string(), server.to_string());
-            data.insert("ikev2".to_string(), "insist".to_string());
-            if !remote_id.is_empty() {
-                data.insert("rightid".to_string(), remote_id.to_string());
-            }
-            if !user.is_empty() {
-                data.insert("leftxauthusername".to_string(), user.to_string());
-            }
-            if !password.is_empty() {
-                secrets.insert("xauthpassword".to_string(), password.to_string());
-            }
-            if !psk.is_empty() {
-                secrets.insert("pskvalue".to_string(), psk.to_string());
-            }
-        }
-        VpnProtocolKind::L2tpIpsec => {
-            data.insert("gateway".to_string(), server.to_string());
-            data.insert("ipsec-enabled".to_string(), "yes".to_string());
-            if !user.is_empty() {
-                data.insert("user".to_string(), user.to_string());
-            }
-            if !password.is_empty() {
-                data.insert("password-flags".to_string(), "0".to_string());
-                secrets.insert("password".to_string(), password.to_string());
-            }
-            if !psk.is_empty() {
-                // Guardar la clave precompartida como secreto de NetworkManager, nunca en vpn.data ni CLI.
-                data.insert("ipsec-psk-flags".to_string(), "0".to_string());
-                secrets.insert("ipsec-psk".to_string(), psk.to_string());
-            }
-        }
-        VpnProtocolKind::CiscoIpsec => {
-            data.insert("IPSec gateway".to_string(), server.to_string());
-            if !user.is_empty() {
-                data.insert("Xauth username".to_string(), user.to_string());
-            }
-            if !remote_id.is_empty() {
-                data.insert("IPSec ID".to_string(), remote_id.to_string());
-            }
-            if !password.is_empty() {
-                data.insert("Xauth password-flags".to_string(), "0".to_string());
-                secrets.insert("Xauth password".to_string(), password.to_string());
-            }
-            if !psk.is_empty() {
-                data.insert("IPSec secret-flags".to_string(), "0".to_string());
-                secrets.insert("IPSec secret".to_string(), psk.to_string());
-            }
-        }
-    }
-
-    let mut connection_section: HashMap<&str, Value<'_>> = HashMap::new();
-    connection_section.insert("id", Value::from(name));
-    connection_section.insert("type", Value::from("vpn"));
-
-    let mut vpn_section: HashMap<&str, Value<'_>> = HashMap::new();
-    vpn_section.insert("service-type", Value::from(proto.nm_vpn_service_type()));
-    vpn_section.insert("data", Value::from(data));
-    if !secrets.is_empty() {
-        vpn_section.insert("secrets", Value::from(secrets));
-    }
-
-    let mut ipv4_section: HashMap<&str, Value<'_>> = HashMap::new();
-    ipv4_section.insert("method", Value::from("auto"));
-
-    let mut ipv6_section: HashMap<&str, Value<'_>> = HashMap::new();
-    ipv6_section.insert("method", Value::from("auto"));
-
-    let mut settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
-    settings.insert("connection", connection_section);
-    settings.insert("vpn", vpn_section);
-    settings.insert("ipv4", ipv4_section);
-    settings.insert("ipv6", ipv6_section);
-
-    let conn = zbus::blocking::Connection::system()
-        .map_err(|e| tf("settings_vpn.err_dbus_connect", &[("err", &e.to_string())]))?;
-    conn.call_method(
-        Some("org.freedesktop.NetworkManager"),
-        "/org/freedesktop/NetworkManager/Settings",
-        Some("org.freedesktop.NetworkManager.Settings"),
-        "AddConnection",
-        &(settings,),
-    )
-    .map_err(|e| tf("settings_vpn.err_nm_rejected", &[("err", &e.to_string())]))?;
-
-    Ok(())
-}
-
 fn collect_vpn_snapshot() -> VpnSnapshot {
     let mut snap = VpnSnapshot {
         installed_plugins: detect_installed_vpn_plugins(),
@@ -1212,6 +936,7 @@ pub(crate) fn parse_nmcli_vpn_connections(
             remote_server: String::new(),
             is_l2tp: false,
             is_cisco: false,
+            is_ikev2: false,
         });
     }
 
@@ -1230,6 +955,7 @@ fn enrich_vpn_profile_metadata(profile: &mut VpnProfileEntry, detail_raw: &str) 
                 profile.protocol_label = friendly_vpn_service_label(v.trim());
                 profile.is_l2tp = v.trim().to_lowercase().contains("l2tp");
                 profile.is_cisco = v.trim().to_lowercase().contains("vpnc");
+                profile.is_ikev2 = v.trim().to_lowercase().contains("strongswan");
             } else if k == "vpn.data" {
                 for kv in v.split(',') {
                     if let Some((dk, dv)) = kv.trim().split_once('=') {

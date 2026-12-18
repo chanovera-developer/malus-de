@@ -31,7 +31,6 @@ use crate::wifi_pane::{
     WIFI_DETAILS_WIDTH,
 };
 
-const L2TP_SERVICE: &str = "org.freedesktop.NetworkManager.l2tp";
 const NM_DEST: &str = "org.freedesktop.NetworkManager";
 
 /// Claves de `vpn.data` que gestiona el modal (el resto del perfil se conserva).
@@ -424,7 +423,7 @@ fn apply_l2tp_settings(settings: &mut NmSettings, cfg: &L2tpConfig, uuid: &str, 
 
     let (data, secrets) = l2tp_vpn_maps(cfg);
     let vpn = settings.entry("vpn".to_string()).or_default();
-    vpn.insert("service-type".into(), ov(L2TP_SERVICE)?);
+    vpn.insert("service-type".into(), ov(VpnProtocolKind::L2tpIpsec.nm_vpn_service_type())?);
     vpn.insert("data".into(), ov(data)?);
     // Siempre se envían: `Update` sustituye el perfil entero, secretos incluidos.
     vpn.insert("secrets".into(), ov(secrets)?);
