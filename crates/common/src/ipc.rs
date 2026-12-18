@@ -38,6 +38,16 @@ pub struct GlassRegion {
     pub exponent: Option<f32>,
 }
 
+/// Geometría lógica de una ventana relativa a la salida (monitor) donde está.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowGeometry {
+    pub output: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppSwitcherItem {
     pub window_id: u64,
@@ -240,6 +250,14 @@ pub enum IpcMessage {
     WindowButtonsLayoutChanged { right: bool },
     /// Solicita al compositor capturar el fotograma actual antes de cambiar el tema.
     PrepareThemeTransition { request_id: String },
+    /// Pide la geometría de la ventana de aplicación enfocada (p. ej. el agente de polkit, para
+    /// anclar su hoja y su capa oscura sobre la app que pide la autorización).
+    QueryFocusedWindow { request_id: String },
+    /// Respuesta a `QueryFocusedWindow` (`None` si el foco no está en una ventana de app).
+    FocusedWindowGeometry {
+        request_id: String,
+        geometry: Option<WindowGeometry>,
+    },
     /// Confirmación enviada cuando el fotograma anterior quedó guardado.
     ThemeTransitionPrepared { request_id: String },
     /// Solicitud de anclar una aplicación al Dock
@@ -695,6 +713,53 @@ pub struct IpcClient;
 impl IpcClient {
     pub fn send_command(msg: IpcMessage) -> std::io::Result<()> {
         send_ipc_message(&msg)
+    }
+
+    /// Geometría de la ventana de aplicación enfocada, según el compositor (espera 250 ms).
+    pub fn query_focused_window() -> std::io::Result<Option<WindowGeometry>> {
+        let request_id = format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let mut stream = UnixStream::connect(ipc_socket_path())?;
+        stream.set_read_timeout(Some(std::time::Duration::from_millis(250)))?;
+        let request = IpcMessage::QueryFocusedWindow {
+            request_id: request_id.clone(),
+        };
+        writeln!(stream, "{}", serde_json::to_string(&request)?)?;
+
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => return Ok(None),
+                Ok(_) => {
+                    if let Ok(IpcMessage::FocusedWindowGeometry {
+                        request_id: id,
+                        geometry,
+                    }) = serde_json::from_str(&line)
+                    {
+                        if id == request_id {
+                            return Ok(geometry);
+                        }
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     pub fn prepare_theme_transition() -> std::io::Result<bool> {

@@ -3234,6 +3234,11 @@ impl MalusState {
                     tracing::info!("📥 IPC TriggerOcrCapture recibido");
                     self.start_ocr_screenshot();
                 }
+                IpcMessage::QueryFocusedWindow { request_id } => {
+                    let geometry = self.focused_window_geometry();
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::FocusedWindowGeometry { request_id, geometry });
+                }
                 IpcMessage::PrepareThemeTransition { request_id } => {
                     let origin = self
                         .seat
@@ -3708,6 +3713,24 @@ impl MalusState {
             }
         }
         self.space.elements().last().cloned()
+    }
+
+    /// Geometría lógica (relativa a su salida) de la ventana de aplicación con el foco de teclado.
+    pub fn focused_window_geometry(&self) -> Option<malus_de_common::ipc::WindowGeometry> {
+        let kb = self.seat.get_keyboard()?;
+        let focused = kb.current_focus()?;
+        let win_surf = self.space_window_surface_for(&focused)?;
+        let win = self.window_for_surface(&win_surf)?;
+        let geo = self.space.element_geometry(&win)?;
+        let output = self.space.outputs_for_element(&win).into_iter().next()?;
+        let out_geo = self.space.output_geometry(&output)?;
+        Some(malus_de_common::ipc::WindowGeometry {
+            output: output.name(),
+            x: geo.loc.x - out_geo.loc.x,
+            y: geo.loc.y - out_geo.loc.y,
+            width: geo.size.w,
+            height: geo.size.h,
+        })
     }
 
     /// Devuelve el `app_id` (Wayland) o `WM_CLASS` (XWayland) de la ventana de aplicación que
