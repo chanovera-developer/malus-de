@@ -26,6 +26,28 @@ pub struct VpnProfilePrefs {
     pub disconnect_on_user_switch: bool,
     pub disconnect_on_logout: bool,
     pub proxy: ProxySettings,
+    /// Configuraciones de la VPN («Predeterminado» y las añadidas), como el selector
+    /// «Configuración» de macOS. La activa es la que está guardada en NetworkManager.
+    pub configurations: Vec<VpnConfiguration>,
+    pub active_configuration: usize,
+}
+
+/// Una configuración de la VPN: lo que cambia al elegir otra en «Configuración». Los secretos
+/// de las configuraciones inactivas van al llavero (`read_vpn_config_secret`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VpnConfiguration {
+    /// Vacío en «Predeterminado» (la primera), que se muestra traducido.
+    pub name: String,
+    pub gateway: String,
+    pub user: String,
+    /// `password`, `securid`, `certificate`, `kerberos` o `cryptocard`.
+    pub user_auth: String,
+    pub user_cert: String,
+    /// `psk` o `certificate`.
+    pub machine_auth: String,
+    pub machine_cert: String,
+    pub group_name: String,
 }
 
 impl Default for VpnProfilePrefs {
@@ -35,6 +57,8 @@ impl Default for VpnProfilePrefs {
             disconnect_on_user_switch: true,
             disconnect_on_logout: true,
             proxy: ProxySettings::default(),
+            configurations: Vec::new(),
+            active_configuration: 0,
         }
     }
 }
@@ -116,6 +140,45 @@ pub fn write_vpn_proxy_secret(
             ("protocol", protocol),
         ],
         cred,
+    )
+}
+
+pub const VPN_CONFIG_SECRET_SERVICE: &str = "malus-de-vpn-config";
+
+/// Secreto (`password` o `psk`) de la configuración `index` de la VPN `uuid`.
+pub fn read_vpn_config_secret(uuid: &str, index: usize, kind: &str) -> Option<String> {
+    let index = index.to_string();
+    read_keyring_credentials(&[
+        ("service", VPN_CONFIG_SECRET_SERVICE),
+        ("connection", uuid),
+        ("configuration", &index),
+        ("secret", kind),
+    ])
+    .map(|(_, secret)| secret)
+}
+
+/// Guarda (o borra, si está vacío) el secreto de una configuración inactiva.
+pub fn write_vpn_config_secret(uuid: &str, index: usize, kind: &str, secret: &str) -> Result<(), String> {
+    let index_s = index.to_string();
+    let cred = (!secret.is_empty()).then(|| (String::new(), secret.to_string()));
+    write_keyring_credentials(
+        &format!("Malus DE VPN configuration {index} ({kind})"),
+        &[
+            ("service", VPN_CONFIG_SECRET_SERVICE),
+            ("connection", uuid),
+            ("configuration", &index_s),
+            ("secret", kind),
+        ],
+        cred.as_ref(),
+    )
+}
+
+/// Borra del llavero los secretos de todas las configuraciones de la VPN `uuid`.
+pub fn clear_vpn_config_secrets(uuid: &str) -> Result<(), String> {
+    write_keyring_credentials(
+        "",
+        &[("service", VPN_CONFIG_SECRET_SERVICE), ("connection", uuid)],
+        None,
     )
 }
 
