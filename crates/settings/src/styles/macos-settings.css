@@ -1537,7 +1537,7 @@ menubutton.net-more-pill-btn arrow {
 }
 
 .fw-apps-toolbar {
-    padding: 2px 4px;
+    padding: 4px 8px;
 }
 
 button.fw-apps-tool-btn {
@@ -1572,18 +1572,14 @@ button.fw-apps-tool-btn:hover {
     background-color: alpha(@accent_bg_color, 0.14);
 }
 
-button.fw-rule-action-btn,
-menubutton.fw-rule-action-btn > button {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    padding: 2px 6px;
+.fw-app-row {
+    min-height: 32px;
 }
 
-button.fw-rule-action-btn:hover,
-menubutton.fw-rule-action-btn > button:hover {
-    background-color: alpha(currentColor, 0.05);
-    border-radius: 6px;
+/* Punto de estado delante del valor del selector «Permitir/Bloquear». */
+.fw-rule-dot {
+    font-size: 9px;
+    margin-right: 2px;
 }
 
 /* Panel de VPN estilo macOS Tahoe */

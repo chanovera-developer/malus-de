@@ -1,7 +1,7 @@
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
-    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label, MenuButton,
+    Align, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, Image, Label,
     Orientation, Overlay, PolicyType, Popover, ScrolledWindow, StringList,
 };
 use malus_de_common::mac_switch::MacSwitch as Switch;
@@ -14,8 +14,8 @@ use std::rc::Rc;
 
 use crate::wifi_pane::{
     build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button,
-    make_popover_menu_row, make_squircle_badge, make_squircle_button, make_squircle_colored_badge,
-    wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
+    details_card, details_control_row, make_popover_menu_row, make_squircle_badge, make_squircle_button, make_squircle_colored_badge,
+    wrap_squircle_card, MacSelect, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
 };
 
 const FIREWALL_BADGE_TOP: (f64, f64, f64) = (0.988, 0.584, 0.129);
@@ -66,10 +66,11 @@ pub struct FirewallAppRule {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FirewallPreferences {
-    /// Preferencia persistida; ver docs/decisiones/0008-red-pendiente.md (requiere eBPF/OpenSnitch en Linux).
+    /// «Permitir automáticamente que el software integrado reciba conexiones entrantes»: mantiene
+    /// abiertos los servicios y puertos que la zona de Fedora trae de serie (su XML en
+    /// /usr/lib/firewalld/zones) y los oculta de la lista. El nombre se conserva por
+    /// compatibilidad con firewall-settings.toml.
     pub allow_builtin_signed: bool,
-    /// Preferencia persistida; ver docs/decisiones/0008-red-pendiente.md (Linux no usa firma Mach-O por CA).
-    pub allow_downloaded_signed: bool,
     /// Zona anterior antes de activar "Bloquear todas las conexiones entrantes" (ej. FedoraWorkstation / public).
     pub previous_zone: String,
     pub custom_rules: Vec<FirewallAppRule>,
@@ -79,7 +80,6 @@ impl Default for FirewallPreferences {
     fn default() -> Self {
         Self {
             allow_builtin_signed: true,
-            allow_downloaded_signed: true,
             previous_zone: "public".to_string(),
             custom_rules: Vec::new(),
         }
@@ -169,6 +169,96 @@ pub struct FirewallSnapshot {
     pub open_services: Vec<String>,
     pub open_ports: Vec<String>,
     pub merged_rules: Vec<FirewallAppRule>,
+    /// `true` si zona, servicios, puertos y modo encubierto vienen de firewalld. Leerlos exige
+    /// la contraseña de un administrador con la política de servidor de Fedora, así que sólo se
+    /// consultan al abrir «Opciones…» (o tras aplicar cambios), no al abrir el panel.
+    pub details_known: bool,
+}
+
+/// Configuración de firewalld leída como administrador (zona, servicios, puertos, ICMP).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FirewallDetails {
+    pub zone: String,
+    pub services: Vec<String>,
+    pub ports: Vec<String>,
+    pub icmp_blocked: bool,
+}
+
+/// Última configuración leída en esta sesión de Ajustes: el panel la reutiliza en cada
+/// refresco sin volver a pedir la contraseña.
+static FIREWALL_DETAILS_CACHE: std::sync::Mutex<Option<FirewallDetails>> =
+    std::sync::Mutex::new(None);
+
+/// Script estático que imprime la configuración de firewalld en bloques separados por `@@`.
+const FIREWALL_DETAILS_SCRIPT: &str = r#"firewall-cmd --get-default-zone
+echo @@
+firewall-cmd --list-services
+echo @@
+firewall-cmd --list-ports
+echo @@
+if firewall-cmd --query-icmp-block=echo-request >/dev/null 2>&1; then echo yes; else echo no; fi
+"#;
+/// Marca que separa la salida del lote de cambios de la configuración resultante.
+const FIREWALL_DETAILS_MARKER: &str = "@@MALUS-FIREWALL-DETAILS@@";
+
+pub(crate) fn parse_firewall_details(out: &str) -> Option<FirewallDetails> {
+    let blocks: Vec<&str> = out.split("\n@@\n").collect();
+    if blocks.len() != 4 {
+        return None;
+    }
+    let words = |b: &str| b.split_whitespace().map(ToString::to_string).collect::<Vec<_>>();
+    let zone = blocks[0].trim().to_string();
+    if zone.is_empty() {
+        return None;
+    }
+    Some(FirewallDetails {
+        zone,
+        services: words(blocks[1]),
+        ports: words(blocks[2]),
+        icmp_blocked: blocks[3].trim() == "yes",
+    })
+}
+
+fn store_firewall_details(details: Option<FirewallDetails>) {
+    if let Ok(mut cache) = FIREWALL_DETAILS_CACHE.lock() {
+        *cache = details;
+    }
+}
+
+fn cached_firewall_details() -> Option<FirewallDetails> {
+    FIREWALL_DETAILS_CACHE.lock().ok().and_then(|c| c.clone())
+}
+
+fn pkexec_error(stderr: &[u8]) -> String {
+    let err = String::from_utf8_lossy(stderr).trim().to_string();
+    if err.is_empty() {
+        t("settings_network.err_cancelled_or_denied").to_string()
+    } else {
+        err
+    }
+}
+
+/// Lee zona, servicios, puertos y modo encubierto con un único `pkexec` (una sola contraseña).
+fn read_firewall_details_privileged() -> Result<FirewallDetails, String> {
+    let out = Command::new("pkexec")
+        .args(["sh", "-c", FIREWALL_DETAILS_SCRIPT, "malus-firewall-details"])
+        .output()
+        .map_err(|e| format!("pkexec: {e}"))?;
+    if !out.status.success() {
+        return Err(pkexec_error(&out.stderr));
+    }
+    parse_firewall_details(&String::from_utf8_lossy(&out.stdout))
+        .ok_or_else(|| t("settings_network.err_firewall_read").to_string())
+}
+
+/// Aplica a la instantánea la configuración leída como administrador.
+fn apply_firewall_details(fw: &mut FirewallSnapshot, d: &FirewallDetails) {
+    fw.active_zone = d.zone.clone();
+    fw.block_all_incoming = d.zone == "block" || d.zone == "drop";
+    fw.open_services = d.services.clone();
+    fw.open_ports = d.ports.clone();
+    fw.stealth_mode = fw.stealth_mode || d.icmp_blocked;
+    fw.details_known = true;
 }
 
 #[derive(Debug, Clone)]
@@ -553,7 +643,11 @@ pub fn create_network_panes(
                         fw_desc_d.set_label(
                             t("settings_network.fw_hero_active_desc"),
                         );
-                        if snapshot.firewall.block_all_incoming {
+                        if !snapshot.firewall.details_known {
+                            fw_warn_ico_d.set_icon_name(Some("dialog-information-symbolic"));
+                            fw_warn_ico_d.remove_css_class("net-warn-icon");
+                            fw_warn_lbl_d.set_label(t("settings_network.fw_details_locked"));
+                        } else if snapshot.firewall.block_all_incoming {
                             fw_warn_ico_d.set_icon_name(Some("dialog-warning-symbolic"));
                             fw_warn_ico_d.add_css_class("net-warn-icon");
                             fw_warn_lbl_d.set_label(
@@ -653,9 +747,43 @@ pub fn create_network_panes(
         let snap_c = latest_snap.clone();
         let ban_c = fw_status_banner.clone();
         let rel_c = run_reload.clone();
-        fw_opt_btn.connect_clicked(move |_| {
+        fw_opt_btn.connect_clicked(move |btn| {
             let snap = snap_c.borrow().firewall.clone();
-            show_firewall_options_dialog(&win_c, &snap, &ban_c, &rel_c);
+            if !snap.active {
+                show_firewall_options_dialog(&win_c, &snap, &ban_c, &rel_c);
+                return;
+            }
+            // Una sola contraseña para leer la configuración actual antes de mostrarla.
+            btn.set_sensitive(false);
+            let (tx, rx) = async_channel::bounded::<Result<FirewallDetails, String>>(1);
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(read_firewall_details_privileged());
+            });
+            let (btn, win, ban, rel) = (btn.clone(), win_c.clone(), ban_c.clone(), rel_c.clone());
+            glib::spawn_future_local(async move {
+                let res = rx.recv().await.unwrap_or_else(|e| Err(e.to_string()));
+                btn.set_sensitive(true);
+                match res {
+                    Ok(details) => {
+                        store_firewall_details(Some(details.clone()));
+                        let mut snap = snap;
+                        apply_firewall_details(&mut snap, &details);
+                        let prefs = FirewallPreferences::load();
+                        snap.merged_rules = merge_firewall_rules(
+                            &snap.open_services,
+                            &snap.open_ports,
+                            &prefs.custom_rules,
+                        );
+                        ban.set_visible(false);
+                        show_firewall_options_dialog(&win, &snap, &ban, &rel);
+                        rel();
+                    }
+                    Err(err) => {
+                        ban.set_label(&err);
+                        ban.set_visible(true);
+                    }
+                }
+            });
         });
     }
 
@@ -1442,62 +1570,62 @@ fn show_firewall_options_dialog(
     let draft_rules = Rc::new(RefCell::new(snap.merged_rules.clone()));
     let selected_idx: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
 
+    // «Software integrado»: lo que la zona de Fedora abre de serie (servicios y puertos de su
+    // XML en /usr/lib/firewalld/zones). Con el interruptor encendido esas entradas se mantienen
+    // abiertas y no aparecen en la lista, como macOS oculta el software de Apple.
+    let builtin_zone = firewall_builtin_zone(snap, &prefs.borrow().previous_zone);
+    let builtin: Rc<BTreeSet<String>> = Rc::new(read_zone_builtin_entries(&builtin_zone));
+    let builtin_on = Rc::new(Cell::new(prefs.borrow().allow_builtin_signed));
+
     let dialog = gtk4::Window::builder()
         .transient_for(parent)
         .destroy_with_parent(true)
         .modal(true)
         .resizable(false)
         .title(t("settings_network.fw_options_title"))
-        .default_width(540)
+        .default_width(560)
         .build();
     attach_scrim_lifecycle(&dialog, parent);
 
-    let vbox = GtkBox::builder()
+    let content = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
+        .spacing(10)
+        .margin_top(20)
+        .margin_bottom(20)
         .margin_start(20)
         .margin_end(20)
         .build();
 
-    let outer_card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
+    // 1. «Bloquear todas las conexiones entrantes»
+    let block_sw = Switch::builder()
+        .active(snap.block_all_incoming)
+        .css_classes(["macos-switch"])
         .build();
-
-    // 1. "Bloquear todas las conexiones entrantes"
-    let (block_row, block_sw) = build_option_switch_row(
+    content.append(&details_card(&[details_control_row(
         t("settings_network.fw_block_all_title"),
         Some(t("settings_network.fw_block_all_sub")),
-        snap.block_all_incoming,
-    );
-    outer_card.append(&block_row);
+        block_sw.upcast_ref(),
+    )]));
 
-    // 2. Caja embebida de reglas por aplicación/servicio + barra inferior [+ | -]
-    let rules_frame = GtkBox::builder()
+    // 2. Lista de servicios/aplicaciones con la barra [+ | −] al pie, dentro de la tarjeta.
+    let rules_card = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .css_classes(["fw-apps-frame"])
-        .margin_start(14)
-        .margin_end(14)
-        .margin_top(4)
-        .margin_bottom(10)
+        .spacing(0)
+        .css_classes(["wifi-card-compact"])
         .build();
-
     let rules_scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
-        .min_content_height(190)
-        .max_content_height(215)
+        .min_content_height(176)
+        .max_content_height(176)
         .build();
     let rules_list = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
     rules_scroll.set_child(Some(&rules_list));
-    rules_frame.append(&rules_scroll);
-
-    rules_frame.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    rules_card.append(&rules_scroll);
+    rules_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
     let toolbar = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -1525,8 +1653,8 @@ fn show_firewall_options_dialog(
             .build(),
     );
     toolbar.append(&remove_rule_btn);
-    rules_frame.append(&toolbar);
-    outer_card.append(&rules_frame);
+    rules_card.append(&toolbar);
+    content.append(&wrap_squircle_card(&rules_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let render_rules: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let render_rules_fn: Rc<dyn Fn()> = {
@@ -1534,26 +1662,44 @@ fn show_firewall_options_dialog(
         let rules_c = draft_rules.clone();
         let sel_c = selected_idx.clone();
         let rem_c = remove_rule_btn.clone();
+        let builtin_c = builtin.clone();
+        let builtin_on_c = builtin_on.clone();
         let self_ref = render_rules.clone();
         Rc::new(move || {
             while let Some(child) = list_c.first_child() {
                 list_c.remove(&child);
             }
             let rules = rules_c.borrow();
-            rem_c.set_sensitive(sel_c.get().is_some_and(|i| i < rules.len()));
+            let visible: Vec<usize> = (0..rules.len())
+                .filter(|&i| {
+                    !(builtin_on_c.get()
+                        && !rules[i].is_custom_binary
+                        && builtin_c.contains(&rules[i].service_or_port))
+                })
+                .collect();
+            if sel_c.get().is_some_and(|i| !visible.contains(&i)) {
+                sel_c.set(None);
+            }
+            rem_c.set_sensitive(sel_c.get().is_some());
 
-            if rules.is_empty() {
+            if visible.is_empty() {
                 list_c.append(
                     &Label::builder()
                         .label(t("settings_network.fw_rules_empty"))
-                        .css_classes(["card-section-sub", "wifi-pref-row"])
-                        .xalign(0.0)
+                        .css_classes(["wifi-details-sub"])
+                        .halign(Align::Center)
+                        .valign(Align::Center)
+                        .vexpand(true)
                         .build(),
                 );
                 return;
             }
 
-            for (idx, rule) in rules.iter().enumerate() {
+            for (pos, &idx) in visible.iter().enumerate() {
+                let rule = &rules[idx];
+                if pos > 0 {
+                    list_c.append(&GtkBox::builder().css_classes(["wifi-row-separator"]).build());
+                }
                 let row = GtkBox::builder()
                     .orientation(Orientation::Horizontal)
                     .spacing(10)
@@ -1564,58 +1710,54 @@ fn show_firewall_options_dialog(
                     })
                     .build();
 
-                let icon_name = if rule.is_custom_binary {
-                    "application-x-executable-symbolic"
-                } else {
-                    "network-server-symbolic"
-                };
                 row.append(
                     &Image::builder()
-                        .icon_name(icon_name)
-                        .pixel_size(18)
+                        .icon_name(firewall_rule_icon(rule))
+                        .pixel_size(24)
                         .valign(Align::Center)
                         .build(),
                 );
 
                 let name_lbl = Label::builder()
-                    .label(&rule.app_name)
-                    .css_classes(["wifi-row-title"])
+                    .label(firewall_rule_label(rule))
+                    .css_classes(["wifi-details-title"])
                     .xalign(0.0)
                     .hexpand(true)
                     .ellipsize(gtk4::pango::EllipsizeMode::End)
+                    .tooltip_text(&rule.service_or_port)
                     .build();
                 if rule.is_custom_binary {
-                    name_lbl.set_tooltip_text(Some(
-                        t("settings_network.fw_binary_rule_tooltip"),
-                    ));
+                    name_lbl.set_tooltip_text(Some(t("settings_network.fw_binary_rule_tooltip")));
                 }
+                row.append(&name_lbl);
 
-                let action_btn = build_rule_action_dropdown_button(rule.action, {
+                let action_sel = build_rule_action_select(rule.action, {
                     let rules_m = rules_c.clone();
-                    let ref_m = self_ref.clone();
                     move |new_action| {
                         if let Some(entry) = rules_m.borrow_mut().get_mut(idx) {
                             entry.action = new_action;
                         }
-                        if let Some(f) = ref_m.borrow().as_ref() {
-                            f();
-                        }
                     }
                 });
+                row.append(&action_sel);
 
                 let click = gtk4::GestureClick::new();
                 let sel_click = sel_c.clone();
                 let ref_click = self_ref.clone();
                 click.connect_released(move |_, _, _, _| {
-                    sel_click.set(Some(idx));
-                    if let Some(f) = ref_click.borrow().as_ref() {
-                        f();
+                    if sel_click.get() == Some(idx) {
+                        return;
                     }
+                    sel_click.set(Some(idx));
+                    // Se redibuja al terminar el clic, no en mitad del gesto de la fila.
+                    let r = ref_click.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(f) = r.borrow().as_ref() {
+                            f();
+                        }
+                    });
                 });
                 row.add_controller(click);
-
-                row.append(&name_lbl);
-                row.append(&action_btn);
                 list_c.append(&row);
             }
         })
@@ -1651,53 +1793,63 @@ fn show_firewall_options_dialog(
         });
     }
 
-    outer_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    // 3. Interruptores inferiores fieles a Red02.png
-    // TODO(malus-red): Linux/firewalld no implementa firma criptográfica de binarios Mach-O; estas dos opciones
-    // persisten como configuración de diseño en firewall-settings.toml para futura capa eBPF/OpenSnitch.
-    let (builtin_row, builtin_sw) = build_option_switch_row(
+    // 3. Software integrado y modo encubierto.
+    let builtin_sw = Switch::builder()
+        .active(builtin_on.get())
+        .css_classes(["macos-switch"])
+        .build();
+    let builtin_row = details_control_row(
         t("settings_network.fw_allow_builtin_title"),
         None,
-        prefs.borrow().allow_builtin_signed,
+        builtin_sw.upcast_ref(),
     );
-    builtin_row.set_tooltip_text(Some(
-        t("settings_network.fw_allow_builtin_tooltip"),
-    ));
-    outer_card.append(&builtin_row);
-    outer_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    let (signed_row, signed_sw) = build_option_switch_row(
-        t("settings_network.fw_allow_downloaded_title"),
-        Some(t("settings_network.fw_allow_downloaded_sub")),
-        prefs.borrow().allow_downloaded_signed,
-    );
-    signed_row.set_tooltip_text(Some(
-        t("settings_network.fw_allow_downloaded_tooltip"),
-    ));
-    outer_card.append(&signed_row);
-    outer_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-
-    let (stealth_row, stealth_sw) = build_option_switch_row(
+    builtin_row.set_tooltip_text(Some(&tf(
+        "settings_network.fw_allow_builtin_tooltip",
+        &[("zone", &builtin_zone)],
+    )));
+    {
+        let on_c = builtin_on.clone();
+        let ref_c = render_rules.clone();
+        builtin_sw.connect_state_set(move |_, on| {
+            on_c.set(on);
+            if let Some(f) = ref_c.borrow().as_ref() {
+                f();
+            }
+            glib::Propagation::Proceed
+        });
+    }
+    let stealth_sw = Switch::builder()
+        .active(snap.stealth_mode)
+        .css_classes(["macos-switch"])
+        .build();
+    let stealth_row = details_control_row(
         t("settings_network.fw_stealth_title"),
         Some(t("settings_network.fw_stealth_sub")),
-        snap.stealth_mode,
+        stealth_sw.upcast_ref(),
     );
-    outer_card.append(&stealth_row);
+    content.append(&details_card(&[builtin_row, stealth_row]));
 
-    vbox.append(&wrap_squircle_card(&outer_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    let scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .propagate_natural_height(true)
+        .max_content_height(600)
+        .child(&content)
+        .build();
 
-    // Botones Cancelar / OK
-    let actions = GtkBox::builder()
+    // Pie Cancelar / OK, como en el resto de modales.
+    let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
+        .css_classes(["wifi-details-footer"])
         .build();
     let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
     let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.ok_short"), true, None);
-    actions.append(&cancel_wrap);
-    actions.append(&ok_wrap);
-    vbox.append(&actions);
+    cancel_wrap.set_width_request(78);
+    ok_wrap.set_width_request(78);
+    footer.append(&cancel_wrap);
+    footer.append(&ok_wrap);
 
     let d_c = dialog.clone();
     cancel_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
@@ -1708,15 +1860,16 @@ fn show_firewall_options_dialog(
     let prefs_ok = prefs.clone();
     let ban_ok = banner.clone();
     let rel_ok = trigger_reload.clone();
+    let builtin_ok = builtin.clone();
     ok_btn.connect_clicked(move |_| {
         let block_all = block_sw.is_active();
         let stealth = stealth_sw.is_active();
+        let allow_builtin = builtin_sw.is_active();
         let new_rules = rules_ok.borrow().clone();
 
         {
             let mut p = prefs_ok.borrow_mut();
-            p.allow_builtin_signed = builtin_sw.is_active();
-            p.allow_downloaded_signed = signed_sw.is_active();
+            p.allow_builtin_signed = allow_builtin;
             if !snap_init.block_all_incoming
                 && !snap_init.active_zone.is_empty()
                 && snap_init.active_zone != "block"
@@ -1734,6 +1887,8 @@ fn show_firewall_options_dialog(
 
         let prev_zone = prefs_ok.borrow().previous_zone.clone();
         let old_snap = snap_init.clone();
+        let always_allowed: BTreeSet<String> =
+            if allow_builtin { (*builtin_ok).clone() } else { BTreeSet::new() };
         crate::close_attached_modal(&d_ok);
 
         ban_ok.set_label(t("settings_network.fw_applying_options"));
@@ -1741,8 +1896,14 @@ fn show_firewall_options_dialog(
 
         let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
         std::thread::spawn(move || {
-            let res =
-                apply_firewall_options_batch(&old_snap, &prev_zone, block_all, stealth, &new_rules);
+            let res = apply_firewall_options_batch(
+                &old_snap,
+                &prev_zone,
+                block_all,
+                stealth,
+                &new_rules,
+                &always_allowed,
+            );
             let _ = tx.send_blocking(res);
         });
 
@@ -1761,130 +1922,178 @@ fn show_firewall_options_dialog(
         });
     });
 
+    let vbox = GtkBox::builder().orientation(Orientation::Vertical).build();
+    vbox.append(&scroll);
+    vbox.append(&GtkBox::builder().css_classes(["wifi-details-footer-sep"]).build());
+    vbox.append(&footer);
     dialog.set_child(Some(&vbox));
     crate::present_attached_modal(&dialog, parent);
 }
 
-fn build_option_switch_row(title: &str, subtitle: Option<&str>, active: bool) -> (GtkBox, Switch) {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(14)
-        .css_classes(["wifi-pref-row"])
-        .build();
-
-    let text_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    text_col.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-row-title"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    if let Some(sub) = subtitle {
-        text_col.append(
-            &Label::builder()
-                .label(sub)
-                .css_classes(["card-section-sub"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-    }
-
-    let sw = Switch::builder()
-        .active(active)
-        .css_classes(["macos-switch"])
-        .valign(Align::Center)
-        .build();
-
-    row.append(&text_col);
-    row.append(&*sw);
-    (row, sw)
-}
-
-fn build_rule_action_dropdown_button<F: Fn(FirewallAppAction) + 'static>(
+/// Selector «Permitir/Bloquear las conexiones entrantes» de una regla: el pop-up de macOS
+/// (`MacSelect`) con el punto verde o rojo delante del valor.
+fn build_rule_action_select<F: Fn(FirewallAppAction) + 'static>(
     action: FirewallAppAction,
     on_select: F,
-) -> MenuButton {
-    let inner = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    let dot = Label::builder().label("●").build();
-    dot.add_css_class(match action {
+) -> Button {
+    let dot_class = |a: FirewallAppAction| match a {
         FirewallAppAction::Allow => "net-dot-green",
         FirewallAppAction::Block => "net-dot-red",
+    };
+    let select = MacSelect::new(
+        &[t("settings_network.fw_rule_allow"), t("settings_network.fw_rule_block")],
+        match action {
+            FirewallAppAction::Allow => 0,
+            FirewallAppAction::Block => 1,
+        },
+    );
+    let dot = Label::builder()
+        .label("●")
+        .css_classes(["fw-rule-dot", dot_class(action)])
+        .valign(Align::Center)
+        .build();
+    if let Some(content) = select.widget.child().and_downcast::<GtkBox>() {
+        content.prepend(&dot);
+    }
+    select.connect_changed(move |sel| {
+        let new_action =
+            if sel == 0 { FirewallAppAction::Allow } else { FirewallAppAction::Block };
+        dot.remove_css_class(dot_class(FirewallAppAction::Allow));
+        dot.remove_css_class(dot_class(FirewallAppAction::Block));
+        dot.add_css_class(dot_class(new_action));
+        on_select(new_action);
     });
-    let text = Label::builder()
-        .label(match action {
-            FirewallAppAction::Allow => t("settings_network.fw_rule_allow"),
-            FirewallAppAction::Block => t("settings_network.fw_rule_block"),
+    select.widget.clone()
+}
+
+/// Zona cuyos servicios de serie cuentan como «software integrado»: la activa o, si está en
+/// «Bloquear todas», la que había antes.
+fn firewall_builtin_zone(snap: &FirewallSnapshot, previous_zone: &str) -> String {
+    let usable = |z: &str| !z.is_empty() && z != "block" && z != "drop";
+    if usable(&snap.active_zone) {
+        snap.active_zone.clone()
+    } else if usable(previous_zone) {
+        previous_zone.to_string()
+    } else {
+        "public".to_string()
+    }
+}
+
+/// Servicios y puertos que la zona trae de serie según su XML del sistema (legible sin
+/// privilegios, a diferencia de /etc/firewalld).
+fn read_zone_builtin_entries(zone: &str) -> BTreeSet<String> {
+    if !is_valid_firewall_name(zone) {
+        return BTreeSet::new();
+    }
+    std::fs::read_to_string(format!("/usr/lib/firewalld/zones/{zone}.xml"))
+        .map(|xml| parse_zone_builtin_entries(&xml))
+        .unwrap_or_default()
+}
+
+/// `<service name="ssh"/>` → `ssh`; `<port protocol="tcp" port="1025-65535"/>` → `1025-65535/tcp`.
+pub(crate) fn parse_zone_builtin_entries(xml: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for tag in xml.split('<').skip(1) {
+        let tag = tag.split('>').next().unwrap_or("");
+        if let Some(rest) = tag.strip_prefix("service ") {
+            if let Some(name) = xml_attr(rest, "name") {
+                if is_valid_firewall_name(name) {
+                    out.insert(name.to_string());
+                }
+            }
+        } else if let Some(rest) = tag.strip_prefix("port ") {
+            if let (Some(port), Some(proto)) = (xml_attr(rest, "port"), xml_attr(rest, "protocol")) {
+                let spec = format!("{port}/{proto}");
+                if is_valid_firewall_port_spec(&spec) {
+                    out.insert(spec);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn xml_attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
+    for quote in ['"', '\''] {
+        let pat = format!("{name}={quote}");
+        let mut from = 0;
+        while let Some(pos) = attrs[from..].find(&pat) {
+            let start = from + pos;
+            let at_word_start = start == 0
+                || attrs[..start].ends_with(|c: char| c.is_ascii_whitespace());
+            let value = &attrs[start + pat.len()..];
+            if at_word_start {
+                return value.find(quote).map(|end| &value[..end]);
+            }
+            from = start + pat.len();
+        }
+    }
+    None
+}
+
+/// Nombre a mostrar de una regla: el nombre corto del servicio de firewalld («SSH»,
+/// «Samba Client»…) o lo que escribió el usuario.
+fn firewall_rule_label(rule: &FirewallAppRule) -> String {
+    if rule.is_custom_binary || is_port_spec(&rule.service_or_port) {
+        return rule.app_name.clone();
+    }
+    let svc = &rule.service_or_port;
+    if !is_valid_firewall_name(svc) {
+        return rule.app_name.clone();
+    }
+    ["/etc/firewalld/services", "/usr/lib/firewalld/services"]
+        .iter()
+        .find_map(|dir| std::fs::read_to_string(format!("{dir}/{svc}.xml")).ok())
+        .and_then(|xml| {
+            let start = xml.find("<short>")? + "<short>".len();
+            let end = xml[start..].find("</short>")? + start;
+            let short = xml[start..end].trim();
+            (!short.is_empty()).then(|| short.to_string())
         })
-        .css_classes(["card-section-sub"])
-        .build();
-    let chev = Image::builder()
-        .icon_name("pan-down-symbolic")
-        .pixel_size(12)
-        .build();
-    inner.append(&dot);
-    inner.append(&text);
-    inner.append(&chev);
+        .unwrap_or_else(|| rule.app_name.clone())
+}
 
-    let btn = MenuButton::builder()
-        .child(&inner)
-        .has_frame(false)
-        .always_show_arrow(false)
-        .css_classes(["fw-rule-action-btn"])
-        .build();
+/// Icono a color de la app o del servicio (con su variante simbólica si el tema no lo tiene).
+fn firewall_rule_icon(rule: &FirewallAppRule) -> String {
+    let svc = rule.service_or_port.as_str();
+    let app = rule.app_name.to_lowercase();
+    let mut candidates: Vec<String> = Vec::new();
+    if rule.is_custom_binary {
+        candidates.push(app.clone());
+    }
+    let service_icon = if is_port_spec(svc) {
+        "network-server"
+    } else if svc.starts_with("ssh") {
+        "utilities-terminal"
+    } else if svc.starts_with("samba") || svc.starts_with("nfs") || svc == "afp" {
+        "folder-remote"
+    } else if svc.starts_with("ipp") || svc.contains("print") || svc == "cups" {
+        "printer"
+    } else if svc == "mdns" || svc == "llmnr" || svc.contains("upnp") || svc == "ws-discovery" {
+        "network-workgroup"
+    } else if svc.starts_with("dhcp") {
+        "network-wired"
+    } else if svc.starts_with("http") {
+        "web-browser"
+    } else if svc.contains("kdeconnect") || svc.contains("gsconnect") {
+        "phone"
+    } else if svc.starts_with("vnc") || svc.starts_with("rdp") {
+        "preferences-desktop-remote-desktop"
+    } else if svc.contains("cockpit") {
+        "utilities-system-monitor"
+    } else if rule.is_custom_binary {
+        "application-x-executable"
+    } else {
+        "network-server"
+    };
+    candidates.push(service_icon.to_string());
+    candidates.push(format!("{service_icon}-symbolic"));
 
-    let pop = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
-    let menu_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(1)
-        .margin_top(4)
-        .margin_bottom(4)
-        .margin_start(4)
-        .margin_end(4)
-        .build();
-
-    let on_select = Rc::new(on_select);
-    let (allow_wrap, allow_btn) = make_popover_menu_row(
-        (action == FirewallAppAction::Allow).then_some("✓"),
-        t("settings_network.fw_rule_allow"),
-    );
-    let (block_wrap, block_btn) = make_popover_menu_row(
-        (action == FirewallAppAction::Block).then_some("✓"),
-        t("settings_network.fw_rule_block"),
-    );
-
-    let pop1 = pop.clone();
-    let cb1 = on_select.clone();
-    allow_btn.connect_clicked(move |_| {
-        pop1.popdown();
-        cb1(FirewallAppAction::Allow);
-    });
-    let pop2 = pop.clone();
-    let cb2 = on_select;
-    block_btn.connect_clicked(move |_| {
-        pop2.popdown();
-        cb2(FirewallAppAction::Block);
-    });
-
-    menu_box.append(&allow_wrap);
-    menu_box.append(&block_wrap);
-    pop.set_child(Some(&menu_box));
-    btn.set_popover(Some(&pop));
-    btn
+    let theme = gtk4::gdk::Display::default().map(|d| gtk4::IconTheme::for_display(&d));
+    candidates
+        .into_iter()
+        .find(|name| theme.as_ref().is_some_and(|th| th.has_icon(name)))
+        .unwrap_or_else(|| "network-server-symbolic".to_string())
 }
 
 fn show_add_firewall_rule_dialog(
@@ -1985,23 +2194,6 @@ fn run_nmcli(args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn run_firewall_cmd(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("firewall-cmd")
-        .args(args)
-        .output()
-        .map_err(|e| format!("firewall-cmd: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).to_string())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() {
-            tf("settings_network.err_firewall_cmd_exit", &[("status", &out.status.to_string())])
-        } else {
-            err
-        })
-    }
-}
-
 fn set_firewalld_enabled(enable: bool) -> Result<(), String> {
     let subcmd = if enable { "enable" } else { "disable" };
     let out = Command::new("pkexec")
@@ -2050,6 +2242,7 @@ fn apply_firewall_options_batch(
     block_all: bool,
     stealth: bool,
     new_rules: &[FirewallAppRule],
+    always_allowed: &BTreeSet<String>,
 ) -> Result<(), String> {
     let mut ops: Vec<String> = Vec::new();
     let target_zone = if block_all {
@@ -2082,7 +2275,8 @@ fn apply_firewall_options_batch(
         .chain(old_snap.open_ports.iter())
         .cloned()
         .collect();
-    let mut desired_allowed: BTreeSet<String> = BTreeSet::new();
+    // El software integrado de la zona queda abierto aunque no figure en la lista.
+    let mut desired_allowed: BTreeSet<String> = always_allowed.clone();
     for rule in new_rules {
         if rule.action == FirewallAppAction::Allow && !rule.service_or_port.is_empty() {
             desired_allowed.insert(rule.service_or_port.clone());
@@ -2159,23 +2353,27 @@ for op in "$@"; do
 done
 firewall-cmd --reload
 "#;
+    // Tras aplicar, el mismo proceso con privilegios imprime la configuración resultante para
+    // que el panel la muestre sin pedir otra contraseña.
+    let runner = format!(
+        "{FIREWALL_BATCH_RUNNER}echo {FIREWALL_DETAILS_MARKER}\n{FIREWALL_DETAILS_SCRIPT}"
+    );
 
     let mut cmd = Command::new("pkexec");
-    cmd.args(["sh", "-c", FIREWALL_BATCH_RUNNER, "malus-firewall-batch"]);
+    cmd.args(["sh", "-c", &runner, "malus-firewall-batch"]);
     for op in &ops {
         cmd.arg(op);
     }
     let out = cmd.output().map_err(|e| format!("pkexec: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() {
-            t("settings_network.err_cancelled_or_denied").to_string()
-        } else {
-            err
-        })
+    if !out.status.success() {
+        return Err(pkexec_error(&out.stderr));
     }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let details = stdout
+        .split_once(&format!("{FIREWALL_DETAILS_MARKER}\n"))
+        .and_then(|(_, rest)| parse_firewall_details(rest));
+    store_firewall_details(details);
+    Ok(())
 }
 
 pub(crate) fn is_port_spec(s: &str) -> bool {
@@ -2271,49 +2469,27 @@ fn collect_firewall_snapshot() -> FirewallSnapshot {
     let mut fw = FirewallSnapshot::default();
     let prefs = FirewallPreferences::load();
 
-    // Comprobar si firewalld responde o si el binario existe en el sistema
-    match run_firewall_cmd(&["--state"]) {
-        Ok(state) if state.trim() == "running" => {
-            fw.firewalld_available = true;
-            fw.active = true;
-        }
-        Ok(_) => {
-            fw.firewalld_available = true;
-            fw.active = false;
-        }
-        Err(err) => {
-            // Si firewall-cmd reporta "not running", sigue disponible pero inactivo.
-            if err.contains("not running") {
-                fw.firewalld_available = true;
-                fw.active = false;
-            }
-        }
-    }
+    // Estado del servicio por systemd: no pasa por polkit, así que abrir el panel no pide
+    // contraseña (`firewall-cmd` sí la pide incluso para leer con la política de servidor).
+    let load_state = Command::new("systemctl")
+        .args(["show", "-p", "LoadState", "--value", "firewalld.service"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    fw.firewalld_available = load_state == "loaded";
+    fw.active = fw.firewalld_available
+        && Command::new("systemctl")
+            .args(["is-active", "--quiet", "firewalld.service"])
+            .status()
+            .is_ok_and(|s| s.success());
 
     if fw.active {
-        let zone = run_firewall_cmd(&["--get-default-zone"])
-            .unwrap_or_else(|_| "public".to_string())
-            .trim()
-            .to_string();
-        fw.active_zone = zone.clone();
-        fw.block_all_incoming = zone == "block" || zone == "drop";
-
-        let services_raw = run_firewall_cmd(&["--list-services"]).unwrap_or_default();
-        let ports_raw = run_firewall_cmd(&["--list-ports"]).unwrap_or_default();
-        fw.open_services = services_raw
-            .split_whitespace()
-            .map(ToString::to_string)
-            .collect();
-        fw.open_ports = ports_raw
-            .split_whitespace()
-            .map(ToString::to_string)
-            .collect();
-
-        let icmp_blocked = run_firewall_cmd(&["--query-icmp-block=echo-request"]).is_ok();
-        let sysctl_ignore = std::fs::read_to_string("/proc/sys/net/ipv4/icmp_echo_ignore_all")
+        fw.stealth_mode = std::fs::read_to_string("/proc/sys/net/ipv4/icmp_echo_ignore_all")
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
-        fw.stealth_mode = icmp_blocked || sysctl_ignore;
+        if let Some(details) = cached_firewall_details() {
+            apply_firewall_details(&mut fw, &details);
+        }
     }
 
     fw.merged_rules = merge_firewall_rules(&fw.open_services, &fw.open_ports, &prefs.custom_rules);
@@ -2564,6 +2740,38 @@ fn split_nmcli_terse_row(line: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_zone_builtin_entries() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>Fedora Workstation</short>
+  <service name="dhcpv6-client"/>
+  <service name='ssh'/>
+  <port protocol="udp" port="1025-65535"/>
+  <port port="631" protocol="tcp"/>
+  <service name="bad name"/>
+  <forward/>
+</zone>"#;
+        let got: Vec<String> = parse_zone_builtin_entries(xml).into_iter().collect();
+        assert_eq!(got, vec!["1025-65535/udp", "631/tcp", "dhcpv6-client", "ssh"]);
+    }
+
+    #[test]
+    fn parses_privileged_firewall_details() {
+        let out = "public\n@@\ndhcpv6-client mdns ssh\n@@\n8080/tcp 5353/udp\n@@\nno\n";
+        let d = parse_firewall_details(out).expect("detalles");
+        assert_eq!(d.zone, "public");
+        assert_eq!(d.services, ["dhcpv6-client", "mdns", "ssh"]);
+        assert_eq!(d.ports, ["8080/tcp", "5353/udp"]);
+        assert!(!d.icmp_blocked);
+
+        let empty = parse_firewall_details("block\n@@\n\n@@\n\n@@\nyes\n").expect("vacía");
+        assert!(empty.services.is_empty() && empty.ports.is_empty() && empty.icmp_blocked);
+
+        assert_eq!(parse_firewall_details(""), None);
+        assert_eq!(parse_firewall_details("\n@@\n\n@@\n\n@@\nno\n"), None);
+    }
 
     #[test]
     fn parses_other_network_services_excludes_wifi_and_detects_thunderbolt_and_ethernet() {
