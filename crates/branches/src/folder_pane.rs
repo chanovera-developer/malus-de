@@ -245,6 +245,8 @@ pub struct FolderPane {
     group_by: Rc<Cell<crate::state::GroupBy>>,
     last_active_group_by: Rc<Cell<crate::state::GroupBy>>,
     kind_filter: Rc<RefCell<Option<String>>>,
+    /// Filtro adicional de elementos (tipos aceptados del panel Abrir/Guardar).
+    item_filter: RefCell<Option<Rc<dyn Fn(&FileItem) -> bool>>>,
     self_weak_ref: RefCell<Weak<Self>>,
     dir_monitor: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
     pending_sync: Rc<Cell<Option<glib::SourceId>>>,
@@ -583,6 +585,7 @@ impl FolderPane {
             group_by: Rc::new(Cell::new(crate::state::GroupBy::None)),
             last_active_group_by: Rc::new(Cell::new(crate::state::GroupBy::Kind)),
             kind_filter: Rc::new(RefCell::new(None)),
+            item_filter: RefCell::new(None),
             self_weak_ref: RefCell::new(Weak::new()),
             dir_monitor: RefCell::new(None),
             pending_sync: Rc::new(Cell::new(None)),
@@ -980,6 +983,12 @@ impl FolderPane {
         self.set_group_by(next);
     }
 
+    /// Fija un filtro de elementos adicional y recarga la carpeta.
+    pub fn set_item_filter(&self, filter: Option<Rc<dyn Fn(&FileItem) -> bool>>) {
+        *self.item_filter.borrow_mut() = filter;
+        self.reload();
+    }
+
     pub fn kind_filter(&self) -> Option<String> {
         self.kind_filter.borrow().clone()
     }
@@ -1025,6 +1034,9 @@ impl FolderPane {
         let filter = self.kind_filter.borrow().clone();
         if let Some(ref f) = filter {
             items.retain(|it| crate::fs_backend::item_matches_kind_filter(it, Some(f.as_str())));
+        }
+        if let Some(pred) = self.item_filter.borrow().clone() {
+            items.retain(|it| pred(it));
         }
         let group_by = self.group_by.get();
         let tags_map = if group_by == crate::state::GroupBy::Tags

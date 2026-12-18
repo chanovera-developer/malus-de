@@ -486,8 +486,22 @@ pub(crate) fn attach_squircle_menu_hover(btn: &Button) {
 
 /// Envuelve un `SearchEntry` en la misma cápsula squircle en Cairo que el filtro de Ajustes.
 fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
+    let shell = create_squircle_input_shell(entry, BRANCHES_SEARCH_HEIGHT, None);
+    shell.set_halign(Align::End);
+    shell
+}
+
+/// Cápsula squircle en Cairo para un campo de texto (buscador o entrada): fondo de cristal,
+/// borde y anillo de foco en el color de acento. Sin `radius`, el radio concéntrico de las
+/// cápsulas de la barra. El campo necesita la clase `branches-search-entry` (sin fondo propio).
+pub(crate) fn create_squircle_input_shell(
+    entry: &impl IsA<gtk4::Widget>,
+    height: i32,
+    radius: Option<f64>,
+) -> Overlay {
+    let entry = entry.as_ref();
     let shell = Overlay::builder()
-        .height_request(BRANCHES_SEARCH_HEIGHT)
+        .height_request(height)
         .valign(Align::Center)
         .vexpand(false)
         .css_classes(["branches-search-shell"])
@@ -523,7 +537,9 @@ fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
         let is_dark = libadwaita::StyleManager::default().is_dark();
         let focused = focus_state.contains_focus();
         // Mismo cristal y radio concéntrico que las cápsulas de la barra de herramientas.
-        let radius = crate::glass_pill::toolbar_pill_radius(h);
+        let radius = radius
+            .map(|r| r.min(h / 2.0))
+            .unwrap_or_else(|| crate::glass_pill::toolbar_pill_radius(h));
         if cr.save().is_ok() {
             squircle_path(cr, w, h, radius);
             if is_dark {
@@ -538,7 +554,6 @@ fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
     });
 
     shell.set_overflow(gtk4::Overflow::Hidden);
-    shell.set_halign(Align::End);
     shell.set_child(Some(&bg));
     shell.add_overlay(entry);
     shell.set_measure_overlay(entry, false);
@@ -752,7 +767,7 @@ impl ToolbarWidgetPool {
     }
 }
 
-mod frosted_sidebar {
+pub(crate) mod frosted_sidebar {
     use gtk4::glib;
     use gtk4::prelude::*;
     use gtk4::subclass::prelude::*;

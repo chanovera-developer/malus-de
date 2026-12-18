@@ -1,6 +1,7 @@
 mod app_window;
 mod batch_rename;
 mod db;
+mod file_chooser;
 mod file_manager_dbus;
 mod folder_pane;
 mod fs_backend;
@@ -68,6 +69,43 @@ struct Args {
     /// Ejecutar como servicio D-Bus en segundo plano (activación org.freedesktop.FileManager1)
     #[arg(long = "gapplication-service", hide = true)]
     gapplication_service: bool,
+
+    /// Panel Abrir/Guardar para el portal: `open`, `save` o `save-files` (ADR 0016)
+    #[arg(long = "file-chooser", value_name = "MODO", hide = true)]
+    file_chooser: Option<String>,
+
+    #[arg(long = "fc-title", hide = true)]
+    fc_title: Option<String>,
+
+    #[arg(long = "fc-accept-label", hide = true)]
+    fc_accept_label: Option<String>,
+
+    #[arg(long = "fc-multiple", hide = true)]
+    fc_multiple: bool,
+
+    #[arg(long = "fc-directory", hide = true)]
+    fc_directory: bool,
+
+    #[arg(long = "fc-current-name", hide = true)]
+    fc_current_name: Option<String>,
+
+    #[arg(long = "fc-current-folder", hide = true)]
+    fc_current_folder: Option<PathBuf>,
+
+    /// Filtros en JSON: `[["Nombre", [[0, "*.png"], [1, "image/jpeg"]]], ...]`
+    #[arg(long = "fc-filters", hide = true)]
+    fc_filters: Option<String>,
+
+    #[arg(long = "fc-current-filter", hide = true)]
+    fc_current_filter: Option<String>,
+
+    /// Archivos a guardar en modo `save-files`, como lista JSON de rutas
+    #[arg(long = "fc-files", hide = true)]
+    fc_files: Option<String>,
+
+    /// Sin ventana que lo pida: ventana suelta en vez de hoja anclada
+    #[arg(long = "fc-standalone", hide = true)]
+    fc_standalone: bool,
 
     /// Ruta o URI inicial a abrir (ej: /ruta, file:///..., trash:///, por defecto: $HOME)
     #[arg(value_name = "RUTA")]
@@ -210,7 +248,12 @@ fn connect_desktop_quick_look_nav(ql: &std::rc::Rc<QuickLook>) {
 fn main() {
     let process_start = std::time::Instant::now();
     let _ = malus_de_common::i18n::init();
-    init_logging("malus_de_branches");
+    // El panel Abrir/Guardar responde por stdout: sus logs van a stderr.
+    if std::env::args().any(|a| a == "--file-chooser" || a.starts_with("--file-chooser=")) {
+        malus_de_common::logging::init_logging_stderr("malus_de_branches");
+    } else {
+        init_logging("malus_de_branches");
+    }
     let _ = malus_de_common::config::setup_isolated_session_environment();
 
     let _ = gtk4::init();
@@ -244,6 +287,45 @@ fn main() {
         })
         .get_matches();
     let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+
+    if let Some(raw_mode) = args.file_chooser.as_deref() {
+        let Some(mode) = file_chooser::ChooserMode::parse(raw_mode) else {
+            eprintln!("--file-chooser: modo desconocido «{raw_mode}» (open, save o save-files)");
+            std::process::exit(2);
+        };
+        let opts = file_chooser::ChooserOptions {
+            mode,
+            title: args.fc_title.clone(),
+            accept_label: args.fc_accept_label.clone(),
+            multiple: args.fc_multiple,
+            directory: args.fc_directory,
+            current_name: args.fc_current_name.clone(),
+            current_folder: args.fc_current_folder.clone(),
+            filters: file_chooser::parse_filters(args.fc_filters.as_deref()),
+            current_filter: file_chooser::parse_filter(args.fc_current_filter.as_deref()),
+            files: file_chooser::parse_files(args.fc_files.as_deref()),
+        };
+        let accepted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let app = Application::builder()
+            .application_id(if args.fc_standalone {
+                file_chooser::STANDALONE_APP_ID
+            } else {
+                file_chooser::APP_ID
+            })
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.connect_startup(|_| {
+            load_custom_css();
+        });
+        {
+            let accepted = accepted.clone();
+            app.connect_activate(move |app| {
+                file_chooser::present(app, opts.clone(), accepted.clone());
+            });
+        }
+        app.run_with_args::<&str>(&[]);
+        std::process::exit(if accepted.get() { 0 } else { 1 });
+    }
 
     if let Some(ql_path) = args.quick_look {
         let app = Application::builder()

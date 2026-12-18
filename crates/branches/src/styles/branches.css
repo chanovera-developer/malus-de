@@ -3980,3 +3980,136 @@ button.branches-terminal-header-btn:hover {
 .branches-terminal-canvas {
     background: transparent;
 }
+
+/* Panel Abrir/Guardar (ADR 0016): botones de pie como los de Ajustes (wifi-squircle-btn). */
+button.branches-fc-btn,
+button.branches-fc-btn-primary {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 0px;
+    padding: 0px 10px;
+    margin: 0px;
+    min-width: 0px;
+    min-height: 22px;
+    font-size: 12px;
+    font-weight: 500;
+    color: @window_fg_color;
+}
+
+button.branches-fc-btn label {
+    color: @window_fg_color;
+}
+
+button.branches-fc-btn-primary,
+button.branches-fc-btn-primary label {
+    color: @accent_fg_color;
+    font-weight: 600;
+}
+
+/* La hoja no tiene semáforo: la barra lateral no reserva sus 56 px. */
+.branches-file-chooser .branches-sidebar {
+    padding-top: 6px;
+}
+
+/* Pie de la hoja: flota sobre los archivos (desenfocados por FrostedHeaderOverlay) con el
+   mismo velo translúcido que la barra lateral. */
+.branches-file-chooser-footer {
+    background-color: alpha(@window_bg_color, 0.72);
+    padding: 11px 14px;
+}
+
+/* Guardar compacto (como el de macOS): fondo opaco de ventana, sin archivos. */
+.branches-fc-compact {
+    background-color: @window_bg_color;
+    padding: 20px 22px 18px 22px;
+}
+
+.branches-fc-compact-label {
+    font-size: 13px;
+    color: alpha(@window_fg_color, 0.78);
+}
+
+/* Botón «Ubicación»: el selector de Ajustes (MacSelect) a 22 px de alto. */
+button.branches-fc-location,
+button.branches-fc-location:hover,
+button.branches-fc-location:active,
+button.branches-fc-location:focus,
+button.branches-fc-location:focus-visible {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 0px;
+    padding: 2px 2px 2px 8px;
+    border-radius: 7px;
+}
+
+button.branches-fc-location:hover:not(:disabled) {
+    background-color: alpha(@window_fg_color, 0.08);
+}
+
+/* En la barra del panel expandido va dentro de una cápsula: 29 + 2 × 4 = 37 px. */
+button.branches-fc-location.branches-fc-location-toolbar,
+button.branches-fc-location.branches-fc-location-toolbar:hover,
+button.branches-fc-location.branches-fc-location-toolbar:active,
+button.branches-fc-location.branches-fc-location-toolbar:focus,
+button.branches-fc-location.branches-fc-location-toolbar:focus-visible {
+    min-height: 29px;
+    padding: 0px 6px 0px 10px;
+    border-radius: 15px;
+}
+
+button.branches-fc-location.branches-fc-location-toolbar:hover:not(:disabled) {
+    background-color: alpha(@window_fg_color, 0.08);
+}
+
+.branches-fc-location-value {
+    font-size: 13px;
+    font-weight: 400;
+    color: @window_fg_color;
+}
+
+button.branches-fc-disclosure {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0px;
+    border-radius: 7px;
+    border: none;
+    box-shadow: none;
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+button.branches-fc-disclosure:hover {
+    background-color: alpha(@window_fg_color, 0.10);
+}
+
+.branches-fc-location-menu {
+    min-width: 220px;
+}
+
+/* Opciones de 22 px, como los menús de macOS y el selector de Ajustes. */
+popover.malus-popover-menu button.popover-menu-item.branches-fc-location-item {
+    min-height: 18px;
+    margin: 0px;
+    font-size: 13px;
+}
+
+.branches-fc-location-separator {
+    min-height: 1px;
+    margin: 5px 8px;
+    background-color: alpha(@window_fg_color, 0.12);
+}
+
+.branches-fc-location-header {
+    font-size: 11px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.45);
+    padding: 3px 8px 2px 28px;
+}
+
+/* Campo «Guardar como» dentro de su cápsula squircle (create_squircle_input_shell). */
+entry.branches-search-entry.branches-fc-name-entry {
+    font-size: 13px;
+    padding: 0px 8px;
+}

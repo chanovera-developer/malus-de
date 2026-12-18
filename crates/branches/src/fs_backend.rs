@@ -886,7 +886,26 @@ pub fn get_free_space(path: &Path) -> String {
     "".to_string()
 }
 
+thread_local! {
+    /// Sustituye la acción de abrir un archivo (doble clic, Intro, menú «Abrir») en todas las
+    /// vistas. Lo usa el panel Abrir/Guardar para elegir el archivo en vez de lanzarlo.
+    static OPEN_FILE_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&Path) -> bool>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Instala (o quita con `None`) el gancho de [`open_file`]. Si devuelve `true`, el archivo
+/// se considera atendido y no se lanza ninguna aplicación.
+pub fn set_open_file_hook(hook: Option<std::rc::Rc<dyn Fn(&Path) -> bool>>) {
+    OPEN_FILE_HOOK.with(|h| *h.borrow_mut() = hook);
+}
+
 pub fn open_file(path: &Path) -> Result<(), String> {
+    let hook = OPEN_FILE_HOOK.with(|h| h.borrow().clone());
+    if let Some(hook) = hook {
+        if hook(path) {
+            return Ok(());
+        }
+    }
     if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
         return launch_desktop_file(path);
     }
