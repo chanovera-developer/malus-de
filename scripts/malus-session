@@ -699,7 +699,7 @@ POLKIT_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/malus-polkit-$$.pid"
     fi
 
     for agent_bin in \
-        "/usr/libexec/polkit-mate-authentication-agent-1" \
+        "/usr/local/bin/malus-de-polkit-agent" \
         "/usr/libexec/polkit-gnome-authentication-agent-1" \
         "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1" \
         "/usr/libexec/xfce-polkit" \

@@ -331,7 +331,7 @@ echo "🍎 INICIANDO SESIÓN COMPLETA DE MALUS DE (MODO ANIDADO WINIT)"
 echo "============================================================"
 
 # Limpiar procesos previos si existieran
-killall malus-de-compositor malus-de-top-bar malus-de-dock malus-de-canopy malus-de-wallpaper malus-de-notifications malus-de-link malus-de-session-lock gnome-calculator 2>/dev/null || true
+killall malus-de-compositor malus-de-top-bar malus-de-dock malus-de-canopy malus-de-wallpaper malus-de-notifications malus-de-link malus-de-session-lock malus-de-polkit-agent gnome-calculator 2>/dev/null || true
 
 # 1. Iniciar Compositor Wayland Smithay
 echo "🚀 [1/5] Iniciando Compositor Wayland..."
@@ -357,7 +357,7 @@ fi
 # Inicializar el agente de autenticación Polkit (para pedir contraseña gráfica al instalar software y paquetes)
 POLKIT_AGENT_PID=""
 for agent_bin in \
-    "/usr/libexec/polkit-mate-authentication-agent-1" \
+    "/usr/local/bin/malus-de-polkit-agent" \
     "/usr/libexec/polkit-gnome-authentication-agent-1" \
     "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1" \
     "/usr/libexec/xfce-polkit" \

@@ -143,7 +143,7 @@ PKGS_FEDORA=(
     pipewire wireplumber pipewire-utils pipewire-pulseaudio
     NetworkManager NetworkManager-wifi bluez bluez-tools
     power-profiles-daemon gvfs udisks2 libcanberra-gtk3
-    polkit mate-polkit gnome-keyring gnome-keyring-pam libsecret
+    polkit gnome-keyring gnome-keyring-pam libsecret
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam
     qt5-qtwayland qt6-qtwayland
     ptyxis tesseract tesseract-langpack-spa
@@ -155,7 +155,7 @@ PKGS_FEDORA=(
 PKGS_ARCH=(
     mesa vulkan-radeon vulkan-intel libva-mesa-driver xorg-xwayland seatd
     pipewire pipewire-pulse wireplumber networkmanager bluez bluez-utils
-    power-profiles-daemon polkit mate-polkit gnome-keyring libsecret
+    power-profiles-daemon polkit gnome-keyring libsecret
     gtk4 libadwaita gtk4-layer-shell
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra libnotify
     ffmpeg gvfs udisks2 inter-font adwaita-icon-theme gsettings-desktop-schemas
@@ -167,7 +167,7 @@ PKGS_ARCH=(
 PKGS_DEBIAN=(
     mesa-va-drivers mesa-vulkan-drivers xwayland libseat1
     pipewire pipewire-pulse wireplumber network-manager bluez bluez-tools
-    power-profiles-daemon policykit-1 mate-polkit gnome-keyring libpam-gnome-keyring
+    power-profiles-daemon policykit-1 gnome-keyring libpam-gnome-keyring
     libsecret-1-0 libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra-gtk3-module
     libnotify-bin ffmpeg gvfs gvfs-backends udisks2 fonts-inter
