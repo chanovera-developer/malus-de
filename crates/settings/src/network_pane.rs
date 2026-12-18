@@ -202,20 +202,35 @@ if firewall-cmd --query-icmp-block=echo-request >/dev/null 2>&1; then echo yes; 
 const FIREWALL_DETAILS_MARKER: &str = "@@MALUS-FIREWALL-DETAILS@@";
 
 pub(crate) fn parse_firewall_details(out: &str) -> Option<FirewallDetails> {
-    let blocks: Vec<&str> = out.split("\n@@\n").collect();
+    // Bloques separados por líneas «@@»; se toleran `\r`, espacios y avisos previos del shell.
+    let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in out.lines() {
+        let line = line.trim();
+        if line == "@@" {
+            blocks.push(Vec::new());
+        } else if !line.is_empty() {
+            blocks.last_mut()?.push(line);
+        }
+    }
     if blocks.len() != 4 {
         return None;
     }
-    let words = |b: &str| b.split_whitespace().map(ToString::to_string).collect::<Vec<_>>();
-    let zone = blocks[0].trim().to_string();
-    if zone.is_empty() {
+    let words = |b: &[&str]| {
+        b.iter()
+            .flat_map(|l| l.split_whitespace())
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    // La zona es la última línea del primer bloque (una sola palabra válida).
+    let zone = blocks[0].last()?.to_string();
+    if !is_valid_firewall_name(&zone) {
         return None;
     }
     Some(FirewallDetails {
         zone,
-        services: words(blocks[1]),
-        ports: words(blocks[2]),
-        icmp_blocked: blocks[3].trim() == "yes",
+        services: words(&blocks[1]),
+        ports: words(&blocks[2]),
+        icmp_blocked: blocks[3].last().is_some_and(|l| *l == "yes"),
     })
 }
 
@@ -247,8 +262,65 @@ fn read_firewall_details_privileged() -> Result<FirewallDetails, String> {
     if !out.status.success() {
         return Err(pkexec_error(&out.stderr));
     }
-    parse_firewall_details(&String::from_utf8_lossy(&out.stdout))
-        .ok_or_else(|| t("settings_network.err_firewall_read").to_string())
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    parse_firewall_details(&stdout).ok_or_else(|| {
+        let raw = format!("{} {}", stdout.trim(), String::from_utf8_lossy(&out.stderr).trim());
+        let raw: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let raw: String = raw.chars().take(200).collect();
+        eprintln!("[settings] salida de firewall-cmd no reconocida: {raw}");
+        format!("{} ({raw})", t("settings_network.err_firewall_read"))
+    })
+}
+
+/// Lee zona, servicios, puertos y modo encubierto por D-Bus. Las consultas en tiempo de
+/// ejecución de firewalld usan la acción `org.fedoraproject.FirewallD1.info`, que polkit permite
+/// sin contraseña incluso con la política de servidor de Fedora (`firewall-cmd` en cambio lee la
+/// configuración permanente y pide la de un administrador). Aplicar cambios termina con
+/// `firewall-cmd --reload`, así que lo que hay en ejecución coincide con lo guardado.
+fn read_firewall_details_dbus() -> Result<FirewallDetails, String> {
+    const ZONE: &str = "org.fedoraproject.FirewallD1.zone";
+    let conn = zbus::blocking::Connection::system().map_err(|e| e.to_string())?;
+    let zone: String = firewalld_call(&conn, "org.fedoraproject.FirewallD1", "getDefaultZone", &())?;
+    if !is_valid_firewall_name(&zone) {
+        return Err(t("settings_network.err_firewall_read").to_string());
+    }
+    let z = zone.as_str();
+    let services: Vec<String> = firewalld_call(&conn, ZONE, "getServices", &(z,))?;
+    let ports: Vec<Vec<String>> = firewalld_call(&conn, ZONE, "getPorts", &(z,))?;
+    let icmp_blocked: bool = firewalld_call(&conn, ZONE, "queryIcmpBlock", &(z, "echo-request"))?;
+    Ok(FirewallDetails {
+        zone,
+        services,
+        ports: ports
+            .into_iter()
+            .filter_map(|p| match p.as_slice() {
+                [port, proto] => Some(format!("{port}/{proto}")),
+                _ => None,
+            })
+            .collect(),
+        icmp_blocked,
+    })
+}
+
+fn firewalld_call<B, R>(
+    conn: &zbus::blocking::Connection,
+    iface: &str,
+    method: &str,
+    body: &B,
+) -> Result<R, String>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+    R: serde::de::DeserializeOwned + zbus::zvariant::Type,
+{
+    conn.call_method(
+        Some("org.fedoraproject.FirewallD1"),
+        "/org/fedoraproject/FirewallD1",
+        Some(iface),
+        method,
+        body,
+    )
+    .and_then(|reply| reply.body().deserialize::<R>())
+    .map_err(|e| format!("firewalld {method}: {e}"))
 }
 
 /// Aplica a la instantánea la configuración leída como administrador.
@@ -749,7 +821,8 @@ pub fn create_network_panes(
         let rel_c = run_reload.clone();
         fw_opt_btn.connect_clicked(move |btn| {
             let snap = snap_c.borrow().firewall.clone();
-            if !snap.active {
+            // La configuración ya se leyó sin contraseña: la contraseña sólo se pide al aplicar.
+            if !snap.active || snap.details_known {
                 show_firewall_options_dialog(&win_c, &snap, &ban_c, &rel_c);
                 return;
             }
@@ -2487,8 +2560,15 @@ fn collect_firewall_snapshot() -> FirewallSnapshot {
         fw.stealth_mode = std::fs::read_to_string("/proc/sys/net/ipv4/icmp_echo_ignore_all")
             .map(|s| s.trim() == "1")
             .unwrap_or(false);
-        if let Some(details) = cached_firewall_details() {
-            apply_firewall_details(&mut fw, &details);
+        // Por D-Bus, sin contraseña; si falla, la última lectura como administrador.
+        match read_firewall_details_dbus() {
+            Ok(details) => apply_firewall_details(&mut fw, &details),
+            Err(err) => {
+                eprintln!("[settings] firewalld por D-Bus: {err}");
+                if let Some(details) = cached_firewall_details() {
+                    apply_firewall_details(&mut fw, &details);
+                }
+            }
         }
     }
 
