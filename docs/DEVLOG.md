@@ -4,6 +4,37 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-17] — Diálogo de autorización propio sin MATE, Firewall sin contraseña al abrir Red y con Opciones como en macOS, tinte de legibilidad adaptativo del cristal y modal de dispositivos Bluetooth
+
+Malus DE pasa a tener su **propio agente de autenticación de polkit**: una hoja anclada a la app que pide la autorización, con la capa oscura de los modales, que ofrece primero la **huella dactilar** si hay una registrada y, si no, va directa a la contraseña; el agente de **MATE** deja de instalarse y de arrancarse. **Ajustes > Red** ya no pide sin cesar la contraseña de administrador por el Firewall, y el modal **Opciones del Firewall** se rehace como en macOS Tahoe con un «software integrado» real. El cristal de los widgets del **Centro de Control** y del **OSD** de volumen/brillo lleva un **tinte de legibilidad** que se oscurece según el brillo de lo que hay detrás. Además, el modal **(i)** de los dispositivos Bluetooth se rehace como en macOS.
+
+### Cambios Clave
+- **Agente de polkit ([`polkit-agent`](../crates/polkit-agent/), [`ipc.rs`](../crates/common/src/ipc.rs), [`state.rs`](../crates/compositor/src/state.rs))**:
+  - Nuevo binario `malus-de-polkit-agent`: implementa `org.freedesktop.PolicyKit1.AuthenticationAgent` con zbus, se registra para la sesión (`XDG_SESSION_ID` o logind) y habla con `polkit-agent-helper-1` (socket o setuid) siguiendo su protocolo de líneas `PAM_PROMPT_ECHO_OFF`/`SUCCESS`/`FAILURE`.
+  - Biometría primero: si `fprintd` tiene huellas registradas para el usuario, muestra la vista de huella con «Usar contraseña…»; al elegir la contraseña reclama el lector (`Claim`) para que `pam_fprintd` pase directo a la contraseña. Sin huella, va directo a la contraseña. Un error sacude la hoja y reinicia la sesión PAM.
+  - Aspecto: squircle (`n = 4,2`) con el radio de las ventanas en la hoja, campos y botones; avatar redondo del usuario (AccountsService, caché del greeter, `~/.face`) o su inicial; texto centrado.
+  - Anclaje: nueva consulta IPC `QueryFocusedWindow` → `FocusedWindowGeometry` (geometría lógica de la ventana enfocada relativa a su salida); el agente cubre esa ventana con una capa `gtk4-layer-shell` con la capa oscura de los modales y centra la hoja sobre ella.
+- **Sesión e instaladores ([`malus-session.sh`](../scripts/malus-session.sh), [`malus-session`](../scripts/malus-session), [`install-session.sh`](../scripts/install-session.sh), [`automate-install.sh`](../automate-install.sh))**: el agente propio sustituye a `mate-polkit` en el arranque de la sesión y en la lista de binarios; `mate-polkit` sale de los paquetes de Fedora, Arch y Debian.
+- **Firewall sin contraseña al abrir Red ([`network_pane.rs`](../crates/settings/src/network_pane.rs))**: con la política de servidor de Fedora, cada `firewall-cmd` de consulta pedía la contraseña. El estado se lee ahora con `systemctl` (sin privilegios) y la zona, servicios, puertos y modo encubierto con un único `pkexec` al pulsar «Opciones…», guardados en caché para la sesión; aplicar cambios devuelve la configuración nueva en el mismo `pkexec`.
+- **Opciones del Firewall como en macOS Tahoe ([`network_pane.rs`](../crates/settings/src/network_pane.rs), [`macos-settings.css`](../crates/settings/src/styles/macos-settings.css))**:
+  - Tres tarjetas (Bloquear todas las conexiones; lista con barra `+ | −`; software integrado y modo encubierto), contenido desplazable y pie Cancelar/OK.
+  - Cada regla con el icono a color de la app o el servicio, el nombre corto de firewalld («SSH», «Samba Client») y el selector `MacSelect` «Permitir/Bloquear las conexiones entrantes» con punto verde o rojo.
+  - «Permitir automáticamente que el software integrado reciba conexiones entrantes» mantiene abiertos los servicios y puertos que trae de serie la zona de Fedora (su XML en `/usr/lib/firewalld/zones`) y los oculta de la lista; apagado, se controlan uno a uno.
+  - Se elimina la opción «software firmado descargado» (sin equivalente en Linux).
+- **Tinte de legibilidad adaptativo ([`backdrop_luma.rs`](../crates/compositor/src/backdrop_luma.rs), [`blur.rs`](../crates/compositor/src/blur.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs), [`media_keys.rs`](../crates/compositor/src/media_keys.rs), [`cc_dnd.rs`](../crates/top-bar/src/ui/cc_dnd.rs), [`config.rs`](../crates/common/src/config.rs))**:
+  - Como en macOS Tahoe, los widgets llevan una capa negra que oscurece el cristal para que el texto se lea: `glass_legibility_tint` va del `14 %` (fondo negro) al `32 %` (fondo blanco) en modo oscuro y del `5 %` al `16 %` en modo claro.
+  - El compositor mide el brillo justo tras capturar el fondo para el desenfoque (`GaussianBlur::sample_luma`: `glBlitFramebuffer` a `16×16` y `glReadPixels`), como mucho cada `200 ms` y sólo con el cristal visible, con suavizado; el blur y la refracción no cambian.
+  - El OSD regenera su textura al cambiar el tinte; el Centro de Control lo recibe por el IPC `BackdropLuminance` (sólo con cambios mayores del `4 %`) y redibuja las tarjetas.
+- **Modal (i) de dispositivos Bluetooth ([`bluetooth_pane.rs`](../crates/settings/src/bluetooth_pane.rs), [`bluetooth.rs`](../crates/common/src/bluetooth.rs))**: nombre editable (alias de BlueZ), tipo, MAC, versión (del `Modalias`), «Reconexión automática», «Olvidar este dispositivo…», Conectar/Desconectar según su estado y Listo; márgenes iguales arriba y abajo.
+
+### Verificación
+- `cargo build --release` de `malus-de-compositor`, `malus-de-top-bar`, `malus-de-settings` y `malus-de-polkit-agent`: compilación limpia sin advertencias.
+- `cargo test --release`: `malus-de-common` **107 passed**; `malus-de-settings firewall` **3 passed** y `zone_builtin` **1 passed**; `malus-de-compositor backdrop_luma` **2 passed** y `media_keys` **5 passed**; `malus-de-polkit-agent` **2 passed**.
+- El registro del agente llega a polkit (con el de MATE activo responde «An authentication agent already exists for the given subject»).
+- Pendiente: revisión visual en sesión real del agente, del modal del Firewall y del tinte adaptativo.
+
+---
+
 ## [2026-12-17] — OSD de volumen y brillo con el cristal de los widgets del Centro de Control
 
 El globo **OSD** de volumen, brillo y brillo del teclado pasa a usar el mismo cristal líquido que las tarjetas del **Centro de Control**: refracción con cuerpo esmerilado y lente de borde ancha, el filo de cristal en degradado y forma de cápsula con extremos semicirculares.
