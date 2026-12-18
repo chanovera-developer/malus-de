@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-17] — Firewall: la contraseña sólo se pide al aplicar cambios; sección de Red concluida
+
+**Ajustes > Red > Firewall** ya no pide la contraseña de administrador para abrir «Opciones…»: la zona, los servicios, los puertos y el modo encubierto se leen por D-Bus sin autenticación, y la contraseña sólo se pide al pulsar OK para aplicar cambios. Con esto la sección de **Red** queda concluida; el [ADR 0008](decisiones/0008-red-pendiente.md) se reescribe con el estado final.
+
+### Cambios Clave
+- **Lectura por D-Bus ([`network_pane.rs`](../crates/settings/src/network_pane.rs))**: `read_firewall_details_dbus` llama a `getDefaultZone`, `zone.getServices`, `zone.getPorts` y `zone.queryIcmpBlock` de firewalld con zbus. Esas consultas usan la acción `org.fedoraproject.FirewallD1.info`, permitida sin contraseña también con la política de servidor de Fedora (`firewall-cmd` lee la configuración permanente y la pedía). Aplicar termina con `firewall-cmd --reload`, así que lo leído coincide con lo guardado. Si D-Bus falla, se vuelve a la lectura con `pkexec`.
+- **Lectura con `pkexec` más robusta**: la salida del script se separa por líneas `@@` (tolera `\r`, espacios y avisos previos) y, si no se reconoce, el aviso del panel incluye lo que devolvió el comando.
+- **[ADR 0008](decisiones/0008-red-pendiente.md)**: estado final del panel; el filtrado por aplicación firmada queda como «no aplica en Linux» y Ubicaciones, el orden de servicios IPv6 y el puente Thunderbolt automático, como mejoras futuras.
+
+### Verificación
+- `cargo build --release -p malus-de-settings`: compilación limpia sin advertencias.
+- `cargo test --release -p malus-de-settings firewall zone_builtin`: **4 passed**; lectura por D-Bus probada en el equipo (zona `public` con sus servicios, sin contraseña).
+- Verificación en sesión real: el modal se abre sin contraseña y la pide al aplicar cambios — confirmada.
+
+---
+
 ## [2026-12-17] — Diálogo de autorización propio sin MATE, Firewall sin contraseña al abrir Red y con Opciones como en macOS, tinte de legibilidad adaptativo del cristal y modal de dispositivos Bluetooth
 
 Malus DE pasa a tener su **propio agente de autenticación de polkit**: una hoja anclada a la app que pide la autorización, con la capa oscura de los modales, que ofrece primero la **huella dactilar** si hay una registrada y, si no, va directa a la contraseña; el agente de **MATE** deja de instalarse y de arrancarse. **Ajustes > Red** ya no pide sin cesar la contraseña de administrador por el Firewall, y el modal **Opciones del Firewall** se rehace como en macOS Tahoe con un «software integrado» real. El cristal de los widgets del **Centro de Control** y del **OSD** de volumen/brillo lleva un **tinte de legibilidad** que se oscurece según el brillo de lo que hay detrás. Además, el modal **(i)** de los dispositivos Bluetooth se rehace como en macOS.

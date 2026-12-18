@@ -1,41 +1,33 @@
-# ADR 0008 — Panel de Red y Firewall: Estado y Adaptaciones Pendientes para Linux
+# ADR 0008 — Panel de Red y Firewall: estado final y diferencias con macOS en Linux
 
-**Fecha:** 2026-11-19  
-**Referencias visuales:** `assets/screenshots/Red00.png`, `assets/screenshots/Red01.png`, `assets/screenshots/Red02.png`, `assets/screenshots/Red03.png`  
-**Módulo afectado:** `crates/settings/src/network_pane.rs`
-
----
-
-## 1. Implementado de forma funcional sobre Linux
-- **Vista principal `Red` (`Red00.png`)**:
-  - Tarjetas independientes con squircle para **Wi-Fi** (estado vivo vía `nmcli`, navegación al panel Wi-Fi con soporte de historial `< | >`) y **Firewall** (estado vivo vía `firewall-cmd --state`, navegación a la subvista `Firewall`).
-  - Sección **Otros servicios** con interfaces y perfiles no-Wi-Fi de NetworkManager (`ethernet`, `bridge`, `vlan`, `puente Thunderbolt`, `gsm`) más diálogo de detalles e interruptor de activación (`nmcli connection up/down`).
-  - Menú contextual `••• ⌄` con creación de servicios NetworkManager (`bridge`, `ethernet`, `vlan`) y reordenamiento de prioridades IPv4 (`ipv4.route-metric`).
-- **Subvista `Firewall` (`Red01.png`)**:
-  - Interruptor principal conectado a `systemctl enable/disable --now firewalld` mediante `pkexec`.
-  - Banner informativo/advertencia dinámico cuando el bloqueo total (`block`/`drop`) está activo.
-- **Modal `Opciones de Firewall` (`Red02.png` / `Red03.png`)**:
-  - Interruptor **"Bloquear todas las conexiones entrantes"** mapeado a zona `block` vs zona de trabajo previa (`public` / `FedoraWorkstation`).
-  - Tabla de servicios/puertos permitidos de `firewalld` (`--list-services`, `--list-ports`) con botones `[+ | -]` y traducción automática de demonios comunes (`cupsd` -> `ipp`, `smbd` -> `samba`, `sshd` -> `ssh`).
-  - Interruptor **"Activar modo encubierto"** mapeado a `firewall-cmd --add-icmp-block=echo-request` y `sysctl net.ipv4.icmp_echo_ignore_all`.
+**Fecha:** 2026-11-19 (revisado el 2026-12-17, sección de Red concluida)  
+**Referencias visuales:** `assets/screenshots/Red00.png` … `Red03.png` y capturas de macOS Tahoe de Wi-Fi, Bluetooth y Firewall  
+**Módulos afectados:** `crates/settings/src/network_pane.rs`, `wifi_pane.rs`, `bluetooth_pane.rs`, `crates/polkit-agent`
 
 ---
 
-## 2. Aspectos pendientes de adaptación al 100% en Linux
+## 1. Implementado sobre Linux
 
-1. **Filtrado de conexiones entrantes por binario firmado (`Red02.png`)**:
-   - **Brecha:** Las opciones *"Permitir automáticamente que el software integrado reciba conexiones entrantes"* y *"Permitir automáticamente que el software firmado descargado reciba conexiones entrantes"* dependen en macOS del Application Firewall (ALF) a nivel socket + firma criptográfica Mach-O/CA. Linux (`firewalld`/`nftables`) filtra por zona, servicio y puerto de red, no por firma de binario.
-   - **Estado actual:** Ambas preferencias se muestran fielmente en la UI y se persisten en `~/.config/malus-de/firewall-settings.toml`.
-   - **Siguiente paso:** Integrar un servicio auxiliar eBPF/LSM o puente D-Bus compatible con OpenSnitch para asociar sockets entrantes a rutas de ejecutables ELF y firmas de paquetes RPM/Flatpak.
+- **Vista principal `Red`:** tarjetas de Wi-Fi y Firewall con estado vivo; **Otros servicios** (ethernet, bridge, vlan, puente Thunderbolt, gsm) con detalles e interruptor (`nmcli connection up/down`); menú `••• ⌄` para crear servicios y ordenarlos (`ipv4.route-metric`).
+- **Wi-Fi:** modal de Detalles completo (TCP/IP, DNS, WINS, 802.1X, Proxies, Hardware), «Otra…», Avanzado y autorización de administrador con polkit + SELinux (ver DEVLOG del 2026-12-17).
+- **Firewall:**
+  - **Estado sin contraseña:** `systemctl` para el servicio y D-Bus de firewalld para zona, servicios, puertos y modo encubierto. Las consultas en ejecución usan la acción `org.fedoraproject.FirewallD1.info`, que polkit permite sin autenticación también con la política de servidor de Fedora (`firewall-cmd`, en cambio, lee la configuración permanente y pide la contraseña). Si D-Bus falla, se vuelve a leer con `pkexec` al pulsar «Opciones…».
+  - **Contraseña sólo al aplicar:** OK ejecuta un único `pkexec` con un script estático y argumentos validados (zona, puertos, servicios, ICMP) que termina con `firewall-cmd --reload`, así que lo que está en ejecución coincide con lo guardado.
+  - **Interruptor principal:** `systemctl enable/disable --now firewalld` con `pkexec`.
+  - **Modal Opciones como en macOS Tahoe:** «Bloquear todas las conexiones entrantes» (zona `block` frente a la zona anterior), lista de servicios y puertos con iconos, nombres cortos de firewalld y selector Permitir/Bloquear, barra `+ | −` (traduce demonios comunes: `cupsd` → `ipp`, `smbd` → `samba`, `sshd` → `ssh`) y «Activar modo encubierto» (`--add-icmp-block=echo-request` + `icmp_echo_ignore_all`).
+  - **«Software integrado»:** mantiene abiertos los servicios y puertos que trae de serie la zona activa (su XML en `/usr/lib/firewalld/zones`) y los oculta de la lista; apagado, se controlan uno a uno.
+- **Diálogo de autorización:** agente de polkit propio (`malus-de-polkit-agent`) con huella primero si hay una registrada, anclado a la app que pide la autorización; sustituye al de MATE.
 
-2. **Puente Thunderbolt automático y servicios virtuales USB4 (`Red00.png`)**:
-   - **Brecha:** En macOS `"Puente Thunderbolt"` aparece como interfaz virtual dedicada gestionada por Apple Thunderbolt Networking. En Linux aparece solamente cuando el módulo `thunderbolt_net` expone una interfaz `thunderbolt0` activa o existe un perfil `bridge` en NetworkManager.
-   - **Siguiente paso:** Detectar módulos `sys/bus/thunderbolt/devices` / interfaces `thunderbolt*` en `udev` para crear automáticamente el perfil de enlace P2P Thunderbolt IP cuando no exista.
+---
 
-3. **Ubicaciones de red (`Ubicaciones...`)**:
-   - **Brecha:** El selector de ubicaciones guarda el perfil activo en `~/.config/malus-de/network-locations.toml`, pero aún no aplica snapshots completos de DNS estático, proxy SOCKS/HTTP ni rutas personalizadas al cambiar de ubicación.
-   - **Siguiente paso:** Asociar cada ubicación con un conjunto de overlays NetworkManager (`ipv4.dns`, `proxy.*`) o trigger dispatcher al cambiar de ubicación o SSID.
+## 2. Diferencias con macOS que no se adaptan (no aplica en Linux)
 
-4. **Orden absoluto de servicios multi-gateway (`Establecer orden de servicios...`)**:
-   - **Estado actual:** Modifica `ipv4.route-metric` por perfil en NetworkManager. Si una conexión no tiene perfil persistente o usa métrica asignada por DHCPv6, requiere ajustar además `ipv6.route-metric` y reactivar la interfaz para aplicar el cambio en vivo.
+- **Filtrado por aplicación firmada:** el Application Firewall de macOS filtra por socket y firma de código. firewalld/nftables filtran por zona, servicio y puerto, no por ejecutable. Se eliminó «Permitir automáticamente que el software firmado descargado…»; «software integrado» se reinterpreta como los servicios de serie de la zona. Un filtrado real por ejecutable exigiría un servicio eBPF/LSM o integrar OpenSnitch, fuera del alcance del panel.
 
+---
+
+## 3. Mejoras futuras (no bloquean la sección)
+
+1. **Ubicaciones (`Ubicaciones…`):** guarda la ubicación activa en `~/.config/malus-de/network-locations.toml`, pero al cambiar no aplica aún DNS, proxy ni rutas propias de cada ubicación. Siguiente paso: asociar cada ubicación a overlays de NetworkManager (`ipv4.dns`, `proxy.*`) o a un script del dispatcher.
+2. **Orden de servicios:** sólo ajusta `ipv4.route-metric`. Con métricas de DHCPv6 o conexiones sin perfil persistente falta ajustar `ipv6.route-metric` y reactivar la interfaz para aplicarlo en vivo.
+3. **Puente Thunderbolt automático:** aparece sólo si `thunderbolt_net` expone `thunderbolt*` o existe un perfil `bridge`. Siguiente paso: detectarlo en `/sys/bus/thunderbolt/devices` y crear el perfil P2P si no existe (necesita hardware para probarlo).
