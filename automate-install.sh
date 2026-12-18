@@ -142,7 +142,7 @@ PKGS_FEDORA=(
     rsms-inter-fonts rsms-inter-vf-fonts
     pipewire wireplumber pipewire-utils pipewire-pulseaudio
     NetworkManager NetworkManager-wifi bluez bluez-tools
-    NetworkManager-l2tp go-l2tp libreswan kernel-modules-extra NetworkManager-vpnc
+    NetworkManager-l2tp go-l2tp libreswan kernel-modules-extra NetworkManager-vpnc NetworkManager-strongswan
     power-profiles-daemon gvfs udisks2 libcanberra-gtk3
     polkit gnome-keyring gnome-keyring-pam libsecret
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam
@@ -156,7 +156,7 @@ PKGS_FEDORA=(
 PKGS_ARCH=(
     mesa vulkan-radeon vulkan-intel libva-mesa-driver xorg-xwayland seatd
     pipewire pipewire-pulse wireplumber networkmanager bluez bluez-utils
-    networkmanager-l2tp xl2tpd strongswan networkmanager-vpnc
+    networkmanager-l2tp xl2tpd strongswan networkmanager-vpnc networkmanager-strongswan
     power-profiles-daemon polkit gnome-keyring libsecret
     gtk4 libadwaita gtk4-layer-shell
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra libnotify
@@ -169,7 +169,7 @@ PKGS_ARCH=(
 PKGS_DEBIAN=(
     mesa-va-drivers mesa-vulkan-drivers xwayland libseat1
     pipewire pipewire-pulse wireplumber network-manager bluez bluez-tools
-    network-manager-l2tp xl2tpd strongswan network-manager-vpnc
+    network-manager-l2tp xl2tpd strongswan network-manager-vpnc network-manager-strongswan
     power-profiles-daemon policykit-1 gnome-keyring libpam-gnome-keyring
     libsecret-1-0 libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra-gtk3-module
