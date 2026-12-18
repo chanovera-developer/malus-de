@@ -2,6 +2,7 @@ mod app_window;
 mod batch_rename;
 mod db;
 mod file_chooser;
+mod sheet_dialogs;
 mod file_manager_dbus;
 mod folder_pane;
 mod fs_backend;

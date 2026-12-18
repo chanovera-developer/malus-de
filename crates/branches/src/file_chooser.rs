@@ -11,8 +11,8 @@ use crate::fs_backend::FileItem;
 use crate::sidebar::Sidebar;
 use gtk4::prelude::*;
 use gtk4::{
-    gdk, gio, glib, Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown,
-    Entry, Grid, Image, Label, Orientation, Popover, SearchEntry, Stack, StringList,
+    gdk, gio, glib, Align, Application, ApplicationWindow, Box as GtkBox, Button, Entry, Grid,
+    Image, Label, Orientation, Popover, SearchEntry, Stack,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -42,7 +42,7 @@ fn expanded_state_path() -> PathBuf {
 
 /// `~/.config/malus-de`. En la sesión `XDG_CONFIG_HOME` ya apunta ahí (aislamiento del
 /// tema GTK), como resuelve `appearance_settings_path`.
-fn malus_config_dir() -> PathBuf {
+pub(crate) fn malus_config_dir() -> PathBuf {
     let base = glib::user_config_dir();
     if base.file_name().is_some_and(|n| n == "malus-de") {
         base
@@ -174,6 +174,58 @@ fn location_button() -> (Button, Image, Label) {
     let chev = chevrons.clone();
     button.connect_state_flags_changed(move |_, _| chev.queue_draw());
     (button, icon, label)
+}
+
+/// Va a una carpeta o, si es un archivo, a su carpeta con él seleccionado.
+pub(crate) fn navigate_to_path(pane: &FolderPane, path: PathBuf) {
+    if path.is_dir() {
+        pane.navigate_to(path);
+    } else if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
+        pane.navigate_to(parent.to_path_buf());
+        pane.queue_select_name_active(
+            &path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        );
+    }
+}
+
+/// Última carpeta usada con cada app (`app_id` → ruta), como recuerda macOS por app.
+fn app_folders_path() -> PathBuf {
+    malus_config_dir().join("file-chooser-folders.json")
+}
+
+/// App que pidió el panel: la pasa el portal (o la propia app de Malus) en el entorno.
+fn requesting_app_id() -> Option<String> {
+    std::env::var(malus_de_common::file_chooser::APP_ID_ENV)
+        .ok()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+fn read_app_folders(path: &Path) -> std::collections::BTreeMap<String, PathBuf> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn load_app_folder(path: &Path, app_id: &str) -> Option<PathBuf> {
+    read_app_folders(path).remove(app_id).filter(|p| p.is_dir())
+}
+
+fn remember_app_folder(path: &Path, app_id: &str, folder: &Path) {
+    let mut folders = read_app_folders(path);
+    // Fuera las carpetas que ya no existen, para que el archivo no crezca sin fin.
+    folders.retain(|_, p| p.is_dir());
+    folders.insert(app_id.to_string(), folder.to_path_buf());
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&folders) {
+        let _ = std::fs::write(path, json);
+    }
 }
 
 /// Carpetas donde se guardó o abrió algo hace poco («Lugares recientes» del menú Ubicación).
@@ -399,7 +451,7 @@ fn path_uri(path: &Path) -> String {
 
 /// Botón de pie como los de Ajustes (`make_squircle_button`): cápsula squircle de 22 px en
 /// gris translúcido o, el principal, en el color de acento.
-fn footer_button(label: &str, primary: bool) -> (gtk4::Overlay, Button) {
+pub(crate) fn footer_button(label: &str, primary: bool) -> (gtk4::Overlay, Button) {
     let btn = Button::builder()
         .label(label)
         .has_frame(false)
@@ -547,10 +599,13 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     let dummy_titlebar = GtkBox::builder().visible(false).build();
     window.set_titlebar(Some(&dummy_titlebar));
 
+    // Como en macOS: la carpeta que pida la app manda; si no pide ninguna, se abre la última
+    // que se usó con esa app y, la primera vez, la carpeta personal.
     let start_folder = opts
         .current_folder
         .clone()
         .filter(|p| p.is_dir())
+        .or_else(|| requesting_app_id().and_then(|id| load_app_folder(&app_folders_path(), &id)))
         .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("/"));
 
@@ -825,12 +880,15 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     new_folder_wrap.set_visible(is_save || opts.directory);
     footer.append(&new_folder_wrap);
 
-    let filter_dropdown = if opts.filters.len() > 1 {
-        let names: Vec<&str> = opts.filters.iter().map(|f| f.0.as_str()).collect();
-        let dd = DropDown::new(Some(StringList::new(&names)), gtk4::Expression::NONE);
-        dd.set_valign(Align::Center);
-        footer.append(&dd);
-        Some(dd)
+    // Tipo de archivo: el selector de Ajustes a 22 px, como los botones del pie (no un
+    // `DropDown` de GTK, que medía el doble).
+    let filter_select = if opts.filters.len() > 1 {
+        let (btn, icon, label) = location_button();
+        icon.set_visible(false);
+        btn.set_width_request(170);
+        btn.set_tooltip_text(Some(if es { "Tipo de archivo" } else { "File type" }));
+        footer.append(&btn);
+        Some((btn, label))
     } else {
         None
     };
@@ -1103,20 +1161,17 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
             }
         });
     }
-    if let Some(dd) = filter_dropdown {
+    if let Some((btn, label)) = filter_select {
         let initial = fc
             .active_filter
             .borrow()
-            .as_ref()
-            .and_then(|f| fc.opts.filters.iter().position(|o| o == f))
-            .unwrap_or(0);
-        dd.set_selected(initial as u32);
+            .clone()
+            .or_else(|| fc.opts.filters.first().cloned());
+        label.set_label(initial.as_ref().map(|f| f.0.as_str()).unwrap_or(""));
         let w = Rc::downgrade(&fc);
-        dd.connect_selected_notify(move |dd| {
+        btn.connect_clicked(move |b| {
             if let Some(fc) = w.upgrade() {
-                let f = fc.opts.filters.get(dd.selected() as usize).cloned();
-                *fc.active_filter.borrow_mut() = f;
-                fc.apply_filter();
+                fc.show_filter_menu(b, &label);
             }
         });
     }
@@ -1412,6 +1467,97 @@ impl FileChooser {
         popover.popup();
     }
 
+    /// Menú del selector de tipo de archivo: los filtros de la app con ✓ en el activo, abierto
+    /// con la opción elegida sobre el botón (como el `MacSelect` de Ajustes).
+    fn show_filter_menu(&self, anchor: &Button, value: &Label) {
+        let active = self
+            .active_filter
+            .borrow()
+            .clone()
+            .or_else(|| self.opts.filters.first().cloned());
+        let menu = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(0)
+            .css_classes(["branches-fc-location-menu"])
+            .build();
+        let popover = Popover::builder()
+            .has_arrow(false)
+            .autohide(true)
+            .position(gtk4::PositionType::Right)
+            .css_classes(["malus-popover-menu"])
+            .child(&menu)
+            .build();
+        let mut current_row: Option<gtk4::Widget> = None;
+        for filter in self.opts.filters.iter().cloned() {
+            let checked = active.as_ref() == Some(&filter);
+            let row = GtkBox::new(Orientation::Horizontal, 6);
+            row.append(
+                &Label::builder()
+                    .label(if checked { "✓" } else { "" })
+                    .width_request(14)
+                    .xalign(0.5)
+                    .build(),
+            );
+            row.append(
+                &Label::builder()
+                    .label(&filter.0)
+                    .xalign(0.0)
+                    .hexpand(true)
+                    .build(),
+            );
+            let btn = Button::builder()
+                .child(&row)
+                .has_frame(false)
+                .css_classes(["popover-menu-item", "branches-fc-location-item"])
+                .build();
+            crate::app_window::attach_squircle_menu_hover(&btn);
+            let w = self.self_weak();
+            let pop = popover.downgrade();
+            let value = value.clone();
+            btn.connect_clicked(move |_| {
+                if let Some(p) = pop.upgrade() {
+                    p.popdown();
+                }
+                if let Some(fc) = w.upgrade() {
+                    value.set_label(&filter.0);
+                    *fc.active_filter.borrow_mut() = Some(filter.clone());
+                    fc.apply_filter();
+                }
+            });
+            if checked {
+                current_row = Some(btn.clone().upcast());
+            }
+            menu.append(&btn);
+        }
+        popover.set_parent(anchor);
+        popover.connect_closed(|p| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || p.unparent());
+        });
+        let bh = anchor.height().max(1);
+        let (_, menu_h, _, _) = menu.measure(Orientation::Vertical, -1);
+        let mut y_sel = None;
+        let mut y = 0;
+        let mut child = menu.first_child();
+        while let Some(c) = child {
+            let (_, h, _, _) = c.measure(Orientation::Vertical, -1);
+            if current_row.as_ref() == Some(&c) {
+                y_sel = Some(y + h / 2);
+            }
+            y += h;
+            child = c.next_sibling();
+        }
+        let text_x = value
+            .compute_point(anchor, &gtk4::graphene::Point::new(0.0, 0.0))
+            .map(|p| p.x() as i32)
+            .unwrap_or(0);
+        // Relleno del menú (4) + margen de la fila (8) + ✓ + separación.
+        let text_inset = 4 + 8 + 14 + 6;
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(text_x - text_inset - 1, bh / 2, 1, 1)));
+        popover.set_offset(0, y_sel.map(|ys| menu_h / 2 - ys).unwrap_or(0));
+        popover.popup();
+    }
+
     fn on_selection_changed(&self) {
         // En Guardar, elegir un archivo copia su nombre a «Guardar como», como en macOS.
         if let Some(entry) = self.name_entry.as_ref() {
@@ -1579,6 +1725,9 @@ impl FileChooser {
                 };
                 if let Some(folder) = folder {
                     remember_recent_place(folder);
+                    if let Some(app_id) = requesting_app_id() {
+                        remember_app_folder(&app_folders_path(), &app_id, folder);
+                    }
                 }
             }
             let result = ChooserResult {
@@ -1601,40 +1750,23 @@ impl FileChooser {
     }
 
     fn confirm_replace(&self, target: PathBuf) {
-        let es = malus_de_common::is_spanish_locale();
-        let name = target
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let title = if es {
-            format!("«{name}» ya existe. ¿Quieres reemplazarlo?")
-        } else {
-            format!("“{name}” already exists. Do you want to replace it?")
-        };
-        let body = if es {
-            "Ya existe un archivo con el mismo nombre en esta ubicación. Si lo reemplazas, se sobrescribirá su contenido."
-        } else {
-            "A file with the same name already exists in this location. Replacing it will overwrite its current contents."
-        };
         let fc_weak = self.self_weak();
-        self.confirm_dialog(&title, body, if es { "Reemplazar" } else { "Replace" }, true, move || {
+        let t = target.clone();
+        crate::sheet_dialogs::confirm_replace(self.window.upcast_ref(), &target, move || {
             if let Some(fc) = fc_weak.upgrade() {
-                fc.finish(Some(vec![target.clone()]));
+                fc.finish(Some(vec![t.clone()]));
             }
         });
     }
 
     fn ask_new_folder(&self) {
-        let es = malus_de_common::is_spanish_locale();
         let fc_weak = self.self_weak();
-        self.prompt_dialog(
-            if es { "Nueva carpeta" } else { "New Folder" },
-            if es { "Nombre de la nueva carpeta:" } else { "Name of new folder:" },
-            if es { "carpeta sin título" } else { "untitled folder" },
-            if es { "Crear" } else { "Create" },
+        crate::sheet_dialogs::new_folder(
+            self.window.upcast_ref(),
+            &self.pane.current_path(),
             move |name| {
                 let Some(fc) = fc_weak.upgrade() else { return };
-                let dir = fc.pane.current_path().join(name.trim());
+                let dir = fc.pane.current_path().join(&name);
                 match std::fs::create_dir(&dir) {
                     Ok(()) => fc.pane.navigate_to(dir),
                     Err(e) => crate::app_window::show_branches_alert_modal(
@@ -1653,34 +1785,13 @@ impl FileChooser {
     }
 
     fn ask_go_to_folder(&self) {
-        let es = malus_de_common::is_spanish_locale();
         let fc_weak = self.self_weak();
-        self.prompt_dialog(
-            if es { "Ir a la carpeta" } else { "Go to Folder" },
-            if es { "Ruta de la carpeta:" } else { "Folder path:" },
-            "~/",
-            if es { "Ir" } else { "Go" },
-            move |raw| {
+        crate::sheet_dialogs::go_to_folder(
+            self.window.upcast_ref(),
+            &self.pane.current_path(),
+            move |path| {
                 let Some(fc) = fc_weak.upgrade() else { return };
-                let raw = raw.trim();
-                let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-                let path = if raw == "~" {
-                    home
-                } else if let Some(rest) = raw.strip_prefix("~/") {
-                    home.join(rest)
-                } else if raw.starts_with('/') {
-                    PathBuf::from(raw)
-                } else {
-                    fc.pane.current_path().join(raw)
-                };
-                if path.is_dir() {
-                    fc.pane.navigate_to(path);
-                } else if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
-                    fc.pane.navigate_to(parent.to_path_buf());
-                    fc.pane.queue_select_name_active(
-                        &path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                    );
-                }
+                navigate_to_path(&fc.pane, path);
             },
         );
     }
@@ -1688,120 +1799,34 @@ impl FileChooser {
     fn self_weak(&self) -> Weak<FileChooser> {
         self.self_ref.borrow().clone()
     }
-
-    fn confirm_dialog<F: Fn() + 'static>(
-        &self,
-        title: &str,
-        body: &str,
-        confirm_label: &str,
-        destructive: bool,
-        on_confirm: F,
-    ) {
-        let es = malus_de_common::is_spanish_locale();
-        let dialog = gtk4::Window::builder()
-            .transient_for(&self.window)
-            .destroy_with_parent(true)
-            .modal(true)
-            .resizable(false)
-            .title(title)
-            .default_width(380)
-            .build();
-        let vbox = GtkBox::new(Orientation::Vertical, 10);
-        vbox.set_margin_top(18);
-        vbox.set_margin_bottom(16);
-        vbox.set_margin_start(18);
-        vbox.set_margin_end(18);
-        let icon = Image::from_icon_name("dialog-warning-symbolic");
-        icon.set_pixel_size(48);
-        vbox.append(&icon);
-        vbox.append(
-            &Label::builder()
-                .label(title)
-                .wrap(true)
-                .css_classes(["heading"])
-                .build(),
-        );
-        vbox.append(&Label::builder().label(body).wrap(true).build());
-        let btns = GtkBox::new(Orientation::Horizontal, 8);
-        btns.set_homogeneous(true);
-        btns.set_margin_top(6);
-        let cancel = Button::with_label(if es { "Cancelar" } else { "Cancel" });
-        let ok = Button::builder()
-            .label(confirm_label)
-            .css_classes([if destructive { "destructive-action" } else { "suggested-action" }])
-            .build();
-        btns.append(&cancel);
-        btns.append(&ok);
-        vbox.append(&btns);
-        dialog.set_child(Some(&vbox));
-        dialog.set_default_widget(Some(&ok));
-        let d = dialog.clone();
-        cancel.connect_clicked(move |_| d.close());
-        let d = dialog.clone();
-        ok.connect_clicked(move |_| {
-            d.close();
-            on_confirm();
-        });
-        dialog.present();
-    }
-
-    fn prompt_dialog<F: Fn(String) + 'static>(
-        &self,
-        title: &str,
-        prompt: &str,
-        initial: &str,
-        confirm_label: &str,
-        on_confirm: F,
-    ) {
-        let es = malus_de_common::is_spanish_locale();
-        let dialog = gtk4::Window::builder()
-            .transient_for(&self.window)
-            .destroy_with_parent(true)
-            .modal(true)
-            .resizable(false)
-            .title(title)
-            .default_width(340)
-            .build();
-        let vbox = GtkBox::new(Orientation::Vertical, 10);
-        vbox.set_margin_top(16);
-        vbox.set_margin_bottom(16);
-        vbox.set_margin_start(18);
-        vbox.set_margin_end(18);
-        vbox.append(&Label::builder().label(prompt).xalign(0.0).build());
-        let entry = Entry::builder().text(initial).activates_default(true).build();
-        vbox.append(&entry);
-        let btns = GtkBox::new(Orientation::Horizontal, 8);
-        btns.set_halign(Align::End);
-        let cancel = Button::with_label(if es { "Cancelar" } else { "Cancel" });
-        let ok = Button::builder()
-            .label(confirm_label)
-            .css_classes(["suggested-action"])
-            .build();
-        btns.append(&cancel);
-        btns.append(&ok);
-        vbox.append(&btns);
-        dialog.set_child(Some(&vbox));
-        dialog.set_default_widget(Some(&ok));
-        let d = dialog.clone();
-        cancel.connect_clicked(move |_| d.close());
-        let d = dialog.clone();
-        let e = entry.clone();
-        ok.connect_clicked(move |_| {
-            let text = e.text().to_string();
-            if text.trim().is_empty() {
-                return;
-            }
-            d.close();
-            on_confirm(text);
-        });
-        dialog.present();
-        entry.grab_focus();
-        entry.select_region(0, -1);
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn carpeta_por_app() {
+        let tmp = std::env::temp_dir().join(format!("malus-fc-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let store = tmp.join("folders.json");
+        let a = tmp.join("a");
+        let b = tmp.join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+
+        assert_eq!(super::load_app_folder(&store, "zapfast"), None);
+        super::remember_app_folder(&store, "zapfast", &a);
+        super::remember_app_folder(&store, "com.microsoft.VSCode", &b);
+        assert_eq!(super::load_app_folder(&store, "zapfast"), Some(a.clone()));
+        assert_eq!(super::load_app_folder(&store, "com.microsoft.VSCode"), Some(b.clone()));
+
+        // Una carpeta borrada no se ofrece y se limpia al guardar otra.
+        std::fs::remove_dir(&a).unwrap();
+        assert_eq!(super::load_app_folder(&store, "zapfast"), None);
+        super::remember_app_folder(&store, "com.microsoft.VSCode", &b);
+        assert!(!super::read_app_folders(&store).contains_key("zapfast"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     use super::*;
 
     #[test]

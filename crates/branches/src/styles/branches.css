@@ -4113,3 +4113,115 @@ entry.branches-search-entry.branches-fc-name-entry {
     font-size: 13px;
     padding: 0px 8px;
 }
+
+/* ========================================================= */
+/* Diálogos de hoja (sheet_dialogs.rs): Nueva carpeta,        */
+/* ¿Reemplazar? e Ir a la carpeta, con el diseño de macOS.    */
+/* ========================================================= */
+
+window.malus-sheet-dialog {
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+}
+
+.malus-sheet-dialog-content {
+    padding: 20px 22px 18px 22px;
+}
+
+.malus-sheet-dialog-title {
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.malus-sheet-dialog-text {
+    font-size: 12px;
+    margin-top: 8px;
+}
+
+entry.branches-search-entry.malus-sheet-dialog-entry {
+    font-size: 13px;
+    padding: 0px 8px;
+}
+
+/* Alerta «¿Reemplazar?»: icono arriba a la izquierda y dos cápsulas anchas. */
+.malus-sheet-dialog-content.malus-alert-content {
+    padding: 22px 18px 16px 18px;
+}
+
+.malus-alert-title {
+    margin-top: 12px;
+}
+
+.malus-alert-text {
+    margin-top: 6px;
+}
+
+button.malus-alert-btn,
+button.malus-alert-btn-destructive {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 34px;
+    padding: 0px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    color: @window_fg_color;
+}
+
+button.malus-alert-btn-destructive,
+button.malus-alert-btn-destructive label {
+    color: #ff3b30;
+}
+
+/* Ir a la carpeta: campo grande con icono y sugerencias debajo. */
+.malus-goto-content {
+    padding: 12px;
+}
+
+entry.branches-search-entry.malus-goto-entry {
+    font-size: 15px;
+    padding: 0px;
+}
+
+.malus-goto-header {
+    font-size: 11px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.45);
+    padding: 10px 10px 4px 10px;
+}
+
+.malus-goto-list {
+    margin-top: 6px;
+}
+
+button.malus-goto-row,
+button.malus-goto-row:hover,
+button.malus-goto-row:active,
+button.malus-goto-row:focus {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    padding: 0px;
+    margin: 0px;
+    font-size: 13px;
+    color: @window_fg_color;
+}
+
+button.malus-goto-row label {
+    font-weight: 400;
+}
+
+.malus-goto-row-path {
+    font-size: 11.5px;
+    color: alpha(@window_fg_color, 0.5);
+}
+
+/* Fila elegida (ratón o ↑/↓): fondo de acento (attach_squircle_menu_hover) y texto blanco. */
+button.malus-goto-row:hover label,
+button.malus-goto-row.selected label,
+button.malus-goto-row:hover image,
+button.malus-goto-row.selected image {
+    color: #ffffff;
+}

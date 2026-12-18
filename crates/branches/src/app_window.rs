@@ -5789,112 +5789,14 @@ impl BranchesWindow {
         );
     }
 
+    /// «Ir a la carpeta» (⇧⌘G), el mismo de macOS que usa el panel Abrir/Guardar.
     pub fn open_go_to_folder_dialog(&self) {
-        let es = malus_de_common::is_spanish_locale();
-        let title = if es {
-            "Ir a la carpeta"
-        } else {
-            "Go to Folder"
-        };
-        let placeholder = if es {
-            "Escribe una ruta (ej. ~/Descargas o /etc)"
-        } else {
-            "Enter a path (e.g. ~/Downloads or /etc)"
-        };
-        let go_label = if es { "Ir" } else { "Go" };
-        let cancel_label = if es { "Cancelar" } else { "Cancel" };
-
-        let dialog = gtk4::Window::builder()
-            .title(title)
-            .transient_for(&self.window)
-            .modal(true)
-            .resizable(false)
-            .default_width(380)
-            .build();
-        let vbox = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(12)
-            .margin_top(16)
-            .margin_bottom(16)
-            .margin_start(18)
-            .margin_end(18)
-            .build();
-        let heading = gtk4::Label::builder()
-            .label(title)
-            .xalign(0.0)
-            .css_classes(["title-4"])
-            .build();
-        let entry = gtk4::Entry::builder()
-            .placeholder_text(placeholder)
-            .hexpand(true)
-            .build();
-        let current = self.active_pane().current_path();
-        entry.set_text(&current.to_string_lossy());
-        entry.select_region(0, -1);
-
-        let btn_row = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(8)
-            .halign(gtk4::Align::End)
-            .build();
-        let btn_cancel = gtk4::Button::with_label(cancel_label);
-        let btn_go = gtk4::Button::builder()
-            .label(go_label)
-            .css_classes(["suggested-action"])
-            .build();
-        btn_row.append(&btn_cancel);
-        btn_row.append(&btn_go);
-
-        vbox.append(&heading);
-        vbox.append(&entry);
-        vbox.append(&btn_row);
-        dialog.set_child(Some(&vbox));
-
-        let d_cancel = dialog.clone();
-        btn_cancel.connect_clicked(move |_| d_cancel.close());
-
         let bw_nav = self.clone_ref();
-        let d_go = dialog.clone();
-        let entry_go = entry.clone();
-        let submit = std::rc::Rc::new(move || {
-            let raw = entry_go.text().trim().to_string();
-            if raw.is_empty() {
-                return;
-            }
-            let home = std::env::var("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from("/"));
-            let target = if raw == "~" {
-                home
-            } else if let Some(rest) = raw.strip_prefix("~/") {
-                home.join(rest)
-            } else {
-                PathBuf::from(raw)
-            };
-            if target.is_dir() {
-                bw_nav.active_pane().navigate_to(target);
-                d_go.close();
-            }
-        });
-
-        let submit_btn = submit.clone();
-        btn_go.connect_clicked(move |_| submit_btn());
-        let submit_ent = submit.clone();
-        entry.connect_activate(move |_| submit_ent());
-
-        let key_ctrl = gtk4::EventControllerKey::new();
-        let d_esc = dialog.clone();
-        key_ctrl.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                d_esc.close();
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        dialog.add_controller(key_ctrl);
-        dialog.present();
-        entry.grab_focus();
+        crate::sheet_dialogs::go_to_folder(
+            self.window.upcast_ref(),
+            &self.active_pane().current_path(),
+            move |path| crate::file_chooser::navigate_to_path(&bw_nav.active_pane(), path),
+        );
     }
 
     fn set_tab_split_view(&self, tab_id: u64, active: bool) {
