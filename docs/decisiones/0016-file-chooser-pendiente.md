@@ -94,8 +94,23 @@ Hoy los diálogos Abrir/Guardar de las apps son los de `xdg-desktop-portal-gtk` 
     - Las transiciones de hoja sumaban ese margen de sombra CSD (unos 12 px). El panel quedaba desplazado durante la animación y, al limpiarse la transición, saltaba a su sitio (visto en vídeo el 2026-12-18).
     - El centrado de transitorios que ya existía tenía el error contrario: restaba el margen de la hoja y sumaba el del padre, así que hojas y diálogos quedaban descentrados. Ya está corregido.
 - [ ] Animación de aparición/cierre de la hoja (descartado «bajar desde la barra de título»: la hoja va centrada).
+- [x] Diálogos con el diseño de macOS (`crates/branches/src/sheet_dialogs.rs`, 2026-12-18):
+  - **Nueva carpeta:** título, «Nombre de la nueva carpeta dentro de “X”:», campo squircle con «carpeta sin título» seleccionado, y [Cancelar] [Crear].
+  - **¿Reemplazar?:** icono de aviso, título y texto, y dos cápsulas anchas: Cancelar (por omisión) y Reemplazar en rojo.
+  - **Ir a la carpeta** (⇧⌘G):
+    - Campo grande con icono de carpeta. Debajo, las sugerencias se completan al escribir (carpetas primero; los ocultos solo si se escribe el punto). Al abrir se ven las recientes (`go-to-folder-recent`).
+    - ↑/↓ eligen, Tab completa, Intro va y Esc cierra. Si la ruta es un archivo, va a su carpeta y lo selecciona.
+    - Lo usan el panel y la ventana de Branches (Ir → Ir a la carpeta).
+  - Cada diálogo es una ventana modal hija de quien lo pide. En el panel comparte su app_id de hoja, así que el compositor lo centra sobre el panel y lo oscurece. Por eso cabe aunque el panel esté compacto.
+- [x] El selector de tipo de archivo del pie usa el mismo `MacSelect` de 22 px que «Ubicación», con menú de ✓ y la opción elegida sobre el botón. Antes era un `DropDown` de GTK que medía el doble que los botones.
 - [ ] `choices` del portal (casillas y desplegables en la barra inferior).
-- [ ] Recordar la última carpeta por app.
+- [x] Recordar la última carpeta por app (2026-12-18).
+  - Al aceptar, el panel guarda la carpeta (donde se guardó, o de donde se abrió) por `app_id` en `~/.config/malus-de/file-chooser-folders.json`. Las carpetas que ya no existen se descartan.
+  - Al abrir manda la carpeta que pida la app (`current_folder`), como en macOS. Si la app no pide ninguna, se abre la última usada con esa app y, la primera vez, la carpeta personal.
+  - El `app_id` llega en `MALUS_FILE_CHOOSER_APP_ID`:
+    - Desde el portal, el que da xdg-desktop-portal.
+    - Si viene vacío (apps sin sandbox como ZapFast), el portal se lo pregunta al compositor con `QueryFocusedWindow`. `WindowGeometry` lleva ahora un `app_id` opcional, compatible con clientes viejos.
+    - Desde las apps de Malus, `choose()` pasa el id de la `gio::Application`.
 - [x] Modo Guardar compacto/expandido (botón ⌄ como en macOS).
   - El panel compacto muestra «Guardar como», «Ubicación» (carpeta actual con ⌃⌄), el chevrón para expandir y los botones Cancelar/Guardar.
   - En el expandido la barra superior lleva el mismo botón «Ubicación» y un chevrón ⌃ para contraer; no lleva título.

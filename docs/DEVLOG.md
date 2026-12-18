@@ -4,6 +4,53 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Panel Abrir/Guardar propio: hoja anclada a la app, portal de escritorio y diseño de macOS
+
+Malus tiene ya su propio **panel Abrir/Guardar**: Branches lo presenta como una **hoja** centrada sobre la ventana que lo pide, con el diseño de macOS. Llega a las apps de terceros por un **backend de xdg-desktop-portal** y a las de Malus directamente. Plan y estado en el [ADR 0016](decisiones/0016-file-chooser-pendiente.md).
+
+### Cambios Clave
+- **Panel ([`file_chooser.rs`](../crates/branches/src/file_chooser.rs))**:
+  - `malus-de-branches --file-chooser` abre un proceso por diálogo, con su barra lateral, las vistas de Branches, filtros, buscador y pie acrílico flotante.
+  - Responde con una línea JSON por stdout: código 0 si se acepta y 1 si se cancela.
+  - En **Guardar** tiene un modo **compacto** («Guardar como» y «Ubicación») y otro **expandido**, y recuerda el último que usaste.
+  - El selector «Ubicación» y el de tipo de archivo tienen el diseño del `MacSelect` de Ajustes, a 22 px de alto. Además hay «Lugares recientes».
+  - Recuerda la **última carpeta por app** si la app no pide una.
+- **Diálogos ([`sheet_dialogs.rs`](../crates/branches/src/sheet_dialogs.rs))**:
+  - «Nueva carpeta», «¿Reemplazar?» e «Ir a la carpeta» tienen el diseño de macOS.
+  - «Ir a la carpeta» (⇧⌘G) completa al escribir y muestra las carpetas recientes. Lo usan el panel y la ventana de Branches.
+- **Portal ([`crates/portal`](../crates/portal/src/main.rs))**:
+  - `malus-de-portal` implementa `org.freedesktop.impl.portal.FileChooser` (OpenFile, SaveFile y SaveFiles) y `Request.Close`.
+  - Si xdg-desktop-portal no le dice qué app pide el panel, como pasa con ZapFast, se lo pregunta al compositor con `QueryFocusedWindow`.
+  - Termina solo tras 5 minutos sin diálogos.
+  - El instalador copia el `.portal` y el servicio D-Bus. `portals.conf` lo prefiere a gtk.
+- **Apps de Malus ([`common/file_chooser.rs`](../crates/common/src/file_chooser.rs))**:
+  - `choose()` exporta la ventana por xdg-foreign y lanza el panel. Si Branches no está, recurre a `gtk4::FileDialog`.
+  - Migrados: fondo de pantalla y VPN, Malus Link, carpetas de Branches, informe de fallos y AirDrop.
+- **Compositor ([`state.rs`](../crates/compositor/src/state.rs), [`grabs.rs`](../crates/compositor/src/grabs.rs))**:
+  - Reconoce las hojas por su app_id y elige su padre: primero xdg-foreign (`XdgForeignState`), si no la ventana con el foco.
+  - Centra la hoja, oscurece el padre y mueve los dos juntos al arrastrar.
+  - Anima el cambio compacto ↔ expandido con un revelado centrado.
+  - Al redimensionar a mano, la hoja no se recentra durante el arrastre; al soltar vuelve al centro con un desplazamiento suave.
+- **Corrección de coordenadas:** el centrado de transitorios restaba o sumaba el margen de sombra CSD. Ahora usa la geometría visible: los diálogos quedan centrados de verdad y el panel ya no salta al terminar la animación.
+
+### Verificación
+- `cargo build --release --workspace`: compilación limpia sin advertencias.
+- `cargo test --release`:
+  - `malus-de-compositor`: **153 passed**, incluido el revelado centrado.
+  - `malus-de-portal`: **4 passed**.
+  - `malus-de-branches file_chooser`: **5 passed**.
+  - `malus-de-branches sheet_dialogs`: **1 passed**.
+  - `malus-de-common file_chooser`: **2 passed**.
+- En vivo por D-Bus: OpenFile, SaveFile y SaveFiles, Close y la propiedad `version` = 4.
+- En sesión real: ZapFast, VS Code y el navegador; anclaje, compacto/expandido, redimensionado y carpeta por app. La geometría se comprobó con registros temporales y un vídeo del usuario.
+- Pendiente:
+  - Chromium, Brave y Firefox por el portal público.
+  - Padres XWayland (`x11:`).
+  - Animación al abrir y cerrar la hoja.
+  - `choices` del portal.
+
+---
+
 ## [2026-12-17] — VPN: modal «IKEv2» como en macOS sobre strongSwan y menú «+» con el relleno de los menús de macOS
 
 El modal **IKEv2** de Ajustes > VPN se rehace a partir de capturas de macOS Tahoe y pasa del plugin de libreswan al de **strongSwan**, el único cliente IKEv2 de NetworkManager con nombre de usuario (EAP) y certificados en archivo. El menú **«+»** toma el relleno de los menús «⋯» y `MacSelect`.
