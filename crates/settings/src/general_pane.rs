@@ -13,7 +13,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::wifi_pane::{
-    detail_kv_row, make_help_circle_button, make_popover_action_row, make_squircle_badge,
+    make_help_circle_button, make_popover_action_row, make_squircle_badge,
     make_squircle_button, make_squircle_colored_badge, wrap_squircle_card,
     wrap_squircle_round_control, RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS,
     WIFI_CARD_SQUIRCLE_RADIUS,
@@ -823,9 +823,10 @@ fn build_info_subpane(
     let (rep_wrap, rep_btn) = make_squircle_button(t("settings_general.info_system_report_btn"), false, None);
     rep_wrap.set_halign(Align::Center);
     let win_rep = parent_window.clone();
-    let snap_rep = sys_snap.clone();
     rep_btn.connect_clicked(move |_| {
-        show_system_report_dialog(&win_rep, &snap_rep.borrow());
+        if let Some(app) = win_rep.application() {
+            crate::system_report::open_system_report(&app);
+        }
     });
     bottom_box.append(&rep_wrap);
     bottom_box.append(
@@ -932,49 +933,6 @@ fn info_kv_row(key: &str, val: &str) -> (GtkBox, Label) {
         .build();
     row.append(&val_lbl);
     (row, val_lbl)
-}
-
-fn show_system_report_dialog(parent: &ApplicationWindow, snap: &SystemInfoSnapshot) {
-    let dialog = gtk4::Window::builder()
-        .transient_for(parent)
-        .destroy_with_parent(true)
-        .modal(true)
-        .resizable(false)
-        .title(t("settings_general.report_dialog_title"))
-        .default_width(460)
-        .build();
-    crate::attach_modal_scrim(&dialog, parent);
-
-    let vbox = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(12)
-        .margin_top(18)
-        .margin_bottom(18)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-    let card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(8)
-        .css_classes(["wifi-card-compact", "wifi-header-section"])
-        .build();
-    card.append(&detail_kv_row(t("settings_general.report_computer"), &snap.product_name));
-    card.append(&detail_kv_row(t("settings_general.report_hostname"), &snap.hostname));
-    card.append(&detail_kv_row(t("settings_general.report_processor"), &snap.cpu_model));
-    card.append(&detail_kv_row(t("settings_general.report_ram"), &snap.memory_gb));
-    card.append(&detail_kv_row(t("settings_general.report_os"), &snap.os_pretty_name));
-    card.append(&detail_kv_row(t("settings_general.report_kernel"), &snap.kernel_version));
-    card.append(&detail_kv_row(t("settings_general.report_root_vol"), &snap.root_device));
-    card.append(&detail_kv_row(t("settings_general.report_timezone"), &snap.timezone));
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
-
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_general.done_btn"), true, None);
-    ok_wrap.set_halign(Align::End);
-    let d_c = dialog.clone();
-    ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
-    vbox.append(&ok_wrap);
-    dialog.set_child(Some(&vbox));
-    crate::present_attached_modal(&dialog, parent);
 }
 
 // ============================================================================

@@ -2338,3 +2338,40 @@ entry.wifi-details-entry.bt-details-name-entry:focus-within {
 .vpn-cert-count {
     margin-right: 2px;
 }
+
+/* ===== Información del sistema (Reporte del sistema…): textos pequeños, como en macOS.
+   La barra lateral y la de herramientas son las de la plantilla `sidebar_window` (common). */
+.system-report-content {
+    padding: 14px 24px 24px 24px;
+}
+
+.system-report-content label {
+    font-size: 11.5px;
+}
+
+label.system-report-heading {
+    font-weight: 700;
+}
+
+label.system-report-mono {
+    font-family: monospace;
+    font-size: 10.5px;
+}
+
+grid.system-report-table {
+    margin-left: 12px;
+}
+
+label.system-report-th {
+    font-weight: 600;
+    padding: 3px 8px;
+    border-bottom: 1px solid alpha(@borders, 0.5);
+}
+
+label.system-report-td {
+    padding: 2px 8px;
+}
+
+label.system-report-td-alt {
+    background-color: alpha(@view_fg_color, 0.04);
+}

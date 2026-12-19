@@ -2,7 +2,7 @@ use clap::Parser;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DrawingArea,
-    EventControllerFocus, Image, Label, Orientation, Overlay, PackType, PolicyType,
+    Image, Label, Orientation, Overlay, PackType, PolicyType,
     ScrolledWindow, SearchEntry, Stack, StackTransitionType, WindowControls, WindowHandle,
 };
 use malus_de_common::i18n::{self, t, tf};
@@ -38,6 +38,7 @@ mod privacy_pane;
 mod screentime_pane;
 mod siri_pane;
 mod sound_pane;
+mod system_report;
 mod trackpad_pane;
 mod users_pane;
 mod mac_dialogs;
@@ -56,7 +57,7 @@ const SETTINGS_RIGHT_PANE_MIN_WIDTH: i32 = 440;
 const SIDEBAR_SEARCH_MAX_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
 const SIDEBAR_SEARCH_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
 // Radio squircle (n=4.2) de medio alto, igual que el buscador de Branches.
-const SIDEBAR_SEARCH_SQUIRCLE_RADIUS: f64 = SIDEBAR_SEARCH_HEIGHT as f64 / 2.0;
+pub(crate) const SIDEBAR_SEARCH_SQUIRCLE_RADIUS: f64 = SIDEBAR_SEARCH_HEIGHT as f64 / 2.0;
 const SQUIRCLE_EXPONENT: f64 = 4.2;
 const SQUIRCLE_SEGMENTS: usize = 20;
 
@@ -220,6 +221,7 @@ fn main() {
     let initial_panel = args
         .panel
         .as_deref()
+        .filter(|p| *p != system_report::SYSTEM_REPORT_PANEL_ID)
         .map(|p| resolve_panel_id(p).to_string())
         .unwrap_or_else(load_last_opened_panel);
 
@@ -255,6 +257,12 @@ fn main() {
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
             let requested_panel = parse_panel_from_argv(&argv);
+
+            // `--panel system-report`: solo la ventana de Información del sistema.
+            if requested_panel.as_deref() == Some(system_report::SYSTEM_REPORT_PANEL_ID) {
+                system_report::open_system_report(app);
+                return glib::ExitCode::SUCCESS.into();
+            }
 
             if let Some(win) = app
                 .active_window()
@@ -590,7 +598,7 @@ pub(crate) fn squircle_path(context: &gtk4::cairo::Context, width: f64, height: 
     context.close_path();
 }
 
-fn build_sidebar_search_entry() -> SearchEntry {
+pub(crate) fn build_sidebar_search_entry() -> SearchEntry {
     let clamped_height = SIDEBAR_SEARCH_HEIGHT.min(SIDEBAR_SEARCH_MAX_HEIGHT);
     SearchEntry::builder()
         .placeholder_text(t("settings_main.search_placeholder"))
@@ -604,121 +612,19 @@ fn build_sidebar_search_entry() -> SearchEntry {
         .build()
 }
 
-fn build_sidebar_nav_button(icon_name: &str, label_txt: &str) -> Button {
-    let btn = Button::builder()
-        .css_classes(["sidebar-btn", "malus-sidebar-row"])
-        .has_frame(false)
-        .halign(Align::Fill)
-        .valign(Align::Start)
-        .hexpand(true)
-        .vexpand(false)
-        .build();
-
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .margin_start(4)
-        .margin_end(4)
-        .halign(Align::Fill)
-        .valign(Align::Center)
-        .hexpand(true)
-        .vexpand(false)
-        .build();
-
-    let glyph = Image::builder()
-        .icon_name(icon_name)
-        .css_classes(["settings-sidebar-icon", "malus-sidebar-icon"])
-        .halign(Align::Start)
-        .valign(Align::Center)
-        .hexpand(false)
-        .vexpand(false)
-        .build();
-
-    let lbl = Label::builder()
-        .label(label_txt)
-        .css_classes(["settings-sidebar-label", "malus-sidebar-label"])
-        .xalign(0.0)
-        .halign(Align::Start)
-        .valign(Align::Center)
-        .hexpand(true)
-        .vexpand(false)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .build();
-
-    malus_de_common::sidebar_style::register_sidebar_row(&btn);
-    malus_de_common::sidebar_style::register_sidebar_icon(&glyph);
-
-    row.append(&glyph);
-    row.append(&lbl);
-    btn.set_child(Some(&row));
-    btn
+pub(crate) fn build_sidebar_nav_button(icon_name: &str, label_txt: &str) -> Button {
+    malus_de_common::sidebar_window::nav_button(icon_name, label_txt)
 }
 
-fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
-    let clamped_height = SIDEBAR_SEARCH_HEIGHT.min(SIDEBAR_SEARCH_MAX_HEIGHT);
-    let shell = Overlay::builder()
-        .height_request(clamped_height)
-        .valign(Align::Center)
-        .vexpand(false)
-        .hexpand(true)
-        .css_classes(["sidebar-search-shell"])
-        .build();
-
-    let bg = DrawingArea::builder()
-        .hexpand(true)
-        .vexpand(true)
-        .can_target(false)
-        .build();
+pub(crate) fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
+    let (shell, bg) = malus_de_common::sidebar_window::search_shell(entry);
     register_accent_draw_area(&bg);
-
-    let focus_ctrl = EventControllerFocus::new();
-    let focus_state = focus_ctrl.clone();
-    let bg_draw = bg.clone();
-    focus_ctrl.connect_enter(move |_| bg_draw.queue_draw());
-    let bg_draw_leave = bg.clone();
-    focus_ctrl.connect_leave(move |_| bg_draw_leave.queue_draw());
-    entry.add_controller(focus_ctrl);
-
     let bg_weak = bg.downgrade();
     libadwaita::StyleManager::default().connect_dark_notify(move |_| {
         if let Some(area) = bg_weak.upgrade() {
             area.queue_draw();
         }
     });
-
-    bg.set_draw_func(move |_, cr, w, h| {
-        let w = w as f64;
-        let h = h as f64;
-        if w <= 2.0 || h <= 2.0 {
-            return;
-        }
-        let is_dark = libadwaita::StyleManager::default().is_dark();
-        let focused = focus_state.contains_focus();
-
-        if cr.save().is_ok() {
-            squircle_path(cr, w, h, SIDEBAR_SEARCH_SQUIRCLE_RADIUS);
-            if is_dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, if focused { 0.11 } else { 0.08 });
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, if focused { 0.075 } else { 0.055 });
-            }
-            let _ = cr.fill();
-            let _ = cr.restore();
-        }
-
-        malus_de_common::glass_pill::paint_glass_input_outline(
-            cr,
-            w,
-            h,
-            SIDEBAR_SEARCH_SQUIRCLE_RADIUS,
-            is_dark,
-            focused,
-        );
-    });
-
-    shell.set_child(Some(&bg));
-    shell.add_overlay(entry);
-    shell.set_measure_overlay(entry, true);
     shell
 }
 
@@ -1691,7 +1597,23 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     sidebar.set_width_request(SETTINGS_SIDEBAR_WIDTH);
     sidebar.set_overflow(gtk4::Overflow::Hidden);
 
-    let split_host = frosted_sidebar::SettingsSplitBox::new(&content_area, &sidebar, &stack);
+    let split_host = malus_de_common::sidebar_window::SplitBox::new(
+        &content_area,
+        &sidebar,
+        SETTINGS_SIDEBAR_WIDTH,
+    );
+    {
+        // El panel activo sangra bajo la barra lateral (p. ej. Fondo de pantalla): se ve
+        // desenfocado debajo, salvo con «Reducir transparencia».
+        let stack_w = stack.downgrade();
+        split_host.set_bleed_check(move || {
+            !SETTINGS_REDUCE_TRANSPARENCY.load(std::sync::atomic::Ordering::Relaxed)
+                && stack_w
+                    .upgrade()
+                    .and_then(|st| st.visible_child())
+                    .is_some_and(|c| c.has_css_class("wp-bleed-pane"))
+        });
+    }
 
     let root_overlay = Overlay::new();
     root_overlay.add_css_class("settings-lang-root");
@@ -2197,148 +2119,6 @@ fn configure_right_pane_stack(stack: &Stack) {
     }
 }
 
-mod frosted_sidebar {
-    use gtk4::glib;
-    use gtk4::prelude::*;
-    use gtk4::subclass::prelude::*;
-    use std::cell::RefCell;
-
-    mod imp {
-        use super::*;
-
-        #[derive(Default)]
-        pub struct SettingsSplitBox {
-            pub content: RefCell<Option<glib::WeakRef<gtk4::Widget>>>,
-            pub sidebar: RefCell<Option<glib::WeakRef<gtk4::Widget>>>,
-            pub stack: RefCell<Option<glib::WeakRef<gtk4::Stack>>>,
-        }
-
-        #[glib::object_subclass]
-        impl ObjectSubclass for SettingsSplitBox {
-            const NAME: &'static str = "MalusSettingsSplitBox";
-            type Type = super::SettingsSplitBox;
-            type ParentType = gtk4::Widget;
-        }
-
-        impl ObjectImpl for SettingsSplitBox {
-            fn dispose(&self) {
-                while let Some(child) = self.obj().first_child() {
-                    child.unparent();
-                }
-            }
-        }
-
-        impl WidgetImpl for SettingsSplitBox {
-            fn measure(&self, orientation: gtk4::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
-                let sw = super::super::SETTINGS_SIDEBAR_WIDTH;
-                let content_w = self.content.borrow().as_ref().and_then(|r| r.upgrade());
-                let (c_min, c_nat) = content_w
-                    .map(|c| {
-                        let (mn, nt, _, _) = c.measure(orientation, for_size);
-                        (mn, nt)
-                    })
-                    .unwrap_or((0, 0));
-                if let Some(sidebar) = self.sidebar.borrow().as_ref().and_then(|r| r.upgrade()) {
-                    let sidebar_for = match orientation {
-                        gtk4::Orientation::Vertical => sw,
-                        _ => for_size,
-                    };
-                    let _ = sidebar.measure(orientation, sidebar_for);
-                }
-                match orientation {
-                    gtk4::Orientation::Horizontal => (c_min.max(sw), c_nat.max(sw), -1, -1),
-                    _ => (c_min.max(200), c_nat.max(200), -1, -1),
-                }
-            }
-
-            fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
-                let sw = super::super::SETTINGS_SIDEBAR_WIDTH.min(width.max(0));
-                if let Some(content) = self.content.borrow().as_ref().and_then(|r| r.upgrade()) {
-                    content.allocate(width.max(0), height.max(0), baseline, None);
-                }
-                if let Some(sidebar) = self.sidebar.borrow().as_ref().and_then(|r| r.upgrade()) {
-                    sidebar.allocate(sw, height.max(0), baseline, None);
-                }
-            }
-
-            fn snapshot(&self, snapshot: &gtk4::Snapshot) {
-                let obj = self.obj();
-                let w = obj.width() as f32;
-                let h = obj.height() as f32;
-                if w <= 1.0 || h <= 1.0 {
-                    return;
-                }
-
-                let sw = (super::super::SETTINGS_SIDEBAR_WIDTH as f32).min(w);
-                let content_w = self.content.borrow().as_ref().and_then(|r| r.upgrade());
-                let sidebar_w = self.sidebar.borrow().as_ref().and_then(|r| r.upgrade());
-                let is_bleed = self
-                    .stack
-                    .borrow()
-                    .as_ref()
-                    .and_then(|r| r.upgrade())
-                    .and_then(|st| st.visible_child())
-                    .map(|c| c.has_css_class("wp-bleed-pane"))
-                    .unwrap_or(false);
-
-                if let Some(ref content) = content_w {
-                    let content_snap = gtk4::Snapshot::new();
-                    obj.snapshot_child(content, &content_snap);
-                    if let Some(content_node) = content_snap.to_node() {
-                        // 1. Mitad derecha [212..w]: nítida tal cual
-                        if w > sw {
-                            snapshot.push_clip(&gtk4::graphene::Rect::new(sw, 0.0, w - sw, h));
-                            snapshot.append_node(&content_node);
-                            snapshot.pop();
-                        }
-
-                        // 2. Mitad izquierda [0..212]: solo se dibuja desenfocada (nunca nítida)
-                        //    cuando el panel activo sangra bajo la sidebar (.wp-bleed-pane).
-                        let reduce = super::super::SETTINGS_REDUCE_TRANSPARENCY
-                            .load(std::sync::atomic::Ordering::Relaxed);
-                        if is_bleed && !reduce && sw > 0.0 {
-                            let left_rect = gtk4::graphene::Rect::new(0.0, 0.0, sw, h);
-                            snapshot.push_clip(&left_rect);
-                            snapshot.push_blur(32.0);
-                            snapshot.push_clip(&left_rect);
-                            snapshot.append_node(&content_node);
-                            snapshot.pop();
-                            snapshot.pop();
-                            snapshot.pop();
-                        }
-                    }
-                }
-
-                if let Some(ref sidebar) = sidebar_w {
-                    obj.snapshot_child(sidebar, snapshot);
-                }
-            }
-        }
-    }
-
-    glib::wrapper! {
-        pub struct SettingsSplitBox(ObjectSubclass<imp::SettingsSplitBox>)
-            @extends gtk4::Widget;
-    }
-
-    impl SettingsSplitBox {
-        pub fn new(
-            content_area: &impl IsA<gtk4::Widget>,
-            sidebar: &impl IsA<gtk4::Widget>,
-            stack: &gtk4::Stack,
-        ) -> Self {
-            let obj: Self = glib::Object::new();
-            obj.set_hexpand(true);
-            obj.set_vexpand(true);
-            content_area.set_parent(&obj);
-            sidebar.set_parent(&obj);
-            *obj.imp().content.borrow_mut() = Some(content_area.as_ref().downgrade());
-            *obj.imp().sidebar.borrow_mut() = Some(sidebar.as_ref().downgrade());
-            *obj.imp().stack.borrow_mut() = Some(stack.downgrade());
-            obj
-        }
-    }
-}
 
 // ============================================================================
 // PANEL 1: PANTALLAS -> `displays_pane.rs`
