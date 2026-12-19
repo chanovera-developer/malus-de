@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — Dock: fondo en squircle pintado por el propio Dock
+
+Los iconos ampliados que sobresalen por encima del Dock ya no pierden la esquina. Antes el compositor recortaba toda la superficie del Dock con una máscara squircle, y esa máscara también cortaba los iconos ampliados por la parte de arriba.
+
+### Cambios Clave
+- **Dock ([`main.rs`](../crates/dock/src/main.rs), [`dock.css`](../crates/dock/src/styles/dock.css))**:
+  - `draw_dock_edge_highlights` pinta el fondo del cristal con Cairo, con la silueta squircle exacta, antes del velo y el brillo de los bordes.
+  - El color sale de la propiedad CSS `color` de la clase nueva `.dock-glass-fill` (por omisión `alpha(@window_bg_color, 0.42)`). La opacidad de Ajustes y «Reducir transparencia» cambian esa clase.
+  - `.dock-container` ya no tiene fondo ni el `border-radius: 0` que le ponía el CSS de escala.
+- **Compositor ([`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs))**: la superficie del Dock se dibuja sin máscara: elemento `Wayland` normal en vez de `WaylandSquircle` con `with_dock_clip`, y sin `apply_*_with_radii` en los pases de render inmediato. El desenfoque y la refracción de detrás del Dock no cambian.
+
+### Verificación
+- `cargo build --release -p malus-de-dock` y `-p malus-de-compositor`: sin advertencias.
+
+---
+
 ## [2026-12-19] — Reporte del sistema con tablas como macOS y panel Abrir/Guardar
 
 Las secciones con listas del Reporte del sistema pasan a una tabla ordenable con un panel de detalle debajo, como en macOS. El panel Abrir/Guardar recuerda sus ajustes de visualización y aparece con una animación.
