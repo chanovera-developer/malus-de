@@ -4,6 +4,40 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Burbuja de carpetas del Dock: barras esmeriladas, lista desde abajo, submenú «Opciones ›» y cierre animado fiable
+
+La burbuja de carpetas del Dock gana barras esmeriladas como las de Branches. Además, la vista de lista se abre por el final («Abrir en Branches» y «Opciones ›» junto al Dock), como en macOS. También se arreglan el submenú «Opciones ›» y un cierre sin animación al hacer clic fuera.
+
+### Cambios Clave
+- **Barras esmeriladas ([`folders.rs`](../crates/dock/src/folders.rs), [`frosted_header.rs`](../crates/common/src/frosted_header.rs))**:
+  - La barra de ruta flota sobre la lista y la cuadrícula. Tiene el mismo desenfoque lineal y velo del color del tema que la barra lateral de Branches, y solo se ven al desplazar el contenido por debajo.
+  - En la raíz de la lista, los indicadores ▲/▼ hacen de cabecera y pie flotantes. Solo aparecen si hay contenido por encima o por debajo, y al dejar el cursor sobre ellos la lista se desplaza sola.
+  - `FrostedHeaderOverlay` acepta un recorte squircle (`n = 4.2`) en las esquinas superiores e inferiores, para encajar a ras en el cuerpo de la burbuja.
+  - El relleno y el radio de la burbuja salen de `tahoe_bubble_glass_fill` y `folder_stack_bubble_radius` ([`main.rs`](../crates/dock/src/main.rs)), compartidos por el dibujo y los velos.
+- **Vista de lista desde abajo ([`folders.rs`](../crates/dock/src/folders.rs))**:
+  - «Opciones ›» y «Abrir en Branches» pasan al final de la lista desplazable. La lista se abre desplazada hasta abajo.
+  - `pin_scroll_to_bottom_until_user_scrolls` mantiene la lista abajo aunque cambie de alto o GTK la desplace para mostrar la fila enfocada al abrir. La suelta solo con entrada real: rueda, barra de desplazamiento, indicadores ▲/▼ o teclado.
+  - La burbuja era más alta que el hueco entre la barra superior y el Dock. El compositor la recortaba por abajo y GTK daba la lista por desplazada hasta el final, así que «Opciones» y «Abrir en Branches» quedaban ocultos. `stack_bubble_available_body_height` limita ahora la lista al alto útil del monitor.
+- **Submenú «Opciones ›»**:
+  - Sus etiquetas salían siempre en blanco: el submenú es hijo del botón y heredaba la regla `button.dock-stack-list-item:hover label`. La regla se limita ahora a las etiquetas propias de la fila ([`dock.css`](../crates/dock/src/styles/dock.css)).
+  - `place_side_submenu` lo abre a la derecha, y a la izquierda solo si no cabe (`FLIP_X` del compositor). Se monta 9 px sobre el padre y sobresale por abajo lo mismo, sin meterse bajo el Dock.
+  - El solape va en el rectángulo de anclaje y no en el desplazamiento X, porque el volteo de `xdg_positioner` no invierte ese desplazamiento. Lo usan también el submenú del menú contextual de la carpeta.
+- **Cierre animado al hacer clic fuera ([`state.rs`](../crates/compositor/src/state.rs))**:
+  - Al abrir la burbuja, GTK a veces destruye y recrea su `xdg_popup`, o cae el del tooltip antes de que llegue el de la burbuja. `popup_destroyed` creía que no quedaba ningún popup del Dock y borraba `dock_folder_popup_open`. El siguiente clic fuera descartaba la burbuja de golpe, sin la animación inversa.
+  - `dock_folder_popup_lost_at` recuerda esa pérdida. Si en 300 ms llega otro popup del Dock, la burbuja sigue contando como abierta. Los avisos explícitos del Dock anulan la marca.
+  - Quedan comentadas trazas `[dock-stack]` en el compositor ([`state.rs`](../crates/compositor/src/state.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs)) y en el Dock, por si vuelve a fallar.
+
+### Verificación
+- `cargo build --release` de `malus-de-dock` y `malus-de-compositor`: compilación limpia sin advertencias.
+- `cargo test --release`:
+  - `malus-de-compositor`: **153 passed**.
+  - `malus-de-common`: **128 passed**.
+  - `malus-de-dock`: **44 passed**.
+- En `session.log`, tras el arreglo, todos los cierres por clic fuera conservan la burbuja los 210 ms de la animación. El usuario no consiguió reproducir el cierre de golpe después de reiniciar la sesión.
+- Posición y separación del submenú ajustadas a ojo con el usuario. Falta probar en pantalla el límite de alto de la lista.
+
+---
+
 ## [2026-12-18] — Apps Qt en el panel Abrir/Guardar, menú global de Qt y barra del panel más baja
 
 Tres ajustes tras probar el panel con más apps. VLC (Qt) abría el diálogo de GTK y su menú no aparecía en la barra superior. Además, la barra de herramientas del panel pasa a cápsulas bajas.
