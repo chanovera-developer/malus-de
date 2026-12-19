@@ -32,6 +32,8 @@ pub mod system_proxy;
 pub mod vpn_prefs;
 #[cfg(feature = "gtk-ui")]
 pub mod sidebar_style;
+#[cfg(feature = "gtk-ui")]
+pub mod sidebar_window;
 pub mod theme;
 #[cfg(feature = "gtk-ui")]
 pub mod video_thumb;

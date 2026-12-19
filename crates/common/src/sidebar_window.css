@@ -1,0 +1,221 @@
+/* Plantilla de ventana con barra lateral (`sidebar_window.rs`): la barra lateral de Ajustes,
+   los títulos de grupo de Branches y la barra de herramientas de Ajustes/Branches. */
+
+window.malus-sidebar-window {
+    background-color: transparent;
+    color: @window_fg_color;
+    border-radius: 0px;
+    box-shadow: none;
+}
+
+.malus-sw-sidebar {
+    border-right: 1px solid alpha(@borders, 0.28);
+    min-width: 200px;
+    padding: 0px;
+}
+
+.malus-sw-sidebar scrolledwindow,
+.malus-sw-sidebar scrolledwindow > viewport,
+.malus-sw-sidebar viewport,
+.malus-sw-sidebar .sidebar-body {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+.malus-sw-sidebar scrolledwindow scrollbar.vertical {
+    margin-top: 101px;
+}
+
+.malus-sw-content scrolledwindow scrollbar.vertical {
+    margin-top: 53px;
+}
+
+.malus-sw-content .malus-frosted-header-veil {
+    margin-left: 212px;
+}
+
+.sidebar-windowcontrols {
+    min-height: 52px;
+    padding: 0px 4px 0px 6px;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+.sidebar-search-header {
+    padding: 4px 6px 8px 6px;
+    background: transparent;
+}
+
+.sidebar-body {
+    padding: 2px 6px 12px 6px;
+}
+
+.sidebar-search-shell {
+    background: transparent;
+    min-height: 0;
+    margin: 0px 6px;
+    padding: 0;
+}
+
+searchentry.sidebar-search-input {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    min-height: 0;
+    min-width: 0;
+    padding: 0 10px;
+    margin: 0;
+    font-size: 13px;
+    color: @window_fg_color;
+}
+
+searchentry.sidebar-search-input > text {
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    color: @window_fg_color;
+}
+
+searchentry.sidebar-search-input > image {
+    color: alpha(currentColor, 0.60);
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+}
+
+searchentry.sidebar-search-input:focus-within {
+    outline: none;
+    box-shadow: none;
+    border: none;
+}
+
+.sidebar-btn {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 9px;
+    padding: 5px 10px;
+    margin: 1px 6px;
+    min-height: 22px;
+    color: alpha(@window_fg_color, 0.88);
+    font-weight: 400;
+    font-size: 13px;
+    transition: background-color 140ms ease-in-out;
+}
+
+.sidebar-btn:hover {
+    background-color: alpha(@window_fg_color, 0.055);
+}
+
+.sidebar-btn.sidebar-btn-active {
+    background-color: alpha(@accent_bg_color, 0.16);
+    color: @accent_bg_color;
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px alpha(@accent_bg_color, 0.28);
+}
+
+.sidebar-btn.sidebar-btn-active:hover {
+    background-color: alpha(@accent_bg_color, 0.22);
+}
+
+image.settings-sidebar-icon {
+    color: @accent_bg_color;
+    margin-right: 4px;
+}
+
+/* Títulos de grupo (Branches) */
+.malus-sw-section-header {
+    margin-top: 12px;
+    margin-bottom: 3px;
+    padding-left: 16px;
+    padding-right: 16px;
+}
+
+.malus-sw-section-header.malus-sw-first-group {
+    margin-top: 4px;
+}
+
+.malus-sw-section-header .branches-sidebar-section-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.52);
+}
+
+.malus-sw-section-header .branches-sidebar-section-chevron {
+    opacity: 0.0;
+    color: alpha(@window_fg_color, 0.52);
+}
+
+.malus-sw-section-header.hovered .branches-sidebar-section-chevron,
+.malus-sw-section-header.collapsed .branches-sidebar-section-chevron {
+    opacity: 1.0;
+}
+
+/* Barra de herramientas */
+.content-header-toolbar {
+    min-height: 37px;
+    padding: 8px 8px 8px 15px;
+    background-color: transparent;
+    border-bottom: none;
+}
+
+.branches-nav-group {
+    padding: 4px;
+}
+
+button.branches-nav-btn {
+    min-height: 29px;
+    min-width: 32px;
+    padding: 0;
+    margin: 0;
+    border-radius: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    color: alpha(@window_fg_color, 0.86);
+    transition: color 120ms ease;
+}
+
+button.branches-nav-btn:hover,
+button.branches-nav-btn:active {
+    background: transparent;
+    color: @window_fg_color;
+}
+
+button.branches-nav-btn:disabled {
+    opacity: 0.32;
+}
+
+.branches-pill-divider {
+    min-width: 1px;
+    min-height: 18px;
+    background-color: alpha(@window_fg_color, 0.14);
+    margin: 0;
+}
+
+.content-header-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: @window_fg_color;
+}
+
+.content-header-subtitle {
+    font-size: 11px;
+    color: alpha(@window_fg_color, 0.55);
+}
+
+/* Pie */
+.malus-sw-footer {
+    padding: 7px 24px;
+    color: alpha(@window_fg_color, 0.55);
+}
+
+.malus-sw-footer label {
+    font-size: 11.5px;
+}
