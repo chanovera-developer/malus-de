@@ -4,6 +4,32 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Escritorio: submenús que funcionan y se abren al pasar el cursor, y pilas animadas con sus elementos apilados
+
+«Ordenar por ›» del menú contextual del escritorio no hacía nada: el menú se cerraba y los iconos no se movían. Además, los submenús del escritorio pasan a abrirse al pasar el cursor, y las pilas («Usar grupos») muestran sus elementos apilados y se animan al apilar y desapilar.
+
+### Cambios Clave
+- **Submenús del escritorio ([`main.rs`](../crates/wallpaper/src/main.rs), [`default-gradient.css`](../crates/wallpaper/src/styles/default-gradient.css))**:
+  - Causa, confirmada con una traza: el submenú se mostraba, pero la pulsación nunca llegaba a sus botones. Colgaba del fondo del escritorio (`6c123bfd`), y el menú principal tiene `autohide`, así que GTK tomaba la pulsación como un clic fuera. Cerraba los dos menús antes de entregar el clic, y la opción no se aplicaba. Afectaba a todos los submenús del escritorio.
+  - `attach_desktop_cascading_submenu` cuelga ahora el submenú del botón que lo abre, como en Branches. Queda dentro del menú principal y apunta al rectángulo del propio botón.
+  - Al colgar del botón le alcanzaba la regla `.desktop-context-btn:hover label` del padre, que dejaba todo su texto en blanco. Unas reglas con `>` devuelven el color del tema; solo la fila bajo el cursor queda en blanco.
+  - El submenú se abre al entrar el cursor en su fila (el clic sigue funcionando) y se cierra al pasar por otra fila del menú principal.
+- **Icono de las pilas ([`main.rs`](../crates/wallpaper/src/main.rs))**:
+  - `build_desktop_stack_preview` muestra hasta tres elementos de la pila apilados en vez del símbolo de la categoría. Son miniaturas, carpetas con tinte o iconos del tipo; las dos capas de atrás van desplazadas y giradas, con una sombra suave.
+  - `build_desktop_item_image` reúne la creación del icono o miniatura que antes vivía dentro de `render_single_icon`.
+- **Animación de las pilas ([`main.rs`](../crates/wallpaper/src/main.rs))**:
+  - `refresh_desktop_icons_morph` envuelve el refresco y anima el paso del estado anterior al nuevo durante 320 ms. Identifica cada icono por su pila (`desktop_stack_cat`) o por su ruta, y guarda la categoría de cada elemento en `desktop_item_cat`.
+  - Los iconos que siguen se deslizan a su nuevo sitio. Los que aparecen salen de su pila. Los que desaparecen vuelan hacia su pila mientras se desvanecen, con una copia estática de su aspecto (`WidgetPaintable::current_image`).
+  - Se usa al abrir y cerrar una pila y al activar o desactivar «Usar grupos».
+  - Al abrir una pila, sus elementos aparecían en la posición libre guardada sin pilas, y podían quedar encima de otras pilas. Ahora ocupan las casillas que siguen a la pila, sin tocar la posición guardada.
+
+### Verificación
+- `cargo build --release -p malus-de-wallpaper`: compilación limpia sin advertencias.
+- `cargo test --release -p malus-de-wallpaper`: **27 passed**.
+- Probado en pantalla: «Ordenar por» y los submenús al pasar el cursor, el color del texto, las pilas apiladas y sus animaciones.
+
+---
+
 ## [2026-12-18] — Dock lateral: lista de carpetas completa y sin abanico
 
 Con el Dock a la izquierda o a la derecha, la vista de lista de las carpetas escondía «Opciones ›» y «Abrir en Branches» hasta mover el scroll. El fallo seguía al devolver el Dock abajo, hasta reiniciarlo. Además, el abanico deja de ofrecerse en un Dock lateral.
