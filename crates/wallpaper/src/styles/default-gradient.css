@@ -527,3 +527,8 @@ scale:not(.vertical):disabled {
 .desktop-context-btn > popover.desktop-popover-menu .desktop-context-btn:active image {
     color: #ffffff;
 }
+
+/* Tarjetas apiladas del icono de una pila del escritorio: sombra suave para separar las capas. */
+image.desktop-stack-card {
+    -gtk-icon-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}

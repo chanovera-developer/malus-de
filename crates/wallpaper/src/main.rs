@@ -3815,8 +3815,11 @@ fn refresh_desktop_icons(
                 ))
                 .build();
 
-            let stack_image = Image::from_icon_name(cat.icon_name());
-            stack_image.set_pixel_size(metrics.icon_size);
+            // Los elementos de la pila apilados (no un icono genérico de la categoría).
+            let stack_image = build_desktop_stack_preview(&cat_items, metrics.icon_size);
+            unsafe {
+                stack_box.set_data("desktop_stack_cat", cat);
+            }
 
             let stack_badge = Label::builder()
                 .label(&format!("{}", count))
@@ -3886,7 +3889,9 @@ fn refresh_desktop_icons(
                 }
                 drop(exp);
 
-                refresh_desktop_icons(
+                // Abrir o cerrar la pila con animación: sus elementos salen de ella o vuelven a
+                // ella, y el resto de iconos se desliza a su nuevo sitio.
+                refresh_desktop_icons_morph(&fixed_refresh, || refresh_desktop_icons(
                     &fixed_refresh,
                     &desktop_dir_refresh,
                     desktop_size,
@@ -3900,13 +3905,26 @@ fn refresh_desktop_icons(
                     &rec_refresh,
                     &menu_refresh,
                     top_margin,
-                );
+                ));
             });
             stack_box.add_controller(click);
 
             // Si la pila está expandida, renderizar los archivos hijos secuencialmente
             if is_expanded {
                 for child_item in cat_items {
+                    // Los elementos de una pila abierta van en las casillas que siguen a la pila,
+                    // no en la posición libre que tienen guardada sin pilas (que se conserva).
+                    let child_path = child_item.path.clone();
+                    let saved_pos = positions.get(&child_path).copied();
+                    let slot_pos = calculate_grid_position(
+                        slot_index,
+                        rows,
+                        &metrics,
+                        config.align_left,
+                        desktop_size,
+                        top_margin,
+                    );
+                    positions.insert(child_path.clone(), slot_pos);
                     render_single_icon(
                         fixed,
                         slot_index,
@@ -3925,6 +3943,14 @@ fn refresh_desktop_icons(
                         icon_context_menu,
                         top_margin,
                     );
+                    match saved_pos {
+                        Some(p) => {
+                            positions.insert(child_path, p);
+                        }
+                        None => {
+                            positions.remove(&child_path);
+                        }
+                    }
                     slot_index += 1;
                 }
             }
@@ -6029,6 +6055,269 @@ impl DesktopIconContextMenu {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Icono de un elemento del escritorio: miniatura (imágenes y vídeos, desde la caché o en cuanto
+/// se decodifique), carpeta con el tinte del tema o el icono de su tipo.
+fn build_desktop_item_image(
+    path: &Path,
+    icon: Option<&gio::Icon>,
+    wants_thumbnail: bool,
+    size: i32,
+) -> Image {
+    let icon_image = Image::new();
+    let cached_thumb_applied =
+        wants_thumbnail && request_desktop_icon_thumbnail(&icon_image, path, size);
+    if !cached_thumb_applied {
+        match icon {
+            Some(i) => {
+                if !(path.is_dir()
+                    && malus_de_common::folder_icon::apply_tinted_folder_icon_for_path(
+                        &icon_image,
+                        path,
+                        i,
+                        size,
+                    ))
+                {
+                    icon_image.set_from_gicon(i);
+                }
+            }
+            None => icon_image.set_icon_name(Some("text-x-generic")),
+        }
+    }
+    icon_image.set_pixel_size(size);
+    icon_image
+}
+
+/// Icono de una pila del escritorio, como en macOS: hasta tres de sus elementos (miniaturas,
+/// iconos o carpetas) apilados, los de atrás un poco desplazados y girados.
+fn build_desktop_stack_preview(items: &[DesktopItemData], icon_size: i32) -> gtk4::Widget {
+    let stack = Fixed::new();
+    stack.set_size_request(icon_size, icon_size);
+    stack.set_overflow(gtk4::Overflow::Visible);
+    stack.set_can_target(false);
+    let card = (f64::from(icon_size) * 0.80).round() as i32;
+    let size = f64::from(icon_size) as f32;
+    let half = card as f32 / 2.0;
+    let base = (icon_size - card) as f32 / 2.0;
+    // De atrás hacia delante: desplazamiento (fracción del icono) y giro en grados.
+    const POSES: [(f32, f32, f32); 3] = [(-0.09, -0.05, -9.0), (0.08, -0.03, 7.0), (0.0, 0.04, 0.0)];
+    let n = items.len().min(POSES.len());
+    let poses = &POSES[POSES.len() - n..];
+    for (item, (dx, dy, deg)) in items[..n].iter().rev().zip(poses) {
+        let wants_thumb = item
+            .content_type
+            .as_deref()
+            .is_some_and(|ct| ct.starts_with("image/"))
+            || (!item.path.is_dir()
+                && malus_de_common::video_thumb::is_video_file(
+                    &item.path,
+                    item.content_type.as_deref(),
+                ));
+        let img = build_desktop_item_image(&item.path, item.icon.as_ref(), wants_thumb, card);
+        img.set_size_request(card, card);
+        img.add_css_class("desktop-stack-card");
+        let transform = gtk4::gsk::Transform::new()
+            .translate(&gtk4::graphene::Point::new(
+                base + dx * size + half,
+                base + dy * size + half,
+            ))
+            .rotate(*deg)
+            .translate(&gtk4::graphene::Point::new(-half, -half));
+        stack.put(&img, 0.0, 0.0);
+        stack.set_child_transform(&img, Some(&transform));
+    }
+    stack.upcast()
+}
+
+/// Duración de la animación al apilar, desapilar, abrir o cerrar pilas del escritorio.
+const DESKTOP_RESTACK_ANIM_MS: f64 = 320.0;
+
+thread_local! {
+    static DESKTOP_RESTACK_GEN: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Clave estable de un icono del escritorio entre dos refrescos: la pila (por categoría) o la
+/// ruta del elemento.
+fn desktop_morph_key(w: &gtk4::Widget) -> Option<String> {
+    if let Some(cat) = desktop_stack_category(w) {
+        return Some(format!("stack:{cat:?}"));
+    }
+    w.property::<Option<String>>("tooltip-text")
+        .map(|p| format!("item:{p}"))
+}
+
+fn desktop_stack_category(w: &gtk4::Widget) -> Option<StackCategory> {
+    unsafe { w.data::<StackCategory>("desktop_stack_cat").map(|p| *p.as_ref()) }
+}
+
+fn desktop_item_category(w: &gtk4::Widget) -> Option<StackCategory> {
+    unsafe { w.data::<StackCategory>("desktop_item_cat").map(|p| *p.as_ref()) }
+}
+
+fn desktop_widget_pos(fixed: &Fixed, w: &gtk4::Widget) -> (f64, f64) {
+    fixed
+        .child_transform(w)
+        .map(|t| t.to_translate())
+        .map(|(x, y)| (f64::from(x), f64::from(y)))
+        .unwrap_or_else(|| fixed.child_position(w))
+}
+
+/// Ejecuta `refresh` (que reconstruye los iconos de `fixed`) y anima el paso del estado anterior
+/// al nuevo, como las pilas de macOS:
+/// - Los iconos que siguen se deslizan desde su sitio anterior.
+/// - Los que aparecen salen de su pila (al abrirla o al desactivar las pilas) o se funden.
+/// - Los que desaparecen vuelan hacia su pila (al cerrarla o al activar las pilas) mientras se
+///   desvanecen, con una copia estática de su aspecto (`WidgetPaintable::current_image`).
+fn refresh_desktop_icons_morph(fixed: &Fixed, refresh: impl FnOnce()) {
+    // Una animación anterior a medias: fuera sus copias, y los iconos se toman donde estén.
+    let mut child = fixed.first_child();
+    while let Some(w) = child {
+        child = w.next_sibling();
+        if w.has_css_class("desktop-restack-ghost") {
+            fixed.remove(&w);
+        }
+    }
+    let anim_gen = DESKTOP_RESTACK_GEN.with(|g| {
+        let next = g.get().wrapping_add(1);
+        g.set(next);
+        next
+    });
+
+    struct OldIcon {
+        key: String,
+        pos: (f64, f64),
+        cat: Option<StackCategory>,
+        size: (i32, i32),
+        image: Option<gtk4::gdk::Paintable>,
+    }
+    let mut old_icons = Vec::new();
+    let mut old_stack_pos: HashMap<StackCategory, (f64, f64)> = HashMap::new();
+    let mut child = fixed.first_child();
+    while let Some(w) = child {
+        child = w.next_sibling();
+        if w.has_css_class("desktop-rubberband") || !w.is_visible() {
+            continue;
+        }
+        let Some(key) = desktop_morph_key(&w) else {
+            continue;
+        };
+        let pos = desktop_widget_pos(fixed, &w);
+        if let Some(cat) = desktop_stack_category(&w) {
+            old_stack_pos.insert(cat, pos);
+        }
+        let image = w
+            .is_mapped()
+            .then(|| gtk4::WidgetPaintable::new(Some(&w)).current_image());
+        old_icons.push(OldIcon {
+            key,
+            pos,
+            cat: desktop_item_category(&w),
+            size: (w.width(), w.height()),
+            image,
+        });
+    }
+
+    refresh();
+
+    if fixed.root().is_none() || !fixed.is_mapped() {
+        return;
+    }
+
+    // (widget, desde, hasta, opacidad inicial, opacidad final, quitar al terminar)
+    let mut moves: Vec<(gtk4::Widget, (f64, f64), (f64, f64), f64, f64, bool)> = Vec::new();
+    let mut new_keys: HashSet<String> = HashSet::new();
+    let mut new_stack_pos: HashMap<StackCategory, (f64, f64)> = HashMap::new();
+    let old_pos: HashMap<&str, (f64, f64)> =
+        old_icons.iter().map(|o| (o.key.as_str(), o.pos)).collect();
+    let mut child = fixed.first_child();
+    while let Some(w) = child {
+        child = w.next_sibling();
+        if w.has_css_class("desktop-rubberband") {
+            continue;
+        }
+        let Some(key) = desktop_morph_key(&w) else {
+            continue;
+        };
+        let to = desktop_widget_pos(fixed, &w);
+        if let Some(cat) = desktop_stack_category(&w) {
+            new_stack_pos.insert(cat, to);
+        }
+        if let Some(&from) = old_pos.get(key.as_str()) {
+            if (from.0 - to.0).abs() > 0.5 || (from.1 - to.1).abs() > 0.5 {
+                fixed.move_(&w, from.0, from.1);
+                moves.push((w.clone(), from, to, 1.0, 1.0, false));
+            }
+        } else {
+            let from = desktop_item_category(&w)
+                .and_then(|cat| old_stack_pos.get(&cat).copied())
+                .unwrap_or(to);
+            fixed.move_(&w, from.0, from.1);
+            w.set_opacity(0.0);
+            moves.push((w.clone(), from, to, 0.0, 1.0, false));
+        }
+        new_keys.insert(key);
+    }
+    for old in old_icons {
+        if new_keys.contains(&old.key) {
+            continue;
+        }
+        let Some(image) = old.image else {
+            continue;
+        };
+        let to = old
+            .cat
+            .and_then(|cat| new_stack_pos.get(&cat).copied())
+            .unwrap_or(old.pos);
+        let ghost = Picture::for_paintable(&image);
+        ghost.set_can_target(false);
+        ghost.set_size_request(old.size.0.max(1), old.size.1.max(1));
+        ghost.add_css_class("desktop-restack-ghost");
+        fixed.put(&ghost, old.pos.0, old.pos.1);
+        moves.push((ghost.upcast(), old.pos, to, 1.0, 0.0, true));
+    }
+    if moves.is_empty() {
+        return;
+    }
+
+    let fixed_tick = fixed.clone();
+    let start: Rc<Cell<Option<std::time::Instant>>> = Rc::new(Cell::new(None));
+    fixed.add_tick_callback(move |_, _| {
+        let finish = |moves: &[(gtk4::Widget, (f64, f64), (f64, f64), f64, f64, bool)]| {
+            for (w, _, to, _, op_to, remove) in moves {
+                if w.parent().as_ref() != Some(fixed_tick.upcast_ref()) {
+                    continue;
+                }
+                if *remove {
+                    fixed_tick.remove(w);
+                } else {
+                    fixed_tick.move_(w, to.0, to.1);
+                    w.set_opacity(*op_to);
+                }
+            }
+        };
+        if DESKTOP_RESTACK_GEN.with(|g| g.get()) != anim_gen {
+            return glib::ControlFlow::Break;
+        }
+        let now = std::time::Instant::now();
+        let t0 = *start.get().get_or_insert(now);
+        start.set(Some(t0));
+        let t = (now.duration_since(t0).as_secs_f64() * 1000.0 / DESKTOP_RESTACK_ANIM_MS)
+            .clamp(0.0, 1.0);
+        if t >= 1.0 {
+            finish(&moves);
+            return glib::ControlFlow::Break;
+        }
+        let e = ease_out_cubic(t);
+        for (w, from, to, op_from, op_to, _) in &moves {
+            if w.parent().as_ref() != Some(fixed_tick.upcast_ref()) {
+                continue;
+            }
+            fixed_tick.move_(w, from.0 + (to.0 - from.0) * e, from.1 + (to.1 - from.1) * e);
+            w.set_opacity(op_from + (op_to - op_from) * e);
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
 fn render_single_icon(
     fixed: &Fixed,
     index: usize,
@@ -6059,27 +6348,9 @@ fn render_single_icon(
     let is_video = !path.is_dir()
         && malus_de_common::video_thumb::is_video_file(&path, content_type.as_deref());
 
-    let icon_image = Image::new();
-    let cached_thumb_applied =
-        (is_image || is_video) && request_desktop_icon_thumbnail(&icon_image, &path, metrics.icon_size);
-    if !cached_thumb_applied {
-        match icon.as_ref() {
-            Some(i) => {
-                if !(path.is_dir()
-                    && malus_de_common::folder_icon::apply_tinted_folder_icon_for_path(
-                        &icon_image,
-                        &path,
-                        i,
-                        metrics.icon_size,
-                    ))
-                {
-                    icon_image.set_from_gicon(i);
-                }
-            }
-            None => icon_image.set_icon_name(Some("text-x-generic")),
-        }
-    }
-    icon_image.set_pixel_size(metrics.icon_size);
+    let icon_image =
+        build_desktop_item_image(&path, icon.as_ref(), is_image || is_video, metrics.icon_size);
+    let item_category = item.category;
 
     let label = Label::builder()
         .wrap(true)
@@ -6130,6 +6401,7 @@ fn render_single_icon(
 
     unsafe {
         item_box.set_data("desktop_item_path", path.clone());
+        item_box.set_data("desktop_item_cat", item_category);
     }
     if path
         .file_name()
@@ -7711,12 +7983,17 @@ fn populate_wallpaper_role(
             let popover_c = bg_popover.downgrade();
             let cfg_c2 = current_config.clone();
             let trigger_c = trigger_refresh.clone();
+            let icons_stack = icons.downgrade();
             stacks_btn.connect_clicked(move |_| {
                 let mut c = cfg_c2.borrow_mut();
                 c.use_stacks = !c.use_stacks;
                 let _ = c.save();
                 drop(c);
-                trigger_c();
+                // Los iconos vuelan a su pila (o salen de ella) en lugar de reaparecer de golpe.
+                match icons_stack.upgrade() {
+                    Some(f) => refresh_desktop_icons_morph(&f, || trigger_c()),
+                    None => trigger_c(),
+                }
                 if let Some(pop) = popover_c.upgrade() {
                     pop.popdown();
                 }
