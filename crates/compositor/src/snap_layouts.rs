@@ -28,8 +28,9 @@ use smithay::{
 
 use crate::state::{is_browser_window, is_gnome_window, window_uses_ssd, SnapMode};
 
-/// Retardo de reposo sobre el botón de maximizar antes de abrir el menú (evita parpadeos accidentales).
-pub const HOVER_OPEN_DELAY: Duration = Duration::from_millis(240);
+/// Retardo de reposo sobre el botón de maximizar antes de abrir el menú: un segundo, para que no
+/// aparezca al pasar el cursor de camino a maximizar o cerrar la ventana.
+pub const HOVER_OPEN_DELAY: Duration = Duration::from_millis(1000);
 
 /// Margen de gracia antes de cerrar al salir del botón y del menú flotante.
 pub const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(260);
