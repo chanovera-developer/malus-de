@@ -160,6 +160,8 @@ mod imp {
     use super::*;
 
     type HeightChangedCb = Rc<dyn Fn(i32)>;
+    /// Radio squircle de las esquinas superiores en función del ancho asignado.
+    pub type TopRadiusFn = Box<dyn Fn(f32) -> f32>;
 
     pub struct FrostedHeaderOverlay {
         pub content: RefCell<Option<gtk4::Widget>>,
@@ -178,6 +180,10 @@ mod imp {
         pub on_footer_height: RefCell<Option<HeightChangedCb>>,
         /// Widgets de la cabecera con fondo esmerilado propio: `(widget, radio de esquina)`.
         pub backdrops: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, f32)>>,
+        /// Recorte squircle (`n = 4.2`) opcional de las esquinas superiores de todo el widget.
+        pub top_squircle: RefCell<Option<TopRadiusFn>>,
+        /// Si el recorte squircle redondea también las esquinas inferiores.
+        pub squircle_bottom: Cell<bool>,
     }
 
     impl Default for FrostedHeaderOverlay {
@@ -198,6 +204,8 @@ mod imp {
                 on_header_height: RefCell::new(None),
                 on_footer_height: RefCell::new(None),
                 backdrops: RefCell::new(Vec::new()),
+                top_squircle: RefCell::new(None),
+                squircle_bottom: Cell::new(false),
             }
         }
     }
@@ -494,6 +502,45 @@ mod imp {
             if w <= 1.0 || h <= 1.0 {
                 return;
             }
+            let radius = self
+                .top_squircle
+                .borrow()
+                .as_ref()
+                .map_or(0.0, |f| f(w))
+                .min(w * 0.5)
+                .min(if self.squircle_bottom.get() { h * 0.5 } else { h });
+            if radius <= 0.5 {
+                self.snapshot_layers(snapshot, w, h);
+                return;
+            }
+            // Máscara alfa con las esquinas superiores squircle (las inferiores, sólo si se pide).
+            let bottom = self.squircle_bottom.get();
+            snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
+            let cr = snapshot.append_cairo(&gtk4::graphene::Rect::new(0.0, 0.0, w, h));
+            crate::icon_selection::squircle_path_4corners(
+                &cr,
+                0.0,
+                0.0,
+                f64::from(w),
+                f64::from(h),
+                f64::from(radius),
+                true,
+                true,
+                bottom,
+                bottom,
+            );
+            cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+            let _ = cr.fill();
+            drop(cr);
+            snapshot.pop();
+            self.snapshot_layers(snapshot, w, h);
+            snapshot.pop();
+        }
+    }
+
+    impl FrostedHeaderOverlay {
+        fn snapshot_layers(&self, snapshot: &gtk4::Snapshot, w: f32, h: f32) {
+            let obj = self.obj();
 
             let visible_height = |slot: &RefCell<Option<gtk4::Widget>>| {
                 slot.borrow()
@@ -816,6 +863,21 @@ impl FrostedHeaderOverlay {
             }
         }
         self.queue_resize();
+    }
+
+    /// Recorta todo el widget (contenido, desenfoque, velo y cabecera) con esquinas superiores
+    /// squircle (`n = 4.2`) de radio `radius_for_width(ancho)`, para encajar en superficies
+    /// redondeadas como las burbujas del Dock.
+    pub fn set_top_squircle_radius<F: Fn(f32) -> f32 + 'static>(&self, radius_for_width: F) {
+        *self.imp().top_squircle.borrow_mut() = Some(Box::new(radius_for_width));
+        self.queue_draw();
+    }
+
+    /// Con `enabled`, el recorte de `set_top_squircle_radius` redondea también las esquinas
+    /// inferiores (widget a ras de una superficie redondeada por abajo).
+    pub fn set_bottom_squircle(&self, enabled: bool) {
+        self.imp().squircle_bottom.set(enabled);
+        self.queue_draw();
     }
 
     /// Dibuja filetes de 1 px bajo la cabecera y sobre el pie (separadores estilo Finder) cuando

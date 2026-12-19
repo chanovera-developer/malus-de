@@ -575,15 +575,29 @@ button.popover-menu-item-danger.malus-squircle-menu-item.dock-menu-kbd-selected 
 }
 
 /* Barra superior del árbol de directorios dentro de la burbuja (sin separador ni icono) */
+/* Barra de título e indicadores de la burbuja de carpetas: el velo (degradado lineal de color)
+   lo genera `refresh_stack_veil_css` en `folders.rs` con el tema y la transparencia actuales. */
+
+/* Indicadores ▲/▼ de desplazamiento de la lista (sobre el degradado lineal de desenfoque). */
+.dock-stack-scroll-indicator {
+    color: alpha(@window_fg_color, 0.72);
+}
+
+/* Separador del pie dentro de la lista desplazable (`list_box` ya aporta 9 px laterales). */
+.dock-stack-list-sep.dock-stack-list-sep-inline {
+    margin: 7px 6px;
+}
+
 .dock-stack-tree-bar {
-    padding: 8px 18px 2px 18px;
+    /* La barra va a ras de la burbuja: 5 px más de relleno lateral para no mover el texto. */
+    padding: 7px 19px 2px 19px;
     margin-bottom: 0px;
 }
 
 .dock-stack-tree-back {
-    min-width: 22px;
-    min-height: 22px;
-    padding: 2px 5px;
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0px 4px;
     border-radius: 7px;
     background: transparent;
     color: alpha(@window_fg_color, 0.78);
@@ -597,8 +611,8 @@ button.popover-menu-item-danger.malus-squircle-menu-item.dock-menu-kbd-selected 
 }
 
 .dock-stack-tree-crumb {
-    min-height: 22px;
-    padding: 1px 6px;
+    min-height: 20px;
+    padding: 0px 6px;
     border-radius: 7px;
     background: transparent;
     color: alpha(@window_fg_color, 0.72);
@@ -689,8 +703,12 @@ button.dock-stack-list-item.dock-stack-list-kbd-selected {
     color: #ffffff;
 }
 
-button.dock-stack-list-item:hover label,
-button.dock-stack-list-item.dock-stack-list-kbd-selected label {
+/* Sólo las etiquetas propias de la fila: el submenú «Opciones ›» es hijo del botón y sus
+   etiquetas no deben heredar el blanco del resaltado. */
+button.dock-stack-list-item:hover > label,
+button.dock-stack-list-item:hover > box > label,
+button.dock-stack-list-item.dock-stack-list-kbd-selected > label,
+button.dock-stack-list-item.dock-stack-list-kbd-selected > box > label {
     color: #ffffff;
 }
 

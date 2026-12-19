@@ -2591,6 +2591,35 @@ fn build_tahoe_bubble_path(
     cr.close_path();
 }
 
+/// Relleno Liquid Glass de las burbujas (arriba, abajo) como `(r, g, b, alfa)`: el de la burbuja
+/// de carpetas (`folder_stack`) es algo más translúcido que el del menú contextual.
+pub(crate) fn tahoe_bubble_glass_fill(
+    folder_stack: bool,
+    is_dark: bool,
+    glass_scale: f64,
+) -> [(f64, f64, f64, f64); 2] {
+    use malus_de_common::config::scaled_liquid_glass_alpha;
+    if is_dark {
+        let (base_top, base_bot) = if folder_stack { (0.68, 0.74) } else { (0.76, 0.82) };
+        [
+            (0.19, 0.20, 0.24, scaled_liquid_glass_alpha(base_top, glass_scale, 0.24, 0.94)),
+            (0.13, 0.14, 0.17, scaled_liquid_glass_alpha(base_bot, glass_scale, 0.30, 0.96)),
+        ]
+    } else {
+        let (base_top, base_bot) = if folder_stack { (0.64, 0.56) } else { (0.80, 0.74) };
+        [
+            (0.96, 0.98, 1.0, scaled_liquid_glass_alpha(base_top, glass_scale, 0.24, 0.95)),
+            (0.91, 0.94, 0.98, scaled_liquid_glass_alpha(base_bot, glass_scale, 0.20, 0.93)),
+        ]
+    }
+}
+
+/// Radio de esquina del cuerpo de la burbuja de carpetas para un ancho de cuerpo `bw`.
+pub(crate) fn folder_stack_bubble_radius(bw: f64) -> f64 {
+    let base: f64 = if bw >= 340.0 { 56.0 } else { 22.0 };
+    base.min(bw * 0.5)
+}
+
 fn draw_tahoe_bubble_surface(
     area: &DrawingArea,
     cr: &gtk4::cairo::Context,
@@ -2618,10 +2647,7 @@ fn draw_tahoe_bubble_surface(
     let radius = match kind {
         TahoeBubbleKind::TooltipPill => (bh * 0.5).min(bw * 0.5),
         TahoeBubbleKind::ContextMenu => 22.0_f64.min(bw * 0.5).min(bh * 0.5),
-        TahoeBubbleKind::FolderStack => {
-            let base: f64 = if bw >= 340.0 { 56.0 } else { 22.0 };
-            base.min(bw * 0.5).min(bh * 0.5)
-        }
+        TahoeBubbleKind::FolderStack => folder_stack_bubble_radius(bw).min(bh * 0.5),
     };
     let (tw, th) = match kind {
         TahoeBubbleKind::TooltipPill => (22.0, 8.5),
@@ -2673,32 +2699,10 @@ fn draw_tahoe_bubble_surface(
     // 2. Relleno translúcido Liquid Glass estilo macOS Tahoe
     build_tahoe_bubble_path(cr, bx, by, bw, bh, radius, tail);
     let fill_grad = gtk4::cairo::LinearGradient::new(0.0, by, 0.0, by + bh + 12.0);
-    let is_folder_stack = matches!(kind, TahoeBubbleKind::FolderStack);
-    if is_dark {
-        let (base_top, base_bot) = if is_folder_stack {
-            (0.68, 0.74)
-        } else {
-            (0.76, 0.82)
-        };
-        let top_a =
-            malus_de_common::config::scaled_liquid_glass_alpha(base_top, glass_scale, 0.24, 0.94);
-        let bot_a =
-            malus_de_common::config::scaled_liquid_glass_alpha(base_bot, glass_scale, 0.30, 0.96);
-        fill_grad.add_color_stop_rgba(0.0, 0.19, 0.20, 0.24, top_a);
-        fill_grad.add_color_stop_rgba(1.0, 0.13, 0.14, 0.17, bot_a);
-    } else {
-        let (base_top, base_bot) = if is_folder_stack {
-            (0.64, 0.56)
-        } else {
-            (0.80, 0.74)
-        };
-        let top_a =
-            malus_de_common::config::scaled_liquid_glass_alpha(base_top, glass_scale, 0.24, 0.95);
-        let bot_a =
-            malus_de_common::config::scaled_liquid_glass_alpha(base_bot, glass_scale, 0.20, 0.93);
-        fill_grad.add_color_stop_rgba(0.0, 0.96, 0.98, 1.0, top_a);
-        fill_grad.add_color_stop_rgba(1.0, 0.91, 0.94, 0.98, bot_a);
-    }
+    let [(tr, tg, tb, ta), (br, bg, bb, ba)] =
+        tahoe_bubble_glass_fill(kind == TahoeBubbleKind::FolderStack, is_dark, glass_scale);
+    fill_grad.add_color_stop_rgba(0.0, tr, tg, tb, ta);
+    fill_grad.add_color_stop_rgba(1.0, br, bg, bb, ba);
     let _ = cr.set_source(&fill_grad);
     let _ = cr.fill();
 

@@ -1533,7 +1533,311 @@ struct FanSlotData {
     icon_pb: Option<gdk_pixbuf::Pixbuf>,
 }
 
-fn scroll_widget_into_view(scroll: &ScrolledWindow, target: &gtk4::Widget) {
+/// Separación vertical entre hijos de la burbuja (`spacing` de `bubble_box`).
+const STACK_BUBBLE_SPACING: i32 = 4;
+
+/// Píxeles que el degradado de desenfoque de la barra de título se extiende por debajo de ella.
+const STACK_HEADER_FADE_BELOW: f32 = 18.0;
+
+/// Alto de los indicadores de desplazamiento ▲/▼ de la vista de lista.
+const STACK_SCROLL_INDICATOR_H: i32 = 24;
+
+/// En la vista de lista sin barra de título (carpeta raíz): cuánto baja el degradado por debajo
+/// del indicador ▲ (más corto que con barra de título).
+const STACK_LIST_INDICATOR_FADE_BELOW: f32 = 24.0;
+
+/// Desplazamiento automático al dejar el cursor sobre un indicador: px por paso y paso (ms).
+const STACK_AUTOSCROLL_STEP_PX: f64 = 5.0;
+const STACK_AUTOSCROLL_TICK_MS: u64 = 16;
+
+/// Margen entre el borde del cuerpo de la burbuja y `bubble_box` (`create_popover_surface_with_kind`).
+const STACK_BUBBLE_INSET: i32 = 5;
+
+/// Pone la cabecera de ruta de la burbuja flotando sobre `scroll` con el mismo esmerilado de la
+/// barra lateral de Branches: desenfoque lineal progresivo en GPU más velo lineal del color del
+/// tema, ambos invisibles en reposo y revelados al desplazar el contenido por debajo.
+///
+/// `inner` (hijo de `scroll`) recibe como margen superior la altura de la cabecera, de modo que
+/// en reposo la disposición es idéntica a la de la cabecera apilada encima. Devuelve la altura
+/// que tapa la cabecera, para que la navegación por teclado no deje elementos debajo de ella.
+/// Pone `bubble_box` a ras de los bordes superior y laterales del cuerpo de la burbuja
+/// (`flush = true`) o con el margen interior habitual de `STACK_BUBBLE_INSET` px.
+/// Con `flush`, cada vista compensa ese margen en sus propios hijos (`flush_side_extra`).
+fn set_bubble_box_flush(bubble_box: &GtkBox, flush: bool) {
+    let inset = if flush { 0 } else { STACK_BUBBLE_INSET };
+    let g = crate::POPOVER_SHADOW_GUTTER;
+    bubble_box.set_margin_start(inset + g);
+    bubble_box.set_margin_end(inset + g);
+    bubble_box.set_margin_top(inset + g);
+    // Abajo, el cuerpo termina `POPOVER_BODY_BOTTOM_INSET` (34,5 px) sobre el borde de la superficie.
+    bubble_box.set_margin_bottom(if flush { 35 } else { 40 } + g);
+}
+
+/// Margen lateral que deben añadir los hijos de `bubble_box` cuando está a ras (`flush`).
+fn flush_side_extra(flush: bool) -> i32 {
+    if flush { STACK_BUBBLE_INSET } else { 0 }
+}
+
+/// Tinte del degradado lineal (velo) de las barras esmeriladas de la burbuja de carpetas.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StackVeilTint {
+    /// Vista de lista: sobre el cristal de la burbuja, el velo deja el color del menú contextual.
+    ContextMenu,
+    /// Vista de cuadrícula: el velo usa el mismo color y opacidad que el fondo de la burbuja.
+    Bubble,
+}
+
+thread_local! {
+    static STACK_VEIL_CSS: gtk4::CssProvider = {
+        let provider = gtk4::CssProvider::new();
+        if let Some(display) = gdk::Display::default() {
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+        provider
+    };
+}
+
+/// Regenera los velos de las barras esmeriladas con el tema (claro/oscuro) y la escala de
+/// transparencia actuales, para que coincidan con el relleno real de las burbujas.
+///
+/// Cada velo es un degradado lineal que empieza transparente en el extremo interior de la franja
+/// (abajo en la cabecera, arriba en el pie) y llega al color completo en el borde de la burbuja.
+fn refresh_stack_veil_css() {
+    let is_dark = libadwaita::StyleManager::default().is_dark();
+    let scale = malus_de_common::config::current_liquid_glass_scale();
+    let stack = crate::tahoe_bubble_glass_fill(true, is_dark, scale);
+    let menu = crate::tahoe_bubble_glass_fill(false, is_dark, scale);
+
+    // Alfa que, compuesto sobre el cristal de la burbuja (alfa `under`), da el del menú (`over`).
+    let over_alpha = |under: f64, over: f64| {
+        if 1.0 - under < 1e-3 {
+            0.0
+        } else {
+            (1.0 - (1.0 - over) / (1.0 - under)).clamp(0.0, 1.0)
+        }
+    };
+    let rgba = |(r, g, b, _): (f64, f64, f64, f64), a: f64| {
+        format!(
+            "rgba({}, {}, {}, {:.3})",
+            (r * 255.0).round(),
+            (g * 255.0).round(),
+            (b * 255.0).round(),
+            a
+        )
+    };
+    let rule = |sel: &str, dir: &str, color: String, transparent: String| {
+        format!(
+            ".dock-stack-frosted.{sel} {{ background-image: linear-gradient(to {dir}, {color} 0%, {transparent} 100%); }}\n"
+        )
+    };
+    let mut css = String::new();
+    for (tint_class, top, bot) in [
+        (
+            "dock-stack-veil-menu",
+            (menu[0], over_alpha(stack[0].3, menu[0].3)),
+            (menu[1], over_alpha(stack[1].3, menu[1].3)),
+        ),
+        ("dock-stack-veil-bubble", (stack[0], stack[0].3), (stack[1], stack[1].3)),
+    ] {
+        css.push_str(&rule(
+            &format!("{tint_class} .malus-frosted-header-veil-sidebar"),
+            "bottom",
+            rgba(top.0, top.1),
+            rgba(top.0, 0.0),
+        ));
+        css.push_str(&rule(
+            &format!("{tint_class} .malus-frosted-footer-veil-content"),
+            "top",
+            rgba(bot.0, bot.1),
+            rgba(bot.0, 0.0),
+        ));
+    }
+    STACK_VEIL_CSS.with(|p| p.load_from_string(&css));
+}
+
+/// `reserve_header = false` deja la cabecera flotando sobre el contenido sin apartarlo (indicador
+/// ▲ de desplazamiento, que sólo aparece con contenido por encima). `footer` añade un pie flotante
+/// (indicador ▼) con el mismo degradado en espejo.
+#[allow(clippy::too_many_arguments)]
+fn attach_frosted_tree_header(
+    bubble_box: &GtkBox,
+    scroll: &ScrolledWindow,
+    inner: &gtk4::Widget,
+    header: &GtkBox,
+    reserve_header: bool,
+    footer: Option<&GtkBox>,
+    base_margin_top: i32,
+    base_max_content_height: i32,
+    fade_below: f32,
+    tint: StackVeilTint,
+) -> Rc<Cell<i32>> {
+    use malus_de_common::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
+
+    // La barra de título va pegada al borde superior y a los laterales de la burbuja.
+    set_bubble_box_flush(bubble_box, true);
+
+    // El degradado de desenfoque baja `fade_below` px por debajo de la barra, para que el
+    // contenido ya esté desvanecido al llegar a la altura del nombre de la carpeta. Sin velo de
+    // color, esa franja no se distingue del cristal de la burbuja.
+    let frosted =
+        FrostedHeaderOverlay::new(scroll, header, 20.0, fade_below, FrostedHeaderKind::Sidebar);
+    frosted.set_vexpand(false);
+    frosted.add_css_class("dock-stack-frosted");
+    refresh_stack_veil_css();
+    frosted.add_css_class(match tint {
+        StackVeilTint::ContextMenu => "dock-stack-veil-menu",
+        StackVeilTint::Bubble => "dock-stack-veil-bubble",
+    });
+    // A ras del cuerpo: mismas esquinas superiores squircle que la burbuja.
+    frosted.set_top_squircle_radius(|w| crate::folder_stack_bubble_radius(f64::from(w)) as f32);
+    // A ras también por abajo: mismas esquinas inferiores que la burbuja.
+    frosted.set_bottom_squircle(true);
+    if let Some(footer) = footer {
+        frosted.set_footer(footer);
+    }
+    bubble_box.append(&frosted);
+
+    if !reserve_header {
+        inner.set_margin_top(base_margin_top);
+        scroll.set_max_content_height(base_max_content_height);
+        return Rc::new(Cell::new(STACK_SCROLL_INDICATOR_H));
+    }
+
+    let inset = Rc::new(Cell::new(-1));
+    let apply = {
+        let inset = inset.clone();
+        let inner = inner.clone();
+        let scroll = scroll.clone();
+        move |header_h: i32| {
+            let gap = header_h.max(0) + STACK_BUBBLE_SPACING;
+            if inset.replace(gap) != gap {
+                inner.set_margin_top(base_margin_top + gap);
+                scroll.set_max_content_height(base_max_content_height + gap);
+            }
+        }
+    };
+    // Medida inicial (la burbuja ya está en su ventana) para no saltar de tamaño al abrir.
+    let (_, header_nat, _, _) = header.measure(Orientation::Vertical, -1);
+    apply(header_nat);
+    frosted.connect_header_height_changed(apply);
+    inset
+}
+
+/// Indicador de desplazamiento de la lista (chevron ▲ o ▼ centrado), estilo menús de macOS.
+fn build_scroll_indicator(up: bool) -> GtkBox {
+    let indicator = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .halign(Align::Fill)
+        .height_request(STACK_SCROLL_INDICATOR_H)
+        .css_classes(["dock-stack-scroll-indicator"])
+        .visible(false)
+        .build();
+    let icon = Image::builder()
+        .icon_name(if up { "pan-up-symbolic" } else { "pan-down-symbolic" })
+        .pixel_size(14)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .hexpand(true)
+        .build();
+    indicator.append(&icon);
+    indicator
+}
+
+/// Muestra `up`/`down` sólo cuando hay contenido por encima/debajo de `scroll`, y al dejar el
+/// cursor sobre ellos desplaza la lista de forma continua (como los menús largos de macOS).
+fn bind_scroll_indicators(scroll: &ScrolledWindow, up: Option<&GtkBox>, down: Option<&GtkBox>) {
+    let adj = scroll.vadjustment();
+    let sync = {
+        let up = up.cloned();
+        let down = down.cloned();
+        move |adj: &gtk4::Adjustment| {
+            let above = adj.value() > adj.lower() + 0.5;
+            let below = adj.upper() - adj.value() - adj.page_size() > 0.5;
+            if let Some(up) = &up {
+                if up.is_visible() != above {
+                    up.set_visible(above);
+                }
+            }
+            if let Some(down) = &down {
+                if down.is_visible() != below {
+                    down.set_visible(below);
+                }
+            }
+        }
+    };
+    sync(&adj);
+    let sync = Rc::new(sync);
+    for signal in ["value-changed", "changed"] {
+        let sync = sync.clone();
+        adj.connect_local(signal, false, move |args| {
+            if let Ok(a) = args[0].get::<gtk4::Adjustment>() {
+                sync(&a);
+            }
+            None
+        });
+    }
+
+    for (indicator, dir) in [(up, -1.0_f64), (down, 1.0_f64)] {
+        let Some(indicator) = indicator else { continue };
+        let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let stop = {
+            let timer = timer.clone();
+            move || {
+                if let Some(id) = timer.borrow_mut().take() {
+                    id.remove();
+                }
+            }
+        };
+        let motion = EventControllerMotion::new();
+        {
+            let timer = timer.clone();
+            let scroll_weak = scroll.downgrade();
+            motion.connect_enter(move |_, _, _| {
+                if timer.borrow().is_some() {
+                    return;
+                }
+                let scroll_weak = scroll_weak.clone();
+                let timer_tick = timer.clone();
+                let id = glib::timeout_add_local(
+                    Duration::from_millis(STACK_AUTOSCROLL_TICK_MS),
+                    move || {
+                        let Some(sw) = scroll_weak.upgrade() else {
+                            timer_tick.borrow_mut().take();
+                            return glib::ControlFlow::Break;
+                        };
+                        let a = sw.vadjustment();
+                        let max = (a.upper() - a.page_size()).max(a.lower());
+                        let next = (a.value() + dir * STACK_AUTOSCROLL_STEP_PX).clamp(a.lower(), max);
+                        a.set_value(next);
+                        if next <= a.lower() || next >= max {
+                            timer_tick.borrow_mut().take();
+                            return glib::ControlFlow::Break;
+                        }
+                        glib::ControlFlow::Continue
+                    },
+                );
+                *timer.borrow_mut() = Some(id);
+            });
+        }
+        {
+            let stop = stop.clone();
+            motion.connect_leave(move |_| stop());
+        }
+        indicator.add_controller(motion);
+        indicator.connect_unmap(move |_| stop());
+    }
+}
+
+fn scroll_widget_into_view(
+    scroll: &ScrolledWindow,
+    target: &gtk4::Widget,
+    top_inset: i32,
+    bottom_inset: i32,
+) {
     let Some(content) = scroll.child() else {
         return;
     };
@@ -1545,11 +1849,13 @@ fn scroll_widget_into_view(scroll: &ScrolledWindow, target: &gtk4::Widget) {
     let bottom = f64::from(bounds.y() + bounds.height());
     let cur = vadj.value();
     let page = vadj.page_size();
-    if top < cur + 4.0 {
-        vadj.set_value((top - 6.0).max(vadj.lower()));
-    } else if bottom > cur + page - 4.0 {
+    let inset = f64::from(top_inset.max(0));
+    let inset_b = f64::from(bottom_inset.max(0));
+    if top < cur + inset + 4.0 {
+        vadj.set_value((top - inset - 6.0).max(vadj.lower()));
+    } else if bottom > cur + page - inset_b - 4.0 {
         let max_val = (vadj.upper() - page).max(vadj.lower());
-        vadj.set_value((bottom - page + 6.0).min(max_val));
+        vadj.set_value((bottom - page + inset_b + 6.0).min(max_val));
     }
 }
 
@@ -2051,7 +2357,7 @@ fn build_tahoe_fan_canvas(
 fn populate_stack_bubble_content(
     bubble_box: &GtkBox,
     on_close: Rc<dyn Fn()>,
-    on_open_options: Rc<dyn Fn()>,
+    attach_options_submenu: StackOptionsSubmenuFn,
     root_path: &Path,
     current_path: &Path,
     folder_cfg: &DockFolderConfig,
@@ -2060,6 +2366,8 @@ fn populate_stack_bubble_content(
     while let Some(child) = bubble_box.first_child() {
         bubble_box.remove(&child);
     }
+    // Cada vista decide si la barra de título va a ras del borde superior de la burbuja.
+    set_bubble_box_flush(bubble_box, false);
 
     let es = malus_de_common::is_spanish_locale();
     let is_at_root = current_path == root_path;
@@ -2081,20 +2389,28 @@ fn populate_stack_bubble_content(
 
     let key_handler: crate::StackKeyHandler = match effective_view {
         DockFolderViewAs::List => {
-            bubble_box.set_size_request(316, -1);
-            if !is_at_root {
-                let tree_header =
-                    build_directory_tree_header(root_path, current_path, on_navigate.clone());
-                bubble_box.append(&tree_header);
-            }
+            // En la raíz no hay barra de título: el indicador ▲ hace de cabecera flotante (sólo
+            // visible con contenido por encima) con el mismo degradado lineal. Abajo, el ▼.
+            let up_indicator = is_at_root.then(|| build_scroll_indicator(true));
+            let down_indicator = build_scroll_indicator(false);
+            let (tree_header, fade_below) = if let Some(up) = &up_indicator {
+                (up.clone(), STACK_LIST_INDICATOR_FADE_BELOW)
+            } else {
+                (
+                    build_directory_tree_header(root_path, current_path, on_navigate.clone()),
+                    STACK_HEADER_FADE_BELOW,
+                )
+            };
+            let side = 4 + flush_side_extra(true);
+            // A ras, `bubble_box` ocupa también los márgenes interiores: mismo ancho de burbuja.
+            bubble_box.set_size_request(316 + 2 * flush_side_extra(true), -1);
 
             let list_box = GtkBox::builder()
                 .orientation(Orientation::Vertical)
                 .spacing(1)
-                .margin_top(if is_at_root { 6 } else { 2 })
-                .margin_bottom(2)
-                .margin_start(4)
-                .margin_end(4)
+                .margin_bottom(2 + flush_side_extra(true))
+                .margin_start(side)
+                .margin_end(side)
                 .build();
 
             // (botón, etiqueta para type-ahead, es_en_scroll, es_dir_o_opciones)
@@ -2153,27 +2469,20 @@ fn populate_stack_bubble_content(
                 }
             }
 
-            let scroll = ScrolledWindow::builder()
-                .hscrollbar_policy(PolicyType::Never)
-                .vscrollbar_policy(PolicyType::Automatic)
-                .propagate_natural_height(true)
-                .max_content_height(520)
-                .child(&list_box)
-                .build();
-            bubble_box.append(&scroll);
 
+            // «Opciones» y «Abrir en…» van al final de la lista desplazable (como en macOS). La
+            // lista se abre desplazada hasta abajo: con el Dock debajo, lo primero que se ve junto
+            // al icono es «Abrir en Branches», luego «Opciones ›» y, hacia arriba, los archivos.
             let sep = GtkBox::builder()
-                .css_classes(["dock-stack-list-sep"])
+                .css_classes(["dock-stack-list-sep", "dock-stack-list-sep-inline"])
                 .hexpand(true)
                 .build();
-            bubble_box.append(&sep);
+            list_box.append(&sep);
 
             let footer_box = GtkBox::builder()
                 .orientation(Orientation::Vertical)
                 .spacing(1)
-                .margin_start(4)
-                .margin_end(4)
-                .margin_bottom(4)
+                .margin_bottom(2)
                 .build();
 
             // Fila «Opciones ›» estilo macOS Tahoe
@@ -2199,10 +2508,9 @@ fn populate_stack_bubble_content(
                 .child(&opt_row)
                 .css_classes(["dock-stack-list-item"])
                 .build();
-            opt_btn.connect_clicked(move |_| {
-                on_open_options();
-            });
-            list_items.push((opt_btn.clone(), opt_label_str.to_string(), false, true));
+            // «Opciones ›» abre un submenú lateral (al pasar el cursor o al pulsar), como en macOS.
+            let close_options_submenu = attach_options_submenu(&opt_btn);
+            list_items.push((opt_btn.clone(), opt_label_str.to_string(), true, true));
             footer_box.append(&opt_btn);
 
             let open_lbl = Label::builder()
@@ -2221,9 +2529,56 @@ fn populate_stack_bubble_content(
                 close_open();
                 open_path_with_default_app(&curr_open);
             });
-            list_items.push((open_btn.clone(), open_branches_label.to_string(), false, false));
+            list_items.push((open_btn.clone(), open_branches_label.to_string(), true, false));
             footer_box.append(&open_btn);
-            bubble_box.append(&footer_box);
+            list_box.append(&footer_box);
+
+            // La lista ya incluye el pie (separador + 2 filas, ~75 px): misma altura máxima de
+            // burbuja que con el pie fijo debajo, salvo que no quepa en el monitor. Si la burbuja
+            // fuera más alta que el hueco entre la barra superior y el Dock, el compositor la
+            // recortaría por abajo y el final de la lista («Opciones», «Abrir en Branches») quedaría
+            // oculto aunque la lista esté desplazada hasta el fondo.
+            let header_reserve = if is_at_root { 0 } else { STACK_LIST_HEADER_RESERVE };
+            let list_max_h = stack_bubble_available_body_height(bubble_box)
+                .map_or(520 + 75, |avail| (avail - header_reserve).clamp(160, 520 + 75));
+            let scroll = ScrolledWindow::builder()
+                .hscrollbar_policy(PolicyType::Never)
+                .vscrollbar_policy(PolicyType::Automatic)
+                .propagate_natural_height(true)
+                .max_content_height(list_max_h)
+                .child(&list_box)
+                .build();
+            // Margen superior en reposo igual que antes: en la raíz, 6 px más los 5 px de margen
+            // interior que ya no tiene `bubble_box` a ras; bajo la barra, 2 px.
+            let base_margin_top = if is_at_root { 6 + STACK_BUBBLE_INSET } else { 2 };
+            let top_inset = attach_frosted_tree_header(
+                bubble_box,
+                &scroll,
+                list_box.upcast_ref(),
+                &tree_header,
+                !is_at_root,
+                Some(&down_indicator),
+                base_margin_top,
+                list_max_h,
+                fade_below,
+                StackVeilTint::ContextMenu,
+            );
+            bind_scroll_indicators(&scroll, up_indicator.as_ref(), Some(&down_indicator));
+            let autoscroll_indicators: Vec<&GtkBox> =
+                up_indicator.iter().chain(std::iter::once(&down_indicator)).collect();
+            let scroll_pinned =
+                pin_scroll_to_bottom_until_user_scrolls(&scroll, &autoscroll_indicators);
+
+            // Cerrar el submenú de opciones al pasar el cursor por cualquier otra fila.
+            for (btn, _, _, _) in &list_items {
+                if *btn == opt_btn {
+                    continue;
+                }
+                let close_sub = close_options_submenu.clone();
+                let motion = EventControllerMotion::new();
+                motion.connect_enter(move |_, _, _| close_sub());
+                btn.add_controller(motion);
+            }
 
             let items_rc = Rc::new(list_items);
             let sel_idx = Rc::new(Cell::new(None::<usize>));
@@ -2250,6 +2605,7 @@ fn populate_stack_bubble_content(
                 let sel_s = sel_idx.clone();
                 let scroll_s = scroll;
                 Rc::new(move |next: usize| {
+                    scroll_pinned.set(false);
                     if let Some(prev) = sel_s.get() {
                         if let Some((b, _, _, _)) = items_s.get(prev) {
                             b.remove_css_class("dock-stack-list-kbd-selected");
@@ -2259,7 +2615,12 @@ fn populate_stack_bubble_content(
                         b.add_css_class("dock-stack-list-kbd-selected");
                         sel_s.set(Some(next));
                         if *in_scroll {
-                            scroll_widget_into_view(&scroll_s, b.upcast_ref());
+                            scroll_widget_into_view(
+                                &scroll_s,
+                                b.upcast_ref(),
+                                top_inset.get(),
+                                STACK_SCROLL_INDICATOR_H,
+                            );
                         }
                     }
                 })
@@ -2394,12 +2755,11 @@ fn populate_stack_bubble_content(
         DockFolderViewAs::Grid | DockFolderViewAs::Automatic => {
             let tree_header =
                 build_directory_tree_header(root_path, current_path, on_navigate.clone());
-            bubble_box.append(&tree_header);
 
             let total_tiles = entries.len() + 1;
             let cols = grid_columns_for_count(total_tiles);
             let target_w = (cols as i32) * 106 + 34;
-            bubble_box.set_size_request(target_w, -1);
+            bubble_box.set_size_request(target_w + 2 * flush_side_extra(true), -1);
 
             let flow = FlowBox::builder()
                 .homogeneous(true)
@@ -2409,9 +2769,9 @@ fn populate_stack_bubble_content(
                 .row_spacing(10)
                 .selection_mode(SelectionMode::None)
                 .margin_top(6)
-                .margin_bottom(14)
-                .margin_start(14)
-                .margin_end(14)
+                .margin_bottom(14 + flush_side_extra(true))
+                .margin_start(14 + flush_side_extra(true))
+                .margin_end(14 + flush_side_extra(true))
                 .build();
 
             let mut grid_tiles: Vec<(Button, String)> = Vec::with_capacity(total_tiles);
@@ -2503,7 +2863,18 @@ fn populate_stack_bubble_content(
                 .max_content_height(460)
                 .child(&flow)
                 .build();
-            bubble_box.append(&scroll);
+            let top_inset = attach_frosted_tree_header(
+                bubble_box,
+                &scroll,
+                flow.upcast_ref(),
+                &tree_header,
+                true,
+                None,
+                6,
+                460,
+                STACK_HEADER_FADE_BELOW,
+                StackVeilTint::Bubble,
+            );
 
             let tiles_rc = Rc::new(grid_tiles);
             let sel_idx = Rc::new(Cell::new(None::<usize>));
@@ -2538,7 +2909,7 @@ fn populate_stack_bubble_content(
                     if let Some((b, _)) = tiles_s.get(next) {
                         b.add_css_class("dock-stack-grid-kbd-selected");
                         sel_s.set(Some(next));
-                        scroll_widget_into_view(&scroll_s, b.upcast_ref());
+                        scroll_widget_into_view(&scroll_s, b.upcast_ref(), top_inset.get(), 0);
                     }
                 })
             };
@@ -2675,6 +3046,94 @@ fn populate_stack_bubble_content(
     (effective_view, key_handler)
 }
 
+/// Alto aproximado que añade la barra de ruta (subcarpetas) encima de la lista desplazable.
+const STACK_LIST_HEADER_RESERVE: i32 = 44;
+
+/// Alto máximo del cuerpo de la burbuja de carpeta para que quepa entera en el monitor: entre la
+/// barra superior y el Dock (con el Dock abajo) o la altura útil del monitor (Dock a un lado).
+/// `None` si la burbuja aún no está dentro del Dock o no se conoce el monitor.
+fn stack_bubble_available_body_height(bubble_box: &GtkBox) -> Option<i32> {
+    // Margen libre bajo la barra superior y, con el Dock abajo, entre el borde superior del
+    // botón y el cuerpo de la burbuja (cola y separación).
+    const TOP_GAP: i32 = 10;
+    const DOCK_GAP: i32 = 26;
+    let popover = bubble_box.ancestor(Popover::static_type())?;
+    let anchor = popover.parent()?;
+    let root = anchor.root()?;
+    let root_w = root.upcast_ref::<gtk4::Widget>();
+    let surface = root.native()?.surface()?;
+    let monitor = gdk::Display::default()?.monitor_at_surface(&surface)?;
+    let monitor_h = monitor.geometry().height();
+    let below = if crate::DOCK_CURRENT_POSITION.get() == DockPosition::Bottom {
+        let origin = anchor.compute_point(root_w, &gtk4::graphene::Point::new(0.0, 0.0))?;
+        (root_w.height() - origin.y().round() as i32).max(0) + DOCK_GAP
+    } else {
+        0
+    };
+    Some(monitor_h - malus_de_common::config::TOP_BAR_HEIGHT - TOP_GAP - below)
+}
+
+/// Abre la lista desplazada hasta abajo («Abrir en Branches» y «Opciones ›» junto al Dock) y la
+/// mantiene ahí mientras su altura cambia al maquetarse, al cargar miniaturas o cuando GTK la
+/// desplaza solo (p. ej. para mostrar la fila que recibe el foco al abrir la burbuja). Deja de
+/// forzarla sólo con entrada real del usuario: rueda o panel táctil, la barra de desplazamiento
+/// el desplazamiento automático al pasar por los indicadores ▲/▼ (`autoscroll_indicators`) o la
+/// navegación por teclado (que pone a `false` la celda devuelta).
+fn pin_scroll_to_bottom_until_user_scrolls(
+    scroll: &ScrolledWindow,
+    autoscroll_indicators: &[&GtkBox],
+) -> Rc<Cell<bool>> {
+    let adj = scroll.vadjustment();
+    let pinned = Rc::new(Cell::new(true));
+    let snap = {
+        let pinned = pinned.clone();
+        move |adj: &gtk4::Adjustment| {
+            if !pinned.get() {
+                return;
+            }
+            let bottom = (adj.upper() - adj.page_size()).max(adj.lower());
+            if (adj.value() - bottom).abs() > 0.5 {
+                adj.set_value(bottom);
+            }
+        }
+    };
+    snap(&adj);
+    adj.connect_changed(snap.clone());
+    adj.connect_value_changed(snap);
+
+    let unpin = {
+        let pinned = pinned.clone();
+        move || pinned.set(false)
+    };
+    let wheel = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::BOTH_AXES);
+    wheel.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    {
+        let unpin = unpin.clone();
+        wheel.connect_scroll_begin(move |_| unpin());
+    }
+    {
+        let unpin = unpin.clone();
+        wheel.connect_scroll(move |_, _, dy| {
+            if dy != 0.0 {
+                unpin();
+            }
+            glib::Propagation::Proceed
+        });
+    }
+    scroll.add_controller(wheel);
+    for indicator in autoscroll_indicators {
+        let unpin = unpin.clone();
+        let hover = EventControllerMotion::new();
+        hover.connect_enter(move |_, _, _| unpin());
+        indicator.add_controller(hover);
+    }
+    let bar_press = GestureClick::new();
+    bar_press.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    bar_press.connect_pressed(move |_, _, _, _| unpin());
+    scroll.vscrollbar().add_controller(bar_press);
+    pinned
+}
+
 fn create_context_section_header(title: &str) -> Label {
     Label::builder()
         .label(title)
@@ -2687,28 +3146,172 @@ fn create_context_section_header(title: &str) -> Label {
         .build()
 }
 
-fn build_folder_context_menu(
-    anchor_btn: &Button,
+/// Crea el submenú «Opciones ›» de la vista de lista para la fila dada y devuelve cómo cerrarlo.
+type StackOptionsSubmenuFn = Rc<dyn Fn(&Button) -> Rc<dyn Fn()>>;
+
+/// Submenú lateral Liquid Glass «Opciones ›» de la burbuja de carpeta en vista de lista, con las
+/// mismas secciones que el menú contextual. Se abre al pasar el cursor por `trigger` o al pulsarlo,
+/// a la derecha salvo que no quepa (ver `place_side_submenu`). Elegir una opción
+/// cierra el submenú y la burbuja (`close_stack`) y aplica el cambio.
+fn attach_stack_options_submenu(
+    trigger: &Button,
     folder_cfg: &DockFolderConfig,
     dock_config: &Rc<RefCell<DockConfig>>,
     on_refresh: &Rc<dyn Fn()>,
-) -> (Popover, Rc<Cell<crate::DockPopoverTailAnchor>>) {
-    let es = malus_de_common::is_spanish_locale();
-    let popover = Popover::builder()
+    stack_popover: &Popover,
+    close_stack: Rc<dyn Fn()>,
+) -> Rc<dyn Fn()> {
+    let sub_popover = Popover::builder()
         .css_classes(["malus-popover-menu"])
         .has_arrow(false)
-        .position(gtk4::PositionType::Top)
+        .autohide(false)
+        .position(gtk4::PositionType::Right)
         .build();
-    crate::apply_popover_dock_placement(&popover, crate::DOCK_CURRENT_POSITION.get());
-
-    let menu_box = GtkBox::builder()
+    let sub_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(1)
         .build();
-    menu_box.set_size_request(214, -1);
+    sub_box.set_size_request(214, -1);
 
+    let close_sub: Rc<dyn Fn()> = {
+        let sp = sub_popover.downgrade();
+        Rc::new(move || {
+            if let Some(sp) = sp.upgrade() {
+                if sp.is_visible() {
+                    sp.popdown();
+                }
+            }
+        })
+    };
+    {
+        let close_sub = close_sub.clone();
+        append_folder_view_option_sections(
+            &sub_box,
+            folder_cfg,
+            dock_config,
+            on_refresh,
+            Rc::new(move || {
+                close_sub();
+                close_stack();
+            }),
+        );
+    }
+
+    let sub_surface = create_submenu_surface(&sub_box);
+    sub_popover.set_child(Some(&sub_surface));
+    sub_popover.set_parent(trigger);
+    crate::apply_dock_popover_input_region(&sub_popover, 18, 0);
+    crate::register_dock_submenu_for_trigger(trigger, &sub_popover, &sub_box);
+
+    let open_sub = {
+        let sp = sub_popover.clone();
+        let surf = sub_surface.clone();
+        let trig = trigger.clone();
+        let parent_weak = stack_popover.downgrade();
+        Rc::new(move || {
+            let Some(parent) = parent_weak.upgrade() else {
+                return;
+            };
+            place_side_submenu(&sp, trig.upcast_ref(), &surf, &parent);
+            if !sp.is_visible() {
+                sp.popup();
+                surf.queue_draw();
+            }
+        })
+    };
+    {
+        let open_c = open_sub.clone();
+        trigger.connect_clicked(move |_| open_c());
+        let motion = EventControllerMotion::new();
+        motion.connect_enter(move |_, _, _| open_sub());
+        trigger.add_controller(motion);
+    }
+
+    // Cerrar con la burbuja, y al rehacer su contenido (navegar a otra carpeta).
+    let closed_handler = {
+        let close_sub = close_sub.clone();
+        stack_popover.connect_closed(move |_| close_sub())
+    };
+    {
+        let close_sub = close_sub.clone();
+        trigger.connect_unmap(move |_| close_sub());
+    }
+    {
+        let sp = sub_popover.clone();
+        let stack_weak = stack_popover.downgrade();
+        let handler = RefCell::new(Some(closed_handler));
+        trigger.connect_unrealize(move |_| {
+            if let (Some(stack), Some(id)) = (stack_weak.upgrade(), handler.borrow_mut().take()) {
+                stack.disconnect(id);
+            }
+            sp.unparent();
+        });
+    }
+
+    close_sub
+}
+
+/// Coloca un submenú lateral (`create_submenu_surface`) junto al menú padre (`parent`, el popover
+/// que contiene a `trigger`), separado `SUBMENU_GAP` px de su cuerpo (negativo: solapado) y con su
+/// borde inferior bajo el del padre esa misma distancia de solape: crece hacia arriba y no se mete
+/// bajo el Dock.
+///
+/// Va a la derecha; si no cabe, el compositor lo voltea a la izquierda (`FLIP_X` del
+/// `xdg_positioner`). Por eso la separación va en el rectángulo de anclaje, simétrico respecto
+/// al cuerpo del padre, y no en el desplazamiento X, que el volteo no invierte.
+fn place_side_submenu(sub: &Popover, trigger: &gtk4::Widget, surface: &Overlay, parent: &Popover) {
+    // Margen de sombra del submenú (`create_submenu_surface`): su cuerpo empieza 18 px dentro.
+    const SUB_GUTTER: i32 = 18;
+    // Separación visible entre el cuerpo del padre y el del submenú (negativa: se solapan).
+    const SUBMENU_GAP: i32 = -9;
+
+    let (_, sub_h, _, _) = surface.measure(Orientation::Vertical, -1);
+
+    // Cuerpo del padre en coordenadas de `trigger`: la superficie del popover padre deja
+    // `POPOVER_SHADOW_GUTTER` px a los lados y, abajo, además la franja de la cola.
+    let g = crate::POPOVER_SHADOW_GUTTER;
+    let (body_left, body_right, body_bottom) = parent
+        .child()
+        .and_then(|child| {
+            let origin = trigger.compute_point(&child, &gtk4::graphene::Point::new(0.0, 0.0))?;
+            let ox = origin.x().round() as i32;
+            let oy = origin.y().round() as i32;
+            let bottom_inset = g + crate::POPOVER_BODY_BOTTOM_INSET.round() as i32;
+            Some((g - ox, child.width() - g - ox, child.height() - bottom_inset - oy))
+        })
+        .unwrap_or((0, trigger.width(), trigger.height()));
+
+    // A la derecha la superficie del submenú empieza en el borde derecho del anclaje y, volteado,
+    // acaba en el izquierdo: se recorta el margen de sombra para que el cuerpo quede a
+    // `SUBMENU_GAP` px del padre en ambos casos.
+    let rect_left = body_left - SUBMENU_GAP + SUB_GUTTER;
+    let rect_right = (body_right + SUBMENU_GAP - SUB_GUTTER).max(rect_left + 1);
+    sub.set_pointing_to(Some(&gdk::Rectangle::new(
+        rect_left,
+        body_bottom,
+        rect_right - rect_left,
+        1,
+    )));
+    sub.set_position(gtk4::PositionType::Right);
+    // El popover lateral se centra verticalmente en el anclaje (dentro de la superficie del padre,
+    // como pide `xdg_positioner`): se sube media altura para que el borde inferior de su cuerpo
+    // quede en el del padre, y luego se baja tanto como se solapa hacia dentro, para que el
+    // submenú sobresalga por abajo lo mismo que se mete sobre el padre por el lado.
+    sub.set_offset(0, SUB_GUTTER - sub_h / 2 + (-SUBMENU_GAP).max(0));
+}
+
+/// Añade a `menu_box` las secciones «Ordenar por», «Mostrar como» y «Ver contenido como» de una
+/// carpeta del Dock (menú contextual y submenú «Opciones ›» de la vista de lista).
+/// `on_chosen` cierra el menú o los menús abiertos antes de aplicar la opción.
+fn append_folder_view_option_sections(
+    menu_box: &GtkBox,
+    folder_cfg: &DockFolderConfig,
+    dock_config: &Rc<RefCell<DockConfig>>,
+    on_refresh: &Rc<dyn Fn()>,
+    on_chosen: Rc<dyn Fn()>,
+) {
+    let es = malus_de_common::is_spanish_locale();
     let folder_path_str = folder_cfg.path.clone();
-    let display_name = folder_cfg.display_name();
 
     // 1. Ordenar por
     menu_box.append(&create_context_section_header(if es {
@@ -2754,12 +3357,12 @@ fn build_folder_context_menu(
             None
         };
         let btn = crate::make_dock_menu_button_with_gutter(checked, label, false, true);
-        let p = popover.clone();
+        let chosen = on_chosen.clone();
         let cfg_rc = dock_config.clone();
         let path_c = folder_path_str.clone();
         let rf = on_refresh.clone();
         btn.connect_clicked(move |_| {
-            p.popdown();
+            chosen();
             let mut cfg = cfg_rc.borrow_mut();
             if cfg.update_folder(&path_c, |f| f.sort_by = mode) {
                 let _ = cfg.save();
@@ -2770,7 +3373,7 @@ fn build_folder_context_menu(
         menu_box.append(&btn);
     }
 
-    crate::append_dock_menu_separator(&menu_box);
+    crate::append_dock_menu_separator(menu_box);
 
     // 2. Mostrar como
     menu_box.append(&create_context_section_header(if es {
@@ -2794,12 +3397,12 @@ fn build_folder_context_menu(
             None
         };
         let btn = crate::make_dock_menu_button_with_gutter(checked, label, false, true);
-        let p = popover.clone();
+        let chosen = on_chosen.clone();
         let cfg_rc = dock_config.clone();
         let path_c = folder_path_str.clone();
         let rf = on_refresh.clone();
         btn.connect_clicked(move |_| {
-            p.popdown();
+            chosen();
             let mut cfg = cfg_rc.borrow_mut();
             if cfg.update_folder(&path_c, |f| f.display_as = mode) {
                 let _ = cfg.save();
@@ -2810,7 +3413,7 @@ fn build_folder_context_menu(
         menu_box.append(&btn);
     }
 
-    crate::append_dock_menu_separator(&menu_box);
+    crate::append_dock_menu_separator(menu_box);
 
     // 3. Ver contenido como
     menu_box.append(&create_context_section_header(if es {
@@ -2836,12 +3439,12 @@ fn build_folder_context_menu(
             None
         };
         let btn = crate::make_dock_menu_button_with_gutter(checked, label, false, true);
-        let p = popover.clone();
+        let chosen = on_chosen.clone();
         let cfg_rc = dock_config.clone();
         let path_c = folder_path_str.clone();
         let rf = on_refresh.clone();
         btn.connect_clicked(move |_| {
-            p.popdown();
+            chosen();
             let mut cfg = cfg_rc.borrow_mut();
             if cfg.update_folder(&path_c, |f| f.view_as = mode) {
                 let _ = cfg.save();
@@ -2850,6 +3453,42 @@ fn build_folder_context_menu(
             }
         });
         menu_box.append(&btn);
+    }
+
+}
+
+fn build_folder_context_menu(
+    anchor_btn: &Button,
+    folder_cfg: &DockFolderConfig,
+    dock_config: &Rc<RefCell<DockConfig>>,
+    on_refresh: &Rc<dyn Fn()>,
+) -> (Popover, Rc<Cell<crate::DockPopoverTailAnchor>>) {
+    let es = malus_de_common::is_spanish_locale();
+    let popover = Popover::builder()
+        .css_classes(["malus-popover-menu"])
+        .has_arrow(false)
+        .position(gtk4::PositionType::Top)
+        .build();
+    crate::apply_popover_dock_placement(&popover, crate::DOCK_CURRENT_POSITION.get());
+
+    let menu_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(1)
+        .build();
+    menu_box.set_size_request(214, -1);
+
+    let folder_path_str = folder_cfg.path.clone();
+    let display_name = folder_cfg.display_name();
+
+    {
+        let p = popover.clone();
+        append_folder_view_option_sections(
+            &menu_box,
+            folder_cfg,
+            dock_config,
+            on_refresh,
+            Rc::new(move || p.popdown()),
+        );
     }
 
     crate::append_dock_menu_separator(&menu_box);
@@ -2955,14 +3594,13 @@ fn build_folder_context_menu(
     let open_sub = {
         let sp = sub_popover.clone();
         let surf = sub_surface.clone();
+        let trig = options_btn.clone();
+        let parent_weak = popover.downgrade();
         Rc::new(move || {
-            let side = if crate::DOCK_CURRENT_POSITION.get() == DockPosition::Right {
-                gtk4::PositionType::Left
-            } else {
-                gtk4::PositionType::Right
+            let Some(parent) = parent_weak.upgrade() else {
+                return;
             };
-            sp.set_position(side);
-            sp.set_offset(if side == gtk4::PositionType::Right { -20 } else { 20 }, 0);
+            place_side_submenu(&sp, trig.upcast_ref(), &surf, &parent);
             if !sp.is_visible() {
                 sp.popup();
                 surf.queue_draw();
@@ -3277,6 +3915,11 @@ pub(crate) fn create_folder_dock_item(
         let closing_c = is_closing.clone();
         let dismissed_at_c = closed_by_dismiss_at.clone();
         Rc::new(move || {
+            // info!(
+                // "🫧 [dock-stack] cierre animado pedido: visible={} cerrando={}",
+                // pop_c.is_visible(),
+                // closing_c.get()
+            // );
             if !pop_c.is_visible() || closing_c.get() {
                 return;
             }
@@ -3311,7 +3954,16 @@ pub(crate) fn create_folder_dock_item(
     let root_dir = PathBuf::from(&folder_cfg.path);
     let cfg_for_nav = folder_cfg.clone();
     let is_frameless_fan = Rc::new(Cell::new(false));
-    let open_options_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let attach_options_submenu: StackOptionsSubmenuFn = {
+        let cfg = folder_cfg.clone();
+        let dock_cfg = dock_config.clone();
+        let rf = on_refresh.clone();
+        let stack_p = stack_popover.clone();
+        let close = close_stack_animated.clone();
+        Rc::new(move |trigger: &Button| {
+            attach_stack_options_submenu(trigger, &cfg, &dock_cfg, &rf, &stack_p, close.clone())
+        })
+    };
     let active_stack_key_slot: Rc<RefCell<Option<crate::StackKeyHandler>>> =
         Rc::new(RefCell::new(None));
 
@@ -3341,7 +3993,7 @@ pub(crate) fn create_folder_dock_item(
     let render_dir_slot: Rc<RefCell<Option<Rc<dyn Fn(PathBuf)>>>> = Rc::new(RefCell::new(None));
     {
         let slot_c = render_dir_slot.clone();
-        let opt_slot_c = open_options_slot.clone();
+        let attach_opts_c = attach_options_submenu.clone();
         let key_slot_c = active_stack_key_slot.clone();
         let bubble_c = bubble_box.clone();
         let close_c = close_stack_animated.clone();
@@ -3358,15 +4010,10 @@ pub(crate) fn create_folder_dock_item(
                 .as_ref()
                 .cloned()
                 .unwrap_or_else(|| Rc::new(|_| {}));
-            let opt_cb = opt_slot_c
-                .borrow()
-                .as_ref()
-                .cloned()
-                .unwrap_or_else(|| Rc::new(|| {}));
             let (effective, key_handler) = populate_stack_bubble_content(
                 &bubble_c,
                 close_c.clone(),
-                opt_cb,
+                attach_opts_c.clone(),
                 &root_c,
                 &next_dir,
                 &cfg_c,
@@ -3447,6 +4094,7 @@ pub(crate) fn create_folder_dock_item(
         let gen_close = close_gen.clone();
         let closing_reset = is_closing.clone();
         stack_popover.connect_closed(move |_| {
+            // info!("🫧 [dock-stack] burbuja cerrada (closed)");
             gen_close.set(gen_close.get().wrapping_add(1));
             closing_reset.set(false);
             btn_close.remove_css_class("dock-menu-open");
@@ -3684,7 +4332,6 @@ pub(crate) fn create_folder_dock_item(
             ctx_p.popup();
         })
     };
-    *open_options_slot.borrow_mut() = Some(open_ctx_menu.clone());
     crate::register_dock_context_menu_opener(&btn, open_ctx_menu.clone());
 
     let right_click = GestureClick::new();
