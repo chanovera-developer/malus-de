@@ -4,6 +4,31 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Ajustes: Información del sistema y plantilla de ventana con barra lateral
+
+«Reporte del sistema…» (Ajustes > General > Información) abre una ventana «Información del sistema» al estilo de macOS, con los datos reales del equipo. Se construye con una plantilla nueva de ventana con barra lateral y barra de herramientas que podrán usar las demás apps.
+
+### Cambios Clave
+- **Plantilla `SidebarWindow` ([`sidebar_window.rs`](../crates/common/src/sidebar_window.rs), [`sidebar_window.css`](../crates/common/src/sidebar_window.css))**:
+  - Barra lateral de cristal de Ajustes (212 px, semáforo, buscador esmerilado, filas con icono del color de acento) con los títulos de grupo plegables de Branches. El buscador filtra por nombre o palabras clave y oculta los grupos sin coincidencias.
+  - Barra de herramientas a la derecha: cápsula ‹ › con historial, título, subtítulo, zona libre para los botones de la app (`toolbar_end`) y controles de ventana. El contenido se desplaza por debajo con el desenfoque de `FrostedHeaderOverlay`.
+  - Páginas en un `Stack` (`add_page` les deja el sitio de la barra lateral, la barra de herramientas y el pie) y pie esmerilado opcional (`set_footer`).
+  - Trae su propio CSS con la transparencia, el tinte y el tamaño de barra lateral configurados, así que no depende del CSS de Ajustes.
+  - Ajustes usa sus piezas comunes: `nav_button`, `search_shell` y `SplitBox` (antes `SettingsSplitBox`, con el desenfoque de los paneles que sangran bajo la barra lateral como `set_bleed_check`).
+- **Información del sistema ([`system_report.rs`](../crates/settings/src/system_report.rs))**:
+  - Grupos Hardware, Red y Software, cada uno con su resumen. Hardware: modelo (o placa base si el modelo es de relleno), procesador, núcleos e hilos, memoria instalada, firmware, UEFI y arranque seguro, más alimentación, almacenamiento, audio, Bluetooth, cámara, dispositivos de entrada, Ethernet, gráficos y pantallas, memoria, NVMe, PCI, procesador, SATA, Thunderbolt y USB.
+  - Red: interfaces con IP, MAC y DNS, firewall, volúmenes de red y Wi‑Fi. Software: sistema, kernel, Malus DE, sesión, usuario, SELinux y tiempo encendido, más aplicaciones, herramientas de desarrollo, elementos de arranque, idioma y región, paquetes RPM, módulos del kernel, errores del arranque, tipos de letra y virtualización.
+  - Los datos salen de `/sys`, `/proc` y de herramientas del sistema con un límite de 5 s. Cada sección se recopila en segundo plano la primera vez y queda en caché; Ctrl+R la vuelve a leer. El firewall se lee de systemd y de los archivos de firewalld, porque `firewall-cmd` puede quedarse esperando a polkit.
+  - Textos de 11,5 px, como en macOS. El título muestra el equipo, el subtítulo la sección y el pie la ruta («fedora › Hardware › USB»).
+  - Se abre también con `malus-de-settings --panel system-report`. Sustituye al diálogo anterior.
+
+### Verificación
+- `cargo build --release -p malus-de-settings`: sin advertencias.
+- `cargo test --release`: common 132 y Ajustes 80 passed, con 5 pruebas nuevas de la ventana. Siguen los 2 fallos de GTK conocidos (`gtk_ui_smoke_checks` por el ancho mínimo del panel derecho y `wallpaper_pane_builds_under_gtk_init`).
+- Probado en pantalla: la ventana y su barra lateral.
+
+---
+
 ## [2026-12-18] — Dock: un Dock en cada pantalla secundaria
 
 «Mostrar el Dock en la pantalla secundaria» (en el menú contextual del Dock y en Ajustes > Dock, sincronizados) muestra otro Dock en cada pantalla secundaria. Cada Dock guarda las ventanas que se minimizan en su pantalla y tiene su propia ocultación automática, ampliación y posición.
@@ -28,7 +53,7 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 ### Verificación
 - `cargo build --release` de compositor, dock y settings: sin advertencias.
 - `cargo test --release`: common 129, compositor 153 y dock 44 passed.
-- Probado en pantalla: el Dock secundario aparece y se minimiza correctamente en ambos Docks. Los ajustes propios de cada Dock y la sección de Ajustes quedan pendientes de probar.
+- Probado en pantalla: el Dock secundario aparece, se minimiza correctamente en ambos Docks y cada Dock mantiene sus propios ajustes.
 
 ---
 
