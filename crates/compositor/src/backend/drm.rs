@@ -4332,8 +4332,10 @@ pub fn run_drm() -> Result<()> {
                             window,
                             main_surface.as_ref(),
                         );
-                        // Zoom de apertura/cierre de Quick Look: (fotograma, rectángulo visible).
-                        let ql_zoom = if win_flags.is_full_translucent && !is_transitioning {
+                        // Zoom de apertura/cierre de Quick Look y de aparición del panel
+                        // Abrir/Guardar (solo ellos están en `quicklook_zooms`):
+                        // (fotograma, rectángulo visible).
+                        let ql_zoom = if !is_transitioning {
                             let final_rect = crate::quicklook_zoom::ZRect {
                                 x: loc.x as f64,
                                 y: loc.y as f64,
@@ -6715,7 +6717,8 @@ pub fn run_drm() -> Result<()> {
                                                     out_surface.size,
                                                     *parent_rect,
                                                     r,
-                                                    [0.0, 0.0, 0.0, 0.22],
+                                                    // El tinte aparece a la vez que la hoja.
+                                                    [0.0, 0.0, 0.0, 0.22 * zoom_alpha],
                                                     0.0,
                                                     [0.0; 4],
                                                 );

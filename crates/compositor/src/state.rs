@@ -1084,6 +1084,19 @@ pub fn is_sheet_identifier(lower: &str) -> bool {
     lower.contains("branches.filechooser")
 }
 
+/// Panel Abrir/Guardar: la hoja anclada o el panel suelto (`--fc-standalone`).
+pub fn is_file_chooser_identifier(lower: &str) -> bool {
+    is_sheet_identifier(lower) || lower.contains("branches.panel")
+}
+
+/// Ventana que aparece con el zoom desde su centro (panel Abrir/Guardar y sus diálogos).
+fn is_file_chooser_window(window: &smithay::desktop::Window) -> bool {
+    window
+        .wl_surface()
+        .and_then(|s| app_id_for_surface(&s))
+        .is_some_and(|id| is_file_chooser_identifier(&id.to_lowercase()))
+}
+
 /// Identifica si un `app_id` (en minúsculas) corresponde a una ventana flotante Quick Look / Preview
 /// que requiere desenfoque completo en toda la tarjeta y no el recorte de barra lateral de Branches.
 pub fn is_quicklook_identifier(lower: &str) -> bool {
@@ -7354,23 +7367,28 @@ impl MalusState {
         {
             self.pending_quicklook_open = None;
         }
+        // Quick Look crece desde el icono; el panel Abrir/Guardar (hoja o suelto) y sus
+        // diálogos aparecen con el mismo zoom, desde su centro, como las hojas de macOS.
         let fresh: Vec<_> = self
             .space
             .elements()
-            .filter(|w| is_full_translucent_window(w))
-            .filter(|w| {
+            .filter_map(|w| {
+                let quick_look = is_full_translucent_window(w);
+                (quick_look || is_file_chooser_window(w)).then_some((w, quick_look))
+            })
+            .filter(|(w, _)| {
                 let geo = w.geometry();
                 geo.size.w > 1 && geo.size.h > 1
             })
-            .filter_map(|w| {
+            .filter_map(|(w, quick_look)| {
                 let surface = w.wl_surface()?.into_owned();
                 (!self.quicklook_zooms.contains_key(&surface))
-                    .then(|| (surface, self.window_client_pid(w)))
+                    .then(|| (surface, self.window_client_pid(w), quick_look))
             })
             .collect();
-        for (surface, pid) in fresh {
+        for (surface, pid, quick_look) in fresh {
             let origin = match self.pending_quicklook_open {
-                Some(p) if pid == Some(p.pid) => {
+                Some(p) if quick_look && pid == Some(p.pid) => {
                     self.pending_quicklook_open = None;
                     p.source
                 }
@@ -12957,6 +12975,16 @@ mod tests {
             Some("org.gnome.Ptyxis"),
             Some("Terminal")
         ));
+    }
+
+    #[test]
+    fn file_chooser_windows_get_the_opening_zoom() {
+        assert!(super::is_file_chooser_identifier("dev.malus.branches.filechooser"));
+        assert!(super::is_file_chooser_identifier("dev.malus.branches.panel"));
+        assert!(!super::is_file_chooser_identifier("dev.malus.branches"));
+        assert!(!super::is_file_chooser_identifier("dev.malus.branches.quicklook"));
+        // El panel suelto no es una hoja: no oscurece ni se ancla a otra ventana.
+        assert!(!super::is_sheet_identifier("dev.malus.branches.panel"));
     }
 
     #[test]
