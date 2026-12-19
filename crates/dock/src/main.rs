@@ -1648,8 +1648,7 @@ fn apply_dock_scale_css(cfg: &DockConfig) {
         ),
     };
     let css = format!(
-        ".dock-container {{ border-radius: 0px; }}\n\
-         .dock-items {{ padding: {items_pad}; }}\n\
+        ".dock-items {{ padding: {items_pad}; }}\n\
          .dock-item-box {{ padding: 0px; }}\n\
          .dock-item-btn {{ padding: 0px; border-radius: {btn_radius}px; }}\n\
          .dock-separator-hit {{ {sep_hit_rule} }}\n\
@@ -1677,12 +1676,12 @@ fn apply_dock_background_opacity(opacity: f32) {
     let dock_a = opacity.clamp(0.0, 0.95);
     let css = if malus_de_common::config::load_reduce_transparency() {
         if malus_de_common::config::is_dark_mode_active() {
-            ".dock-container { background-color: @window_bg_color; }".to_string()
+            ".dock-glass-fill { color: @window_bg_color; }".to_string()
         } else {
-            ".dock-container { background-color: rgb(224, 224, 228); }".to_string()
+            ".dock-glass-fill { color: rgb(224, 224, 228); }".to_string()
         }
     } else {
-        format!(".dock-container {{ background-color: alpha(@window_bg_color, {dock_a:.3}); }}")
+        format!(".dock-glass-fill {{ color: alpha(@window_bg_color, {dock_a:.3}); }}")
     };
     DOCK_GLASS_PROVIDER.with(|cell| {
         if let Some(provider) = cell.borrow().as_ref() {
@@ -3604,6 +3603,7 @@ fn start_dock_placeholder_width_animation(
 
 fn draw_dock_edge_highlights(
     context: &gtk4::cairo::Context,
+    fill: gdk::RGBA,
     width: i32,
     height: i32,
     corner_radii: (f64, f64),
@@ -3625,6 +3625,16 @@ fn draw_dock_edge_highlights(
 
     let _ = context.save();
     squircle_path_with_top_bottom_radii(context, 0.0, 0.0, w, h, r_top, r_bot, exponent);
+    // 0. Fondo del cristal, pintado aquí con la silueta squircle exacta (el color viene de la
+    // propiedad CSS `color` de `.dock-glass-fill`). El compositor ya no recorta la superficie:
+    // esa máscara borraba la esquina de los iconos ampliados que sobresalen por encima del Dock.
+    context.set_source_rgba(
+        fill.red() as f64,
+        fill.green() as f64,
+        fill.blue() as f64,
+        fill.alpha() as f64,
+    );
+    let _ = context.fill_preserve();
     let _ = context.clip();
 
     // 1. Velo interior muy sutil en los bordes largos para profundidad de cristal
@@ -4489,15 +4499,17 @@ fn build_dock_ui(app: &Application) {
     let dock_corner_radii = Rc::new(Cell::new((init_r_top as f64, init_r_bot as f64)));
     let dock_refraction_enabled = Rc::new(Cell::new(initial_cfg.effective_refraction_enabled()));
     let highlights = DrawingArea::new();
+    highlights.add_css_class("dock-glass-fill");
     highlights.set_can_target(false);
     highlights.set_hexpand(true);
     highlights.set_vexpand(true);
     {
         let radii_draw = dock_corner_radii.clone();
         let refract_draw = dock_refraction_enabled.clone();
-        highlights.set_draw_func(move |_, context, width, height| {
+        highlights.set_draw_func(move |area, context, width, height| {
             draw_dock_edge_highlights(
                 context,
+                area.color(),
                 width,
                 height,
                 radii_draw.get(),

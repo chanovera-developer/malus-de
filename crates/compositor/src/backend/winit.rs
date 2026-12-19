@@ -2869,28 +2869,13 @@ pub fn run_winit() -> Result<()> {
                                         );
                                     });
                                 }
-                                if let Some(rect) = dock_rect {
-                                    let elem_geo = elem.geometry(Scale::from(1.0));
-                                    if let Some(shader) = window_squircle_shader.as_ref() {
-                                        shader.apply_dock_clip_to_frame_with_radii(
-                                            &mut frame,
-                                            elem_geo.size,
-                                            rect.loc - elem_geo.loc,
-                                            rect.size,
-                                            dock_r_top.round() as i32,
-                                            dock_r_bot.round() as i32,
-                                        );
-                                    }
-                                }
+                                // Sin máscara: el cliente pinta el fondo del Dock ya en squircle.
                                 let _ = draw_render_elements(
                                     &mut frame,
                                     1.0,
                                     std::slice::from_ref(elem),
                                     &[damage],
                                 );
-                                if dock_rect.is_some() {
-                                    frame.clear_tex_program_override();
-                                }
                             }
                         }
                         if !layer_glass_highlights.is_empty() {

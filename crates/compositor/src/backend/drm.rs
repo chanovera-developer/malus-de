@@ -5151,16 +5151,8 @@ pub fn run_drm() -> Result<()> {
                             .find(|(root_id, _)| *elem.id() == *root_id)
                             .map(|(_, rect)| *rect);
                         if let Some(rect) = dock_rect {
-                            let squircle_dock =
-                                crate::window_corners::SquircleSurfaceRenderElement::with_dock_clip(
-                                    elem,
-                                    window_squircle_shader.clone(),
-                                    elem.geometry(smithay::utils::Scale::from(scale)).size,
-                                    smithay::utils::Point::from((0, 0)),
-                                    rect.size,
-                                    (32.0 * scale).round() as i32,
-                                );
-                            tracker_elements.push(MalusDrmElement::WaylandSquircle(squircle_dock));
+                            // Sin máscara: el cliente pinta el fondo del Dock ya en squircle.
+                            tracker_elements.push(MalusDrmElement::Wayland(elem));
 
                             if state.dock_cfg.effective_blur_enabled()
                                 || state.dock_cfg.effective_refraction_enabled()
@@ -7857,33 +7849,15 @@ pub fn run_drm() -> Result<()> {
                                             });
                                         }
                                     }
-                                    if let Some(rect) = dock_rect {
-                                        let elem_geo =
-                                            elem.geometry(smithay::utils::Scale::from(scale));
-                                        if let Some(shader) = window_squircle_shader.as_ref() {
-                                            shader.apply_wayland_element_to_frame_with_radii(
-                                                &mut frame,
-                                                elem,
-                                                elem_geo.size,
-                                                rect.loc - elem_geo.loc,
-                                                rect.size,
-                                                (dock_r_top as f64 * scale).round() as i32,
-                                                (dock_r_bot as f64 * scale).round() as i32,
-                                                malus_de_common::config::DOCK_SQUIRCLE_EXPONENT,
-                                                0.0,
-                                                true,
-                                            );
-                                        }
-                                    }
+                                    // La superficie del Dock no se recorta: el cliente ya pinta su fondo
+                                    // con la silueta squircle, y la máscara borraba la esquina de los
+                                    // iconos ampliados que sobresalen por encima del Dock.
                                     let _ = draw_render_elements(
                                         &mut frame,
                                         scale,
                                         std::slice::from_ref(elem),
                                         damage,
                                     );
-                                    if dock_rect.is_some() {
-                                        frame.clear_tex_program_override();
-                                    }
                                 }
                             }
                             if !layer_glass_highlights.is_empty() {

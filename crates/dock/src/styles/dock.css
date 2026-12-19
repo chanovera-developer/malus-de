@@ -60,12 +60,16 @@ window.malus-dock-window .dock-items:drop(active) {
 }
 
 .dock-container {
-    background-color: alpha(@window_bg_color, 0.42);
-    /* Borde y brillo especular curvos se dibujan en Cairo siguiendo el squircle exacto;
-       el compositor recorta esta superficie con la misma máscara superelíptica. */
+    background: none;
+    /* El fondo, el borde y el brillo especular se dibujan en Cairo siguiendo el squircle exacto
+       (ver `.dock-glass-fill`); el compositor no recorta la superficie del Dock. */
     border: none;
     border-radius: 0;
     overflow: visible;
+}
+
+.dock-glass-fill {
+    color: alpha(@window_bg_color, 0.42);
 }
 
 .dock-items {
