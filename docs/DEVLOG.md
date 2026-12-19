@@ -4,6 +4,36 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — Reporte del sistema con tablas como macOS y panel Abrir/Guardar
+
+Las secciones con listas del Reporte del sistema pasan a una tabla ordenable con un panel de detalle debajo, como en macOS. El panel Abrir/Guardar recuerda sus ajustes de visualización y aparece con una animación.
+
+### Cambios Clave
+- **Tablas de maestro y detalle ([`system_report.rs`](../crates/settings/src/system_report.rs), [`macos-settings.css`](../crates/settings/src/styles/macos-settings.css))**:
+  - Nuevo bloque `MasterDetail`: cabeceras que ordenan al pulsarlas (por bytes, número o texto, con `SortKey`), filas a rayas y un divisor vertical (`Paned`) con el detalle de la fila elegida. El pie muestra la ruta hasta la fila.
+  - Los anchos de columna se miden una vez con Pango en vez de usar `SizeGroup`, que era O(n²) con los 1352 paquetes.
+  - Almacenamiento: volúmenes de `lsblk` con capacidad, libre, escribible, sistema de archivos, punto de montaje y detalle del disco físico.
+  - Red: servicios de `nmcli` con su configuración IPv4/IPv6, DNS, proxies y hardware.
+  - Aplicaciones: nombre, versión, origen (RPM, Flatpak o local), última modificación y clase del ejecutable (ELF).
+  - También Desarrollo, Elementos de arranque, Instalaciones, Módulos del kernel, Registros y Tipos de letra.
+  - `rpm -qf`, `modinfo` y `systemctl show` salen con error si algún elemento falla, pero su salida sirve: se leen con `run_any_status`.
+  - La barra de herramientas ya no tiene los botones atrás/adelante ni el filtro de la barra lateral.
+- **Ventana fantasma al reabrir el Reporte**:
+  - El callback de selección guardaba una copia fuerte de la propia `SidebarWindow` (ciclo de `Rc`). Al cerrarla, GTK la destruía pero no se liberaba, la referencia débil seguía viva y se volvía a «presentar» una ventana muerta que no respondía.
+  - El Reporte se olvida de su ventana al cerrarla, y la plantilla suelta sus callbacks al destruirse la ventana ([`sidebar_window.rs`](../crates/common/src/sidebar_window.rs)).
+- **Panel Abrir/Guardar ([`file_chooser.rs`](../crates/branches/src/file_chooser.rs), [ADR 0016](decisiones/0016-file-chooser-pendiente.md))**:
+  - Recuerda la vista, los ocultos, el orden y el tamaño expandido en `~/.config/malus-de/file-chooser-view.json`.
+  - El menú del fondo funciona en el panel, junto con «Opciones de visualización» (⌘J) y ⌘1…⌘4.
+  - El compositor le aplica el zoom de aparición de Quick Look desde su centro, y el tinte sobre la ventana padre sube a la vez ([`state.rs`](../crates/compositor/src/state.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs)).
+  - Pendiente: la animación de cierre, y el fallo de los cambios de archivos en tiempo real (inotify sí tiene el watch; el panel relee la carpeta al activarse).
+
+### Verificación
+- `cargo build --release` de branches, compositor y settings: sin advertencias.
+- `cargo test --release`: pruebas nuevas en branches (`ajustes_de_visualizacion`), compositor (`file_chooser_windows_get_the_opening_zoom`) y settings (almacenamiento, orden por bytes, nmcli, aplicaciones y versiones), todas passed.
+- Probado en pantalla: las secciones convertidas y reabrir el Reporte del sistema tras cerrarlo.
+
+---
+
 ## [2026-12-18] — Ajustes: Información del sistema y plantilla de ventana con barra lateral
 
 «Reporte del sistema…» (Ajustes > General > Información) abre una ventana «Información del sistema» al estilo de macOS, con los datos reales del equipo. Se construye con una plantilla nueva de ventana con barra lateral y barra de herramientas que podrán usar las demás apps.
