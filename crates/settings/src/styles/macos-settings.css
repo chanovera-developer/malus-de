@@ -2375,3 +2375,79 @@ label.system-report-td {
 label.system-report-td-alt {
     background-color: alpha(@view_fg_color, 0.04);
 }
+
+/* Tabla con detalle (Almacenamiento): a sangre, cabecera con columnas ordenables, franjas
+   alternas de 22 px hasta el final, divisor y el detalle de la fila elegida debajo. */
+.system-report-content.system-report-flush {
+    padding: 0;
+}
+
+.system-report-md-header {
+    border-bottom: 1px solid alpha(@borders, 0.6);
+    padding: 0 0 0 12px;
+}
+
+button.system-report-md-col {
+    min-height: 0;
+    padding: 4px 8px;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    border-right: 1px solid alpha(@borders, 0.45);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+button.system-report-md-col:hover {
+    background-color: alpha(@view_fg_color, 0.04);
+}
+
+label.system-report-md-arrow {
+    font-size: 10px;
+    opacity: 0.7;
+}
+
+list.system-report-md-list {
+    background-color: transparent;
+    background-image: repeating-linear-gradient(
+        to bottom,
+        transparent 0px,
+        transparent 22px,
+        alpha(@view_fg_color, 0.035) 22px,
+        alpha(@view_fg_color, 0.035) 44px
+    );
+}
+
+list.system-report-md-list > row {
+    min-height: 22px;
+    padding: 0 0 0 12px;
+    background: transparent;
+    border-radius: 0;
+}
+
+list.system-report-md-list > row:selected {
+    background-color: alpha(@view_fg_color, 0.10);
+    color: inherit;
+}
+
+list.system-report-md-list:focus-within > row:selected {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+}
+
+label.system-report-md-cell {
+    padding: 0 8px;
+}
+
+.system-report-md > separator {
+    min-height: 9px;
+    background-color: transparent;
+    background-image: radial-gradient(circle, alpha(@view_fg_color, 0.25) 2px, transparent 2.5px);
+    border-top: 1px solid alpha(@borders, 0.5);
+    border-bottom: 1px solid alpha(@borders, 0.5);
+}
+
+.system-report-md-detail {
+    padding-top: 14px;
+}

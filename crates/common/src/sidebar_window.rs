@@ -319,6 +319,14 @@ impl SidebarWindow {
         };
         this.wire_navigation();
         this.wire_search();
+        // Los callbacks suelen capturar la propia SidebarWindow (ciclo de Rc):
+        // al destruirse la ventana se sueltan para que todo se libere.
+        let weak = Rc::downgrade(&this.inner);
+        this.inner.window.connect_destroy(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.on_select.borrow_mut().clear();
+            }
+        });
         this
     }
 
