@@ -4,6 +4,29 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Dock lateral: lista de carpetas completa y sin abanico
+
+Con el Dock a la izquierda o a la derecha, la vista de lista de las carpetas escondía «Opciones ›» y «Abrir en Branches» hasta mover el scroll. El fallo seguía al devolver el Dock abajo, hasta reiniciarlo. Además, el abanico deja de ofrecerse en un Dock lateral.
+
+### Cambios Clave
+- **Lista al fondo de verdad ([`folders.rs`](../crates/dock/src/folders.rs))**:
+  - Con trazas temporales se descartaron el tamaño y el compositor: la burbuja recibía 390×694 sin ajustes, cada capa tenía su altura natural y el desplazamiento ya marcaba el fondo (1915 de 1915). En pantalla, sin embargo, la lista se veía unos 80 px más arriba, justo la altura del pie.
+  - Causa: `pin_scroll_to_bottom_until_user_scrolls` movía el valor dentro del `changed` del ajuste, en plena maquetación del viewport. GTK aceptaba el valor nuevo pero seguía dibujando el contenido en su sitio anterior.
+  - Ahora el salto se hace en un idle justo después de maquetar, con `queue_allocate` del contenido y `queue_draw`. Se repite al mostrarse la lista (`connect_map`).
+- **Sin abanico en el Dock lateral ([`folders.rs`](../crates/dock/src/folders.rs))**:
+  - `resolve_effective_view` convierte «Abanico» y «Automático» en cuadrícula si el Dock no está abajo.
+  - El menú «Ver contenido como» se construye una sola vez. Por eso, al mostrarse, oculta «Abanico» según la posición actual del Dock y marca la vista que se usará de verdad.
+- **Margen de las burbujas del Dock en el compositor ([`state.rs`](../crates/compositor/src/state.rs))**:
+  - Los 64 px que una burbuja puede salir por debajo del monitor solo se permiten con el Dock abajo, donde la cola se solapa con él. Con el Dock a un lado quedan en 24 px, solo para la sombra.
+  - No era la causa de este fallo, pero evita que el final de una burbuja larga quede fuera de la pantalla.
+
+### Verificación
+- `cargo build --release -p malus-de-dock -p malus-de-compositor`: compilación limpia sin advertencias.
+- `cargo test --release -p malus-de-dock`: **44 passed**.
+- Probado en pantalla con el Dock a la izquierda, a la derecha y de vuelta abajo: «Opciones ›» y «Abrir en Branches» se ven al abrir.
+
+---
+
 ## [2026-12-18] — Dock: cristal con borde plegado, esmerilado y bruma como en macOS Tahoe
 
 El cristal del Dock se recalibra con capturas de macOS Tahoe sobre el mismo fondo y con una ventana justo encima. Deja de parecer una lupa que amplía hacia dentro y se acerca al cristal esmerilado y lechoso de macOS.
