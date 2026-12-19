@@ -4,6 +4,42 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Barra de menús: menú contextual y barras en las pantallas secundarias
+
+La barra de menús tiene un menú contextual (clic secundario en una zona libre) y puede mostrarse también en las pantallas secundarias, cada una con sus propios ajustes. El menú global solo aparece en la barra de la pantalla principal.
+
+### Cambios Clave
+- **Menú contextual ([`main.rs`](../crates/top-bar/src/main.rs))**:
+  - «Configuración de la barra de menús…» abre Ajustes en esa sección (`spawn_settings_panel("menubar")`).
+  - «Ocultar automáticamente la barra de menús ›» abre al pasar el cursor un submenú con las cuatro opciones de Ajustes, marcando la activa. El submenú cuelga de su fila, dentro del menú, para que GTK no tome sus clics como clics fuera.
+  - «Mostrar fondo de la barra de menús» y «Mostrar en la pantalla secundaria» se marcan o desmarcan con un clic.
+  - La ocultación y el fondo se aplican solo a la barra donde se abrió el menú. Como en Ajustes, un modo que oculta la barra le activa el fondo.
+- **Una barra por pantalla ([`main.rs`](../crates/top-bar/src/main.rs), [`bar_registry.rs`](../crates/top-bar/src/ui/bar_registry.rs))**:
+  - `build_ui` se divide en la parte global (menú global, D-Bus, IPC) y `build_bar`, que construye cada barra. Las secundarias llevan todo menos el menú global.
+  - `sync_secondary_bars` crea y quita las barras secundarias al cambiar la opción, al conectar o desconectar pantallas y al cambiar la pantalla principal.
+  - Cada barra aplica su propio modo de ocultación y su fondo con la clase `topbar-has-bg` de su ventana; el CSS tintado ya no es global.
+  - Reloj, perfil de energía, mosaico, indicador de grabación, logotipo del menú del sistema y bandeja admiten varias instancias. `bar_registry` guarda los refrescos de cada barra y los suelta al quitarla. El refresco de 15 s de los extras se para cuando su barra desaparece.
+- **Centro de Control ([`control_center.rs`](../crates/top-bar/src/ui/control_center.rs))**: sigue siendo un solo panel. Se abre en la pantalla de la barra cuyo botón se pulsa y se coloca bajo esa barra según su modo de ocultación. Los botones de todas las barras quedan sincronizados.
+- **Configuración ([`config.rs`](../crates/common/src/config.rs))**: `MenuBarConfig` añade `show_on_secondary_displays` y `secondary_bars`, con la ocultación, el fondo y el nombre de cada pantalla. La clave es fabricante y modelo (`menubar_display_key`), así que los ajustes siguen valiendo aunque la pantalla cambie de puerto.
+- **Ajustes ([`menubar_pane.rs`](../crates/settings/src/menubar_pane.rs))**:
+  - Interruptor «Mostrar en la pantalla secundaria» bajo «Ocultar y mostrar la barra de menús automáticamente».
+  - Una sección «Barra de menús en *pantalla*» por cada pantalla secundaria conectada, con su ocultación y su fondo.
+  - El panel sigue los cambios de `menubar.toml`, para reflejar lo que se cambia desde la barra y no sobrescribirlo al guardar.
+- **Compositor ([`state.rs`](../crates/compositor/src/state.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs))**: las barras secundarias usan la capa `malus-top-bar-secondary`. `is_top_bar_namespace` les da el mismo trato que a la principal (foco, popups, cierre de paneles), pero no se reubican en la pantalla principal.
+
+### Verificación
+- `cargo build --release` de top-bar, settings y compositor: sin advertencias.
+- `cargo test --release`: common 131, compositor 153 y top-bar 45 passed. Ajustes: 75 passed y 2 fallos de GTK que no tocan estos cambios (`gtk_ui_smoke_checks` por el ancho mínimo del panel derecho y `wallpaper_pane_builds_under_gtk_init`).
+- Pendiente de probar en pantalla.
+
+---
+
+## [2026-12-18] — Ventanas: retardo de 1 s del globo de distribuciones
+
+El globo de distribuciones que aparece al dejar el cursor sobre el botón de maximizar espera ahora 1 s en vez de 240 ms (`HOVER_OPEN_DELAY` en [`snap_layouts.rs`](../crates/compositor/src/snap_layouts.rs)), para que no salga al pasar de camino a otra parte.
+
+---
+
 ## [2026-12-18] — Branches: submenús de los menús contextuales al pasar el cursor
 
 Los submenús de los menús contextuales de Branches se abren al pasar el cursor por su fila, como ya hacen los del escritorio y los de macOS.
