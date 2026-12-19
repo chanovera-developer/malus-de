@@ -5133,7 +5133,7 @@ fn popup_desktop_menu_safely(popover: &Popover, pointing_rect: gtk4::gdk::Rectan
 }
 
 fn attach_desktop_cascading_submenu(
-    parent_overlay: &Overlay,
+    _parent_overlay: &Overlay,
     parent_popover: &Popover,
     trigger_btn: &Button,
     submenu_content: &GtkBox,
@@ -5154,41 +5154,87 @@ fn attach_desktop_cascading_submenu(
     sub_pop.set_vexpand(false);
     sub_pop.set_valign(Align::Start);
     sub_pop.set_child(Some(submenu_content));
-    sub_pop.set_parent(parent_overlay);
+    // El submenú cuelga del botón que lo abre, dentro del menú principal (como en Branches). Si
+    // colgara del escritorio, GTK tomaría la pulsación sobre el submenú como un clic fuera del
+    // menú principal (que tiene `autohide`): lo cerraría, y el submenú con él, antes de que el
+    // botón recibiera el clic, y la opción elegida no se aplicaría nunca.
+    sub_pop.set_parent(trigger_btn);
     register_wallpaper_popover(&sub_pop);
 
     all_submenus.borrow_mut().push(sub_pop.downgrade());
 
-    let sub_w = sub_pop.downgrade();
-    let btn_w = trigger_btn.downgrade();
-    let overlay_w = parent_overlay.downgrade();
-    let subs = all_submenus.clone();
-    trigger_btn.connect_clicked(move |_| {
-        let (Some(sp), Some(b), Some(overlay)) =
-            (sub_w.upgrade(), btn_w.upgrade(), overlay_w.upgrade())
-        else {
-            return;
-        };
-        for other_w in subs.borrow().iter() {
-            if let Some(other) = other_w.upgrade() {
-                if other != sp && other.is_visible() {
-                    other.popdown();
+    let open_sub: Rc<dyn Fn()> = {
+        let sub_w = sub_pop.downgrade();
+        let btn_w = trigger_btn.downgrade();
+        let subs = all_submenus.clone();
+        Rc::new(move || {
+            let (Some(sp), Some(b)) = (sub_w.upgrade(), btn_w.upgrade()) else {
+                return;
+            };
+            for other_w in subs.borrow().iter() {
+                if let Some(other) = other_w.upgrade() {
+                    if other != sp && other.is_visible() {
+                        other.popdown();
+                    }
                 }
             }
-        }
-        if let Some(bounds) = b.compute_bounds(&overlay) {
-            let rect = gtk4::gdk::Rectangle::new(
-                bounds.x().round() as i32,
-                bounds.y().round() as i32,
-                bounds.width().round().max(1.0) as i32,
-                bounds.height().round().max(1.0) as i32,
-            );
-            sp.set_pointing_to(Some(&rect));
-        }
-        if !sp.is_visible() {
+            if sp.is_visible() {
+                return;
+            }
+            sp.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(
+                0,
+                0,
+                b.width().max(1),
+                b.height().max(1),
+            )));
             sp.popup();
-        }
-    });
+        })
+    };
+    {
+        let open_sub = open_sub.clone();
+        trigger_btn.connect_clicked(move |_| open_sub());
+    }
+    // Como en macOS, el submenú se abre al pasar el cursor por su fila, sin hacer clic.
+    {
+        let hover = gtk4::EventControllerMotion::new();
+        hover.connect_enter(move |_, _, _| open_sub());
+        trigger_btn.add_controller(hover);
+    }
+    // Y se cierra al pasar por cualquier otra fila del menú principal. Las filas se recorren al
+    // mostrar el menú, cuando ya están todas (algunas se añaden después de esta llamada).
+    {
+        let hooked = Cell::new(false);
+        let sub_w = sub_pop.downgrade();
+        let btn_w = trigger_btn.downgrade();
+        parent_popover.connect_map(move |_| {
+            if hooked.replace(true) {
+                return;
+            }
+            let Some(trigger) = btn_w.upgrade() else {
+                return;
+            };
+            let Some(menu) = trigger.parent() else {
+                return;
+            };
+            let mut child = menu.first_child();
+            while let Some(row) = child {
+                child = row.next_sibling();
+                if row == *trigger.upcast_ref::<gtk4::Widget>() {
+                    continue;
+                }
+                let sub_w = sub_w.clone();
+                let leave_to_row = gtk4::EventControllerMotion::new();
+                leave_to_row.connect_enter(move |_, _, _| {
+                    if let Some(sp) = sub_w.upgrade() {
+                        if sp.is_visible() {
+                            sp.popdown();
+                        }
+                    }
+                });
+                row.add_controller(leave_to_row);
+            }
+        });
+    }
 
     let sub_close = sub_pop.downgrade();
     parent_popover.connect_closed(move |_| {
@@ -5200,7 +5246,7 @@ fn attach_desktop_cascading_submenu(
     });
 
     let sub_unroot = sub_pop.downgrade();
-    parent_overlay.connect_unrealize(move |_| {
+    trigger_btn.connect_destroy(move |_| {
         if let Some(sp) = sub_unroot.upgrade() {
             if sp.is_visible() {
                 sp.popdown();

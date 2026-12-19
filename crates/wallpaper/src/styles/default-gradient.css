@@ -510,3 +510,20 @@ popover.desktop-popover-menu scale:not(.vertical):disabled,
 scale:not(.vertical):disabled {
     opacity: 0.48;
 }
+
+/* Submenús en cascada («Ordenar por ›», «Alinear por ›»…): cuelgan del botón que los abre, así
+   que las reglas de `.desktop-context-btn:hover label` del botón padre los alcanzaban y dejaban
+   todo su texto en blanco sobre el cristal claro. Se restaura el color del tema y solo la fila
+   del submenú bajo el cursor (o pulsada) queda en blanco. */
+.desktop-context-btn > popover.desktop-popover-menu.light-popover,
+.desktop-context-btn > popover.desktop-popover-menu.light-popover label.menu-light-text,
+.desktop-context-btn > popover.desktop-popover-menu.light-popover image {
+    color: #1d1d1f;
+}
+
+.desktop-context-btn > popover.desktop-popover-menu .desktop-context-btn:hover label,
+.desktop-context-btn > popover.desktop-popover-menu .desktop-context-btn:hover image,
+.desktop-context-btn > popover.desktop-popover-menu .desktop-context-btn:active label,
+.desktop-context-btn > popover.desktop-popover-menu .desktop-context-btn:active image {
+    color: #ffffff;
+}
