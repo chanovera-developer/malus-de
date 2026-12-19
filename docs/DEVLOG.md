@@ -4,6 +4,28 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Dock: hueco animado al arrastrar iconos, como en macOS
+
+Al arrastrar un icono sobre el Dock, el cuadrado de borde discontinuo pasa a ser un hueco vacío que se abre con animación. Además, el espacio de un icono anclado se cierra al sacarlo del Dock y se vuelve a abrir si lo regresas.
+
+### Cambios Clave
+- **Hueco de soltar ([`main.rs`](../crates/dock/src/main.rs), [`dock.css`](../crates/dock/src/styles/dock.css))**:
+  - El cuadrado quedaba unos píxeles más bajo que el icono, porque no respetaba la franja del indicador. Ahora `create_drop_placeholder` crea un hueco que no dibuja nada y solo aparta a los vecinos, así que ya no hay nada que alinear.
+  - `animate_drop_gap` anima el ancho del hueco (o el alto, con el Dock vertical) en 220 ms, con una curva de salida cúbica.
+  - Al cambiar de posición, el hueco anterior se cierra mientras el nuevo se abre, y los iconos se deslizan en lugar de saltar. Al sacar el icono, el hueco se cierra animado. Al soltar se quita sin animación, porque el icono ocupa su sitio.
+  - Mientras se cierra, un hueco lleva `dock-drop-gap-closing` y no cuenta en `compute_pinned_insert_index`, `insert_or_reorder_box_child`, `reorder_box_child_to_index` ni en el inicio del arrastre.
+  - Vale para apps y carpetas, y también para los arrastres desde el escritorio (`PreviewDockDropGap`).
+- **Icono anclado arrastrado fuera ([`main.rs`](../crates/dock/src/main.rs))**:
+  - `collapse_dragged_dock_item` oculta el icono y deja en su lugar un hueco de su mismo tamaño, que se cierra animado.
+  - `reopen_dragged_dock_item` coloca el icono bajo el cursor y abre allí un hueco. Al terminar, el icono, aún transparente, vuelve a ocupar su ranura. Si sales y entras rápido, el hueco a medio abrir se cierra desde donde está.
+
+### Verificación
+- `cargo build --release -p malus-de-dock`: compilación limpia sin advertencias.
+- `cargo test --release -p malus-de-dock`: **44 passed**.
+- Falta probarlo en pantalla. Dos puntos a vigilar: el salto de 2 px que mete el `spacing` del contenedor al crear o quitar el hueco, y un posible desvío de media posición al volver a entrar, porque el Dock se vuelve a centrar al estrecharse.
+
+---
+
 ## [2026-12-18] — Burbuja de carpetas del Dock: barras esmeriladas, lista desde abajo, submenú «Opciones ›» y cierre animado fiable
 
 La burbuja de carpetas del Dock gana barras esmeriladas como las de Branches. Además, la vista de lista se abre por el final («Abrir en Branches» y «Opciones ›» junto al Dock), como en macOS. También se arreglan el submenú «Opciones ›» y un cierre sin animación al hacer clic fuera.
