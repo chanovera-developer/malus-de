@@ -789,6 +789,12 @@ fn matches_app_target(target_lower: &str, app_id: Option<&str>, title: Option<&s
 pub const PRIMARY_SHELL_LAYER_NAMESPACES: &[&str] =
     &["malus-top-bar", "malus-dock", "malus-app-switcher"];
 
+/// Barras de menús: la principal (`malus-top-bar`, siempre en la pantalla principal) y las de
+/// las pantallas secundarias (`malus-top-bar-secondary`, cada una en la suya).
+pub fn is_top_bar_namespace(namespace: &str) -> bool {
+    matches!(namespace, "malus-top-bar" | "malus-top-bar-secondary")
+}
+
 pub fn is_primary_shell_layer_namespace(namespace: &str) -> bool {
     PRIMARY_SHELL_LAYER_NAMESPACES.contains(&namespace)
 }
@@ -3190,7 +3196,7 @@ impl MalusState {
         clicked_popup_parent_ns: Option<&str>,
     ) -> (bool, bool) {
         let effective_ns = clicked_layer_ns.or(clicked_popup_parent_ns);
-        if effective_ns == Some("malus-top-bar") {
+        if effective_ns.is_some_and(is_top_bar_namespace) {
             return (false, false);
         }
         let hide_cc = !matches!(
@@ -8781,7 +8787,7 @@ impl MalusState {
                 under_layer.is_some_and(|layer| {
                     layer_map.layer_geometry(layer).is_some_and(|geo| {
                         let local_point = output_local_point - geo.loc.to_f64();
-                        if layer.namespace() == "malus-top-bar"
+                        if is_top_bar_namespace(&layer.namespace())
                             && local_point.y >= (geo.size.h as f64).max(36.0)
                         {
                             false
@@ -11465,7 +11471,7 @@ impl WlrLayerShellHandler for MalusState {
             }
             self.session_locked_flag.store(true, Ordering::SeqCst);
         }
-        if namespace == "malus-top-bar" {
+        if is_top_bar_namespace(&namespace) {
             surface.with_pending_state(|state| {
                 state.size = None;
             });
@@ -11484,7 +11490,7 @@ impl WlrLayerShellHandler for MalusState {
                 });
             });
             let is_malus_lock = namespace == "malus-lock";
-            let is_top_bar = namespace == "malus-top-bar";
+            let is_top_bar = is_top_bar_namespace(&namespace);
             let is_dock = namespace == "malus-dock";
             let desktop_surface = smithay::desktop::LayerSurface::new(surface, namespace);
             if is_dock && self.dock_cfg.auto_hide {
@@ -11844,7 +11850,7 @@ pub(crate) fn should_auto_focus_overlay_layer(
     }
     match keyboard_interactivity {
         KeyboardInteractivity::Exclusive => true,
-        KeyboardInteractivity::OnDemand => is_initial_map && namespace != "malus-top-bar",
+        KeyboardInteractivity::OnDemand => is_initial_map && !is_top_bar_namespace(namespace),
         KeyboardInteractivity::None => false,
     }
 }

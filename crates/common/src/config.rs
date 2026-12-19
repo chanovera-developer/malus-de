@@ -2932,6 +2932,84 @@ pub struct MenuBarConfig {
     pub dark_mode: bool,
     #[serde(default)]
     pub desktop_finder: bool,
+    /// Mostrar también una barra de menús (sin menú global) en las pantallas secundarias.
+    #[serde(default)]
+    pub show_on_secondary_displays: bool,
+    /// Ajustes propios de la barra de cada pantalla secundaria, por identidad de pantalla
+    /// (ver [`menubar_display_key`]). La barra principal usa los campos de arriba.
+    /// Debe ir al final: TOML exige los valores simples antes que las tablas.
+    #[serde(default)]
+    pub secondary_bars: std::collections::BTreeMap<String, SecondaryMenuBarConfig>,
+}
+
+/// Ajustes de la barra de menús de una pantalla secundaria.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecondaryMenuBarConfig {
+    /// Nombre legible de la pantalla (para Ajustes cuando no está conectada).
+    pub name: String,
+    /// Mismo significado que [`MenuBarConfig::auto_hide_mode`].
+    pub auto_hide_mode: u8,
+    pub show_background: bool,
+}
+
+impl Default for SecondaryMenuBarConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            auto_hide_mode: 0,
+            show_background: false,
+        }
+    }
+}
+
+/// Identidad estable de una pantalla para recordar los ajustes de su barra de menús:
+/// fabricante y modelo (sobrevive a cambiar de puerto); si no se conocen, el conector.
+pub fn menubar_display_key(manufacturer: Option<&str>, model: Option<&str>, connector: Option<&str>) -> String {
+    let clean = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    match (clean(manufacturer), clean(model)) {
+        (Some(a), Some(b)) => format!("{a} {b}"),
+        (None, Some(b)) => b,
+        (Some(a), None) => match clean(connector) {
+            Some(c) => format!("{a} {c}"),
+            None => a,
+        },
+        (None, None) => clean(connector).unwrap_or_else(|| "pantalla".to_string()),
+    }
+}
+
+impl MenuBarConfig {
+    /// Ajustes de la barra de la pantalla secundaria `key` (por defecto, los de la principal).
+    pub fn secondary_bar(&self, key: &str) -> SecondaryMenuBarConfig {
+        self.secondary_bars.get(key).cloned().unwrap_or_else(|| SecondaryMenuBarConfig {
+            name: String::new(),
+            auto_hide_mode: self.auto_hide_mode,
+            show_background: self.show_background,
+        })
+    }
+
+    /// Modo de ocultación de la barra `key` (`None` = la principal).
+    pub fn auto_hide_for(&self, key: Option<&str>) -> u8 {
+        match key {
+            None => self.auto_hide_mode,
+            Some(k) => self.secondary_bar(k).auto_hide_mode,
+        }
+    }
+
+    /// Cambia el modo de ocultación de la barra `key` (`None` = la principal).
+    pub fn set_auto_hide_for(&mut self, key: Option<&str>, mode: u8, name: &str) {
+        match key {
+            None => self.auto_hide_mode = mode,
+            Some(k) => {
+                let mut bar = self.secondary_bar(k);
+                bar.auto_hide_mode = mode;
+                if !name.is_empty() {
+                    bar.name = name.to_string();
+                }
+                self.secondary_bars.insert(k.to_string(), bar);
+            }
+        }
+    }
 }
 
 impl Default for MenuBarConfig {
@@ -2976,6 +3054,8 @@ impl Default for MenuBarConfig {
             window_tiling: true,
             dark_mode: false,
             desktop_finder: false,
+            show_on_secondary_displays: false,
+            secondary_bars: std::collections::BTreeMap::new(),
         }
     }
 }

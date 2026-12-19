@@ -6,11 +6,11 @@ use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 thread_local! {
-    static CLOCK_LABEL: RefCell<Option<glib::WeakRef<Label>>> = const { RefCell::new(None) };
+    /// Relojes de todas las barras de menús (una por pantalla).
+    static CLOCK_LABELS: RefCell<Vec<glib::WeakRef<Label>>> = const { RefCell::new(Vec::new()) };
     static BLINK_STATE: Cell<bool> = const { Cell::new(true) };
     static CACHED_MENUBAR_CFG: RefCell<Option<malus_de_common::config::MenuBarConfig>> = const { RefCell::new(None) };
     static CLOCK_TIMER_ID: RefCell<Option<glib::SourceId>> = const { RefCell::new(None) };
-    static LAST_CLOCK_TEXT: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn cached_menubar_config() -> malus_de_common::config::MenuBarConfig {
@@ -47,15 +47,7 @@ fn schedule_next_clock_tick() {
             let _ = cell.borrow_mut().take();
         });
         BLINK_STATE.with(|b| b.set(!b.get()));
-        let still_alive = CLOCK_LABEL.with(|cell| {
-            if let Some(lbl) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
-                update_clock(&lbl);
-                true
-            } else {
-                false
-            }
-        });
-        if still_alive {
+        if update_all_clocks() {
             schedule_next_clock_tick();
         }
     });
@@ -87,12 +79,17 @@ pub fn create_clock_widget() -> Label {
     });
     clock_label.add_controller(click);
 
-    CLOCK_LABEL.with(|cell| {
-        *cell.borrow_mut() = Some(gtk4::prelude::ObjectExt::downgrade(&clock_label));
+    let first = CLOCK_LABELS.with(|cell| {
+        let mut labels = cell.borrow_mut();
+        labels.retain(|w| w.upgrade().is_some());
+        labels.push(gtk4::prelude::ObjectExt::downgrade(&clock_label));
+        labels.len() == 1
     });
 
     update_clock(&clock_label);
-    schedule_next_clock_tick();
+    if first {
+        schedule_next_clock_tick();
+    }
 
     clock_label
 }
@@ -101,17 +98,22 @@ pub fn refresh_clock_now() {
     CACHED_MENUBAR_CFG.with(|cell| {
         *cell.borrow_mut() = Some(malus_de_common::config::MenuBarConfig::load());
     });
-    let has_label = CLOCK_LABEL.with(|cell| {
-        if let Some(lbl) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
-            update_clock(&lbl);
-            true
-        } else {
-            false
-        }
-    });
-    if has_label {
+    if update_all_clocks() {
         schedule_next_clock_tick();
     }
+}
+
+/// Actualiza los relojes vivos de todas las barras; `false` si ya no queda ninguno.
+fn update_all_clocks() -> bool {
+    let labels: Vec<Label> = CLOCK_LABELS.with(|cell| {
+        let mut labels = cell.borrow_mut();
+        labels.retain(|w| w.upgrade().is_some());
+        labels.iter().filter_map(|w| w.upgrade()).collect()
+    });
+    for lbl in &labels {
+        update_clock(lbl);
+    }
+    !labels.is_empty()
 }
 
 fn localized_weekday_short(day_of_week: i32, lang: Language) -> &'static str {
@@ -207,17 +209,7 @@ fn update_clock(label: &Label) {
     if let Ok(now) = glib::DateTime::now_local() {
         let formatted = format_clock_datetime(&now, &cfg, blink_on, current_language());
         let text = formatted.as_str();
-        let changed = LAST_CLOCK_TEXT.with(|last| {
-            let mut l = last.borrow_mut();
-            if l.as_str() != text {
-                l.clear();
-                l.push_str(text);
-                true
-            } else {
-                false
-            }
-        });
-        if changed {
+        if label.text() != text {
             label.set_text(text);
         }
     }

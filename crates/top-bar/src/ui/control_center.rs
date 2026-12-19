@@ -58,6 +58,50 @@ thread_local! {
     static CC_ANIM_RUNNING: Cell<bool> = const { Cell::new(false) };
     /// Proveedor CSS del desenfoque animado del contenido («sale del agua») y último radio aplicado.
     static CC_CONTENT_BLUR: RefCell<Option<(gtk4::CssProvider, i32)>> = const { RefCell::new(None) };
+    /// Botones del Centro de Control de todas las barras de menús. El primero (el de la barra
+    /// principal) es el que manda: el panel es uno solo y se abre en la pantalla del botón pulsado.
+    static CC_TOGGLES: RefCell<Vec<glib::WeakRef<ToggleButton>>> = const { RefCell::new(Vec::new()) };
+    /// Mientras se sincronizan los botones entre barras (sus `toggled` no deben actuar).
+    static CC_TOGGLE_SYNCING: Cell<bool> = const { Cell::new(false) };
+    /// Se está abriendo desde el botón de una barra secundaria (no recolocar en la principal).
+    static CC_OPENING_FROM_SECONDARY: Cell<bool> = const { Cell::new(false) };
+    /// Pantalla y modo de ocultación de la barra desde la que se abre el panel.
+    static CC_TARGET: RefCell<Option<(gtk4::gdk::Monitor, u8)>> = const { RefCell::new(None) };
+}
+
+/// Recuerda en qué pantalla abrir el panel: la de la barra de `btn`, con su modo de ocultación
+/// (guardado por la barra en su ventana como `topbar_auto_hide_mode`).
+fn set_cc_target_from(btn: &ToggleButton) {
+    let Some(root) = btn.root() else {
+        return;
+    };
+    let auto_hide = unsafe { root.data::<u8>("topbar_auto_hide_mode").map(|p| *p.as_ref()) }
+        .unwrap_or_else(|| malus_de_common::config::MenuBarConfig::load().auto_hide_mode);
+    let monitor = root
+        .native()
+        .and_then(|n| n.surface())
+        .and_then(|surf| gtk4::gdk::Display::default()?.monitor_at_surface(&surf));
+    if let Some(monitor) = monitor {
+        CC_TARGET.with(|c| *c.borrow_mut() = Some((monitor, auto_hide)));
+    }
+}
+
+fn master_cc_toggle() -> Option<ToggleButton> {
+    CC_TOGGLES.with(|c| c.borrow().iter().find_map(|w| w.upgrade()))
+}
+
+/// Pone los botones de las barras secundarias en `active` sin que reaccionen.
+fn sync_secondary_cc_toggles(active: bool) {
+    let toggles: Vec<ToggleButton> = CC_TOGGLES.with(|c| {
+        c.borrow().iter().skip(1).filter_map(|w| w.upgrade()).collect()
+    });
+    CC_TOGGLE_SYNCING.with(|s| s.set(true));
+    for t in toggles {
+        if t.is_active() != active {
+            t.set_active(active);
+        }
+    }
+    CC_TOGGLE_SYNCING.with(|s| s.set(false));
 }
 
 /// Reconstruye la cuadrícula del Centro de Control y refresca la galería «Editar controles» si está abierta.
@@ -192,13 +236,50 @@ pub fn create_control_center_widget() -> ToggleButton {
         })
     };
 
+    let is_master = CC_TOGGLES.with(|c| {
+        let mut list = c.borrow_mut();
+        list.retain(|w| w.upgrade().is_some());
+        list.push(toggle_btn.downgrade());
+        list.len() == 1
+    });
+    if !is_master {
+        // Botón de una barra secundaria: abre el panel en su pantalla a través del principal.
+        toggle_btn.connect_toggled(|btn| {
+            if CC_TOGGLE_SYNCING.with(|s| s.get()) {
+                return;
+            }
+            let Some(master) = master_cc_toggle() else {
+                return;
+            };
+            if btn.is_active() {
+                if master.is_active() {
+                    // Ya abierto en otra pantalla: se cierra (no puede saltar de pantalla abierto).
+                    master.set_active(false);
+                    return;
+                }
+                set_cc_target_from(btn);
+                CC_OPENING_FROM_SECONDARY.with(|f| f.set(true));
+                master.set_active(true);
+                CC_OPENING_FROM_SECONDARY.with(|f| f.set(false));
+            } else {
+                master.set_active(false);
+            }
+        });
+        return toggle_btn;
+    }
+
     let init_on_toggle = ensure_init.clone();
     toggle_btn.connect_toggled(move |btn| {
         init_on_toggle(btn);
         let active = btn.is_active();
         if active {
+            if !CC_OPENING_FROM_SECONDARY.with(|f| f.get()) {
+                set_cc_target_from(btn);
+                sync_secondary_cc_toggles(false);
+            }
             show_control_center_animated();
         } else {
+            sync_secondary_cc_toggles(false);
             hide_control_center_animated();
         }
     });
@@ -483,6 +564,10 @@ fn show_control_center_animated() {
             // Sin desplazamiento: la ventana aparece ya en su sitio, invisible, y se materializa.
             if supported {
                 window.set_margin(Edge::Right, CC_RIGHT_MARGIN);
+                // En la pantalla de la barra cuyo botón se pulsó (solo mientras está oculta).
+                if let Some((monitor, _)) = CC_TARGET.with(|c| c.borrow().clone()) {
+                    window.set_monitor(&monitor);
+                }
             }
             send_cc_reveal(CcReveal::HIDDEN);
             apply_cc_content_blur(0.0);
@@ -547,7 +632,10 @@ fn sync_cc_top_margin(cc_window: &Window) {
     // barra lo contaba dos veces y dejaba el Centro de Control demasiado abajo.
     // En los modos de auto-ocultación (1 y 2) la barra tiene zona exclusiva 0,
     // así que ahí sí hay que sumar su alto para no pegarse a la pantalla.
-    let auto_hide = malus_de_common::config::MenuBarConfig::load().auto_hide_mode;
+    // El modo de la barra desde la que se abre (cada barra tiene el suyo).
+    let auto_hide = CC_TARGET
+        .with(|c| c.borrow().as_ref().map(|(_, mode)| *mode))
+        .unwrap_or_else(|| malus_de_common::config::MenuBarConfig::load().auto_hide_mode);
     let bar_offset = if matches!(auto_hide, 1 | 2) {
         malus_de_common::config::TOP_BAR_HEIGHT
     } else {

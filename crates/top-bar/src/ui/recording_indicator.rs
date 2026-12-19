@@ -5,14 +5,29 @@ use std::time::Duration;
 use tracing::{info, warn};
 
 thread_local! {
-    static RECORDING_BTN: RefCell<Option<glib::WeakRef<Button>>> =
-        const { RefCell::new(None) };
-    static RECORDING_TIMER_LABEL: RefCell<Option<glib::WeakRef<Label>>> =
-        const { RefCell::new(None) };
+    /// Botón de detener grabación y su contador, uno por barra de menús.
+    static RECORDING_WIDGETS: RefCell<Vec<(glib::WeakRef<Button>, glib::WeakRef<Label>)>> =
+        const { RefCell::new(Vec::new()) };
     static RECORDING_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static RECORDING_ELAPSED: Cell<u64> = const { Cell::new(0) };
     static RECORDING_TIMER_SRC: RefCell<Option<glib::SourceId>> =
         const { RefCell::new(None) };
+}
+
+fn live_recording_widgets() -> Vec<(Button, Label)> {
+    RECORDING_WIDGETS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(b, l)| b.upgrade().is_some() && l.upgrade().is_some());
+        list.iter()
+            .filter_map(|(b, l)| Some((b.upgrade()?, l.upgrade()?)))
+            .collect()
+    })
+}
+
+fn set_recording_labels(text: &str) {
+    for (_, lbl) in live_recording_widgets() {
+        lbl.set_label(text);
+    }
 }
 
 fn format_elapsed(secs: u64) -> String {
@@ -82,11 +97,12 @@ pub fn create_recording_indicator_widget() -> Button {
         update_recording_status(false, 0);
     });
 
-    RECORDING_BTN.with(|cell| {
-        *cell.borrow_mut() = Some(btn.downgrade());
-    });
-    RECORDING_TIMER_LABEL.with(|cell| {
-        *cell.borrow_mut() = Some(timer_label.downgrade());
+    // Una barra creada a mitad de una grabación la muestra ya en curso.
+    btn.set_visible(RECORDING_ACTIVE.get());
+    timer_label.set_label(&format_elapsed(RECORDING_ELAPSED.get()));
+    RECORDING_WIDGETS.with(|cell| {
+        cell.borrow_mut()
+            .push((btn.downgrade(), timer_label.downgrade()));
     });
 
     btn
@@ -97,16 +113,10 @@ pub fn update_recording_status(is_recording: bool, elapsed_secs: u64) {
     let was_recording = RECORDING_ACTIVE.replace(is_recording);
     RECORDING_ELAPSED.set(elapsed_secs);
 
-    RECORDING_BTN.with(|cell| {
-        if let Some(btn) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
-            btn.set_visible(is_recording);
-        }
-    });
-    RECORDING_TIMER_LABEL.with(|cell| {
-        if let Some(lbl) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
-            lbl.set_label(&format_elapsed(elapsed_secs));
-        }
-    });
+    for (btn, lbl) in live_recording_widgets() {
+        btn.set_visible(is_recording);
+        lbl.set_label(&format_elapsed(elapsed_secs));
+    }
 
     if is_recording && !was_recording {
         RECORDING_TIMER_SRC.with(|slot| {
@@ -119,11 +129,7 @@ pub fn update_recording_status(is_recording: bool, elapsed_secs: u64) {
                 }
                 let next = RECORDING_ELAPSED.get().saturating_add(1);
                 RECORDING_ELAPSED.set(next);
-                RECORDING_TIMER_LABEL.with(|cell| {
-                    if let Some(lbl) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
-                        lbl.set_label(&format_elapsed(next));
-                    }
-                });
+                set_recording_labels(&format_elapsed(next));
                 glib::ControlFlow::Continue
             });
             *slot.borrow_mut() = Some(id);

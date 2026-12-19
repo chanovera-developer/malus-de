@@ -376,7 +376,7 @@ pub fn run_winit() -> Result<()> {
                                     None
                                 };
                                 let hit = hit.or_else(|| {
-                                    if layer.namespace() == "malus-top-bar"
+                                    if crate::state::is_top_bar_namespace(&layer.namespace())
                                         && local_point.y >= (geo.size.h as f64).max(36.0)
                                     {
                                         None
@@ -489,7 +489,7 @@ pub fn run_winit() -> Result<()> {
                                     None
                                 };
                                 let hit = hit.or_else(|| {
-                                    if layer.namespace() == "malus-top-bar"
+                                    if crate::state::is_top_bar_namespace(&layer.namespace())
                                         && local_point.y >= (geo.size.h as f64).max(36.0)
                                     {
                                         None
@@ -1241,7 +1241,7 @@ pub fn run_winit() -> Result<()> {
                                 1.0,
                                 Kind::Unspecified,
                             );
-                            if surface.namespace() == "malus-top-bar" {
+                            if crate::state::is_top_bar_namespace(&surface.namespace()) {
                                 if !has_fullscreen_window {
                                     let popup_rect = Rectangle::new(
                                         layer_loc + popup_offset.to_physical_precise_round(1.0),
@@ -2172,7 +2172,7 @@ pub fn run_winit() -> Result<()> {
                                     if ns == "malus-app-switcher" && !state.app_switcher.is_active {
                                         continue;
                                     }
-                                    if ns == "malus-top-bar" {
+                                    if crate::state::is_top_bar_namespace(&ns) {
                                         continue;
                                     }
                                     if ns == "malus-control-center" {

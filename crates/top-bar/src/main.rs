@@ -54,8 +54,6 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static TOPBAR_MENUBAR_MONITOR: std::cell::RefCell<Option<gtk4::gio::FileMonitor>> =
         const { std::cell::RefCell::new(None) };
-    static TOPBAR_SYNC_VIS_CALLBACK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> =
-        const { std::cell::RefCell::new(None) };
 }
 
 fn apply_topbar_accent_color(index: usize) {
@@ -67,16 +65,17 @@ fn apply_topbar_accent_color(index: usize) {
     });
 }
 
-fn build_topbar_glass_css(opacity: f64, show_background: bool) -> String {
+fn build_topbar_glass_css(opacity: f64) -> String {
     let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
     // Misma transparencia Liquid Glass que las barras laterales de Ajustes y Branches (`0.72` base, `0.12..0.96`).
     let menu_a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.12, 0.96);
     let side_tint = malus_de_common::config::sidebar_tint_background_image_css(
         malus_de_common::config::load_tint_windows_with_wallpaper(),
     );
-    let bar_bg = if show_background {
+    // Cada barra decide su fondo con la clase `topbar-has-bg` de su ventana.
+    let bar_bg = {
         let bar_a = malus_de_common::config::scaled_liquid_glass_alpha(0.46, scale, 0.16, 0.86);
-        format!(
+        let tinted = format!(
             "window.malus-topbar, \
              window.malus-topbar.background, \
              window.malus-topbar decoration {{ \
@@ -125,16 +124,17 @@ fn build_topbar_glass_css(opacity: f64, show_background: bool) -> String {
                  background-color: alpha(@window_fg_color, 0.12); \
              }}"
         )
-    } else {
-        "window.malus-topbar, \
-         window.malus-topbar.background, \
-         window.malus-topbar decoration, \
-         window.malus-topbar .topbar-content { \
-             background: transparent; \
-             background-color: transparent; \
-             border-bottom: none; \
-         }"
-        .to_string()
+        .replace("window.malus-topbar", "window.malus-topbar.topbar-has-bg");
+        format!(
+            "window.malus-topbar, \
+             window.malus-topbar.background, \
+             window.malus-topbar decoration, \
+             window.malus-topbar .topbar-content {{ \
+                 background: transparent; \
+                 background-color: transparent; \
+                 border-bottom: none; \
+             }} {tinted}"
+        )
     };
     format!(
         "{bar_bg} \
@@ -155,8 +155,7 @@ fn build_topbar_glass_css(opacity: f64, show_background: bool) -> String {
 }
 
 fn apply_topbar_liquid_glass_opacity(opacity: f64) {
-    let show_background = malus_de_common::config::MenuBarConfig::load().show_background;
-    let css = build_topbar_glass_css(opacity, show_background);
+    let css = build_topbar_glass_css(opacity);
     TOPBAR_GLASS_PROVIDER.with(|cell| {
         if let Some(provider) = cell.borrow().as_ref() {
             provider.load_from_string(&css);
@@ -249,11 +248,8 @@ fn load_css() {
             ui::auto_tiling::refresh_auto_tiling_visibility();
             ui::clock::refresh_clock_now();
             ui::system_menu::refresh_system_menu_logo();
-            TOPBAR_SYNC_VIS_CALLBACK.with(|cell| {
-                if let Some(ref f) = *cell.borrow() {
-                    f();
-                }
-            });
+            sync_all_bars();
+            schedule_secondary_bars_sync();
         });
         TOPBAR_MENUBAR_MONITOR.with(|cell| {
             *cell.borrow_mut() = Some(mb_monitor);
@@ -261,54 +257,140 @@ fn load_css() {
     }
 }
 
-fn build_ui(app: &Application) {
-    let bar_height = malus_de_common::config::TOP_BAR_HEIGHT;
-    let window = ApplicationWindow::builder()
-        .application(app)
-        .title(malus_de_common::i18n::t("top_bar.window_title"))
-        .default_height(bar_height)
-        .css_classes(["malus-topbar"])
-        .build();
+/// Una barra de menús: la principal (id 0, con el menú global) o la de una pantalla secundaria.
+#[derive(Clone)]
+struct TopBar {
+    id: u64,
+    /// Identidad de la pantalla (`None` = barra principal).
+    key: Option<String>,
+    monitor: Option<gtk4::gdk::Monitor>,
+    window: ApplicationWindow,
+    root: GtkBox,
+    sync_vis: std::rc::Rc<dyn Fn()>,
+}
 
-    window.set_size_request(-1, bar_height);
-    window.set_default_size(-1, bar_height);
+thread_local! {
+    static TOPBAR_BARS: std::cell::RefCell<Vec<TopBar>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TOPBAR_NEXT_BAR_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+    static TOPBAR_SECONDARY_SYNC_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
-    window.set_decorated(false);
+fn all_bars() -> Vec<TopBar> {
+    TOPBAR_BARS.with(|b| b.borrow().clone())
+}
 
-    if gtk4_layer_shell::is_supported() {
-        info!("Protocolo Layer Shell soportado. Anclando Top Bar en capa Top...");
-        window.init_layer_shell();
+/// Reaplica a todas las barras su modo de ocultación y su fondo.
+fn sync_all_bars() {
+    for bar in all_bars() {
+        (bar.sync_vis)();
+    }
+}
+
+fn redraw_all_bars() {
+    for bar in all_bars() {
+        bar.window.queue_draw();
+    }
+}
+
+fn monitor_bar_key(monitor: &gtk4::gdk::Monitor) -> String {
+    malus_de_common::config::menubar_display_key(
+        monitor.manufacturer().as_deref(),
+        monitor.model().as_deref(),
+        monitor.connector().as_deref(),
+    )
+}
+
+fn monitor_display_name(monitor: &gtk4::gdk::Monitor) -> String {
+    monitor
+        .description()
+        .map(|d| d.to_string())
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| monitor_bar_key(monitor))
+}
+
+fn default_application() -> Option<Application> {
+    gtk4::gio::Application::default().and_then(|a| a.downcast::<Application>().ok())
+}
+
+/// Recalcula las barras de las pantallas secundarias poco después (las pantallas y la
+/// configuración pueden llegar en ráfaga).
+fn schedule_secondary_bars_sync() {
+    if TOPBAR_SECONDARY_SYNC_PENDING.with(|p| p.replace(true)) {
+        return;
+    }
+    glib::timeout_add_local_once(std::time::Duration::from_millis(250), || {
+        TOPBAR_SECONDARY_SYNC_PENDING.with(|p| p.set(false));
+        if let Some(app) = default_application() {
+            sync_secondary_bars(&app);
+        }
+    });
+}
+
+/// Crea o quita las barras de las pantallas secundarias según «Mostrar en la pantalla secundaria».
+fn sync_secondary_bars(app: &Application) {
+    let cfg = malus_de_common::config::MenuBarConfig::load();
+    let mut wanted: Vec<(gtk4::gdk::Monitor, String)> = Vec::new();
+    if cfg.show_on_secondary_displays && gtk4_layer_shell::is_supported() {
         if let Some(display) = gtk4::gdk::Display::default() {
             let displays_cfg = malus_de_common::config::DisplaysConfig::load();
-            if let Some(primary_mon) = find_primary_gdk_monitor(&display, &displays_cfg) {
-                window.set_monitor(&primary_mon);
+            let primary = find_primary_gdk_monitor(&display, &displays_cfg);
+            let monitors = display.monitors();
+            for i in 0..monitors.n_items() {
+                let Some(monitor) = monitors
+                    .item(i)
+                    .and_then(|m| m.downcast::<gtk4::gdk::Monitor>().ok())
+                else {
+                    continue;
+                };
+                if Some(&monitor) == primary.as_ref() || !monitor.is_valid() {
+                    continue;
+                }
+                let key = monitor_bar_key(&monitor);
+                wanted.push((monitor, key));
             }
         }
-        window.set_layer(Layer::Top);
-        window.set_namespace("malus-top-bar");
-        window.set_anchor(Edge::Top, true);
-        window.set_anchor(Edge::Left, true);
-        window.set_anchor(Edge::Right, true);
-        window.auto_exclusive_zone_enable();
-        window.set_keyboard_mode(KeyboardMode::OnDemand);
-    } else {
-        info!("Layer Shell no detectado en este display; ejecutando ventana flotante.");
     }
 
-    let root_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["topbar-content"])
-        .valign(gtk4::Align::Fill)
-        .spacing(8)
-        .build();
+    let removed: Vec<TopBar> = TOPBAR_BARS.with(|bars| {
+        let mut bars = bars.borrow_mut();
+        let (keep, removed): (Vec<TopBar>, Vec<TopBar>) = bars.drain(..).partition(|bar| {
+            bar.id == 0
+                || wanted.iter().any(|(m, k)| {
+                    bar.monitor.as_ref() == Some(m) && bar.key.as_deref() == Some(k.as_str())
+                })
+        });
+        *bars = keep;
+        removed
+    });
+    for bar in removed {
+        info!("🖥 [TopBar] Quitando la barra de menús de {:?}", bar.key);
+        ui::bar_registry::unregister_bar(bar.id);
+        bar.window.destroy();
+    }
 
-    // 1. Zona Izquierda: Menú del sistema + Global Menu (con soporte com.canonical.AppMenu.Registrar)
-    let left_box = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .valign(gtk4::Align::Center)
-        .spacing(4)
-        .build();
+    for (monitor, key) in wanted {
+        let exists = TOPBAR_BARS.with(|bars| {
+            bars.borrow()
+                .iter()
+                .any(|bar| bar.monitor.as_ref() == Some(&monitor))
+        });
+        if exists {
+            continue;
+        }
+        let id = TOPBAR_NEXT_BAR_ID.with(|n| {
+            let id = n.get();
+            n.set(id + 1);
+            id
+        });
+        info!("🖥 [TopBar] Creando la barra de menús de {key}");
+        let bar = ui::bar_registry::building_bar(id, || {
+            build_bar(app, id, Some(key.clone()), Some(monitor.clone()), None, false)
+        });
+        TOPBAR_BARS.with(|bars| bars.borrow_mut().push(bar));
+    }
+}
 
+fn build_ui(app: &Application) {
     // Proxies de la VPN conectada (Ajustes > VPN > Proxies).
     crate::services::vpn_proxy::start();
 
@@ -317,8 +399,6 @@ fn build_ui(app: &Application) {
     let dbus_service_arc = std::sync::Arc::new(dbus_menu_service);
 
     let menu_handles = ui::global_menu::create_global_menu_widget(dbus_service_arc.clone());
-    left_box.append(&ui::system_menu::create_system_menu());
-    left_box.append(&menu_handles.container);
 
     // Escuchar eventos de registro de ventanas con menús D-Bus
     let handles_for_reg = menu_handles.clone();
@@ -361,14 +441,6 @@ fn build_ui(app: &Application) {
         ui::theme::update_all_popovers_theme(is_dark);
     });
 
-    let has_active_app = std::rc::Rc::new(std::cell::Cell::new(false));
-    let sync_bar_slot: std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
-
-    let win_ipc = window.clone();
-    let root_ipc = root_box.clone();
-    let active_app_ipc = has_active_app.clone();
-    let sync_slot_ipc = sync_bar_slot.clone();
     let lang_restarting = std::rc::Rc::new(std::cell::Cell::new(false));
     glib::spawn_future_local(async move {
         while let Ok(msg) = rx.recv().await {
@@ -386,10 +458,7 @@ fn build_ui(app: &Application) {
                         x11_window,
                     };
                     ui::control_center::close_control_center_if_not_editing();
-                    active_app_ipc.set(app_id.as_ref().is_some_and(|id| !id.is_empty()));
-                    if let Some(ref f) = *sync_slot_ipc.borrow() {
-                        f();
-                    }
+                    sync_all_bars();
                     let display = format_app_name(app_id.as_deref(), title.as_deref());
                     title_label.set_label(&display);
                     let active_for_sys = if app_id.as_ref().is_some_and(|id| !id.is_empty()) {
@@ -468,7 +537,7 @@ fn build_ui(app: &Application) {
                     malus_de_common::config::invalidate_appearance_settings_cache();
                     apply_topbar_accent_color(index);
                     ui::control_center::redraw_control_center_surfaces();
-                    win_ipc.queue_draw();
+                    redraw_all_bars();
                 }
                 malus_de_common::ipc::IpcMessage::LiquidGlassOpacityChanged { opacity } => {
                     info!(
@@ -477,7 +546,7 @@ fn build_ui(app: &Application) {
                     );
                     apply_topbar_liquid_glass_opacity(opacity);
                     ui::control_center::redraw_control_center_surfaces();
-                    win_ipc.queue_draw();
+                    redraw_all_bars();
                 }
                 malus_de_common::ipc::IpcMessage::BackdropLuminance { control_center } => {
                     if ui::cc_dnd::set_backdrop_luma(control_center as f64) {
@@ -486,8 +555,12 @@ fn build_ui(app: &Application) {
                 }
                 malus_de_common::ipc::IpcMessage::ReloadDisplaysConfig => {
                     info!("🖥 [TopBar] IPC ReloadDisplaysConfig recibido — reajustando top bar");
-                    win_ipc.queue_resize();
-                    win_ipc.queue_draw();
+                    for bar in all_bars() {
+                        bar.window.queue_resize();
+                        bar.window.queue_draw();
+                    }
+                    // La pantalla principal puede haber cambiado.
+                    schedule_secondary_bars_sync();
                 }
                 malus_de_common::ipc::IpcMessage::ReloadMenuBarConfig => {
                     info!("🎛 [TopBar] IPC ReloadMenuBarConfig recibido — aplicando Barra de menús");
@@ -501,10 +574,9 @@ fn build_ui(app: &Application) {
                     ui::auto_tiling::refresh_auto_tiling_visibility();
                     ui::clock::refresh_clock_now();
                     ui::system_menu::refresh_system_menu_logo();
-                    if let Some(ref f) = *sync_slot_ipc.borrow() {
-                        f();
-                    }
-                    win_ipc.queue_draw();
+                    sync_all_bars();
+                    schedule_secondary_bars_sync();
+                    redraw_all_bars();
                 }
                 malus_de_common::ipc::IpcMessage::ReloadControlCenterConfig => {
                     info!("✨ [TopBar] IPC ReloadControlCenterConfig recibido — actualizando apariencia del Centro de Control");
@@ -513,7 +585,7 @@ fn build_ui(app: &Application) {
                 malus_de_common::ipc::IpcMessage::AutoTilingChanged { enabled } => {
                     ui::auto_tiling::set_auto_tiling_visual(enabled);
                     ui::control_center::set_auto_tiling_cc_state(enabled);
-                    win_ipc.queue_draw();
+                    redraw_all_bars();
                 }
                 malus_de_common::ipc::IpcMessage::KeyboardLayoutChanged { .. }
                 | malus_de_common::ipc::IpcMessage::ReloadInputConfig => {
@@ -542,17 +614,24 @@ fn build_ui(app: &Application) {
                         lang
                     );
                     ui::control_center::close_control_center_if_not_editing();
-                    root_ipc.add_css_class("topbar-lang-transition-out");
-                    let start_opacity = win_ipc.opacity();
-                    let win_fade = win_ipc.clone();
+                    let bars = all_bars();
+                    for bar in &bars {
+                        bar.root.add_css_class("topbar-lang-transition-out");
+                    }
+                    let fades: Vec<(ApplicationWindow, f64)> = bars
+                        .iter()
+                        .map(|bar| (bar.window.clone(), bar.window.opacity()))
+                        .collect();
                     let started = std::time::Instant::now();
                     let duration_ms = 180.0_f64;
                     glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
                         let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms)
                             .clamp(0.0, 1.0);
                         let eased = t * t * t;
-                        win_fade.set_opacity((start_opacity * (1.0 - eased)).clamp(0.0, 1.0));
-                        win_fade.queue_draw();
+                        for (win, start_opacity) in &fades {
+                            win.set_opacity((start_opacity * (1.0 - eased)).clamp(0.0, 1.0));
+                            win.queue_draw();
+                        }
                         if t >= 1.0 {
                             malus_de_common::i18n::exec_restart_self();
                         }
@@ -565,10 +644,12 @@ fn build_ui(app: &Application) {
     });
 
     if let Some(display) = gtk4::gdk::Display::default() {
-        let win_mon = window.clone();
         display.monitors().connect_items_changed(move |_, _, _, _| {
-            win_mon.queue_resize();
-            win_mon.queue_draw();
+            for bar in all_bars() {
+                bar.window.queue_resize();
+                bar.window.queue_draw();
+            }
+            schedule_secondary_bars_sync();
         });
     }
 
@@ -590,6 +671,88 @@ fn build_ui(app: &Application) {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     });
+
+    let primary_monitor = gtk4::gdk::Display::default().and_then(|display| {
+        find_primary_gdk_monitor(&display, &malus_de_common::config::DisplaysConfig::load())
+    });
+    let entering_from_lang = malus_de_common::i18n::consume_language_transition_flag();
+    let primary = ui::bar_registry::building_bar(0, || {
+        build_bar(
+            app,
+            0,
+            None,
+            primary_monitor,
+            Some(menu_handles.container.clone().upcast()),
+            entering_from_lang,
+        )
+    });
+    TOPBAR_BARS.with(|bars| bars.borrow_mut().push(primary));
+    sync_secondary_bars(app);
+}
+
+/// Construye una barra de menús. La principal (`key == None`) lleva el menú global; las de las
+/// pantallas secundarias, todo lo demás (menú del sistema, indicadores, bandeja y reloj).
+fn build_bar(
+    app: &Application,
+    id: u64,
+    key: Option<String>,
+    monitor: Option<gtk4::gdk::Monitor>,
+    global_menu: Option<gtk4::Widget>,
+    fade_in: bool,
+) -> TopBar {
+    let bar_height = malus_de_common::config::TOP_BAR_HEIGHT;
+    let window = ApplicationWindow::builder()
+        .application(app)
+        .title(malus_de_common::i18n::t("top_bar.window_title"))
+        .default_height(bar_height)
+        .css_classes(["malus-topbar"])
+        .build();
+
+    window.set_size_request(-1, bar_height);
+    window.set_default_size(-1, bar_height);
+
+    window.set_decorated(false);
+
+    if gtk4_layer_shell::is_supported() {
+        info!("Protocolo Layer Shell soportado. Anclando Top Bar en capa Top...");
+        window.init_layer_shell();
+        if let Some(ref mon) = monitor {
+            window.set_monitor(mon);
+        }
+        window.set_layer(Layer::Top);
+        // El compositor lleva siempre la barra principal a la pantalla principal; las
+        // secundarias se quedan en la suya.
+        window.set_namespace(if key.is_none() {
+            "malus-top-bar"
+        } else {
+            "malus-top-bar-secondary"
+        });
+        window.set_anchor(Edge::Top, true);
+        window.set_anchor(Edge::Left, true);
+        window.set_anchor(Edge::Right, true);
+        window.auto_exclusive_zone_enable();
+        window.set_keyboard_mode(KeyboardMode::OnDemand);
+    } else {
+        info!("Layer Shell no detectado en este display; ejecutando ventana flotante.");
+    }
+
+    let root_box = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .css_classes(["topbar-content"])
+        .valign(gtk4::Align::Fill)
+        .spacing(8)
+        .build();
+
+    // 1. Zona Izquierda: Menú del sistema + Global Menu (solo en la barra principal)
+    let left_box = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .valign(gtk4::Align::Center)
+        .spacing(4)
+        .build();
+    left_box.append(&ui::system_menu::create_system_menu());
+    if let Some(ref menu) = global_menu {
+        left_box.append(menu);
+    }
 
     // 2. Zona Central: Espaciador expansible
     let center_spacer = GtkBox::builder()
@@ -663,12 +826,32 @@ fn build_ui(app: &Application) {
         let rev_c = revealer.clone();
         let root_c = root_box.clone();
         let hov_c = bar_hovered.clone();
-        let _act_c = has_active_app;
+        let key_c = key.clone();
         let last_mode_c = last_applied_mode;
         let last_reg_c = last_input_region;
         let custom_reg_c = has_custom_input_region;
         std::rc::Rc::new(move || {
-            let mode = malus_de_common::config::MenuBarConfig::load().auto_hide_mode;
+            // Cada barra tiene su propio modo de ocultación y su propio fondo.
+            let cfg = malus_de_common::config::MenuBarConfig::load();
+            let (mode, show_background) = match key_c.as_deref() {
+                None => (cfg.auto_hide_mode, cfg.show_background),
+                Some(k) => {
+                    let bar = cfg.secondary_bar(k);
+                    (bar.auto_hide_mode, bar.show_background)
+                }
+            };
+            // El Centro de Control lo lee para colocarse bajo esta barra.
+            unsafe {
+                win_c.set_data("topbar_auto_hide_mode", mode);
+            }
+            if win_c.has_css_class("topbar-has-bg") != show_background {
+                if show_background {
+                    win_c.add_css_class("topbar-has-bg");
+                } else {
+                    win_c.remove_css_class("topbar-has-bg");
+                }
+                ui::system_menu::refresh_system_menu_logo();
+            }
             if last_mode_c.get() != Some(mode) {
                 if gtk4_layer_shell::is_supported() {
                     match mode {
@@ -725,10 +908,6 @@ fn build_ui(app: &Application) {
             }
         })
     };
-    *sync_bar_slot.borrow_mut() = Some(sync_bar_vis.clone());
-    TOPBAR_SYNC_VIS_CALLBACK.with(|cell| {
-        *cell.borrow_mut() = Some(sync_bar_vis.clone());
-    });
 
     {
         let sync_rev = sync_bar_vis.clone();
@@ -774,8 +953,9 @@ fn build_ui(app: &Application) {
     }
     window.add_controller(motion);
 
-    let entering_from_lang = malus_de_common::i18n::consume_language_transition_flag();
-    if entering_from_lang {
+    attach_bar_context_menu(&root_box, key.clone(), monitor.clone(), sync_bar_vis.clone());
+
+    if fade_in {
         root_box.add_css_class("topbar-lang-transition-in");
         window.set_opacity(0.0);
     }
@@ -784,7 +964,7 @@ fn build_ui(app: &Application) {
     window.present();
     attach_topbar_menu_scrub(&window, &root_box);
     sync_bar_vis();
-    if entering_from_lang {
+    if fade_in {
         let win_enter = window.clone();
         let root_enter = root_box.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(24), move || {
@@ -806,11 +986,314 @@ fn build_ui(app: &Application) {
         });
     }
     {
-        let sync_init = sync_bar_vis.clone();
+        let sync_init = std::rc::Rc::downgrade(&sync_bar_vis);
         glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
-            sync_init();
+            if let Some(sync_init) = sync_init.upgrade() {
+                sync_init();
+            }
         });
     }
+
+    TopBar {
+        id,
+        key,
+        monitor,
+        window,
+        root: root_box,
+        sync_vis: sync_bar_vis,
+    }
+}
+
+/// Guarda la configuración de la barra de menús y avisa a Ajustes y a las demás barras.
+fn save_menubar_config(cfg: &malus_de_common::config::MenuBarConfig) {
+    if let Err(err) = cfg.save() {
+        tracing::warn!("No se pudo guardar la configuración de la barra de menús: {err}");
+    }
+    let _ = malus_de_common::ipc::IpcClient::send_command(
+        malus_de_common::ipc::IpcMessage::ReloadMenuBarConfig,
+    );
+}
+
+/// Fila de menú con marca de verificación (alineada aunque no esté marcada).
+fn bar_context_check_row(label: &str, checked: bool) -> gtk4::Button {
+    let check: Option<&str> = Some("object-select-symbolic");
+    let (btn, _) = ui::system_menu::create_menu_item_widget(check, label, None, false);
+    // La marca es el primer icono de la fila: invisible si no está marcada.
+    fn first_image(w: &gtk4::Widget) -> Option<gtk4::Image> {
+        if let Some(img) = w.downcast_ref::<gtk4::Image>() {
+            return Some(img.clone());
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            if let Some(img) = first_image(&c) {
+                return Some(img);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+    if let Some(img) = first_image(btn.upcast_ref()) {
+        img.set_opacity(if checked { 1.0 } else { 0.0 });
+    }
+    btn
+}
+
+/// Menú contextual de la barra (clic secundario en una zona libre): configuración, ocultación
+/// automática de esta barra y barras en las pantallas secundarias.
+fn attach_bar_context_menu(
+    root_box: &GtkBox,
+    key: Option<String>,
+    monitor: Option<gtk4::gdk::Monitor>,
+    sync_vis: std::rc::Rc<dyn Fn()>,
+) {
+    let sync_vis = std::rc::Rc::downgrade(&sync_vis);
+    let gesture = gtk4::GestureClick::new();
+    gesture.set_button(gtk4::gdk::BUTTON_SECONDARY);
+    let root_weak = root_box.downgrade();
+    gesture.connect_pressed(move |gesture, _, x, y| {
+        let Some(root) = root_weak.upgrade() else {
+            return;
+        };
+        // Sobre un botón de la barra no: solo en las zonas libres.
+        let mut cur = root.pick(x, y, gtk4::PickFlags::DEFAULT);
+        while let Some(w) = cur {
+            if w == *root.upcast_ref::<gtk4::Widget>() {
+                break;
+            }
+            if w.is::<gtk4::Button>() || w.is::<gtk4::MenuButton>() || w.is::<gtk4::Popover>() {
+                return;
+            }
+            cur = w.parent();
+        }
+        gesture.set_state(gtk4::EventSequenceState::Claimed);
+        ui::control_center::close_control_center_if_not_editing();
+        show_bar_context_menu(&root, x, y, key.clone(), monitor.clone(), sync_vis.clone());
+    });
+    root_box.add_controller(gesture);
+}
+
+fn show_bar_context_menu(
+    root: &GtkBox,
+    x: f64,
+    y: f64,
+    key: Option<String>,
+    monitor: Option<gtk4::gdk::Monitor>,
+    sync_vis: std::rc::Weak<dyn Fn()>,
+) {
+    use malus_de_common::i18n::t;
+
+    let popover = gtk4::Popover::builder()
+        .css_classes(["malus-popover-menu"])
+        .has_arrow(false)
+        .position(gtk4::PositionType::Bottom)
+        .halign(gtk4::Align::Start)
+        .build();
+    popover.set_parent(root);
+    popover.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    popover.set_offset(0, 4);
+    ui::theme::register_popover(&popover);
+
+    let content = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(1)
+        .width_request(258)
+        .margin_top(2)
+        .margin_bottom(2)
+        .build();
+
+    // 1. Configuración de la barra de menús…
+    let (settings_row, _) =
+        ui::system_menu::create_menu_item_widget(None, t("top_bar.bar_ctx_settings"), None, false);
+    {
+        let pop = popover.downgrade();
+        settings_row.connect_clicked(move |_| {
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+            ui::branches_menu::spawn_settings_panel("menubar");
+        });
+    }
+    content.append(&settings_row);
+
+    // 2. Ocultar automáticamente la barra de menús › (las opciones de Ajustes, para esta barra)
+    let (auto_hide_row, _) =
+        ui::system_menu::create_menu_item_widget(None, t("top_bar.bar_ctx_auto_hide"), None, true);
+    let sub_pop = gtk4::Popover::builder()
+        .css_classes(["malus-popover-menu"])
+        .has_arrow(false)
+        .position(gtk4::PositionType::Right)
+        .build();
+    // Dentro del menú padre: así un clic en el submenú no cuenta como clic fuera.
+    sub_pop.set_parent(&auto_hide_row);
+    ui::theme::register_popover(&sub_pop);
+    {
+        let row_weak = auto_hide_row.downgrade();
+        sub_pop.connect_map(move |sp| {
+            if let Some(row) = row_weak.upgrade() {
+                sp.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(
+                    0,
+                    0,
+                    row.width(),
+                    row.height(),
+                )));
+            }
+        });
+    }
+    let sub_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(1)
+        .width_request(220)
+        .margin_top(2)
+        .margin_bottom(2)
+        .build();
+    let current_mode = malus_de_common::config::MenuBarConfig::load().auto_hide_for(key.as_deref());
+    const AUTO_HIDE_KEYS: [&str; 4] = [
+        "settings_menubar.auto_hide_fullscreen",
+        "settings_menubar.auto_hide_always",
+        "settings_menubar.auto_hide_desktop",
+        "settings_menubar.auto_hide_never",
+    ];
+    for (idx, label_key) in AUTO_HIDE_KEYS.iter().enumerate() {
+        let mode = idx as u8;
+        let row = bar_context_check_row(t(label_key), mode == current_mode);
+        let pop = popover.downgrade();
+        let key_c = key.clone();
+        let name = monitor.as_ref().map(monitor_display_name).unwrap_or_default();
+        let sync_c = sync_vis.clone();
+        row.connect_clicked(move |_| {
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+            let mut cfg = malus_de_common::config::MenuBarConfig::load();
+            cfg.set_auto_hide_for(key_c.as_deref(), mode, &name);
+            // Como en Ajustes: una barra que se oculta necesita fondo para leerse al aparecer.
+            if matches!(mode, 1 | 2) {
+                match key_c.as_deref() {
+                    None => cfg.show_background = true,
+                    Some(k) => {
+                        if let Some(bar) = cfg.secondary_bars.get_mut(k) {
+                            bar.show_background = true;
+                        }
+                    }
+                }
+            }
+            save_menubar_config(&cfg);
+            if let Some(sync) = sync_c.upgrade() {
+                sync();
+            }
+        });
+        sub_box.append(&row);
+    }
+    sub_pop.set_child(Some(&sub_box));
+    {
+        let sp = sub_pop.downgrade();
+        auto_hide_row.connect_clicked(move |_| {
+            if let Some(sp) = sp.upgrade() {
+                sp.popup();
+            }
+        });
+    }
+    {
+        let sp = sub_pop.downgrade();
+        let enter = gtk4::EventControllerMotion::new();
+        enter.connect_enter(move |_, _, _| {
+            if let Some(sp) = sp.upgrade() {
+                if !sp.is_visible() {
+                    sp.popup();
+                }
+            }
+        });
+        auto_hide_row.add_controller(enter);
+    }
+    content.append(&auto_hide_row);
+
+    // 3. Mostrar fondo de la barra de menús (de esta barra; Ajustes lo refleja)
+    let show_background = {
+        let cfg = malus_de_common::config::MenuBarConfig::load();
+        match key.as_deref() {
+            None => cfg.show_background,
+            Some(k) => cfg.secondary_bar(k).show_background,
+        }
+    };
+    let background_row =
+        bar_context_check_row(t("top_bar.bar_ctx_show_background"), show_background);
+    {
+        let pop = popover.downgrade();
+        let key_c = key.clone();
+        let name = monitor.as_ref().map(monitor_display_name).unwrap_or_default();
+        let sync_c = sync_vis.clone();
+        background_row.connect_clicked(move |_| {
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+            let mut cfg = malus_de_common::config::MenuBarConfig::load();
+            match key_c.as_deref() {
+                None => cfg.show_background = !cfg.show_background,
+                Some(k) => {
+                    let mut bar = cfg.secondary_bar(k);
+                    bar.show_background = !bar.show_background;
+                    if !name.is_empty() {
+                        bar.name = name.clone();
+                    }
+                    cfg.secondary_bars.insert(k.to_string(), bar);
+                }
+            }
+            save_menubar_config(&cfg);
+            if let Some(sync) = sync_c.upgrade() {
+                sync();
+            }
+        });
+    }
+    content.append(&background_row);
+
+    // 4. Mostrar en la pantalla secundaria
+    let show_secondary = malus_de_common::config::MenuBarConfig::load().show_on_secondary_displays;
+    let secondary_row = bar_context_check_row(t("top_bar.bar_ctx_show_secondary"), show_secondary);
+    {
+        let pop = popover.downgrade();
+        secondary_row.connect_clicked(move |_| {
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+            let mut cfg = malus_de_common::config::MenuBarConfig::load();
+            cfg.show_on_secondary_displays = !cfg.show_on_secondary_displays;
+            save_menubar_config(&cfg);
+            schedule_secondary_bars_sync();
+        });
+    }
+    content.append(&secondary_row);
+
+    // Al pasar a las demás filas se cierra el submenú.
+    for row in [&settings_row, &background_row, &secondary_row] {
+        let sp = sub_pop.downgrade();
+        let enter = gtk4::EventControllerMotion::new();
+        enter.connect_enter(move |_, _, _| {
+            if let Some(sp) = sp.upgrade() {
+                if sp.is_visible() {
+                    sp.popdown();
+                }
+            }
+        });
+        row.add_controller(enter);
+    }
+
+    popover.set_child(Some(&content));
+    {
+        let sp = sub_pop.downgrade();
+        let sync_c = sync_vis.clone();
+        popover.connect_closed(move |p| {
+            if let Some(sp) = sp.upgrade() {
+                sp.popdown();
+            }
+            // La barra puede ocultarse de nuevo (modo automático).
+            if let Some(sync) = sync_c.upgrade() {
+                sync();
+            }
+            let p = p.clone();
+            glib::idle_add_local_once(move || p.unparent());
+        });
+    }
+    popover.popup();
 }
 
 fn collect_topbar_menu_buttons(widget: &gtk4::Widget, out: &mut Vec<gtk4::MenuButton>) {
@@ -1103,15 +1586,15 @@ mod tests {
 
     #[test]
     fn topbar_background_removes_shadows_and_uses_theme_foreground_color() {
-        let off = build_topbar_glass_css(0.65, false);
-        assert!(off.contains("background-color: transparent;"));
-        assert!(!off.contains("text-shadow: none;"));
-
-        let on = build_topbar_glass_css(0.65, true);
-        assert!(on.contains("background-color: alpha(@window_bg_color,"));
-        assert!(on.contains("color: @window_fg_color;"));
-        assert!(on.contains("text-shadow: none;"));
-        assert!(on.contains("-gtk-icon-shadow: none;"));
+        let css = build_topbar_glass_css(0.65);
+        // Sin fondo por defecto; el tinte solo para las barras con `topbar-has-bg`.
+        assert!(css.contains("background-color: transparent;"));
+        assert!(css.contains("window.malus-topbar.topbar-has-bg .topbar-content"));
+        assert!(css.contains("background-color: alpha(@window_bg_color,"));
+        assert!(css.contains("color: @window_fg_color;"));
+        assert!(css.contains("text-shadow: none;"));
+        assert!(css.contains("-gtk-icon-shadow: none;"));
+        assert!(!css.contains("window.malus-topbar .topbar-content label"));
     }
 
     #[test]

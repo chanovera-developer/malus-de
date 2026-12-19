@@ -7,29 +7,32 @@ use std::rc::Rc;
 use tracing::info;
 
 thread_local! {
-    static TILING_BTN_REF: RefCell<Option<(glib::WeakRef<Button>, Rc<Cell<bool>>)>> =
-        const { RefCell::new(None) };
+    /// Botón de mosaico de cada barra de menús, con su estado.
+    static TILING_BTNS: RefCell<Vec<(glib::WeakRef<Button>, Rc<Cell<bool>>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+fn live_tiling_buttons() -> Vec<(Button, Rc<Cell<bool>>)> {
+    TILING_BTNS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(w, _)| w.upgrade().is_some());
+        list.iter()
+            .filter_map(|(w, st)| w.upgrade().map(|b| (b, st.clone())))
+            .collect()
+    })
 }
 
 pub fn refresh_auto_tiling_visibility() {
     let visible = malus_de_common::config::MenuBarConfig::load().window_tiling;
-    TILING_BTN_REF.with(|cell| {
-        if let Some((weak, _)) = cell.borrow().as_ref() {
-            if let Some(btn) = weak.upgrade() {
-                btn.set_visible(visible);
-            }
-        }
-    });
+    for (btn, _) in live_tiling_buttons() {
+        btn.set_visible(visible);
+    }
 }
 
 pub fn set_auto_tiling_visual(enabled: bool) {
-    TILING_BTN_REF.with(|cell| {
-        if let Some((weak, state)) = cell.borrow().as_ref() {
-            if let Some(btn) = weak.upgrade() {
-                apply_tiling_visual(&btn, state, enabled);
-            }
-        }
-    });
+    for (btn, state) in live_tiling_buttons() {
+        apply_tiling_visual(&btn, &state, enabled);
+    }
 }
 
 fn apply_tiling_visual(btn: &Button, state: &Cell<bool>, enabled: bool) {
@@ -58,16 +61,15 @@ pub fn create_auto_tiling_widget() -> Button {
     let icon = Image::from_icon_name("view-paged-symbolic");
     btn.set_child(Some(&icon));
 
-    TILING_BTN_REF.with(|cell| {
-        *cell.borrow_mut() = Some((btn.downgrade(), is_tiling.clone()));
+    TILING_BTNS.with(|cell| {
+        cell.borrow_mut().push((btn.downgrade(), is_tiling.clone()));
     });
 
-    let btn_clone = btn.clone();
     let state_clone = is_tiling;
 
     btn.connect_clicked(move |_| {
         let next = !state_clone.get();
-        apply_tiling_visual(&btn_clone, &state_clone, next);
+        set_auto_tiling_visual(next);
         info!("Solicitando ToggleAutoTiling al compositor (activo={next})");
         if let Err(e) = IpcClient::send_command(IpcMessage::ToggleAutoTiling) {
             tracing::warn!("Error al enviar ToggleAutoTiling al compositor: {:?}", e);

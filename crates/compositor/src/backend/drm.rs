@@ -1875,7 +1875,7 @@ fn find_layer_under_layer(
                     None
                 };
                 let surface_hit = surface_hit.or_else(|| {
-                    if layer.namespace() == "malus-top-bar"
+                    if crate::state::is_top_bar_namespace(&layer.namespace())
                         && local_point.y >= (geo.size.h as f64).max(36.0)
                     {
                         None
@@ -3965,6 +3965,7 @@ pub fn run_drm() -> Result<()> {
                                 if matches!(
                                     surface.namespace(),
                                     "malus-top-bar"
+                                        | "malus-top-bar-secondary"
                                         | "malus-dock"
                                         | "malus-wallpaper"
                                         | "malus-desktop-icons"
@@ -4234,7 +4235,7 @@ pub fn run_drm() -> Result<()> {
                                 1.0,
                                 Kind::Unspecified,
                             );
-                            if surface.namespace() == "malus-top-bar" {
+                            if crate::state::is_top_bar_namespace(&surface.namespace()) {
                                 if !has_fullscreen_window {
                                     let popup_rect = Rectangle::new(
                                         layer_loc + popup_offset.to_physical_precise_round(scale),
@@ -6974,7 +6975,7 @@ pub fn run_drm() -> Result<()> {
                                             {
                                                 continue;
                                             }
-                                            if ns == "malus-top-bar" {
+                                            if crate::state::is_top_bar_namespace(&ns) {
                                                 continue;
                                             }
                                             if ns == "malus-control-center" {

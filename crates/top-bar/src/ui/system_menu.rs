@@ -12,11 +12,16 @@ const MENU_LOGO_SVG: &str = include_str!("../../../../data/icons/menu-logo.svg")
 const PREVIOUS_DEFAULT_LOGO_MARK: &str = "M11.182.008C11.148-.03";
 
 thread_local! {
-    static SYSTEM_MENU_LOGO_IMG: std::cell::RefCell<Option<glib::WeakRef<Image>>> =
-        const { std::cell::RefCell::new(None) };
+    /// Logo del menú del sistema de cada barra de menús.
+    static SYSTEM_MENU_LOGO_IMGS: std::cell::RefCell<Vec<glib::WeakRef<Image>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     static SYSTEM_MENU_LOGO_PATH: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
-    static SYSTEM_MENU_FORCEQUIT_LABEL: std::cell::RefCell<Option<glib::WeakRef<Label>>> =
+    /// «Forzar salida de <App>» del menú del sistema de cada barra, y el último texto aplicado
+    /// (para las barras que se crean después).
+    static SYSTEM_MENU_FORCEQUIT_LABELS: std::cell::RefCell<Vec<glib::WeakRef<Label>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static SYSTEM_MENU_FORCEQUIT_TEXT: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -31,11 +36,14 @@ fn format_force_quit_label(app_name: Option<&str>, es: bool) -> String {
 /// Actualiza la etiqueta «Forzar salida de `<App>`» del menú principal con la aplicación activa.
 pub fn update_active_app_for_system_menu(app_display_name: Option<&str>) {
     let text = format_force_quit_label(app_display_name, malus_de_common::is_spanish_locale());
-    SYSTEM_MENU_FORCEQUIT_LABEL.with(|cell| {
-        if let Some(lbl) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
+    SYSTEM_MENU_FORCEQUIT_LABELS.with(|cell| {
+        let mut labels = cell.borrow_mut();
+        labels.retain(|w| w.upgrade().is_some());
+        for lbl in labels.iter().filter_map(|w| w.upgrade()) {
             lbl.set_label(&text);
         }
     });
+    SYSTEM_MENU_FORCEQUIT_TEXT.with(|cell| *cell.borrow_mut() = Some(text));
 }
 
 fn capitalize_first(raw: &str) -> String {
@@ -126,13 +134,25 @@ fn tint_logo_pixbuf(
 }
 
 pub fn refresh_system_menu_logo() {
-    let show_bg = malus_de_common::config::MenuBarConfig::load().show_background;
+    let imgs: Vec<Image> = SYSTEM_MENU_LOGO_IMGS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|w| w.upgrade().is_some());
+        list.iter().filter_map(|w| w.upgrade()).collect()
+    });
+    for img in imgs {
+        refresh_system_menu_logo_image(&img);
+    }
+}
+
+/// Tiñe el logo según el fondo de su propia barra: cada barra puede mostrarlo o no
+/// (`topbar-has-bg` en su ventana).
+fn refresh_system_menu_logo_image(img: &Image) {
+    let show_bg = img
+        .root()
+        .is_some_and(|r| r.has_css_class("topbar-has-bg"));
     let dark = malus_de_common::config::is_dark_mode_active();
     let hex_fg = if show_bg && !dark { "#1d1d1f" } else { "#ffffff" };
-    SYSTEM_MENU_LOGO_IMG.with(|img_cell| {
-        let Some(img) = img_cell.borrow().as_ref().and_then(|w| w.upgrade()) else {
-            return;
-        };
+    {
         let raw_svg = SYSTEM_MENU_LOGO_PATH.with(|path_cell| {
             path_cell
                 .borrow()
@@ -150,7 +170,7 @@ pub fn refresh_system_menu_logo() {
                 }
             }
         }
-    });
+    }
 }
 
 pub fn create_system_menu() -> MenuButton {
@@ -221,10 +241,12 @@ pub fn create_system_menu() -> MenuButton {
         SYSTEM_MENU_LOGO_PATH.with(|cell| {
             *cell.borrow_mut() = Some(svg_path);
         });
-        SYSTEM_MENU_LOGO_IMG.with(|cell| {
-            *cell.borrow_mut() = Some(img.downgrade());
+        SYSTEM_MENU_LOGO_IMGS.with(|cell| {
+            cell.borrow_mut().push(img.downgrade());
         });
-        refresh_system_menu_logo();
+        refresh_system_menu_logo_image(&img);
+        // Al entrar en su ventana ya se sabe si su barra muestra fondo.
+        img.connect_realize(refresh_system_menu_logo_image);
         img.upcast()
     } else {
         Label::builder()
@@ -350,8 +372,11 @@ pub fn create_system_menu() -> MenuButton {
     // 5. Forzar salida de <App> (sin ícono, atajo ⌥⇧⌘⎋)
     let (item_monitor, forcequit_lbl) =
         create_menu_item(None, &label_forcequit, Some("⌥⇧⌘⎋"), false);
-    SYSTEM_MENU_FORCEQUIT_LABEL.with(|cell| {
-        *cell.borrow_mut() = Some(forcequit_lbl.downgrade());
+    if let Some(text) = SYSTEM_MENU_FORCEQUIT_TEXT.with(|cell| cell.borrow().clone()) {
+        forcequit_lbl.set_label(&text);
+    }
+    SYSTEM_MENU_FORCEQUIT_LABELS.with(|cell| {
+        cell.borrow_mut().push(forcequit_lbl.downgrade());
     });
     let popover_clone = popover.clone();
     item_monitor.connect_clicked(move |_| {

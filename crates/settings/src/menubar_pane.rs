@@ -421,7 +421,60 @@ pub fn create_menubar_pane(
     sync_hooks.borrow_mut().push(Box::new(move |c| {
         bg_sw.set_active(c.show_background);
     }));
+    // Mostrar en la pantalla secundaria (cada barra secundaria tiene su sección más abajo).
+    let secondary_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(12)
+        .build();
+    let rebuild_secondary: Rc<dyn Fn(&MenuBarConfig)> =
+        build_secondary_bar_sections(&secondary_box, &cfg, &syncing);
+    let (secondary_row, secondary_sw) = build_switch_row(
+        t("settings_menubar.show_on_secondary"),
+        cfg.borrow().show_on_secondary_displays,
+        {
+            let cfg_c = cfg.clone();
+            let sync_c = syncing.clone();
+            let rebuild_c = rebuild_secondary.clone();
+            move |active| {
+                if sync_c.get() {
+                    return;
+                }
+                let snapshot = {
+                    let mut b = cfg_c.borrow_mut();
+                    b.show_on_secondary_displays = active;
+                    save_menubar_and_reload(&b);
+                    b.clone()
+                };
+                rebuild_c(&snapshot);
+            }
+        },
+    );
+    {
+        let rebuild_c = rebuild_secondary.clone();
+        sync_hooks.borrow_mut().push(Box::new(move |c| {
+            secondary_sw.set_active(c.show_on_secondary_displays);
+            rebuild_c(c);
+        }));
+    }
+    // Al conectar o desconectar pantallas.
+    if let Some(display) = gtk4::gdk::Display::default() {
+        let cfg_c = cfg.clone();
+        let rebuild_w = Rc::downgrade(&rebuild_secondary);
+        let box_w = secondary_box.downgrade();
+        display.monitors().connect_items_changed(move |_, _, _, _| {
+            let (Some(rebuild), Some(_)) = (rebuild_w.upgrade(), box_w.upgrade()) else {
+                return;
+            };
+            let snapshot = cfg_c.borrow().clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+                rebuild(&snapshot);
+            });
+        });
+    }
+
     top_card.append(&auto_hide_row);
+    top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    top_card.append(&secondary_row);
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     top_card.append(&bg_row);
     top_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
@@ -455,6 +508,7 @@ pub fn create_menubar_pane(
     top_card.append(&recent_row);
 
     pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&secondary_box);
 
     // ------------------------------------------------------------------------
     // Tarjeta 2: Sugerencias en galería de controles
@@ -876,8 +930,211 @@ pub fn create_menubar_pane(
         sync_cc(ControlCenterConfig::load());
     });
 
+    // La barra de menús también cambia estos ajustes (su menú contextual): seguirlos para no
+    // sobrescribirlos al guardar desde aquí.
+    {
+        let file = gtk4::gio::File::for_path(MenuBarConfig::config_path());
+        if let Ok(monitor) =
+            file.monitor_file(gtk4::gio::FileMonitorFlags::NONE, gtk4::gio::Cancellable::NONE)
+        {
+            let refresh_w = Rc::downgrade(&refresh);
+            let cfg_c = cfg.clone();
+            monitor.connect_changed(move |_, _, _, event| {
+                if !matches!(
+                    event,
+                    gtk4::gio::FileMonitorEvent::ChangesDoneHint
+                        | gtk4::gio::FileMonitorEvent::Created
+                ) {
+                    return;
+                }
+                let next = MenuBarConfig::load();
+                if *cfg_c.borrow() == next {
+                    return;
+                }
+                if let Some(refresh) = refresh_w.upgrade() {
+                    refresh();
+                }
+            });
+            // Vive lo que viva el panel.
+            unsafe {
+                scrolled.set_data("menubar-config-monitor", monitor);
+            }
+        }
+    }
+
     scrolled.set_child(Some(&pane));
     (scrolled, refresh)
+}
+
+/// Pantalla secundaria conectada: identidad (clave de sus ajustes) y nombre legible.
+fn connected_secondary_displays() -> Vec<(String, String)> {
+    let Some(display) = gtk4::gdk::Display::default() else {
+        return Vec::new();
+    };
+    let monitors: Vec<gtk4::gdk::Monitor> = {
+        let list = display.monitors();
+        (0..list.n_items())
+            .filter_map(|i| list.item(i))
+            .filter_map(|m| m.downcast::<gtk4::gdk::Monitor>().ok())
+            .collect()
+    };
+    // Misma elección de pantalla principal que la barra de menús.
+    let displays_cfg = malus_de_common::config::DisplaysConfig::load();
+    let primary = displays_cfg
+        .primary_output()
+        .and_then(|primary_cfg| {
+            monitors.iter().find(|monitor| {
+                let geo = monitor.geometry();
+                primary_cfg.matches_monitor_identity(
+                    monitor.connector().as_deref(),
+                    monitor.model().as_deref(),
+                    monitor.description().as_deref(),
+                    geo.x(),
+                    geo.y(),
+                )
+            })
+        })
+        .or_else(|| monitors.first())
+        .cloned();
+    monitors
+        .iter()
+        .filter(|m| Some(*m) != primary.as_ref())
+        .map(|m| {
+            let key = malus_de_common::config::menubar_display_key(
+                m.manufacturer().as_deref(),
+                m.model().as_deref(),
+                m.connector().as_deref(),
+            );
+            let name = m
+                .description()
+                .map(|d| d.to_string())
+                .filter(|d| !d.trim().is_empty())
+                .unwrap_or_else(|| key.clone());
+            (key, name)
+        })
+        .collect()
+}
+
+/// Secciones de Ajustes de las barras de las pantallas secundarias: una por pantalla conectada,
+/// con su propia ocultación automática y su propio fondo. Devuelve la función que las rehace
+/// (solo si cambian las pantallas o la opción; si no, actualiza sus valores).
+fn build_secondary_bar_sections(
+    container: &GtkBox,
+    cfg: &Rc<RefCell<MenuBarConfig>>,
+    syncing: &Rc<Cell<bool>>,
+) -> Rc<dyn Fn(&MenuBarConfig)> {
+    let shown: Rc<RefCell<Option<Vec<(String, String)>>>> = Rc::new(RefCell::new(None));
+    let setters: Rc<RefCell<Vec<Box<dyn Fn(&MenuBarConfig)>>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let container_w = container.downgrade();
+    let initial = cfg.borrow().clone();
+    let cfg = cfg.clone();
+    let syncing = syncing.clone();
+    let rebuild: Rc<dyn Fn(&MenuBarConfig)> = Rc::new(move |c: &MenuBarConfig| {
+        let Some(container) = container_w.upgrade() else {
+            return;
+        };
+        let wanted = if c.show_on_secondary_displays {
+            connected_secondary_displays()
+        } else {
+            Vec::new()
+        };
+        if shown.borrow().as_ref() == Some(&wanted) {
+            let was_syncing = syncing.replace(true);
+            for setter in setters.borrow().iter() {
+                setter(c);
+            }
+            syncing.set(was_syncing);
+            return;
+        }
+        *shown.borrow_mut() = Some(wanted.clone());
+        setters.borrow_mut().clear();
+        while let Some(child) = container.first_child() {
+            container.remove(&child);
+        }
+        container.set_visible(!wanted.is_empty());
+
+        for (key, name) in wanted {
+            container.append(
+                &Label::builder()
+                    .label(malus_de_common::i18n::tf(
+                        "settings_menubar.secondary_bar_section",
+                        &[("name", &name)],
+                    ))
+                    .css_classes(["wifi-section-title"])
+                    .xalign(0.0)
+                    .margin_top(6)
+                    .build(),
+            );
+            let card = GtkBox::builder().orientation(Orientation::Vertical).build();
+            let bar = c.secondary_bar(&key);
+
+            let (bg_row, bg_sw) = build_switch_row(t("settings_menubar.show_background"), bar.show_background, {
+                let cfg_c = cfg.clone();
+                let sync_c = syncing.clone();
+                let key = key.clone();
+                let name = name.clone();
+                move |active| {
+                    if sync_c.get() {
+                        return;
+                    }
+                    let mut b = cfg_c.borrow_mut();
+                    let mut bar = b.secondary_bar(&key);
+                    bar.show_background = active;
+                    bar.name = name.clone();
+                    b.secondary_bars.insert(key.clone(), bar);
+                    save_menubar_and_reload(&b);
+                }
+            });
+
+            let auto_hide_labels: Vec<&str> = AUTO_HIDE_OPTION_KEYS.iter().map(|k| t(k)).collect();
+            let (auto_hide_row, set_auto_hide_idx) = build_dropdown_row(
+                t("settings_menubar.auto_hide_label"),
+                &auto_hide_labels,
+                bar.auto_hide_mode as usize,
+                {
+                    let cfg_c = cfg.clone();
+                    let sync_c = syncing.clone();
+                    let bg_sw_c = bg_sw.clone();
+                    let key = key.clone();
+                    let name = name.clone();
+                    move |idx| {
+                        if sync_c.get() {
+                            return;
+                        }
+                        let mode = idx as u8;
+                        let mut b = cfg_c.borrow_mut();
+                        let mut bar = b.secondary_bar(&key);
+                        bar.auto_hide_mode = mode;
+                        bar.name = name.clone();
+                        // Como en la principal: si se oculta, necesita fondo para leerse.
+                        if matches!(mode, 1 | 2) && !bar.show_background {
+                            bar.show_background = true;
+                            sync_c.set(true);
+                            bg_sw_c.set_active(true);
+                            sync_c.set(false);
+                        }
+                        b.secondary_bars.insert(key.clone(), bar);
+                        save_menubar_and_reload(&b);
+                    }
+                },
+            );
+            {
+                let key = key.clone();
+                setters.borrow_mut().push(Box::new(move |c| {
+                    let bar = c.secondary_bar(&key);
+                    set_auto_hide_idx(bar.auto_hide_mode as usize);
+                    bg_sw.set_active(bar.show_background);
+                }));
+            }
+            card.append(&auto_hide_row);
+            card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+            card.append(&bg_row);
+            container.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+        }
+    });
+    rebuild(&initial);
+    rebuild
 }
 
 fn recent_idx_for_count(count: u32) -> usize {

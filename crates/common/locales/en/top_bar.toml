@@ -2,6 +2,10 @@
 
 [top_bar]
 window_title = "Malus DE Top Bar"
+bar_ctx_settings = "Menu Bar Settings…"
+bar_ctx_auto_hide = "Automatically Hide the Menu Bar"
+bar_ctx_show_background = "Show Menu Bar Background"
+bar_ctx_show_secondary = "Show on Secondary Display"
 app_files = "Files"
 app_calculator = "Calculator"
 app_text_editor = "Text Editor"

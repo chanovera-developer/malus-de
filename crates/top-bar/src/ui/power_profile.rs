@@ -56,16 +56,33 @@ impl PowerMode {
 }
 
 thread_local! {
-    static POWER_BTN_REF: RefCell<Option<glib::WeakRef<Button>>> = const { RefCell::new(None) };
+    /// Botón de modo de rendimiento de cada barra de menús, con su estado.
+    static POWER_BTNS: RefCell<Vec<(glib::WeakRef<Button>, Rc<Cell<PowerMode>>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+fn live_power_buttons() -> Vec<(Button, Rc<Cell<PowerMode>>)> {
+    POWER_BTNS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(w, _)| w.upgrade().is_some());
+        list.iter()
+            .filter_map(|(w, st)| w.upgrade().map(|b| (b, st.clone())))
+            .collect()
+    })
 }
 
 pub fn refresh_power_profile_visibility() {
     let visible = malus_de_common::config::MenuBarConfig::load().power_profile;
-    POWER_BTN_REF.with(|cell| {
-        if let Some(btn) = cell.borrow().as_ref().and_then(|w| w.upgrade()) {
-            btn.set_visible(visible);
-        }
-    });
+    for (btn, _) in live_power_buttons() {
+        btn.set_visible(visible);
+    }
+}
+
+/// Muestra el mismo modo en los botones de todas las barras.
+fn apply_mode_visual_all(mode: PowerMode) {
+    for (btn, state) in live_power_buttons() {
+        apply_mode_visual(&btn, &state, mode);
+    }
 }
 
 fn apply_mode_visual(btn: &Button, state: &Cell<PowerMode>, mode: PowerMode) {
@@ -88,19 +105,18 @@ pub fn create_power_profile_widget() -> Button {
         .build();
     btn.set_visible(malus_de_common::config::MenuBarConfig::load().power_profile);
 
-    POWER_BTN_REF.with(|cell| {
-        *cell.borrow_mut() = Some(btn.downgrade());
+    POWER_BTNS.with(|cell| {
+        cell.borrow_mut().push((btn.downgrade(), mode_state.clone()));
     });
 
     let icon = Image::from_icon_name(PowerMode::Balanced.icon_name());
     btn.set_child(Some(&icon));
 
-    let btn_clone = btn.clone();
     let state_clone = mode_state.clone();
 
     btn.connect_clicked(move |_| {
         let next_mode = state_clone.get().next();
-        apply_mode_visual(&btn_clone, &state_clone, next_mode);
+        apply_mode_visual_all(next_mode);
         info!("Cambiando Modo de Rendimiento a: {:?}", next_mode);
 
         let dbus_name = next_mode.dbus_name();

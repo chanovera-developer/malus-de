@@ -19,33 +19,21 @@ use crate::services::network::{NetworkService, WifiApInfo};
 use crate::ui::cc_dnd::{attach_drag_source, pin_widget_to_tray, DragPayload};
 
 thread_local! {
-    static TRAY_VISIBILITY_REFRESH: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
-    static VOLUME_TRAY_REFRESH: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static KEYBOARD_CONFIG_MONITOR: RefCell<Option<gtk4::gio::FileMonitor>> = const { RefCell::new(None) };
-    static KEYBOARD_LABEL_REFRESH: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static SYSTEM_DBUS_CONN: RefCell<Option<gtk4::gio::DBusConnection>> = const { RefCell::new(None) };
     static SYSTEM_DBUS_SUBS: RefCell<Vec<gtk4::gio::SignalSubscriptionId>> = const { RefCell::new(Vec::new()) };
-    static TRAY_DROP_SLOT_UPDATE: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static TRAY_EDIT_MODE_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static TRAY_DRAG_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_tray_edit_mode(active: bool) {
     TRAY_EDIT_MODE_ACTIVE.with(|c| c.set(active));
-    TRAY_DROP_SLOT_UPDATE.with(|cell| {
-        if let Some(ref f) = *cell.borrow() {
-            f();
-        }
-    });
+    super::bar_registry::call(super::bar_registry::Hook::TrayDropSlot);
 }
 
 pub fn set_tray_drag_highlight(active: bool) {
     TRAY_DRAG_ACTIVE.with(|c| c.set(active));
-    TRAY_DROP_SLOT_UPDATE.with(|cell| {
-        if let Some(ref f) = *cell.borrow() {
-            f();
-        }
-    });
+    super::bar_registry::call(super::bar_registry::Hook::TrayDropSlot);
 }
 
 fn system_dbus_connection() -> Option<gtk4::gio::DBusConnection> {
@@ -91,28 +79,16 @@ fn dbus_props_changed_bool(
 }
 
 pub fn refresh_keyboard_layout_badge() {
-    KEYBOARD_LABEL_REFRESH.with(|cell| {
-        if let Some(ref f) = *cell.borrow() {
-            f();
-        }
-    });
+    super::bar_registry::call(super::bar_registry::Hook::KeyboardLabel);
 }
 
 pub fn refresh_tray_visibility() {
-    TRAY_VISIBILITY_REFRESH.with(|cell| {
-        if let Some(ref f) = *cell.borrow() {
-            f();
-        }
-    });
+    super::bar_registry::call(super::bar_registry::Hook::TrayVisibility);
     refresh_volume_tray();
 }
 
 pub fn refresh_volume_tray() {
-    VOLUME_TRAY_REFRESH.with(|cell| {
-        if let Some(ref f) = *cell.borrow() {
-            f();
-        }
-    });
+    super::bar_registry::call(super::bar_registry::Hook::Volume);
 }
 
 pub fn create_status_tray_widget() -> GtkBox {
@@ -251,9 +227,7 @@ pub fn create_status_tray_widget() -> GtkBox {
                 || TRAY_DRAG_ACTIVE.with(|c| c.get());
             slot_c.set_visible(show);
         });
-        TRAY_DROP_SLOT_UPDATE.with(|cell| {
-            *cell.borrow_mut() = Some(update_slot);
-        });
+        super::bar_registry::register(super::bar_registry::Hook::TrayDropSlot, update_slot);
     }
 
     // DropTarget sobre la bandeja del sistema (acepta controles arrastrados desde el Centro de Control o Editar controles)
@@ -317,9 +291,7 @@ pub fn create_status_tray_widget() -> GtkBox {
         extras.refresh(&cfg);
     });
     apply_vis();
-    TRAY_VISIBILITY_REFRESH.with(|cell| {
-        *cell.borrow_mut() = Some(apply_vis);
-    });
+    super::bar_registry::register(super::bar_registry::Hook::TrayVisibility, apply_vis);
 
     tray
 }
@@ -432,17 +404,18 @@ fn create_keyboard_tray_button() -> Button {
             )));
         }
     });
-    KEYBOARD_LABEL_REFRESH.with(|cell| {
-        *cell.borrow_mut() = Some(refresh_kb.clone());
-    });
+    super::bar_registry::register(super::bar_registry::Hook::KeyboardLabel, refresh_kb);
+    // Un solo vigilante del archivo para todas las barras.
+    let has_monitor = KEYBOARD_CONFIG_MONITOR.with(|cell| cell.borrow().is_some());
     let input_file = gtk4::gio::File::for_path(malus_de_common::config::InputConfig::config_path());
-    if let Ok(monitor) = input_file.monitor_file(
+    if has_monitor {
+        // Ya vigilado por otra barra.
+    } else if let Ok(monitor) = input_file.monitor_file(
         gtk4::gio::FileMonitorFlags::NONE,
         gtk4::gio::Cancellable::NONE,
     ) {
-        let refresh_mon = refresh_kb.clone();
         monitor.connect_changed(move |_, _, _, _| {
-            refresh_mon();
+            refresh_keyboard_layout_badge();
         });
         KEYBOARD_CONFIG_MONITOR.with(|cell| {
             *cell.borrow_mut() = Some(monitor);
@@ -2032,9 +2005,7 @@ fn create_volume_tray_button() -> MenuButton {
         });
     });
     trigger_vol_refresh();
-    VOLUME_TRAY_REFRESH.with(|cell| {
-        *cell.borrow_mut() = Some(trigger_vol_refresh);
-    });
+    super::bar_registry::register(super::bar_registry::Hook::Volume, trigger_vol_refresh);
 
     menu_btn
 }

@@ -820,7 +820,16 @@ pub fn create_menubar_extra_widgets() -> MenuBarExtraWidgets {
     refresh_fn();
     {
         let rf = refresh_fn.clone();
+        // Se para cuando su barra desaparece (las de las pantallas secundarias se quitan).
+        let bat_weak = bat_btn.downgrade();
+        let was_rooted = std::cell::Cell::new(false);
         glib::timeout_add_local(std::time::Duration::from_secs(15), move || {
+            let rooted = bat_weak.upgrade().is_some_and(|b| b.root().is_some());
+            if rooted {
+                was_rooted.set(true);
+            } else if was_rooted.get() {
+                return glib::ControlFlow::Break;
+            }
             rf();
             glib::ControlFlow::Continue
         });
