@@ -67,6 +67,49 @@ fn save_expanded_state(expanded: bool) {
     let _ = std::fs::write(path, if expanded { "1\n" } else { "0\n" });
 }
 
+/// Ajustes de visualización del panel, comunes a todas las apps y aparte de los de la ventana
+/// de Branches, como en macOS: vista, ocultos, orden y tamaño del panel expandido.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct ChooserViewState {
+    view_mode: Option<String>,
+    show_hidden: bool,
+    sort_by: Option<String>,
+    sort_order: Option<String>,
+    width: Option<i32>,
+    height: Option<i32>,
+}
+
+impl ChooserViewState {
+    /// Tamaño guardado del panel expandido, o el de siempre.
+    fn expanded_size(&self) -> (i32, i32) {
+        match (self.width, self.height) {
+            (Some(w), Some(h)) if w >= 480 && h >= 320 => (w, h),
+            _ => EXPANDED_SIZE,
+        }
+    }
+}
+
+fn view_state_path() -> PathBuf {
+    malus_config_dir().join("file-chooser-view.json")
+}
+
+fn load_view_state(path: &Path) -> ChooserViewState {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_view_state(path: &Path, state: &ChooserViewState) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(state) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
 /// Pasa `widget` al final de `target` (los widgets de GTK sólo tienen un padre).
 fn move_to_box(widget: &impl IsA<gtk4::Widget>, target: &GtkBox) {
     let widget = widget.as_ref();
@@ -562,6 +605,11 @@ struct FileChooser {
     active_filter: RefCell<Option<ChooserFilter>>,
     accepted: Rc<Cell<bool>>,
     finished: Cell<bool>,
+    /// Tamaño del panel expandido (el guardado, y el último mientras está abierto).
+    expanded_size: Cell<(i32, i32)>,
+    view_options: RefCell<Option<Rc<crate::view_options::ViewOptionsWindow>>>,
+    /// Vigila `branches.toml` para aplicar en vivo las opciones de visualización.
+    _config_monitor: Option<gio::FileMonitor>,
     self_ref: RefCell<Weak<FileChooser>>,
 }
 
@@ -588,11 +636,16 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     // dejara expandido, como en macOS.
     let can_compact = opts.mode == ChooserMode::Save;
     let start_expanded = !can_compact || load_expanded_state();
+    let view_state = load_view_state(&view_state_path());
+    let expanded_size = match (view_state.width, view_state.height, is_save) {
+        (Some(_), Some(_), _) | (_, _, true) => view_state.expanded_size(),
+        _ => (EXPANDED_SIZE.0, 500),
+    };
     let window = ApplicationWindow::builder()
         .application(app)
         .title(&title)
-        .default_width(EXPANDED_SIZE.0)
-        .default_height(if is_save { EXPANDED_SIZE.1 } else { 500 })
+        .default_width(expanded_size.0)
+        .default_height(expanded_size.1)
         .resizable(start_expanded)
         .decorated(true)
         .css_classes(["branches-window", "branches-file-chooser"])
@@ -640,6 +693,50 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     let cfg = malus_de_common::config::BranchesConfig::load();
     pane.apply_branches_config(&cfg);
     pane.set_sidebar_inset(SIDEBAR_WIDTH);
+    // Lo último que se dejó en el panel: ocultos, orden y vista.
+    {
+        let (default_by, default_order) = pane.sort_settings();
+        pane.restore_view_settings(
+            view_state.show_hidden,
+            view_state
+                .sort_by
+                .as_deref()
+                .map(crate::state::SortBy::from_str)
+                .unwrap_or(default_by),
+            view_state
+                .sort_order
+                .as_deref()
+                .map(crate::state::SortOrder::from_str)
+                .unwrap_or(default_order),
+        );
+        if let Some(mode) = view_state
+            .view_mode
+            .as_deref()
+            .filter(|m| matches!(*m, "icons" | "list" | "columns" | "gallery"))
+        {
+            pane.set_view_mode(mode);
+        }
+    }
+    // Cambios en las opciones de visualización (desde este panel o desde Branches), en vivo.
+    let config_monitor = gio::File::for_path(
+        malus_de_common::config::BranchesConfig::config_path(),
+    )
+    .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+    .ok();
+    if let Some(monitor) = config_monitor.as_ref() {
+        let pane_weak = Rc::downgrade(&pane);
+        monitor.connect_changed(move |_, _, _, event| {
+            if !matches!(
+                event,
+                gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created
+            ) {
+                return;
+            }
+            if let Some(pane) = pane_weak.upgrade() {
+                pane.apply_branches_config(&malus_de_common::config::BranchesConfig::load());
+            }
+        });
+    }
 
     let sidebar = Rc::new(Sidebar::new(
         {
@@ -1075,6 +1172,9 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         expanded: Cell::new(start_expanded),
         accepted,
         finished: Cell::new(false),
+        expanded_size: Cell::new(expanded_size),
+        view_options: RefCell::new(None),
+        _config_monitor: config_monitor,
         self_ref: RefCell::new(Weak::new()),
     });
     *weak_holder.borrow_mut() = Rc::downgrade(&fc);
@@ -1117,7 +1217,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         let w = Rc::downgrade(&fc);
         btn.connect_clicked(move |_| {
             if let Some(fc) = w.upgrade() {
-                fc.pane.set_view_mode(&mode);
+                fc.set_view_mode(&mode);
             }
         });
     }
@@ -1210,6 +1310,21 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
                 }
                 gdk::Key::period | gdk::Key::greater if cmd && shift => {
                     fc.pane.toggle_hidden();
+                    fc.save_view_state();
+                    glib::Propagation::Stop
+                }
+                gdk::Key::j | gdk::Key::J if cmd && !shift => {
+                    fc.toggle_view_options();
+                    glib::Propagation::Stop
+                }
+                gdk::Key::_1 | gdk::Key::_2 | gdk::Key::_3 | gdk::Key::_4 if cmd && !shift => {
+                    let mode = match key {
+                        gdk::Key::_1 => "icons",
+                        gdk::Key::_2 => "list",
+                        gdk::Key::_3 => "columns",
+                        _ => "gallery",
+                    };
+                    fc.set_view_mode(mode);
                     glib::Propagation::Stop
                 }
                 gdk::Key::g | gdk::Key::G if cmd && shift => {
@@ -1235,6 +1350,46 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
             }
             true
         })));
+    }
+
+    fc.install_actions();
+    {
+        // Menú del fondo de las vistas (Visualización, Agrupar, Ordenar, Opciones…).
+        let w = Rc::downgrade(&fc);
+        crate::app_window::set_background_menu_state_provider(Some(Rc::new(
+            move |root: &gtk4::Widget| {
+                let fc = w.upgrade()?;
+                if fc.window.upcast_ref::<gtk4::Widget>() != root {
+                    return None;
+                }
+                Some(fc.background_menu_state())
+            },
+        )));
+    }
+    // Al volver al panel, se relee la carpeta por si algo cambió mientras tanto.
+    {
+        let w = Rc::downgrade(&fc);
+        window.connect_is_active_notify(move |win| {
+            if win.is_active() {
+                if let Some(fc) = w.upgrade() {
+                    fc.pane.sync_from_filesystem();
+                }
+            }
+        });
+    }
+    // Tamaño del panel expandido: se recuerda el último.
+    for prop in ["default-width", "default-height"] {
+        let w = Rc::downgrade(&fc);
+        window.connect_notify_local(Some(prop), move |win, _| {
+            if let Some(fc) = w.upgrade() {
+                if fc.expanded.get() && win.is_resizable() && !win.is_maximized() {
+                    let (dw, dh) = win.default_size();
+                    if dw > 0 && dh > 0 {
+                        fc.expanded_size.set((dw, dh));
+                    }
+                }
+            }
+        });
     }
 
     fc.apply_filter();
@@ -1269,6 +1424,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     let keep = fc.clone();
     window.connect_destroy(move |_| {
         crate::fs_backend::set_open_file_hook(None);
+        crate::app_window::set_background_menu_state_provider(None);
         let _ = &keep;
     });
 }
@@ -1288,6 +1444,205 @@ impl FileChooser {
         self.forward_btn.set_sensitive(self.pane.can_go_forward());
         self.sidebar.highlight_path(&path.to_path_buf());
         self.refresh_accept_sensitivity();
+        self.refresh_view_options();
+    }
+
+    fn set_view_mode(&self, mode: &str) {
+        self.pane.set_view_mode(mode);
+        self.save_view_state();
+        self.refresh_view_options();
+    }
+
+    /// Guarda vista, ocultos, orden y tamaño del panel expandido para el próximo panel.
+    fn save_view_state(&self) {
+        let path = view_state_path();
+        let (sort_by, sort_order) = self.pane.sort_settings();
+        let (width, height) = self.expanded_size.get();
+        let next = ChooserViewState {
+            view_mode: Some(self.pane.view_mode()),
+            show_hidden: self.pane.show_hidden(),
+            sort_by: Some(sort_by.as_str().to_string()),
+            sort_order: Some(sort_order.as_str().to_string()),
+            width: Some(width),
+            height: Some(height),
+        };
+        if load_view_state(&path) != next {
+            save_view_state(&path, &next);
+        }
+    }
+
+    fn background_menu_state(&self) -> crate::app_window::BackgroundMenuState {
+        let view_mode = match self.pane.view_mode().as_str() {
+            "list" => "list",
+            "columns" => "columns",
+            "gallery" => "gallery",
+            _ => "icons",
+        };
+        let (sort_by, _) = self.pane.sort_settings();
+        let group_by = self.pane.group_by();
+        crate::app_window::BackgroundMenuState {
+            view_mode,
+            sort_by,
+            group_by,
+            use_groups: group_by.is_active(),
+            search_criteria_visible: false,
+            has_search_criteria: false,
+            view_options_open: self.view_options.borrow().is_some(),
+        }
+    }
+
+    /// Ordena como la ventana de Branches: el mismo criterio conserva el sentido; uno nuevo
+    /// empieza por el suyo (fechas y tamaño de mayor a menor).
+    fn sort_by(&self, by: crate::state::SortBy) {
+        use crate::state::{SortBy, SortOrder};
+        let (prev_by, prev_order) = self.pane.sort_settings();
+        let order = if by == prev_by {
+            prev_order
+        } else {
+            match by {
+                SortBy::DateLastOpened
+                | SortBy::DateAdded
+                | SortBy::DateModified
+                | SortBy::DateCreated
+                | SortBy::Size => SortOrder::Descending,
+                SortBy::Name | SortBy::Kind | SortBy::Tags => SortOrder::Ascending,
+            }
+        };
+        self.pane.set_sort(by, order);
+        self.save_view_state();
+        self.refresh_view_options();
+    }
+
+    /// Acciones `win.*` que usan los menús contextuales de las vistas.
+    fn install_actions(&self) {
+        let actions = gio::SimpleActionGroup::new();
+        let add_str = |name: &str, f: Rc<dyn Fn(&FileChooser, &str)>| {
+            let act = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            let w = self.self_weak();
+            act.connect_activate(move |_, param| {
+                if let (Some(fc), Some(v)) = (w.upgrade(), param.and_then(|p| p.str())) {
+                    f(&fc, v);
+                }
+            });
+            actions.add_action(&act);
+        };
+        add_str("set_view_mode", Rc::new(|fc, v| fc.set_view_mode(v)));
+        add_str(
+            "sort_by",
+            Rc::new(|fc, v| fc.sort_by(crate::state::SortBy::from_str(v))),
+        );
+        add_str(
+            "group_by",
+            Rc::new(|fc, v| {
+                fc.pane.set_group_by(crate::state::GroupBy::from_str(v));
+                fc.refresh_view_options();
+            }),
+        );
+        let add = |name: &str, f: Rc<dyn Fn(&FileChooser)>| {
+            let act = gio::SimpleAction::new(name, None);
+            let w = self.self_weak();
+            act.connect_activate(move |_, _| {
+                if let Some(fc) = w.upgrade() {
+                    f(&fc);
+                }
+            });
+            actions.add_action(&act);
+        };
+        add(
+            "toggle_use_groups",
+            Rc::new(|fc| {
+                fc.pane.set_use_groups(!fc.pane.use_groups());
+                fc.refresh_view_options();
+            }),
+        );
+        add("align_icons", Rc::new(|fc| fc.pane.align_icon_grid()));
+        add("show_view_options", Rc::new(|fc| fc.toggle_view_options()));
+        add("reload", Rc::new(|fc| fc.pane.reload()));
+        self.window.insert_action_group("win", Some(&actions));
+    }
+
+    fn view_options_snapshot(&self) -> crate::view_options::ViewOptionsSnapshot {
+        let folder_path = self.pane.current_path();
+        let folder_name = folder_display_name(&folder_path);
+        let (sort_by, _) = self.pane.sort_settings();
+        let always_open_view = crate::db::open_db()
+            .ok()
+            .and_then(|conn| crate::db::get_folder_always_open_view(&conn, &folder_path));
+        crate::view_options::ViewOptionsSnapshot {
+            folder_name,
+            folder_path,
+            view_mode: self.pane.view_mode(),
+            group_by: self.pane.group_by(),
+            sort_by,
+            icon_layout_mode: self.pane.icon_layout_mode(),
+            always_open_view,
+        }
+    }
+
+    fn refresh_view_options(&self) {
+        let vo = self.view_options.borrow().clone();
+        if let Some(vo) = vo {
+            vo.refresh(self.view_options_snapshot());
+        }
+    }
+
+    /// «Opciones de visualización» (⌘J), la misma ventana que en Branches.
+    fn toggle_view_options(&self) {
+        if let Some(existing) = self.view_options.borrow_mut().take() {
+            existing.close();
+            return;
+        }
+        let w = self.self_weak();
+        let (w_gb, w_sb, w_prev, w_save, w_closed) =
+            (w.clone(), w.clone(), w.clone(), w.clone(), w);
+        let callbacks = crate::view_options::ViewOptionsCallbacks {
+            on_group_by: Rc::new(move |gb| {
+                if let Some(fc) = w_gb.upgrade() {
+                    fc.pane.set_group_by(gb);
+                }
+            }),
+            on_sort_by: Rc::new(move |sb| {
+                let Some(fc) = w_sb.upgrade() else { return };
+                if let Some(sb) = sb {
+                    if fc.pane.view_mode() == "icons" {
+                        fc.pane.set_icon_layout_mode(crate::db::LayoutMode::Auto);
+                    }
+                    let (_, order) = fc.pane.sort_settings();
+                    fc.pane.set_sort(sb, order);
+                    fc.save_view_state();
+                } else if fc.pane.view_mode() == "icons" {
+                    fc.pane.set_icon_layout_mode(crate::db::LayoutMode::Freeform);
+                }
+            }),
+            on_config_preview: Rc::new(move |cfg| {
+                if let Some(fc) = w_prev.upgrade() {
+                    fc.pane.apply_branches_config(&cfg);
+                }
+            }),
+            on_config_save_defaults: Rc::new(move |cfg| {
+                let _ = cfg.save();
+                if let Some(fc) = w_save.upgrade() {
+                    fc.pane.apply_branches_config(&cfg);
+                }
+            }),
+            on_always_open_changed: Rc::new(move |folder, mode| {
+                if let Ok(conn) = crate::db::open_db() {
+                    let _ = crate::db::set_folder_always_open_view(&conn, &folder, mode.as_deref());
+                }
+            }),
+            on_closed: Rc::new(move || {
+                if let Some(fc) = w_closed.upgrade() {
+                    fc.view_options.borrow_mut().take();
+                }
+            }),
+        };
+        let vo = crate::view_options::ViewOptionsWindow::new(
+            &self.window,
+            self.view_options_snapshot(),
+            callbacks,
+        );
+        *self.view_options.borrow_mut() = Some(vo.clone());
+        vo.present();
     }
 
     /// Cambia entre el panel compacto y el expandido. `user` indica que lo pidió el usuario
@@ -1315,7 +1670,8 @@ impl FileChooser {
         // vuelve al tamaño de siempre. El compositor recentra la hoja al cambiar de tamaño.
         self.window.set_resizable(expanded);
         if expanded {
-            self.window.set_default_size(EXPANDED_SIZE.0, EXPANDED_SIZE.1);
+            let (w, h) = self.expanded_size.get();
+            self.window.set_default_size(w, h);
         } else {
             self.window.set_default_size(-1, -1);
         }
@@ -1717,6 +2073,10 @@ impl FileChooser {
         if self.finished.replace(true) {
             return;
         }
+        self.save_view_state();
+        if let Some(vo) = self.view_options.borrow_mut().take() {
+            vo.close();
+        }
         if let Some(paths) = paths {
             // «Lugares recientes»: la carpeta donde se guardó o de donde se abrió.
             if let Some(first) = paths.first() {
@@ -1830,6 +2190,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn ajustes_de_visualizacion() {
+        let dir = std::env::temp_dir().join(format!("malus-fc-view-{}", std::process::id()));
+        let store = dir.join("file-chooser-view.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Sin archivo: valores por omisión y el tamaño de siempre.
+        let empty = super::load_view_state(&store);
+        assert_eq!(empty, super::ChooserViewState::default());
+        assert_eq!(empty.expanded_size(), super::EXPANDED_SIZE);
+        let state = super::ChooserViewState {
+            view_mode: Some("list".into()),
+            show_hidden: true,
+            sort_by: Some("date".into()),
+            sort_order: Some("desc".into()),
+            width: Some(900),
+            height: Some(640),
+        };
+        super::save_view_state(&store, &state);
+        let back = super::load_view_state(&store);
+        assert_eq!(back, state);
+        assert_eq!(back.expanded_size(), (900, 640));
+        // Tamaños absurdos o archivos de versiones anteriores sin campos.
+        std::fs::write(&store, r#"{"width": 10, "height": 10}"#).unwrap();
+        assert_eq!(super::load_view_state(&store).expanded_size(), super::EXPANDED_SIZE);
+        std::fs::write(&store, r#"{"view_mode": "columns"}"#).unwrap();
+        assert_eq!(
+            super::load_view_state(&store).view_mode.as_deref(),
+            Some("columns")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn glob_basico() {

@@ -811,6 +811,7 @@ pub(super) fn show_background_context_menu(
     let anchor_widget: gtk4::Widget = anchor.clone().upcast();
 
     // 1. Mostrar / Ocultar criterios de búsqueda
+    if state.has_search_criteria {
     let search_lbl = if state.search_criteria_visible {
         t("branches.menu.hide_search_criteria")
     } else {
@@ -834,6 +835,7 @@ pub(super) fn show_background_context_menu(
     let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
     sep.add_css_class("popover-menu-separator");
     main_box.append(&sep);
+    }
 
     // 2. Visualización >
     let view_trigger = make_context_menu_icon_button(t("branches.menu.view"), None, true);

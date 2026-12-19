@@ -1025,6 +1025,26 @@ impl FolderPane {
         self.state.borrow().show_hidden
     }
 
+    /// Restaura ocultos y ordenación guardados (panel Abrir/Guardar) con una sola recarga y
+    /// sin los efectos de `set_sort`, que pasa la carpeta a colocación automática en la base.
+    pub fn restore_view_settings(
+        &self,
+        show_hidden: bool,
+        sort_by: crate::state::SortBy,
+        sort_order: crate::state::SortOrder,
+    ) {
+        {
+            let mut s = self.state.borrow_mut();
+            if s.show_hidden == show_hidden && s.sort_by == sort_by && s.sort_order == sort_order {
+                return;
+            }
+            s.show_hidden = show_hidden;
+            s.sort_by = sort_by;
+            s.sort_order = sort_order;
+        }
+        self.reload();
+    }
+
     fn prepare_items(
         &self,
         mut items: Vec<FileItem>,
@@ -1383,11 +1403,15 @@ impl FolderPane {
         }
 
         let gfile = gio::File::for_path(dir);
-        let Ok(monitor) =
-            gfile.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-        else {
-            return;
-        };
+        let monitor =
+            match gfile.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+                Ok(m) => m,
+                Err(e) => {
+                    tracing::warn!("No se puede vigilar {}: {e}", dir.display());
+                    return;
+                }
+            };
+        tracing::debug!("Vigilando {}", dir.display());
 
         let watched_dir = dir.to_path_buf();
         let pending_sync_ref = self.pending_sync.clone();
@@ -1395,6 +1419,12 @@ impl FolderPane {
             let Some(pane) = weak_pane.upgrade() else {
                 return;
             };
+            tracing::debug!(
+                "Cambio en la carpeta vigilada {}: {:?} {:?}",
+                watched_dir.display(),
+                event_type,
+                file.path()
+            );
             if pane.virtual_folder.borrow().is_some()
                 || pane.state.borrow().current_path != watched_dir
             {

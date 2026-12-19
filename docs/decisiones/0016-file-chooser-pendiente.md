@@ -93,7 +93,13 @@ Hoy los diálogos Abrir/Guardar de las apps son los de `xdg-desktop-portal-gtk` 
   - Coordenadas: la posición de un elemento del `Space` es la esquina de su geometría visible; el búfer se dibuja en `loc - geometry().loc`.
     - Las transiciones de hoja sumaban ese margen de sombra CSD (unos 12 px). El panel quedaba desplazado durante la animación y, al limpiarse la transición, saltaba a su sitio (visto en vídeo el 2026-12-18).
     - El centrado de transitorios que ya existía tenía el error contrario: restaba el margen de la hoja y sumaba el del padre, así que hojas y diálogos quedaban descentrados. Ya está corregido.
-- [ ] Animación de aparición/cierre de la hoja (descartado «bajar desde la barra de título»: la hoja va centrada).
+- [x] Animación de aparición (2026-12-19). Descartado «bajar desde la barra de título», porque la hoja va centrada.
+  - El panel (la hoja y el suelto) y sus diálogos usan el zoom de Quick Look sin icono de origen: crecen desde el 86 % alrededor de su centro mientras aparecen (300 ms, ease-out).
+  - Entran en `quicklook_zooms` por app_id (`is_file_chooser_identifier`). El render DRM ya no limita el zoom a las ventanas translúcidas completas, porque en ese mapa solo están estas.
+  - El tinte sobre la ventana padre sube a la vez (`0.22 × alfa`).
+  - Si la hoja está en una `SnapTransition`, manda la transición.
+  - Solo en DRM: winit no tiene el zoom de Quick Look.
+- [ ] Animación de cierre: haría falta conservar la última imagen de la hoja cuando se destruye la superficie (como `cached_close_snapshots` del agujero negro).
 - [x] Diálogos con el diseño de macOS (`crates/branches/src/sheet_dialogs.rs`, 2026-12-18):
   - **Nueva carpeta:** título, «Nombre de la nueva carpeta dentro de “X”:», campo squircle con «carpeta sin título» seleccionado, y [Cancelar] [Crear].
   - **¿Reemplazar?:** icono de aviso, título y texto, y dos cápsulas anchas: Cancelar (por omisión) y Reemplazar en rojo.
@@ -126,6 +132,14 @@ Hoy los diálogos Abrir/Guardar de las apps son los de `xdg-desktop-portal-gtk` 
   - Arrastrar la hoja o su ventana padre ya mueve las dos, también con el padre deducido (`sheet_parents`), no solo con `xdg_toplevel.parent` (`grabs.rs`).
   - Antes el panel Abrir se podía separar arrastrándolo. Guardar compacto parecía anclado solo porque no tiene zona de arrastre.
   - El compositor ya no recuerda ni aplica tamaño por app_id a las hojas: antes forzaba 820×500 o 914×560 sobre el panel.
+- [x] Ajustes de visualización que se recuerdan (2026-12-19).
+  - `~/.config/malus-de/file-chooser-view.json`: vista, ocultos (⇧⌘.), criterio y sentido de orden, y tamaño del panel expandido. Son del panel, comunes a todas las apps y aparte de los de la ventana de Branches, como en macOS. Se guardan al cambiarlos y al cerrar el panel.
+  - Al abrir, `FolderPane::restore_view_settings` aplica ocultos y orden con una sola recarga, sin el efecto de `set_sort` (que pasa la carpeta a colocación automática en la base).
+  - Menú del fondo de las vistas: antes no se abría en el panel, porque `background_menu_state_for_widget` solo conocía las `BranchesWindow`. Ahora el panel registra su estado (`set_background_menu_state_provider`) y sus acciones `win.*` (vista, ordenar, agrupar, usar grupos, alinear, opciones, recargar). En el panel no aparece «Criterios de búsqueda».
+  - «Opciones de visualización» (⌘J) es la misma ventana de Branches. Los cambios en `branches.toml` se aplican en vivo porque el panel lo vigila. ⌘1…⌘4 cambian la vista.
+- [ ] **Cambios en los archivos en tiempo real:** el panel sí vigila la carpeta. Se comprobó el 2026-12-19 que inotify tiene el watch. No se encontró la causa del fallo que se ve. Mientras tanto:
+  - el panel relee la carpeta al volver a estar activo;
+  - el `FolderPane` registra en debug cada evento de la carpeta vigilada (`journalctl --user | grep "carpeta vigilada"`). Hay que reproducirlo y mirar el journal.
 - [ ] Entrada en `docs/DEVLOG.md` y este ADR reescrito con lo implementado y las mejoras futuras.
 
 ---

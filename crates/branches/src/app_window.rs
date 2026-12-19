@@ -620,7 +620,22 @@ pub struct BackgroundMenuState {
     pub group_by: crate::state::GroupBy,
     pub use_groups: bool,
     pub search_criteria_visible: bool,
+    /// El panel Abrir/Guardar no tiene barra de criterios de búsqueda.
+    pub has_search_criteria: bool,
     pub view_options_open: bool,
+}
+
+type BackgroundMenuStateProvider = Rc<dyn Fn(&gtk4::Widget) -> Option<BackgroundMenuState>>;
+
+thread_local! {
+    /// Estado del menú del fondo para ventanas que no son `BranchesWindow` (panel Abrir/Guardar).
+    static EXTRA_BACKGROUND_MENU_STATE: RefCell<Option<BackgroundMenuStateProvider>> =
+        const { RefCell::new(None) };
+}
+
+/// Registra el estado del menú del fondo de una ventana propia (recibe la raíz del widget).
+pub fn set_background_menu_state_provider(provider: Option<BackgroundMenuStateProvider>) {
+    EXTRA_BACKGROUND_MENU_STATE.with(|cell| *cell.borrow_mut() = provider);
 }
 
 pub fn background_menu_state_for_widget(
@@ -633,7 +648,11 @@ pub fn background_menu_state_for_widget(
         list.iter()
             .filter_map(Weak::upgrade)
             .find(|w| w.window.upcast_ref::<gtk4::Widget>() == &root_widget)
-    })?;
+    });
+    let Some(bw) = bw else {
+        let provider = EXTRA_BACKGROUND_MENU_STATE.with(|cell| cell.borrow().clone())?;
+        return provider(&root_widget);
+    };
     let pane = bw.active_pane();
     let view_mode = match pane.view_mode().as_str() {
         "list" => "list",
@@ -649,6 +668,7 @@ pub fn background_menu_state_for_widget(
         group_by,
         use_groups: group_by.is_active(),
         search_criteria_visible: bw.search_criteria_bar.is_visible(),
+        has_search_criteria: true,
         view_options_open: bw.is_view_options_open(),
     })
 }
