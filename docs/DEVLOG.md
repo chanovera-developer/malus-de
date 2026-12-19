@@ -4,6 +4,23 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Branches: submenús de los menús contextuales al pasar el cursor
+
+Los submenús de los menús contextuales de Branches se abren al pasar el cursor por su fila, como ya hacen los del escritorio y los de macOS.
+
+### Cambios Clave
+- **`attach_cascading_submenu` ([`views/mod.rs`](../crates/branches/src/views/mod.rs))**:
+  - Es la función que usan todos los submenús de Branches: Visualización, Agrupar por, Ordenar por, Abrir con, Etiquetas y Acciones rápidas.
+  - El submenú se abre al entrar el cursor en su fila. Al mostrarse el menú se recorren sus filas, sin entrar en los submenús, y al pasar por cualquiera de ellas el submenú abierto se cierra.
+  - El clic ya no alterna el submenú: solo lo abre. Si lo alternara, lo cerraría justo después de que el cursor lo abriera.
+
+### Verificación
+- `cargo build --release -p malus-de-branches`: compilación limpia sin advertencias.
+- `cargo test --release -p malus-de-branches`: 124 passed y 1 fallo previo al cambio (`multi_selection_helpers_and_views_work_across_list_columns_and_gallery`, «inicializar GTK desde dos hilos»), que falla igual sin él.
+- Probado en pantalla.
+
+---
+
 ## [2026-12-18] — Escritorio: submenús que funcionan y se abren al pasar el cursor, y pilas animadas con sus elementos apilados
 
 «Ordenar por ›» del menú contextual del escritorio no hacía nada: el menú se cerraba y los iconos no se movían. Además, los submenús del escritorio pasan a abrirse al pasar el cursor, y las pilas («Usar grupos») muestran sus elementos apilados y se animan al apilar y desapilar.

@@ -440,32 +440,86 @@ fn attach_cascading_submenu(
 
     all_submenus.borrow_mut().push(sub_pop.downgrade());
 
-    let sub_w = sub_pop.downgrade();
-    let btn_w = trigger_btn.downgrade();
-    let subs = all_submenus.clone();
-    trigger_btn.connect_clicked(move |_| {
-        let (Some(sp), Some(btn)) = (sub_w.upgrade(), btn_w.upgrade()) else {
-            return;
-        };
-        if sp.is_visible() {
-            sp.popdown();
-            return;
-        }
-        for other_w in subs.borrow().iter() {
-            if let Some(other) = other_w.upgrade() {
-                if other != sp && other.is_visible() {
-                    other.popdown();
+    let open_sub: std::rc::Rc<dyn Fn()> = {
+        let sub_w = sub_pop.downgrade();
+        let btn_w = trigger_btn.downgrade();
+        let subs = all_submenus.clone();
+        std::rc::Rc::new(move || {
+            let (Some(sp), Some(btn)) = (sub_w.upgrade(), btn_w.upgrade()) else {
+                return;
+            };
+            for other_w in subs.borrow().iter() {
+                if let Some(other) = other_w.upgrade() {
+                    if other != sp && other.is_visible() {
+                        other.popdown();
+                    }
+                }
+            }
+            if sp.is_visible() {
+                return;
+            }
+            sp.set_pointing_to(Some(&gdk::Rectangle::new(
+                0,
+                0,
+                btn.width().max(1),
+                btn.height().max(1),
+            )));
+            sp.popup();
+        })
+    };
+    {
+        let open_sub = open_sub.clone();
+        trigger_btn.connect_clicked(move |_| open_sub());
+    }
+    // Como en macOS, el submenú se abre al pasar el cursor por su fila, sin hacer clic.
+    {
+        let hover = gtk4::EventControllerMotion::new();
+        hover.connect_enter(move |_, _, _| open_sub());
+        trigger_btn.add_controller(hover);
+    }
+    // Y se cierra al pasar por cualquier otra fila del menú. Las filas se recorren al mostrar el
+    // menú, cuando ya están todas; no se entra en los submenús (popovers colgados de su fila).
+    {
+        fn hook_rows(
+            widget: &gtk4::Widget,
+            trigger: &gtk4::Widget,
+            sub_w: &glib::WeakRef<gtk4::Popover>,
+        ) {
+            let mut child = widget.first_child();
+            while let Some(w) = child {
+                child = w.next_sibling();
+                if w.is::<gtk4::Popover>() || w == *trigger {
+                    continue;
+                }
+                if w.is::<gtk4::Button>() {
+                    let sub_w = sub_w.clone();
+                    let enter = gtk4::EventControllerMotion::new();
+                    enter.connect_enter(move |_, _, _| {
+                        if let Some(sp) = sub_w.upgrade() {
+                            if sp.is_visible() {
+                                sp.popdown();
+                            }
+                        }
+                    });
+                    w.add_controller(enter);
+                } else {
+                    hook_rows(&w, trigger, sub_w);
                 }
             }
         }
-        sp.set_pointing_to(Some(&gdk::Rectangle::new(
-            0,
-            0,
-            btn.width().max(1),
-            btn.height().max(1),
-        )));
-        sp.popup();
-    });
+        let hooked = std::cell::Cell::new(false);
+        let sub_w = sub_pop.downgrade();
+        let btn_w = trigger_btn.downgrade();
+        parent_popover.connect_map(move |pop| {
+            if hooked.replace(true) {
+                return;
+            }
+            let (Some(trigger), Some(content)) = (btn_w.upgrade(), pop.child()) else {
+                return;
+            };
+            hook_rows(&content, trigger.upcast_ref(), &sub_w);
+        });
+    }
 
     let sub_cleanup = sub_pop.downgrade();
     parent_popover.connect_closed(move |_| {
