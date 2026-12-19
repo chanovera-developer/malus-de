@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Dock: cristal con borde plegado, esmerilado y bruma como en macOS Tahoe
+
+El cristal del Dock se recalibra con capturas de macOS Tahoe sobre el mismo fondo y con una ventana justo encima. Deja de parecer una lupa que amplía hacia dentro y se acerca al cristal esmerilado y lechoso de macOS.
+
+### Cambios Clave
+- **Rama propia del Dock en el shader de refracción ([`blur.rs`](../crates/compositor/src/blur.rs))**:
+  - El uniforme `u_dock_mirror` solo se activa en `render_dock_refraction_blur_with_radii`. El Centro de Control y las notificaciones siguen con la lente de antes.
+  - **Borde plegado hacia dentro**: una banda de ~13 px lógicos muestrea en `d + K·banda·(1 − d/banda)²`. Junto al filo se ve, invertido, lo que hay bajo el propio borde, y nunca lo que queda fuera de la forma.
+  - **Eje vertical corregido**: en la textura capturada el eje Y va al revés que la forma. Sin invertir `off.y`, el filo superior reflejaba la ventana de encima, aunque no tocara el Dock, y el inferior estiraba la última fila de la pantalla en rayas verticales.
+  - **Esmerilado**: ~9 px lógicos en el cuerpo, algo menos en el filo. En macOS el fondo bajo el Dock pierde casi todo el detalle fino.
+  - **Bruma lechosa lavanda**: una mezcla del 17 % hacia `(0.82, 0.82, 0.88)`. En macOS los oscuros suben mucho (16→56, 41→84) y los claros apenas. En el Dock se quita el `dark_lift` genérico.
+
+### Verificación
+- `cargo build --release -p malus-de-compositor`: compilación limpia.
+- La última versión (eje Y corregido, esmerilado de 9 px y bruma del 17 %) aún no se ha visto en pantalla. Queda pendiente un ajuste fino con capturas de la misma escena.
+- No se ha comprobado si la lente del Centro de Control y las notificaciones tiene el mismo eje vertical invertido.
+
+---
+
 ## [2026-12-18] — Dock: hueco animado al arrastrar iconos, como en macOS
 
 Al arrastrar un icono sobre el Dock, el cuadrado de borde discontinuo pasa a ser un hueco vacío que se abre con animación. Además, el espacio de un icono anclado se cierra al sacarlo del Dock y se vuelve a abrir si lo regresas.
