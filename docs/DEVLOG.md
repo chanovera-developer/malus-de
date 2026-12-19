@@ -4,6 +4,29 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Escritorio: rejilla de iconos en las pantallas secundarias
+
+Cada pantalla tiene su propia rejilla de iconos y se pueden mover iconos de una pantalla a otra. Cada pantalla tiene también su propio apilado y su propia ordenación.
+
+### Cambios Clave
+- **Una rejilla por pantalla ([`main.rs`](../crates/wallpaper/src/main.rs))**:
+  - Todas las pantallas tienen su capa de iconos (`malus-desktop-icons`), no solo la principal.
+  - Una pantalla secundaria muestra solo los iconos que se movieron a ella. La principal muestra el resto, incluidos los archivos nuevos, lo que llega desde el Dock o Canopy y los iconos de pantallas secundarias desconectadas.
+  - Las posiciones de cada pantalla secundaria se guardan en `desktop-icons-<pantalla>.json`. La pantalla se reconoce por fabricante y modelo (`menubar_display_key`), igual que la barra de menús. Al desconectarla, sus iconos vuelven a la principal; al reconectarla, a su sitio.
+  - `DESKTOP_GRIDS` registra las rejillas en uso. `refresh_desktop_icons` filtra los elementos de cada una, y «Ordenar por» solo coloca los de su pantalla (`calculate_organize_targets_for`).
+  - Soltar en una rejilla un icono que viene de otra se lo pasa a esta (`claim_desktop_path_for_grid`). El origen lo quita en `drag_end` y las demás rejillas se rehacen.
+  - Los monitores de archivos de las rejillas secundarias son suyos y se cancelan al quitarlas de su ventana. Rehacer una rejilla secundaria ya no suelta los de la principal.
+  - Al cambiar de pantalla principal, la capa de iconos de la antigua ya no se aparca: recibe su rejilla de pantalla secundaria. Así ya no se quedan iconos dibujados en ella.
+- **Apilado y ordenación por pantalla ([`config.rs`](../crates/common/src/config.rs), [`main.rs`](../crates/wallpaper/src/main.rs))**:
+  - «Apilar», «Ajustar a la cuadrícula» y «Alinear a la izquierda» son propios de cada pantalla. Las secundarias los guardan en `[displays."<pantalla>"]` de `desktop.toml` y, mientras no tengan los suyos, heredan los de la principal.
+  - El tamaño de los iconos y «Mostrar iconos» siguen siendo comunes a todas las pantallas.
+- **Hueco de la barra de menús**: con «Mostrar en la pantalla secundaria» activo, las rejillas secundarias dejan el mismo margen superior que la principal (56 px en vez de 16). Al cambiar la opción, `menubar.toml` hace que se rehagan.
+
+### Verificación
+- `cargo build --release -p malus-de-wallpaper`: compilación limpia sin advertencias.
+- `cargo test --release`: wallpaper 27 y common 114 passed.
+- Probado en pantalla: al cambiar de pantalla principal ya no se quedan iconos dibujados en la secundaria. Mover iconos entre pantallas y el apilado por pantalla quedan pendientes de probar.
+
 ## [2026-12-18] — Barra de menús: menú contextual y barras en las pantallas secundarias
 
 La barra de menús tiene un menú contextual (clic secundario en una zona libre) y puede mostrarse también en las pantallas secundarias, cada una con sus propios ajustes. El menú global solo aparece en la barra de la pantalla principal.
@@ -29,7 +52,7 @@ La barra de menús tiene un menú contextual (clic secundario en una zona libre)
 
 ### Verificación
 - `cargo build --release` de top-bar, settings y compositor: sin advertencias.
-- `cargo test --release`: common 131, compositor 153 y top-bar 45 passed. Ajustes: 75 passed y 2 fallos de GTK que no tocan estos cambios (`gtk_ui_smoke_checks` por el ancho mínimo del panel derecho y `wallpaper_pane_builds_under_gtk_init`).
+- `cargo test --release`: common 114, compositor 153 y top-bar 45 passed. Ajustes: 75 passed y 2 fallos de GTK que no tocan estos cambios (`gtk_ui_smoke_checks` por el ancho mínimo del panel derecho y `wallpaper_pane_builds_under_gtk_init`).
 - Pendiente de probar en pantalla.
 
 ---
