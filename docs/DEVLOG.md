@@ -4,6 +4,34 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-18] — Dock: un Dock en cada pantalla secundaria
+
+«Mostrar el Dock en la pantalla secundaria» (en el menú contextual del Dock y en Ajustes > Dock, sincronizados) muestra otro Dock en cada pantalla secundaria. Cada Dock guarda las ventanas que se minimizan en su pantalla y tiene su propia ocultación automática, ampliación y posición.
+
+### Cambios Clave
+- **Docks secundarios ([`main.rs`](../crates/dock/src/main.rs))**:
+  - El Dock principal lanza un proceso del mismo binario por pantalla secundaria (`--secondary-output <conector>`, app id `org.malus_de.Dock.Secondary`) y lo vuelve a sincronizar al cambiar la opción o las pantallas. Un archivo de bloqueo en `$XDG_RUNTIME_DIR` evita duplicados; el secundario se cierra solo cuando ya no hace falta.
+  - Usa la capa `malus-dock-secondary` en su pantalla, que el compositor no mueve a la principal. No reacciona al foco por teclado, al selector de apps ni a la vista previa de soltar en el Dock.
+  - Las apps ancladas y las carpetas son las mismas en todos los Docks; las ventanas minimizadas, no.
+- **Minimizar por pantalla ([`state.rs`](../crates/compositor/src/state.rs), [`ipc.rs`](../crates/common/src/ipc.rs))**:
+  - Una ventana minimizada va al Dock de su pantalla (`dock_output` en `MinimizedWindowInfo` y `RegisterDockSlot`); si esa pantalla no tiene Dock, al principal.
+  - El compositor guarda la superficie y la geometría de cada Dock secundario en `secondary_dock_cache` (al crearse, en cada commit y al destruirse). La primera versión consultaba el `LayerMap` desde `notify_minimized_windows`, que también se llama durante el render con ese `LayerMap` bloqueado: el compositor se quedaba bloqueado al minimizar. Ninguna de las consultas nuevas bloquea el `LayerMap`.
+  - `DockAutoHideEdge` lleva la pantalla (`output`) para que cada Dock solo atienda la suya.
+- **Ajustes propios de cada Dock ([`config.rs`](../crates/common/src/config.rs))**:
+  - «Ocultar automáticamente», la ampliación y la posición se guardan por pantalla en `[displays."<pantalla>"]` de `dock.toml`, con la misma identidad que la barra de menús (`menubar_display_key`). El Dock principal sigue usando los campos generales.
+  - El Dock secundario fija su pantalla al arrancar (`set_dock_view_display`): `load_or_create_default` le devuelve sus ajustes y `save` los escribe en su entrada sin tocar los del principal. Al arrancar copia los del principal si aún no tiene los suyos, para que los cambios del principal ya no le afecten.
+  - Al guardar, el Dock principal y Ajustes conservan las entradas que hay en disco, que pueden ser más recientes que las suyas.
+  - El compositor aplica a cada Dock su posición al dibujarlo (`dock_position_for_output`) y en la animación de minimizar (`dock_position_for_rect`), y su ocultación automática a cada pantalla.
+  - «Minimizar usando», el tamaño y el resto de ajustes siguen siendo comunes.
+- **Ajustes ([`dock_pane.rs`](../crates/settings/src/dock_pane.rs))**: el toggle «Mostrar el Dock en la pantalla secundaria» y una sección «Dock en <pantalla>» por cada pantalla secundaria conectada, con posición, ampliación y ocultación automática. Se actualizan en vivo con `dock.toml` y al conectar o desconectar pantallas.
+
+### Verificación
+- `cargo build --release` de compositor, dock y settings: sin advertencias.
+- `cargo test --release`: common 129, compositor 153 y dock 44 passed.
+- Probado en pantalla: el Dock secundario aparece y se minimiza correctamente en ambos Docks. Los ajustes propios de cada Dock y la sección de Ajustes quedan pendientes de probar.
+
+---
+
 ## [2026-12-18] — Escritorio: rejilla de iconos en las pantallas secundarias
 
 Cada pantalla tiene su propia rejilla de iconos y se pueden mover iconos de una pantalla a otra. Cada pantalla tiene también su propio apilado y su propia ordenación.
@@ -26,6 +54,8 @@ Cada pantalla tiene su propia rejilla de iconos y se pueden mover iconos de una 
 - `cargo build --release -p malus-de-wallpaper`: compilación limpia sin advertencias.
 - `cargo test --release`: wallpaper 27 y common 114 passed.
 - Probado en pantalla: al cambiar de pantalla principal ya no se quedan iconos dibujados en la secundaria. Mover iconos entre pantallas y el apilado por pantalla quedan pendientes de probar.
+
+---
 
 ## [2026-12-18] — Barra de menús: menú contextual y barras en las pantallas secundarias
 
@@ -52,7 +82,7 @@ La barra de menús tiene un menú contextual (clic secundario en una zona libre)
 
 ### Verificación
 - `cargo build --release` de top-bar, settings y compositor: sin advertencias.
-- `cargo test --release`: common 114, compositor 153 y top-bar 45 passed. Ajustes: 75 passed y 2 fallos de GTK que no tocan estos cambios (`gtk_ui_smoke_checks` por el ancho mínimo del panel derecho y `wallpaper_pane_builds_under_gtk_init`).
+- `cargo test --release`: common 131 (con las funciones de GTK que activa Ajustes; common por sí solo da 114), compositor 153 y top-bar 45 passed. Ajustes: 75 passed y 2 fallos de GTK que no tocan estos cambios (`gtk_ui_smoke_checks` por el ancho mínimo del panel derecho y `wallpaper_pane_builds_under_gtk_init`).
 - Pendiente de probar en pantalla.
 
 ---
