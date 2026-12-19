@@ -4058,6 +4058,29 @@ pub struct DesktopIconsConfig {
     pub snap_to_grid: bool,
     /// Agrupar automáticamente los archivos en pilas por categoría (macOS Stacks)
     pub use_stacks: bool,
+    /// Ordenación y apilado propios de cada pantalla secundaria, por identidad de pantalla
+    /// (ver [`menubar_display_key`]). La principal usa los campos de arriba.
+    /// Debe ir al final: TOML exige los valores simples antes que las tablas.
+    pub displays: std::collections::BTreeMap<String, DesktopDisplayLayout>,
+}
+
+/// Ordenación y apilado de la rejilla de iconos de una pantalla secundaria.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DesktopDisplayLayout {
+    pub align_left: bool,
+    pub snap_to_grid: bool,
+    pub use_stacks: bool,
+}
+
+impl Default for DesktopDisplayLayout {
+    fn default() -> Self {
+        Self {
+            align_left: false,
+            snap_to_grid: false,
+            use_stacks: false,
+        }
+    }
 }
 
 impl Default for DesktopIconsConfig {
@@ -4068,11 +4091,51 @@ impl Default for DesktopIconsConfig {
             align_left: false,
             snap_to_grid: false,
             use_stacks: false,
+            displays: std::collections::BTreeMap::new(),
         }
     }
 }
 
 impl DesktopIconsConfig {
+    /// La configuración vista desde la rejilla de la pantalla `display` (`None` = principal):
+    /// la de la pantalla secundaria sustituye a la ordenación y el apilado generales; si aún no
+    /// tiene, hereda los de la principal.
+    pub fn for_display(&self, display: Option<&str>) -> Self {
+        let mut cfg = self.clone();
+        if let Some(layout) = display.and_then(|k| self.displays.get(k)) {
+            cfg.align_left = layout.align_left;
+            cfg.snap_to_grid = layout.snap_to_grid;
+            cfg.use_stacks = layout.use_stacks;
+        }
+        cfg
+    }
+
+    /// Guarda `view` (la configuración vista desde la pantalla `display`): su ordenación y
+    /// apilado van a esa pantalla; el tamaño y la visibilidad de los iconos son comunes.
+    pub fn save_for_display(view: &Self, display: Option<&str>) -> std::io::Result<()> {
+        let mut cfg = Self::load();
+        cfg.show_icons = view.show_icons;
+        cfg.icon_size = view.icon_size;
+        match display {
+            None => {
+                cfg.align_left = view.align_left;
+                cfg.snap_to_grid = view.snap_to_grid;
+                cfg.use_stacks = view.use_stacks;
+            }
+            Some(k) => {
+                cfg.displays.insert(
+                    k.to_string(),
+                    DesktopDisplayLayout {
+                        align_left: view.align_left,
+                        snap_to_grid: view.snap_to_grid,
+                        use_stacks: view.use_stacks,
+                    },
+                );
+            }
+        }
+        cfg.save()
+    }
+
     pub const DEFAULT_ICON_SIZE: u32 = 64;
     pub const MIN_ICON_SIZE: u32 = 32;
     pub const MAX_ICON_SIZE: u32 = 96;

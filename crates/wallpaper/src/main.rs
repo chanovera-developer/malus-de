@@ -1050,8 +1050,21 @@ fn slot_needs_role_rebuild(
     next_is_primary: bool,
     next_desktop_size: (i32, i32),
 ) -> bool {
-    prev_is_primary != next_is_primary
-        || (next_is_primary && prev_desktop_size != next_desktop_size)
+    // Todas las pantallas tienen rejilla de iconos: se rehace si cambia su tamaño.
+    prev_is_primary != next_is_primary || prev_desktop_size != next_desktop_size
+}
+
+/// Posiciones de la rejilla de iconos de `monitor`: las compartidas en la principal y las
+/// propias de cada pantalla secundaria.
+fn grid_icon_positions_for(
+    monitor: Option<&gtk4::gdk::Monitor>,
+    is_primary: bool,
+    primary_positions: &IconPositions,
+) -> IconPositions {
+    match monitor {
+        Some(m) if !is_primary => secondary_icon_positions(&monitor_desktop_key(m)),
+        _ => primary_positions.clone(),
+    }
 }
 
 fn monitor_geometry_ready(monitor: &gtk4::gdk::Monitor) -> bool {
@@ -1123,6 +1136,33 @@ struct WallpaperWindowSlot {
     desktop_w: i32,
     desktop_h: i32,
     is_primary: bool,
+    /// Margen superior de su rejilla de iconos (ver [`grid_top_margin`]).
+    top_margin: f64,
+}
+
+/// Margen superior de la rejilla de iconos: el hueco de la barra de menús en la pantalla
+/// principal y, si se muestra en ellas («Mostrar en la pantalla secundaria»), en las secundarias.
+fn grid_top_margin(is_primary: bool) -> f64 {
+    if is_primary || malus_de_common::config::MenuBarConfig::load().show_on_secondary_displays {
+        DESKTOP_TOP_MARGIN
+    } else {
+        DESKTOP_SECONDARY_TOP_MARGIN
+    }
+}
+
+/// La rejilla del slot hay que rehacerla: cambió su papel, su tamaño o su margen superior.
+fn slot_role_is_stale(slot: &WallpaperWindowSlot, is_primary: bool, desktop_size: (i32, i32)) -> bool {
+    slot_needs_role_rebuild(
+        slot.is_primary,
+        (slot.desktop_w, slot.desktop_h),
+        is_primary,
+        desktop_size,
+    ) || (slot.top_margin - grid_top_margin(is_primary)).abs() > 0.5
+}
+
+thread_local! {
+    /// Vigila `menubar.toml`: la barra en las pantallas secundarias cambia el margen de sus rejillas.
+    static WALLPAPER_MENUBAR_MONITOR: RefCell<Option<gio::FileMonitor>> = const { RefCell::new(None) };
 }
 
 fn park_layer_window(win: ApplicationWindow) -> ApplicationWindow {
@@ -1409,8 +1449,224 @@ fn load_icon_positions() -> HashMap<PathBuf, (f64, f64)> {
     }
 }
 
+type IconPositions = Rc<RefCell<HashMap<PathBuf, (f64, f64)>>>;
+
+/// Rejilla de iconos de una pantalla. La principal muestra todo lo que no está en la rejilla de
+/// una pantalla secundaria conectada; cada secundaria, solo los iconos que se movieron a ella.
+struct DesktopGrid {
+    /// Identidad de la pantalla (`None` = principal).
+    key: Option<String>,
+    positions: std::rc::Weak<RefCell<HashMap<PathBuf, (f64, f64)>>>,
+    icons: glib::WeakRef<Fixed>,
+    refresh: std::rc::Weak<dyn Fn()>,
+}
+
+thread_local! {
+    static DESKTOP_GRIDS: RefCell<Vec<DesktopGrid>> = const { RefCell::new(Vec::new()) };
+    /// Posiciones de los iconos de cada pantalla secundaria (se recuerdan aunque se desconecte).
+    static SECONDARY_ICON_POSITIONS: RefCell<HashMap<String, IconPositions>> =
+        RefCell::new(HashMap::new());
+    static DESKTOP_GRIDS_REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Identidad de una pantalla para recordar sus iconos (la misma que usa la barra de menús).
+fn monitor_desktop_key(monitor: &gtk4::gdk::Monitor) -> String {
+    malus_de_common::config::menubar_display_key(
+        monitor.manufacturer().as_deref(),
+        monitor.model().as_deref(),
+        monitor.connector().as_deref(),
+    )
+}
+
+/// Archivo de posiciones de la pantalla secundaria `key`.
+fn secondary_icon_positions_path(key: &str) -> Option<PathBuf> {
+    let base = icon_positions_path()?;
+    let safe: String = key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect();
+    Some(base.with_file_name(format!("desktop-icons-{safe}.json")))
+}
+
+fn read_icon_positions_file(path: &Path) -> HashMap<PathBuf, (f64, f64)> {
+    match fs::read(path) {
+        Ok(contents) => serde_json::from_slice(&contents).unwrap_or_else(|error| {
+            warn!("No se pudieron leer las posiciones de iconos {:?}: {}", path, error);
+            HashMap::new()
+        }),
+        Err(_) => HashMap::new(),
+    }
+}
+
+/// Posiciones de los iconos de la pantalla secundaria `key` (compartidas entre reconstrucciones).
+fn secondary_icon_positions(key: &str) -> IconPositions {
+    SECONDARY_ICON_POSITIONS.with(|cell| {
+        cell.borrow_mut()
+            .entry(key.to_string())
+            .or_insert_with(|| {
+                let map = secondary_icon_positions_path(key)
+                    .map(|p| read_icon_positions_file(&p))
+                    .unwrap_or_default();
+                Rc::new(RefCell::new(map))
+            })
+            .clone()
+    })
+}
+
+/// Pantalla secundaria a la que pertenecen estas posiciones (`None` = principal).
+fn icon_positions_owner_key(positions: &IconPositions) -> Option<String> {
+    SECONDARY_ICON_POSITIONS.with(|cell| {
+        cell.borrow()
+            .iter()
+            .find(|(_, rc)| Rc::ptr_eq(rc, positions))
+            .map(|(k, _)| k.clone())
+    })
+}
+
+fn icon_positions_file_for(positions: &HashMap<PathBuf, (f64, f64)>) -> Option<PathBuf> {
+    let ptr = positions as *const HashMap<PathBuf, (f64, f64)>;
+    let secondary = SECONDARY_ICON_POSITIONS.with(|cell| {
+        cell.borrow()
+            .iter()
+            .find(|(_, rc)| std::ptr::eq(rc.as_ptr() as *const _, ptr))
+            .map(|(k, _)| k.clone())
+    });
+    match secondary {
+        Some(key) => secondary_icon_positions_path(&key),
+        None => icon_positions_path(),
+    }
+}
+
+thread_local! {
+    /// Configuración de cada rejilla y la pantalla a la que pertenece (`None` = principal).
+    static DESKTOP_GRID_CONFIGS: RefCell<Vec<(std::rc::Weak<RefCell<DesktopIconsConfig>>, Option<String>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Configuración de la rejilla de estas posiciones (con la ordenación y el apilado de su pantalla).
+fn new_grid_config(positions: &IconPositions) -> Rc<RefCell<DesktopIconsConfig>> {
+    let key = icon_positions_owner_key(positions);
+    let cfg = Rc::new(RefCell::new(
+        DesktopIconsConfig::load().for_display(key.as_deref()),
+    ));
+    DESKTOP_GRID_CONFIGS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(w, _)| w.upgrade().is_some());
+        list.push((Rc::downgrade(&cfg), key));
+    });
+    cfg
+}
+
+fn grid_config_display(config: &Rc<RefCell<DesktopIconsConfig>>) -> Option<String> {
+    DESKTOP_GRID_CONFIGS.with(|cell| {
+        cell.borrow()
+            .iter()
+            .find(|(w, _)| w.upgrade().is_some_and(|c| Rc::ptr_eq(&c, config)))
+            .and_then(|(_, k)| k.clone())
+    })
+}
+
+/// Vuelve a leer la configuración de la rejilla (tras cambiar `desktop.toml`).
+fn reload_grid_config(config: &Rc<RefCell<DesktopIconsConfig>>) -> DesktopIconsConfig {
+    DesktopIconsConfig::load().for_display(grid_config_display(config).as_deref())
+}
+
+/// Guarda la configuración de la rejilla: su ordenación y apilado, en su pantalla.
+fn save_grid_config(config: &Rc<RefCell<DesktopIconsConfig>>, view: &DesktopIconsConfig) {
+    let display = grid_config_display(config);
+    if let Err(err) = DesktopIconsConfig::save_for_display(view, display.as_deref()) {
+        warn!("No se pudo guardar la configuración del escritorio: {err}");
+    }
+}
+
+fn register_desktop_grid(positions: &IconPositions, icons: &Fixed, refresh: &Rc<dyn Fn()>) {
+    let key = icon_positions_owner_key(positions);
+    DESKTOP_GRIDS.with(|cell| {
+        let mut grids = cell.borrow_mut();
+        grids.retain(|g| g.icons.upgrade().is_some());
+        grids.push(DesktopGrid {
+            key,
+            positions: Rc::downgrade(positions),
+            icons: icons.downgrade(),
+            refresh: Rc::downgrade(refresh),
+        });
+    });
+}
+
+/// Rejilla en uso: sigue en su ventana (las de pantallas desconectadas se quitan de ella).
+fn desktop_grid_is_live(grid: &DesktopGrid) -> bool {
+    grid.icons.upgrade().is_some_and(|f| f.root().is_some())
+}
+
+/// El icono está en la rejilla de una pantalla secundaria conectada.
+fn path_claimed_by_secondary_grid(path: &Path) -> bool {
+    DESKTOP_GRIDS.with(|cell| {
+        cell.borrow().iter().any(|g| {
+            g.key.is_some()
+                && desktop_grid_is_live(g)
+                && g.positions
+                    .upgrade()
+                    .is_some_and(|p| p.try_borrow().is_ok_and(|m| m.contains_key(path)))
+        })
+    })
+}
+
+/// El icono se muestra en la rejilla de estas posiciones.
+fn grid_owns_desktop_path(positions: &IconPositions, path: &Path) -> bool {
+    if icon_positions_owner_key(positions).is_some() {
+        positions.borrow().contains_key(path)
+    } else {
+        !path_claimed_by_secondary_grid(path)
+    }
+}
+
+/// Lleva el icono a la rejilla de `positions`: lo quita de las demás (y guarda sus posiciones).
+fn claim_desktop_path_for_grid(positions: &IconPositions, path: &Path) {
+    let others: Vec<IconPositions> = DESKTOP_GRIDS.with(|cell| {
+        cell.borrow()
+            .iter()
+            .filter_map(|g| g.positions.upgrade())
+            .filter(|p| !Rc::ptr_eq(p, positions))
+            .collect()
+    });
+    let mut seen: Vec<IconPositions> = Vec::new();
+    for other in others {
+        if seen.iter().any(|s| Rc::ptr_eq(s, &other)) {
+            continue;
+        }
+        seen.push(other.clone());
+        let removed = other.borrow_mut().remove(path).is_some();
+        if removed {
+            save_icon_positions(&other.borrow());
+        }
+    }
+}
+
+/// Rehace todas las rejillas en uso poco después (tras mover iconos entre pantallas o
+/// conectar o desconectar una).
+fn refresh_all_desktop_grids_soon() {
+    if DESKTOP_GRIDS_REFRESH_PENDING.with(|p| p.replace(true)) {
+        return;
+    }
+    glib::timeout_add_local_once(std::time::Duration::from_millis(150), || {
+        DESKTOP_GRIDS_REFRESH_PENDING.with(|p| p.set(false));
+        let refreshes: Vec<Rc<dyn Fn()>> = DESKTOP_GRIDS.with(|cell| {
+            let mut grids = cell.borrow_mut();
+            grids.retain(|g| g.icons.upgrade().is_some());
+            grids
+                .iter()
+                .filter(|g| desktop_grid_is_live(g))
+                .filter_map(|g| g.refresh.upgrade())
+                .collect()
+        });
+        for refresh in refreshes {
+            refresh();
+        }
+    });
+}
+
 fn save_icon_positions(positions: &HashMap<PathBuf, (f64, f64)>) {
-    let Some(path) = icon_positions_path() else {
+    let Some(path) = icon_positions_file_for(positions) else {
         warn!("No se pudo determinar dónde guardar las posiciones de los iconos.");
         return;
     };
@@ -2740,7 +2996,7 @@ fn create_desktop_item_and_edit(
         let mut cfg_mut = config.borrow_mut();
         if !cfg_mut.show_icons {
             cfg_mut.show_icons = true;
-            let _ = cfg_mut.save();
+            save_grid_config(config, &cfg_mut);
             turned_icons_on = true;
         }
         cfg_mut.clone()
@@ -2816,6 +3072,19 @@ pub fn calculate_organize_targets(
     by: DesktopOrganizeBy,
     top_margin: f64,
 ) -> HashMap<PathBuf, (f64, f64)> {
+    calculate_organize_targets_for(desktop_dir, desktop_size, config, by, top_margin, &|_| true)
+}
+
+/// Como [`calculate_organize_targets`], solo con los elementos que `include` acepta (los de la
+/// rejilla de una pantalla).
+pub fn calculate_organize_targets_for(
+    desktop_dir: &Path,
+    desktop_size: (i32, i32),
+    config: &DesktopIconsConfig,
+    by: DesktopOrganizeBy,
+    top_margin: f64,
+    include: &dyn Fn(&Path) -> bool,
+) -> HashMap<PathBuf, (f64, f64)> {
     struct SortEntry {
         path: PathBuf,
         is_dir: bool,
@@ -2832,7 +3101,7 @@ pub fn calculate_organize_targets(
                 continue;
             };
             let name_str = file_name.to_string_lossy();
-            if name_str.starts_with('.') {
+            if name_str.starts_with('.') || !include(&p) {
                 continue;
             }
             let is_dir = matches!(entry.file_type(), Ok(ft) if ft.is_dir())
@@ -2911,7 +3180,14 @@ pub fn organize_desktop_icons(
     by: DesktopOrganizeBy,
     top_margin: f64,
 ) {
-    let targets = calculate_organize_targets(desktop_dir, desktop_size, config, by, top_margin);
+    let targets = calculate_organize_targets_for(
+        desktop_dir,
+        desktop_size,
+        config,
+        by,
+        top_margin,
+        &|p| grid_owns_desktop_path(icon_positions, p),
+    );
     let mut positions = icon_positions.borrow_mut();
     positions.clear();
     positions.extend(targets);
@@ -3039,7 +3315,14 @@ pub fn animate_desktop_organization(
     duration_ms: i64,
     top_margin: f64,
 ) {
-    let targets = calculate_organize_targets(desktop_dir, desktop_size, config, by, top_margin);
+    let targets = calculate_organize_targets_for(
+        desktop_dir,
+        desktop_size,
+        config,
+        by,
+        top_margin,
+        &|p| grid_owns_desktop_path(icon_positions, p),
+    );
     {
         let mut positions = icon_positions.borrow_mut();
         positions.clear();
@@ -3255,7 +3538,7 @@ fn build_align_by_submenu(
             let mut c = cfg_c.borrow_mut();
             let will_snap = !c.snap_to_grid;
             c.snap_to_grid = will_snap;
-            let _ = c.save();
+            save_grid_config(&cfg_c, &c);
             let cfg_clone = c.clone();
             drop(c);
             if will_snap {
@@ -3300,7 +3583,7 @@ fn build_align_by_submenu(
         align_left_btn.connect_clicked(move |_| {
             let mut c = cfg_c.borrow_mut();
             c.align_left = !c.align_left;
-            let _ = c.save();
+            save_grid_config(&cfg_c, &c);
             let cfg_clone = c.clone();
             drop(c);
             if cfg_clone.use_stacks {
@@ -3412,7 +3695,7 @@ fn build_view_options_submenu(
             let mut c = cfg_c.borrow_mut();
             if c.icon_size != new_size {
                 c.icon_size = new_size;
-                let _ = c.save();
+                save_grid_config(&cfg_c, &c);
                 drop(c);
                 trig_c();
             }
@@ -3783,6 +4066,15 @@ fn refresh_desktop_icons(
     let mut positions = icon_positions.borrow_mut();
     let current_paths_set: HashSet<PathBuf> = items.iter().map(|it| it.path.clone()).collect();
     positions.retain(|path, _| current_paths_set.contains(path));
+
+    // Cada pantalla muestra sus iconos: las secundarias, los que se movieron a ellas; la
+    // principal, el resto (también los de pantallas secundarias desconectadas).
+    if icon_positions_owner_key(icon_positions).is_some() {
+        items.retain(|it| positions.contains_key(&it.path));
+    } else {
+        items.retain(|it| !path_claimed_by_secondary_grid(&it.path));
+        positions.retain(|path, _| !path_claimed_by_secondary_grid(path));
+    }
 
     if config.use_stacks {
         // Modo Pilas de macOS (macOS Desktop Stacks)
@@ -6673,6 +6965,13 @@ fn render_single_icon(
                         removed_moved_out = true;
                         continue;
                     }
+                    // Soltado en la rejilla de otra pantalla: ya es suyo.
+                    if !grid_owns_desktop_path(&icon_pos_drag_end, &p) {
+                        fixed_ref.remove(&child);
+                        sel_drag_end.borrow_mut().remove(&p);
+                        internal_drag_end.borrow_mut().remove(&p);
+                        continue;
+                    }
                     let is_internal = internal_drag_end.borrow_mut().remove(&p);
                     if !is_move || is_internal {
                         let target_pos = icon_pos_drag_end
@@ -6906,7 +7205,9 @@ fn create_wallpaper_window(
     is_primary: bool,
 ) -> WallpaperWindowSlot {
     let layer_shell_supported = gtk4_layer_shell::is_supported();
-    let use_separate_icons_layer = layer_shell_supported && is_primary && desktop_dir.is_some();
+    // Cada pantalla tiene su rejilla de iconos en su propia capa.
+    let use_separate_icons_layer = layer_shell_supported && desktop_dir.is_some();
+    let grid_positions = grid_icon_positions_for(monitor, is_primary, icon_positions);
 
     let window = ApplicationWindow::builder()
         .application(application)
@@ -6964,7 +7265,7 @@ fn create_wallpaper_window(
         desktop_dir,
         (desktop_w, desktop_h),
         desktop_monitors,
-        icon_positions,
+        &grid_positions,
         internal_drag_paths,
         active_icon_drag,
         shortcut_handler,
@@ -6995,6 +7296,7 @@ fn create_wallpaper_window(
         desktop_w,
         desktop_h,
         is_primary,
+        top_margin: grid_top_margin(is_primary),
     }
 }
 
@@ -7391,11 +7693,25 @@ fn populate_wallpaper_role(
 
     if let Some(desktop_dir) = desktop_dir {
 
-        let top_margin = if is_primary {
-            DESKTOP_TOP_MARGIN
+        let top_margin = grid_top_margin(is_primary);
+
+        // Las rejillas de las pantallas secundarias vigilan con sus propios monitores, que se
+        // cancelan al quitar la rejilla de su ventana (pantalla desconectada o reconstrucción).
+        let own_desktop_monitors: Rc<RefCell<Vec<gio::FileMonitor>>> = if is_primary {
+            desktop_monitors.clone()
         } else {
-            DESKTOP_SECONDARY_TOP_MARGIN
+            let own: Rc<RefCell<Vec<gio::FileMonitor>>> = Rc::new(RefCell::new(Vec::new()));
+            let own_c = own.clone();
+            overlay.connect_notify_local(Some("parent"), move |w, _| {
+                if w.parent().is_none() {
+                    for m in own_c.borrow_mut().drain(..) {
+                        m.cancel();
+                    }
+                }
+            });
+            own
         };
+        let desktop_monitors = &own_desktop_monitors;
 
         let icons = Fixed::builder()
             .hexpand(true)
@@ -7411,7 +7727,7 @@ fn populate_wallpaper_role(
         let recently_dropped_paths: Rc<RefCell<HashSet<PathBuf>>> =
             Rc::new(RefCell::new(HashSet::new()));
 
-        let current_config = Rc::new(RefCell::new(DesktopIconsConfig::load()));
+        let current_config = new_grid_config(icon_positions);
         register_desktop_quick_look_nav(&icons, &selected_paths, &focused_path, &current_config);
         let icon_context_menu = DesktopIconContextMenu::new(&overlay, &icons, &selected_paths);
 
@@ -7464,6 +7780,10 @@ fn populate_wallpaper_role(
                 if has_desktop_icon_widget(&icons_ins, path) {
                     return;
                 }
+                // Los elementos nuevos van a la pantalla principal (salvo que ya sean de esta).
+                if !grid_owns_desktop_path(&pos_ins, path) {
+                    return;
+                }
                 let Some(item_data) = build_desktop_item_data(path) else {
                     return;
                 };
@@ -7501,7 +7821,10 @@ fn populate_wallpaper_role(
             })
         };
 
+        register_desktop_grid(icon_positions, &icons, &trigger_refresh);
         trigger_refresh();
+        // Las demás rejillas sueltan o recuperan los iconos de esta pantalla.
+        refresh_all_desktop_grids_soon();
         watch_clipboard_for_desktop(&icons);
 
         // Controladores de teclado en la ventana del escritorio (como en Branches / macOS Finder):
@@ -7987,7 +8310,7 @@ fn populate_wallpaper_role(
             stacks_btn.connect_clicked(move |_| {
                 let mut c = cfg_c2.borrow_mut();
                 c.use_stacks = !c.use_stacks;
-                let _ = c.save();
+                save_grid_config(&cfg_c2, &c);
                 drop(c);
                 // Los iconos vuelan a su pila (o salen de ella) en lugar de reaparecer de golpe.
                 match icons_stack.upgrade() {
@@ -8476,6 +8799,12 @@ fn populate_wallpaper_role(
                                 snap_anim_targets.insert(path.clone(), final_pos);
                             }
                             moved_any = true;
+                        } else if !has_desktop_icon_widget(&drop_icons, &path) {
+                            // Icono traído desde la rejilla de otra pantalla: pasa a esta.
+                            claim_desktop_path_for_grid(&drop_positions, &path);
+                            drop_positions.borrow_mut().insert(path.clone(), final_pos);
+                            moved_any = true;
+                            refresh_all_desktop_grids_soon();
                         }
                     }
                     continue;
@@ -8618,8 +8947,9 @@ fn populate_wallpaper_role(
         overlay.add_controller(drop_target);
         overlay.add_overlay(&icons);
 
-        // Handler IPC para accesos directos arrastrados desde Canopy al escritorio
-        {
+        // Handler IPC para accesos directos arrastrados desde Canopy al escritorio (van a la
+        // pantalla principal)
+        if is_primary {
             let sc_dir = desktop_dir.to_path_buf();
             let sc_positions = icon_positions.clone();
             let sc_internal = internal_drag_paths.clone();
@@ -8867,7 +9197,7 @@ fn populate_wallpaper_role(
             let cfg_holder = current_config.clone();
             let trigger_c = trigger_refresh.clone();
             cfg_monitor.connect_changed(move |_, _, _, _| {
-                let new_cfg = DesktopIconsConfig::load();
+                let new_cfg = reload_grid_config(&cfg_holder);
                 let needs_rebuild = {
                     let prev = cfg_holder.borrow();
                     prev.show_icons != new_cfg.show_icons
@@ -9393,12 +9723,7 @@ fn main() -> Result<()> {
                     let is_primary = index == primary_index;
                     let ((_, _), (dw, dh)) = monitor_target_sizes(Some(monitor), &displays_cfg);
                     match matched_indices[index].and_then(|pi| prev_slots.get(pi)) {
-                        Some(slot) => slot_needs_role_rebuild(
-                            slot.is_primary,
-                            (slot.desktop_w, slot.desktop_h),
-                            is_primary,
-                            (dw, dh),
-                        ),
+                        Some(slot) => slot_role_is_stale(slot, is_primary, (dw, dh)),
                         None => is_primary,
                     }
                 });
@@ -9426,20 +9751,19 @@ fn main() -> Result<()> {
             }
 
             if primary_slot_changing {
-                desktop_monitors_sync.borrow_mut().clear();
-                *shortcut_handler_sync.borrow_mut() = None;
                 for (index, _) in monitor_list.iter().enumerate() {
                     if let Some(pi) = matched_indices[index] {
                         if let Some(slot) = remaining_slots[pi].as_mut() {
                             let is_primary = index == primary_index;
                             let ((_, _), (dw, dh)) =
                                 monitor_target_sizes(slot.monitor.as_ref(), &displays_cfg);
-                            if slot_needs_role_rebuild(
-                                slot.is_primary,
-                                (slot.desktop_w, slot.desktop_h),
-                                is_primary,
-                                (dw, dh),
-                            ) {
+                            if slot_role_is_stale(slot, is_primary, (dw, dh)) {
+                                // Los monitores compartidos y los accesos directos son de la
+                                // rejilla principal: solo se sueltan si se rehace esa.
+                                if slot.is_primary || is_primary {
+                                    desktop_monitors_sync.borrow_mut().clear();
+                                    *shortcut_handler_sync.borrow_mut() = None;
+                                }
                                 if let Some(old_kc) = slot.key_controller.take() {
                                     if let Some(ref icons_win) = slot.icons_window {
                                         icons_win.remove_controller(&old_kc);
@@ -9452,16 +9776,6 @@ fn main() -> Result<()> {
                                         icons_win.set_child(gtk4::Widget::NONE);
                                     } else {
                                         slot.root_overlay.remove_overlay(&old_host);
-                                    }
-                                }
-                                if !is_primary {
-                                    if let Some(old_icons_win) = slot.icons_window.take() {
-                                        parked_windows_sync
-                                            .borrow_mut()
-                                            .push(park_layer_window(old_icons_win));
-                                    }
-                                    if gtk4_layer_shell::is_supported() {
-                                        slot.window.set_keyboard_mode(KeyboardMode::OnDemand);
                                     }
                                 }
                             }
@@ -9512,25 +9826,25 @@ fn main() -> Result<()> {
                             );
                         }
                         if slot.role_host.is_none() {
-                            let use_separate = is_primary
-                                && desktop_dir_sync.is_some()
-                                && gtk4_layer_shell::is_supported();
+                            let use_separate =
+                                desktop_dir_sync.is_some() && gtk4_layer_shell::is_supported();
                             if use_separate && slot.icons_window.is_none() {
                                 slot.window.set_keyboard_mode(KeyboardMode::None);
                                 slot.icons_window =
                                     Some(create_desktop_icons_layer_window(&app_sync, Some(monitor)));
                             }
                             let host_window = slot.icons_window.as_ref().unwrap_or(&slot.window);
+                            let grid_positions = grid_icon_positions_for(
+                                Some(monitor),
+                                is_primary,
+                                &icon_positions_sync,
+                            );
                             let (new_host, new_kc) = populate_wallpaper_role(
                                 host_window,
-                                if is_primary {
-                                    desktop_dir_sync.as_deref()
-                                } else {
-                                    None
-                                },
+                                desktop_dir_sync.as_deref(),
                                 (dw, dh),
                                 &desktop_monitors_sync,
-                                &icon_positions_sync,
+                                &grid_positions,
                                 &internal_drag_sync,
                                 &active_drag_sync,
                                 &shortcut_handler_sync,
@@ -9547,6 +9861,7 @@ fn main() -> Result<()> {
                             slot.desktop_w = dw;
                             slot.desktop_h = dh;
                             slot.is_primary = is_primary;
+                            slot.top_margin = grid_top_margin(is_primary);
                         }
                         next_slots.push(slot);
                         continue;
@@ -9558,11 +9873,7 @@ fn main() -> Result<()> {
                     Some(monitor),
                     &displays_cfg,
                     &image_path_sync,
-                    if is_primary {
-                        desktop_dir_sync.as_deref()
-                    } else {
-                        None
-                    },
+                    desktop_dir_sync.as_deref(),
                     &desktop_monitors_sync,
                     &icon_positions_sync,
                     &internal_drag_sync,
@@ -9574,6 +9885,9 @@ fn main() -> Result<()> {
             }
 
             *wallpaper_surfaces_sync.borrow_mut() = next_slots;
+            // Los iconos de una pantalla desconectada vuelven a la principal (y al reconectarla,
+            // a la suya).
+            refresh_all_desktop_grids_soon();
         });
 
         let pending_sync: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
@@ -9609,6 +9923,25 @@ fn main() -> Result<()> {
                     info!("🔌 [Wallpaper] Cambio en monitores GDK detectado; programando resincronización");
                     schedule_mon();
                 });
+            }
+            // La barra de menús en las pantallas secundarias cambia el margen de sus rejillas.
+            let menubar_file =
+                gio::File::for_path(malus_de_common::config::MenuBarConfig::config_path());
+            if let Ok(monitor) =
+                menubar_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+            {
+                let schedule_mb = schedule_sync.clone();
+                let last = Cell::new(
+                    malus_de_common::config::MenuBarConfig::load().show_on_secondary_displays,
+                );
+                monitor.connect_changed(move |_, _, _, _| {
+                    let now =
+                        malus_de_common::config::MenuBarConfig::load().show_on_secondary_displays;
+                    if last.replace(now) != now {
+                        schedule_mb();
+                    }
+                });
+                WALLPAPER_MENUBAR_MONITOR.with(|c| *c.borrow_mut() = Some(monitor));
             }
         }
     });
@@ -10264,7 +10597,7 @@ mod squircle_thumb_tests {
             true,
             (2560, 1440)
         ));
-        assert!(!super::slot_needs_role_rebuild(
+        assert!(super::slot_needs_role_rebuild(
             false,
             (1920, 1080),
             false,
