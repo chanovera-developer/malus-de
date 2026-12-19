@@ -1384,6 +1384,158 @@ const DOCK_CSS: &str = include_str!("styles/dock.css");
 
 const DOCK_POPOVER_CSS: &str = include_str!("styles/dock-popover.css");
 
+/// Conector de la pantalla de este Dock si es el de una pantalla secundaria
+/// (`--secondary-output <conector>`); `None` en el Dock principal.
+static DOCK_SECONDARY_OUTPUT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+/// Cerrojo que impide dos Docks secundarios en la misma pantalla.
+static DOCK_SECONDARY_LOCK: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+static DOCK_UI_BUILT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn dock_secondary_output() -> Option<&'static str> {
+    DOCK_SECONDARY_OUTPUT.get().and_then(|o| o.as_deref())
+}
+
+fn parse_secondary_output_arg() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--secondary-output" {
+            return args.next().filter(|v| !v.is_empty());
+        }
+        if let Some(v) = arg.strip_prefix("--secondary-output=") {
+            return (!v.is_empty()).then(|| v.to_string());
+        }
+    }
+    None
+}
+
+/// Toma el cerrojo del Dock secundario de `connector`; `false` si ya hay uno en esa pantalla.
+fn acquire_secondary_dock_lock(connector: &str) -> bool {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let safe: String = connector
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let path = dir.join(format!("malus-dock-secondary-{safe}.lock"));
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+    else {
+        return true;
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = DOCK_SECONDARY_LOCK.set(file);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn gdk_monitors() -> Vec<gtk4::gdk::Monitor> {
+    let Some(display) = gtk4::gdk::Display::default() else {
+        return Vec::new();
+    };
+    let monitors = display.monitors();
+    (0..monitors.n_items())
+        .filter_map(|i| monitors.item(i))
+        .filter_map(|m| m.downcast::<gtk4::gdk::Monitor>().ok())
+        .collect()
+}
+
+/// Conectores de las pantallas secundarias conectadas.
+fn secondary_monitor_connectors() -> Vec<String> {
+    let Some(display) = gtk4::gdk::Display::default() else {
+        return Vec::new();
+    };
+    let primary = find_primary_gdk_monitor(&display, &malus_de_common::config::DisplaysConfig::load());
+    gdk_monitors()
+        .into_iter()
+        .filter(|m| Some(m) != primary.as_ref())
+        .filter_map(|m| m.connector().map(|c| c.to_string()))
+        .collect()
+}
+
+thread_local! {
+    /// Docks secundarios lanzados por el principal, por conector.
+    static SECONDARY_DOCK_CHILDREN: RefCell<HashMap<String, std::process::Child>> =
+        RefCell::new(HashMap::new());
+    static SECONDARY_DOCK_SYNC_PENDING: Cell<bool> = const { Cell::new(false) };
+    static SECONDARY_DOCK_CONFIG_MONITOR: RefCell<Option<gio::FileMonitor>> =
+        const { RefCell::new(None) };
+}
+
+/// Dock principal: lanza un Dock en cada pantalla secundaria si «Mostrar el Dock en la pantalla
+/// secundaria» está activo. Cada Dock secundario se cierra solo cuando deja de hacer falta.
+/// Dock secundario: se cierra si se desactiva la opción o su pantalla desaparece o pasa a ser
+/// la principal.
+fn sync_secondary_docks() {
+    let enabled = DockConfig::load_or_create_default().show_on_secondary_displays
+        && gtk4_layer_shell::is_supported();
+    let connectors = secondary_monitor_connectors();
+    if let Some(own) = dock_secondary_output() {
+        if !enabled || !connectors.iter().any(|c| c == own) {
+            info!("🖥 [Dock] Cerrando el Dock secundario de {own}: ya no hace falta");
+            if let Some(app) = gio::Application::default() {
+                app.quit();
+            }
+        }
+        return;
+    }
+    SECONDARY_DOCK_CHILDREN.with(|cell| {
+        let mut children = cell.borrow_mut();
+        // Olvidar los que ya terminaron (se cierran solos al no hacer falta).
+        children.retain(|_, child| matches!(child.try_wait(), Ok(None)));
+        if !enabled {
+            return;
+        }
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("malus-de-dock"));
+        for connector in connectors {
+            if children.contains_key(&connector) {
+                continue;
+            }
+            let mut cmd = Command::new(&exe);
+            cmd.arg("--secondary-output").arg(&connector);
+            malus_de_common::config::apply_isolated_environment(&mut cmd);
+            match cmd.spawn() {
+                Ok(child) => {
+                    info!("🖥 [Dock] Dock secundario lanzado en {connector}");
+                    children.insert(connector, child);
+                }
+                Err(err) => warn!("No se pudo lanzar el Dock secundario en {connector}: {err}"),
+            }
+        }
+    });
+}
+
+fn schedule_secondary_docks_sync() {
+    if SECONDARY_DOCK_SYNC_PENDING.with(|p| p.replace(true)) {
+        return;
+    }
+    glib::timeout_add_local_once(Duration::from_millis(400), || {
+        SECONDARY_DOCK_SYNC_PENDING.with(|p| p.set(false));
+        sync_secondary_docks();
+    });
+}
+
+/// Sigue la opción, las pantallas y la pantalla principal para crear o cerrar Docks secundarios.
+fn watch_secondary_docks() {
+    let file = gio::File::for_path(DockConfig::config_path());
+    if let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+        monitor.connect_changed(|_, _, _, _| schedule_secondary_docks_sync());
+        SECONDARY_DOCK_CONFIG_MONITOR.with(|c| *c.borrow_mut() = Some(monitor));
+    }
+    if let Some(display) = gtk4::gdk::Display::default() {
+        display
+            .monitors()
+            .connect_items_changed(|_, _, _, _| schedule_secondary_docks_sync());
+    }
+    schedule_secondary_docks_sync();
+}
+
 fn main() {
     init_logging("malus_de_dock");
     info!("Iniciando Malus DE Floating Dock (GTK4 / Layer Shell)...");
@@ -1406,17 +1558,44 @@ fn main() {
         },
     );
 
-    let app = Application::builder()
-        .application_id("org.malus_de.Dock")
-        .build();
+    let secondary = parse_secondary_output_arg();
+    if let Some(ref connector) = secondary {
+        if !acquire_secondary_dock_lock(connector) {
+            info!("Ya hay un Dock en la pantalla {connector}; saliendo.");
+            return;
+        }
+        info!("Dock de la pantalla secundaria {connector}");
+    }
+    let _ = DOCK_SECONDARY_OUTPUT.set(secondary.clone());
+
+    let app = if secondary.is_some() {
+        // Uno por pantalla secundaria (el cerrojo evita duplicados en la misma).
+        Application::builder()
+            .application_id("org.malus_de.Dock.Secondary")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build()
+    } else {
+        Application::builder()
+            .application_id("org.malus_de.Dock")
+            .build()
+    };
 
     app.connect_startup(|_| {
         load_css();
     });
 
-    app.connect_activate(build_dock_ui);
+    app.connect_activate(|app| {
+        // Una segunda activación (otra instancia que se reenvía aquí) no crea otro Dock.
+        if DOCK_UI_BUILT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        build_dock_ui(app);
+        watch_secondary_docks();
+    });
 
-    app.run();
+    // Los argumentos son del Dock, no de GTK.
+    let argv0 = std::env::args().next().unwrap_or_else(|| "malus-de-dock".to_string());
+    app.run_with_args(&[argv0]);
 }
 
 thread_local! {
@@ -4230,6 +4409,23 @@ fn build_dock_ui(app: &Application) {
         *cell.borrow_mut() = Some(window.downgrade());
     });
 
+    // El Dock de una pantalla secundaria tiene su propia ocultación, ampliación y posición:
+    // `DockConfig` las carga y guarda por la identidad de su pantalla.
+    if let Some(own) = dock_secondary_output() {
+        let key = gdk_monitors()
+            .into_iter()
+            .find(|m| m.connector().as_deref() == Some(own))
+            .map(|m| {
+                malus_de_common::config::menubar_display_key(
+                    m.manufacturer().as_deref(),
+                    m.model().as_deref(),
+                    m.connector().as_deref(),
+                )
+            })
+            .unwrap_or_else(|| malus_de_common::config::menubar_display_key(None, None, Some(own)));
+        malus_de_common::config::set_dock_view_display(key);
+    }
+
     // 1. Cargar configuración persistida desde dock.toml
     let dock_config = Rc::new(RefCell::new(DockConfig::load_or_create_default()));
     let initial_cfg = dock_config.borrow().clone();
@@ -4237,14 +4433,27 @@ fn build_dock_ui(app: &Application) {
     if gtk4_layer_shell::is_supported() {
         info!("Layer Shell soportado. Configurando Dock flotante centrado inferior...");
         window.init_layer_shell();
-        if let Some(display) = gtk4::gdk::Display::default() {
+        if let Some(own) = dock_secondary_output() {
+            // Dock de una pantalla secundaria: en la suya (el compositor no lo mueve).
+            match gdk_monitors()
+                .into_iter()
+                .find(|m| m.connector().as_deref() == Some(own))
+            {
+                Some(mon) => window.set_monitor(&mon),
+                None => warn!("No se encontró la pantalla {own} para el Dock secundario"),
+            }
+        } else if let Some(display) = gtk4::gdk::Display::default() {
             let displays_cfg = malus_de_common::config::DisplaysConfig::load();
             if let Some(primary_mon) = find_primary_gdk_monitor(&display, &displays_cfg) {
                 window.set_monitor(&primary_mon);
             }
         }
         window.set_layer(Layer::Top);
-        window.set_namespace("malus-dock");
+        window.set_namespace(if dock_secondary_output().is_some() {
+            "malus-dock-secondary"
+        } else {
+            "malus-dock"
+        });
         window.set_anchor(Edge::Bottom, true);
         window.set_margin(Edge::Bottom, initial_cfg.floating_gap as i32);
         window.auto_exclusive_zone_enable();
@@ -5279,7 +5488,11 @@ fn build_dock_ui(app: &Application) {
     glib::spawn_future_local(async move {
         while let Ok(msg) = rx.recv().await {
             match msg {
-                IpcMessage::DockAutoHideEdge { active } => {
+                IpcMessage::DockAutoHideEdge { active, output } => {
+                    // Cada Dock atiende solo el estado de su pantalla.
+                    if output.as_deref() != dock_secondary_output() {
+                        continue;
+                    }
                     edge_ipc.set(active);
                     let cfg = cfg_ipc.borrow();
                     if cfg.auto_hide {
@@ -5401,6 +5614,7 @@ fn build_dock_ui(app: &Application) {
                         on_rf_ipc();
                     }
                 }
+                IpcMessage::PreviewDockDropGap { .. } if dock_secondary_output().is_some() => {}
                 IpcMessage::PreviewDockDropGap { dock_x } => {
                     let local_x = dock_x.and_then(|x| {
                         win_ref
@@ -5427,6 +5641,7 @@ fn build_dock_ui(app: &Application) {
                         exit_dock_keyboard_navigation(false);
                     }
                 }
+                IpcMessage::FocusDock if dock_secondary_output().is_some() => {}
                 IpcMessage::FocusDock => {
                     let cfg = cfg_ipc.borrow();
                     if cfg.auto_hide {
@@ -5551,6 +5766,11 @@ fn build_dock_ui(app: &Application) {
                     );
                 }
                 IpcMessage::MinimizedWindowsChanged { windows } => {
+                    // Solo las ventanas minimizadas que van a este Dock (el de su pantalla).
+                    let windows: Vec<MinimizedWindowInfo> = windows
+                        .into_iter()
+                        .filter(|w| w.dock_output.as_deref() == dock_secondary_output())
+                        .collect();
                     *minimized_ipc.borrow_mut() = windows.clone();
                     let cfg_now = cfg_ipc.borrow();
                     let min_to_icon = cfg_now.minimize_to_app_icon;
@@ -5569,6 +5789,11 @@ fn build_dock_ui(app: &Application) {
                         &dock_bar_ref,
                     );
                 }
+                // El selector de apps (⌘Tab) es del Dock principal.
+                IpcMessage::ShowAppSwitcher { .. }
+                | IpcMessage::UpdateAppSwitcher { .. }
+                | IpcMessage::HideAppSwitcher
+                    if dock_secondary_output().is_some() => {}
                 IpcMessage::ShowAppSwitcher {
                     items,
                     selected_index,
@@ -5723,6 +5948,8 @@ fn build_dock_ui(app: &Application) {
                 }
                 IpcMessage::ReloadDisplaysConfig => {
                     info!("🖥 [Dock] IPC ReloadDisplaysConfig recibido — reajustando dock y miniaturas");
+                    // La pantalla principal puede haber cambiado.
+                    schedule_secondary_docks_sync();
                     queue_dock_resize(&win_ref, &dock_root_ref, &dock_bar_ref);
                     queue_dock_icon_backgrounds(apps_box_ipc.upcast_ref());
                     dock_root_ref.queue_draw();
@@ -9178,6 +9405,7 @@ fn register_minimized_dock_slot(
             y,
             width,
             height,
+            dock_output: dock_secondary_output().map(str::to_string),
         }) {
             warn!(
                 "No se pudo enviar RegisterDockSlot (id={}) por IPC: {}",
@@ -9697,6 +9925,27 @@ fn attach_dock_separator_context_menu(
                 min_btn.connect_clicked(move |_| open_min_sub());
             }
             menu_box_c.append(&min_btn);
+
+            // 5. Mostrar el Dock en la pantalla secundaria (la misma opción que en Ajustes)
+            // Como «Activar/Desactivar ocultación»: el texto dice lo que hará.
+            let secondary_lbl = if snapshot.show_on_secondary_displays {
+                t("dock.sep_secondary_off")
+            } else {
+                t("dock.sep_secondary_on")
+            };
+            let secondary_btn = make_dock_menu_button(secondary_lbl, false);
+            {
+                let save_fn = persist_and_reload.clone();
+                let next_val = !snapshot.show_on_secondary_displays;
+                secondary_btn.connect_clicked(move |_| {
+                    save_fn(Box::new(move |c| c.show_on_secondary_displays = next_val));
+                });
+                let mot = EventControllerMotion::new();
+                let close_s = close_all_submenus.clone();
+                mot.connect_enter(move |_, _, _| close_s(None));
+                secondary_btn.add_controller(mot);
+            }
+            menu_box_c.append(&secondary_btn);
 
             // Separador y «Configuración del Dock…»
             append_dock_menu_separator(&menu_box_c);

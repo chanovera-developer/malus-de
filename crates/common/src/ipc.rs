@@ -23,6 +23,10 @@ pub struct MinimizedWindowInfo {
     pub thumbnail_path: Option<String>,
     #[serde(default)]
     pub is_animating: bool,
+    /// Conector de la pantalla cuyo Dock secundario muestra la ventana (`None` = el Dock
+    /// principal).
+    #[serde(default)]
+    pub dock_output: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -155,6 +159,9 @@ pub enum IpcMessage {
         y: i32,
         width: u32,
         height: u32,
+        /// Conector de la pantalla del Dock secundario que lo envía (`None` = Dock principal).
+        #[serde(default)]
+        dock_output: Option<String>,
     },
     /// Solicitud de minimización con efecto Genie
     AnimateMinimize { window_id: u64 },
@@ -318,7 +325,12 @@ pub enum IpcMessage {
     /// Notificación del Dock al compositor para devolver el foco de teclado a la ventana anterior
     ReleaseDockKeyboardFocus,
     /// Notificación de estado de borde/hover del compositor para auto-hide del Dock
-    DockAutoHideEdge { active: bool },
+    DockAutoHideEdge {
+        active: bool,
+        /// Conector de la pantalla del Dock secundario al que va (`None` = Dock principal).
+        #[serde(default)]
+        output: Option<String>,
+    },
     /// Notificación o solicitud de recarga de configuración del Dock (dock.toml)
     ReloadDockConfig,
     /// Notificación o solicitud de recarga de configuración de Escritorio y Dock (desktop-dock.toml)
@@ -955,6 +967,7 @@ mod tests {
                 icon_name: Some("system-file-manager".to_string()),
                 thumbnail_path: None,
                 is_animating: true,
+                dock_output: None,
             }],
         };
 
@@ -986,6 +999,7 @@ mod tests {
             y: 980,
             width: 48,
             height: 44,
+            dock_output: None,
         };
         let json = serde_json::to_string(&slot_msg).unwrap();
         assert!(json.contains("RegisterDockSlot"));

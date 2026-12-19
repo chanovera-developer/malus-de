@@ -2460,9 +2460,41 @@ pub struct DockConfig {
     pub show_recent_apps: bool,
     pub minimize_to_app_icon: bool,
     pub titlebar_double_click_action: u8,
+    /// Mostrar también un Dock en cada pantalla secundaria (con las mismas apps; las ventanas
+    /// minimizadas van al Dock de su pantalla).
+    #[serde(default)]
+    pub show_on_secondary_displays: bool,
     pub apps: Vec<DockAppConfig>,
     #[serde(default)]
     pub folders: Vec<DockFolderConfig>,
+    /// Ocultación, ampliación y posición propias del Dock de cada pantalla secundaria, por
+    /// identidad de pantalla (ver [`menubar_display_key`]). El Dock principal usa los campos
+    /// generales; uno secundario sin entrada propia los hereda.
+    #[serde(default)]
+    pub displays: std::collections::BTreeMap<String, DockDisplayLayout>,
+}
+
+/// Ajustes propios del Dock de una pantalla secundaria.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DockDisplayLayout {
+    pub auto_hide: bool,
+    pub magnification_enabled: bool,
+    pub position: DockPosition,
+}
+
+/// Pantalla del Dock de este proceso (`None` = Dock principal): con ella, `DockConfig` carga y
+/// guarda la ocultación, la ampliación y la posición de ese Dock.
+static DOCK_VIEW_DISPLAY: OnceLock<String> = OnceLock::new();
+
+/// Indica que este proceso es el Dock de la pantalla secundaria `key`.
+pub fn set_dock_view_display(key: String) {
+    // Sus ajustes pasan a ser propios desde el primer momento (partiendo de los del principal),
+    // para que cambiar los del principal no lo arrastre.
+    let raw = DockConfig::load_raw_or_create_default();
+    if !raw.displays.contains_key(&key) {
+        let _ = DockConfig::save_display_layout(&key, raw.layout_for_display(&key));
+    }
+    let _ = DOCK_VIEW_DISPLAY.set(key);
 }
 
 /// Estilo visual del selector de aplicaciones (`Alt+Tab` / `Super+Tab`).
@@ -2554,6 +2586,8 @@ impl Default for DockConfig {
             show_recent_apps: true,
             minimize_to_app_icon: false,
             titlebar_double_click_action: 0,
+            show_on_secondary_displays: false,
+            displays: std::collections::BTreeMap::new(),
             apps: vec![
                 DockAppConfig {
                     name: "Branches".to_string(),
@@ -2707,8 +2741,39 @@ impl DockConfig {
             .join("dock.toml")
     }
 
-    /// Carga la configuración desde `dock.toml`, o crea el archivo con la configuración predeterminada si no existe
+    /// Ajustes propios del Dock de la pantalla `key` (o los generales si no tiene).
+    pub fn layout_for_display(&self, key: &str) -> DockDisplayLayout {
+        self.displays.get(key).copied().unwrap_or(DockDisplayLayout {
+            auto_hide: self.auto_hide,
+            magnification_enabled: self.magnification_enabled,
+            position: self.position,
+        })
+    }
+
+    /// La configuración vista desde el Dock de la pantalla `key` (`None` = principal).
+    pub fn for_display(&self, key: Option<&str>) -> Self {
+        let mut cfg = self.clone();
+        if let Some(k) = key {
+            let layout = self.layout_for_display(k);
+            cfg.auto_hide = layout.auto_hide;
+            cfg.magnification_enabled = layout.magnification_enabled;
+            cfg.position = layout.position;
+        }
+        cfg
+    }
+
+    /// Carga la configuración desde `dock.toml`, o crea el archivo con la configuración
+    /// predeterminada si no existe. En el Dock de una pantalla secundaria, con sus propios
+    /// ajustes de ocultación, ampliación y posición.
     pub fn load_or_create_default() -> Self {
+        let raw = Self::load_raw_or_create_default();
+        match DOCK_VIEW_DISPLAY.get() {
+            Some(key) => raw.for_display(Some(key)),
+            None => raw,
+        }
+    }
+
+    fn load_raw_or_create_default() -> Self {
         let path = Self::config_path();
         if path.exists() {
             if let Ok(content) = std::fs::read_to_string(&path) {
@@ -2718,12 +2783,46 @@ impl DockConfig {
             }
         }
         let default_cfg = Self::default();
-        let _ = default_cfg.save();
+        let _ = default_cfg.write_to_disk();
         default_cfg
     }
 
-    /// Guarda la configuración actual en el archivo `dock.toml`
+    /// Guarda la configuración en `dock.toml`. En el Dock de una pantalla secundaria, su
+    /// ocultación, ampliación y posición van a su entrada de `displays` y los generales (los
+    /// del Dock principal) no cambian.
     pub fn save(&self) -> std::io::Result<()> {
+        let raw = Self::load_raw_or_create_default();
+        let Some(key) = DOCK_VIEW_DISPLAY.get() else {
+            // Dock principal o Ajustes: los Docks secundarios guardan los suyos, que pueden ser
+            // más recientes que los que este proceso tiene en memoria.
+            let mut out = self.clone();
+            out.displays = raw.displays;
+            return out.write_to_disk();
+        };
+        let mut out = self.clone();
+        out.displays = raw.displays.clone();
+        out.displays.insert(
+            key.clone(),
+            DockDisplayLayout {
+                auto_hide: self.auto_hide,
+                magnification_enabled: self.magnification_enabled,
+                position: self.position,
+            },
+        );
+        out.auto_hide = raw.auto_hide;
+        out.magnification_enabled = raw.magnification_enabled;
+        out.position = raw.position;
+        out.write_to_disk()
+    }
+
+    /// Guarda solo los ajustes propios del Dock de la pantalla secundaria `key` (desde Ajustes).
+    pub fn save_display_layout(key: &str, layout: DockDisplayLayout) -> std::io::Result<()> {
+        let mut raw = Self::load_raw_or_create_default();
+        raw.displays.insert(key.to_string(), layout);
+        raw.write_to_disk()
+    }
+
+    fn write_to_disk(&self) -> std::io::Result<()> {
         let path = Self::config_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -9706,6 +9805,34 @@ apps = []
         assert_eq!(cfg.folders.len(), 1);
         assert!(cfg.unpin_folder("Descargas"));
         assert!(cfg.folders.is_empty());
+    }
+
+    #[test]
+    fn dock_display_layouts_are_independent_and_roundtrip() {
+        let mut cfg = DockConfig::default();
+        cfg.auto_hide = false;
+        cfg.position = DockPosition::Bottom;
+        // Sin entrada propia, el Dock secundario hereda los ajustes del principal.
+        let inherited = cfg.layout_for_display("Dell U2720Q");
+        assert!(!inherited.auto_hide);
+        assert_eq!(inherited.position, DockPosition::Bottom);
+
+        cfg.displays.insert(
+            "Dell U2720Q".to_string(),
+            DockDisplayLayout {
+                auto_hide: true,
+                magnification_enabled: false,
+                position: DockPosition::Left,
+            },
+        );
+        let view = cfg.for_display(Some("Dell U2720Q"));
+        assert!(view.auto_hide);
+        assert_eq!(view.position, DockPosition::Left);
+        assert!(!cfg.for_display(None).auto_hide);
+
+        let raw = toml::to_string(&cfg).expect("serializar DockConfig con displays");
+        let parsed: DockConfig = toml::from_str(&raw).expect("deserializar DockConfig con displays");
+        assert_eq!(parsed.displays, cfg.displays);
     }
 
     #[test]

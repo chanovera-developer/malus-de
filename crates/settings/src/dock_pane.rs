@@ -7,7 +7,7 @@ use malus_de_common::apps::index_applications;
 use malus_de_common::config::{
     get_default_web_browser_desktop, set_default_web_browser_desktop,
     titlebar_double_click_gtk_action, AppSwitcherStyle, DesktopDockConfig, DesktopIconsConfig,
-    DockConfig, DockPosition, HotCornerAction, InputConfig,
+    DockConfig, DockDisplayLayout, DockPosition, HotCornerAction, InputConfig,
 };
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
@@ -1021,17 +1021,22 @@ pub fn create_dock_pane(
 
     pane.append(&wrap_squircle_card(&dock_card1, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Dock Card 2: 4 toggles
+    // Dock Card 2: 5 toggles
     let dock_card2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let dock_switches: [(
         &str,
         fn(&DockConfig) -> bool,
         fn(&mut DockConfig, bool),
-    ); 4] = [
+    ); 5] = [
         (
             t("settings_dock.auto_hide_label"),
             |c| c.auto_hide,
             |c, v| c.auto_hide = v,
+        ),
+        (
+            t("settings_dock.show_on_secondary_label"),
+            |c| c.show_on_secondary_displays,
+            |c, v| c.show_on_secondary_displays = v,
         ),
         (
             t("settings_dock.animate_opening_label"),
@@ -1072,6 +1077,33 @@ pub fn create_dock_pane(
         dock_card2.append(&row);
     }
     pane.append(&wrap_squircle_card(&dock_card2, WIFI_CARD_SQUIRCLE_RADIUS));
+
+    // Docks de las pantallas secundarias: cada uno con su ocultación, ampliación y posición.
+    let secondary_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(12)
+        .build();
+    let rebuild_secondary = build_secondary_dock_sections(&secondary_box, &syncing);
+    rebuild_secondary(&dock_cfg.borrow());
+    {
+        let rebuild_c = rebuild_secondary.clone();
+        dock_hooks.borrow_mut().push(Box::new(move |c| rebuild_c(c)));
+    }
+    // Al conectar o desconectar pantallas.
+    if let Some(display) = gtk4::gdk::Display::default() {
+        let dc = dock_cfg.clone();
+        let rebuild_w = Rc::downgrade(&rebuild_secondary);
+        display.monitors().connect_items_changed(move |_, _, _, _| {
+            let Some(rebuild) = rebuild_w.upgrade() else {
+                return;
+            };
+            let snapshot = dc.borrow().clone();
+            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+                rebuild(&snapshot);
+            });
+        });
+    }
+    pane.append(&secondary_box);
 
     // ========================================================================
     // Sección 2: Escritorio y Organizador visual
@@ -1636,6 +1668,120 @@ pub fn create_dock_pane(
 
     scrolled.set_child(Some(&pane));
     (scrolled, refresh)
+}
+
+/// Secciones de los Docks de las pantallas secundarias (una por pantalla conectada, si la opción
+/// está activa). Devuelve la función que las rehace si cambian las pantallas o la opción; si no,
+/// solo actualiza sus valores.
+fn build_secondary_dock_sections(
+    container: &GtkBox,
+    syncing: &Rc<Cell<bool>>,
+) -> Rc<dyn Fn(&DockConfig)> {
+    let shown: Rc<RefCell<Option<Vec<(String, String)>>>> = Rc::new(RefCell::new(None));
+    let setters: Rc<RefCell<Vec<Box<dyn Fn(&DockConfig)>>>> = Rc::new(RefCell::new(Vec::new()));
+    let container_w = container.downgrade();
+    let syncing = syncing.clone();
+    container.set_visible(false);
+    Rc::new(move |c: &DockConfig| {
+        let Some(container) = container_w.upgrade() else {
+            return;
+        };
+        let wanted = if c.show_on_secondary_displays {
+            crate::menubar_pane::connected_secondary_displays()
+        } else {
+            Vec::new()
+        };
+        if shown.borrow().as_ref() == Some(&wanted) {
+            let was_syncing = syncing.replace(true);
+            for setter in setters.borrow().iter() {
+                setter(c);
+            }
+            syncing.set(was_syncing);
+            return;
+        }
+        *shown.borrow_mut() = Some(wanted.clone());
+        setters.borrow_mut().clear();
+        while let Some(child) = container.first_child() {
+            container.remove(&child);
+        }
+        container.set_visible(!wanted.is_empty());
+
+        for (key, name) in wanted {
+            container.append(
+                &Label::builder()
+                    .label(malus_de_common::i18n::tf(
+                        "settings_dock.secondary_dock_section",
+                        &[("name", &name)],
+                    ))
+                    .css_classes(["wifi-section-title"])
+                    .xalign(0.0)
+                    .margin_top(6)
+                    .build(),
+            );
+            let card = GtkBox::builder().orientation(Orientation::Vertical).build();
+            let layout = c.layout_for_display(&key);
+            // Cambia un ajuste del Dock `key` partiendo de lo guardado en disco.
+            let update = {
+                let key = key.clone();
+                let syncing = syncing.clone();
+                move |change: &dyn Fn(&mut DockDisplayLayout)| {
+                    if syncing.get() {
+                        return;
+                    }
+                    let mut layout = DockConfig::load_or_create_default().layout_for_display(&key);
+                    change(&mut layout);
+                    let _ = DockConfig::save_display_layout(&key, layout);
+                    let _ = IpcClient::send_command(IpcMessage::ReloadDockConfig);
+                }
+            };
+            let update = Rc::new(update);
+
+            let pos_opts = localized_options(&POSITION_OPTION_KEYS);
+            let (pos_row, set_pos) = build_dropdown_row(
+                t("settings_dock.position_label"),
+                None,
+                &pos_opts,
+                position_to_idx(layout.position),
+                {
+                    let update = update.clone();
+                    move |idx| {
+                        update(&|l| {
+                            l.position = match idx {
+                                1 => DockPosition::Left,
+                                2 => DockPosition::Right,
+                                _ => DockPosition::Bottom,
+                            }
+                        })
+                    }
+                },
+            );
+            let (mag_row, mag_sw) =
+                build_switch_row(t("settings_dock.magnification_label"), None, layout.magnification_enabled, {
+                    let update = update.clone();
+                    move |active| update(&|l| l.magnification_enabled = active)
+                });
+            let (hide_row, hide_sw) =
+                build_switch_row(t("settings_dock.auto_hide_label"), None, layout.auto_hide, {
+                    let update = update.clone();
+                    move |active| update(&|l| l.auto_hide = active)
+                });
+            {
+                let key = key.clone();
+                setters.borrow_mut().push(Box::new(move |c| {
+                    let layout = c.layout_for_display(&key);
+                    set_pos(position_to_idx(layout.position));
+                    mag_sw.set_active(layout.magnification_enabled);
+                    hide_sw.set_active(layout.auto_hide);
+                }));
+            }
+            card.append(&pos_row);
+            card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+            card.append(&mag_row);
+            card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+            card.append(&hide_row);
+            container.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+        }
+    })
 }
 
 fn position_to_idx(pos: DockPosition) -> usize {

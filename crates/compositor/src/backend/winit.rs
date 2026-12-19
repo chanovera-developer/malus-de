@@ -1189,13 +1189,13 @@ pub fn run_winit() -> Result<()> {
                                 1.0,
                             );
                         }
-                        let is_collapsed_dock = namespace == "malus-dock"
+                        let is_collapsed_dock = crate::state::is_dock_namespace(&namespace)
                             && super::dock_is_collapsed(
                                 geo.to_physical_precise_round(1.0),
                                 1.0,
-                                state.dock_cfg.position,
+                                state.dock_position_for_output(&output),
                             );
-                        if surface.namespace() == "malus-dock"
+                        if crate::state::is_dock_namespace(&surface.namespace())
                             && !has_fullscreen_window
                             && !is_collapsed_dock
                         {
@@ -1214,7 +1214,7 @@ pub fn run_winit() -> Result<()> {
                                         root_geo,
                                         state.dock_blur_headroom,
                                         1.0,
-                                        state.dock_cfg.position,
+                                        state.dock_position_for_output(&output),
                                     ),
                                 ));
                             }
@@ -1249,7 +1249,7 @@ pub fn run_winit() -> Result<()> {
                                     );
                                     topbar_popups.push((elems, popup_rect));
                                 }
-                            } else if surface.namespace() == "malus-dock" {
+                            } else if crate::state::is_dock_namespace(&surface.namespace()) {
                                 if !has_fullscreen_window {
                                     let is_submenu = super::popup_nesting_depth(&popup) > 0;
                                     let popup_rect = Rectangle::new(
@@ -2298,7 +2298,7 @@ pub fn run_winit() -> Result<()> {
                                     if let Some(geo) = layer_map.layer_geometry(surface) {
                                         let dock_radius = state.dock_cfg.dock_corner_radius();
                                         let radius = match ns.as_ref() {
-                                            "malus-dock" => dock_radius,
+                                            "malus-dock" | "malus-dock-secondary" => dock_radius,
                                             "malus-app-switcher" => 32.0,
                                             "malus-control-center-editor" => 34.0,
                                             "malus-lock" => 0.0,
@@ -2311,7 +2311,7 @@ pub fn run_winit() -> Result<()> {
                                             }
                                             _ => 0.0,
                                         };
-                                        if radius > 0.0 || ns == "malus-dock" {
+                                        if radius > 0.0 || crate::state::is_dock_namespace(&ns) {
                                             let is_canopy_comp = matches!(
                                                 ns.as_ref(),
                                                 "malus-canopy-controls"
@@ -2323,7 +2323,7 @@ pub fn run_winit() -> Result<()> {
                                             let is_cc_editor =
                                                 ns == "malus-control-center-editor";
                                             let with_menu_shadow = is_notification || is_cc_editor;
-                                            let phys_rect = if ns == "malus-dock" {
+                                            let phys_rect = if crate::state::is_dock_namespace(&ns) {
                                                 if !state.dock_cfg.effective_blur_enabled()
                                                     && !state
                                                         .dock_cfg
@@ -2370,7 +2370,7 @@ pub fn run_winit() -> Result<()> {
                                                 } else {
                                                     radius
                                                 };
-                                                let shadow_kind: u8 = if ns == "malus-dock" {
+                                                let shadow_kind: u8 = if crate::state::is_dock_namespace(&ns) {
                                                     3
                                                 } else if is_cc_editor {
                                                     2
@@ -3370,7 +3370,7 @@ pub fn run_winit() -> Result<()> {
                                         raw_t,
                                         anim.is_minimizing,
                                         state.dock_cfg.genie_effect,
-                                        state.dock_cfg.position,
+                                        state.dock_position_for_rect(anim.dock_slot_rect),
                                     );
                                     let is_fullscreen_or_max = anim
                                         .window

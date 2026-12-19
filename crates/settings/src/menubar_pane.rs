@@ -967,7 +967,7 @@ pub fn create_menubar_pane(
 }
 
 /// Pantalla secundaria conectada: identidad (clave de sus ajustes) y nombre legible.
-fn connected_secondary_displays() -> Vec<(String, String)> {
+pub(crate) fn connected_secondary_displays() -> Vec<(String, String)> {
     let Some(display) = gtk4::gdk::Display::default() else {
         return Vec::new();
     };

@@ -663,6 +663,12 @@ pub struct MalusState {
     pub show_desktop_hidden_ids: Vec<u64>,
     pub hot_corner_hover: Option<(String, &'static str, Instant, bool)>,
     pub dock_auto_hide_edge_active: bool,
+    /// Estado de ocultación automática enviado a cada Dock secundario (por conector).
+    pub dock_auto_hide_secondary: HashMap<String, bool>,
+    /// Docks secundarios por conector: su superficie y su geometría global. Se actualiza al
+    /// mapear, recolocar y destruir sus capas, para consultarlo sin bloquear ningún `LayerMap`
+    /// (se consulta desde el pase de render, que ya tiene bloqueado el de su pantalla).
+    pub secondary_dock_cache: HashMap<String, (WlSurface, Rectangle<i32, Logical>)>,
 }
 
 pub fn guess_icon_name(app_id: &str, title: &str) -> String {
@@ -793,6 +799,12 @@ pub const PRIMARY_SHELL_LAYER_NAMESPACES: &[&str] =
 /// las pantallas secundarias (`malus-top-bar-secondary`, cada una en la suya).
 pub fn is_top_bar_namespace(namespace: &str) -> bool {
     matches!(namespace, "malus-top-bar" | "malus-top-bar-secondary")
+}
+
+/// Docks: el principal (`malus-dock`, siempre en la pantalla principal) y los de las pantallas
+/// secundarias (`malus-dock-secondary`, cada uno en la suya).
+pub fn is_dock_namespace(namespace: &str) -> bool {
+    matches!(namespace, "malus-dock" | "malus-dock-secondary")
 }
 
 pub fn is_primary_shell_layer_namespace(namespace: &str) -> bool {
@@ -2328,6 +2340,8 @@ impl MalusState {
             show_desktop_hidden_ids: Vec::new(),
             hot_corner_hover: None,
             dock_auto_hide_edge_active: false,
+            dock_auto_hide_secondary: HashMap::new(),
+            secondary_dock_cache: HashMap::new(),
         }
     }
 
@@ -2372,11 +2386,16 @@ impl MalusState {
         if !config.auto_hide && self.dock_auto_hide_edge_active {
             self.dock_auto_hide_edge_active = false;
             self.ipc_broadcaster
-                .broadcast(&IpcMessage::DockAutoHideEdge { active: false });
+                .broadcast(&IpcMessage::DockAutoHideEdge {
+                    active: false,
+                    output: None,
+                });
         }
+        // Los Docks secundarios reciben de nuevo su estado en la próxima sincronización.
+        self.dock_auto_hide_secondary.clear();
         self.dock_cfg = config.clone();
         self.dock_blur_headroom = config.headroom_height().min(i32::MAX as u32) as i32;
-        if self.dock_cfg.auto_hide {
+        if self.any_dock_auto_hide() {
             self.sync_dock_auto_hide_state(true);
         }
         self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
@@ -2542,10 +2561,12 @@ impl MalusState {
 
     pub fn notify_minimized_windows(&self) {
         let mut list = Vec::new();
-        for (surface, _) in &self.minimized_windows {
+        for (surface, (window, loc)) in &self.minimized_windows {
             if is_system_action_confirmation_surface(surface) {
                 continue;
             }
+            let dock_output =
+                self.dock_output_for_rect(Rectangle::new(*loc, window.geometry().size));
             if let Some(&window_id) = self.window_ids.get(surface) {
                 let (app_id, title) = toplevel_info(surface);
                 let app_id_str = app_id.unwrap_or_else(|| "app".to_string());
@@ -2562,6 +2583,7 @@ impl MalusState {
                     icon_name: Some(icon_name),
                     thumbnail_path: self.minimized_window_thumbnails.get(&window_id).cloned(),
                     is_animating,
+                    dock_output,
                 });
             }
         }
@@ -2933,6 +2955,120 @@ impl MalusState {
         None
     }
 
+    /// Geometría global del Dock secundario de la pantalla `output_name` (de la caché, sin
+    /// bloquear ningún `LayerMap`).
+    pub fn secondary_dock_geometry(
+        &self,
+        output_name: &str,
+    ) -> Option<(Rectangle<i32, Logical>, Output)> {
+        let (_, geo) = self.secondary_dock_cache.get(output_name)?;
+        let output = self.space.outputs().find(|o| o.name() == output_name)?;
+        Some((*geo, output.clone()))
+    }
+
+    /// Pantallas con Dock secundario y la geometría global de ese Dock (de la caché).
+    fn secondary_docks(&self) -> Vec<(Output, Rectangle<i32, Logical>)> {
+        self.space
+            .outputs()
+            .filter_map(|output| {
+                let (_, geo) = self.secondary_dock_cache.get(&output.name())?;
+                Some((output.clone(), *geo))
+            })
+            .collect()
+    }
+
+    /// Anota en la caché el Dock secundario de `output`, ya colocado en `map` (que el llamador
+    /// tiene bloqueado).
+    fn cache_secondary_dock_from_map(&mut self, output: &Output, map: &smithay::desktop::LayerMap) {
+        let output_loc = self.space.output_geometry(output).map(|g| g.loc).unwrap_or_default();
+        let entry = map
+            .layers()
+            .find(|l| l.namespace() == "malus-dock-secondary")
+            .and_then(|layer| {
+                let mut geo = map.layer_geometry(layer)?;
+                geo.loc += output_loc;
+                Some((layer.wl_surface().clone(), geo))
+            });
+        match entry {
+            Some(entry) => {
+                self.secondary_dock_cache.insert(output.name(), entry);
+            }
+            None => {
+                self.secondary_dock_cache.remove(&output.name());
+            }
+        }
+    }
+
+    /// Dock que recoge una ventana minimizada en `rect`: el de su pantalla si tiene Dock
+    /// secundario (su conector) o el principal (`None`). No bloquea ningún `LayerMap`.
+    pub fn dock_output_for_rect(&self, rect: Rectangle<i32, Logical>) -> Option<String> {
+        let center = Point::<i32, Logical>::from((
+            rect.loc.x + rect.size.w / 2,
+            rect.loc.y + rect.size.h / 2,
+        ));
+        let output = self.space.outputs().find(|o| {
+            self.space
+                .output_geometry(o)
+                .is_some_and(|g| g.contains(center))
+        })?;
+        if self.is_primary_output(output) {
+            return None;
+        }
+        let name = output.name();
+        self.secondary_dock_cache.contains_key(&name).then_some(name)
+    }
+
+    /// Ocultación, ampliación y posición del Dock de `output`: las propias si tiene Dock
+    /// secundario, si no las del principal. No bloquea ningún `LayerMap`.
+    pub fn dock_layout_for_output(&self, output: &Output) -> malus_de_common::config::DockDisplayLayout {
+        if self.secondary_dock_cache.contains_key(&output.name()) {
+            let props = output.physical_properties();
+            let key = malus_de_common::config::menubar_display_key(
+                Some(&props.make),
+                Some(&props.model),
+                Some(&output.name()),
+            );
+            return self.dock_cfg.layout_for_display(&key);
+        }
+        self.dock_layout_for_output_none()
+    }
+
+    /// Posición del Dock de `output` (ver [`Self::dock_layout_for_output`]).
+    pub fn dock_position_for_output(&self, output: &Output) -> malus_de_common::config::DockPosition {
+        self.dock_layout_for_output(output).position
+    }
+
+    /// Ajustes del Dock indicado (`None` o un secundario que ya no está = el principal).
+    pub fn dock_layout_for(&self, dock_output: Option<&str>) -> malus_de_common::config::DockDisplayLayout {
+        match dock_output.and_then(|name| self.space.outputs().find(|o| o.name() == name)) {
+            Some(output) => self.dock_layout_for_output(output),
+            None => self.dock_layout_for_output_none(),
+        }
+    }
+
+    fn dock_layout_for_output_none(&self) -> malus_de_common::config::DockDisplayLayout {
+        malus_de_common::config::DockDisplayLayout {
+            auto_hide: self.dock_cfg.auto_hide,
+            magnification_enabled: self.dock_cfg.magnification_enabled,
+            position: self.dock_cfg.position,
+        }
+    }
+
+    /// Posición del Dock que recoge una ventana minimizada en `rect`.
+    pub fn dock_position_for_rect(&self, rect: Rectangle<i32, Logical>) -> malus_de_common::config::DockPosition {
+        self.dock_layout_for(self.dock_output_for_rect(rect).as_deref()).position
+    }
+
+    /// Geometría del Dock indicado (`None` = principal; si el secundario ya no está, el principal).
+    fn dock_geometry_for(
+        &self,
+        dock_output: Option<&str>,
+    ) -> Option<(Rectangle<i32, Logical>, Output)> {
+        dock_output
+            .and_then(|name| self.secondary_dock_geometry(name))
+            .or_else(|| self.dock_surface_geometry())
+    }
+
     pub fn resume_timed_out_dock_animations(&mut self, now: Instant) {
         const DOCK_SLOT_TIMEOUT: Duration = Duration::from_millis(300);
         let mut windows_to_unmap = Vec::new();
@@ -2954,10 +3090,11 @@ impl MalusState {
         }
     }
 
-    fn fallback_dock_slot(&self) -> Rectangle<i32, Logical> {
+    fn fallback_dock_slot_for(&self, dock_output: Option<&str>) -> Rectangle<i32, Logical> {
         use malus_de_common::config::DockPosition;
-        if let Some((dock_geo, _)) = self.dock_surface_geometry() {
-            let (slot_x, slot_y) = match self.dock_cfg.position {
+        let position = self.dock_layout_for(dock_output).position;
+        if let Some((dock_geo, _)) = self.dock_geometry_for(dock_output) {
+            let (slot_x, slot_y) = match position {
                 DockPosition::Bottom => (
                     (dock_geo.loc.x + dock_geo.size.w - 110).max(dock_geo.loc.x),
                     (dock_geo.loc.y + dock_geo.size.h - 58).max(dock_geo.loc.y),
@@ -2980,7 +3117,7 @@ impl MalusState {
                 .and_then(|o| self.space.output_geometry(o))
                 .map(|g| g.size)
                 .unwrap_or_else(|| (1920, 1080).into());
-            let (slot_x, slot_y) = match self.dock_cfg.position {
+            let (slot_x, slot_y) = match position {
                 DockPosition::Bottom => ((output_size.w / 2) + 80, output_size.h - 58),
                 DockPosition::Left => (12, (output_size.h / 2) - 22),
                 DockPosition::Right => (output_size.w - 66, (output_size.h / 2) - 22),
@@ -3006,10 +3143,11 @@ impl MalusState {
                 self.minimized_window_workspaces.remove(&surf);
                 self.remove_minimized_thumbnail(target_id);
                 let geo = window.geometry();
+                let dock_output = self.dock_output_for_rect(Rectangle::new(loc, geo.size));
                 let dock_slot = self
                     .dock_slots
                     .remove(&target_id)
-                    .unwrap_or_else(|| self.fallback_dock_slot());
+                    .unwrap_or_else(|| self.fallback_dock_slot_for(dock_output.as_deref()));
 
                 // Iniciar animación Genie Effect inversa (expansión desde el Dock)
                 let anim = GenieAnimation {
@@ -3072,7 +3210,10 @@ impl MalusState {
             // de sombra/estado activo en la ventana viva causaría parpadeo antes de iniciar el Genie.
             let registered_dock_slot = self.dock_slots.get(&window_id).cloned();
             let waiting_for_dock_slot = false;
-            let dock_slot = registered_dock_slot.unwrap_or_else(|| self.fallback_dock_slot());
+            // Hacia el Dock de su pantalla (el secundario, si esa pantalla tiene uno).
+            let dock_output = self.dock_output_for_rect(Rectangle::new(loc, geo.size));
+            let dock_slot = registered_dock_slot
+                .unwrap_or_else(|| self.fallback_dock_slot_for(dock_output.as_deref()));
 
             // Registrar animación Genie Effect (Lámpara de Aladino hacia el Dock)
             let anim = GenieAnimation {
@@ -3451,6 +3592,7 @@ impl MalusState {
                     y,
                     width,
                     height,
+                    dock_output,
                 } => {
                     tracing::info!(
                         "📥 IPC RegisterDockSlot recibido: id={}, rect=({}, {}, {}, {})",
@@ -3461,7 +3603,7 @@ impl MalusState {
                         height
                     );
                     let dock_origin = self
-                        .dock_surface_geometry()
+                        .dock_geometry_for(dock_output.as_deref())
                         .map(|(dock_geo, _)| dock_geo.loc)
                         .unwrap_or_default();
                     let final_rect = Rectangle::new(
@@ -4603,7 +4745,17 @@ impl MalusState {
     /// activa previa para devolverle el foco al terminar la navegación por teclado o cerrar una pila.
     pub fn focus_dock_keyboard(&mut self, reveal_and_broadcast: bool) {
         self.dock_layer_surfaces.retain(|s| s.alive());
-        let Some(dock_surface) = self.dock_layer_surfaces.first().cloned() else {
+        // El teclado va al Dock principal (no a los de las pantallas secundarias).
+        let primary_dock = self.dock_layer_surfaces.iter().find(|wl| {
+            !self
+                .secondary_dock_cache
+                .values()
+                .any(|(secondary, _)| secondary == *wl)
+        });
+        let Some(dock_surface) = primary_dock
+            .cloned()
+            .or_else(|| self.dock_layer_surfaces.first().cloned())
+        else {
             return;
         };
         if let Some(keyboard) = self.seat.get_keyboard() {
@@ -4621,7 +4773,10 @@ impl MalusState {
             self.dock_keyboard_focus_active = true;
             if self.dock_cfg.auto_hide {
                 self.ipc_broadcaster
-                    .broadcast(&IpcMessage::DockAutoHideEdge { active: true });
+                    .broadcast(&IpcMessage::DockAutoHideEdge {
+                        active: true,
+                        output: None,
+                    });
             }
             self.ipc_broadcaster.broadcast(&IpcMessage::FocusDock);
         }
@@ -5028,7 +5183,7 @@ impl MalusState {
                 .layers()
                 .find(|layer| layer.wl_surface() == surface)?;
             let geometry = layer_map.layer_geometry(layer)?;
-            let is_dock = layer.namespace() == "malus-dock";
+            let is_dock = is_dock_namespace(&layer.namespace());
             Some((output.clone(), geometry, is_dock))
         })
     }
@@ -8675,8 +8830,17 @@ impl MalusState {
         self.sync_dock_auto_hide_state_with_point(Some(point), false);
     }
 
+    /// Si el Dock principal o alguno secundario se oculta automáticamente.
+    fn any_dock_auto_hide(&self) -> bool {
+        self.dock_cfg.auto_hide
+            || self
+                .secondary_docks()
+                .iter()
+                .any(|(output, _)| self.dock_layout_for_output(output).auto_hide)
+    }
+
     pub fn refresh_dock_auto_hide_state(&mut self) {
-        if !self.dock_cfg.auto_hide {
+        if !self.any_dock_auto_hide() {
             return;
         }
         self.sync_dock_auto_hide_state(false);
@@ -8740,7 +8904,50 @@ impl MalusState {
             self.ipc_broadcaster
                 .broadcast(&IpcMessage::DockAutoHideEdge {
                     active: should_reveal,
+                    output: None,
                 });
+        }
+
+        // Docks secundarios: el mismo criterio, cada uno en su pantalla.
+        let blocked = self.is_session_locked()
+            || self.ssd.grab_active
+            || self.canopy.is_open()
+            || self.screenshot_ui.is_open()
+            || self.expose.active;
+        for (output, dock_geo) in self.secondary_docks() {
+            let name = output.name();
+            let layout = self.dock_layout_for_output(&output);
+            let reveal = if !layout.auto_hide {
+                true
+            } else if blocked || self.has_fullscreen_window_on_output(&output) {
+                false
+            } else if !self.has_maximized_window_on_output(&output) {
+                true
+            } else if let (Some(pt), Some(output_geo)) =
+                (point, self.space.output_geometry(&output))
+            {
+                let top_bar_h =
+                    (self.usable_zone_for_output(&output).loc.y - output_geo.loc.y).max(0);
+                Self::is_pointer_on_dock_auto_hide_zone(
+                    pt,
+                    output_geo,
+                    layout.position,
+                    self.dock_cfg.floating_gap as i32,
+                    top_bar_h,
+                    self.dock_blur_headroom,
+                    Some(dock_geo),
+                )
+            } else {
+                false
+            };
+            if force_broadcast || self.dock_auto_hide_secondary.get(&name) != Some(&reveal) {
+                self.dock_auto_hide_secondary.insert(name.clone(), reveal);
+                self.ipc_broadcaster
+                    .broadcast(&IpcMessage::DockAutoHideEdge {
+                        active: reveal,
+                        output: Some(name),
+                    });
+            }
         }
     }
 
@@ -9719,7 +9926,7 @@ impl MalusState {
 
         let has_dock = layer_map
             .layers()
-            .any(|layer| layer.namespace() == "malus-dock");
+            .any(|layer| is_dock_namespace(&layer.namespace()));
         let headroom = if has_dock {
             self.dock_blur_headroom.max(0)
         } else {
@@ -10381,6 +10588,14 @@ impl CompositorHandler for MalusState {
                 let prev_zone = map.non_exclusive_zone();
                 map.arrange();
                 let changed = map.non_exclusive_zone() != prev_zone;
+                // El Dock secundario de esta pantalla pudo moverse o cambiar de tamaño.
+                if self.secondary_dock_cache.contains_key(&output.name())
+                    || map
+                        .layer_for_surface(surface, smithay::desktop::WindowSurfaceType::TOPLEVEL)
+                        .is_some_and(|l| l.namespace() == "malus-dock-secondary")
+                {
+                    self.cache_secondary_dock_from_map(&output, &map);
+                }
 
                 if let Some(layer) =
                     map.layer_for_surface(surface, smithay::desktop::WindowSurfaceType::TOPLEVEL)
@@ -11491,9 +11706,10 @@ impl WlrLayerShellHandler for MalusState {
             });
             let is_malus_lock = namespace == "malus-lock";
             let is_top_bar = is_top_bar_namespace(&namespace);
-            let is_dock = namespace == "malus-dock";
+            let is_dock = is_dock_namespace(&namespace);
+            let is_secondary_dock = namespace == "malus-dock-secondary";
             let desktop_surface = smithay::desktop::LayerSurface::new(surface, namespace);
-            if is_dock && self.dock_cfg.auto_hide {
+            if is_dock && self.any_dock_auto_hide() {
                 self.sync_dock_auto_hide_state(true);
             }
             if is_malus_lock {
@@ -11518,7 +11734,7 @@ impl WlrLayerShellHandler for MalusState {
                 // para que un Dock lateral no recorte ni desplace horizontalmente la Top Bar.
                 let docked: Vec<_> = map
                     .layers()
-                    .filter(|l| l.namespace() == "malus-dock")
+                    .filter(|l| is_dock_namespace(&l.namespace()))
                     .cloned()
                     .collect();
                 for d in &docked {
@@ -11532,6 +11748,16 @@ impl WlrLayerShellHandler for MalusState {
                 let _ = map.map_layer(&desktop_surface);
             }
             map.arrange();
+            if is_secondary_dock {
+                self.cache_secondary_dock_from_map(&output, &map);
+            }
+            drop(map);
+            // Las ventanas minimizadas de esta pantalla pasan a su Dock.
+            if is_secondary_dock {
+                self.dock_auto_hide_secondary.remove(&output.name());
+                self.notify_minimized_windows();
+                self.sync_dock_auto_hide_state(true);
+            }
         }
     }
 
@@ -11598,6 +11824,15 @@ impl WlrLayerShellHandler for MalusState {
             .retain(|(_, layer)| layer.layer_surface() != &surface && layer.alive());
         self.topbar_layer_surfaces
             .retain(|wl| wl != &destroyed_wl && wl.alive());
+        // Sus ventanas minimizadas vuelven al Dock principal (ver abajo).
+        let mut was_secondary_dock = false;
+        self.secondary_dock_cache.retain(|_, (wl, _)| {
+            let gone = wl == &destroyed_wl || !wl.alive();
+            if gone {
+                was_secondary_dock = true;
+            }
+            !gone
+        });
         self.dock_layer_surfaces
             .retain(|wl| wl != &destroyed_wl && wl.alive());
         self.session_locked_flag
@@ -11675,6 +11910,10 @@ impl WlrLayerShellHandler for MalusState {
             }
         }
         self.cached_close_snapshots.remove(&destroyed_wl);
+        // Sus ventanas minimizadas vuelven al Dock principal.
+        if was_secondary_dock {
+            self.notify_minimized_windows();
+        }
 
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         let should_restore_focus = self

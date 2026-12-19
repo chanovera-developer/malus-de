@@ -3855,6 +3855,8 @@ pub fn run_drm() -> Result<()> {
                     .output_geometry(&out_surface.output)
                     .unwrap_or_default();
                 let out_name = out_surface.output.name();
+                // Cada Dock (el principal o el de una pantalla secundaria) con su posición.
+                let dock_position = state.dock_position_for_output(&out_surface.output);
 
                 // Fast-path en reposo / flip pendiente: evitar construir todos los elementos de
                 // escena (`render_elements_from_surface_tree`, SSD, oclusión, overlays) cuando
@@ -3967,6 +3969,7 @@ pub fn run_drm() -> Result<()> {
                                     "malus-top-bar"
                                         | "malus-top-bar-secondary"
                                         | "malus-dock"
+                                        | "malus-dock-secondary"
                                         | "malus-wallpaper"
                                         | "malus-desktop-icons"
                                 ) {
@@ -4183,13 +4186,13 @@ pub fn run_drm() -> Result<()> {
                                 scale,
                             );
                         }
-                        let is_collapsed_dock = namespace == "malus-dock"
+                        let is_collapsed_dock = crate::state::is_dock_namespace(&namespace)
                             && super::dock_is_collapsed(
                                 geo.to_physical_precise_round(scale),
                                 scale,
-                                state.dock_cfg.position,
+                                dock_position,
                             );
-                        if surface.namespace() == "malus-dock"
+                        if crate::state::is_dock_namespace(&surface.namespace())
                             && !has_fullscreen_window
                             && !is_collapsed_dock
                         {
@@ -4208,7 +4211,7 @@ pub fn run_drm() -> Result<()> {
                                         root_geo,
                                         state.dock_blur_headroom,
                                         scale,
-                                        state.dock_cfg.position,
+                                        dock_position,
                                     ),
                                 ));
                             }
@@ -4243,7 +4246,7 @@ pub fn run_drm() -> Result<()> {
                                     );
                                     topbar_popups.push((elems, popup_rect));
                                 }
-                            } else if surface.namespace() == "malus-dock" {
+                            } else if crate::state::is_dock_namespace(&surface.namespace()) {
                                 if !has_fullscreen_window {
                                     let is_submenu = super::popup_nesting_depth(&popup) > 0;
                                     let popup_rect = Rectangle::new(
@@ -4982,7 +4985,7 @@ pub fn run_drm() -> Result<()> {
                                 let (s, shift_logical) = super::dock_stack_anim_state(t_open);
                                 let shift_px = shift_logical * scale;
                                 let shift_i = shift_px.round() as i32;
-                                let (anchor_phys, delta_phys) = match state.dock_cfg.position {
+                                let (anchor_phys, delta_phys) = match dock_position {
                                     malus_de_common::config::DockPosition::Bottom => {
                                         let ax = if is_frameless_fan {
                                             (base_blur_rect.loc.x + base_blur_rect.size.w
@@ -5021,7 +5024,7 @@ pub fn run_drm() -> Result<()> {
                                     base_blur_rect,
                                     s,
                                     shift_px,
-                                    state.dock_cfg.position,
+                                    dock_position,
                                 );
                                 (
                                     anim_rect,
@@ -5994,10 +5997,10 @@ pub fn run_drm() -> Result<()> {
                 let dock_shadow_pad = (80.0 * scale).round() as i32;
                 let mut current_dock_phys: Option<Rectangle<i32, Physical>> = None;
                 for surface in layer_map.layers() {
-                    if surface.namespace() == "malus-dock" {
+                    if crate::state::is_dock_namespace(&surface.namespace()) {
                         if let Some(geo) = layer_map.layer_geometry(surface) {
                             let dock_phys = geo.to_physical_precise_round(scale);
-                            if super::dock_is_collapsed(dock_phys, scale, state.dock_cfg.position) {
+                            if super::dock_is_collapsed(dock_phys, scale, dock_position) {
                                 continue;
                             }
                             current_dock_phys = Some(dock_phys);
@@ -7169,7 +7172,7 @@ pub fn run_drm() -> Result<()> {
                                             if let Some(geo) = layer_map.layer_geometry(surface) {
                                                 let dock_radius = state.dock_cfg.dock_corner_radius();
                                                 let radius = match ns.as_ref() {
-                                                    "malus-dock" => dock_radius * scale as f32,
+                                                    "malus-dock" | "malus-dock-secondary" => dock_radius * scale as f32,
                                                     "malus-app-switcher" => 32.0 * scale as f32,
                                                     "malus-control-center-editor" => {
                                                         34.0 * scale as f32
@@ -7187,7 +7190,7 @@ pub fn run_drm() -> Result<()> {
                                                     }
                                                     _ => 0.0,
                                                 };
-                                                if radius > 0.0 || ns == "malus-dock" {
+                                                if radius > 0.0 || crate::state::is_dock_namespace(&ns) {
                                                     let is_canopy_comp = matches!(
                                                         ns.as_ref(),
                                                         "malus-canopy-controls"
@@ -7201,7 +7204,7 @@ pub fn run_drm() -> Result<()> {
                                                         ns == "malus-control-center-editor";
                                                     let with_menu_shadow =
                                                         is_notification || is_cc_editor;
-                                                    let phys_rect = if ns == "malus-dock" {
+                                                    let phys_rect = if crate::state::is_dock_namespace(&ns) {
                                                         if !state.dock_cfg.effective_blur_enabled()
                                                             && !state
                                                                 .dock_cfg
@@ -7273,7 +7276,7 @@ pub fn run_drm() -> Result<()> {
                                                             } else {
                                                                 radius
                                                             };
-                                                            let shadow_kind: u8 = if ns == "malus-dock" {
+                                                            let shadow_kind: u8 = if crate::state::is_dock_namespace(&ns) {
                                                                 3
                                                             } else if is_cc_editor {
                                                                 2
@@ -7956,7 +7959,7 @@ pub fn run_drm() -> Result<()> {
                                             super::dock_stack_anim_state(t_open);
                                         let shift_px = shift_logical * scale;
                                         let shift_i = shift_px.round() as i32;
-                                        let (anchor_phys, delta_phys) = match state.dock_cfg.position
+                                        let (anchor_phys, delta_phys) = match dock_position
                                         {
                                             malus_de_common::config::DockPosition::Bottom => {
                                                 let ax = if is_frameless_fan {
@@ -8000,7 +8003,7 @@ pub fn run_drm() -> Result<()> {
                                             base_blur_rect,
                                             s,
                                             shift_px,
-                                            state.dock_cfg.position,
+                                            dock_position,
                                         );
                                         (
                                             anim_rect,
@@ -8588,7 +8591,7 @@ pub fn run_drm() -> Result<()> {
                                             raw_t,
                                             anim.is_minimizing,
                                             state.dock_cfg.genie_effect,
-                                            state.dock_cfg.position,
+                                            state.dock_position_for_rect(anim.dock_slot_rect),
                                         );
                                         let is_fullscreen_or_max = anim
                                             .window
