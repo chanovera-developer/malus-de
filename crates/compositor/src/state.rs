@@ -116,6 +116,9 @@ pub struct PopupArrowShape {
 /// Ventana de tiempo para casar un aviso `PopupArrow` con el popup que lo motivó (el aviso IPC y
 /// la creación del popup por Wayland pueden llegar en cualquier orden).
 const POPUP_ARROW_MATCH_WINDOW: Duration = Duration::from_millis(800);
+/// Margen para que una burbuja de carpeta del Dock cuya superficie GTK destruye y recrea al abrirse
+/// siga contando como abierta (ver `dock_folder_popup_lost_at`).
+const DOCK_FOLDER_POPUP_RECREATE_GRACE: Duration = Duration::from_millis(300);
 
 /// Animación suave de interpolación geométrica para transiciones de maximizar, restaurar y Aero Snap
 #[derive(Debug, Clone)]
@@ -611,6 +614,12 @@ pub struct MalusState {
     pub dock_folder_popup_open: bool,
     pub dock_folder_popup_frameless: bool,
     pub dock_folder_popup_closing: Option<(Instant, Duration)>,
+    /// Burbuja de carpeta abierta cuya superficie acaba de destruirse sin que el Dock avisara del
+    /// cierre (momento y `frameless`). GTK a veces destruye y recrea el `xdg_popup` de la burbuja
+    /// recién abierta (o cae el del tooltip antes de que llegue el de la burbuja): si en
+    /// `DOCK_FOLDER_POPUP_RECREATE_GRACE` llega un popup nuevo del Dock, la burbuja sigue abierta
+    /// y el clic fuera debe cerrarla con la animación inversa en lugar de descartarla de golpe.
+    pub dock_folder_popup_lost_at: Option<(Instant, bool)>,
     pub pending_screenshot_requests:
         std::collections::VecDeque<(std::path::PathBuf, Option<String>)>,
     pub pending_window_screenshot_requests:
@@ -2271,6 +2280,7 @@ impl MalusState {
             dock_folder_popup_open: false,
             dock_folder_popup_frameless: false,
             dock_folder_popup_closing: None,
+            dock_folder_popup_lost_at: None,
             pending_screenshot_requests: std::collections::VecDeque::new(),
             pending_window_screenshot_requests: std::collections::VecDeque::new(),
             pending_theme_transition_capture: None,
@@ -3665,7 +3675,12 @@ impl MalusState {
                     self.canopy.end_dock_icon_drag(poof, loc);
                 }
                 IpcMessage::DockFolderPopupState { open, frameless } => {
+                    // tracing::info!(
+                        // "🫧 [dock-stack] IPC state open={open} frameless={frameless} (closing={:?})",
+                        // self.dock_folder_popup_closing.map(|(t, _)| t.elapsed())
+                    // );
                     self.dock_folder_popup_open = open;
+                    self.dock_folder_popup_lost_at = None;
                     if open {
                         self.dock_folder_popup_frameless = frameless;
                         self.dock_folder_popup_closing = None;
@@ -3680,7 +3695,12 @@ impl MalusState {
                     }
                 }
                 IpcMessage::DockFolderPopupClosing { duration_ms } => {
+                    // tracing::info!(
+                        // "🫧 [dock-stack] IPC closing {duration_ms} ms (closing={:?})",
+                        // self.dock_folder_popup_closing.map(|(t, _)| t.elapsed())
+                    // );
                     self.dock_folder_popup_open = false;
+                    self.dock_folder_popup_lost_at = None;
                     let already_closing_recently = self
                         .dock_folder_popup_closing
                         .is_some_and(|(start, _)| start.elapsed() < Duration::from_millis(80));
@@ -4443,6 +4463,12 @@ impl MalusState {
             return;
         }
         tracing::info!("🧹 Descartando {} popups activos", self.active_popups.len());
+        // tracing::info!(
+            // "🫧 [dock-stack] dismiss: open={} closing={:?} lost={:?}",
+            // self.dock_folder_popup_open,
+            // self.dock_folder_popup_closing.map(|(t, d)| (t.elapsed(), d)),
+            // self.dock_folder_popup_lost_at.map(|(t, f)| (t.elapsed(), f)),
+        // );
         let closing_in_grace = self
             .dock_folder_popup_closing
             .is_some_and(|(start, dur)| start.elapsed() < dur + Duration::from_millis(120));
@@ -10828,7 +10854,15 @@ impl XdgShellHandler for MalusState {
                     && find_popup_root_surface(&PopupKind::Xdg(p.clone()))
                         .is_ok_and(|root| self.dock_layer_surfaces.iter().any(|s| s == &root))
             });
+            // tracing::info!(
+                // "🫧 [dock-stack] popup destruido: quedan_dock={still_has_dock_popup} open={} closing={:?}",
+                // self.dock_folder_popup_open,
+                // self.dock_folder_popup_closing.map(|(t, _)| t.elapsed())
+            // );
             if !still_has_dock_popup {
+                self.dock_folder_popup_lost_at = self
+                    .dock_folder_popup_open
+                    .then(|| (Instant::now(), self.dock_folder_popup_frameless));
                 self.dock_folder_popup_open = false;
                 self.dock_folder_popup_frameless = false;
                 self.dock_folder_popup_closing = None;
@@ -11492,12 +11526,23 @@ impl WlrLayerShellHandler for MalusState {
 
     fn new_popup(
         &mut self,
-        _parent: LayerSurface,
+        parent: LayerSurface,
         popup: smithay::wayland::shell::xdg::PopupSurface,
     ) {
         tracing::info!(
             "✨ [LayerShell] Nuevo Popup para Layer Surface recibido; registrando en PopupManager"
         );
+        // Superficie recreada de una burbuja de carpeta que sigue abierta: restaurar su estado.
+        if let Some((lost_at, frameless)) = self.dock_folder_popup_lost_at.take() {
+            let is_dock_parent = self
+                .dock_layer_surfaces
+                .iter()
+                .any(|s| s == parent.wl_surface());
+            if is_dock_parent && lost_at.elapsed() < DOCK_FOLDER_POPUP_RECREATE_GRACE {
+                self.dock_folder_popup_open = true;
+                self.dock_folder_popup_frameless = frameless;
+            }
+        }
         // El protocolo wlr-layer-shell exige que estos popups se creen con
         // `xdg_surface.get_popup` y padre `NULL`, y que después se asigne la layer
         // surface con `zwlr_layer_surface.get_popup`. Por eso, cuando

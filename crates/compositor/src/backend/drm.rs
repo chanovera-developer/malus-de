@@ -8013,6 +8013,14 @@ pub fn run_drm() -> Result<()> {
                                     (base_blur_rect, None, true)
                                 };
 
+                                // if !*is_submenu && state.dock_folder_popup_closing.is_some() {
+                                    // tracing::info!(
+                                        // "🫧 [dock-stack] frame cierre: folder_stack={is_folder_stack} anim={:?} show={show_popup} rect={:?}",
+                                        // anim_transform.map(|(_, s, _)| s),
+                                        // blur_rect
+                                    // );
+                                // }
+
                                 if !show_popup {
                                     continue;
                                 }
