@@ -294,6 +294,14 @@ pub(crate) fn resolve_effective_view(
     item_count: usize,
     is_at_root: bool,
 ) -> DockFolderViewAs {
+    // El abanico solo tiene sentido con el Dock abajo (se despliega hacia arriba desde el icono):
+    // con el Dock a un lado, «Abanico» y «Automático» se muestran como cuadrícula.
+    if crate::DOCK_CURRENT_POSITION.get() != DockPosition::Bottom {
+        return match view_as {
+            DockFolderViewAs::Fan | DockFolderViewAs::Automatic => DockFolderViewAs::Grid,
+            other => other,
+        };
+    }
     match view_as {
         DockFolderViewAs::Automatic => {
             if is_at_root && item_count <= MAX_FAN_ENTRIES {
@@ -3085,21 +3093,47 @@ fn pin_scroll_to_bottom_until_user_scrolls(
 ) -> Rc<Cell<bool>> {
     let adj = scroll.vadjustment();
     let pinned = Rc::new(Cell::new(true));
+    // El ajuste emite `changed` en mitad de la maquetación del viewport: si se mueve el valor ahí,
+    // GTK lo acepta pero sigue dibujando la lista en la posición anterior hasta el siguiente
+    // desplazamiento (el pie con «Opciones» y «Abrir en Branches» quedaba oculto aunque el valor
+    // ya estuviera al fondo). Por eso el salto se hace justo después, en un idle, y se fuerza a
+    // recolocar el contenido.
+    let snap_queued = Rc::new(Cell::new(false));
     let snap = {
         let pinned = pinned.clone();
-        move |adj: &gtk4::Adjustment| {
-            if !pinned.get() {
+        let scroll_w = scroll.downgrade();
+        move |_: &gtk4::Adjustment| {
+            if !pinned.get() || snap_queued.replace(true) {
                 return;
             }
-            let bottom = (adj.upper() - adj.page_size()).max(adj.lower());
-            if (adj.value() - bottom).abs() > 0.5 {
-                adj.set_value(bottom);
-            }
+            let pinned = pinned.clone();
+            let scroll_w = scroll_w.clone();
+            let snap_queued = snap_queued.clone();
+            glib::idle_add_local_once(move || {
+                snap_queued.set(false);
+                let Some(scroll) = scroll_w.upgrade() else {
+                    return;
+                };
+                if !pinned.get() {
+                    return;
+                }
+                let adj = scroll.vadjustment();
+                let bottom = (adj.upper() - adj.page_size()).max(adj.lower());
+                if (adj.value() - bottom).abs() > 0.5 {
+                    adj.set_value(bottom);
+                }
+                if let Some(child) = scroll.child() {
+                    child.queue_allocate();
+                }
+                scroll.queue_draw();
+            });
         }
     };
     snap(&adj);
     adj.connect_changed(snap.clone());
-    adj.connect_value_changed(snap);
+    adj.connect_value_changed(snap.clone());
+    // Al mostrarse la burbuja, otra pasada ya con la maquetación definitiva.
+    scroll.connect_map(move |s| snap(&s.vadjustment()));
 
     let unpin = {
         let pinned = pinned.clone();
@@ -3421,6 +3455,7 @@ fn append_folder_view_option_sections(
     } else {
         "View content as"
     }));
+    let mut view_buttons: Vec<(DockFolderViewAs, Button)> = Vec::new();
     for (mode, label) in [
         (DockFolderViewAs::Fan, if es { "Abanico" } else { "Fan" }),
         (
@@ -3433,12 +3468,7 @@ fn append_folder_view_option_sections(
             if es { "Automático" } else { "Automatic" },
         ),
     ] {
-        let checked = if folder_cfg.view_as == mode {
-            Some("✓")
-        } else {
-            None
-        };
-        let btn = crate::make_dock_menu_button_with_gutter(checked, label, false, true);
+        let btn = crate::make_dock_menu_button_with_gutter(None, label, false, true);
         let chosen = on_chosen.clone();
         let cfg_rc = dock_config.clone();
         let path_c = folder_path_str.clone();
@@ -3453,7 +3483,34 @@ fn append_folder_view_option_sections(
             }
         });
         menu_box.append(&btn);
+        view_buttons.push((mode, btn));
     }
+    // El menú se construye una vez y el Dock puede cambiar de lado después: al mostrarlo, ocultar
+    // «Abanico» si el Dock no está abajo y marcar la vista que se usará de verdad (un «Abanico»
+    // guardado se ve como cuadrícula en un Dock lateral).
+    let saved_view = folder_cfg.view_as;
+    let sync_view_buttons = move || {
+        let at_bottom = crate::DOCK_CURRENT_POSITION.get() == DockPosition::Bottom;
+        let marked = if !at_bottom && saved_view == DockFolderViewAs::Fan {
+            DockFolderViewAs::Grid
+        } else {
+            saved_view
+        };
+        for (mode, btn) in &view_buttons {
+            if *mode == DockFolderViewAs::Fan {
+                btn.set_visible(at_bottom);
+            }
+            let glyph = btn
+                .child()
+                .and_then(|row| row.first_child())
+                .and_then(|w| w.downcast::<Label>().ok());
+            if let Some(glyph) = glyph {
+                glyph.set_label(if *mode == marked { "✓" } else { "" });
+            }
+        }
+    };
+    sync_view_buttons();
+    menu_box.connect_map(move |_| sync_view_buttons());
 
 }
 

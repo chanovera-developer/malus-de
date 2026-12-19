@@ -5067,8 +5067,13 @@ impl MalusState {
                 // (`POPOVER_SHADOW_GUTTER` + inset de cola) que se solapa intencionadamente
                 // sobre el área exclusiva del Dock para que la punta quede pegada a su borde.
                 // Solo deben respetar la Top Bar arriba y no salirse del monitor.
+                // Con el Dock abajo, la cola y la sombra inferior se solapan con él (hasta 64 px
+                // bajo el monitor). Con el Dock a un lado la burbuja no tiene cola abajo: solo se
+                // tolera parte de la sombra, o el final del contenido (p. ej. «Opciones» y «Abrir
+                // en Branches» de la vista de lista) quedaría fuera de la pantalla.
                 let shadow_allow = 32;
-                let bottom_allow = 64;
+                let dock_at_bottom = layer_geo.size.w >= layer_geo.size.h;
+                let bottom_allow = if dock_at_bottom { 64 } else { 24 };
                 let top_y = usable.loc.y.max(output_geo.loc.y);
                 let bottom_y = output_geo.loc.y + output_geo.size.h + bottom_allow;
                 Rectangle::new(
