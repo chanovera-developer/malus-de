@@ -5943,10 +5943,25 @@ fn find_primary_gdk_monitor(
     monitor_list.into_iter().next()
 }
 
+/// Cierra con animación el hueco de soltar del Dock (al sacar el icono arrastrado): los iconos
+/// vecinos vuelven a juntarse con suavidad.
 fn clear_dock_drop_placeholder(apps_box: &GtkBox, drop_placeholder: &Rc<RefCell<Option<GtkBox>>>) {
-    if let Some(placeholder) = drop_placeholder.borrow_mut().take() {
-        if placeholder.parent().as_ref() == Some(apps_box.as_ref()) {
-            apps_box.remove(&placeholder);
+    if let Some(gap) = drop_placeholder.borrow_mut().take() {
+        if gap.parent().as_ref() == Some(apps_box.as_ref()) {
+            close_drop_gap(&gap);
+        }
+    }
+}
+
+/// Quita el hueco de soltar sin animación: al soltar, el icono nuevo ocupa su sitio.
+fn remove_dock_drop_placeholder_now(
+    apps_box: &GtkBox,
+    drop_placeholder: &Rc<RefCell<Option<GtkBox>>>,
+) {
+    if let Some(gap) = drop_placeholder.borrow_mut().take() {
+        cancel_drop_gap_animation(gap.upcast_ref());
+        if gap.parent().as_ref() == Some(apps_box.as_ref()) {
+            apps_box.remove(&gap);
         }
     }
 }
@@ -5957,31 +5972,49 @@ fn update_dock_drop_placeholder(
     dock_config: &Rc<RefCell<DockConfig>>,
     local_x: Option<f64>,
 ) {
-    let mut placeholder_guard = drop_placeholder.borrow_mut();
     let cfg = dock_config.borrow();
     let total_pinned = cfg.apps.len();
     let icon_size = cfg.icon_size as i32;
-    let target_idx = local_x
-        .map(|x| {
+    drop(cfg);
+    update_drop_gap_at(apps_box, drop_placeholder, total_pinned, icon_size, local_x);
+}
+
+/// Abre (o mueve) el hueco de soltar en la posición `local_coord` de `container`. Al cambiar de
+/// posición, el hueco anterior se cierra mientras el nuevo se abre, de modo que los iconos se
+/// deslizan como en el Dock de macOS en lugar de saltar.
+fn update_drop_gap_at(
+    container: &GtkBox,
+    drop_placeholder: &Rc<RefCell<Option<GtkBox>>>,
+    total_items: usize,
+    icon_size: i32,
+    local_coord: Option<f64>,
+) {
+    let mut guard = drop_placeholder.borrow_mut();
+    let target_idx = local_coord
+        .map(|coord| {
             compute_pinned_insert_index(
-                apps_box,
-                placeholder_guard
-                    .as_ref()
-                    .map(|w| w.upcast_ref::<gtk4::Widget>()),
-                total_pinned,
-                x,
+                container,
+                guard.as_ref().map(|w| w.upcast_ref::<gtk4::Widget>()),
+                total_items,
+                coord,
             )
         })
-        .unwrap_or(total_pinned);
-    drop(cfg);
+        .unwrap_or(total_items);
 
-    if let Some(ref placeholder) = *placeholder_guard {
-        insert_or_reorder_box_child(apps_box, placeholder.upcast_ref(), target_idx);
-    } else {
-        let placeholder = create_drop_placeholder(icon_size);
-        insert_or_reorder_box_child(apps_box, placeholder.upcast_ref(), target_idx);
-        *placeholder_guard = Some(placeholder);
+    if let Some(gap) = guard.as_ref() {
+        let in_place = gap.parent().as_ref() == Some(container.upcast_ref())
+            && drop_gap_index(container, gap.upcast_ref()) == Some(target_idx);
+        if in_place {
+            return;
+        }
+        if gap.parent().as_ref() == Some(container.upcast_ref()) {
+            close_drop_gap(gap);
+        }
     }
+    let gap = create_drop_placeholder(container.orientation());
+    insert_or_reorder_box_child(container, gap.upcast_ref(), target_idx);
+    animate_drop_gap(gap.upcast_ref(), drop_gap_slot_size(icon_size), None);
+    *guard = Some(gap);
 }
 
 fn extract_dropped_desktop_apps(file_list: &gdk::FileList) -> Vec<DockAppConfig> {
@@ -6085,31 +6118,11 @@ fn update_dock_folder_drop_placeholder(
     dock_config: &Rc<RefCell<DockConfig>>,
     local_coord: Option<f64>,
 ) {
-    let mut placeholder_guard = drop_placeholder.borrow_mut();
     let cfg = dock_config.borrow();
     let total_folders = cfg.folders.len();
     let icon_size = cfg.icon_size as i32;
-    let target_idx = local_coord
-        .map(|coord| {
-            compute_pinned_insert_index(
-                folders_box,
-                placeholder_guard
-                    .as_ref()
-                    .map(|w| w.upcast_ref::<gtk4::Widget>()),
-                total_folders,
-                coord,
-            )
-        })
-        .unwrap_or(total_folders);
     drop(cfg);
-
-    if let Some(ref placeholder) = *placeholder_guard {
-        insert_or_reorder_box_child(folders_box, placeholder.upcast_ref(), target_idx);
-    } else {
-        let placeholder = create_drop_placeholder(icon_size);
-        insert_or_reorder_box_child(folders_box, placeholder.upcast_ref(), target_idx);
-        *placeholder_guard = Some(placeholder);
-    }
+    update_drop_gap_at(folders_box, drop_placeholder, total_folders, icon_size, local_coord);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6300,8 +6313,8 @@ fn attach_dock_drop_target(
     drop_target.connect_drop(move |target, value, x, y| {
         set_hovered_drop_button(&hovered_drop_btn_drop, None);
         trash_widget_drop.remove_css_class("dock-trash-drop-hover");
-        clear_dock_drop_placeholder(&apps_box_drop, &placeholder_drop);
-        clear_dock_drop_placeholder(&folders_box_drop, &folder_placeholder_drop);
+        remove_dock_drop_placeholder_now(&apps_box_drop, &placeholder_drop);
+        remove_dock_drop_placeholder_now(&folders_box_drop, &folder_placeholder_drop);
         let Ok(file_list) = value.get::<gdk::FileList>() else {
             folders_box_drop.set_visible(!cfg_drop.borrow().folders.is_empty());
             return false;
@@ -6479,26 +6492,151 @@ struct DockItemDragState {
     active: bool,
     will_remove: bool,
     order_changed: bool,
+    /// El icono está fuera del Dock: oculto y con su ranura cerrada.
+    collapsed: bool,
+    /// Hueco que se abre al volver a entrar; al terminar, el icono vuelve a ocupar su sitio.
+    reentry_gap: Option<GtkBox>,
 }
 
-fn create_drop_placeholder(icon_size: i32) -> GtkBox {
-    let container = GtkBox::builder()
+fn is_drop_gap(widget: &gtk4::Widget) -> bool {
+    widget.has_css_class(DROP_GAP_CLASS)
+}
+
+/// Clase CSS de los huecos de soltar del Dock.
+const DROP_GAP_CLASS: &str = "dock-drop-placeholder";
+/// Clase de un hueco que se está cerrando: ya no cuenta como posición del Dock.
+const DROP_GAP_CLOSING_CLASS: &str = "dock-drop-gap-closing";
+/// Duración de la apertura y el cierre del hueco de soltar.
+const DROP_GAP_ANIM_MS: f64 = 220.0;
+
+thread_local! {
+    /// Animación en curso de cada hueco de soltar, para cancelarla si cambia de destino.
+    static DROP_GAP_ANIMS: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, gtk4::TickCallbackId)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Hueco vacío donde caerá el icono arrastrado, como en el Dock de macOS: no dibuja nada, sólo
+/// aparta los iconos vecinos. Empieza cerrado; `animate_drop_gap` lo abre.
+fn create_drop_placeholder(orientation: Orientation) -> GtkBox {
+    let gap = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .css_classes(["dock-item-box", "dock-drop-placeholder"])
-        .valign(gtk4::Align::End)
+        .css_classes([DROP_GAP_CLASS])
+        .can_target(false)
         .build();
-    container.set_overflow(gtk4::Overflow::Visible);
+    if orientation == Orientation::Horizontal {
+        gap.set_size_request(0, -1);
+    } else {
+        gap.set_size_request(-1, 0);
+    }
+    gap
+}
 
-    let inner = GtkBox::builder()
-        .css_classes(["dock-drop-placeholder-inner"])
-        .width_request(icon_size + 8)
-        .height_request(icon_size + 8)
-        .valign(gtk4::Align::End)
-        .build();
-    inner.set_overflow(gtk4::Overflow::Visible);
+/// Ancho (o alto, con el Dock vertical) del hueco: el de la ranura de un icono del Dock.
+fn drop_gap_slot_size(icon_size: i32) -> i32 {
+    icon_size + 12
+}
 
-    container.append(&inner);
-    container
+fn is_closing_drop_gap(widget: &gtk4::Widget) -> bool {
+    widget.has_css_class(DROP_GAP_CLOSING_CLASS)
+}
+
+/// Posición de `gap` entre los hijos de `container` que cuentan (sin huecos que se cierran).
+fn drop_gap_index(container: &GtkBox, gap: &gtk4::Widget) -> Option<usize> {
+    let mut idx = 0usize;
+    let mut child = container.first_child();
+    while let Some(c) = child {
+        if c == *gap {
+            return Some(idx);
+        }
+        if !is_closing_drop_gap(&c) {
+            idx += 1;
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+fn cancel_drop_gap_animation(widget: &gtk4::Widget) {
+    DROP_GAP_ANIMS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(|(w, _)| w.upgrade().is_some());
+        if let Some(pos) = list.iter().position(|(w, _)| w.upgrade().as_ref() == Some(widget)) {
+            let (_, id) = list.remove(pos);
+            id.remove();
+        }
+    });
+}
+
+/// Cierra `gap` con animación y lo quita de su contenedor al terminar.
+fn close_drop_gap(gap: &GtkBox) {
+    gap.add_css_class(DROP_GAP_CLOSING_CLASS);
+    let gap_done = gap.clone();
+    animate_drop_gap(
+        gap.upcast_ref(),
+        0,
+        Some(Box::new(move || {
+            if let Some(parent) = gap_done.parent().and_downcast::<GtkBox>() {
+                parent.remove(&gap_done);
+            }
+        })),
+    );
+}
+
+/// Anima el tamaño del hueco `gap` en el eje del Dock hasta `to` px, con aceleración de salida
+/// suave, y llama a `on_done` al acabar. Sustituye cualquier animación previa del mismo hueco.
+fn animate_drop_gap(gap: &gtk4::Widget, to: i32, on_done: Option<Box<dyn FnOnce()>>) {
+    cancel_drop_gap_animation(gap);
+    let horizontal = gap
+        .parent()
+        .and_downcast::<GtkBox>()
+        .is_none_or(|p| p.orientation() == Orientation::Horizontal);
+    let current = {
+        let (w, h) = gap.size_request();
+        if horizontal { w } else { h }
+    }
+    .max(0);
+    let set = move |g: &gtk4::Widget, v: i32| {
+        if horizontal {
+            g.set_size_request(v, -1);
+        } else {
+            g.set_size_request(-1, v);
+        }
+    };
+    // Un hueco recién insertado aún no está mapeado; basta con que lo esté su contenedor para
+    // que el reloj de fotogramas lo anime desde el siguiente fotograma.
+    let can_animate = gap.parent().is_some_and(|p| p.is_mapped());
+    if current == to || !can_animate {
+        set(gap, to);
+        if let Some(done) = on_done {
+            done();
+        }
+        return;
+    }
+    let from = f64::from(current);
+    let target = f64::from(to);
+    let start: Cell<Option<i64>> = Cell::new(None);
+    let on_done = RefCell::new(on_done);
+    let id = gap.add_tick_callback(move |g, clock| {
+        let now = clock.frame_time();
+        let t0 = *start.get().get_or_insert(now);
+        start.set(Some(t0));
+        let t = ((now - t0) as f64 / 1000.0 / DROP_GAP_ANIM_MS).clamp(0.0, 1.0);
+        // Aceleración de salida (cúbica): arranca rápido y se posa con suavidad.
+        let eased = 1.0 - (1.0 - t).powi(3);
+        set(g, (from + (target - from) * eased).round() as i32);
+        if t >= 1.0 {
+            DROP_GAP_ANIMS.with(|cell| {
+                cell.borrow_mut().retain(|(w, _)| w.upgrade().is_some_and(|w| w != *g));
+            });
+            if let Some(done) = on_done.borrow_mut().take() {
+                done();
+            }
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
+    DROP_GAP_ANIMS.with(|cell| cell.borrow_mut().push((gap.downgrade(), id)));
 }
 
 fn compute_pinned_insert_index(
@@ -6511,11 +6649,9 @@ fn compute_pinned_insert_index(
     let mut child = apps_box.first_child();
     let mut idx = 0usize;
     while let Some(c) = child {
-        if let Some(ignored) = ignore_child {
-            if c == *ignored {
-                child = c.next_sibling();
-                continue;
-            }
+        if ignore_child.is_some_and(|ignored| c == *ignored) || is_closing_drop_gap(&c) {
+            child = c.next_sibling();
+            continue;
         }
         if idx >= total_pinned {
             break;
@@ -6544,7 +6680,9 @@ fn insert_or_reorder_box_child(apps_box: &GtkBox, widget: &gtk4::Widget, target_
         let mut child = apps_box.first_child();
         while let Some(c) = child {
             let next = c.next_sibling();
-            others.push(c);
+            if !is_closing_drop_gap(&c) {
+                others.push(c);
+            }
             child = next;
         }
 
@@ -6563,7 +6701,7 @@ fn reorder_box_child_to_index(apps_box: &GtkBox, widget: &gtk4::Widget, target_i
     let mut child = apps_box.first_child();
     while let Some(c) = child {
         let next = c.next_sibling();
-        if c != *widget {
+        if c != *widget && !is_closing_drop_gap(&c) {
             others.push(c);
         }
         child = next;
@@ -6576,6 +6714,84 @@ fn reorder_box_child_to_index(apps_box: &GtkBox, widget: &gtk4::Widget, target_i
     } else if let Some(last) = others.last() {
         apps_box.reorder_child_after(widget, Some(last));
     }
+}
+
+/// Al sacar del Dock un icono anclado: lo oculta y deja en su sitio un hueco de su tamaño que se
+/// cierra con animación, para que los vecinos se junten con suavidad.
+fn collapse_dragged_dock_item(apps_box: &GtkBox, state: &mut DockItemDragState) {
+    state.collapsed = true;
+    if let Some(gap) = state.reentry_gap.take() {
+        // Volvía a entrar y sale otra vez: el hueco a medio abrir se cierra desde donde está.
+        close_drop_gap(&gap);
+        return;
+    }
+    let horizontal = apps_box.orientation() == Orientation::Horizontal;
+    let slot = if horizontal {
+        state.widget.width()
+    } else {
+        state.widget.height()
+    };
+    let gap = create_drop_placeholder(apps_box.orientation());
+    if horizontal {
+        gap.set_size_request(slot, -1);
+    } else {
+        gap.set_size_request(-1, slot);
+    }
+    apps_box.insert_child_after(&gap, state.widget.prev_sibling().as_ref());
+    state.widget.set_visible(false);
+    close_drop_gap(&gap);
+}
+
+/// Al devolver al Dock el icono arrastrado: lo coloca bajo el cursor y abre allí un hueco con
+/// animación; al terminar, el hueco se quita y el icono (aún transparente) ocupa su ranura.
+fn reopen_dragged_dock_item(
+    apps_box: &GtkBox,
+    dock_config: &Rc<RefCell<DockConfig>>,
+    state: &mut DockItemDragState,
+    state_rc: &Rc<RefCell<Option<DockItemDragState>>>,
+    cur_x: f64,
+) {
+    state.collapsed = false;
+    let others = state.total_pinned.saturating_sub(1);
+    let target_idx = compute_pinned_insert_index(apps_box, Some(&state.widget), others, cur_x);
+    if target_idx != state.current_idx
+        && dock_config.borrow_mut().move_app(state.current_idx, target_idx)
+    {
+        reorder_box_child_to_index(apps_box, &state.widget, target_idx);
+        state.current_idx = target_idx;
+        state.order_changed = true;
+    }
+
+    let gap = create_drop_placeholder(apps_box.orientation());
+    apps_box.insert_child_after(&gap, state.widget.prev_sibling().as_ref());
+    let slot = drop_gap_slot_size(dock_config.borrow().icon_size as i32);
+    let gap_done = gap.clone();
+    let state_weak = Rc::downgrade(state_rc);
+    animate_drop_gap(
+        gap.upcast_ref(),
+        slot,
+        Some(Box::new(move || {
+            // Diferido: puede ejecutarse dentro de `drag_update`, con el estado ya prestado.
+            glib::idle_add_local_once(move || {
+                let Some(state_rc) = state_weak.upgrade() else {
+                    return;
+                };
+                let mut guard = state_rc.borrow_mut();
+                let Some(state) = guard.as_mut() else {
+                    return;
+                };
+                if state.reentry_gap.as_ref() != Some(&gap_done) {
+                    return;
+                }
+                state.reentry_gap = None;
+                if let Some(parent) = gap_done.parent().and_downcast::<GtkBox>() {
+                    parent.remove(&gap_done);
+                }
+                state.widget.set_visible(true);
+            });
+        })),
+    );
+    state.reentry_gap = Some(gap);
 }
 
 fn setup_dock_apps_drag_controller(
@@ -6598,6 +6814,10 @@ fn setup_dock_apps_drag_controller(
         let mut child = apps_box_begin.first_child();
         let mut idx = 0usize;
         while let Some(c) = child {
+            if is_drop_gap(&c) {
+                child = c.next_sibling();
+                continue;
+            }
             if idx >= total_pinned {
                 break;
             }
@@ -6618,6 +6838,8 @@ fn setup_dock_apps_drag_controller(
                             active: false,
                             will_remove: false,
                             order_changed: false,
+                            collapsed: false,
+                            reentry_gap: None,
                         });
                     }
                     return;
@@ -6661,13 +6883,29 @@ fn setup_dock_apps_drag_controller(
 
         if outside_dock {
             state.will_remove = true;
+            if !state.collapsed {
+                collapse_dragged_dock_item(&apps_box_update, state);
+            }
         } else {
             state.will_remove = false;
+
+            if state.collapsed {
+                reopen_dragged_dock_item(&apps_box_update, &cfg_update, state, &state_update, cur_x);
+                return;
+            }
+            if state.reentry_gap.is_some() {
+                // El hueco de reentrada aún se está abriendo: no reordenar hasta que termine.
+                return;
+            }
 
             let mut target_idx = state.current_idx;
             let mut child = apps_box_update.first_child();
             let mut idx = 0usize;
             while let Some(c) = child {
+                if is_drop_gap(&c) {
+                    child = c.next_sibling();
+                    continue;
+                }
                 if idx >= state.total_pinned {
                     break;
                 }
@@ -6704,6 +6942,15 @@ fn setup_dock_apps_drag_controller(
             return;
         };
         state.widget.remove_css_class("dock-item-dragging");
+        if let Some(gap) = state.reentry_gap.as_ref() {
+            cancel_drop_gap_animation(gap.upcast_ref());
+            if let Some(parent) = gap.parent().and_downcast::<GtkBox>() {
+                parent.remove(gap);
+            }
+        }
+        if !state.will_remove {
+            state.widget.set_visible(true);
+        }
 
         if !state.active {
             state.widget.set_opacity(1.0);
@@ -6725,6 +6972,7 @@ fn setup_dock_apps_drag_controller(
                 drop(cfg);
                 on_rf_end();
             } else {
+                state.widget.set_visible(true);
                 state.widget.set_opacity(1.0);
             }
         } else {
