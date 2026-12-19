@@ -323,6 +323,8 @@ uniform float u_opacity;
 uniform float u_body_blur_px;
 // Centro de Control: ganancia del ancho y el desplazamiento de la lente del borde; 1 = Dock.
 uniform float u_lens_gain;
+// Dock: borde reflejado de macOS Tahoe (1) en lugar de la lente que amplía hacia dentro (0).
+uniform float u_dock_mirror;
 
 float rounded_shape_sdf(vec2 p, vec2 b, float r) {
     vec2 d = abs(p) - b + vec2(r);
@@ -464,7 +466,38 @@ void main() {
     vec2 off_b = clamp((r_b.xy / max(-r_b.z, 0.25)) * thickness, vec2(-max_disp), vec2(max_disp));
 
     vec3 glass_rgb;
-    if (frosted > 0.5) {
+    if (u_dock_mirror > 0.5) {
+        // Cristal del Dock de macOS Tahoe (calibrado con capturas reales):
+        // - Placa central a escala 1:1 con esmerilado (~4,5 px lógicos) y bruma fría leve: el
+        //   brillo medio casi no cambia, pero el contraste del fondo baja ~un tercio.
+        // - Banda del borde (~13 px lógicos) que muestrea HACIA DENTRO con un pliegue: cerca del
+        //   filo se ve, invertido, lo que hay bajo el propio borde. Nunca muestrea fuera de la
+        //   forma, así que lo que queda por encima del Dock (una ventana maximizada) no aparece.
+        //   Distancia de muestreo hacia dentro: sd = d + K·band·(1 - d/band)^2; con K > 0,5 la
+        //   pendiente se invierte junto al filo (espejo) y vuelve a la posición real al final.
+        float band = min(13.0 * scale, min_half * 0.45);
+        float d = min(d_in, band);
+        float tt = 1.0 - d / band;
+        float fold_k = clamp(0.8 * strength / 0.65, 0.2, 1.6);
+        float disp = fold_k * band * tt * tt;
+        // En la textura capturada el eje vertical va al revés que la forma: sin invertir off.y,
+        // los bordes superior e inferior muestreaban FUERA del Dock (la ventana de encima en
+        // el filo superior y la última fila de la pantalla estirada en el inferior).
+        vec2 off = -grad * disp;
+        off.y = -off.y;
+        // Esmerilado fuerte (~9 px lógicos): en macOS el fondo bajo el Dock pierde casi todo el
+        // detalle fino; algo menos en el filo para que el pliegue se lea.
+        float mirror_blur = 9.0 * scale * (1.0 - 0.45 * tt);
+        glass_rgb = sample_glass(base_src_uv + off * inv_src, src_texel, mirror_blur);
+        // Bruma lechosa lavanda medida en macOS: los oscuros suben mucho (16→56, 41→84), los
+        // claros apenas, con el azul algo por encima.
+        glass_rgb = mix(glass_rgb, vec3(0.82, 0.82, 0.88), 0.17);
+        // Brillos del filo con el mismo perfil: banda y normal de la cúpula del borde.
+        u = tt;
+        rim_mask = tt * tt * (3.0 - 2.0 * tt);
+        float dome = tt / sqrt(max(1.0 - tt * tt, 0.05));
+        N = normalize(vec3(grad * dome * 0.6 * strength, 1.0));
+    } else if (frosted > 0.5) {
         // El desenfoque amplio ya difumina la dispersión cromática: una sola lectura basta.
         glass_rgb = sample_glass(base_src_uv + off_g * inv_src, src_texel, glass_blur_px);
     } else if (rim_mask > 0.01 && strength > 0.001) {
@@ -489,7 +522,8 @@ void main() {
 
     float bright_w = smoothstep(0.55, 0.96, luma);
     float body_tint = 1.0 - 0.10 * bright_w;
-    float dark_lift = (1.0 - bright_w) * 0.032;
+    // El Dock ya aclara los oscuros con su bruma fría: sin aclarado extra.
+    float dark_lift = (1.0 - bright_w) * 0.032 * (1.0 - step(0.5, u_dock_mirror));
     glass_rgb = clamp(glass_rgb * body_tint + vec3(dark_lift), vec3(0.0), vec3(1.0));
 
     // Sombreado volumétrico muy sutil del bisel sobre superficies blancas para acusar el relieve 3D
@@ -651,6 +685,7 @@ struct DockRefractProgram {
     u_opacity: ffi::types::GLint,
     u_body_blur_px: ffi::types::GLint,
     u_lens_gain: ffi::types::GLint,
+    u_dock_mirror: ffi::types::GLint,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -691,6 +726,8 @@ pub struct GaussianBlur {
     /// Desenfoque del cuerpo (px lógicos) y ganancia de lente para las siguientes refracciones
     /// (ver `set_refract_frost`): `(0, 1)` es el cristal nítido del Dock.
     refract_frost: (f32, f32),
+    /// La refracción en curso es la del Dock: borde reflejado de macOS (`u_dock_mirror`).
+    dock_mirror: bool,
     /// Escala del radio del desenfoque gaussiano (`1` = normal, `0` = nítido) para las siguientes
     /// pasadas: permite que el desenfoque crezca de forma gradual (ver `set_blur_spread`).
     blur_spread: f32,
@@ -854,6 +891,7 @@ impl GaussianBlur {
                     u_opacity: gl.GetUniformLocation(program, c"u_opacity".as_ptr()),
                     u_body_blur_px: gl.GetUniformLocation(program, c"u_body_blur_px".as_ptr()),
                     u_lens_gain: gl.GetUniformLocation(program, c"u_lens_gain".as_ptr()),
+                    u_dock_mirror: gl.GetUniformLocation(program, c"u_dock_mirror".as_ptr()),
                 })
             })();
             if refract_program.is_some() {
@@ -952,6 +990,7 @@ impl GaussianBlur {
                 blit_program,
                 refract_program,
                 refract_frost: (0.0, 1.0),
+                dock_mirror: false,
                 blur_spread: 1.0,
                 feathered_program,
                 split_radius_program,
@@ -1578,6 +1617,7 @@ impl GaussianBlur {
             );
             return;
         }
+        self.dock_mirror = true;
         self.render_blur_internal(
             gl,
             projection,
@@ -1594,6 +1634,7 @@ impl GaussianBlur {
             Some((intensity, scale.max(1.0))),
             None,
         );
+        self.dock_mirror = false;
     }
 
     /// Aplica desenfoque gaussiano + refracción óptica Liquid Glass (Ley de Snell + dispersión cromática)
@@ -2076,6 +2117,7 @@ impl GaussianBlur {
                 gl.Uniform1f(rp.u_opacity, alpha.clamp(0.0, 1.0));
                 gl.Uniform1f(rp.u_body_blur_px, self.refract_frost.0);
                 gl.Uniform1f(rp.u_lens_gain, self.refract_frost.1);
+                gl.Uniform1f(rp.u_dock_mirror, if self.dock_mirror { 1.0 } else { 0.0 });
 
                 gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
 
