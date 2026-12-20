@@ -8,6 +8,7 @@ use gtk4::{
 use malus_de_ui::button::{self, Look};
 use malus_de_ui::field;
 use malus_de_ui::lights::{self, Lights};
+use malus_de_ui::select::Select;
 use malus_de_ui::surface;
 use malus_de_ui::switch::MacSwitch;
 use malus_de_ui::tokens;
@@ -115,6 +116,42 @@ pub fn open_preferences_window(
         .spacing(0)
         .build();
 
+    // Selector emergente estilo macOS (`malus_de_ui::select::Select`, el mismo de Ajustes)
+    let mut profile_ids: Vec<String> = vec!["auto".to_string()];
+    let mut profile_labels: Vec<String> = vec!["Automático (Malus Glass)".to_string()];
+    for pal in builtin_palettes() {
+        profile_ids.push(pal.id.to_string());
+        profile_labels.push(pal.label.to_string());
+    }
+    let current_pid = config.borrow().profile_id.clone();
+    let initial_idx = profile_ids
+        .iter()
+        .position(|id| id == &current_pid)
+        .unwrap_or(0) as u32;
+    let label_refs: Vec<&str> = profile_labels.iter().map(String::as_str).collect();
+    let profile_select = Select::new(&label_refs, initial_idx).with_separator_before(1);
+    {
+        let ids_c = profile_ids.clone();
+        let cfg_c = config.clone();
+        let cb_c = on_changed.clone();
+        profile_select.connect_changed(move |idx| {
+            let Some(id) = ids_c.get(idx as usize) else {
+                return;
+            };
+            {
+                let mut c = cfg_c.borrow_mut();
+                c.profile_id = id.clone();
+                if id == "auto" {
+                    c.theme_mode = ThemeMode::System;
+                }
+                c.custom_bg = None;
+                c.custom_fg = None;
+                let _ = c.save();
+            }
+            cb_c();
+        });
+    }
+
     // Modo de tema (Sistema / Claro / Oscuro)
     let mode_box = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -130,16 +167,23 @@ pub fn open_preferences_window(
         button::style(&btn, Look::Soft, 10, 5);
         let cfg_c = config.clone();
         let cb_c = on_changed.clone();
+        let sel_c = profile_select.clone();
         btn.connect_clicked(move |_| {
-            let mut c = cfg_c.borrow_mut();
-            c.theme_mode = mode;
-            if mode == ThemeMode::System
-                && matches!(c.profile_id.as_str(), "malus_glass_dark" | "malus_glass_light")
+            let mut switched_auto = false;
             {
-                c.profile_id = "auto".to_string();
+                let mut c = cfg_c.borrow_mut();
+                c.theme_mode = mode;
+                if mode == ThemeMode::System
+                    && matches!(c.profile_id.as_str(), "malus_glass_dark" | "malus_glass_light")
+                {
+                    c.profile_id = "auto".to_string();
+                    switched_auto = true;
+                }
+                let _ = c.save();
             }
-            let _ = c.save();
-            drop(c);
+            if switched_auto {
+                sel_c.set_selected_silent(0);
+            }
             cb_c();
         });
         mode_box.append(&btn);
@@ -150,39 +194,11 @@ pub fn open_preferences_window(
         &mode_box,
     ));
 
-    // Perfiles independientes
-    let profile_wrap = gtk4::FlowBox::builder()
-        .selection_mode(gtk4::SelectionMode::None)
-        .column_spacing(6)
-        .row_spacing(6)
-        .margin_start(14)
-        .margin_end(14)
-        .margin_bottom(10)
-        .build();
-    let add_profile_btn = |id: String, label: String| {
-        let b = Button::with_label(&label);
-        button::style(&b, Look::Soft, 10, 5);
-        let cfg_c = config.clone();
-        let cb_c = on_changed.clone();
-        b.connect_clicked(move |_| {
-            let mut c = cfg_c.borrow_mut();
-            c.profile_id = id.clone();
-            if id == "auto" {
-                c.theme_mode = ThemeMode::System;
-            }
-            c.custom_bg = None;
-            c.custom_fg = None;
-            let _ = c.save();
-            drop(c);
-            cb_c();
-        });
-        profile_wrap.insert(&b, -1);
-    };
-    add_profile_btn("auto".into(), "Automático".into());
-    for pal in builtin_palettes() {
-        add_profile_btn(pal.id.to_string(), pal.label.to_string());
-    }
-    app_card_box.append(&profile_wrap);
+    app_card_box.append(&make_row(
+        "Perfil de color",
+        Some("Paleta independiente del tema del sistema"),
+        profile_select.widget(),
+    ));
 
     // Color de fondo y texto personalizados independientes
     let custom_box = GtkBox::builder()
@@ -240,30 +256,47 @@ pub fn open_preferences_window(
     ));
 
     // Opacidad del fondo
-    let opacity_adj = Adjustment::new(config.borrow().opacity * 100.0, 45.0, 100.0, 1.0, 5.0, 0.0);
+    let init_opacity_pct = (config.borrow().opacity * 100.0).round();
+    let opacity_adj = Adjustment::new(init_opacity_pct, 45.0, 100.0, 1.0, 5.0, 0.0);
     let opacity_scale = Scale::builder()
         .orientation(Orientation::Horizontal)
         .adjustment(&opacity_adj)
-        .width_request(160)
-        .draw_value(true)
-        .digits(0)
+        .width_request(150)
+        .draw_value(false)
         .valign(Align::Center)
+        .build();
+    let opacity_val_lbl = Label::builder()
+        .label(&format!("{init_opacity_pct:.0} %"))
+        .width_chars(5)
+        .xalign(1.0)
+        .valign(Align::Center)
+        .css_classes(["malus-terminal-prefs-slider-val"])
         .build();
     {
         let cfg_c = config.clone();
         let cb_c = on_changed.clone();
+        let val_c = opacity_val_lbl.clone();
         opacity_scale.connect_value_changed(move |s| {
+            let pct = s.value().round().clamp(45.0, 100.0);
+            val_c.set_label(&format!("{pct:.0} %"));
             let mut c = cfg_c.borrow_mut();
-            c.opacity = (s.value() / 100.0).clamp(0.45, 1.0);
+            c.opacity = (pct / 100.0).clamp(0.45, 1.0);
             let _ = c.save();
             drop(c);
             cb_c();
         });
     }
+    let opacity_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(10)
+        .valign(Align::Center)
+        .build();
+    opacity_row.append(&opacity_scale);
+    opacity_row.append(&opacity_val_lbl);
     app_card_box.append(&make_row(
         "Opacidad del fondo",
         Some("Controla cuánta luz del fondo esmerilado atraviesa la terminal"),
-        &opacity_scale,
+        &opacity_row,
     ));
 
     // Esmerilado Liquid Glass
@@ -300,27 +333,44 @@ pub fn open_preferences_window(
         .spacing(0)
         .build();
 
-    let size_adj = Adjustment::new(config.borrow().font_size, 9.0, 26.0, 1.0, 2.0, 0.0);
+    let init_font_pt = config.borrow().font_size.round();
+    let size_adj = Adjustment::new(init_font_pt, 9.0, 26.0, 1.0, 2.0, 0.0);
     let size_scale = Scale::builder()
         .orientation(Orientation::Horizontal)
         .adjustment(&size_adj)
         .width_request(150)
-        .draw_value(true)
-        .digits(0)
+        .draw_value(false)
         .valign(Align::Center)
+        .build();
+    let size_val_lbl = Label::builder()
+        .label(&format!("{init_font_pt:.0} pt"))
+        .width_chars(5)
+        .xalign(1.0)
+        .valign(Align::Center)
+        .css_classes(["malus-terminal-prefs-slider-val"])
         .build();
     {
         let cfg_c = config.clone();
         let cb_c = on_changed.clone();
+        let val_c = size_val_lbl.clone();
         size_scale.connect_value_changed(move |s| {
+            let pt = s.value().round().clamp(9.0, 26.0);
+            val_c.set_label(&format!("{pt:.0} pt"));
             let mut c = cfg_c.borrow_mut();
-            c.font_size = s.value().clamp(9.0, 26.0);
+            c.font_size = pt;
             let _ = c.save();
             drop(c);
             cb_c();
         });
     }
-    font_card_box.append(&make_row("Tamaño de fuente", None, &size_scale));
+    let size_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(10)
+        .valign(Align::Center)
+        .build();
+    size_row.append(&size_scale);
+    size_row.append(&size_val_lbl);
+    font_card_box.append(&make_row("Tamaño de fuente", None, &size_row));
 
     let cur_box = GtkBox::builder()
         .orientation(Orientation::Horizontal)

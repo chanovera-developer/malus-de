@@ -7,6 +7,7 @@
 //! - [`button`]: botones suave, de icono y fila de menú.
 //! - [`bubble`]: globo de cristal con pico, y menú de cristal sin él.
 //! - [`popover`]: el menú de cristal para un `Popover` ya hecho.
+//! - [`select`]: selector emergente estilo macOS (`Select`) con `⌃⌄` y menú alineado.
 //! - [`list`]: lista con selección, lista agrupada y «copiar al hacer clic».
 //! - [`field`]: campos de texto.
 //! - [`modal`]: velo detrás de los modales.
@@ -15,8 +16,7 @@
 //! - [`lights`]: semáforo de ventanas propias, con puntos apagados.
 //! - [`sidebar_window`]: ventana con barra lateral de cristal (Ajustes, Portapapeles…).
 //!
-//! Cada componente instala solo la hoja CSS del crate la primera vez que se crea. El select llega
-//! en la fase 3 del ADR.
+//! Cada componente instala solo la hoja CSS del crate la primera vez que se crea.
 
 pub mod bubble;
 pub mod button;
@@ -27,6 +27,7 @@ pub mod list;
 pub mod modal;
 pub mod paint;
 pub mod popover;
+pub mod select;
 pub mod shape;
 pub mod sidebar_window;
 mod style;

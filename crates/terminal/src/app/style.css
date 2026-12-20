@@ -25,13 +25,43 @@ window.malus-terminal-window.solid-csd {
 }
 
 .malus-terminal-tabs {
-    min-height: 28px;
+    min-height: 30px;
 }
 
-.malus-terminal-tab-close {
-    min-width: 18px;
-    min-height: 18px;
+/* Botón de cierre al lado izquierdo, idéntico al de las pestañas de Branches */
+button.malus-terminal-tab-close {
+    min-width: 14px;
+    min-height: 14px;
     padding: 0;
+    margin: 0;
+    border-radius: 999px;
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    color: alpha(currentColor, 0.55);
+    opacity: 0;
+    transition: background-color 100ms ease, opacity 120ms ease, color 100ms ease;
+}
+
+button.malus-terminal-tab-close image {
+    -gtk-icon-size: 10px;
+}
+
+.malus-terminal-tab:hover button.malus-terminal-tab-close {
+    opacity: 0.75;
+}
+
+.malus-terminal-tab:hover button.malus-terminal-tab-close:hover {
+    background-color: alpha(currentColor, 0.14);
+    color: currentColor;
+    opacity: 1.0;
+}
+
+.malus-terminal-tab-spacer {
+    min-width: 14px;
+    min-height: 14px;
 }
 
 .malus-terminal-search-bar {
@@ -112,57 +142,80 @@ window.malus-terminal-prefs .malus-terminal-prefs-row-sub {
     color: @window_fg_color;
 }
 
-/* Sliders de rango con alto contraste en Claro y Oscuro */
-window.malus-terminal-prefs scale:not(.vertical) {
-    padding: 6px 0;
-    min-height: 24px;
+.malus-terminal-prefs-slider-val {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: alpha(@window_fg_color, 0.72);
 }
 
-window.malus-terminal-prefs scale:not(.vertical) > value {
-    color: alpha(@window_fg_color, 0.80);
-    font-size: 12px;
-    font-weight: 500;
-    font-variant-numeric: tabular-nums;
-    min-width: 30px;
-    margin-right: 6px;
+/* Sliders estandarizados idénticos a Ajustes del Sistema (cápsula 16×10 sobre pista de 3 px) */
+window.malus-terminal-prefs scale:not(.vertical),
+window.malus-terminal-prefs scale:not(.vertical).marks-before,
+window.malus-terminal-prefs scale:not(.vertical).marks-after,
+window.malus-terminal-prefs scale:not(.vertical).fine-tune {
+    padding: 4px 0 2px 0;
+    min-height: 16px;
+}
+
+window.malus-terminal-prefs scale:not(.vertical) contents {
+    padding: 0;
+    margin: 0;
 }
 
 window.malus-terminal-prefs scale:not(.vertical) trough,
 window.malus-terminal-prefs scale:not(.vertical):hover trough,
-window.malus-terminal-prefs scale:not(.vertical):active trough {
-    min-height: 5px;
+window.malus-terminal-prefs scale:not(.vertical):active trough,
+window.malus-terminal-prefs scale:not(.vertical).fine-tune trough {
+    min-height: 3px;
     border-radius: 999px;
-    background-color: alpha(@window_fg_color, 0.22);
+    background-color: alpha(@window_fg_color, 0.14);
     background-image: none;
     border: none;
     box-shadow: none;
+    margin: 0;
+    padding: 0;
 }
 
 window.malus-terminal-prefs scale:not(.vertical) trough > highlight,
 window.malus-terminal-prefs scale:not(.vertical):hover trough > highlight,
-window.malus-terminal-prefs scale:not(.vertical):active trough > highlight {
-    min-height: 5px;
+window.malus-terminal-prefs scale:not(.vertical):active trough > highlight,
+window.malus-terminal-prefs scale:not(.vertical).fine-tune trough > highlight {
+    min-height: 3px;
     border-radius: 999px;
     background-color: @accent_bg_color;
     background-image: none;
     border: none;
     box-shadow: none;
-}
-
-window.malus-terminal-prefs scale:not(.vertical) trough > slider,
-window.malus-terminal-prefs scale:not(.vertical):hover trough > slider,
-window.malus-terminal-prefs scale:not(.vertical):active trough > slider {
-    min-width: 18px;
-    min-height: 18px;
-    border-radius: 999px;
-    background-color: #ffffff;
-    background-image: none;
-    border: 1px solid alpha(#000000, 0.24);
-    box-shadow: 0 1px 3px alpha(#000000, 0.28);
-    margin: -7px 0;
+    margin: 0;
     padding: 0;
 }
 
-window.malus-terminal-prefs scale:not(.vertical):active trough > slider {
-    background-color: #f0f0f4;
+window.malus-terminal-prefs scale:not(.vertical) trough > slider,
+window.malus-terminal-prefs scale:not(.vertical).marks-before trough > slider,
+window.malus-terminal-prefs scale:not(.vertical).marks-after trough > slider,
+window.malus-terminal-prefs scale:not(.vertical).fine-tune trough > slider {
+    min-width: 16px;
+    min-height: 10px;
+    border-radius: 999px;
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid alpha(#000000, 0.12);
+    box-shadow: 0 1px 2px alpha(#000000, 0.18);
+    margin: -4px 0;
+    padding: 0;
+    transform: none;
+    opacity: 1;
+}
+
+window.malus-terminal-prefs scale:not(.vertical):hover trough > slider,
+window.malus-terminal-prefs scale:not(.vertical) trough > slider:hover {
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px alpha(#000000, 0.24);
+    transform: none;
+}
+
+window.malus-terminal-prefs scale:not(.vertical):active trough > slider,
+window.malus-terminal-prefs scale:not(.vertical) trough > slider:active {
+    background-color: #f4f4f6;
+    transform: none;
 }

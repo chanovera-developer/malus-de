@@ -8,9 +8,8 @@ use gtk4::{
     Align, Box as GtkBox, Button, DrawingArea, EventControllerMotion, GestureClick, Image,
     Orientation,
 };
-use malus_de_ui::button::{self, Look};
 use malus_de_ui::shape;
-use malus_de_ui::tokens::{radius, Rgba};
+use malus_de_ui::tokens::Rgba;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use terminal_core::marquee::MarqueeState;
@@ -68,19 +67,19 @@ impl MarqueeTab {
             .hexpand(false)
             .vexpand(false)
             .width_request(196)
-            .height_request(28)
+            .height_request(30)
             .can_target(false)
             .build();
 
         let label_area = DrawingArea::builder()
             .hexpand(true)
             .vexpand(false)
-            .height_request(28)
+            .height_request(30)
             .width_request(146)
             .build();
 
         let close_icon = Image::from_icon_name("window-close-symbolic");
-        close_icon.set_pixel_size(11);
+        close_icon.set_pixel_size(10);
         let close_btn = Button::builder()
             .child(&close_icon)
             .has_frame(false)
@@ -88,25 +87,34 @@ impl MarqueeTab {
             .valign(Align::Center)
             .css_classes(["malus-terminal-tab-close"])
             .build();
-        button::style(&close_btn, Look::Icon, 3, 3);
         close_btn.connect_clicked(move |_| on_close());
+
+        let right_spacer = GtkBox::builder()
+            .width_request(14)
+            .height_request(14)
+            .can_target(false)
+            .valign(Align::Center)
+            .css_classes(["malus-terminal-tab-spacer"])
+            .build();
 
         let inner = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(4)
-            .margin_start(8)
-            .margin_end(4)
+            .margin_start(7)
+            .margin_end(7)
             .hexpand(true)
             .valign(Align::Center)
             .build();
-        inner.append(&label_area);
         inner.append(&close_btn);
+        inner.append(&label_area);
+        inner.append(&right_spacer);
 
         let root = gtk4::Overlay::builder()
             .child(&bg_area)
             .hexpand(false)
             .width_request(196)
             .valign(Align::Center)
+            .css_classes(["malus-terminal-tab"])
             .build();
         root.add_overlay(&inner);
         root.set_measure_overlay(&inner, true);
@@ -127,7 +135,7 @@ impl MarqueeTab {
             last_frame_us: Rc::new(Cell::new(0)),
         });
 
-        // Fondo squircle de la pestaña
+        // Fondo squircle translúcido de la pestaña (superelipse n = 4.2)
         {
             let active_c = tab.active.clone();
             let hover_c = tab.hovered.clone();
@@ -137,18 +145,21 @@ impl MarqueeTab {
                 if w <= 2.0 || h <= 2.0 {
                     return;
                 }
+                const TAB_SQUIRCLE_RADIUS: f64 = 11.0;
                 let (r, g, b) = fg_c.get().as_f64();
                 let alpha = if active_c.get() {
-                    0.13
+                    0.075
                 } else if hover_c.get() {
-                    0.07
+                    0.045
                 } else {
-                    0.03
+                    0.015
                 };
-                shape::squircle(cr, 0.0, 0.0, w, h, radius::BUTTON);
+                shape::squircle(cr, 0.0, 0.0, w, h, TAB_SQUIRCLE_RADIUS);
                 shape::fill(cr, Rgba::new(r, g, b, alpha));
                 if active_c.get() {
-                    shape::hairline(cr, 0.5, 0.5, w - 1.0, h - 1.0, radius::BUTTON, Rgba::new(r, g, b, 0.16));
+                    shape::hairline(cr, 0.0, 0.0, w, h, TAB_SQUIRCLE_RADIUS, Rgba::new(r, g, b, 0.11));
+                } else if hover_c.get() {
+                    shape::hairline(cr, 0.0, 0.0, w, h, TAB_SQUIRCLE_RADIUS, Rgba::new(r, g, b, 0.05));
                 }
             });
         }
