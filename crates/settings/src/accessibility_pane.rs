@@ -1363,7 +1363,13 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
             move |v| {
                 c.borrow_mut().reduce_motion = v;
                 c.borrow().save();
-                set_gsetting_bool("org.gnome.desktop.a11y.interface", "reduced-motion", v);
+                // Es un enum (`no-preference` / `reduce`), no un booleano: `set_boolean` fallaba
+                // sin avisar. Lo leen GTK y el compositor (ADR 0021).
+                set_gsetting_string(
+                    "org.gnome.desktop.a11y.interface",
+                    "reduced-motion",
+                    if v { "reduce" } else { "no-preference" },
+                );
             }
         },
     ));
@@ -2538,6 +2544,17 @@ fn set_gsetting_bool(schema: &str, key: &str, val: bool) {
         if source.lookup(schema, true).is_some() {
             let gs = gtk4::gio::Settings::new(schema);
             let _ = gs.set_boolean(key, val);
+        }
+    }
+}
+
+fn set_gsetting_string(schema: &str, key: &str, val: &str) {
+    if let Some(source) = gtk4::gio::SettingsSchemaSource::default() {
+        if source.lookup(schema, true).is_some() {
+            let gs = gtk4::gio::Settings::new(schema);
+            if let Err(err) = gs.set_string(key, val) {
+                tracing::warn!("No se pudo guardar {schema} {key}={val}: {err}");
+            }
         }
     }
 }
