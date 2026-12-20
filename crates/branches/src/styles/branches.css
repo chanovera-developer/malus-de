@@ -2679,37 +2679,6 @@ button.branches-settings-fav-dot-btn:hover {
     padding: 9px 14px;
 }
 
-/* Fallback local para MacSwitch (coincide con squircle-rules.css global) */
-window.branches-settings-window box.mac-switch {
-    min-width: 36px;
-    min-height: 15px;
-    padding: 2px;
-    margin: 0px;
-    border-radius: 999px;
-    border: none;
-    background-color: rgba(120, 120, 128, 0.22);
-    background-image: none;
-    box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.08), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
-    transition: background-color 140ms ease;
-}
-
-window.branches-settings-window box.mac-switch:checked {
-    background-color: @accent_bg_color;
-    background-image: none;
-    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.10);
-}
-
-window.branches-settings-window box.mac-switch > box.mac-switch-knob {
-    min-width: 26px;
-    min-height: 15px;
-    margin: 0px;
-    padding: 0px;
-    border-radius: 999px;
-    border: none;
-    background-color: #ffffff;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 0 1px rgba(0, 0, 0, 0.10);
-}
-
 /* Pestaña Barra lateral (Sidebar) de Configuración de Branches */
 .branches-settings-sidebar-page {
     padding: 16px 22px 20px 22px;

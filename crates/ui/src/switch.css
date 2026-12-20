@@ -1,6 +1,8 @@
-/* malus-de-ui: aspecto base del interruptor (MacSwitch). Es una cápsula (radio = alto / 2),
-   así que va en CSS. Se instala por debajo de las hojas de las apps y de la del sistema
-   (gtk.css, prioridad de usuario), que pueden ajustarlo. */
+/* malus-de-ui: la hoja única del interruptor (MacSwitch), de 40 × 19 px con perilla blanca
+   de 26 × 15 px. Es una cápsula (radio = alto / 2), así que va en CSS. Se instala por debajo
+   de las hojas de las apps y de la del sistema (gtk.css, prioridad de usuario), que solo
+   añaden variantes (el cristal oscuro de la barra superior). Apagado, el carril es el color
+   del texto translúcido: gris claro en claro y gris oscuro en oscuro. */
 
 box.mac-switch {
     min-width: 36px;
@@ -10,12 +12,12 @@ box.mac-switch {
     border-radius: 999px;
     border: none;
     background-image: none;
-    background-color: rgba(120, 120, 128, 0.22);
-    box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.08), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+    background-color: alpha(currentColor, 0.15);
+    box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.08), inset 0 0 0 1px alpha(currentColor, 0.05);
     transition: background-color 140ms ease;
 }
 box.mac-switch:hover:not(:checked):not(:disabled) {
-    background-color: rgba(120, 120, 128, 0.28);
+    background-color: alpha(currentColor, 0.20);
 }
 box.mac-switch:checked {
     background-color: @accent_bg_color;
