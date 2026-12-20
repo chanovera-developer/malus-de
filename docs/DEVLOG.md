@@ -4,6 +4,40 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Contraseñas: contraseñas vulneradas (fase 4, primera parte) y Wi-Fi como en macOS
+
+Seguridad avisa de las contraseñas que aparecen en filtraciones conocidas, sin que la contraseña salga del equipo.
+
+### Cambios Clave
+- **`passwords_core::breach` ([ADR 0020](decisiones/0020-app-contrasenas.md), punto 5):**
+  - Usa la API de rangos de Have I Been Pwned: de cada contraseña solo sale el prefijo de 5 caracteres de su SHA-1, con `Add-Padding: true`. Contraseñas con el mismo prefijo comparten petición, y la comparación se hace en el equipo.
+  - Pide los datos con `curl` (`--proto =https`, 15 s de límite), como el informe de fallos.
+  - El resultado (`BreachStatus`: fecha, hash comprobado y si está vulnerada) se guarda en el elemento, dentro del llavero. Comprobarlo no cambia la fecha de modificación, y al cambiar la contraseña deja de valer.
+- **Hilo del llavero:** comprueba en otro hilo al cargar, guardar o recuperar, una sola comprobación a la vez, y cada hora revisa lo que tiene más de un día. Solo aplica un resultado si la contraseña sigue siendo la comprobada.
+- **Interfaz:**
+  - Aviso «Contraseña vulnerada» en rojo en la lista de Seguridad y en el detalle, por encima de débil y reutilizada.
+  - La detección viene **apagada**. Se enciende con «Activar» en el aviso de Seguridad o con la casilla del menú de la app.
+  - Con `MALUS_PASSWORDS_MEMORY=1` no hay red: «123456» y «gatito» cuentan como vulneradas.
+- **Wi-Fi con el diseño de macOS:**
+  - En la lista, la red conectada va primera, con el icono azul y «(conectada)»; las demás, en gris. El contador dice «N redes», y la seguridad «WPA2 personal» o «WPA3 personal».
+  - En el detalle, una tarjeta con icono y nombre centrados y las filas Nombre, Contraseña, Tipo y Código QR. La contraseña se ve al pasar el ratón y se copia con un clic. El QR se abre en un modal con «Listo».
+  - En la cabecera del detalle hay botones de cristal: Compartir y **Olvidar**, que borra la red de NetworkManager tras confirmarlo.
+  - El menú de Compartir sigue el de macOS: vista previa con nombre y contraseña, «Correo» (si hay app para `mailto:`), «Código QR» y «Copiar», que copia el texto con marca de secreto.
+  - La seguridad tiene en cuenta lo que anuncia el router (`RsnFlags` de los puntos de acceso visibles), no solo el perfil guardado: detecta WPA3 y el modo mixto WPA2/WPA3 aunque el perfil diga `wpa-psk`.
+- **Todos los bordes, squircle (n = 4.2):**
+  - El `border-radius` circular de CSS se sustituye por formas dibujadas con Cairo, con funciones comunes en `widgets.rs`:
+    - `row_backdrop`: la selección de la lista.
+    - `squircle_card`: las tarjetas del detalle y de Wi-Fi, y los avisos.
+    - `squircle_button`: botones pequeños, filas de menú y botones de menú, con anillo de foco squircle.
+    - `squircle_popover`: los menús emergentes, con su sombra.
+    - `squircle_surface`: los modales del editor y del QR, en una ventana transparente.
+  - Radios mayores: 9 px en los botones (antes 6–7), 16 px en los menús, 20 px en los modales y 14 px en las tarjetas.
+  - Solo las cápsulas redondas del todo (radio = alto / 2) siguen en CSS.
+- **Velo detrás de los modales de la app:** el editor y el modal del QR oscurecen la ventana con un fundido de 150 ms (`Ui::present_modal`).
+- **Pruebas:** formato del hash, líneas de relleno con recuento 0, un prefijo por grupo, comprobaciones recientes que se saltan y el paso por Seguridad hasta cambiar la contraseña. Una prueba ignorada consulta la API real con el ejemplo público «password».
+
+---
+
 ## [2026-12-20] — Contraseñas: redes Wi-Fi (fase 3)
 
 El mosaico Wi-Fi de Contraseñas deja de estar vacío: muestra las redes guardadas en NetworkManager con su contraseña y un QR para conectar un teléfono.

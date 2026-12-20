@@ -24,6 +24,8 @@ pub struct MenuState {
     pub window_title: String,
     /// Orden de la lista (`title`, `username`, `website`, `created`, `modified`).
     pub sort: &'static str,
+    /// «Detectar contraseñas vulneradas» (hasta la ventana de Configuración, fase 6).
+    pub detect_breaches: bool,
 }
 
 /// Nodo del menú.
@@ -57,6 +59,12 @@ fn menus(state: &MenuState) -> Vec<(String, bool, Vec<Node>)> {
                 off(t("passwords.menu_get_extension"), &[]),
                 Sep,
                 off(t("passwords.menu_settings"), &["Super", "comma"]),
+                Node::Item {
+                    label: t("passwords.menu_detect_breaches").to_string(),
+                    action: Some("detect-breaches"),
+                    keys: &[],
+                    check: Some(state.detect_breaches),
+                },
                 Sep,
                 Node::Sub {
                     label: t("passwords.menu_services").to_string(),

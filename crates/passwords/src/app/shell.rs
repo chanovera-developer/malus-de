@@ -38,6 +38,8 @@ pub struct Shell {
     pub window: ApplicationWindow,
     /// Contenido normal de la ventana (se cambia por la pantalla de bloqueo).
     pub root: gtk4::Widget,
+    /// Velo oscuro sobre la ventana mientras hay un modal abierto ([`Shell::set_dimmed`]).
+    scrim: Revealer,
     pub sidebar: Revealer,
     /// Semáforos y botón de la barra lateral en la cabecera de la lista (barra oculta).
     pub collapsed_controls: GtkBox,
@@ -52,12 +54,16 @@ pub struct Shell {
     pub share_close_slot: GtkBox,
     pub title: Label,
     pub subtitle: Label,
-    pub security_banner: GtkBox,
+    pub security_banner: gtk4::Overlay,
+    /// En Seguridad, mientras «Detectar contraseñas vulneradas» esté apagado.
+    pub breach_banner: gtk4::Overlay,
     pub list: ListBox,
     pub list_stack: Stack,
     pub list_empty: Empty,
     pub search: SearchEntry,
     pub detail_stack: Stack,
+    /// Botones de la vista abierta, a la izquierda del buscador (Compartir y Olvidar en Wi-Fi).
+    pub detail_actions: GtkBox,
     pub detail_holder: GtkBox,
     pub detail_empty: Empty,
     pub toast: Revealer,
@@ -103,6 +109,7 @@ fn sort_button() -> (gtk4::MenuButton, Vec<(&'static str, gtk4::Image)>) {
     let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
     col.append(&Label::builder().label(t("passwords.sort_by")).xalign(0.0).css_classes(["pw-menu-title"]).build());
     let pop = gtk4::Popover::builder().has_arrow(false).child(&col).build();
+    widgets::squircle_popover(&pop);
     let mut checks = Vec::new();
     for (id, key) in [
         ("title", "passwords.sort_title"),
@@ -117,6 +124,8 @@ fn sort_button() -> (gtk4::MenuButton, Vec<(&'static str, gtk4::Image)>) {
         row.append(&check);
         row.append(&Label::builder().label(t(key)).xalign(0.0).build());
         let b = Button::builder().child(&row).has_frame(false).css_classes(["pw-menu-row"]).build();
+        widgets::squircle_button(&b, widgets::ButtonLook::MenuRow, 10, 4);
+        row.set_halign(Align::Start);
         b.set_action_name(Some(&format!("app.sort-{id}")));
         let p = pop.clone();
         b.connect_clicked(move |_| p.popdown());
@@ -162,6 +171,11 @@ fn category_style(c: Category) -> (Glyph, u32, u32) {
 }
 
 impl Shell {
+    /// Oscurece la ventana detrás de un modal (o la aclara al cerrarlo).
+    pub fn set_dimmed(&self, dimmed: bool) {
+        self.scrim.set_reveal_child(dimmed);
+    }
+
     pub fn new(app: &gtk4::Application) -> Self {
         malus_de_common::sidebar_window::install_css();
         let window = ApplicationWindow::builder()
@@ -280,14 +294,48 @@ impl Shell {
         list_actions.append(&add_button);
         list_header.append(&list_actions);
 
-        let security_banner = GtkBox::builder().css_classes(["pw-banner"]).visible(false).build();
-        security_banner.append(
+        let security_box = GtkBox::builder().css_classes(["pw-banner"]).build();
+        security_box.append(
             &Label::builder().label(t("passwords.security_banner")).xalign(0.0).wrap(true).hexpand(true).css_classes(["pw-banner-text"]).build(),
         );
+
+        let breach_box = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(8)
+            .css_classes(["pw-banner"])
+            .build();
+        breach_box.append(
+            &Label::builder().label(t("passwords.breach_banner_title")).xalign(0.0).wrap(true).css_classes(["pw-banner-title"]).build(),
+        );
+        breach_box.append(
+            &Label::builder().label(t("passwords.breach_banner_body")).xalign(0.0).wrap(true).css_classes(["pw-banner-text"]).build(),
+        );
+        breach_box.append(
+            &gtk4::Button::builder()
+                .label(t("passwords.breach_enable"))
+                .halign(Align::Start)
+                .action_name("app.detect-breaches")
+                .css_classes(["pw-pill-button"])
+                .build(),
+        );
+
+        // Avisos en tarjeta squircle, con el margen por fuera del fondo.
+        let banner = |content: &GtkBox| {
+            let b = widgets::squircle_card(content, 12.0, 0.045, 0.0);
+            b.set_margin_start(12);
+            b.set_margin_end(12);
+            b.set_margin_top(6);
+            b.set_margin_bottom(14);
+            b.set_visible(false);
+            b
+        };
+        let security_banner = banner(&security_box);
+        let breach_banner = banner(&breach_box);
 
         let list = ListBox::builder().selection_mode(SelectionMode::Single).css_classes(["pw-list"]).build();
         let list_scroll = ScrolledWindow::builder().hscrollbar_policy(PolicyType::Never).vexpand(true).build();
         let list_col_inner = GtkBox::builder().orientation(Orientation::Vertical).build();
+        list_col_inner.append(&breach_banner);
         list_col_inner.append(&security_banner);
         list_col_inner.append(&list);
         list_scroll.set_child(Some(&list_col_inner));
@@ -317,7 +365,9 @@ impl Shell {
         let search_field = widgets::squircle_field(&search, None);
         search_field.set_hexpand(true);
         search_field.set_halign(Align::End);
-        let detail_header = GtkBox::builder().css_classes(["pw-detail-header"]).build();
+        let detail_header = GtkBox::builder().spacing(8).css_classes(["pw-detail-header"]).build();
+        let detail_actions = GtkBox::builder().spacing(8).valign(Align::Center).build();
+        detail_header.append(&detail_actions);
         detail_header.append(&search_field);
         let detail_empty = widgets::empty_state(true);
         let detail_holder = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -359,14 +409,22 @@ impl Shell {
         if let Some(b) = toast.child().and_downcast::<GtkBox>() {
             b.append(&toast_label);
         }
+        let scrim = Revealer::builder()
+            .transition_type(gtk4::RevealerTransitionType::Crossfade)
+            .transition_duration(150)
+            .can_target(false)
+            .child(&GtkBox::builder().hexpand(true).vexpand(true).css_classes(["pw-scrim"]).build())
+            .build();
         let overlay = gtk4::Overlay::new();
         overlay.set_child(Some(&row));
         overlay.add_overlay(&toast);
+        overlay.add_overlay(&scrim);
         window.set_child(Some(&overlay));
 
         Self {
             window,
             root: overlay.upcast(),
+            scrim,
             sidebar,
             collapsed_controls,
             sidebar_buttons: [side_toggle, list_toggle],
@@ -379,11 +437,13 @@ impl Shell {
             title,
             subtitle,
             security_banner,
+            breach_banner,
             list,
             list_stack,
             list_empty,
             search,
             detail_stack,
+            detail_actions,
             detail_holder,
             detail_empty,
             toast,

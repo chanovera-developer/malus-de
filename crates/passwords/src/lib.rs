@@ -6,10 +6,12 @@
 //! - [`secret_service`]: el backend real, el llavero del usuario por `org.freedesktop.secrets`.
 //! - [`totp`]: códigos de verificación (RFC 6238) y URIs `otpauth://`.
 //! - [`generator`]: contraseñas seguras al estilo de Apple (`abcdef-ghijk1-lmnOpq`).
+//! - [`breach`]: contraseñas vulneradas (Have I Been Pwned, k-anonimato).
 //! - [`strength`]: contraseñas débiles y reutilizadas.
 //! - [`wifi`]: redes guardadas en NetworkManager y su QR para compartir.
 //! - [`qr`]: lectura de códigos QR `otpauth://` en imágenes y capturas.
 
+pub mod breach;
 pub mod generator;
 pub mod model;
 pub mod qr;

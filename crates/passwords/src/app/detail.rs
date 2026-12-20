@@ -13,6 +13,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const MASK: &str = "••••••••••••";
+/// Radio squircle de las tarjetas del detalle.
+pub(super) const CARD_RADIUS: f64 = 14.0;
 
 /// Vista del elemento y, si tiene código, el temporizador que lo actualiza cada segundo.
 pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
@@ -140,7 +142,7 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
         append_row(&card, t("passwords.field_notes"), &notes, None);
     }
     if card.first_child().is_some() {
-        root.append(&card);
+        root.append(&super::widgets::squircle_card(&card, CARD_RADIUS, 0.045, 0.06));
     }
 
     // ---- Seguridad ----
@@ -151,6 +153,7 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
         if !item.hidden_warnings {
             for w in &warnings {
                 let (title, body) = match w {
+                    Warning::Breached => (t("passwords.warning_breached"), t("passwords.warning_breached_body")),
                     Warning::Weak => (t("passwords.warning_weak"), t("passwords.warning_weak_body")),
                     Warning::Reused => (t("passwords.warning_reused"), t("passwords.warning_reused_body")),
                 };
@@ -189,7 +192,7 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
             }
         });
         wcard.append(&toggle);
-        root.append(&wcard);
+        root.append(&super::widgets::squircle_card(&wcard, CARD_RADIUS, 0.045, 0.06));
     }
 
     // ---- Historial ----
@@ -218,7 +221,7 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
                 Some(reveal.upcast()),
             );
         }
-        expander.set_child(Some(&hcard));
+        expander.set_child(Some(&super::widgets::squircle_card(&hcard, CARD_RADIUS, 0.045, 0.06)));
         root.append(&expander);
     }
 
@@ -297,12 +300,14 @@ pub(super) fn append_row(card: &GtkBox, label: &str, value: &impl IsA<gtk4::Widg
 pub(super) fn icon_button(icon: &str, tooltip: &str) -> Button {
     let img = Image::from_icon_name(icon);
     img.set_pixel_size(15);
-    Button::builder()
+    let b = Button::builder()
         .child(&img)
         .tooltip_text(tooltip)
         .has_frame(false)
         .css_classes(["pw-icon-button"])
-        .build()
+        .build();
+    super::widgets::squircle_button(&b, super::widgets::ButtonLook::Icon, 0, 0);
+    b
 }
 
 fn copy_button(ui: &UiRc, field: CopyField) -> gtk4::Widget {

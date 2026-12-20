@@ -77,7 +77,7 @@ En Ajustes > General > Autorrelleno y contraseñas, el botón «Abrir Contraseñ
 - **Wi-Fi:**
   - Las redes guardadas en NetworkManager, leídas por D-Bus (`Settings.ListConnections` y `GetSecrets`, que NetworkManager autoriza por polkit).
   - Se muestran la contraseña y un **código QR para compartir la red** con un teléfono.
-  - Solo lectura: se editan en Ajustes > Wi-Fi.
+  - No se editan aquí (eso es Ajustes > Wi-Fi), pero se pueden **olvidar** (`Connection.Delete`, con confirmación).
 - **Seguridad:**
   - **Contraseñas débiles,** con una estimación propia de entropía (`strength.rs`): clases de caracteres, secuencias, repeticiones y una lista de contraseñas comunes. `zxcvbn` no está disponible sin red; se puede cambiar más adelante.
   - **Reutilizadas:** la misma contraseña en varios sitios.
@@ -169,7 +169,7 @@ Igual que la de macOS:
 - **Sin llaves de acceso,** grupos compartidos ni sincronización en la primera versión.
 - **Autorrelleno solo en navegadores con la extensión** hasta la fase 8.
 - **El bloqueo protege la app, no el llavero:** otro programa de la sesión con acceso a Secret Service podría leer los secretos. Es el modelo de seguridad de Secret Service en Linux.
-- **Wi-Fi en solo lectura.**
+- **Wi-Fi sin edición:** solo ver, compartir y olvidar.
 
 ## Riesgos
 - **Publicar la extensión** en la Chrome Web Store y en addons.mozilla.org exige cuentas de desarrollador, revisión y mantenimiento. Mientras tanto, instalación manual en modo desarrollador.
@@ -207,12 +207,18 @@ Igual que la de macOS:
 ### Fase 3 — Wi-Fi ✅
 - [x] Redes de NetworkManager con su contraseña y QR para compartir (`passwords_core::wifi`, por gio en el bus del sistema).
   - El hilo del llavero las lee en cada carga y al abrir el mosaico, y las añade a la biblioteca como `ItemKind::WiFi` (`id` `wifi:<uuid>`). Nunca se guardan en el llavero y se olvidan al bloquear.
-  - Solo salen en su mosaico: ni en Todo ni en Seguridad. Editar y eliminar quedan desactivados; «Editar en Ajustes» abre Ajustes > Wi-Fi.
+  - Solo salen en su mosaico: ni en Todo ni en Seguridad. La conectada va primera, con el icono azul y «(conectada)»; las demás, en gris.
+  - Detalle con el diseño de macOS: tarjeta con icono y nombre, filas Nombre, Contraseña (se ve al pasar el ratón, se copia con un clic), Tipo y Código QR. En la cabecera, Compartir (copiar o ver el QR) y Olvidar.
   - Si polkit no deja leer la contraseña, la red sale igual, sin ella. Las redes empresariales (802.1X) no tienen QR.
-  - El QR (`WIFI:T:WPA;S:…;P:…;;`, crate `qrcode`) solo se muestra al pedirlo, porque lleva la contraseña.
+  - El QR (`WIFI:T:WPA;S:…;P:…;;`, crate `qrcode`) solo se muestra en su modal, al pedirlo, porque lleva la contraseña.
 
-### Fase 4 — Seguridad y privacidad ⬜
-- [ ] Débiles, reutilizadas y vulneradas (HIBP con k-anonimato y relleno); ocultar recomendación; «Cambiar contraseña en el sitio web».
+### Fase 4 — Seguridad y privacidad 🟡
+- [x] Débiles, reutilizadas y ocultar recomendación.
+- [x] Vulneradas (`passwords_core::breach`): HIBP con k-anonimato y `Add-Padding`, una petición por prefijo y la comparación en el equipo.
+  - La petición la hace `curl`, como el informe de fallos: no hay otro cliente HTTP en el proyecto y solo lleva el prefijo.
+  - Se comprueba al cargar y al guardar, y cada hora se revisa lo que lleve más de un día. El resultado va en el elemento (`BreachStatus`, en el llavero) con el hash comprobado, y deja de valer al cambiar la contraseña.
+  - **Apagado por defecto**, porque contacta con un servicio externo. Se enciende desde el aviso de Seguridad o en el menú de la app («Detectar contraseñas vulneradas») hasta que exista la ventana de Configuración (fase 6).
+- [ ] «Cambiar contraseña en el sitio web» con `/.well-known/change-password`. Hoy el enlace abre el sitio.
 - [ ] Iconos de sitios.
 - [ ] Modal «Acerca de Contraseñas y la privacidad…» y fila en «Datos y la privacidad».
 

@@ -94,6 +94,10 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         (Style::Random, t("passwords.generate_random")),
     ] {
         let b = Button::builder().label(label).has_frame(false).css_classes(["pw-menu-row"]).build();
+        super::widgets::squircle_button(&b, super::widgets::ButtonLook::MenuRow, 10, 4);
+        if let Some(c) = b.child().and_downcast::<gtk4::Overlay>().and_then(|o| o.last_child()) {
+            c.set_halign(Align::Start);
+        }
         let password = password.clone();
         let pop = gen_pop.clone();
         let generated = generated.clone();
@@ -106,7 +110,9 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         gen_col.append(&b);
     }
     gen_pop.set_child(Some(&gen_col));
+    widgets::squircle_popover(&gen_pop);
     gen_btn.set_popover(Some(&gen_pop));
+    widgets::squircle_menu_button(&gen_btn, widgets::ButtonLook::Icon, 6, 5);
     let pw_row = GtkBox::builder().spacing(6).build();
     pw_row.append(&widgets::squircle_field(&password, Some(FIELD_RADIUS)));
     pw_row.append(&gen_btn);
@@ -205,6 +211,8 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
     root.append(&buttons);
 
     let handle = gtk4::WindowHandle::builder().child(&root).build();
+    // Las esquinas las pone el compositor, con el mismo radio squircle que la ventana padre
+    // (`window_corner_radius`): la ventana es opaca y sin radio propio.
     dialog.set_child(Some(&handle));
     dialog.set_default_widget(Some(&save));
 
@@ -280,7 +288,7 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         });
     }
 
-    dialog.present();
+    ui.present_modal(dialog.upcast_ref());
     first_field.grab_focus();
 }
 

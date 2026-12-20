@@ -48,11 +48,14 @@ const CSS: &str = include_str!("style.css");
 struct Prefs {
     sidebar_visible: bool,
     share_card_closed: bool,
+    /// «Detectar contraseñas vulneradas»: apagado hasta que el usuario lo enciende, porque
+    /// contacta con un servicio externo (ADR 0020, punto 5).
+    detect_breaches: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { sidebar_visible: true, share_card_closed: false }
+        Self { sidebar_visible: true, share_card_closed: false, detect_breaches: false }
     }
 }
 
@@ -92,6 +95,8 @@ pub struct Ui {
     selected: RefCell<Option<String>>,
     store_error: RefCell<Option<StoreError>>,
     row_ids: RefCell<Vec<String>>,
+    /// Fondos squircle de las filas, para redibujarlos cuando la lista gana o pierde el foco.
+    row_backdrops: RefCell<Vec<gtk4::DrawingArea>>,
     prefs: RefCell<Prefs>,
     tx: mpsc::Sender<Command>,
     idle_timer: RefCell<Option<glib::SourceId>>,
@@ -161,6 +166,14 @@ pub fn count_label(n: usize) -> String {
     }
 }
 
+fn networks_label(n: usize) -> String {
+    if n == 1 {
+        t("passwords.networks_one").to_string()
+    } else {
+        tf("passwords.networks_many", &[("n", &n.to_string())])
+    }
+}
+
 fn recommendations_label(n: usize) -> String {
     if n == 1 {
         t("passwords.recommendations_one").to_string()
@@ -183,6 +196,7 @@ impl Ui {
         shell.share_section.set_visible(!prefs.share_card_closed);
 
         let (tx, rx) = worker::spawn();
+        let _ = tx.send(Command::SetBreachDetection(prefs.detect_breaches));
         let ui = Rc::new_cyclic(|me: &std::rc::Weak<Ui>| {
             let weak = me.clone();
             let lock = lock::LockView::new(move |password| {
@@ -203,6 +217,7 @@ impl Ui {
                 selected: RefCell::new(None),
                 store_error: RefCell::new(None),
                 row_ids: RefCell::new(Vec::new()),
+                row_backdrops: RefCell::new(Vec::new()),
                 prefs: RefCell::new(prefs),
                 tx,
                 idle_timer: RefCell::new(None),
@@ -217,6 +232,29 @@ impl Ui {
         ui.wire_replies(rx);
         ui.install_actions();
         ui.wire_lock_triggers();
+        {
+            // La selección va en acento con la lista enfocada y en gris sin ella.
+            let weak = Rc::downgrade(&ui);
+            ui.shell.list.connect_state_flags_changed(move |_, _| {
+                if let Some(ui) = weak.upgrade() {
+                    for b in ui.row_backdrops.borrow().iter() {
+                        b.queue_draw();
+                    }
+                }
+            });
+        }
+        {
+            // «Una vez al día»: cada hora se pide lo que toque (el hilo salta lo reciente y no
+            // hace nada con la detección apagada).
+            let weak = Rc::downgrade(&ui);
+            glib::timeout_add_seconds_local(3600, move || {
+                let Some(ui) = weak.upgrade() else { return glib::ControlFlow::Break };
+                if !ui.locked.get() {
+                    ui.send(Command::CheckBreaches(false));
+                }
+                glib::ControlFlow::Continue
+            });
+        }
         ui.menu.start(app);
         ui.show_locked();
         if worker::memory_mode() {
@@ -279,7 +317,7 @@ impl Ui {
         }
         {
             let weak = Rc::downgrade(self);
-            shell.list_empty.button.set_label(t("passwords.retry"));
+            widgets::set_button_text(&shell.list_empty.button, t("passwords.retry"));
             shell.list_empty.button.connect_clicked(move |_| {
                 if let Some(ui) = weak.upgrade() {
                     ui.send(Command::Load);
@@ -406,8 +444,15 @@ impl Ui {
         let lib = self.library.borrow();
         let items = lib.list(category, &query, self.order.get());
         let security = category == Category::Security;
-        shell.subtitle.set_label(&if security { recommendations_label(items.len()) } else { count_label(items.len()) });
+        shell.subtitle.set_label(&if security {
+            recommendations_label(items.len())
+        } else if category == Category::WiFi {
+            networks_label(items.len())
+        } else {
+            count_label(items.len())
+        });
         shell.security_banner.set_visible(security && !items.is_empty());
+        shell.breach_banner.set_visible(security && !self.prefs.borrow().detect_breaches);
         // Ordenar, solo con algo que ordenar; «+» se queda siempre.
         shell.sort_button.set_visible(items.len() > 1 && self.store_error.borrow().is_none());
         let current = sort_id(self.order.get());
@@ -418,11 +463,14 @@ impl Ui {
         while let Some(row) = shell.list.first_child() {
             shell.list.remove(&row);
         }
+        let mut backdrops = Vec::new();
         let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         for item in &items {
             let subtitle = if security {
                 let warnings = lib.warnings(item);
-                if warnings.contains(&Warning::Weak) {
+                if warnings.contains(&Warning::Breached) {
+                    RowSubtitle::Warning(t("passwords.row_breached"), true)
+                } else if warnings.contains(&Warning::Weak) {
                     RowSubtitle::Warning(t("passwords.row_weak"), true)
                 } else {
                     RowSubtitle::Warning(t("passwords.row_reused"), false)
@@ -430,9 +478,17 @@ impl Ui {
             } else {
                 RowSubtitle::Username
             };
-            shell.list.append(&widgets::list_row(item, subtitle));
+            let (row, backdrop) = widgets::row_backdrop(&widgets::list_row(item, subtitle));
+            shell.list.append(&row);
+            // Selección y «ratón encima» cambian en la `ListBoxRow` que GTK pone alrededor.
+            if let Some(list_row) = row.parent() {
+                let b = backdrop.clone();
+                list_row.connect_state_flags_changed(move |_, _| b.queue_draw());
+            }
+            backdrops.push(backdrop);
         }
         *self.row_ids.borrow_mut() = ids.clone();
+        *self.row_backdrops.borrow_mut() = backdrops;
 
         let empty = &shell.list_empty;
         if let Some(err) = self.store_error.borrow().as_ref() {
@@ -494,6 +550,9 @@ impl Ui {
         while let Some(child) = shell.detail_holder.first_child() {
             shell.detail_holder.remove(&child);
         }
+        while let Some(child) = shell.detail_actions.first_child() {
+            shell.detail_actions.remove(&child);
+        }
         let Some(item) = self.selected_item() else {
             if self.category.get() == Category::Security {
                 shell.detail_empty.set(Some(Glyph::Shield), t("passwords.no_recommendation_selected"), t("passwords.security_banner"));
@@ -536,6 +595,15 @@ impl Ui {
     /// Copia texto. Los secretos llevan la marca de KDE/KeePassXC para que el historial del
     /// portapapeles no los guarde, y se borran a los 90 s si nadie copió otra cosa.
     pub fn copy(&self, text: &str, secret: bool) {
+        self.copy_with_notice(text, secret, true);
+    }
+
+    /// Como [`Ui::copy`], sin el aviso al pie: para valores que ya muestran «Copiado» en su sitio.
+    pub fn copy_quiet(&self, text: &str, secret: bool) {
+        self.copy_with_notice(text, secret, false);
+    }
+
+    fn copy_with_notice(&self, text: &str, secret: bool, notice: bool) {
         let Some(display) = gdk::Display::default() else { return };
         let clipboard = display.clipboard();
         if secret {
@@ -562,10 +630,14 @@ impl Ui {
                 }
             });
             *self.clipboard_timer.borrow_mut() = Some(id);
-            self.flash(t("passwords.copied_secret"));
+            if notice {
+                self.flash(t("passwords.copied_secret"));
+            }
         } else {
             clipboard.set_text(text);
-            self.flash(t("passwords.copied"));
+            if notice {
+                self.flash(t("passwords.copied"));
+            }
         }
     }
 
@@ -781,6 +853,7 @@ impl Ui {
             ui.shell.search.grab_focus();
         }));
         add("about", &[], Box::new(|ui| ui.show_about()));
+        add("detect-breaches", &[], Box::new(|ui| ui.toggle_breach_detection()));
         add("generated", &[], Box::new(|ui| {
             if let Some(rc) = ui.self_rc() {
                 if !ui.locked.get() {
@@ -917,7 +990,35 @@ impl Ui {
             sidebar_visible: self.shell.sidebar_visible(),
             window_title,
             sort: sort_id(self.order.get()),
+            detect_breaches: self.prefs.borrow().detect_breaches,
         });
+    }
+
+    fn toggle_breach_detection(&self) {
+        let on = {
+            let mut prefs = self.prefs.borrow_mut();
+            prefs.detect_breaches = !prefs.detect_breaches;
+            prefs.save();
+            prefs.detect_breaches
+        };
+        self.send(Command::SetBreachDetection(on));
+        if on && !self.locked.get() {
+            self.flash(t("passwords.breach_checking"));
+        }
+        self.refresh_list();
+    }
+
+    /// Presenta un modal de la app con el velo oscuro detrás, que se quita al cerrarlo.
+    pub fn present_modal(&self, dialog: &gtk4::Window) {
+        self.shell.set_dimmed(true);
+        let weak = self.me.clone();
+        dialog.connect_close_request(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.shell.set_dimmed(false);
+            }
+            glib::Propagation::Proceed
+        });
+        dialog.present();
     }
 
     fn show_about(&self) {

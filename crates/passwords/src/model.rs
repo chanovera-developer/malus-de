@@ -42,10 +42,19 @@ pub enum WifiSecurity {
     WpaPersonal,
     /// WPA3 Personal (`sae`).
     Wpa3Personal,
+    /// Modo mixto: el router acepta WPA2 y WPA3 Personal.
+    Wpa2Wpa3Personal,
     /// Abierta con cifrado oportunista (`owe`): sin contraseña.
     Owe,
     /// WPA Enterprise (802.1X): usuario y certificado, no se comparte por QR.
     Enterprise,
+}
+
+impl WifiSecurity {
+    /// ¿Hace falta contraseña para unirse?
+    pub fn needs_password(self) -> bool {
+        matches!(self, WifiSecurity::Wep | WifiSecurity::WpaPersonal | WifiSecurity::Wpa3Personal | WifiSecurity::Wpa2Wpa3Personal)
+    }
 }
 
 /// Datos propios de una red Wi-Fi ([`ItemKind::WiFi`]).
@@ -57,6 +66,8 @@ pub struct WifiInfo {
     pub security: WifiSecurity,
     /// Red oculta (no anuncia su nombre).
     pub hidden: bool,
+    /// Es la conexión activa ahora mismo (va primera en la lista).
+    pub connected: bool,
 }
 
 /// Contraseña anterior de un elemento.
@@ -87,6 +98,9 @@ pub struct Item {
     /// «Ocultar recomendación» en Seguridad.
     pub hidden_warnings: bool,
     pub history: Vec<PasswordChange>,
+    /// Última comprobación en Have I Been Pwned ([`crate::breach`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breach: Option<crate::breach::BreachStatus>,
     /// Solo en las redes Wi-Fi.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wifi: Option<WifiInfo>,
@@ -105,6 +119,11 @@ impl Item {
     /// Red Wi-Fi de NetworkManager (de solo lectura).
     pub fn is_wifi(&self) -> bool {
         self.kind == ItemKind::WiFi
+    }
+
+    /// ¿Aparece su contraseña actual en filtraciones conocidas?
+    pub fn is_breached(&self) -> bool {
+        self.breach.as_ref().is_some_and(|b| b.breached && b.hash == crate::breach::sha1_hex(&self.password))
     }
 
     pub fn is_deleted(&self) -> bool {

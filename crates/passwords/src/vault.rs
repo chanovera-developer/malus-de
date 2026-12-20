@@ -108,6 +108,8 @@ pub enum SortOrder {
 /// Aviso de Seguridad de un elemento.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Warning {
+    /// En filtraciones conocidas (Have I Been Pwned): la más grave.
+    Breached,
     Weak,
     Reused,
 }
@@ -137,6 +139,9 @@ impl Library {
         let mut out = Vec::new();
         if item.is_deleted() || item.is_generated() || item.is_wifi() || item.password.is_empty() {
             return out;
+        }
+        if item.is_breached() {
+            out.push(Warning::Breached);
         }
         if strength::is_weak(&item.password) {
             out.push(Warning::Weak);
@@ -190,6 +195,8 @@ impl Library {
             SortOrder::DateCreated => out.sort_by_key(|i| std::cmp::Reverse(i.created)),
             SortOrder::DateModified => out.sort_by_key(|i| std::cmp::Reverse(i.modified)),
         }
+        // La red Wi-Fi conectada, siempre primera (orden estable para el resto).
+        out.sort_by_key(|i| !i.wifi.as_ref().is_some_and(|w| w.connected));
         out
     }
 
@@ -273,6 +280,10 @@ impl Vault {
                 PasswordChange { password: old.password.clone(), changed_at: now },
             );
         }
+        // Una contraseña nueva hay que volver a comprobarla.
+        if old.password != item.password {
+            item.breach = None;
+        }
         item.created = old.created;
         item.modified = now;
         self.backend.save(&item)?;
@@ -305,6 +316,22 @@ impl Vault {
     pub fn delete_now(&mut self, id: &str) -> Result<(), StoreError> {
         self.backend.delete(id)?;
         self.lib.items.retain(|i| i.id != id);
+        Ok(())
+    }
+
+    /// Apunta el resultado de comprobar un elemento en Have I Been Pwned, si su contraseña sigue
+    /// siendo la comprobada. No cambia la fecha de modificación.
+    pub fn set_breach(&mut self, id: &str, hash: &str, breached: bool, now: i64) -> Result<(), StoreError> {
+        let Some(pos) = self.lib.items.iter().position(|i| i.id == id) else {
+            return Ok(());
+        };
+        if crate::breach::sha1_hex(&self.lib.items[pos].password) != hash {
+            return Ok(());
+        }
+        let mut item = self.lib.items[pos].clone();
+        item.breach = Some(crate::breach::BreachStatus { checked_at: now, hash: hash.to_string(), breached });
+        self.backend.save(&item)?;
+        self.lib.items[pos] = item;
         Ok(())
     }
 
@@ -413,6 +440,28 @@ mod tests {
     }
 
     #[test]
+    fn breached_passwords_go_to_security_until_changed() {
+        let mut v = vault();
+        let id = v.add(account("Foro", "ana", "hocpug-9tazzy-Wefzib"), 10).unwrap();
+        let hash = crate::breach::sha1_hex("hocpug-9tazzy-Wefzib");
+        // Un resultado de otra contraseña (cambió mientras se comprobaba) no se apunta.
+        v.set_breach(&id, &crate::breach::sha1_hex("vieja"), true, 20).unwrap();
+        assert!(v.get(&id).unwrap().breach.is_none());
+        v.set_breach(&id, &hash, true, 20).unwrap();
+        let item = v.get(&id).unwrap().clone();
+        assert_eq!(item.modified, 10, "comprobar no cuenta como modificación");
+        assert_eq!(v.warnings(&item), vec![Warning::Breached]);
+        assert_eq!(v.count(Category::Security), 1);
+
+        let mut changed = item.clone();
+        changed.password = "vuxkeb-Jyzme7-ruqgaw".into();
+        v.update(changed, 30).unwrap();
+        let item = v.get(&id).unwrap();
+        assert!(item.breach.is_none());
+        assert_eq!(v.count(Category::Security), 0);
+    }
+
+    #[test]
     fn wifi_networks_only_show_in_their_tile() {
         let mut items = crate::wifi::sample();
         items.push(account("GitHub", "ana", "123456"));
@@ -426,6 +475,9 @@ mod tests {
         let github = lib.items().iter().find(|i| i.title == "GitHub").unwrap();
         assert_eq!(lib.warnings(github), vec![Warning::Weak]);
         assert_eq!(lib.list(Category::WiFi, "ofi", SortOrder::Title).len(), 1);
+        // La conectada («Casa») va primera aunque no le toque por orden alfabético.
+        let titles: Vec<&str> = lib.list(Category::WiFi, "", SortOrder::Title).iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, vec!["Casa", "Biblioteca", "Oficina 5G", "Universidad"]);
     }
 
     #[test]

@@ -3,11 +3,13 @@
 //! recibe una copia de los elementos tras cada una, con las redes Wi-Fi de NetworkManager
 //! (`passwords_core::wifi`) añadidas al final: no se guardan en el llavero.
 
+use passwords_core::breach;
 use passwords_core::model::Item;
 use passwords_core::secret_service::SecretServiceBackend;
 use passwords_core::vault::{Backend, MemoryBackend, StoreError, Vault};
 use passwords_core::now_unix;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 
 pub enum Command {
     /// Carga el llavero y las redes Wi-Fi.
@@ -22,6 +24,14 @@ pub enum Command {
     SetHiddenWarnings(String, bool),
     /// Apunta una contraseña del generador en «Contraseñas generadas» (contraseña y sitios).
     RecordGenerated(String, Vec<String>),
+    /// Olvida una red Wi-Fi (la borra de NetworkManager) por su UUID.
+    ForgetWifi(String),
+    /// Activa o desactiva «Detectar contraseñas vulneradas».
+    SetBreachDetection(bool),
+    /// Comprueba en Have I Been Pwned lo que toque (`true`: todo, aunque sea reciente).
+    CheckBreaches(bool),
+    /// Resultados de una comprobación (los manda el hilo que la hizo).
+    ApplyBreaches(Vec<(breach::Pending, bool)>),
     /// Olvida los elementos y las redes (la app se bloqueó).
     Forget,
 }
@@ -76,6 +86,40 @@ fn sample_items() -> Vec<Item> {
     ]
 }
 
+/// Comprueba en otro hilo (la red puede tardar) y devuelve los resultados como
+/// [`Command::ApplyBreaches`]. Una sola comprobación a la vez.
+fn start_breach_check(v: &Vault, now: i64, force: bool, checking: &Arc<AtomicBool>, tx: &mpsc::Sender<Command>) {
+    let pending = breach::due(v.library().items(), now, force);
+    if pending.is_empty() || checking.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let tx = tx.clone();
+    let flag = checking.clone();
+    let spawned = std::thread::Builder::new().name("passwords-breach".into()).spawn(move || {
+        let results = if memory_mode() {
+            // Sin red en el modo de pruebas: «123456» y «gatito» están en todas las filtraciones.
+            pending.into_iter().map(|p| {
+                let known = [breach::sha1_hex("123456"), breach::sha1_hex("gatito")].contains(&p.hash);
+                (p, known)
+            }).collect()
+        } else {
+            match breach::check(&pending, &breach::Hibp) {
+                Ok(results) => results,
+                Err(e) => {
+                    tracing::warn!("No se pudo comprobar en Have I Been Pwned: {e}");
+                    Vec::new()
+                }
+            }
+        };
+        if tx.send(Command::ApplyBreaches(results)).is_err() {
+            flag.store(false, Ordering::SeqCst);
+        }
+    });
+    if spawned.is_err() {
+        checking.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Redes Wi-Fi guardadas; sin NetworkManager, ninguna (no es un error del llavero).
 fn load_wifi() -> Vec<Item> {
     if memory_mode() {
@@ -89,12 +133,15 @@ fn load_wifi() -> Vec<Item> {
 
 pub fn spawn() -> (mpsc::Sender<Command>, async_channel::Receiver<Reply>) {
     let (tx, rx) = mpsc::channel::<Command>();
+    let own_tx = tx.clone();
     let (reply_tx, reply_rx) = async_channel::unbounded();
     std::thread::Builder::new()
         .name("passwords-keyring".into())
         .spawn(move || {
             let mut vault: Option<Vault> = None;
             let mut wifi: Vec<Item> = Vec::new();
+            let mut detect_breaches = false;
+            let checking = Arc::new(AtomicBool::new(false));
             for command in rx {
                 if let Command::Forget = command {
                     if let Some(v) = vault.as_mut() {
@@ -103,8 +150,29 @@ pub fn spawn() -> (mpsc::Sender<Command>, async_channel::Receiver<Reply>) {
                     wifi.clear();
                     continue;
                 }
+                // No abre el llavero: si aún no se cargó, se comprobará al cargar.
+                if let Command::SetBreachDetection(on) = command {
+                    detect_breaches = on;
+                    if let (true, Some(v)) = (on, vault.as_ref()) {
+                        start_breach_check(v, now_unix(), false, &checking, &own_tx);
+                    }
+                    continue;
+                }
                 if matches!(command, Command::Load | Command::ReloadWifi) {
                     wifi = load_wifi();
+                }
+                if let Command::ForgetWifi(uuid) = &command {
+                    let forgotten = if memory_mode() {
+                        wifi.retain(|i| i.wifi.as_ref().is_none_or(|w| &w.uuid != uuid));
+                        Ok(())
+                    } else {
+                        passwords_core::wifi::forget(uuid).map(|_| wifi = load_wifi())
+                    };
+                    if let Err(e) = forgotten {
+                        tracing::warn!("No se pudo olvidar la red: {e}");
+                        let _ = reply_tx.send_blocking(Reply::Error(StoreError::Other(e)));
+                        continue;
+                    }
                 }
                 if vault.is_none() {
                     match open_backend() {
@@ -117,9 +185,22 @@ pub fn spawn() -> (mpsc::Sender<Command>, async_channel::Receiver<Reply>) {
                 }
                 let v = vault.as_mut().expect("vault abierto");
                 let now = now_unix();
+                // Tras cargar o guardar, comprobar lo nuevo (lo reciente se salta).
+                let mut check = match &command {
+                    Command::Load | Command::Add(_) | Command::Update(_) | Command::Restore(_) => Some(false),
+                    Command::CheckBreaches(force) => Some(*force),
+                    _ => None,
+                };
                 let result = match command {
                     Command::Load => v.load(now).map(|_| None),
-                    Command::ReloadWifi => Ok(None),
+                    Command::ReloadWifi | Command::ForgetWifi(_) | Command::CheckBreaches(_) => Ok(None),
+                    Command::ApplyBreaches(results) => {
+                        checking.store(false, Ordering::SeqCst);
+                        results
+                            .iter()
+                            .try_for_each(|(p, breached)| v.set_breach(&p.id, &p.hash, *breached, now))
+                            .map(|_| None)
+                    }
                     Command::Add(item) => v.add(item, now).map(Some),
                     Command::Update(item) => {
                         let id = item.id.clone();
@@ -131,8 +212,14 @@ pub fn spawn() -> (mpsc::Sender<Command>, async_channel::Receiver<Reply>) {
                     Command::SetHiddenWarnings(id, hidden) => v.set_hidden_warnings(&id, hidden).map(|_| Some(id)),
                     // Sin `focus`: no se selecciona nada en la lista.
                     Command::RecordGenerated(password, urls) => v.record_generated(&password, urls, now).map(|_| None),
-                    Command::Forget => unreachable!(),
+                    Command::Forget | Command::SetBreachDetection(_) => unreachable!(),
                 };
+                if !detect_breaches {
+                    check = None;
+                }
+                if let Some(force) = check {
+                    start_breach_check(v, now, force, &checking, &own_tx);
+                }
                 let reply = match result {
                     Ok(focus) => {
                         let mut items = v.library().items().to_vec();

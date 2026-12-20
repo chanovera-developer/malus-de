@@ -32,7 +32,14 @@ pub fn button(dialog: &Window, done: ScanDone) -> gtk4::MenuButton {
         .build();
     let pop = Popover::builder().has_arrow(false).build();
     let col = gtk4::Box::builder().orientation(Orientation::Vertical).spacing(2).build();
-    let row = |label: &str| Button::builder().label(label).has_frame(false).css_classes(["pw-menu-row"]).build();
+    let row = |label: &str| {
+        let b = Button::builder().label(label).has_frame(false).css_classes(["pw-menu-row"]).build();
+        super::widgets::squircle_button(&b, super::widgets::ButtonLook::MenuRow, 10, 4);
+        if let Some(c) = b.child().and_downcast::<gtk4::Overlay>().and_then(|o| o.last_child()) {
+            c.set_halign(gtk4::Align::Start);
+        }
+        b
+    };
 
     let screen = row(t("passwords.qr_from_screen"));
     {
@@ -60,7 +67,9 @@ pub fn button(dialog: &Window, done: ScanDone) -> gtk4::MenuButton {
     col.append(&screen);
     col.append(&image);
     pop.set_child(Some(&col));
+    super::widgets::squircle_popover(&pop);
     btn.set_popover(Some(&pop));
+    super::widgets::squircle_menu_button(&btn, super::widgets::ButtonLook::Icon, 6, 5);
     btn
 }
 

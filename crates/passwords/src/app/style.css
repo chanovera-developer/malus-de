@@ -38,6 +38,15 @@ button.pw-tool-btn:hover,
 button.pw-tool-btn:active,
 menubutton.pw-tool-btn > button:hover,
 menubutton.pw-tool-btn > button:checked { color: @window_fg_color; }
+/* Tamaño base de 13 px (el de macOS) en todas las ventanas de la app: sin esto, botones y
+   menús toman la fuente del sistema (Inter 11 pt ≈ 14,7 px) y quedan más grandes que las
+   etiquetas, que ya van a 13 px. Los menús emergentes lo heredan de su botón. */
+window.malus-passwords-window,
+window.pw-editor,
+window.pw-qr-dialog,
+window.pw-generated,
+window.pw-about { font-size: 13px; }
+
 grid.pw-tiles { margin-top: 6px; }
 /* El fondo squircle de los mosaicos lo dibuja `widgets::Tile`; el botón, transparente. */
 button.pw-tile,
@@ -45,7 +54,8 @@ button.pw-tile:hover,
 button.pw-tile:active,
 button.pw-tile:focus-visible {
     outline: none;
-    padding: 8px 9px;
+    /* La holgura la ponen los márgenes del contenido (`widgets::Tile`). */
+    padding: 0;
     border-radius: 0;
     background: none;
     min-height: 58px;
@@ -58,11 +68,8 @@ label.pw-tile-title { font-weight: 600; font-size: 13px; }
 box.pw-share-section { margin-top: 18px; }
 label.pw-side-section-title { font-size: 11px; font-weight: 600; color: alpha(@view_fg_color, 0.5); padding: 0 6px; }
 box.pw-share-card { padding: 12px; }
-box.pw-share-icon {
-    min-width: 30px; min-height: 30px;
-    border-radius: 7px;
-    background-color: alpha(white, 0.9);
-}
+/* El fondo blanco squircle lo dibuja el propio icono (`widgets::share_card`). */
+box.pw-share-icon { min-width: 30px; min-height: 30px; }
 label.pw-share-title { font-weight: 700; font-size: 13px; }
 label.pw-share-body { font-size: 13px; color: alpha(@view_fg_color, 0.65); }
 separator.pw-share-sep { background-color: alpha(@view_fg_color, 0.12); min-height: 1px; margin: 8px 0 6px; }
@@ -75,13 +82,10 @@ box.pw-list-header { min-height: 53px; padding: 0 12px 0 16px; }
 label.pw-menu-title { font-size: 11px; font-weight: 600; color: alpha(@view_fg_color, 0.5); padding: 2px 10px 4px; }
 label.pw-list-title { font-weight: 700; font-size: 14px; }
 label.pw-list-subtitle { font-size: 12px; color: alpha(@view_fg_color, 0.55); }
-box.pw-banner {
-    margin: 6px 12px 14px;
-    padding: 10px 14px;
-    border-radius: 11px;
-    background-color: alpha(@view_fg_color, 0.045);
-}
+/* Fondo squircle dibujado por `widgets::squircle_card`; aquí solo el relleno interior. */
+box.pw-banner { padding: 10px 14px; }
 label.pw-banner-text { font-size: 12px; color: alpha(@view_fg_color, 0.65); }
+label.pw-banner-title { font-size: 12px; font-weight: 700; }
 /* Como la cabecera de la barra lateral: 53 px sin relleno vertical (el campo de 37 queda con
    8 px arriba y abajo) y el borde visible del campo a 8 px del de la ventana: 5 px de relleno
    más los 3 px de holgura del anillo de foco (`FIELD_RING`). */
@@ -91,15 +95,18 @@ entry.pw-search { min-height: 37px; padding: 0 12px; }
 
 /* ---- Lista ---- */
 list.pw-list { background: transparent; padding: 0 8px 8px; }
-list.pw-list > row {
+/* La fila de GTK, transparente: el fondo squircle (encima, seleccionada) lo dibuja
+   `widgets::row_backdrop`. Aquí solo los colores del texto. */
+list.pw-list > row,
+list.pw-list > row:hover,
+list.pw-list > row:selected {
     padding: 0;
-    border-radius: 8px;
-    background: transparent;
+    border-radius: 0;
+    background: none;
     outline: none;
 }
-list.pw-list > row:hover { background-color: alpha(@view_fg_color, 0.04); }
-list.pw-list > row:selected { background-color: alpha(@view_fg_color, 0.10); color: inherit; }
-list.pw-list:focus-within > row:selected { background-color: @accent_bg_color; color: @accent_fg_color; }
+list.pw-list > row:selected { color: inherit; }
+list.pw-list:focus-within > row:selected { color: @accent_fg_color; }
 list.pw-list:focus-within > row:selected label.pw-row-subtitle { color: alpha(@accent_fg_color, 0.85); }
 list.pw-list > row:selected box.pw-row-text,
 list.pw-list > row:last-child box.pw-row-text { border-bottom-color: transparent; }
@@ -113,11 +120,7 @@ label.pw-row-subtitle.pw-red { color: #ff3b30; }
 .pw-empty-glyph { color: alpha(@view_fg_color, 0.30); }
 label.pw-empty-title { font-weight: 700; font-size: 15px; color: alpha(@view_fg_color, 0.55); }
 label.pw-empty-body { font-size: 14px; color: alpha(@view_fg_color, 0.55); }
-button.pw-soft-button {
-    border-radius: 7px; padding: 3px 14px; min-height: 24px;
-    background-color: alpha(@view_fg_color, 0.07); box-shadow: none;
-}
-button.pw-soft-button:hover { background-color: alpha(@view_fg_color, 0.12); }
+button.pw-soft-button { min-height: 24px; }
 
 /* ---- Aviso breve ---- */
 box.pw-toast {
@@ -131,11 +134,8 @@ label.pw-toast-label { font-weight: 600; font-size: 13px; }
 /* ---- Detalle ---- */
 label.pw-detail-title { font-size: 22px; font-weight: 700; }
 label.pw-detail-subtitle { font-size: 12px; color: alpha(@view_fg_color, 0.6); }
-box.pw-card {
-    border-radius: 10px;
-    background-color: alpha(@view_fg_color, 0.045);
-    border: 1px solid alpha(@borders, 0.35);
-}
+/* Fondo y filo squircle: `widgets::squircle_card`. */
+box.pw-card { background: none; }
 box.pw-card separator.pw-card-sep {
     min-height: 1px;
     background-color: alpha(@borders, 0.45);
@@ -147,7 +147,7 @@ label.pw-field-value { font-size: 14px; }
 label.pw-secret { font-family: monospace; letter-spacing: 1px; }
 label.pw-code { font-family: monospace; font-size: 20px; font-weight: 600; letter-spacing: 2px; }
 label.pw-code-remaining { font-size: 12px; color: alpha(@view_fg_color, 0.6); font-feature-settings: "tnum"; }
-button.pw-icon-button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 7px; }
+button.pw-icon-button { min-width: 28px; min-height: 28px; }
 button.pw-icon-button:hover { background-color: alpha(@view_fg_color, 0.08); }
 button.pw-link, .pw-link-button { padding: 0; min-height: 0; color: @accent_color; }
 button.pw-link label { color: @accent_color; }
@@ -176,14 +176,23 @@ overlay.pw-shake { animation: pw-shake 0.35s ease-out; }
 
 /* ---- Menús ---- */
 label.pw-menu-header { font-size: 12px; font-weight: 600; opacity: 0.55; padding: 4px 10px 2px; }
-button.pw-menu-row { padding: 4px 10px; border-radius: 6px; min-height: 0; }
-button.pw-menu-row:hover { background-color: @accent_bg_color; color: @accent_fg_color; }
+button.pw-menu-row { min-height: 0; }
+button.pw-menu-row:hover { color: @accent_fg_color; }
 
 /* ---- Editor ---- */
-window.pw-editor {
-    border-radius: 14px;
+/* Modales: ventana opaca sin radio propio. Las esquinas (squircle, el mismo radio que la
+   ventana padre: `window_corner_radius`) y la sombra las pone el compositor. */
+window.pw-editor, window.pw-editor.background {
     background-color: @window_bg_color;
-    border: 1px solid alpha(@borders, 0.6);
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+window.pw-qr-dialog, window.pw-qr-dialog.background {
+    background-color: #ffffff;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
 }
 label.pw-editor-title { font-size: 15px; font-weight: 700; }
 label.pw-editor-label { font-size: 13px; color: alpha(@view_fg_color, 0.75); }
@@ -194,7 +203,7 @@ label.pw-strength { font-size: 11px; font-weight: 600; }
 label.pw-strength.weak { color: @destructive_color; }
 label.pw-strength.fair { color: #ff9500; }
 label.pw-strength.strong { color: #30b85a; }
-scrolledwindow.pw-notes-frame { border-radius: 8px; }
+scrolledwindow.pw-notes-frame { border-radius: 0; }
 textview.pw-notes, textview.pw-notes text { background: transparent; }
 
 /* ---- Campos squircle ----
@@ -221,3 +230,74 @@ box.pw-generated-row:last-child { border-bottom: none; }
 label.pw-generated-site { font-weight: 600; }
 label.pw-generated-date { font-size: 11px; color: alpha(@view_fg_color, 0.6); }
 label.pw-generated-empty { color: alpha(@view_fg_color, 0.55); margin-top: 60px; }
+
+/* ---- Detalle de red Wi-Fi (diseño de macOS) ---- */
+/* Fondo squircle: `widgets::squircle_card`. */
+box.pw-wifi-card { padding: 0 16px 2px; }
+box.pw-wifi-hero { padding: 24px 0 18px; border-bottom: 1px solid alpha(@view_fg_color, 0.08); }
+label.pw-wifi-title { font-size: 18px; font-weight: 700; }
+box.pw-wifi-row { min-height: 36px; border-bottom: 1px solid alpha(@view_fg_color, 0.08); }
+box.pw-wifi-row:last-child { border-bottom: none; }
+label.pw-wifi-label { font-size: 13px; }
+label.pw-wifi-value { font-size: 13px; color: alpha(@view_fg_color, 0.55); }
+label.pw-wifi-secret { letter-spacing: 1px; }
+label.pw-copied-pill {
+    padding: 2px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 600;
+    color: @window_fg_color;
+    background-color: alpha(@view_fg_color, 0.1);
+}
+button.pw-wifi-button { min-height: 22px; font-weight: normal; color: @window_fg_color; }
+/* Botón de texto en cápsula de cristal (Olvidar). Con los estados en el selector: si no,
+   `button.pw-tool-btn:hover` (más específico) le quita el relleno al pasar el ratón y la
+   cápsula encoge de golpe. */
+button.pw-tool-btn.pw-tool-text,
+button.pw-tool-btn.pw-tool-text:hover,
+button.pw-tool-btn.pw-tool-text:active { padding: 0 14px; font-weight: 600; }
+
+/* Velo detrás de los modales de la app */
+box.pw-scrim { background-color: rgba(0, 0, 0, 0.22); }
+
+/* Modal del código QR */
+/* Siempre claro (como en macOS y para que el código se lea bien), también en modo oscuro. */
+window.pw-qr-dialog { color: #1d1d1f; }
+window.pw-qr-dialog label { color: #1d1d1f; }
+box.pw-qr-body { padding: 48px 36px 56px; }
+label.pw-qr-title { font-size: 18px; font-weight: 700; }
+separator.pw-qr-sep { background-color: rgba(0, 0, 0, 0.08); min-height: 1px; }
+box.pw-qr-footer { padding: 16px 18px; }
+window.pw-qr-dialog button.pw-wifi-button { min-width: 60px; min-height: 24px; color: #1d1d1f; }
+window.pw-qr-dialog button.pw-wifi-button label { color: #1d1d1f; }
+
+/* Menú de Compartir */
+/* Menús emergentes squircle: la superficie (con su sombra) la dibuja
+   `widgets::squircle_popover`; el `contents` de GTK queda transparente. */
+popover.pw-squircle-pop > contents {
+    background: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+}
+box.pw-share-preview { padding: 4px 8px 10px; }
+label.pw-share-preview-text { font-weight: 700; font-size: 13px; }
+popover.pw-share-menu separator { margin: 4px 8px; }
+
+/* Botones con fondo squircle propio (`widgets::squircle_button`): sin fondo, radio ni relleno
+   de CSS en ningún estado; el relleno va como márgenes del contenido. */
+button.pw-squircle-btn,
+button.pw-squircle-btn:hover,
+button.pw-squircle-btn:active,
+button.pw-squircle-btn:checked,
+button.pw-squircle-btn:focus,
+button.pw-squircle-btn:focus-visible,
+button.pw-squircle-btn:disabled {
+    background: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    padding: 0;
+}
