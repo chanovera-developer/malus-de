@@ -11,6 +11,7 @@
 //!   identifica con su certificado: el elegido en «Autenticación del equipo» (su CA) o, sin
 //!   ninguno, los del sistema. Con secreto compartido no es posible.
 
+use malus_de_ui::select::Select;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -28,7 +29,7 @@ use crate::vpn_l2tp::{
 use crate::vpn_pane::{run_nmcli, validate_vpn_field, VpnProtocolKind};
 use crate::wifi_pane::{
     details_card, details_control_row, details_modal_layout, details_page_box,
-    details_section_header, MacSelect,
+    details_section_header,
 };
 
 /// Longitud mínima del secreto compartido que acepta strongSwan.
@@ -396,7 +397,7 @@ pub(crate) fn show_ike_dialog(
     page.append(&details_card(&[server_row, remote_row, local_row]));
 
     let user_labels: Vec<&str> = IkeUserAuth::ALL.iter().map(|a| a.label()).collect();
-    let user_auth = MacSelect::new(&user_labels, cfg.user_auth.index());
+    let user_auth = Select::new(&user_labels, cfg.user_auth.index());
     let (username_row, username_entry) =
         field_row(t("settings_vpn.auth_username"), required, &cfg.username, false);
     let (password_row, password_entry) =
@@ -404,7 +405,7 @@ pub(crate) fn show_ike_dialog(
     let user_cert = Rc::new(RefCell::new(cfg.user_cert.clone()));
     let (user_cert_row, _) = certificate_row(parent, &user_cert, refresh_ok.clone());
 
-    let machine_auth = MacSelect::new(
+    let machine_auth = Select::new(
         &[t("settings_vpn.auth_shared_secret"), t("settings_vpn.auth_certificate")],
         u32::from(cfg.machine_cert_auth),
     );
@@ -431,7 +432,7 @@ pub(crate) fn show_ike_dialog(
         details_control_row(
             t("settings_vpn.field_user_authentication"),
             None,
-            user_auth.widget.upcast_ref(),
+            user_auth.widget().upcast_ref(),
         ),
         username_row.clone(),
         password_row.clone(),
@@ -439,7 +440,7 @@ pub(crate) fn show_ike_dialog(
         details_control_row(
             t("settings_vpn.field_machine_authentication"),
             None,
-            machine_auth.widget.upcast_ref(),
+            machine_auth.widget().upcast_ref(),
         ),
         psk_row.clone(),
         machine_cert_row.clone(),

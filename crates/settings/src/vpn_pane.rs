@@ -389,7 +389,7 @@ fn build_add_vpn_popover(
         .css_classes(["wifi-macos-popover", "mac-menu"])
         .build();
 
-    // Mismo relleno que los menús «⋯» y MacSelect (`.mac-menu`, filas de 22 px).
+    // Mismo relleno que los menús «⋯» (`.mac-menu`, filas de 22 px).
     let menu_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(0)
@@ -401,7 +401,7 @@ fn build_add_vpn_popover(
         (t("settings_vpn.menu_ikev2"), VpnProtocolKind::Ikev2),
     ] {
         let (wrap, btn) = make_popover_action_row(label, false, None);
-        btn.add_css_class("mac-select-item");
+        btn.add_css_class("mac-menu-item");
         let pop_c = pop.clone();
         let win_c = parent_window.clone();
         let snap_c = latest_snap.clone();
@@ -443,12 +443,12 @@ fn build_add_vpn_popover(
     }
 
     // Separador sutil + importación nativa Linux (.ovpn / WireGuard .conf)
-    menu_box.append(&GtkBox::builder().css_classes(["mac-select-separator"]).build());
+    menu_box.append(&GtkBox::builder().css_classes(["mac-menu-separator"]).build());
 
     let (ovpn_wrap, ovpn_btn) = make_popover_action_row(t("settings_vpn.menu_import_openvpn"), false, None);
     let (wg_wrap, wg_btn) = make_popover_action_row(t("settings_vpn.menu_import_wireguard"), false, None);
-    ovpn_btn.add_css_class("mac-select-item");
-    wg_btn.add_css_class("mac-select-item");
+    ovpn_btn.add_css_class("mac-menu-item");
+    wg_btn.add_css_class("mac-menu-item");
 
     let pop_o = pop.clone();
     let win_o = parent_window.clone();

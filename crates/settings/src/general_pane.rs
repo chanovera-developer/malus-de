@@ -1,3 +1,4 @@
+use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -1800,8 +1801,8 @@ fn build_airdrop_subpane(
         t("settings_general.airdrop_opt_contacts"),
         t("settings_general.airdrop_opt_everyone"),
     ];
-    let ad_select = crate::wifi_pane::MacSelect::new(&ad_opts, prefs.borrow().airdrop_mode.min(2) as u32);
-    ad_select.widget.set_valign(Align::Center);
+    let ad_select = Select::new(&ad_opts, prefs.borrow().airdrop_mode.min(2) as u32);
+    ad_select.widget().set_valign(Align::Center);
     let ad_err = Label::builder()
         .label(t("settings_general.airdrop_link_unavailable"))
         .css_classes(["card-section-sub"])
@@ -1846,7 +1847,7 @@ fn build_airdrop_subpane(
         });
     }
     r_ad.append(&ad_col);
-    r_ad.append(&ad_select.widget);
+    r_ad.append(ad_select.widget());
     c1.append(&r_ad);
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -3900,10 +3901,10 @@ fn make_simple_selector<F: Fn(usize) + 'static>(
 ) -> Button {
     // Pop-up de Malus (valor elegido y círculo ⌃⌄; el menú se abre sobre el botón).
     let initial = initial_idx.min(options.len().saturating_sub(1)) as u32;
-    let select = crate::wifi_pane::MacSelect::new(options, initial);
+    let select = Select::new(options, initial);
     select.connect_changed(move |idx| on_select(idx as usize));
-    select.widget.set_valign(Align::Center);
-    select.widget.clone()
+    select.widget().set_valign(Align::Center);
+    select.widget().clone()
 }
 
 // ============================================================================

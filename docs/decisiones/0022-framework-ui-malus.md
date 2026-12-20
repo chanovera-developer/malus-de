@@ -146,9 +146,10 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 ### Fase 3 — Lo de Ajustes y Branches ⬜
 - [x] El select: `malus_de_ui::select::Select`, con separadores, opciones ocultas, acciones al final y cambio de opciones en vivo. La Configuración de la Terminal lo usa.
 - [ ] Los helpers squircle de `wifi_pane.rs`.
-- [ ] El `Select` en la galería.
+- [x] El `Select` en la galería: normal, con separador, opción oculta y acción, con un punto delante del valor (`Select::prepend`) y desactivado.
 - [x] El globo de `finder_popover.rs` (adelantado a la fase 2): `malus_de_ui::bubble`, con pico (`Bubble::with_arrow`) o sin él (`Bubble::menu`, y `popover::style` para un `Popover` ya hecho). Branches lo usa a través de una capa fina con su API de siempre.
-- [ ] Ajustes y Branches los usan, panel a panel, comparando capturas en la galería, y borran sus copias de `MacSelect` (Wi-Fi, Red, General y VPN en Ajustes; `file_chooser.rs` en Branches).
+- [x] Ajustes y Branches borran sus copias de `MacSelect`. Ajustes usa el `Select` (Wi-Fi, Red, General y VPN). Los selectores de «Ubicación» y de tipo de archivo de `file_chooser.rs`, cuyo menú cambia al abrirse, usan sus piezas: `select::trigger` (botón de 24 o 22 px, `Size`) y `select::Menu` (opciones con icono, títulos, separadores, acciones y el alineado de macOS). Las reglas CSS `mac-select*` y `branches-fc-location*` se borran (menos la del texto del valor); el menú «+» de la VPN conserva las suyas como `mac-menu-item` y `mac-menu-separator`.
+- [ ] Ajustes y Branches usan los demás componentes, panel a panel, comparando capturas en la galería.
 - [ ] Una sola hoja del interruptor: las copias de Ajustes, Branches y la barra superior se reducen a sus variantes (cristal oscuro, menús claros) o desaparecen.
 - [ ] El rango estándar en `malus-de-ui` (`malus_de_ui::range`), con marcas, pasos e iconos a los lados, y en la galería. Las tres copias de su CSS (Ajustes, Branches y la barra superior) se borran.
 

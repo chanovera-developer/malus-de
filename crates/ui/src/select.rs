@@ -1,18 +1,32 @@
 //! Selector emergente estilo macOS (`Select`): el botón muestra la opción elegida y un círculo
 //! con `⌃⌄` (que se funde en un fondo squircle suave al pasar el cursor); el menú de cristal se
 //! abre alineado encima con la opción elegida sobre el botón y una `✓`.
+//!
+//! Sus piezas sirven también a los selectores cuyo menú cambia al abrirse (el de «Ubicación»
+//! del panel Abrir/Guardar de Branches): [`trigger`] para el botón y [`Menu`] para el menú.
 
+use crate::bubble;
 use crate::button::{self, Look};
 use crate::glass;
 use crate::popover;
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{
-    gdk, Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Popover, Separator,
-    StateFlags,
-};
+use gtk4::{gdk, Align, Box as GtkBox, Button, DrawingArea, Image, Label, Orientation, Popover, Separator, StateFlags};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// Ancho de la columna de la `✓` en las filas del menú.
+const CHECK_WIDTH: i32 = 14;
+/// Separación entre las piezas de una fila (✓, icono, texto).
+const ROW_SPACING: i32 = 6;
+/// Relleno horizontal y vertical de una fila del menú.
+const ROW_PAD_X: i32 = 8;
+const ROW_PAD_Y: i32 = 3;
+/// Tamaño de los iconos de las filas y del botón.
+const ICON_SIZE: i32 = 16;
+
+/// Lo que se llama al cambiar la opción elegida, con su índice.
+type ChangedHandler = Rc<dyn Fn(u32)>;
 
 /// Entrada de acción al final de un [`Select`], separada de las opciones elegibles.
 #[derive(Clone)]
@@ -26,99 +40,21 @@ pub struct SelectAction {
 pub struct Select {
     widget: Button,
     value: Label,
-    popover: Popover,
-    menu_slot: GtkBox,
     items: RefCell<Vec<String>>,
     actions: RefCell<Vec<SelectAction>>,
     hidden: RefCell<Vec<bool>>,
     separators_before: RefCell<Vec<usize>>,
     selected: Cell<u32>,
-    on_changed: RefCell<Vec<Rc<dyn Fn(u32)>>>,
+    on_changed: RefCell<Vec<ChangedHandler>>,
 }
 
 impl Select {
     pub fn new(items: &[&str], selected: u32) -> Rc<Self> {
-        crate::style::ensure();
-
-        let value = Label::builder()
-            .label(items.get(selected as usize).copied().unwrap_or(""))
-            .xalign(1.0)
-            .margin_start(8)
-            .build();
-
-        let chevrons = DrawingArea::new();
-        chevrons.set_content_width(20);
-        chevrons.set_content_height(20);
-        chevrons.set_valign(Align::Center);
-        chevrons.set_draw_func(|area, cr, w, h| {
-            let (w, h) = (w as f64, h as f64);
-            let dark = glass::widget_is_dark(area);
-            let fg = area.color();
-            // Con el cursor encima el fondo squircle lo pinta el botón y el círculo desaparece.
-            let hovered = area
-                .ancestor(Button::static_type())
-                .is_some_and(|b| b.is_sensitive() && b.state_flags().contains(StateFlags::PRELIGHT));
-            if !hovered {
-                cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);
-                if dark {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-                } else {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.06);
-                }
-                let _ = cr.fill();
-            }
-            cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.85);
-            cr.set_line_width(1.5);
-            cr.set_line_cap(gtk4::cairo::LineCap::Round);
-            cr.set_line_join(gtk4::cairo::LineJoin::Round);
-            let (cx, cy) = (w / 2.0, h / 2.0);
-            cr.move_to(cx - 3.0, cy - 2.0);
-            cr.line_to(cx, cy - 5.0);
-            cr.line_to(cx + 3.0, cy - 2.0);
-            cr.move_to(cx - 3.0, cy + 2.0);
-            cr.line_to(cx, cy + 5.0);
-            cr.line_to(cx + 3.0, cy + 2.0);
-            let _ = cr.stroke();
-        });
-
-        let content = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(6)
-            .build();
-        content.append(&value);
-        content.append(&chevrons);
-
-        let widget = Button::builder()
-            .child(&content)
-            .has_frame(false)
-            .valign(Align::Center)
-            .build();
-        button::style(&widget, Look::Icon, 4, 2);
-
-        let chev_c = chevrons.clone();
-        widget.connect_state_flags_changed(move |_, _| chev_c.queue_draw());
-
-        let menu_slot = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(0)
-            .build();
-        let pop = Popover::builder()
-            .has_arrow(false)
-            .autohide(true)
-            .position(gtk4::PositionType::Right)
-            .child(&menu_slot)
-            .build();
-        popover::style(&pop);
-        pop.set_parent(&widget);
-
-        let pop_c = pop.clone();
-        widget.connect_destroy(move |_| pop_c.unparent());
-
+        let value = Label::builder().label(items.get(selected as usize).copied().unwrap_or("")).xalign(1.0).build();
+        let widget = trigger(None, &value, Size::Regular);
         let select = Rc::new(Self {
             widget,
             value,
-            popover: pop,
-            menu_slot,
             items: RefCell::new(items.iter().map(|s| (*s).to_string()).collect()),
             actions: RefCell::new(Vec::new()),
             hidden: RefCell::new(vec![false; items.len()]),
@@ -145,6 +81,11 @@ impl Select {
 
     pub fn widget(&self) -> &Button {
         &self.widget
+    }
+
+    /// Pone `child` delante del valor, dentro del botón (un punto de estado, un icono…).
+    pub fn prepend(&self, child: &impl IsA<gtk4::Widget>) {
+        prepend_leading(&self.value, child.as_ref());
     }
 
     /// Oculta del menú la opción `index` (sigue pudiendo mostrarse como valor actual).
@@ -212,124 +153,259 @@ impl Select {
     }
 
     fn open_menu(self: &Rc<Self>) {
-        while let Some(child) = self.menu_slot.first_child() {
-            self.menu_slot.remove(&child);
-        }
-
+        let menu = Menu::new(false);
         let current = self.selected.get() as usize;
-        let mut selected_row: Option<gtk4::Widget> = None;
         let items = self.items.borrow().clone();
-
         for (i, item) in items.iter().enumerate() {
             if self.hidden.borrow().get(i).copied().unwrap_or(false) {
                 continue;
             }
             if self.separators_before.borrow().contains(&i) {
-                self.menu_slot.append(&menu_separator());
+                menu.append_separator();
             }
-            let btn = make_menu_row(item, (i == current).then_some("✓"));
             let weak = Rc::downgrade(self);
-            btn.connect_clicked(move |_| {
+            menu.append_option(item, None, i == current, move || {
                 if let Some(s) = weak.upgrade() {
-                    s.popover.popdown();
                     s.set_selected(i as u32);
                 }
             });
-            if i == current {
-                selected_row = Some(btn.clone().upcast());
-            }
-            self.menu_slot.append(&btn);
         }
-
         let actions: Vec<_> = self.actions.borrow().clone();
         if !actions.is_empty() {
-            self.menu_slot.append(&menu_separator());
+            menu.append_separator();
         }
         for action in actions {
-            let btn = make_menu_row(&action.label, None);
-            btn.set_sensitive(action.enabled);
-            let weak = Rc::downgrade(self);
             let cb = action.on_activate.clone();
-            btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.popover.popdown();
-                }
-                let cb = cb.clone();
-                glib::idle_add_local_once(move || cb());
-            });
-            self.menu_slot.append(&btn);
+            menu.append_action(&action.label, action.enabled, move || cb());
         }
+        menu.popup(&self.widget, &self.value);
+    }
+}
 
-        // Como en macOS: el texto del menú queda alineado con el del botón y la opción elegida
-        // cae justo encima del botón.
-        let bh = self.widget.height().max(1);
-        let (_, menu_h, _, _) = self.menu_slot.measure(Orientation::Vertical, -1);
-        let mut y_sel = None;
+/// Alto del botón de un selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    /// 24 px: el de las filas de Ajustes.
+    Regular,
+    /// 22 px: el de los botones de un pie de diálogo o de una cápsula de barra.
+    Small,
+}
+
+/// Botón de un selector: `leading` (un icono, un punto…), el valor y el círculo con `⌃⌄`, con
+/// el fondo squircle de los botones de icono al pasar el cursor.
+pub fn trigger(leading: Option<&gtk4::Widget>, value: &Label, size: Size) -> Button {
+    crate::style::ensure();
+    let content = GtkBox::new(Orientation::Horizontal, ROW_SPACING);
+    content.append(value);
+    let chevrons = chevrons(match size {
+        Size::Regular => 20,
+        Size::Small => 18,
+    });
+    content.append(&chevrons);
+    let widget = Button::builder().child(&content).has_frame(false).valign(Align::Center).build();
+    button::style(&widget, Look::Icon, 4, 2);
+    // El texto empieza a 12 px del borde, como en macOS (4 del botón + 8).
+    value.set_margin_start(8);
+    if let Some(leading) = leading {
+        prepend_leading(value, leading);
+    }
+    widget.connect_state_flags_changed(move |_, _| chevrons.queue_draw());
+    widget
+}
+
+/// Mete `child` delante del valor de un [`trigger`]; el margen inicial pasa a él.
+fn prepend_leading(value: &Label, child: &gtk4::Widget) {
+    let Some(content) = value.parent().and_downcast::<GtkBox>() else { return };
+    let first = content.first_child();
+    let margin = first.as_ref().map(|w| w.margin_start()).unwrap_or(8);
+    if let Some(first) = first {
+        first.set_margin_start(0);
+    }
+    child.set_margin_start(margin);
+    content.prepend(child);
+}
+
+/// El círculo con `⌃⌄`. Con el cursor sobre el botón el círculo desaparece: el fondo lo pone
+/// el botón.
+fn chevrons(diameter: i32) -> DrawingArea {
+    let area = DrawingArea::new();
+    area.set_content_width(diameter);
+    area.set_content_height(diameter);
+    area.set_valign(Align::Center);
+    area.set_draw_func(|area, cr, w, h| {
+        let (w, h) = (w as f64, h as f64);
+        let dark = glass::widget_is_dark(area);
+        let fg = area.color();
+        let hovered = area
+            .ancestor(Button::static_type())
+            .is_some_and(|b| b.is_sensitive() && b.state_flags().contains(StateFlags::PRELIGHT));
+        if !hovered {
+            cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.06);
+            }
+            let _ = cr.fill();
+        }
+        cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.85);
+        cr.set_line_width(1.5);
+        cr.set_line_cap(gtk4::cairo::LineCap::Round);
+        cr.set_line_join(gtk4::cairo::LineJoin::Round);
+        // Las puntas, a la cuarta parte del diámetro del centro (5 px en el de 20).
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        let (tip, base) = (w.min(h) / 4.0, w.min(h) / 10.0);
+        cr.move_to(cx - 3.0, cy - base);
+        cr.line_to(cx, cy - tip);
+        cr.line_to(cx + 3.0, cy - base);
+        cr.move_to(cx - 3.0, cy + base);
+        cr.line_to(cx, cy + tip);
+        cr.line_to(cx + 3.0, cy + base);
+        let _ = cr.stroke();
+    });
+    area
+}
+
+/// Menú de cristal de un selector, que se arma cada vez que se abre: opciones con `✓` (y con
+/// icono si `icons`), títulos, separadores y acciones. [`Menu::popup`] lo abre como en macOS:
+/// el texto alineado con el del botón y la opción marcada justo encima de él.
+pub struct Menu {
+    popover: Popover,
+    body: GtkBox,
+    icons: bool,
+    checked: RefCell<Option<gtk4::Widget>>,
+}
+
+impl Menu {
+    /// Menú vacío. Con `icons`, las filas dejan sitio a un icono entre la `✓` y el texto.
+    pub fn new(icons: bool) -> Self {
+        let body = GtkBox::new(Orientation::Vertical, 0);
+        let popover = Popover::builder()
+            .has_arrow(false)
+            .autohide(true)
+            .position(gtk4::PositionType::Right)
+            .child(&body)
+            .build();
+        popover::style(&popover);
+        Self { popover, body, icons, checked: RefCell::new(None) }
+    }
+
+    /// Fija el ancho mínimo del menú.
+    pub fn set_min_width(&self, width: i32) {
+        self.body.set_width_request(width);
+    }
+
+    /// Opción elegible. Al pulsarla se cierra el menú y se llama a `on_pick`.
+    pub fn append_option(&self, label: &str, icon: Option<&str>, checked: bool, on_pick: impl Fn() + 'static) -> Button {
+        let row = self.row(label, icon, checked);
+        let pop = self.popover.downgrade();
+        row.connect_clicked(move |_| {
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+            on_pick();
+        });
+        if checked {
+            self.checked.replace(Some(row.clone().upcast()));
+        }
+        self.body.append(&row);
+        row
+    }
+
+    /// Acción (no es una opción): se llama a `on_activate` ya cerrado el menú, por si abre otro
+    /// modal.
+    pub fn append_action(&self, label: &str, enabled: bool, on_activate: impl Fn() + 'static) {
+        let row = self.row(label, None, false);
+        row.set_sensitive(enabled);
+        let pop = self.popover.downgrade();
+        let cb = Rc::new(on_activate);
+        row.connect_clicked(move |_| {
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+            let cb = cb.clone();
+            glib::idle_add_local_once(move || cb());
+        });
+        self.body.append(&row);
+    }
+
+    /// Línea de separación.
+    pub fn append_separator(&self) {
+        self.body.append(
+            &Separator::builder()
+                .orientation(Orientation::Horizontal)
+                .css_classes(["mui-separator"])
+                .margin_top(5)
+                .margin_bottom(5)
+                .margin_start(ROW_PAD_X)
+                .margin_end(ROW_PAD_X)
+                .build(),
+        );
+    }
+
+    /// Título de sección («Favoritos»), alineado con el texto de las opciones.
+    pub fn append_heading(&self, text: &str) {
+        let heading = bubble::heading(text);
+        // `bubble::heading` ya lleva 10 px de relleno a cada lado.
+        heading.set_margin_start((self.text_inset() - bubble::BODY_PADDING as i32 - 10).max(0));
+        self.body.append(&heading);
+    }
+
+    /// Abre el menú sobre `anchor`, con su texto alineado con `value` y la opción marcada
+    /// encima del botón. El menú se suelta del botón al cerrarse.
+    pub fn popup(self, anchor: &Button, value: &impl IsA<gtk4::Widget>) {
+        let Self { popover, body, checked, .. } = &self;
+        let text_inset = self.text_inset();
+        popover.set_parent(anchor);
+        popover.connect_closed(|p| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || p.unparent());
+        });
+        let bh = anchor.height().max(1);
+        let (_, menu_h, _, _) = body.measure(Orientation::Vertical, -1);
+        let mut y_checked = None;
         let mut y = 0;
-        let mut child = self.menu_slot.first_child();
+        let mut child = body.first_child();
+        let checked = checked.borrow();
         while let Some(c) = child {
             let (_, h, _, _) = c.measure(Orientation::Vertical, -1);
-            if selected_row.as_ref() == Some(&c) {
-                y_sel = Some(y + h / 2);
+            // `measure` ya cuenta los márgenes.
+            if checked.as_ref() == Some(&c) {
+                y_checked = Some(y + h / 2);
             }
             y += h;
             child = c.next_sibling();
         }
-        let text_x = self
-            .value
-            .compute_point(&self.widget, &gtk4::graphene::Point::new(0.0, 0.0))
+        let text_x = value
+            .compute_point(anchor, &gtk4::graphene::Point::new(0.0, 0.0))
             .map(|p| p.x() as i32)
             .unwrap_or(0);
-        // Relleno de `.mui-bubble-body` (5) + relleno de fila (8) + columna de ✓ (14) + separación (6).
-        let text_inset = 5 + 8 + 14 + 6;
-        self.popover.set_pointing_to(Some(&gdk::Rectangle::new(
-            text_x - text_inset - 1,
-            bh / 2,
-            1,
-            1,
-        )));
-        let dy = y_sel.map(|ys| menu_h / 2 - ys).unwrap_or(0);
-        self.popover.set_offset(0, dy);
-        self.popover.popup();
+        popover.set_pointing_to(Some(&gdk::Rectangle::new(text_x - text_inset - 1, bh / 2, 1, 1)));
+        // El menú se centra en el botón; se desplaza para que la opción marcada quede encima.
+        let dy = y_checked.map(|yc| menu_h / 2 - yc).unwrap_or(0);
+        popover.set_offset(0, dy);
+        popover.popup();
     }
-}
 
-fn menu_separator() -> Separator {
-    Separator::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["mui-separator"])
-        .margin_top(5)
-        .margin_bottom(5)
-        .margin_start(8)
-        .margin_end(8)
-        .build()
-}
+    /// Del borde del menú al texto de las opciones: relleno del cuerpo, de la fila, la `✓` y,
+    /// si hay, el icono.
+    fn text_inset(&self) -> i32 {
+        let icon = if self.icons { ICON_SIZE + ROW_SPACING } else { 0 };
+        bubble::BODY_PADDING as i32 + ROW_PAD_X + CHECK_WIDTH + ROW_SPACING + icon
+    }
 
-fn make_menu_row(label: &str, check: Option<&str>) -> Button {
-    let chk = Label::builder()
-        .label(check.unwrap_or(""))
-        .width_request(14)
-        .xalign(0.5)
-        .build();
-    let txt = Label::builder()
-        .label(label)
-        .xalign(0.0)
-        .hexpand(true)
-        .build();
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .hexpand(true)
-        .build();
-    row.append(&chk);
-    row.append(&txt);
-
-    let btn = Button::builder()
-        .child(&row)
-        .has_frame(false)
-        .hexpand(true)
-        .build();
-    button::style(&btn, Look::MenuRow, 8, 3);
-    row.set_halign(Align::Fill);
-    btn
+    fn row(&self, label: &str, icon: Option<&str>, checked: bool) -> Button {
+        let row = GtkBox::builder().orientation(Orientation::Horizontal).spacing(ROW_SPACING).hexpand(true).build();
+        row.append(&Label::builder().label(if checked { "✓" } else { "" }).width_request(CHECK_WIDTH).xalign(0.5).build());
+        if self.icons {
+            let image = Image::builder().pixel_size(ICON_SIZE).build();
+            image.set_icon_name(icon);
+            row.append(&image);
+        }
+        row.append(&Label::builder().label(label).xalign(0.0).hexpand(true).build());
+        let btn = Button::builder().child(&row).has_frame(false).hexpand(true).build();
+        button::style(&btn, Look::MenuRow, ROW_PAD_X, ROW_PAD_Y);
+        row.set_halign(Align::Fill);
+        btn
+    }
 }

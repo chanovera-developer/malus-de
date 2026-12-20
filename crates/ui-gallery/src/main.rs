@@ -2,6 +2,7 @@
 //! oscuro, para revisarlos de un vistazo: valores comunes y controles.
 
 use gtk4::prelude::*;
+use std::rc::Rc;
 use gtk4::{glib, Align, Application, ApplicationWindow, DrawingArea, Label, Orientation};
 use malus_de_ui::modal::Scrim;
 use malus_de_ui::shape::{self, Arrow, Side};
@@ -115,6 +116,28 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
         traffic_lights(Lights::CloseOnly).upcast_ref(),
         traffic_lights(Lights::CloseWithDimmed).upcast_ref(),
     ]));
+
+    // Selectores: normal, con separador, opción oculta y acción al final, con un punto delante
+    // del valor, y desactivado.
+    use malus_de_ui::select::{Select, SelectAction};
+    let plain = Select::new(&["Automático", "Claro", "Oscuro"], 0);
+    let rich = Select::new(&["Usar DHCP", "Manualmente", "Desactivado", "Personalizado"], 3)
+        .with_separator_before(2)
+        .with_hidden(3);
+    rich.set_actions(vec![SelectAction { label: "Agregar configuración…".into(), enabled: true, on_activate: Rc::new(|| {}) }]);
+    let dotted = Select::new(&["Permitir", "Bloquear"], 0);
+    let dot = Label::builder().label("●").valign(Align::Center).build();
+    dot.add_css_class("success");
+    dotted.prepend(&dot);
+    {
+        let dot = dot.clone();
+        dotted.connect_changed(move |i| {
+            dot.set_css_classes(&[if i == 0 { "success" } else { "error" }]);
+        });
+    }
+    let off_select = Select::new(&["Desactivado"], 0);
+    off_select.set_sensitive(false);
+    col.append(&row(&[plain.widget().upcast_ref(), rich.widget().upcast_ref(), dotted.widget().upcast_ref(), off_select.widget().upcast_ref()]));
 
     // Campos.
     let entry = gtk4::Entry::builder().placeholder_text("Campo").width_chars(18).build();

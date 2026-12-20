@@ -12,7 +12,7 @@ use crate::sidebar::Sidebar;
 use gtk4::prelude::*;
 use gtk4::{
     gdk, gio, glib, Align, Application, ApplicationWindow, Box as GtkBox, Button, Entry, Grid,
-    Image, Label, Orientation, Popover, SearchEntry, Stack,
+    Image, Label, Orientation, SearchEntry, Stack,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -161,10 +161,9 @@ fn folder_icon_name(path: &Path) -> &'static str {
     "folder"
 }
 
-/// Botón «Ubicación» con el diseño del selector de Ajustes (`MacSelect`): icono y nombre de
-/// la carpeta actual y un círculo con ⌃⌄; al pasar el cursor, fondo gris redondeado. Mide
-/// 22 px de alto, como los botones del pie.
-fn location_button() -> (Button, Image, Label) {
+/// Botón «Ubicación»: el selector de `malus-de-ui` (`select::trigger`) con el icono y el
+/// nombre de la carpeta actual, a 22 px de alto como los botones del pie. Sin `with_icon`, solo el texto (selector de tipo de archivo).
+fn location_button(with_icon: bool) -> (Button, Image, Label) {
     let icon = Image::builder().icon_name("folder").pixel_size(16).build();
     let label = Label::builder()
         .xalign(0.0)
@@ -172,52 +171,11 @@ fn location_button() -> (Button, Image, Label) {
         .ellipsize(gtk4::pango::EllipsizeMode::Middle)
         .css_classes(["branches-fc-location-value"])
         .build();
-    let chevrons = gtk4::DrawingArea::new();
-    chevrons.set_content_width(18);
-    chevrons.set_content_height(18);
-    chevrons.set_valign(Align::Center);
-    chevrons.set_draw_func(|area, cr, w, h| {
-        let (w, h) = (w as f64, h as f64);
-        let dark = libadwaita::StyleManager::default().is_dark();
-        let fg = area.color();
-        // Con el cursor encima el fondo lo pone el botón y el círculo desaparece.
-        let hovered = area.ancestor(Button::static_type()).is_some_and(|b| {
-            b.is_sensitive() && b.state_flags().contains(gtk4::StateFlags::PRELIGHT)
-        });
-        if !hovered {
-            cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.06);
-            }
-            let _ = cr.fill();
-        }
-        cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.85);
-        cr.set_line_width(1.5);
-        cr.set_line_cap(gtk4::cairo::LineCap::Round);
-        cr.set_line_join(gtk4::cairo::LineJoin::Round);
-        let (cx, cy) = (w / 2.0, h / 2.0);
-        cr.move_to(cx - 3.0, cy - 1.75);
-        cr.line_to(cx, cy - 4.5);
-        cr.line_to(cx + 3.0, cy - 1.75);
-        cr.move_to(cx - 3.0, cy + 1.75);
-        cr.line_to(cx, cy + 4.5);
-        cr.line_to(cx + 3.0, cy + 1.75);
-        let _ = cr.stroke();
-    });
-    let content = GtkBox::new(Orientation::Horizontal, 6);
-    content.append(&icon);
-    content.append(&label);
-    content.append(&chevrons);
-    let button = Button::builder()
-        .child(&content)
-        .has_frame(false)
-        .css_classes(["branches-fc-location"])
-        .valign(Align::Center)
-        .build();
-    let chev = chevrons.clone();
-    button.connect_state_flags_changed(move |_, _| chev.queue_draw());
+    let button = malus_de_ui::select::trigger(
+        with_icon.then(|| icon.upcast_ref()),
+        &label,
+        malus_de_ui::select::Size::Small,
+    );
     (button, icon, label)
 }
 
@@ -891,9 +849,8 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         let lead = GtkBox::builder().hexpand(true).build();
         let trail = GtkBox::builder().hexpand(true).build();
         // En la barra van en cápsulas de cristal como [< >] y las vistas.
-        let (loc_btn, loc_icon, loc_label) = location_button();
+        let (loc_btn, loc_icon, loc_label) = location_button(true);
         loc_btn.set_width_request(220);
-        loc_btn.add_css_class("branches-fc-location-toolbar");
         let loc_pill = crate::glass_pill::GlassPill::new_box();
         loc_pill.add_css_class("branches-nav-group");
         loc_pill.append(&loc_btn);
@@ -982,8 +939,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     // Tipo de archivo: el selector de Ajustes a 22 px, como los botones del pie (no un
     // `DropDown` de GTK, que medía el doble).
     let filter_select = if opts.filters.len() > 1 {
-        let (btn, icon, label) = location_button();
-        icon.set_visible(false);
+        let (btn, _, label) = location_button(false);
         btn.set_width_request(170);
         btn.set_tooltip_text(Some(if es { "Tipo de archivo" } else { "File type" }));
         footer.append(&btn);
@@ -1107,7 +1063,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
             .xalign(1.0)
             .css_classes(["branches-fc-compact-label"])
             .build();
-        let (loc_btn, loc_icon, loc_label) = location_button();
+        let (loc_btn, loc_icon, loc_label) = location_button(true);
         loc_btn.set_hexpand(true);
         let expand = disclosure_button(true);
         grid.attach(&loc_lbl, 0, 1, 1, 1);
@@ -1692,64 +1648,16 @@ impl FileChooser {
         };
         let es = malus_de_common::is_spanish_locale();
         let current = self.pane.current_path();
-        let menu = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(0)
-            .css_classes(["branches-fc-location-menu"])
-            .build();
-        let popover = Popover::builder()
-            .has_arrow(false)
-            .autohide(true)
-            .position(gtk4::PositionType::Right)
-            .css_classes(["malus-popover-menu"])
-            .child(&menu)
-            .build();
-        let mut current_row: Option<gtk4::Widget> = None;
-        let mut add_row = |path: PathBuf, checked: bool| {
-            let row = GtkBox::new(Orientation::Horizontal, 6);
-            row.append(
-                &Label::builder()
-                    .label(if checked { "✓" } else { "" })
-                    .width_request(14)
-                    .xalign(0.5)
-                    .build(),
-            );
-            row.append(&Image::builder().icon_name(folder_icon_name(&path)).pixel_size(16).build());
-            row.append(
-                &Label::builder()
-                    .label(folder_display_name(&path))
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .build(),
-            );
-            let btn = Button::builder()
-                .child(&row)
-                .has_frame(false)
-                .css_classes(["popover-menu-item", "branches-fc-location-item"])
-                .build();
-            crate::app_window::attach_squircle_menu_hover(&btn);
+        let menu = malus_de_ui::select::Menu::new(true);
+        menu.set_min_width(220);
+        let add_row = |path: PathBuf, checked: bool| {
             let w = self.self_weak();
-            let pop = popover.downgrade();
-            btn.connect_clicked(move |_| {
-                if let Some(p) = pop.upgrade() {
-                    p.popdown();
-                }
+            let name = folder_display_name(&path);
+            menu.append_option(&name, Some(folder_icon_name(&path)), checked, move || {
                 if let Some(fc) = w.upgrade() {
                     fc.pane.navigate_to(path.clone());
                 }
             });
-            if checked {
-                current_row = Some(btn.clone().upcast());
-            }
-            menu.append(&btn);
-        };
-        let separator = || GtkBox::builder().css_classes(["branches-fc-location-separator"]).build();
-        let header = |text: &str| {
-            Label::builder()
-                .label(text)
-                .xalign(0.0)
-                .css_classes(["branches-fc-location-header"])
-                .build()
         };
 
         let ancestors: Vec<PathBuf> = current.ancestors().map(Path::to_path_buf).collect();
@@ -1773,8 +1681,8 @@ impl FileChooser {
                     }
                 }
             }
-            menu.append(&separator());
-            menu.append(&header(if es { "Favoritos" } else { "Favorites" }));
+            menu.append_separator();
+            menu.append_heading(if es { "Favoritos" } else { "Favorites" });
             for dir in favorites {
                 add_row(dir, false);
             }
@@ -1784,136 +1692,37 @@ impl FileChooser {
             .filter(|p| *p != current)
             .collect();
         if !recents.is_empty() {
-            menu.append(&separator());
-            menu.append(&header(if es { "Lugares recientes" } else { "Recent Places" }));
+            menu.append_separator();
+            menu.append_heading(if es { "Lugares recientes" } else { "Recent Places" });
             for dir in recents {
                 add_row(dir, false);
             }
         }
-
-        popover.set_parent(anchor);
-        popover.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
-
-        // Como el `MacSelect` de Ajustes: el texto del menú queda alineado con el del botón
-        // y la carpeta actual sobre el botón (el menú se centra en él y se desplaza).
-        let bh = anchor.height().max(1);
-        let (_, menu_h, _, _) = menu.measure(Orientation::Vertical, -1);
-        let mut y_sel = None;
-        let mut y = 0;
-        let mut child = menu.first_child();
-        while let Some(c) = child {
-            let (_, h, _, _) = c.measure(Orientation::Vertical, -1);
-            if current_row.as_ref() == Some(&c) {
-                y_sel = Some(y + h / 2);
-            }
-            y += h;
-            child = c.next_sibling();
-        }
-        let text_x = value
-            .compute_point(anchor, &gtk4::graphene::Point::new(0.0, 0.0))
-            .map(|p| p.x() as i32)
-            .unwrap_or(0);
-        // Relleno del menú (4) + margen del contenido de la fila (8) + ✓ + separación +
-        // icono + separación.
-        let text_inset = 4 + 8 + 14 + 6 + 16 + 6;
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(text_x - text_inset - 1, bh / 2, 1, 1)));
-        let dy = y_sel.map(|ys| menu_h / 2 - ys).unwrap_or(0);
-        popover.set_offset(0, dy);
-        popover.popup();
+        menu.popup(anchor, value);
     }
 
-    /// Menú del selector de tipo de archivo: los filtros de la app con ✓ en el activo, abierto
-    /// con la opción elegida sobre el botón (como el `MacSelect` de Ajustes).
+    /// Menú del selector de tipo de archivo: los filtros de la app con ✓ en el activo.
     fn show_filter_menu(&self, anchor: &Button, value: &Label) {
         let active = self
             .active_filter
             .borrow()
             .clone()
             .or_else(|| self.opts.filters.first().cloned());
-        let menu = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(0)
-            .css_classes(["branches-fc-location-menu"])
-            .build();
-        let popover = Popover::builder()
-            .has_arrow(false)
-            .autohide(true)
-            .position(gtk4::PositionType::Right)
-            .css_classes(["malus-popover-menu"])
-            .child(&menu)
-            .build();
-        let mut current_row: Option<gtk4::Widget> = None;
+        let menu = malus_de_ui::select::Menu::new(false);
         for filter in self.opts.filters.iter().cloned() {
             let checked = active.as_ref() == Some(&filter);
-            let row = GtkBox::new(Orientation::Horizontal, 6);
-            row.append(
-                &Label::builder()
-                    .label(if checked { "✓" } else { "" })
-                    .width_request(14)
-                    .xalign(0.5)
-                    .build(),
-            );
-            row.append(
-                &Label::builder()
-                    .label(&filter.0)
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .build(),
-            );
-            let btn = Button::builder()
-                .child(&row)
-                .has_frame(false)
-                .css_classes(["popover-menu-item", "branches-fc-location-item"])
-                .build();
-            crate::app_window::attach_squircle_menu_hover(&btn);
             let w = self.self_weak();
-            let pop = popover.downgrade();
             let value = value.clone();
-            btn.connect_clicked(move |_| {
-                if let Some(p) = pop.upgrade() {
-                    p.popdown();
-                }
+            let name = filter.0.clone();
+            menu.append_option(&name, None, checked, move || {
                 if let Some(fc) = w.upgrade() {
                     value.set_label(&filter.0);
                     *fc.active_filter.borrow_mut() = Some(filter.clone());
                     fc.apply_filter();
                 }
             });
-            if checked {
-                current_row = Some(btn.clone().upcast());
-            }
-            menu.append(&btn);
         }
-        popover.set_parent(anchor);
-        popover.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
-        let bh = anchor.height().max(1);
-        let (_, menu_h, _, _) = menu.measure(Orientation::Vertical, -1);
-        let mut y_sel = None;
-        let mut y = 0;
-        let mut child = menu.first_child();
-        while let Some(c) = child {
-            let (_, h, _, _) = c.measure(Orientation::Vertical, -1);
-            if current_row.as_ref() == Some(&c) {
-                y_sel = Some(y + h / 2);
-            }
-            y += h;
-            child = c.next_sibling();
-        }
-        let text_x = value
-            .compute_point(anchor, &gtk4::graphene::Point::new(0.0, 0.0))
-            .map(|p| p.x() as i32)
-            .unwrap_or(0);
-        // Relleno del menú (4) + margen de la fila (8) + ✓ + separación.
-        let text_inset = 4 + 8 + 14 + 6;
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(text_x - text_inset - 1, bh / 2, 1, 1)));
-        popover.set_offset(0, y_sel.map(|ys| menu_h / 2 - ys).unwrap_or(0));
-        popover.popup();
+        menu.popup(anchor, value);
     }
 
     fn on_selection_changed(&self) {

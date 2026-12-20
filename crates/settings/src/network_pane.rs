@@ -1,3 +1,4 @@
+use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -15,7 +16,7 @@ use std::rc::Rc;
 use crate::wifi_pane::{
     build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button,
     details_card, details_control_row, make_popover_menu_row, make_squircle_badge, make_squircle_button, make_squircle_colored_badge,
-    wrap_squircle_card, MacSelect, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
+    wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
 };
 
 const FIREWALL_BADGE_TOP: (f64, f64, f64) = (0.988, 0.584, 0.129);
@@ -2005,7 +2006,7 @@ fn show_firewall_options_dialog(
 }
 
 /// Selector «Permitir/Bloquear las conexiones entrantes» de una regla: el pop-up de macOS
-/// (`MacSelect`) con el punto verde o rojo delante del valor.
+/// (`Select`) con el punto verde o rojo delante del valor.
 fn build_rule_action_select<F: Fn(FirewallAppAction) + 'static>(
     action: FirewallAppAction,
     on_select: F,
@@ -2014,7 +2015,7 @@ fn build_rule_action_select<F: Fn(FirewallAppAction) + 'static>(
         FirewallAppAction::Allow => "net-dot-green",
         FirewallAppAction::Block => "net-dot-red",
     };
-    let select = MacSelect::new(
+    let select = Select::new(
         &[t("settings_network.fw_rule_allow"), t("settings_network.fw_rule_block")],
         match action {
             FirewallAppAction::Allow => 0,
@@ -2026,9 +2027,7 @@ fn build_rule_action_select<F: Fn(FirewallAppAction) + 'static>(
         .css_classes(["fw-rule-dot", dot_class(action)])
         .valign(Align::Center)
         .build();
-    if let Some(content) = select.widget.child().and_downcast::<GtkBox>() {
-        content.prepend(&dot);
-    }
+    select.prepend(&dot);
     select.connect_changed(move |sel| {
         let new_action =
             if sel == 0 { FirewallAppAction::Allow } else { FirewallAppAction::Block };
@@ -2037,7 +2036,7 @@ fn build_rule_action_select<F: Fn(FirewallAppAction) + 'static>(
         dot.add_css_class(dot_class(new_action));
         on_select(new_action);
     });
-    select.widget.clone()
+    select.widget().clone()
 }
 
 /// Zona cuyos servicios de serie cuentan como «software integrado»: la activa o, si está en

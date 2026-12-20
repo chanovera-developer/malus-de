@@ -8,6 +8,7 @@
 //!   autentica con certificado (se elige la CA) y el usuario con su cuenta.
 //! - Las preferencias de sesión y los proxies van a `malus_de_common::vpn_prefs`, como en L2TP.
 
+use malus_de_ui::select::Select;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -25,7 +26,7 @@ use crate::vpn_l2tp::{
 use crate::vpn_pane::{run_nmcli, validate_vpn_field, VpnProtocolKind};
 use crate::wifi_pane::{
     details_card, details_control_row, details_modal_layout, details_page_box,
-    details_section_header, MacSelect,
+    details_section_header,
 };
 
 const KEY_GATEWAY: &str = "IPSec gateway";
@@ -300,7 +301,7 @@ pub(crate) fn show_cisco_dialog(
         field_row(t("settings_vpn.auth_password"), "", &cfg.password, true);
     page.append(&details_card(&[server_row, account_row, password_row]));
 
-    let auth_sel = MacSelect::new(
+    let auth_sel = Select::new(
         &[t("settings_vpn.auth_shared_secret"), t("settings_vpn.auth_certificate")],
         u32::from(cfg.cert_auth),
     );
@@ -312,7 +313,7 @@ pub(crate) fn show_cisco_dialog(
     let auth_section = GtkBox::builder().orientation(Orientation::Vertical).spacing(10).build();
     auth_section.append(&details_section_header(t("settings_vpn.section_authentication"), None));
     auth_section.append(&details_card(&[
-        details_control_row(t("settings_vpn.field_type"), None, auth_sel.widget.upcast_ref()),
+        details_control_row(t("settings_vpn.field_type"), None, auth_sel.widget().upcast_ref()),
         secret_row.clone(),
         cert_row.clone(),
         group_row,

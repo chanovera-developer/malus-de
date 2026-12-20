@@ -1,3 +1,4 @@
+use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::system_proxy::{
     is_pac_url, is_proxy_host, parse_proxy_bypass, proxy_settings_from_gnome, proxy_settings_to_gnome,
@@ -1329,7 +1330,7 @@ fn build_preference_dropdown_row(
     subtitle: &str,
     options: &[&str],
     selected: u32,
-) -> (GtkBox, Rc<MacSelect>) {
+) -> (GtkBox, Rc<Select>) {
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(12)
@@ -1356,11 +1357,11 @@ fn build_preference_dropdown_row(
     text_col.append(&t_lbl);
     text_col.append(&s_lbl);
 
-    let dd = MacSelect::new(options, selected.min(options.len().saturating_sub(1) as u32));
-    dd.widget.set_valign(Align::Start);
+    let dd = Select::new(options, selected.min(options.len().saturating_sub(1) as u32));
+    dd.widget().set_valign(Align::Start);
 
     row.append(&text_col);
-    row.append(&dd.widget);
+    row.append(dd.widget());
     (row, dd)
 }
 
@@ -1999,7 +2000,7 @@ fn show_private_wifi_address_dialog(
     text_col.append(&title_lbl);
     text_col.append(&sub_lbl);
 
-    let mode_dd = MacSelect::new(
+    let mode_dd = Select::new(
         &[
             t("settings_wifi.private_mode_fixed"),
             t("settings_wifi.private_mode_off"),
@@ -2007,9 +2008,9 @@ fn show_private_wifi_address_dialog(
         ],
         0,
     );
-    mode_dd.widget.set_valign(Align::Start);
+    mode_dd.widget().set_valign(Align::Start);
     mode_row.append(&text_col);
-    mode_row.append(&mode_dd.widget);
+    mode_row.append(mode_dd.widget());
 
     let sep = GtkBox::builder()
         .css_classes(["wifi-row-separator"])
@@ -2459,13 +2460,13 @@ fn show_hidden_network_dialog(
         (row, entry)
     };
     let (ssid_row, ssid_entry) = field_row(t("settings_wifi.hidden_network_name"), false);
-    let sec_dd = MacSelect::new(
+    let sec_dd = Select::new(
         &[t("settings_wifi.security_none_open"), t("settings_wifi.security_wpa_personal")],
         1,
     )
     .with_separator_before(1);
     let sec_row =
-        details_control_row(t("settings_wifi.hidden_security"), None, sec_dd.widget.upcast_ref());
+        details_control_row(t("settings_wifi.hidden_security"), None, sec_dd.widget().upcast_ref());
     let (pw_row, pw_entry) = field_row(t("settings_wifi.password_label"), true);
     let show_sw = Switch::builder().active(false).css_classes(["macos-switch"]).build();
     let show_row =
@@ -2921,262 +2922,6 @@ fn details_sidebar_item(
     overlay.add_overlay(&btn);
     overlay.set_measure_overlay(&btn, true);
     (overlay, btn, bg)
-}
-
-/// Entrada de acción de un `MacSelect`.
-#[derive(Clone)]
-pub(crate) struct MacSelectAction {
-    pub label: String,
-    pub enabled: bool,
-    pub on_activate: Rc<dyn Fn()>,
-}
-
-/// Selector emergente estilo macOS (pop-up button): el botón muestra la opción elegida y un
-/// círculo con ⌃⌄; el menú se abre encima con la opción elegida justo sobre el botón y una ✓.
-pub(crate) struct MacSelect {
-    pub widget: Button,
-    value: Label,
-    popover: Popover,
-    items: RefCell<Vec<String>>,
-    /// Entradas de acción al final del menú, tras un separador («Agregar configuración…»).
-    actions: RefCell<Vec<MacSelectAction>>,
-    /// Opciones que solo se muestran como valor actual (no aparecen en el menú).
-    hidden: RefCell<Vec<bool>>,
-    /// Índices delante de los que el menú dibuja un separador.
-    separators_before: RefCell<Vec<usize>>,
-    selected: Cell<u32>,
-    on_changed: RefCell<Vec<Rc<dyn Fn(u32)>>>,
-}
-
-impl MacSelect {
-    pub fn new(items: &[&str], selected: u32) -> Rc<Self> {
-        let value = Label::builder()
-            .label(items.get(selected as usize).copied().unwrap_or(""))
-            .css_classes(["mac-select-value"])
-            .xalign(1.0)
-            .build();
-        let chevrons = DrawingArea::new();
-        chevrons.set_content_width(20);
-        chevrons.set_content_height(20);
-        chevrons.set_valign(Align::Center);
-        chevrons.set_draw_func(|area, cr, w, h| {
-            let (w, h) = (w as f64, h as f64);
-            let dark = libadwaita::StyleManager::default().is_dark();
-            let fg = area.color();
-            // Con el cursor encima el fondo lo pone el botón y el círculo desaparece.
-            let hovered = area
-                .ancestor(Button::static_type())
-                .is_some_and(|b| b.is_sensitive() && b.state_flags().contains(StateFlags::PRELIGHT));
-            if !hovered {
-                cr.arc(w / 2.0, h / 2.0, w.min(h) / 2.0, 0.0, std::f64::consts::TAU);
-                if dark {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-                } else {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.06);
-                }
-                let _ = cr.fill();
-            }
-            cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.85);
-            cr.set_line_width(1.5);
-            cr.set_line_cap(gtk4::cairo::LineCap::Round);
-            cr.set_line_join(gtk4::cairo::LineJoin::Round);
-            let (cx, cy) = (w / 2.0, h / 2.0);
-            cr.move_to(cx - 3.0, cy - 2.0);
-            cr.line_to(cx, cy - 5.0);
-            cr.line_to(cx + 3.0, cy - 2.0);
-            cr.move_to(cx - 3.0, cy + 2.0);
-            cr.line_to(cx, cy + 5.0);
-            cr.line_to(cx + 3.0, cy + 2.0);
-            let _ = cr.stroke();
-        });
-        let content = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(6)
-            .build();
-        content.append(&value);
-        content.append(&chevrons);
-        let widget = Button::builder()
-            .child(&content)
-            .has_frame(false)
-            .valign(Align::Center)
-            .css_classes(["mac-select"])
-            .build();
-        let chev_c = chevrons.clone();
-        widget.connect_state_flags_changed(move |_, _| chev_c.queue_draw());
-        let popover = Popover::builder()
-            .has_arrow(false)
-            .autohide(true)
-            .position(gtk4::PositionType::Right)
-            .css_classes(["wifi-macos-popover", "mac-select-popover", "mac-menu"])
-            .build();
-        popover.set_parent(&widget);
-        let pop_c = popover.clone();
-        widget.connect_destroy(move |_| pop_c.unparent());
-        let select = Rc::new(Self {
-            widget,
-            value,
-            popover,
-            items: RefCell::new(items.iter().map(|s| s.to_string()).collect()),
-            actions: RefCell::new(Vec::new()),
-            hidden: RefCell::new(vec![false; items.len()]),
-            separators_before: RefCell::new(Vec::new()),
-            selected: Cell::new(selected),
-            on_changed: RefCell::new(Vec::new()),
-        });
-        // El botón mantiene vivo su selector (quien lo crea puede no guardar el `Rc`); el ciclo
-        // se rompe al destruir el botón.
-        let holder: Rc<RefCell<Option<Rc<MacSelect>>>> = Rc::new(RefCell::new(Some(select.clone())));
-        let holder_click = holder.clone();
-        select.widget.connect_clicked(move |_| {
-            let s = holder_click.borrow().clone();
-            if let Some(s) = s {
-                s.open_menu();
-            }
-        });
-        select.widget.connect_destroy(move |_| {
-            holder.borrow_mut().take();
-        });
-        select
-    }
-
-    /// Oculta del menú la opción `index` (sigue pudiendo mostrarse como valor actual).
-    pub fn with_hidden(self: Rc<Self>, index: usize) -> Rc<Self> {
-        if let Some(h) = self.hidden.borrow_mut().get_mut(index) {
-            *h = true;
-        }
-        self
-    }
-
-    /// Dibuja un separador en el menú antes de la opción `index`.
-    pub fn with_separator_before(self: Rc<Self>, index: usize) -> Rc<Self> {
-        self.separators_before.borrow_mut().push(index);
-        self
-    }
-
-    pub fn selected(&self) -> u32 {
-        self.selected.get()
-    }
-
-    /// Sustituye las opciones y elige `selected` sin avisar a `connect_changed`.
-    pub fn set_items(&self, items: Vec<String>, selected: u32) {
-        let selected = selected.min(items.len().saturating_sub(1) as u32);
-        self.value.set_label(items.get(selected as usize).map(String::as_str).unwrap_or(""));
-        *self.hidden.borrow_mut() = vec![false; items.len()];
-        *self.items.borrow_mut() = items;
-        self.selected.set(selected);
-    }
-
-    /// Entradas de acción del final del menú (no cambian la opción elegida).
-    pub fn set_actions(&self, actions: Vec<MacSelectAction>) {
-        *self.actions.borrow_mut() = actions;
-    }
-
-    pub fn set_selected(&self, index: u32) {
-        let Some(label) = self.items.borrow().get(index as usize).cloned() else {
-            return;
-        };
-        self.value.set_label(&label);
-        let changed = self.selected.replace(index) != index;
-        if changed {
-            let cbs: Vec<_> = self.on_changed.borrow().clone();
-            for cb in cbs {
-                cb(index);
-            }
-        }
-    }
-
-    pub fn connect_changed(&self, f: impl Fn(u32) + 'static) {
-        self.on_changed.borrow_mut().push(Rc::new(f));
-    }
-
-    pub fn set_sensitive(&self, sensitive: bool) {
-        self.widget.set_sensitive(sensitive);
-    }
-
-    fn open_menu(self: &Rc<Self>) {
-        let menu = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(0)
-            .css_classes(["mac-select-menu"])
-            .build();
-        let current = self.selected.get() as usize;
-        let mut selected_row: Option<gtk4::Widget> = None;
-        let items = self.items.borrow().clone();
-        for (i, item) in items.iter().enumerate() {
-            if self.hidden.borrow()[i] {
-                continue;
-            }
-            if self.separators_before.borrow().contains(&i) {
-                menu.append(&GtkBox::builder().css_classes(["mac-select-separator"]).build());
-            }
-            let (row, btn) = make_popover_action_row(item, true, (i == current).then_some("✓"));
-            btn.add_css_class("mac-select-item");
-            let weak = Rc::downgrade(self);
-            btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.popover.popdown();
-                    s.set_selected(i as u32);
-                }
-            });
-            if i == current {
-                selected_row = Some(row.clone().upcast());
-            }
-            menu.append(&row);
-        }
-        let actions: Vec<_> = self.actions.borrow().clone();
-        if !actions.is_empty() {
-            menu.append(&GtkBox::builder().css_classes(["mac-select-separator"]).build());
-        }
-        for action in actions {
-            let (row, btn) = make_popover_action_row(&action.label, true, None);
-            btn.add_css_class("mac-select-item");
-            btn.set_sensitive(action.enabled);
-            let weak = Rc::downgrade(self);
-            let cb = action.on_activate.clone();
-            btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.popover.popdown();
-                }
-                // Tras cerrar el menú: la acción puede abrir otro modal.
-                let cb = cb.clone();
-                glib::idle_add_local_once(move || cb());
-            });
-            menu.append(&row);
-        }
-        self.popover.set_child(Some(&menu));
-
-        // Como en macOS: el texto del menú queda alineado con el del botón y la opción elegida
-        // queda sobre el botón (el menú se centra verticalmente en el botón y se desplaza).
-        let bh = self.widget.height().max(1);
-        let (_, menu_h, _, _) = menu.measure(Orientation::Vertical, -1);
-        let mut y_sel = None;
-        let mut y = 0;
-        let mut child = menu.first_child();
-        while let Some(c) = child {
-            let (_, h, _, _) = c.measure(Orientation::Vertical, -1);
-            if selected_row.as_ref() == Some(&c) {
-                y_sel = Some(y + h / 2);
-            }
-            y += h;
-            child = c.next_sibling();
-        }
-        let text_x = self
-            .value
-            .compute_point(&self.widget, &gtk4::graphene::Point::new(0.0, 0.0))
-            .map(|p| p.x() as i32)
-            .unwrap_or(0);
-        // Relleno del menú (`.mac-menu`) + relleno de la fila + columna de la ✓ + separación.
-        let text_inset = 5 + 8 + 14 + 6;
-        self.popover.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(
-            text_x - text_inset - 1,
-            bh / 2,
-            1,
-            1,
-        )));
-        let dy = y_sel.map(|ys| menu_h / 2 - ys).unwrap_or(0);
-        self.popover.set_offset(0, dy);
-        self.popover.popup();
-    }
 }
 
 /// Lista editable estilo macOS (Servidores DNS, Dominios de búsqueda): filas con separadores y
@@ -4192,20 +3937,20 @@ fn mtu_selection(mtu: u32) -> (bool, bool) {
 /// Página Hardware del modal de Detalles: dirección MAC y MTU.
 struct WifiHardwarePage {
     page: GtkBox,
-    configure: Rc<MacSelect>,
-    mtu: Rc<MacSelect>,
+    configure: Rc<Select>,
+    mtu: Rc<Select>,
     custom: Entry,
 }
 
 impl WifiHardwarePage {
     fn new(mac: &str) -> Rc<Self> {
         let page = details_page_box();
-        let configure = MacSelect::new(
+        let configure = Select::new(
             &[t("settings_wifi.config_automatic"), t("settings_wifi.config_manual")],
             0,
         );
         let standard = tf("settings_wifi.mtu_standard", &[("mtu", &MTU_STANDARD.to_string())]);
-        let mtu = MacSelect::new(&[&standard, t("settings_wifi.mtu_custom")], 0);
+        let mtu = Select::new(&[&standard, t("settings_wifi.mtu_custom")], 0);
         let range = format!("{}–{}", MTU_CUSTOM_RANGE.start(), MTU_CUSTOM_RANGE.end());
         let (custom_row, custom) =
             details_entry_row(t("settings_wifi.mtu_custom_value"), &range, false);
@@ -4213,8 +3958,8 @@ impl WifiHardwarePage {
         custom.set_max_length(4);
         page.append(&details_card(&[
             details_value_row(t("settings_wifi.hw_mac_address"), mac).0,
-            details_control_row(t("settings_wifi.hw_configure"), None, configure.widget.upcast_ref()),
-            details_control_row(t("settings_wifi.field_mtu"), None, mtu.widget.upcast_ref()),
+            details_control_row(t("settings_wifi.hw_configure"), None, configure.widget().upcast_ref()),
+            details_control_row(t("settings_wifi.field_mtu"), None, mtu.widget().upcast_ref()),
             custom_row.clone(),
         ]));
         let this = Rc::new(Self { page, configure, mtu, custom });
@@ -4313,13 +4058,13 @@ impl DetailsEditableRow {
 /// Página TCP/IP del modal de Detalles (configuración IPv4/IPv6 del perfil de NetworkManager).
 struct WifiTcpIpPage {
     page: GtkBox,
-    v4_mode: Rc<MacSelect>,
+    v4_mode: Rc<Select>,
     v4_ip: DetailsEditableRow,
     v4_mask: DetailsEditableRow,
     v4_router: DetailsEditableRow,
     dhcp_card: Overlay,
     client_id: Entry,
-    v6_mode: Rc<MacSelect>,
+    v6_mode: Rc<Select>,
     v6_router: DetailsEditableRow,
     v6_addr: DetailsEditableRow,
     v6_prefix: DetailsEditableRow,
@@ -4407,7 +4152,7 @@ fn build_tcpip_page(
     } else {
         (String::new(), None)
     };
-    let v4_mode = MacSelect::new(
+    let v4_mode = Select::new(
         &[
             t("settings_wifi.config_use_dhcp"),
             t("settings_wifi.config_dhcp_manual_address"),
@@ -4428,7 +4173,7 @@ fn build_tcpip_page(
         if connected { &d.ip4_gateway } else { "" },
     );
     page.append(&details_card(&[
-        details_control_row(t("settings_wifi.configure_ipv4"), None, v4_mode.widget.upcast_ref()),
+        details_control_row(t("settings_wifi.configure_ipv4"), None, v4_mode.widget().upcast_ref()),
         v4_ip.row.clone(),
         v4_mask.row.clone(),
         v4_router.row.clone(),
@@ -4474,7 +4219,7 @@ fn build_tcpip_page(
     }
 
     // IPv6
-    let v6_mode = MacSelect::new(
+    let v6_mode = Select::new(
         &[
             t("settings_wifi.config_automatic"),
             t("settings_wifi.config_manual"),
@@ -4492,7 +4237,7 @@ fn build_tcpip_page(
     let v6_addr = DetailsEditableRow::new(t("settings_wifi.field_ipv6_address"), "");
     let v6_prefix = DetailsEditableRow::new(t("settings_wifi.field_prefix_length"), "");
     page.append(&details_card(&[
-        details_control_row(t("settings_wifi.configure_ipv6"), None, v6_mode.widget.upcast_ref()),
+        details_control_row(t("settings_wifi.configure_ipv6"), None, v6_mode.widget().upcast_ref()),
         v6_router.row.clone(),
         v6_addr.row.clone(),
         v6_prefix.row.clone(),
@@ -4907,7 +4652,7 @@ fn show_network_details_dialog(
         )]));
     }
 
-    let mode_dd = MacSelect::new(
+    let mode_dd = Select::new(
         &[
             t("settings_wifi.private_mode_fixed"),
             t("settings_wifi.private_mode_off"),
@@ -4926,7 +4671,7 @@ fn show_network_details_dialog(
             details_control_row(
                 t("settings_wifi.private_address_title"),
                 Some(t("settings_wifi.private_address_sub")),
-                mode_dd.widget.upcast_ref(),
+                mode_dd.widget().upcast_ref(),
             ),
             mac_row,
         ]));

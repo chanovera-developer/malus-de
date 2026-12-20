@@ -2115,41 +2115,7 @@ entry.wifi-details-entry.error {
     background-color: alpha(currentColor, 0.035);
 }
 
-/* Selector emergente estilo macOS (MacSelect): texto + círculo ⌃⌄, menú compacto con ✓. */
-button.mac-select,
-button.mac-select:hover,
-button.mac-select:active,
-button.mac-select:focus,
-button.mac-select:focus-visible {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    outline: none;
-    min-height: 0px;
-    padding: 2px 4px 2px 12px;
-    border-radius: 7px;
-}
-
-/* Como en macOS Tahoe: al pasar el cursor el botón entero toma un fondo gris redondeado. */
-button.mac-select:hover:not(:disabled) {
-    background-color: alpha(@window_fg_color, 0.08);
-}
-
-button.mac-select:disabled {
-    opacity: 0.5;
-}
-
-.mac-select-value {
-    font-size: 13px;
-    font-weight: 400;
-    color: @window_fg_color;
-}
-
-.mac-select-menu {
-    margin: 0px;
-}
-
-/* Menús emergentes estilo macOS («⋯» y MacSelect): del borde a la primera y la última opción
+/* Menús emergentes estilo macOS («⋯»): del borde a la primera y la última opción
    hay el mismo espacio que entre el texto y una línea de separación (5 px), en cualquier
    ventana. El selector con «window» gana a la regla general de la ventana de Ajustes. */
 window popover.wifi-macos-popover.mac-menu > contents,
@@ -2157,14 +2123,14 @@ popover.wifi-macos-popover.mac-menu > contents {
     padding: 5px;
 }
 
-button.wifi-menu-action-btn.mac-select-item {
+button.wifi-menu-action-btn.mac-menu-item {
     /* 18 + 2 + 2 = 22 px por opción, como los menús de macOS. */
     min-height: 18px;
     padding: 2px 8px;
     font-size: 13px;
 }
 
-.mac-select-separator {
+.mac-menu-separator {
     min-height: 1px;
     margin: 5px 8px;
     background-color: alpha(@window_fg_color, 0.12);

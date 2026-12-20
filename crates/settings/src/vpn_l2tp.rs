@@ -7,6 +7,7 @@
 //!   los proxies) va a `malus_de_common::vpn_prefs`; la barra superior aplica los proxies
 //!   mientras la VPN está conectada y `malus-de-ctl vpn session-end` la desconecta al salir.
 
+use malus_de_ui::select::{Select, SelectAction};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -27,7 +28,7 @@ use crate::wifi_pane::{
     details_card, details_control_row, details_modal_layout, details_page_box,
     details_section_header, details_value_row, ipv4_mask_to_prefix, ipv4_prefix_to_mask,
     is_ip_address, is_search_domain, make_squircle_badge, make_squircle_button,
-    DetailsEditableList, MacSelect, MacSelectAction, WifiProxyPage, WIFI_BADGE_SQUIRCLE_RADIUS,
+    DetailsEditableList, WifiProxyPage, WIFI_BADGE_SQUIRCLE_RADIUS,
     WIFI_DETAILS_WIDTH,
 };
 
@@ -959,20 +960,20 @@ pub(crate) fn show_l2tp_dialog(
     let config_names: Vec<String> =
         sets.borrow().iter().enumerate().map(|(i, s)| config_display_name(i, s)).collect();
     let config_names_ref: Vec<&str> = config_names.iter().map(String::as_str).collect();
-    let config_sel = MacSelect::new(&config_names_ref, active as u32);
+    let config_sel = Select::new(&config_names_ref, active as u32);
     let (server_row, server_entry) =
         field_row(t("settings_vpn.field_server_address"), required, &current_set.conf.gateway, false);
     let (account_row, account_entry) =
         field_row(t("settings_vpn.field_account_name"), required, &current_set.conf.user, false);
     page.append(&details_card(&[
-        details_control_row(t("settings_vpn.field_configuration"), None, config_sel.widget.upcast_ref()),
+        details_control_row(t("settings_vpn.field_configuration"), None, config_sel.widget().upcast_ref()),
         server_row,
         account_row,
     ]));
 
     let auth_labels: Vec<&str> = UserAuth::ALL.iter().map(|a| a.label()).collect();
     let user_auth =
-        MacSelect::new(&auth_labels, UserAuth::from_id(&current_set.conf.user_auth).index());
+        Select::new(&auth_labels, UserAuth::from_id(&current_set.conf.user_auth).index());
     let (password_row, password_entry) =
         field_row(t("settings_vpn.auth_password"), "", &current_set.password, true);
     let user_cert = Rc::new(RefCell::new(current_set.conf.user_cert.clone()));
@@ -981,13 +982,13 @@ pub(crate) fn show_l2tp_dialog(
         details_control_row(
             t("settings_vpn.field_user_authentication"),
             None,
-            user_auth.widget.upcast_ref(),
+            user_auth.widget().upcast_ref(),
         ),
         password_row.clone(),
         user_cert_row.clone(),
     ]));
 
-    let machine_auth = MacSelect::new(
+    let machine_auth = Select::new(
         &[t("settings_vpn.auth_shared_secret"), t("settings_vpn.auth_certificate")],
         u32::from(current_set.conf.machine_auth == "certificate"),
     );
@@ -1000,7 +1001,7 @@ pub(crate) fn show_l2tp_dialog(
         details_control_row(
             t("settings_vpn.field_machine_authentication"),
             None,
-            machine_auth.widget.upcast_ref(),
+            machine_auth.widget().upcast_ref(),
         ),
         psk_row.clone(),
         machine_cert_row.clone(),
@@ -1230,17 +1231,17 @@ pub(crate) fn show_l2tp_dialog(
                 })
             };
             sel.set_actions(vec![
-                MacSelectAction {
+                SelectAction {
                     label: t("settings_vpn.config_add").to_string(),
                     enabled: true,
                     on_activate: add,
                 },
-                MacSelectAction {
+                SelectAction {
                     label: tf("settings_vpn.config_rename", &[("name", &current_name)]),
                     enabled: is_custom,
                     on_activate: rename,
                 },
-                MacSelectAction {
+                SelectAction {
                     label: tf("settings_vpn.config_delete", &[("name", &current_name)]),
                     enabled: is_custom,
                     on_activate: delete,
@@ -1289,7 +1290,7 @@ pub(crate) fn show_l2tp_dialog(
 
     // ---------- TCP/IP ----------
     let tcp_page = details_page_box();
-    let ipv4_sel = MacSelect::new(
+    let ipv4_sel = Select::new(
         &[t("settings_vpn.config_use_ppp"), t("settings_wifi.config_manual")],
         u32::from(cfg.ipv4_manual),
     );
@@ -1307,7 +1308,7 @@ pub(crate) fn show_l2tp_dialog(
     );
     let (router4_row, router4_entry) = field_row(t("settings_wifi.field_router"), "", &v4_router, false);
     tcp_page.append(&details_card(&[
-        details_control_row(t("settings_wifi.configure_ipv4"), None, ipv4_sel.widget.upcast_ref()),
+        details_control_row(t("settings_wifi.configure_ipv4"), None, ipv4_sel.widget().upcast_ref()),
         ip4_row,
         mask_row,
         router4_row,
@@ -1327,7 +1328,7 @@ pub(crate) fn show_l2tp_dialog(
     ipv4_sel.connect_changed(move |_| sync_v4());
 
     let ipv6_methods = ["auto", "link-local", "disabled"];
-    let ipv6_sel = MacSelect::new(
+    let ipv6_sel = Select::new(
         &[
             t("settings_wifi.config_automatic"),
             t("settings_wifi.config_link_local"),
@@ -1336,7 +1337,7 @@ pub(crate) fn show_l2tp_dialog(
         ipv6_methods.iter().position(|m| *m == cfg.ipv6_method).unwrap_or(0) as u32,
     );
     tcp_page.append(&details_card(&[
-        details_control_row(t("settings_wifi.configure_ipv6"), None, ipv6_sel.widget.upcast_ref()),
+        details_control_row(t("settings_wifi.configure_ipv6"), None, ipv6_sel.widget().upcast_ref()),
         details_value_row(t("settings_wifi.field_ipv6_address"), &active_ip.ipv6_address).0,
         details_value_row(
             t("settings_wifi.field_prefix_length"),
