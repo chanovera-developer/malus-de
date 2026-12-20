@@ -980,6 +980,9 @@ pub fn run_winit() -> Result<()> {
                     if !pointer.is_grabbed() {
                         state.snap_preview = None;
                     }
+                    if is_pressed {
+                        state.rearm_popup_pointer_grab(btn_serial);
+                    }
                     pointer.frame(&mut state);
                 }
                 InputEvent::PointerAxis { event } => {

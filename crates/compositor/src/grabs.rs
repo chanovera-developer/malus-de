@@ -1100,3 +1100,139 @@ mod tests {
         assert!(!is_in_traffic_light_resize_exclusion(20.0, 19.0, 800.0, true));
     }
 }
+
+/// `PopupPointerGrab` de Smithay que se puede volver a armar con el serial de cada pulsación
+/// dentro del popup.
+///
+/// Smithay solo acepta `wl_data_device.start_drag` si su serial es el del grab de puntero activo.
+/// Con un popup abierto ese grab lleva el serial del clic que lo abrió, no el de la pulsación
+/// con la que el cliente empieza a arrastrar, así que el arrastre se rechazaba sin aviso (p. ej.
+/// sacar un elemento del menú del portapapeles de la barra). Al pulsar dentro del popup el grab
+/// se reinstala con el serial de esa pulsación (`MalusState::rearm_popup_pointer_grab`); mientras
+/// tanto `unset` no hace nada para no soltar el grab de teclado del popup.
+pub struct RearmablePopupPointerGrab {
+    inner: smithay::desktop::PopupPointerGrab<MalusState>,
+}
+
+impl RearmablePopupPointerGrab {
+    pub fn new(popup_grab: &smithay::desktop::PopupGrab<MalusState>) -> Self {
+        Self { inner: smithay::desktop::PopupPointerGrab::new(popup_grab) }
+    }
+}
+
+impl PointerGrab<MalusState> for RearmablePopupPointerGrab {
+    fn motion(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        focus: Option<(smithay::reexports::wayland_server::protocol::wl_surface::WlSurface, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        self.inner.motion(data, handle, focus, event);
+    }
+
+    fn relative_motion(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        focus: Option<(smithay::reexports::wayland_server::protocol::wl_surface::WlSurface, Point<f64, Logical>)>,
+        event: &RelativeMotionEvent,
+    ) {
+        self.inner.relative_motion(data, handle, focus, event);
+    }
+
+    fn button(&mut self, data: &mut MalusState, handle: &mut PointerInnerHandle<'_, MalusState>, event: &ButtonEvent) {
+        self.inner.button(data, handle, event);
+    }
+
+    fn axis(&mut self, data: &mut MalusState, handle: &mut PointerInnerHandle<'_, MalusState>, details: AxisFrame) {
+        self.inner.axis(data, handle, details);
+    }
+
+    fn frame(&mut self, data: &mut MalusState, handle: &mut PointerInnerHandle<'_, MalusState>) {
+        self.inner.frame(data, handle);
+    }
+
+    fn gesture_swipe_begin(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        event: &GestureSwipeBeginEvent,
+    ) {
+        self.inner.gesture_swipe_begin(data, handle, event);
+    }
+
+    fn gesture_swipe_update(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        event: &GestureSwipeUpdateEvent,
+    ) {
+        self.inner.gesture_swipe_update(data, handle, event);
+    }
+
+    fn gesture_swipe_end(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        event: &GestureSwipeEndEvent,
+    ) {
+        self.inner.gesture_swipe_end(data, handle, event);
+    }
+
+    fn gesture_pinch_begin(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        event: &GesturePinchBeginEvent,
+    ) {
+        self.inner.gesture_pinch_begin(data, handle, event);
+    }
+
+    fn gesture_pinch_update(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        event: &GesturePinchUpdateEvent,
+    ) {
+        self.inner.gesture_pinch_update(data, handle, event);
+    }
+
+    fn gesture_pinch_end(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        event: &GesturePinchEndEvent,
+    ) {
+        self.inner.gesture_pinch_end(data, handle, event);
+    }
+
+    fn gesture_hold_begin(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        event: &GestureHoldBeginEvent,
+    ) {
+        self.inner.gesture_hold_begin(data, handle, event);
+    }
+
+    fn gesture_hold_end(
+        &mut self,
+        data: &mut MalusState,
+        handle: &mut PointerInnerHandle<'_, MalusState>,
+        event: &GestureHoldEndEvent,
+    ) {
+        self.inner.gesture_hold_end(data, handle, event);
+    }
+
+    fn start_data(&self) -> &GrabStartData<MalusState> {
+        self.inner.start_data()
+    }
+
+    fn unset(&mut self, data: &mut MalusState) {
+        if data.popup_pointer_rearming {
+            return;
+        }
+        self.inner.unset(data);
+    }
+}

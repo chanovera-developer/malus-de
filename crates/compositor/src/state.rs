@@ -9,7 +9,7 @@ use smithay::{
     delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
     desktop::{
         find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output, PopupGrab,
-        PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, Space,
+        PopupKeyboardGrab, PopupKind, PopupManager, Space,
     },
     input::{Seat, SeatHandler, SeatState},
     output::Output,
@@ -536,6 +536,12 @@ pub struct MalusState {
     pub active_popups: Vec<PopupSurface>,
     /// Grab explícito (`xdg_popup.grab`) activo de un popup de ventana de aplicación.
     pub popup_grab: Option<PopupGrab<MalusState>>,
+    /// Serial con el que está instalado el grab de puntero del popup: el de `xdg_popup.grab` o el
+    /// de la última pulsación dentro del popup (`rearm_popup_pointer_grab`).
+    pub popup_pointer_serial: Option<Serial>,
+    /// Activo mientras se reinstala el grab de puntero del popup, para que el grab saliente no
+    /// suelte el de teclado (`grabs::RearmablePopupPointerGrab::unset`).
+    pub popup_pointer_rearming: bool,
     /// Superficies layer-shell pertenecientes a `malus-top-bar` (cacheadas para consulta O(1) sin bloquear `LayerMap`).
     pub topbar_layer_surfaces: Vec<WlSurface>,
     /// Superficies layer-shell pertenecientes a `malus-dock` (cacheadas para consulta O(1)).
@@ -2265,6 +2271,8 @@ impl MalusState {
             popups: PopupManager::default(),
             active_popups: Vec::new(),
             popup_grab: None,
+            popup_pointer_serial: None,
+            popup_pointer_rearming: false,
             topbar_layer_surfaces: Vec::new(),
             dock_layer_surfaces: Vec::new(),
             topbar_preserved_window: None,
@@ -4733,6 +4741,44 @@ impl MalusState {
         self.popups.cleanup();
     }
 
+    /// Tras entregar una pulsación dentro del popup con grab, reinstala su grab de puntero con el
+    /// serial de esa pulsación. Así `wl_data_device.start_drag`, que el cliente manda con ese
+    /// serial, pasa la comprobación de Smithay y se puede arrastrar desde un menú emergente.
+    pub fn rearm_popup_pointer_grab(&mut self, serial: Serial) {
+        let Some(popup_grab) = self.popup_grab.clone() else {
+            return;
+        };
+        if popup_grab.has_ended() {
+            return;
+        }
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        // Si la pulsación cerró el popup o la tomó otro grab, no hay nada que renovar.
+        let Some(current) = self.popup_pointer_serial else {
+            return;
+        };
+        if current == serial || !pointer.has_grab(current) {
+            return;
+        }
+        let in_popup_client = pointer
+            .current_focus()
+            .zip(popup_grab.current_grab())
+            .is_some_and(|(focus, grabbed)| focus.id().same_client_as(&grabbed.id()));
+        if !in_popup_client {
+            return;
+        }
+        self.popup_pointer_rearming = true;
+        pointer.set_grab(
+            self,
+            crate::grabs::RearmablePopupPointerGrab::new(&popup_grab),
+            serial,
+            smithay::input::pointer::Focus::Keep,
+        );
+        self.popup_pointer_rearming = false;
+        self.popup_pointer_serial = Some(serial);
+    }
+
     /// Libera grabs de popup (cuando el clic ocurre fuera de ellos) o grabs residuales antes de
     /// aplicar el foco a la ventana o superficie objetivo.
     pub fn prepare_pointer_press_grabs(
@@ -5234,7 +5280,9 @@ impl MalusState {
         if let Some(pointer) = self.seat.get_pointer() {
             let previous = grab.previous_serial().unwrap_or(grab.serial());
             if pointer.is_grabbed()
-                && (pointer.has_grab(grab.serial()) || pointer.has_grab(previous))
+                && (pointer.has_grab(grab.serial())
+                    || pointer.has_grab(previous)
+                    || self.popup_pointer_serial.is_some_and(|s| pointer.has_grab(s)))
             {
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 pointer.unset_grab(self, serial, 0);
@@ -11143,10 +11191,11 @@ impl XdgShellHandler for MalusState {
                 if let Some(pointer) = seat.get_pointer() {
                     pointer.set_grab(
                         self,
-                        PopupPointerGrab::new(&popup_grab),
+                        crate::grabs::RearmablePopupPointerGrab::new(&popup_grab),
                         serial,
                         smithay::input::pointer::Focus::Keep,
                     );
+                    self.popup_pointer_serial = Some(serial);
                 }
                 self.popup_grab = Some(popup_grab);
                 tracing::info!(

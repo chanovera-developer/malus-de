@@ -3128,6 +3128,9 @@ pub fn run_drm() -> Result<()> {
                     if !pointer.is_grabbed() {
                         state.snap_preview = None;
                     }
+                    if is_pressed {
+                        state.rearm_popup_pointer_grab(btn_serial);
+                    }
                     pointer.frame(state);
                 }
             }
