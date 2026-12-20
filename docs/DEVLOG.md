@@ -4,6 +4,27 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — Actualizaciones automáticas en Fedora, Debian y Arch
+
+El interruptor «Actualizaciones automáticas» de Ajustes > General > Actualización de software solo guardaba una preferencia que nadie leía. Ahora activa de verdad la búsqueda y descarga diaria de actualizaciones (sin instalarlas, como «Buscar y descargar actualizaciones automáticamente» en macOS), y la instalación de Malus DE la deja activada.
+
+### Cambios Clave
+- **Script común ([`malus-de-auto-updates.sh`](../scripts/malus-de-auto-updates.sh))**: `enable`, `disable` (como root), `status` y `check`. Detecta la distribución igual que el instalador.
+  - Fedora: `dnf5-automatic.timer`, instalando `dnf5-plugin-automatic` si falta. Los valores por defecto de dnf5 ya descargan sin instalar, así que `/etc/dnf/automatic.conf` no se toca.
+  - Debian: `apt-daily.timer` con nuestro `/etc/apt/apt.conf.d/52malus-auto-updates` (`Update-Package-Lists` y `Download-Upgradeable-Packages`). No toca la instalación desatendida que el administrador tenga en `20auto-upgrades`.
+  - Arch: no hay equivalente oficial. `checkupdates --download` (`pacman-contrib`) descarga a la caché con una copia temporal de la base de datos, desde un servicio y un temporizador propios (`malus-de-download-updates`).
+  - `check` cuenta las actualizaciones con dnf, apt o `checkupdates`. En Fedora cuenta solo las líneas de paquete antes de «Obsoleting packages»: el recuento anterior sumaba la cabecera «Upgrades» y los paquetes obsoletos.
+- **Ajustes ([`general_pane.rs`](../crates/settings/src/general_pane.rs))**: lleva el script incrustado (`include_str!`). El estado mostrado es el real (`status`), activar o desactivar pide una sola autorización con `pkexec` y muestra «Activando…» o «Desactivando…», y los errores o la cancelación aparecen bajo la tarjeta. En una distribución no soportada dice «No disponible». «Buscar actualizaciones» usa `check` en vez de llamar siempre a dnf.
+- **Textos ([`settings_system.toml`](../crates/common/locales/es/settings_system.toml))**: ya no nombran dnf ni paquetes concretos, para que valgan en cualquier distribución.
+- **Instalación ([`automate-install.sh`](../automate-install.sh), [`PACKAGE_MANIFEST.md`](PACKAGE_MANIFEST.md))**: `dnf5-plugin-automatic` (Fedora) y `pacman-contrib` (Arch) entran en las listas de paquetes, y el instalador ejecuta el script con `enable` tras preparar el código fuente.
+
+### Verificación
+- `cargo build --release -p malus-de-settings`: sin advertencias. `bash -n` / `sh -n` de los dos scripts.
+- En Fedora: `status` sale con 0 (temporizador activo) y `check` da 35, igual que la sección «Upgrades» de `dnf check-update`.
+- Las ramas de Debian y Arch no se han ejecutado: no había un equipo con esas distribuciones.
+
+---
+
 ## [2026-12-19] — Centro de Control: «Ahora suena» sigue al navegador, con portada, y la expansión de widgets ya no salta
 
 El widget «Ahora suena» detecta la música de YouTube en Brave (y de cualquier reproductor MPRIS), se actualiza en vivo y muestra la portada. Al expandir un widget pequeño (Wi‑Fi, AirDrop…) a su subvista, el telón de fondo ya no da un salto en el último fotograma.
