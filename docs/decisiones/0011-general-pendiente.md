@@ -31,8 +31,12 @@
 
 ## 2. Elementos marcados con etiqueta «por implementar»
 1. **AppleCare y garantía (`general-warranty`)**: No existe equivalente en Linux; previsto integrar con metadatos OEM / `fwupd`.
-2. **AirDrop, Handoff, Widgets del teléfono y Receptor de AirPlay (`General05.png`)**: Protocolos propietarios del ecosistema Apple; etiquetados como `por implementar` para futura integración con Malus Link / LocalSend / UxPlay.
-3. **App integrada de Contraseñas y Autorrelleno del sistema (`General06.png`)**: El botón `"Abrir Contraseñas"` lanza `seahorse` o `keepassxc` si están instalados; el gestor nativo de Malus DE queda marcado `por implementar`.
+2. **Malus Link y continuidad (`General05.png`)**, antes «AirDrop y continuidad»:
+   - **Malus Link (antes AirDrop):** implementado. La visibilidad se lee y se cambia en el demonio por D-Bus. «Contactos de Malus Link conocidos» sigue `por implementar`.
+   - **Handoff → Graft:** `por implementar`; diseño en el [ADR 0018](0018-graft-continuidad-entre-equipos-sin-cuenta.md).
+   - **Widgets y duplicación del teléfono:** `por implementar`; se rehace en torno a Android en el [ADR 0019](0019-telefono-android-duplicacion-y-continuidad.md).
+   - **Receptor de AirPlay: descartado (2026-12-20).** Se quitó de Ajustes con sus preferencias. Enviar vídeo a una TV no irá por AirPlay: la Roku TV probada (Sharp, Roku OS 16) solo acepta vídeo por AirPlay duplicando la pantalla, y la duplicación queda fuera. Si se retoma, enviar vídeo a Roku irá por su protocolo propio (ECP).
+3. **App integrada de Contraseñas y Autorrelleno del sistema (`General06.png`)**: El botón `"Abrir Contraseñas"` lanza la app propia `malus-de-passwords` ([ADR 0020](0020-app-contrasenas.md)); ya no lleva la etiqueta `por implementar`. El autorrelleno en navegadores y fuera de ellos sigue pendiente (fases 7 y 8 del ADR 0020).
 4. **Servicios de Compartir adicionales (`General07.png`)**: Compartir pantalla RDP/PipeWire desde Ajustes, Caché de contenido, Administración remota ARD y Scripts de apps remotas.
 5. **Extensiones del sistema (`General09.png` / `General10.png`)**: Catálogo visual implementado con pestañas `Por app` y `Por categoría`; el sistema de plugins de compartición/acciones entre apps de Malus DE está etiquetado `por implementar`.
 6. **Tratamiento gramatical y Texto en vivo OCR (`General12.png`)**: Preferencias persistidas y etiquetadas `por implementar`.
