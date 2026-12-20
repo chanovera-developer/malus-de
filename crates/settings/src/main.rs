@@ -947,7 +947,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
                     "users" => "usuarios users grupos groups cuentas accounts administracion admin estandar standard invitado guest inicio sesion login automatico automatic gdm red network agregar add",
                     "accounts" => "cuentas internet online accounts google icloud nextcloud owncloud microsoft exchange correo mail imap caldav carddav goa nube cloud",
                     "wallet" => "wallet cartera pagos pay apple pay tarjeta card credito credit debito debit autorrelleno autofill domicilio address envio shipping correo email telefono phone pedidos orders",
-                    "about" => "general acerca about sistema system procesador processor cpu ram memory version informacion info actualizacion update software almacenamiento storage airdrop compartir sharing disco arranque startup disk inicio login items extensiones extensions fecha hora date time idioma language region locale time machine",
+                    "about" => "general acerca about sistema system procesador processor cpu ram memory version informacion info actualizacion update software almacenamiento storage malus link airdrop continuidad continuity handoff compartir sharing disco arranque startup disk inicio login items extensiones extensions fecha hora date time idioma language region locale time machine",
                     "accessibility" => "accesibilidad accessibility vision voiceover orca zoom pantalla display contraste contrast movimiento motion voz speech teclado keyboard puntero pointer subtitulos captions audio",
                     _ => "",
                 }.contains(&query);
