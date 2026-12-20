@@ -36,8 +36,11 @@ Esto vale para compartir archivos con un aviso de aceptación. No vale para Graf
 
 ### 2. Huella ligada al certificado (TLS mutuo)
 - **Al conectar como cliente:** calcular la SHA-256 del certificado que presenta el otro equipo y compararla con la huella esperada (la del anuncio o la guardada al emparejar). Si no coincide, se corta la conexión.
-- **Al recibir como servidor:** pedir certificado de cliente (`TlsAuthenticationMode::Requested`). Las peticiones del canal de Graft solo se atienden si el certificado del cliente está en «Mis equipos».
-- **Compatibilidad:** las apps LocalSend que no presentan certificado de cliente siguen pudiendo enviar archivos como hasta ahora, sin acceso al canal de Graft.
+- **Al conectar como cliente, además:** presentar nuestro certificado como certificado de cliente, para que el otro equipo pueda comprobarnos.
+- **Al recibir como servidor:** pedir certificado de cliente (`TlsAuthenticationMode::Requested`, opcional). Si el emisor presenta uno y su huella no es la que anuncia, se rechaza siempre, sea cual sea la visibilidad. Las peticiones del canal de Graft solo se atienden si el certificado del cliente está en «Mis equipos».
+- **Emisores sin certificado de cliente (apps LocalSend):** las apps oficiales no presentan certificado de cliente, así que con lo anterior no se podría comprobar a un contacto que use LocalSend. En «Sólo contactos», si la huella anunciada es de un contacto y no llegó certificado, Malus Link **se conecta de vuelta a la IP de origen** de la conexión, en el puerto anunciado, y exige que el certificado que encuentre tenga esa huella. Suplantar a un contacto exigiría entonces, además, falsificar su IP en la red (ARP spoofing).
+- **Emisores por HTTP:** no tienen certificado, así que su identidad no se puede comprobar. En «Todos» se aceptan como siempre; en «Sólo contactos» se rechazan.
+- **Compatibilidad:** las apps LocalSend siguen pudiendo enviar y recibir como hasta ahora, sin acceso al canal de Graft. Su huella en HTTPS es la SHA-256 del DER de su certificado, la misma que se comprueba aquí.
 - **Renovación:** si un equipo regenera su certificado, deja de ser reconocido y hay que emparejarlo otra vez. Es lo esperado: un certificado nuevo es una identidad nueva.
 
 ### 3. Emparejamiento con un código de un solo uso (PAKE)
@@ -122,11 +125,13 @@ En Ajustes > General > Malus Link y continuidad:
 
 ## Fases
 
-### Fase 0 — Identidad comprobada en Malus Link ⬜
-- [ ] Cliente: comparar la SHA-256 del certificado del otro equipo con la huella esperada y cortar si no coincide.
-- [ ] Servidor: pedir certificado de cliente y exponer su huella comprobada a los manejadores HTTP.
-- [ ] «Sólo contactos» decide con la huella comprobada, no con la declarada.
-- [ ] Pruebas: un equipo que anuncia la huella de otro es rechazado.
+### Fase 0 — Identidad comprobada en Malus Link ✅ (2026-12-19)
+- [x] Cliente: comparar la SHA-256 del certificado del otro equipo con la huella esperada y cortar si no coincide (`PeerAuth`, `connect_peer_stream`). Presentar nuestro certificado como certificado de cliente.
+- [x] Servidor: pedir certificado de cliente y pasar su huella a los manejadores HTTP (`wrap_incoming_stream`). Un certificado que no corresponde a la huella anunciada se rechaza en `register` y `prepare-upload`.
+- [x] «Sólo contactos» decide con la huella comprobada: por el certificado de cliente o, sin él, conectándose de vuelta al emisor (`verify_sender_by_callback`).
+- [x] Un equipo solo pasa a ser contacto después de un envío cuya conexión comprobó su identidad (antes se añadía antes de conectar).
+- [x] Pruebas: huella del certificado igual a la de openssl; no se envía a un certificado ajeno; en «Sólo contactos», contacto con certificado aceptado, otro certificado con la huella del contacto rechazado, emisor sin certificado y sin vuelta posible rechazado, desconocido rechazado, y emisor sin certificado comprobado por la vuelta aceptado.
+- [ ] Probar con las apps oficiales de LocalSend (Android, iOS, Windows), en los dos sentidos y en «Sólo contactos».
 
 ### Fase 1 — «Mis equipos» y emparejamiento ⬜
 - [ ] Almacén `my_devices.json` (huella, nombre, modelo, fecha, identificador de grupo opcional) separado de `trusted_peers.json`.

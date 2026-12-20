@@ -340,9 +340,7 @@ impl LocalSendEngine {
 
         let peer = self.resolve_target_peer(target_id)?;
         let our_info = build_our_announcement(&self.shared, false);
-
-        // Al enviar explícitamente a un equipo, lo marcamos como confiable para "Solo contactos"
-        self.mark_peer_trusted(&peer.fingerprint);
+        let auth = PeerAuth::for_peer(&self.shared, &peer);
 
         let file_name = path
             .file_name()
@@ -389,9 +387,13 @@ impl LocalSendEngine {
             peer.ip,
             peer.port,
             &peer.protocol,
+            &auth,
             "/api/localsend/v2/prepare-upload",
             &prep_body,
         )?;
+        // Al enviar explícitamente a un equipo (con su identidad ya comprobada si va por
+        // HTTPS), pasa a ser un contacto para «Sólo contactos».
+        self.mark_peer_trusted(&peer.fingerprint);
 
         if status == 204 {
             let msg = tf(
@@ -443,6 +445,7 @@ impl LocalSendEngine {
             peer.ip,
             peer.port,
             &peer.protocol,
+            &auth,
             &upload_path,
             &path,
             file_size,
@@ -474,7 +477,7 @@ impl LocalSendEngine {
         }
         let peer = self.resolve_target_peer(target_id)?;
         let our_info = build_our_announcement(&self.shared, false);
-        self.mark_peer_trusted(&peer.fingerprint);
+        let auth = PeerAuth::for_peer(&self.shared, &peer);
 
         let file_id = random_hex(12);
         let bytes = trimmed.as_bytes();
@@ -499,9 +502,11 @@ impl LocalSendEngine {
             peer.ip,
             peer.port,
             &peer.protocol,
+            &auth,
             "/api/localsend/v2/prepare-upload",
             &prep_body,
         )?;
+        self.mark_peer_trusted(&peer.fingerprint);
 
         if status == 204 {
             let msg = tf(
@@ -532,6 +537,7 @@ impl LocalSendEngine {
                     peer.ip,
                     peer.port,
                     &peer.protocol,
+                    &auth,
                     &upload_path,
                     "text/plain; charset=utf-8",
                     bytes,
@@ -625,7 +631,58 @@ impl Write for LinkStream {
     }
 }
 
-fn connect_peer_stream(ip: IpAddr, port: u16, protocol: &str) -> Result<LinkStream, String> {
+/// Huella de un certificado TLS: SHA-256 de su DER en hexadecimal (mayúsculas), la misma que
+/// LocalSend anuncia como `fingerprint` en modo HTTPS.
+fn certificate_sha256(cert: &gio::TlsCertificate) -> Option<String> {
+    let der = cert.certificate()?;
+    glib::compute_checksum_for_data(glib::ChecksumType::Sha256, der.as_ref())
+        .map(|hex| hex.to_uppercase())
+}
+
+fn fingerprints_match(a: &str, b: &str) -> bool {
+    !a.is_empty() && a.eq_ignore_ascii_case(b)
+}
+
+/// Cómo se autentica una conexión saliente: la huella que debe tener el certificado del otro
+/// equipo y, si la hay, nuestra identidad TLS para presentarla como certificado de cliente.
+#[derive(Debug, Clone, Default)]
+struct PeerAuth {
+    expected_fingerprint: Option<String>,
+    client_identity: Option<(PathBuf, PathBuf)>,
+}
+
+impl PeerAuth {
+    fn our_identity(shared: &Arc<Mutex<LocalSendShared>>) -> Option<(PathBuf, PathBuf)> {
+        let st = shared.lock().unwrap();
+        st.cert_path.clone().zip(st.key_path.clone())
+    }
+
+    /// Para hablar con `peer`: exige su huella si va por HTTPS (por HTTP no hay certificado
+    /// que comprobar).
+    fn for_peer(shared: &Arc<Mutex<LocalSendShared>>, peer: &LocalSendPeer) -> Self {
+        Self::for_fingerprint(shared, &peer.protocol, &peer.fingerprint)
+    }
+
+    fn for_fingerprint(
+        shared: &Arc<Mutex<LocalSendShared>>,
+        protocol: &str,
+        fingerprint: &str,
+    ) -> Self {
+        Self {
+            expected_fingerprint: protocol
+                .eq_ignore_ascii_case("https")
+                .then(|| fingerprint.to_string()),
+            client_identity: Self::our_identity(shared),
+        }
+    }
+}
+
+fn connect_peer_stream(
+    ip: IpAddr,
+    port: u16,
+    protocol: &str,
+    auth: &PeerAuth,
+) -> Result<LinkStream, String> {
     if protocol.eq_ignore_ascii_case("https") {
         let client = gio::SocketClient::new();
         client.set_timeout(12);
@@ -635,10 +692,27 @@ fn connect_peer_stream(ip: IpAddr, port: u16, protocol: &str) -> Result<LinkStre
             .map_err(|e| format!("Conexión TLS a {} falló: {}", target, e))?;
         let tls = gio::TlsClientConnection::new(&conn, None::<&gio::SocketConnectable>)
             .map_err(|e| format!("No se pudo crear cliente TLS: {}", e))?;
-        // LocalSend usa certificados autofirmados por dispositivo
+        if let Some((cert_path, key_path)) = &auth.client_identity {
+            if let Ok(cert) = gio::TlsCertificate::from_files(cert_path, key_path) {
+                tls.set_certificate(&cert);
+            }
+        }
+        // LocalSend usa certificados autofirmados por dispositivo: no hay autoridad que los
+        // valide, así que la identidad se comprueba después por la huella.
         tls.connect_accept_certificate(|_, _, _| true);
         tls.handshake(gio::Cancellable::NONE)
             .map_err(|e| format!("Handshake TLS con {} falló: {}", target, e))?;
+        if let Some(expected) = &auth.expected_fingerprint {
+            let actual = tls.peer_certificate().as_ref().and_then(certificate_sha256);
+            if !actual.is_some_and(|fp| fingerprints_match(&fp, expected)) {
+                let _ = tls.close(gio::Cancellable::NONE);
+                warn!(
+                    "🔒 [LocalSend] {} presentó un certificado que no corresponde a su huella",
+                    target
+                );
+                return Err(t("link.localsend_err_identity").to_string());
+            }
+        }
         Ok(LinkStream::Tls(tls.upcast()))
     } else {
         let addr = SocketAddr::new(ip, port);
@@ -650,10 +724,13 @@ fn connect_peer_stream(ip: IpAddr, port: u16, protocol: &str) -> Result<LinkStre
     }
 }
 
+/// Envuelve una conexión entrante (TLS o HTTP plano, según su primer byte). Devuelve además la
+/// huella del certificado de cliente si el emisor presentó uno (equipos con Malus DE; las apps
+/// LocalSend no lo hacen).
 fn wrap_incoming_stream(
     tcp: TcpStream,
     cert_paths: Option<(PathBuf, PathBuf)>,
-) -> Result<LinkStream, String> {
+) -> Result<(LinkStream, Option<String>), String> {
     let _ = tcp.set_nonblocking(false);
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(30)));
@@ -677,11 +754,14 @@ fn wrap_incoming_stream(
         let conn = socket.connection_factory_create_connection();
         let tls = gio::TlsServerConnection::new(&conn, Some(&cert))
             .map_err(|e| format!("Error creando servidor TLS: {}", e))?;
+        tls.set_authentication_mode(gio::TlsAuthenticationMode::Requested);
+        tls.connect_accept_certificate(|_, _, _| true);
         tls.handshake(gio::Cancellable::NONE)
             .map_err(|e| format!("Handshake TLS entrante falló: {}", e))?;
-        Ok(LinkStream::Tls(tls.upcast()))
+        let client_fp = tls.peer_certificate().as_ref().and_then(certificate_sha256);
+        Ok((LinkStream::Tls(tls.upcast()), client_fp))
     } else {
-        Ok(LinkStream::Plain(tcp))
+        Ok((LinkStream::Plain(tcp), None))
     }
 }
 
@@ -802,6 +882,7 @@ fn handle_discovered_announcement(
 
     // Responder por HTTP/HTTPS /api/localsend/v2/register + respaldo UDP multicast (spec v2.1 §3.1)
     let peer_port = dto.port;
+    let auth = PeerAuth::for_fingerprint(shared, &dto.protocol, &dto.fingerprint);
     let peer_proto = dto.protocol;
     let shared_fallback = Arc::clone(shared);
     std::thread::spawn(move || {
@@ -810,6 +891,7 @@ fn handle_discovered_announcement(
                 src_ip,
                 peer_port,
                 &peer_proto,
+                &auth,
                 "/api/localsend/v2/register",
                 &payload,
             );
@@ -896,8 +978,13 @@ fn run_http_server(
                         st.cert_path.clone().zip(st.key_path.clone())
                     };
                     match wrap_incoming_stream(stream, cert_paths) {
-                        Ok(link_stream) => {
-                            handle_http_connection(link_stream, peer_addr.ip(), &shared_conn);
+                        Ok((link_stream, client_fp)) => {
+                            handle_http_connection(
+                                link_stream,
+                                peer_addr.ip(),
+                                client_fp.as_deref(),
+                                &shared_conn,
+                            );
                         }
                         Err(err) => {
                             warn!("⚠️ [LocalSend] Conexión entrante descartada ({}): {}", peer_addr, err);
@@ -919,6 +1006,7 @@ fn run_http_server(
 fn handle_http_connection(
     stream: LinkStream,
     peer_ip: IpAddr,
+    client_fp: Option<&str>,
     shared: &Arc<Mutex<LocalSendShared>>,
 ) {
     let mut reader = BufReader::new(stream);
@@ -971,8 +1059,12 @@ fn handle_http_connection(
         ("POST", "/api/localsend/v2/register") => {
             let body = read_small_body(&mut reader, content_length, is_chunked, 256 * 1024);
             if let Ok(mut dto) = serde_json::from_slice::<AnnouncementDto>(&body) {
-                dto.announce = false;
-                handle_discovered_announcement(shared, dto, peer_ip);
+                // Un certificado de cliente que no corresponde a la huella anunciada es una
+                // suplantación: no se registra.
+                if client_fp.is_none_or(|fp| fingerprints_match(fp, &dto.fingerprint)) {
+                    dto.announce = false;
+                    handle_discovered_announcement(shared, dto, peer_ip);
+                }
             }
             let resp = build_info_response(shared);
             let out = serde_json::to_vec(&resp).unwrap_or_default();
@@ -980,7 +1072,7 @@ fn handle_http_connection(
         }
         ("POST", "/api/localsend/v2/prepare-upload") => {
             let body = read_small_body(&mut reader, content_length, is_chunked, 4 * 1024 * 1024);
-            handle_prepare_upload(reader.get_mut(), shared, peer_ip, &body);
+            handle_prepare_upload(reader.get_mut(), shared, peer_ip, client_fp, &body);
         }
         ("POST", "/api/localsend/v2/upload") => {
             let params = parse_query_params(&query_str);
@@ -1011,10 +1103,33 @@ fn build_info_response(shared: &Arc<Mutex<LocalSendShared>>) -> InfoResponseDto 
     }
 }
 
+/// Comprueba que quien dice tener la huella `info.fingerprint` la tiene de verdad, cuando no
+/// presentó certificado de cliente (apps LocalSend): se conecta de vuelta a la IP de origen,
+/// en el puerto que anuncia, y exige que su certificado tenga esa huella. Por HTTP no hay
+/// certificado, así que no se puede comprobar.
+fn verify_sender_by_callback(
+    shared: &Arc<Mutex<LocalSendShared>>,
+    peer_ip: IpAddr,
+    info: &AnnouncementDto,
+) -> bool {
+    if !info.protocol.eq_ignore_ascii_case("https") || info.fingerprint.is_empty() {
+        return false;
+    }
+    let auth = PeerAuth::for_fingerprint(shared, "https", &info.fingerprint);
+    match connect_peer_stream(peer_ip, info.port, "https", &auth) {
+        Ok(LinkStream::Tls(tls)) => {
+            let _ = tls.close(gio::Cancellable::NONE);
+            true
+        }
+        _ => false,
+    }
+}
+
 fn handle_prepare_upload(
     stream: &mut LinkStream,
     shared: &Arc<Mutex<LocalSendShared>>,
     peer_ip: IpAddr,
+    client_fp: Option<&str>,
     body: &[u8],
 ) {
     let Ok(req) = serde_json::from_slice::<PrepareUploadRequest>(body) else {
@@ -1022,35 +1137,61 @@ fn handle_prepare_upload(
         return;
     };
 
+    // Un certificado de cliente que no corresponde a la huella anunciada es una suplantación,
+    // sea cual sea la visibilidad.
+    if client_fp.is_some_and(|fp| !fingerprints_match(fp, &req.info.fingerprint)) {
+        warn!(
+            "🔒 [LocalSend] '{}' ({}) anuncia una huella que no es la de su certificado",
+            req.info.alias, peer_ip
+        );
+        let _ = write_http_response(stream, 403, "Forbidden", "text/plain", b"Identity mismatch");
+        return;
+    }
+
     // Actualizar el par en nuestra lista de descubiertos también
     let mut peer_dto = req.info.clone();
     peer_dto.announce = false;
     handle_discovered_announcement(shared, peer_dto, peer_ip);
 
-    let mut st = shared.lock().unwrap();
-    match st.mode {
+    let (mode, is_contact) = {
+        let st = shared.lock().unwrap();
+        (st.mode, st.trusted_fingerprints.contains(&req.info.fingerprint))
+    };
+    let reject_contacts_only = |stream: &mut LinkStream, why: &str| {
+        info!(
+            "🔒 [LocalSend] Solicitud rechazada en 'Solo contactos' de '{}' ({}): {}",
+            req.info.alias, peer_ip, why
+        );
+        let _ = write_http_response(
+            stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"Trusted contacts only",
+        );
+    };
+    match mode {
         AirDropMode::Off => {
             let _ = write_http_response(stream, 403, "Forbidden", "text/plain", b"Receiving off");
             return;
         }
         AirDropMode::ContactsOnly => {
-            if !st.trusted_fingerprints.contains(&req.info.fingerprint) {
-                info!(
-                    "🔒 [LocalSend] Solicitud rechazada en 'Solo contactos' de '{}' ({})",
-                    req.info.alias, peer_ip
-                );
-                let _ = write_http_response(
-                    stream,
-                    403,
-                    "Forbidden",
-                    "text/plain",
-                    b"Trusted contacts only",
-                );
+            if !is_contact {
+                reject_contacts_only(stream, "no es un contacto");
+                return;
+            }
+            // La huella es de un contacto: falta comprobar que el emisor es su dueño.
+            let verified = client_fp.is_some()
+                || verify_sender_by_callback(shared, peer_ip, &req.info);
+            if !verified {
+                reject_contacts_only(stream, "identidad sin comprobar");
                 return;
             }
         }
         AirDropMode::Everyone => {}
     }
+
+    let mut st = shared.lock().unwrap();
 
     if req.files.is_empty() {
         let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"No files");
@@ -1252,21 +1393,23 @@ fn http_post_json(
     ip: IpAddr,
     port: u16,
     protocol: &str,
+    auth: &PeerAuth,
     path: &str,
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), String> {
-    http_post_bytes(ip, port, protocol, path, "application/json; charset=utf-8", body)
+    http_post_bytes(ip, port, protocol, auth, path, "application/json; charset=utf-8", body)
 }
 
 fn http_post_bytes(
     ip: IpAddr,
     port: u16,
     protocol: &str,
+    auth: &PeerAuth,
     path: &str,
     content_type: &str,
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), String> {
-    let mut stream = connect_peer_stream(ip, port, protocol)?;
+    let mut stream = connect_peer_stream(ip, port, protocol, auth)?;
     let header = format!(
         "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         path,
@@ -1289,11 +1432,12 @@ fn http_post_file_stream(
     ip: IpAddr,
     port: u16,
     protocol: &str,
+    auth: &PeerAuth,
     path: &str,
     file_path: &Path,
     file_size: u64,
 ) -> Result<(u16, Vec<u8>), String> {
-    let mut stream = connect_peer_stream(ip, port, protocol)?;
+    let mut stream = connect_peer_stream(ip, port, protocol, auth)?;
     let header = format!(
         "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         path, ip, port, file_size
@@ -1949,6 +2093,251 @@ mod tests {
 
         running.store(false, Ordering::SeqCst);
         let _ = srv_handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    // ---------------------------------------------------------------------
+    // Identidad comprobada (ADR 0018, fase 0)
+    // ---------------------------------------------------------------------
+
+    struct Identity {
+        fp: String,
+        cert: PathBuf,
+        key: PathBuf,
+    }
+
+    fn make_identity(dir: &Path) -> Identity {
+        fs::create_dir_all(dir).unwrap();
+        let (fp, cert, key, proto) = ensure_tls_identity(dir);
+        assert_eq!(proto, "https", "TLS debe estar disponible con openssl + gio-gnutls");
+        Identity {
+            fp,
+            cert: cert.unwrap(),
+            key: key.unwrap(),
+        }
+    }
+
+    fn engine_state(
+        mode: AirDropMode,
+        alias: &str,
+        fingerprint: &str,
+        port: u16,
+        identity: Option<&Identity>,
+        downloads_dir: &Path,
+        trusted: &[&str],
+    ) -> Arc<Mutex<LocalSendShared>> {
+        Arc::new(Mutex::new(LocalSendShared {
+            mode,
+            alias: alias.to_string(),
+            device_model: "Malus DE".to_string(),
+            fingerprint: fingerprint.to_string(),
+            port,
+            protocol: "https".to_string(),
+            downloads_dir: downloads_dir.to_path_buf(),
+            cert_path: identity.map(|i| i.cert.clone()),
+            key_path: identity.map(|i| i.key.clone()),
+            peers: HashMap::new(),
+            sessions: HashMap::new(),
+            trusted_fingerprints: trusted.iter().map(|s| s.to_string()).collect(),
+            last_received_files: Vec::new(),
+            last_error: None,
+        }))
+    }
+
+    /// Arranca un receptor HTTPS en un puerto efímero y devuelve su puerto y el hilo.
+    fn spawn_receiver(
+        shared: &Arc<Mutex<LocalSendShared>>,
+        running: &Arc<AtomicBool>,
+    ) -> (u16, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        shared.lock().unwrap().port = port;
+        let (srv_shared, srv_run) = (Arc::clone(shared), Arc::clone(running));
+        let handle = std::thread::spawn(move || run_http_server(listener, srv_shared, srv_run));
+        (port, handle)
+    }
+
+    fn add_peer(shared: &Arc<Mutex<LocalSendShared>>, fingerprint: &str, port: u16) -> String {
+        let id = format!("{}{}", LOCALSEND_PEER_PREFIX, fingerprint);
+        shared.lock().unwrap().peers.insert(
+            id.clone(),
+            LocalSendPeer {
+                id: id.clone(),
+                fingerprint: fingerprint.to_string(),
+                alias: "Receptor".to_string(),
+                device_model: "Malus DE".to_string(),
+                device_type: "desktop".to_string(),
+                ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port,
+                protocol: "https".to_string(),
+                last_seen: Instant::now(),
+            },
+        );
+        id
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("malus-localsend-{}-{}", name, random_hex(6)));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn certificate_sha256_matches_openssl_fingerprint() {
+        let tmp = scratch("fp");
+        let id = make_identity(&tmp.join("id"));
+        let cert = gio::TlsCertificate::from_files(&id.cert, &id.key).unwrap();
+        assert_eq!(certificate_sha256(&cert).as_deref(), Some(id.fp.as_str()));
+        assert!(fingerprints_match(&id.fp.to_lowercase(), &id.fp));
+        assert!(!fingerprints_match("", ""));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn https_send_refuses_peer_whose_certificate_does_not_match() {
+        let tmp = scratch("impostor");
+        let recv_id = make_identity(&tmp.join("recv"));
+        let dl = tmp.join("dl");
+        fs::create_dir_all(&dl).unwrap();
+        let running = Arc::new(AtomicBool::new(true));
+        let recv = engine_state(AirDropMode::Everyone, "Impostor", &recv_id.fp, 0, Some(&recv_id), &dl, &[]);
+        let (port, handle) = spawn_receiver(&recv, &running);
+
+        // El emisor cree que en ese puerto está otro equipo (otra huella).
+        let sender_shared = engine_state(AirDropMode::Everyone, "Emisor", "SENDER", 0, None, &tmp, &[]);
+        let claimed = "AB".repeat(32);
+        let peer_id = add_peer(&sender_shared, &claimed, port);
+        let sender = LocalSendEngine {
+            shared: Arc::clone(&sender_shared),
+            running: Arc::clone(&running),
+        };
+        let src = tmp.join("secreto.txt");
+        fs::write(&src, b"no debe salir").unwrap();
+
+        let res = sender.send_file(&peer_id, src.to_str().unwrap());
+        assert!(res.is_err(), "no debe enviar a un certificado ajeno");
+        assert!(!dl.join("secreto.txt").exists());
+        assert!(
+            !sender_shared.lock().unwrap().trusted_fingerprints.contains(&claimed),
+            "un envío fallido por identidad no crea un contacto"
+        );
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Envía `prepare-upload` al receptor anunciando `claimed_fp` y devuelve el código HTTP.
+    fn prepare_upload_status(
+        port: u16,
+        recv_fp: &str,
+        claimed_fp: &str,
+        claimed_port: u16,
+        client_identity: Option<&Identity>,
+    ) -> u16 {
+        let req = PrepareUploadRequest {
+            info: AnnouncementDto {
+                alias: "Emisor".to_string(),
+                version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+                device_model: None,
+                device_type: None,
+                fingerprint: claimed_fp.to_string(),
+                port: claimed_port,
+                protocol: "https".to_string(),
+                download: false,
+                announce: false,
+            },
+            files: HashMap::from([(
+                "f1".to_string(),
+                FileDto {
+                    id: "f1".to_string(),
+                    file_name: "a.txt".to_string(),
+                    size: 1,
+                    file_type: "text/plain".to_string(),
+                    sha256: None,
+                    preview: None,
+                },
+            )]),
+        };
+        let auth = PeerAuth {
+            expected_fingerprint: Some(recv_fp.to_string()),
+            client_identity: client_identity.map(|i| (i.cert.clone(), i.key.clone())),
+        };
+        let body = serde_json::to_vec(&req).unwrap();
+        let (status, _) = http_post_json(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port,
+            "https",
+            &auth,
+            "/api/localsend/v2/prepare-upload",
+            &body,
+        )
+        .expect("el receptor responde");
+        status
+    }
+
+    #[test]
+    fn contacts_only_checks_who_owns_the_contact_fingerprint() {
+        let tmp = scratch("contacts");
+        let recv_id = make_identity(&tmp.join("recv"));
+        let contact_id = make_identity(&tmp.join("contact"));
+        let stranger_id = make_identity(&tmp.join("stranger"));
+        let running = Arc::new(AtomicBool::new(true));
+        let recv = engine_state(
+            AirDropMode::ContactsOnly,
+            "Receptor",
+            &recv_id.fp,
+            0,
+            Some(&recv_id),
+            &tmp.join("dl"),
+            &[contact_id.fp.as_str()],
+        );
+        let (port, handle) = spawn_receiver(&recv, &running);
+
+        // El contacto, con su propio certificado de cliente: aceptado.
+        assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, 1, Some(&contact_id)), 200);
+        // Otro equipo con su certificado anuncia la huella del contacto: rechazado.
+        assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, 1, Some(&stranger_id)), 403);
+        // Sin certificado de cliente (como una app LocalSend) y sin nada que responda en el
+        // puerto anunciado con el certificado del contacto: rechazado.
+        let closed = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let closed_port = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, closed_port, None), 403);
+        // Un desconocido con su propio certificado: no es un contacto.
+        assert_eq!(prepare_upload_status(port, &recv_id.fp, &stranger_id.fp, 1, Some(&stranger_id)), 403);
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn contacts_only_verifies_localsend_sender_by_calling_back() {
+        let tmp = scratch("callback");
+        let recv_id = make_identity(&tmp.join("recv"));
+        let contact_id = make_identity(&tmp.join("contact"));
+        let running = Arc::new(AtomicBool::new(true));
+        let recv = engine_state(
+            AirDropMode::ContactsOnly,
+            "Receptor",
+            &recv_id.fp,
+            0,
+            Some(&recv_id),
+            &tmp.join("dl"),
+            &[contact_id.fp.as_str()],
+        );
+        let (port, recv_handle) = spawn_receiver(&recv, &running);
+        // El contacto tiene su servidor en marcha: la vuelta encuentra su certificado.
+        let contact = engine_state(AirDropMode::Everyone, "Contacto", &contact_id.fp, 0, Some(&contact_id), &tmp, &[]);
+        let (contact_port, contact_handle) = spawn_receiver(&contact, &running);
+
+        assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, contact_port, None), 200);
+
+        running.store(false, Ordering::SeqCst);
+        let _ = recv_handle.join();
+        let _ = contact_handle.join();
         let _ = fs::remove_dir_all(&tmp);
     }
 }

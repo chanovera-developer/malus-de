@@ -371,6 +371,7 @@ localsend_sent_title = "Malus Link: Sent"
 localsend_sent_ok = "Sent '{label}' to {target} via LocalSend."
 localsend_received_title = "Malus Link from {sender}"
 localsend_err_rejected = "{target} declined the transfer."
+localsend_err_identity = "The device isn't who it claims to be: its certificate doesn't match its identity. Nothing was sent."
 localsend_err_busy = "{target} is busy with another transfer."
 localsend_err_peer_not_found = "No nearby LocalSend device was found."
 
