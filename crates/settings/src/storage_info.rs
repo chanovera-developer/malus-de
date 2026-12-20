@@ -138,6 +138,9 @@ pub(crate) struct Item {
     pub path: PathBuf,
     pub is_dir: bool,
     pub removal: Removal,
+    /// Nombres de los `.desktop` de la app (`firefox.desktop`): al desinstalarla se borran
+    /// las copias que queden en la carpeta personal.
+    pub desktop_ids: Vec<String>,
 }
 
 impl Item {
@@ -232,6 +235,7 @@ fn file_item(path: &Path, removal: Removal) -> Option<Item> {
         size: if is_dir { tree_size(path) } else { meta.len() },
         path: path.to_path_buf(),
         is_dir,
+        desktop_ids: Vec::new(),
         removal,
     })
 }
@@ -280,6 +284,7 @@ pub(crate) fn collect_large_files(root: &Path, min_bytes: u64) -> Vec<Item> {
                     size: m.len(),
                     path,
                     is_dir: false,
+                    desktop_ids: Vec::new(),
                     removal: Removal::Trash,
                 });
             }
@@ -369,6 +374,7 @@ fn perform_removal(item: &Item) -> Result<(), String> {
             if let Some(d) = desktop.as_deref().filter(|d| inside_home(d)) {
                 let _ = fs::remove_file(d);
             }
+            remove_user_launchers(item);
             Ok(())
         }
         Removal::Flatpak { id, user } => {
@@ -608,6 +614,8 @@ pub(crate) fn collect_apps() -> Vec<Item> {
         .collect();
 
     let mut seen: HashSet<String> = HashSet::new();
+    let mut ids_by_key: HashMap<String, Vec<String>> = HashMap::new();
+    let mut keys: Vec<String> = Vec::new();
     let mut items = Vec::new();
     for (i, app) in apps.iter().enumerate() {
         let exec = resolve_exec(&app.exec);
@@ -678,10 +686,18 @@ pub(crate) fn collect_apps() -> Vec<Item> {
                 )
             }
         };
+        if let Some(id) = app.desktop_file.file_name() {
+            let ids = ids_by_key.entry(key.clone()).or_default();
+            let id = id.to_string_lossy().into_owned();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
         // Varias entradas del mismo paquete o Flatpak cuentan una vez.
-        if !seen.insert(key) {
+        if !seen.insert(key.clone()) {
             continue;
         }
+        keys.push(key);
         items.push(Item {
             name: app.name.clone(),
             icon: ItemIcon::Named(if app.icon.is_empty() {
@@ -694,11 +710,66 @@ pub(crate) fn collect_apps() -> Vec<Item> {
             size,
             path,
             is_dir: false,
+            desktop_ids: Vec::new(),
             removal,
         });
     }
+    for (item, key) in items.iter_mut().zip(&keys) {
+        item.desktop_ids = ids_by_key.remove(key).unwrap_or_default();
+    }
     items.sort_by(|a, b| b.size.cmp(&a.size));
     items
+}
+
+/// Línea `Exec=` de un `.desktop` (la de `[Desktop Entry]`, que va primero).
+fn desktop_exec(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    raw.lines().find_map(|l| l.strip_prefix("Exec=")).map(|e| e.trim().to_string())
+}
+
+/// Tras desinstalar una app, borra las copias de sus `.desktop` en la carpeta personal
+/// (`~/.local/share/applications` y `~/.config/autostart`). El gestor de paquetes o Flatpak
+/// solo quitan los suyos, y una copia de usuario dejaría la app en la lista de apps.
+/// Solo se borra la copia cuyo programa ya no existe o que lanzaba el Flatpak desinstalado.
+fn remove_user_launchers(item: &Item) {
+    let flatpak_id = match &item.removal {
+        Removal::Flatpak { id, .. } => Some(id.as_str()),
+        _ => None,
+    };
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home_dir().join(".config"));
+    let dirs = [data_home().join("applications"), config_home.join("autostart")];
+    for path in orphan_launchers(&dirs, &item.desktop_ids, flatpak_id) {
+        if !inside_home(&path) {
+            continue;
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => tracing::info!("Lanzador huérfano borrado: {}", path.display()),
+            Err(e) => tracing::warn!("No se pudo borrar {}: {e}", path.display()),
+        }
+    }
+}
+
+/// Copias de `ids` en `dirs` cuyo programa ya no existe o que lanzan el Flatpak `flatpak_id`.
+fn orphan_launchers(dirs: &[PathBuf], ids: &[String], flatpak_id: Option<&str>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for id in ids {
+        for dir in dirs {
+            let path = dir.join(id);
+            if !path.is_file() {
+                continue;
+            }
+            let Some(exec) = desktop_exec(&path) else { continue };
+            let orphan = resolve_exec(&exec).is_none()
+                || flatpak_id.is_some_and(|fid| exec.split_whitespace().any(|w| w == fid));
+            if orphan {
+                out.push(path);
+            }
+        }
+    }
+    out
 }
 
 // ============================================================================
@@ -924,6 +995,7 @@ pub(crate) fn collect_developer() -> Vec<Item> {
             size,
             path,
             is_dir: true,
+            desktop_ids: Vec::new(),
             removal: if *deletable {
                 Removal::Delete
             } else {
@@ -950,6 +1022,7 @@ pub(crate) fn collect_developer() -> Vec<Item> {
             size: tree_size(&path),
             path,
             is_dir: true,
+            desktop_ids: Vec::new(),
             removal: Removal::Delete,
         });
     }
@@ -2691,6 +2764,14 @@ fn pkexec_error(code: Option<i32>, output: &str) -> String {
 /// Elimina lo elegido. Antes vuelve a simular la desinstalación de los paquetes elegidos y
 /// la rechaza si el gestor quitaría algo distinto de lo que se mostró.
 fn execute_plan(item: &Item, selected: &[PlanEntry]) -> Result<(), String> {
+    let result = execute_plan_inner(item, selected);
+    if result.is_ok() {
+        remove_user_launchers(item);
+    }
+    result
+}
+
+fn execute_plan_inner(item: &Item, selected: &[PlanEntry]) -> Result<(), String> {
     match &item.removal {
         Removal::Package(_) => {
             let names: Vec<String> = selected
@@ -3035,6 +3116,36 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn orphan_launchers_only_picks_copies_whose_program_is_gone() {
+        let base = std::env::temp_dir().join(format!("malus-launchers-{}", std::process::id()));
+        let apps = base.join("applications");
+        let autostart = base.join("autostart");
+        fs::create_dir_all(&apps).unwrap();
+        fs::create_dir_all(&autostart).unwrap();
+        let write = |dir: &Path, name: &str, exec: &str| {
+            fs::write(dir.join(name), format!("[Desktop Entry]\nName=X\nExec={exec}\n")).unwrap();
+        };
+        write(&apps, "gone.desktop", "env FOO=1 malus-no-existe-este-programa %U");
+        write(&autostart, "gone.desktop", "/ruta/que/no/existe --x");
+        write(&apps, "alive.desktop", "sh -c true");
+        // `sh` siempre existe: solo el id del Flatpak la marca como huérfana.
+        write(&apps, "org.example.App.desktop", "sh org.example.App");
+        write(&apps, "unrelated.desktop", "malus-no-existe-tampoco");
+        let dirs = [apps.clone(), autostart.clone()];
+        let ids: Vec<String> =
+            ["gone.desktop", "alive.desktop", "org.example.App.desktop"].iter().map(|s| s.to_string()).collect();
+
+        let mut found = orphan_launchers(&dirs, &ids, None);
+        found.sort();
+        assert_eq!(found, vec![apps.join("gone.desktop"), autostart.join("gone.desktop")]);
+
+        let found = orphan_launchers(&dirs, &ids, Some("org.example.App"));
+        assert!(found.contains(&apps.join("org.example.App.desktop")));
+        assert!(!found.contains(&apps.join("alive.desktop")));
+        let _ = fs::remove_dir_all(&base);
+    }
+
     fn item(name: &str, size: u64, when: Option<i64>) -> Item {
         Item {
             name: name.to_string(),
@@ -3044,6 +3155,7 @@ mod tests {
             size,
             path: PathBuf::from(name),
             is_dir: false,
+            desktop_ids: Vec::new(),
             removal: Removal::Delete,
         }
     }
