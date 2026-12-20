@@ -4,6 +4,39 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Malus Link comprueba la identidad de los equipos; fuera AirPlay; ADR del teléfono
+
+La «confianza» de Malus Link era una etiqueta que cualquier equipo podía copiar. Ahora la identidad de cada equipo está ligada a su certificado TLS. De paso, la página de Malus Link y continuidad se ajusta a lo que de verdad se va a hacer.
+
+### Cambios Clave
+- **Identidad comprobada ([`localsend.rs`](../crates/link/src/localsend.rs)), fase 0 del [ADR 0018](decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md)**:
+  - **Problema:** el cliente aceptaba cualquier certificado y la huella de cada equipo era la que él mismo anunciaba. Un equipo de la misma red podía hacerse pasar por un contacto en «Sólo contactos» copiando su huella, o quedarse con los envíos dirigidos a otro.
+  - **Al enviar:** la SHA-256 del certificado del receptor tiene que coincidir con la huella anunciada (`PeerAuth`). Si no, no se envía nada y se avisa («El equipo no es quien dice ser…»). Malus Link presenta además su certificado como certificado de cliente.
+  - **Al recibir:** se pide certificado de cliente sin hacerlo obligatorio. Uno que no corresponde a la huella anunciada se rechaza siempre, en `register` y en `prepare-upload`.
+  - **«Sólo contactos» con emisores sin certificado** (las apps LocalSend): Malus Link se conecta de vuelta a la IP de origen, en el puerto anunciado, y exige que el certificado tenga la huella del contacto (`verify_sender_by_callback`). Los emisores por HTTP no se pueden comprobar y en este modo se rechazan.
+  - **Contactos:** un equipo solo pasa a ser contacto después de un envío en el que se comprobó su identidad; antes se añadía antes de conectar.
+- **Modal de privacidad:** decía que quien recibe puede aceptar o rechazar, pero el receptor acepta solo según la visibilidad. Ahora explica qué se acepta con «Todos» y con «Sólo contactos».
+- **Malus Link y continuidad ([`general_pane.rs`](../crates/settings/src/general_pane.rs))**:
+  - El interruptor de Continuidad tiene un único texto: «Permitir Graft entre este equipo y mis demás equipos».
+  - **Se quita AirPlay** (receptor y «Permitir AirPlay para») con sus preferencias y textos. Una prueba con una Roku TV (Sharp, Roku OS 16) mostró que solo acepta vídeo por AirPlay duplicando la pantalla. Enviar vídeo a una Roku irá por su protocolo propio (ECP) si se retoma.
+- **ADR 0019 ([`0019-telefono-android-duplicacion-y-continuidad.md`](decisiones/0019-telefono-android-duplicacion-y-continuidad.md))**: la sección del teléfono se rehace en torno a Android.
+  - Duplicación con scrcpy, emparejada por Wi-Fi con un código QR.
+  - La cámara del teléfono como webcam (scrcpy y `v4l2loopback`, con PipeWire de respaldo).
+  - Continuidad con el protocolo de KDE Connect, implementado en Malus Link.
+  - Un widget «Teléfono» en el Centro de Control.
+  - Lo del iPhone y los widgets de Android queda descartado.
+  - scrcpy irá en un COPR propio para Fedora; `v4l2loopback`, desde la distribución.
+
+### Verificación
+- `cargo test --release -p malus-de-link`: 14 passed. Las 4 nuevas comprueban:
+  - que la huella calculada coincide con la de openssl;
+  - que no se envía a un certificado ajeno;
+  - y, en «Sólo contactos», que se acepta al contacto con su certificado, se rechaza otro certificado con su huella, se rechaza a un emisor sin certificado y sin vuelta posible, se rechaza a un desconocido, y se acepta la comprobación por vuelta.
+- `cargo build --release -p malus-de-link -p malus-de-settings`: sin advertencias.
+- No probado con las apps oficiales de LocalSend ni revisado en pantalla.
+
+---
+
 ## [2026-12-19] — Malus Link funcional en Ajustes, privacidad, separadores y sombras más intensas
 
 La página de Malus Link en Ajustes ya cambia la visibilidad real del servicio y explica qué pasa con tus datos. Además, las líneas entre filas de Ajustes, que nunca se veían, aparecen, y la sombra de las ventanas inactivas deja de ser casi invisible.
