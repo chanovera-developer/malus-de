@@ -10271,6 +10271,28 @@ impl CompositorHandler for MalusState {
         smithay::backend::renderer::utils::on_commit_buffer_handler::<Self>(surface);
         self.popups.commit(surface);
 
+        // Superficie de cursor: GTK cambia de imagen (flecha ↔ texto…) moviendo el hotspot con
+        // `wl_surface.offset` en vez de repetir `set_cursor`. Smithay no lo aplica solo: sin esto
+        // el hotspot se quedaba viejo y la punta dibujada no coincidía con el punto que pulsa
+        // (los botones del semáforo «no respondían» hasta mover la ventana y reentrar).
+        smithay::wayland::compositor::with_states(surface, |states| {
+            let Some(cursor) = states
+                .data_map
+                .get::<smithay::input::pointer::CursorImageSurfaceData>()
+            else {
+                return;
+            };
+            let delta = states
+                .cached_state
+                .get::<smithay::wayland::compositor::SurfaceAttributes>()
+                .current()
+                .buffer_delta
+                .take();
+            if let Some(delta) = delta {
+                cursor.lock().unwrap().hotspot -= delta;
+            }
+        });
+
         if self.dnd_icon.as_ref() == Some(surface) {
             self.dnd_icon_cache_dirty = true;
             let delta = smithay::wayland::compositor::with_states(surface, |states| {
