@@ -33,6 +33,9 @@ const PURPLE_BOT: (f64, f64, f64) = (0.44, 0.27, 0.84);
 pub struct GeneralPreferences {
     pub auto_updates_enabled: bool,
     pub auto_empty_trash_30d: bool,
+    /// Miniaturas viejas, runtimes de Flatpak sin uso y tope del registro del sistema.
+    #[serde(default)]
+    pub optimize_storage: bool,
     pub airdrop_mode: usize, // 0 = Nadie, 1 = Sólo contactos, 2 = Todos
     pub handoff_enabled: bool,
     pub iphone_widgets_enabled: bool,
@@ -65,6 +68,7 @@ impl Default for GeneralPreferences {
         Self {
             auto_updates_enabled: true,
             auto_empty_trash_30d: false,
+            optimize_storage: false,
             airdrop_mode: 2,
             handoff_enabled: true,
             iphone_widgets_enabled: true,
@@ -995,6 +999,39 @@ fn set_auto_updates(enable: bool) -> Result<(), String> {
     ))
 }
 
+/// Pone (o quita) el tope del registro del sistema de «Optimizar el almacenamiento» con una
+/// configuración de journald, y lo aplica al momento. Pide la contraseña con polkit.
+fn set_journal_limit(enable: bool) -> Result<(), String> {
+    use malus_de_common::housekeeping::{JOURNALD_DROPIN, JOURNAL_MAX_USE};
+    let script = if enable {
+        format!(
+            "set -e\n\
+             mkdir -p \"$(dirname {JOURNALD_DROPIN})\"\n\
+             printf '%s\\n' '# Malus DE: Optimizar el almacenamiento' '[Journal]' 'SystemMaxUse={JOURNAL_MAX_USE}' > {JOURNALD_DROPIN}\n\
+             systemctl restart systemd-journald\n\
+             journalctl --vacuum-size={JOURNAL_MAX_USE} >/dev/null 2>&1 || true\n"
+        )
+    } else {
+        format!("set -e\nrm -f {JOURNALD_DROPIN}\nsystemctl restart systemd-journald\n")
+    };
+    let out = Command::new("pkexec")
+        .args(["sh", "-c", &script])
+        .output()
+        .map_err(|e| tf("settings_general.storage_optimize_error", &[("error", &format!("pkexec: {e}"))]))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    if out.status.code() == Some(126) {
+        return Err(t("settings_general.storage_optimize_cancelled").to_string());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let detail = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    Err(tf(
+        "settings_general.storage_optimize_error",
+        &[("error", if detail.is_empty() { "?" } else { detail })],
+    ))
+}
+
 fn build_software_update_subpane(
     parent_window: &ApplicationWindow,
     prefs: &Rc<RefCell<GeneralPreferences>>,
@@ -1404,6 +1441,10 @@ fn build_storage_subpane(
             p_c.borrow_mut().auto_empty_trash_30d = next;
             p_c.borrow().save();
             b.set_label(if next { t("settings_general.storage_activated") } else { t("settings_general.storage_activate_btn") });
+            if next {
+                // Vaciar ya lo que tenga más de 30 días; luego lo repite la barra.
+                std::thread::spawn(malus_de_common::housekeeping::run);
+            }
         });
     }
     trash_rec.append(&tr_text);
@@ -1411,21 +1452,71 @@ fn build_storage_subpane(
     rec_card.append(&trash_rec);
     rec_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
-    for (ico, title, sub) in [
-        ("video-x-generic-symbolic", t("settings_general.storage_optimize_title"), t("settings_general.storage_optimize_desc")),
-        ("weather-overcast-symbolic", t("settings_general.storage_cloud_title"), t("settings_general.storage_cloud_desc")),
-    ] {
+    // Optimizar el almacenamiento: miniaturas viejas y Flatpak sin uso (lo hace la barra) y
+    // tope del registro del sistema (configuración de journald, con contraseña).
+    {
         let r = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).css_classes(["wifi-pref-row"]).build();
-        r.append(&make_squircle_colored_badge(28, ico, 15, WIFI_BADGE_SQUIRCLE_RADIUS, GRAY_TOP, GRAY_BOT));
+        r.append(&make_squircle_colored_badge(28, "video-x-generic-symbolic", 15, WIFI_BADGE_SQUIRCLE_RADIUS, GRAY_TOP, GRAY_BOT));
         let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
-        col.append(&Label::builder().label(title).css_classes(["wifi-row-title"]).xalign(0.0).build());
-        col.append(&Label::builder().label(sub).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
+        col.append(&Label::builder().label(t("settings_general.storage_optimize_title")).css_classes(["wifi-row-title"]).xalign(0.0).build());
+        col.append(&Label::builder().label(t("settings_general.storage_optimize_desc")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
+        let err_lbl = Label::builder().css_classes(["card-section-sub"]).wrap(true).xalign(0.0).visible(false).build();
+        col.append(&err_lbl);
+        r.append(&col);
+        let (opt_wrap, opt_btn) = make_squircle_button(
+            if prefs.borrow().optimize_storage {
+                t("settings_general.storage_activated")
+            } else {
+                t("settings_general.storage_activate_btn")
+            },
+            false,
+            None,
+        );
+        let p_c = prefs.clone();
+        opt_btn.connect_clicked(move |b| {
+            let next = !p_c.borrow().optimize_storage;
+            b.set_sensitive(false);
+            err_lbl.set_visible(false);
+            let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(set_journal_limit(next));
+            });
+            let (b, p, err) = (b.clone(), p_c.clone(), err_lbl.clone());
+            glib::spawn_future_local(async move {
+                match rx.recv().await.unwrap_or_else(|e| Err(e.to_string())) {
+                    Ok(()) => {
+                        p.borrow_mut().optimize_storage = next;
+                        p.borrow().save();
+                        if next {
+                            std::thread::spawn(malus_de_common::housekeeping::run);
+                        }
+                    }
+                    Err(msg) => {
+                        err.set_label(&msg);
+                        err.set_visible(true);
+                    }
+                }
+                b.set_label(if p.borrow().optimize_storage {
+                    t("settings_general.storage_activated")
+                } else {
+                    t("settings_general.storage_activate_btn")
+                });
+                b.set_sensitive(true);
+            });
+        });
+        r.append(&opt_wrap);
+        rec_card.append(&r);
+        rec_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    }
+    {
+        let r = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).css_classes(["wifi-pref-row"]).build();
+        r.append(&make_squircle_colored_badge(28, "weather-overcast-symbolic", 15, WIFI_BADGE_SQUIRCLE_RADIUS, GRAY_TOP, GRAY_BOT));
+        let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
+        col.append(&Label::builder().label(t("settings_general.storage_cloud_title")).css_classes(["wifi-row-title"]).xalign(0.0).build());
+        col.append(&Label::builder().label(t("settings_general.storage_cloud_desc")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
         r.append(&col);
         r.append(&make_pending_badge());
         rec_card.append(&r);
-        if ico == "video-x-generic-symbolic" {
-            rec_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-        }
     }
     pane.append(&wrap_squircle_card(&rec_card, WIFI_CARD_SQUIRCLE_RADIUS));
 

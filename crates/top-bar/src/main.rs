@@ -394,6 +394,9 @@ fn build_ui(app: &Application) {
     // Proxies de la VPN conectada (Ajustes > VPN > Proxies).
     crate::services::vpn_proxy::start();
 
+    // Vaciado del basurero y «Optimizar el almacenamiento» (Ajustes > General > Almacenamiento).
+    malus_de_common::housekeeping::start_background(std::time::Duration::from_secs(120));
+
     // Bandeja de apps externas (StatusNotifierItem): antes de construir las barras.
     ui::sni_tray::start();
 

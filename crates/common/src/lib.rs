@@ -18,6 +18,7 @@ pub mod frosted_header;
 pub mod i18n;
 #[cfg(feature = "gtk-ui")]
 pub mod glass_pill;
+pub mod housekeeping;
 #[cfg(feature = "gtk-ui")]
 pub mod icon_selection;
 pub mod ipc;
