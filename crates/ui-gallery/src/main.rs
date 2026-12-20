@@ -1,9 +1,11 @@
 //! Galería de `malus-de-ui` (ADR 0022): cada componente en todos sus estados, en claro y
-//! oscuro, para revisarlos de un vistazo. Fase 0: la página de valores comunes.
+//! oscuro, para revisarlos de un vistazo: valores comunes y controles.
 
 use gtk4::prelude::*;
 use gtk4::{glib, Align, Application, ApplicationWindow, DrawingArea, Label, Orientation};
+use malus_de_ui::modal::Scrim;
 use malus_de_ui::shape::{self, Arrow, Side};
+use malus_de_ui::{button, field, list, popover};
 use malus_de_ui::tokens::{self, alpha, color, radius, text, Rgba};
 
 const APP_ID: &str = "dev.malus.UiGallery";
@@ -21,6 +23,9 @@ fn build(app: &Application) {
     page.set_margin_start(28);
     page.set_margin_end(28);
 
+    let scrim = Scrim::new();
+    page.append(&section("Controles", controls(&scrim)));
+
     let title = Label::new(Some("Valores comunes"));
     title.set_halign(Align::Start);
     title.set_markup(&format!("<span size='{}pt' weight='bold'>Valores comunes</span>", text::TITLE_LARGE * 0.75));
@@ -33,14 +38,119 @@ fn build(app: &Application) {
     page.append(&section("Globos", bubbles()));
 
     let scroller = gtk4::ScrolledWindow::builder().child(&page).hscrollbar_policy(gtk4::PolicyType::Never).build();
+    let overlay = gtk4::Overlay::builder().child(&scroller).build();
+    overlay.add_overlay(scrim.widget());
     ApplicationWindow::builder()
         .application(app)
         .title("Malus UI")
         .default_width(820)
-        .default_height(760)
-        .child(&scroller)
+        .default_height(860)
+        .child(&overlay)
         .build()
         .present();
+}
+
+fn row(children: &[&gtk4::Widget]) -> gtk4::Box {
+    let b = gtk4::Box::new(Orientation::Horizontal, 10);
+    for c in children {
+        b.append(*c);
+    }
+    b
+}
+
+fn controls(scrim: &Scrim) -> gtk4::Box {
+    let col = gtk4::Box::new(Orientation::Vertical, 16);
+
+    // Botones: suave, de icono y de menú con filas.
+    let soft = button::soft("Listo");
+    let disabled = button::soft("Desactivado");
+    disabled.set_sensitive(false);
+    let copy = button::icon("edit-copy-symbolic", "Copiar");
+    let reveal = button::icon("view-reveal-symbolic", "Mostrar");
+    reveal.connect_clicked(|b| {
+        if let Some(img) = button::content(b).and_downcast::<gtk4::Image>() {
+            let shown = img.icon_name().is_some_and(|n| n == "view-conceal-symbolic");
+            img.set_icon_name(Some(if shown { "view-reveal-symbolic" } else { "view-conceal-symbolic" }));
+        }
+    });
+    let menu_box = gtk4::Box::new(Orientation::Vertical, 0);
+    for text in ["Nombre", "Fecha de creación", "Fecha de modificación"] {
+        menu_box.append(&button::menu_row(text));
+    }
+    let pop = gtk4::Popover::builder().child(&menu_box).build();
+    popover::style(&pop);
+    let menu = gtk4::MenuButton::builder().icon_name("view-sort-descending-symbolic").popover(&pop).build();
+    button::style_menu_button(&menu, button::Look::Icon, 6, 5);
+    let modal = button::soft("Abrir modal");
+    {
+        let scrim = scrim.clone();
+        modal.connect_clicked(move |b| open_modal(b, &scrim));
+    }
+    col.append(&row(&[soft.upcast_ref(), disabled.upcast_ref(), copy.upcast_ref(), reveal.upcast_ref(), menu.upcast_ref(), modal.upcast_ref()]));
+
+    // Campos.
+    let entry = gtk4::Entry::builder().placeholder_text("Campo").width_chars(18).build();
+    let search = gtk4::SearchEntry::builder().placeholder_text("Buscar").width_chars(18).build();
+    col.append(&row(&[field::wrap(&entry, Some(radius::FIELD)).upcast_ref(), field::wrap(&search, None).upcast_ref()]));
+
+    // Lista con selección y lista agrupada.
+    let lists = gtk4::Box::new(Orientation::Horizontal, 20);
+    lists.set_homogeneous(true);
+    let selection = gtk4::ListBox::builder().selection_mode(gtk4::SelectionMode::Single).build();
+    list::style(&selection);
+    for (name, user) in [("github.com", "cristian"), ("correo.example", "yo@example"), ("banco.example", "cuenta")] {
+        let content = gtk4::Box::new(Orientation::Vertical, 2);
+        content.set_margin_start(10);
+        content.set_margin_end(10);
+        content.set_margin_top(8);
+        content.set_margin_bottom(8);
+        content.append(&Label::builder().label(name).xalign(0.0).build());
+        content.append(&Label::builder().label(user).xalign(0.0).css_classes(["dim-label"]).build());
+        list::append(&selection, &content);
+    }
+    lists.append(&selection);
+    let grouped = list::Grouped::new(radius::CARD, true, 12);
+    for (label, value) in [("Nombre", "LaCebolla"), ("Contraseña", "••••••••••"), ("Tipo", "WPA2 personal")] {
+        let r = gtk4::Box::new(Orientation::Horizontal, 16);
+        r.set_margin_start(14);
+        r.set_margin_end(14);
+        r.set_margin_top(9);
+        r.set_margin_bottom(9);
+        r.append(&Label::builder().label(label).xalign(0.0).hexpand(true).build());
+        let v = Label::builder().label(value).css_classes(["dim-label"]).build();
+        r.append(&list::copy_on_click(&v, "Copiado", || {}));
+        grouped.append(&r);
+    }
+    grouped.root.set_valign(Align::Start);
+    lists.append(&grouped.root);
+    col.append(&lists);
+    col
+}
+
+/// Modal de ejemplo: el velo oscurece la galería mientras está abierto. Sin radio propio: lo
+/// pone el compositor, el de la ventana padre.
+fn open_modal(from: &gtk4::Button, scrim: &Scrim) {
+    let parent = from.root().and_downcast::<gtk4::Window>();
+    let body = gtk4::Box::new(Orientation::Vertical, 18);
+    body.set_margin_top(28);
+    body.set_margin_bottom(20);
+    body.set_margin_start(28);
+    body.set_margin_end(28);
+    body.append(&Label::builder().label("Modal con velo").css_classes(["title-3"]).build());
+    let done = button::soft("Listo");
+    done.set_halign(Align::End);
+    body.append(&done);
+    let dialog = gtk4::Window::builder().modal(true).resizable(false).child(&body).build();
+    dialog.set_transient_for(parent.as_ref());
+    {
+        let d = dialog.downgrade();
+        done.connect_clicked(move |_| {
+            if let Some(d) = d.upgrade() {
+                d.close();
+            }
+        });
+    }
+    scrim.present(&dialog);
 }
 
 fn section(name: &str, content: impl IsA<gtk4::Widget>) -> gtk4::Box {

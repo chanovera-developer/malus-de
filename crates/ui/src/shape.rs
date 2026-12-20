@@ -199,14 +199,18 @@ pub fn hairline(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f
     let _ = cr.stroke();
 }
 
-/// Grosor del anillo de foco de teclado.
+/// Grosor del anillo de foco de teclado de los controles pequeños (botones, filas de menú).
 pub const FOCUS_RING_WIDTH: f64 = 2.0;
+/// Grosor del anillo de foco de superficies grandes (mosaicos) y campos, el de los campos de
+/// cristal.
+pub const FOCUS_RING_WIDTH_LARGE: f64 = 2.5;
 
-/// Anillo de foco de teclado (acento, 2 px) por dentro del rectángulo.
-pub fn focus_ring(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64, accent: Rgba) {
-    let h = FOCUS_RING_WIDTH / 2.0;
-    squircle(cr, x + h, y + h, width - FOCUS_RING_WIDTH, height - FOCUS_RING_WIDTH, radius - h);
-    cr.set_line_width(FOCUS_RING_WIDTH);
+/// Anillo de foco de teclado de grosor `line` (al 85 % de `accent`) por dentro del rectángulo.
+#[allow(clippy::too_many_arguments)]
+pub fn focus_ring(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64, line: f64, accent: Rgba) {
+    let h = line / 2.0;
+    squircle(cr, x + h, y + h, width - line, height - line, radius - h);
+    cr.set_line_width(line);
     cr.set_source_rgba(accent.r, accent.g, accent.b, 0.85 * accent.a);
     let _ = cr.stroke();
 }

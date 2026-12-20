@@ -95,8 +95,6 @@ pub struct Ui {
     selected: RefCell<Option<String>>,
     store_error: RefCell<Option<StoreError>>,
     row_ids: RefCell<Vec<String>>,
-    /// Fondos squircle de las filas, para redibujarlos cuando la lista gana o pierde el foco.
-    row_backdrops: RefCell<Vec<gtk4::DrawingArea>>,
     prefs: RefCell<Prefs>,
     tx: mpsc::Sender<Command>,
     idle_timer: RefCell<Option<glib::SourceId>>,
@@ -217,7 +215,6 @@ impl Ui {
                 selected: RefCell::new(None),
                 store_error: RefCell::new(None),
                 row_ids: RefCell::new(Vec::new()),
-                row_backdrops: RefCell::new(Vec::new()),
                 prefs: RefCell::new(prefs),
                 tx,
                 idle_timer: RefCell::new(None),
@@ -232,17 +229,6 @@ impl Ui {
         ui.wire_replies(rx);
         ui.install_actions();
         ui.wire_lock_triggers();
-        {
-            // La selección va en acento con la lista enfocada y en gris sin ella.
-            let weak = Rc::downgrade(&ui);
-            ui.shell.list.connect_state_flags_changed(move |_, _| {
-                if let Some(ui) = weak.upgrade() {
-                    for b in ui.row_backdrops.borrow().iter() {
-                        b.queue_draw();
-                    }
-                }
-            });
-        }
         {
             // «Una vez al día»: cada hora se pide lo que toque (el hilo salta lo reciente y no
             // hace nada con la detección apagada).
@@ -317,7 +303,7 @@ impl Ui {
         }
         {
             let weak = Rc::downgrade(self);
-            widgets::set_button_text(&shell.list_empty.button, t("passwords.retry"));
+            malus_de_ui::button::set_text(&shell.list_empty.button, t("passwords.retry"));
             shell.list_empty.button.connect_clicked(move |_| {
                 if let Some(ui) = weak.upgrade() {
                     ui.send(Command::Load);
@@ -463,7 +449,6 @@ impl Ui {
         while let Some(row) = shell.list.first_child() {
             shell.list.remove(&row);
         }
-        let mut backdrops = Vec::new();
         let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         for item in &items {
             let subtitle = if security {
@@ -478,17 +463,9 @@ impl Ui {
             } else {
                 RowSubtitle::Username
             };
-            let (row, backdrop) = widgets::row_backdrop(&widgets::list_row(item, subtitle));
-            shell.list.append(&row);
-            // Selección y «ratón encima» cambian en la `ListBoxRow` que GTK pone alrededor.
-            if let Some(list_row) = row.parent() {
-                let b = backdrop.clone();
-                list_row.connect_state_flags_changed(move |_, _| b.queue_draw());
-            }
-            backdrops.push(backdrop);
+            malus_de_ui::list::append(&shell.list, &widgets::list_row(item, subtitle));
         }
         *self.row_ids.borrow_mut() = ids.clone();
-        *self.row_backdrops.borrow_mut() = backdrops;
 
         let empty = &shell.list_empty;
         if let Some(err) = self.store_error.borrow().as_ref() {
@@ -1010,15 +987,7 @@ impl Ui {
 
     /// Presenta un modal de la app con el velo oscuro detrás, que se quita al cerrarlo.
     pub fn present_modal(&self, dialog: &gtk4::Window) {
-        self.shell.set_dimmed(true);
-        let weak = self.me.clone();
-        dialog.connect_close_request(move |_| {
-            if let Some(ui) = weak.upgrade() {
-                ui.shell.set_dimmed(false);
-            }
-            glib::Propagation::Proceed
-        });
-        dialog.present();
+        self.shell.scrim.present(dialog);
     }
 
     fn show_about(&self) {

@@ -1,0 +1,71 @@
+/* malus-de-ui: los widgets de GTK sobre los que dibujan los componentes, sin fondo, radio ni
+   relleno de CSS en ningún estado. Todo border-radius de Malus es squircle (n = 4.2) y lo
+   dibuja Cairo; en CSS solo quedan las cápsulas (radio = alto / 2). */
+
+/* Botones (button::style): el relleno va como márgenes del contenido. */
+button.mui-button,
+button.mui-button:hover,
+button.mui-button:active,
+button.mui-button:checked,
+button.mui-button:focus,
+button.mui-button:focus-visible,
+button.mui-button:disabled {
+    background: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    padding: 0;
+}
+
+/* Menús emergentes (popover::style): la superficie y su sombra, dibujadas. */
+popover.mui-popover > contents {
+    background: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+}
+
+/* Lista con selección (list::style): la fila, transparente; aquí solo el color del texto. */
+list.mui-list { background: transparent; }
+list.mui-list > row,
+list.mui-list > row:hover,
+list.mui-list > row:selected,
+list.mui-list > row:focus-visible {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    outline: none;
+}
+list.mui-list > row:selected { color: inherit; }
+list.mui-list:focus-within > row:selected { color: @accent_fg_color; }
+
+/* Campos (field::wrap). */
+entry.mui-field,
+entry.mui-field:focus-within,
+entry.mui-field:disabled,
+scrolledwindow.mui-field {
+    background: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+}
+
+/* Separador de la lista agrupada. */
+separator.mui-separator {
+    min-height: 1px;
+    background-color: alpha(currentColor, 0.08);
+}
+
+/* Cápsula «Copiado» (list::copy_on_click). */
+label.mui-copied-pill {
+    padding: 2px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: alpha(currentColor, 0.1);
+}
+
+/* Velo detrás de un modal (modal::Scrim). */
+box.mui-scrim { background-color: rgba(0, 0, 0, 0.22); }

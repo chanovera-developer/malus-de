@@ -1,7 +1,7 @@
 //! Hoja «Nueva contraseña» / «Editar»: título, sitios, usuario, contraseña (con generador y
 //! fortaleza), código de verificación y notas.
 
-use super::{widgets, worker::Command, UiRc};
+use super::{worker::Command, UiRc};
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, Entry, Grid, Label, Orientation, PasswordEntry, Popover, TextView, Window};
 use malus_de_common::i18n::{t, tf};
@@ -63,17 +63,17 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
     };
 
     let title = Entry::builder().text(item.title.as_str()).placeholder_text(t("passwords.editor_title_hint")).build();
-    add(t("passwords.field_title"), widgets::squircle_field(&title, Some(FIELD_RADIUS)).upcast_ref());
+    add(t("passwords.field_title"), malus_de_ui::field::wrap(&title, Some(FIELD_RADIUS)).upcast_ref());
     let websites = Entry::builder()
         .text(item.urls.join(", "))
         .placeholder_text(t("passwords.editor_website_hint"))
         .build();
-    add(t("passwords.field_websites"), widgets::squircle_field(&websites, Some(FIELD_RADIUS)).upcast_ref());
+    add(t("passwords.field_websites"), malus_de_ui::field::wrap(&websites, Some(FIELD_RADIUS)).upcast_ref());
     let username = Entry::builder()
         .text(item.username.as_str())
         .placeholder_text(t("passwords.editor_username_hint"))
         .build();
-    add(t("passwords.field_username"), widgets::squircle_field(&username, Some(FIELD_RADIUS)).upcast_ref());
+    add(t("passwords.field_username"), malus_de_ui::field::wrap(&username, Some(FIELD_RADIUS)).upcast_ref());
 
     // Contraseña con menú del generador y fortaleza.
     let password = PasswordEntry::builder().show_peek_icon(true).hexpand(true).build();
@@ -94,7 +94,7 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         (Style::Random, t("passwords.generate_random")),
     ] {
         let b = Button::builder().label(label).has_frame(false).css_classes(["pw-menu-row"]).build();
-        super::widgets::squircle_button(&b, super::widgets::ButtonLook::MenuRow, 10, 4);
+        malus_de_ui::button::style(&b, malus_de_ui::button::Look::MenuRow, 10, 4);
         if let Some(c) = b.child().and_downcast::<gtk4::Overlay>().and_then(|o| o.last_child()) {
             c.set_halign(Align::Start);
         }
@@ -110,11 +110,11 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         gen_col.append(&b);
     }
     gen_pop.set_child(Some(&gen_col));
-    widgets::squircle_popover(&gen_pop);
+    malus_de_ui::popover::style(&gen_pop);
     gen_btn.set_popover(Some(&gen_pop));
-    widgets::squircle_menu_button(&gen_btn, widgets::ButtonLook::Icon, 6, 5);
+    malus_de_ui::button::style_menu_button(&gen_btn, malus_de_ui::button::Look::Icon, 6, 5);
     let pw_row = GtkBox::builder().spacing(6).build();
-    pw_row.append(&widgets::squircle_field(&password, Some(FIELD_RADIUS)));
+    pw_row.append(&malus_de_ui::field::wrap(&password, Some(FIELD_RADIUS)));
     pw_row.append(&gen_btn);
     let pw_col = GtkBox::builder().orientation(Orientation::Vertical).spacing(4).build();
     pw_col.append(&pw_row);
@@ -170,7 +170,7 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         )
     };
     let code_row = GtkBox::builder().spacing(6).build();
-    let code_field = widgets::squircle_field(&code, Some(FIELD_RADIUS));
+    let code_field = malus_de_ui::field::wrap(&code, Some(FIELD_RADIUS));
     code_field.set_hexpand(true);
     code_row.append(&code_field);
     code_row.append(&scan_btn);
@@ -197,7 +197,7 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         .hscrollbar_policy(gtk4::PolicyType::Never)
         .css_classes(["pw-notes-frame"])
         .build();
-    add(t("passwords.field_notes"), widgets::squircle_field(&notes_scroll, Some(FIELD_RADIUS)).upcast_ref());
+    add(t("passwords.field_notes"), malus_de_ui::field::wrap(&notes_scroll, Some(FIELD_RADIUS)).upcast_ref());
     root.append(&grid);
 
     let error = Label::builder().xalign(0.0).wrap(true).css_classes(["pw-editor-error"]).visible(false).build();

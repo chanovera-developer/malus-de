@@ -27,8 +27,6 @@ use std::rc::Rc;
 
 /// Siempre los mismos puntos, sea cual sea el largo de la contraseña (no lo delatan).
 const MASK: &str = "••••••••••••••••••••";
-/// Lo que dura la cápsula «Copiado» en lugar del valor.
-const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1400);
 /// Casi la mitad del ancho del modal, como en el diseño de macOS.
 const QR_SIZE: i32 = 232;
 
@@ -45,7 +43,12 @@ pub fn build(ui: &UiRc, item: &Item) -> GtkBox {
         .margin_bottom(22)
         .css_classes(["pw-detail"])
         .build();
-    let card = GtkBox::builder().orientation(Orientation::Vertical).css_classes(["pw-wifi-card"]).build();
+    // Tarjeta agrupada: el separador entre filas va de lado a lado del relleno.
+    let card = malus_de_ui::list::Grouped::new(18.0, false, 0);
+    let body = card.body();
+    body.set_margin_start(16);
+    body.set_margin_end(16);
+    body.set_margin_bottom(2);
 
     // ---- Icono y nombre ----
     let hero = GtkBox::builder().orientation(Orientation::Vertical).spacing(10).css_classes(["pw-wifi-hero"]).build();
@@ -117,7 +120,7 @@ pub fn build(ui: &UiRc, item: &Item) -> GtkBox {
     match &payload {
         Some(payload) => {
             let show = Button::builder().label(t("passwords.wifi_show")).css_classes(["pw-wifi-button"]).build();
-            super::widgets::squircle_button(&show, super::widgets::ButtonLook::Soft, 10, 3);
+            malus_de_ui::button::style(&show, malus_de_ui::button::Look::Soft, 10, 3);
             let weak = Rc::downgrade(ui);
             let (ssid, payload) = (item.title.clone(), payload.clone());
             show.connect_clicked(move |_| {
@@ -138,7 +141,7 @@ pub fn build(ui: &UiRc, item: &Item) -> GtkBox {
             add_row(&card, t("passwords.wifi_qr"), &unavailable);
         }
     }
-    root.append(&super::widgets::squircle_card(&card, 18.0, 0.045, 0.0));
+    root.append(&card.root);
     root
 }
 
@@ -243,7 +246,7 @@ fn share_popover(ui: &UiRc, item: &Item, payload: Option<String>) -> Popover {
         row.append(&image);
         row.append(&Label::builder().label(label).xalign(0.0).build());
         let b = Button::builder().child(&row).has_frame(false).css_classes(["pw-menu-row"]).build();
-        super::widgets::squircle_button(&b, super::widgets::ButtonLook::MenuRow, 10, 4);
+        malus_de_ui::button::style(&b, malus_de_ui::button::Look::MenuRow, 10, 4);
         row.set_halign(Align::Start);
         let weak = Rc::downgrade(ui);
         let pop = pop.clone();
@@ -283,7 +286,7 @@ fn share_popover(ui: &UiRc, item: &Item, payload: Option<String>) -> Popover {
     col.append(&gtk4::Separator::new(Orientation::Horizontal));
     entry(themed("edit-copy-symbolic"), t("passwords.wifi_share_copy"), Box::new(move |ui| ui.copy(&text, true)));
     pop.set_child(Some(&col));
-    super::widgets::squircle_popover(&pop);
+    malus_de_ui::popover::style(&pop);
     pop
 }
 
@@ -305,7 +308,7 @@ fn value(text: &str) -> Label {
         .build()
 }
 
-fn add_row(card: &GtkBox, label: &str, value: &impl IsA<gtk4::Widget>) {
+fn add_row(card: &malus_de_ui::list::Grouped, label: &str, value: &impl IsA<gtk4::Widget>) {
     let row = GtkBox::builder().spacing(16).css_classes(["pw-wifi-row"]).build();
     row.append(&Label::builder().label(label).xalign(0.0).hexpand(true).css_classes(["pw-wifi-label"]).build());
     value.set_valign(Align::Center);
@@ -315,40 +318,16 @@ fn add_row(card: &GtkBox, label: &str, value: &impl IsA<gtk4::Widget>) {
 }
 
 /// El valor con «clic para copiar» (con marca de secreto si lo es). Al copiar, una cápsula
-/// «Copiado» ocupa su sitio un momento.
+/// «Copiado» ocupa su sitio un momento; sin el aviso al pie, que sobraría.
 fn copyable(ui: &UiRc, widget: &impl IsA<gtk4::Widget>, text: &str, secret: bool, tooltip: &str) -> GtkBox {
-    let holder = GtkBox::builder().halign(Align::End).valign(Align::Center).build();
-    let copied = Label::builder().label(t("passwords.wifi_copied")).visible(false).css_classes(["pw-copied-pill"]).build();
-    holder.append(&copied);
-    holder.append(widget);
-    holder.set_tooltip_text(Some(tooltip));
-    holder.set_cursor_from_name(Some("pointer"));
-    let click = gtk4::GestureClick::new();
     let weak = Rc::downgrade(ui);
     let text = text.to_string();
-    let (value, pill) = (widget.as_ref().downgrade(), copied.downgrade());
-    let timer: Rc<std::cell::RefCell<Option<glib::SourceId>>> = Rc::default();
-    click.connect_released(move |_, _, _, _| {
-        let Some(ui) = weak.upgrade() else { return };
-        // Sin el aviso al pie: la cápsula ya dice que se copió.
-        ui.copy_quiet(&text, secret);
-        let (Some(value), Some(pill)) = (value.upgrade(), pill.upgrade()) else { return };
-        value.set_visible(false);
-        pill.set_visible(true);
-        if let Some(id) = timer.borrow_mut().take() {
-            id.remove();
+    let holder = malus_de_ui::list::copy_on_click(widget, t("passwords.wifi_copied"), move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.copy_quiet(&text, secret);
         }
-        let (value, pill, slot) = (value.downgrade(), pill.downgrade(), timer.clone());
-        let id = glib::timeout_add_local_once(COPIED_FOR, move || {
-            slot.borrow_mut().take();
-            if let (Some(value), Some(pill)) = (value.upgrade(), pill.upgrade()) {
-                pill.set_visible(false);
-                value.set_visible(true);
-            }
-        });
-        *timer.borrow_mut() = Some(id);
     });
-    holder.add_controller(click);
+    holder.set_tooltip_text(Some(tooltip));
     holder
 }
 
@@ -380,7 +359,7 @@ fn show_qr(ui: &UiRc, ssid: &str, payload: &str) {
     root.append(&gtk4::Separator::builder().css_classes(["pw-qr-sep"]).build());
     let footer = GtkBox::builder().halign(Align::End).css_classes(["pw-qr-footer"]).build();
     let done = Button::builder().label(t("passwords.wifi_done")).css_classes(["pw-wifi-button"]).build();
-    super::widgets::squircle_button(&done, super::widgets::ButtonLook::Soft, 14, 3);
+    malus_de_ui::button::style(&done, malus_de_ui::button::Look::Soft, 14, 3);
     {
         let d = dialog.downgrade();
         done.connect_clicked(move |_| {

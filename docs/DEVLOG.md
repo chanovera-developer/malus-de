@@ -4,6 +4,29 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: fase 1 (los componentes de Contraseñas)
+
+Los componentes squircle que nacieron en Contraseñas pasan a `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md)), y Contraseñas los usa desde allí.
+
+### Cambios Clave
+- **Nuevos módulos de `malus-de-ui`:**
+  - `button`: suave, de icono y fila de menú, botón de menú, `set_text` y `content`.
+  - `surface`: fondo squircle con anillo de foco (`backdrop`), tarjeta (`card`) y superficie de menú con sombra (`panel`).
+  - `popover`: menú emergente squircle.
+  - `list`: lista con selección (`style`, `append`, sin tener que guardar los fondos para redibujarlos), lista agrupada (`Grouped`, con separadores) y `copy_on_click` con la cápsula «Copiado».
+  - `field`: campo de texto squircle.
+  - `modal`: velo detrás de los modales (`Scrim::present`).
+  - `paint`: primer plano, colores del tema y acento.
+- **Hoja CSS del crate:** se instala sola al crear el primer componente, por encima de la de cada app. Solo deja transparentes los widgets de GTK sobre los que se dibuja. Una prueba vigila que no tenga más radios que las cápsulas.
+- **Contraseñas:**
+  - `widgets.rs` pierde unas 400 líneas.
+  - Su CSS pierde las reglas de botones, menús, campos, filas, velo y cápsula.
+  - Tarjetas del detalle y de Wi-Fi con `Grouped`: el separador del detalle pasa al del sistema (primer plano al 8 %).
+- **Arreglado:** el ojo de «Mostrar contraseña», en el detalle y en «Contraseñas generadas», no cambiaba de icono. Buscaba la imagen como hijo del botón, y desde el fondo squircle ese hijo es la capa del fondo.
+- **Galería:** sección «Controles» con todos los componentes nuevos, incluido un modal con velo.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: fase 0 (`malus-de-ui`)
 
 Empieza el crate común de componentes del [ADR 0022](decisiones/0022-framework-ui-malus.md), con los valores y las formas que comparten todos.

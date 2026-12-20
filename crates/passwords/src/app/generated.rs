@@ -158,7 +158,7 @@ fn row(ui: &UiRc, id: &str, site: &str, password: &str, created: i64) -> GtkBox 
             value.set_label(if showing { MASK } else { &password });
             value.set_selectable(!showing);
             b.set_tooltip_text(Some(if showing { t("passwords.show_password") } else { t("passwords.hide_password") }));
-            if let Some(img) = b.child().and_downcast::<Image>() {
+            if let Some(img) = malus_de_ui::button::content(b).and_downcast::<Image>() {
                 img.set_icon_name(Some(if showing { "view-reveal-symbolic" } else { "view-conceal-symbolic" }));
             }
         });

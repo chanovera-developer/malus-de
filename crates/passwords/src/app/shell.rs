@@ -38,8 +38,8 @@ pub struct Shell {
     pub window: ApplicationWindow,
     /// Contenido normal de la ventana (se cambia por la pantalla de bloqueo).
     pub root: gtk4::Widget,
-    /// Velo oscuro sobre la ventana mientras hay un modal abierto ([`Shell::set_dimmed`]).
-    scrim: Revealer,
+    /// Velo oscuro sobre la ventana mientras hay un modal abierto.
+    pub scrim: malus_de_ui::modal::Scrim,
     pub sidebar: Revealer,
     /// Semáforos y botón de la barra lateral en la cabecera de la lista (barra oculta).
     pub collapsed_controls: GtkBox,
@@ -109,7 +109,7 @@ fn sort_button() -> (gtk4::MenuButton, Vec<(&'static str, gtk4::Image)>) {
     let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
     col.append(&Label::builder().label(t("passwords.sort_by")).xalign(0.0).css_classes(["pw-menu-title"]).build());
     let pop = gtk4::Popover::builder().has_arrow(false).child(&col).build();
-    widgets::squircle_popover(&pop);
+    malus_de_ui::popover::style(&pop);
     let mut checks = Vec::new();
     for (id, key) in [
         ("title", "passwords.sort_title"),
@@ -124,7 +124,7 @@ fn sort_button() -> (gtk4::MenuButton, Vec<(&'static str, gtk4::Image)>) {
         row.append(&check);
         row.append(&Label::builder().label(t(key)).xalign(0.0).build());
         let b = Button::builder().child(&row).has_frame(false).css_classes(["pw-menu-row"]).build();
-        widgets::squircle_button(&b, widgets::ButtonLook::MenuRow, 10, 4);
+        malus_de_ui::button::style(&b, malus_de_ui::button::Look::MenuRow, 10, 4);
         row.set_halign(Align::Start);
         b.set_action_name(Some(&format!("app.sort-{id}")));
         let p = pop.clone();
@@ -171,11 +171,6 @@ fn category_style(c: Category) -> (Glyph, u32, u32) {
 }
 
 impl Shell {
-    /// Oscurece la ventana detrás de un modal (o la aclara al cerrarlo).
-    pub fn set_dimmed(&self, dimmed: bool) {
-        self.scrim.set_reveal_child(dimmed);
-    }
-
     pub fn new(app: &gtk4::Application) -> Self {
         malus_de_common::sidebar_window::install_css();
         let window = ApplicationWindow::builder()
@@ -321,7 +316,7 @@ impl Shell {
 
         // Avisos en tarjeta squircle, con el margen por fuera del fondo.
         let banner = |content: &GtkBox| {
-            let b = widgets::squircle_card(content, 12.0, 0.045, 0.0);
+            let b = malus_de_ui::surface::card(content, 12.0, 0.045, 0.0);
             b.set_margin_start(12);
             b.set_margin_end(12);
             b.set_margin_top(6);
@@ -333,6 +328,7 @@ impl Shell {
         let breach_banner = banner(&breach_box);
 
         let list = ListBox::builder().selection_mode(SelectionMode::Single).css_classes(["pw-list"]).build();
+        malus_de_ui::list::style(&list);
         let list_scroll = ScrolledWindow::builder().hscrollbar_policy(PolicyType::Never).vexpand(true).build();
         let list_col_inner = GtkBox::builder().orientation(Orientation::Vertical).build();
         list_col_inner.append(&breach_banner);
@@ -362,7 +358,7 @@ impl Shell {
         // El alto (37 px, el de la cápsula del botón de la barra lateral) va en CSS
         // (`entry.pw-search`). Antes un `SizeGroup` igualaba el campo *con* sus márgenes del
         // anillo de foco, y el campo visible quedaba 6 px más bajo que la cápsula.
-        let search_field = widgets::squircle_field(&search, None);
+        let search_field = malus_de_ui::field::wrap(&search, None);
         search_field.set_hexpand(true);
         search_field.set_halign(Align::End);
         let detail_header = GtkBox::builder().spacing(8).css_classes(["pw-detail-header"]).build();
@@ -409,16 +405,11 @@ impl Shell {
         if let Some(b) = toast.child().and_downcast::<GtkBox>() {
             b.append(&toast_label);
         }
-        let scrim = Revealer::builder()
-            .transition_type(gtk4::RevealerTransitionType::Crossfade)
-            .transition_duration(150)
-            .can_target(false)
-            .child(&GtkBox::builder().hexpand(true).vexpand(true).css_classes(["pw-scrim"]).build())
-            .build();
+        let scrim = malus_de_ui::modal::Scrim::new();
         let overlay = gtk4::Overlay::new();
         overlay.set_child(Some(&row));
         overlay.add_overlay(&toast);
-        overlay.add_overlay(&scrim);
+        overlay.add_overlay(scrim.widget());
         window.set_child(Some(&overlay));
 
         Self {

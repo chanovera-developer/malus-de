@@ -24,6 +24,7 @@ sha1 = "0.10"
 sha2 = "0.10"
 gtk4.workspace = true
 malus-de-common = { workspace = true, features = ["gtk-ui"] }
+malus-de-ui.workspace = true
 malus-de-dialogs.workspace = true
 libadwaita.workspace = true
 async-channel.workspace = true

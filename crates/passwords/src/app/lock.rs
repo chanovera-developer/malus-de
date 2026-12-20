@@ -43,7 +43,7 @@ impl LockView {
             .halign(Align::Center)
             .css_classes(["pw-lock-entry"])
             .build();
-        let field = super::widgets::squircle_field(&entry, None);
+        let field = malus_de_ui::field::wrap(&entry, None);
         let row = GtkBox::builder().spacing(8).halign(Align::Center).margin_top(9).build();
         let spinner = Spinner::builder().visible(false).build();
         row.append(&field);

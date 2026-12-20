@@ -3,6 +3,8 @@
 use super::widgets::{format_date, monogram};
 use super::{editor, worker::Command, CopyField, UiRc};
 use gtk4::prelude::*;
+use malus_de_ui::list::Grouped;
+use malus_de_ui::tokens::alpha;
 use gtk4::{glib, Align, Box as GtkBox, Button, Image, Label, Orientation};
 use malus_de_common::i18n::{t, tf};
 use passwords_core::model::Item;
@@ -14,7 +16,7 @@ use std::time::Duration;
 
 const MASK: &str = "••••••••••••";
 /// Radio squircle de las tarjetas del detalle.
-pub(super) const CARD_RADIUS: f64 = 14.0;
+pub(super) const CARD_RADIUS: f64 = malus_de_ui::tokens::radius::CARD;
 
 /// Vista del elemento y, si tiene código, el temporizador que lo actualiza cada segundo.
 pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
@@ -83,7 +85,7 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
                 let showing = value.label() != MASK;
                 value.set_label(if showing { MASK } else { &password });
                 b.set_tooltip_text(Some(if showing { t("passwords.show_password") } else { t("passwords.hide_password") }));
-                if let Some(img) = b.child().and_downcast::<Image>() {
+                if let Some(img) = malus_de_ui::button::content(b).and_downcast::<Image>() {
                     img.set_icon_name(Some(if showing { "view-reveal-symbolic" } else { "view-conceal-symbolic" }));
                 }
             });
@@ -141,15 +143,14 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
         notes.set_selectable(true);
         append_row(&card, t("passwords.field_notes"), &notes, None);
     }
-    if card.first_child().is_some() {
-        root.append(&super::widgets::squircle_card(&card, CARD_RADIUS, 0.045, 0.06));
+    if card.body().first_child().is_some() {
+        root.append(&card.root);
     }
 
     // ---- Seguridad ----
     let warnings = ui.library.borrow().warnings(item);
     if !warnings.is_empty() && !item.is_deleted() {
-        let wcard = new_card();
-        wcard.add_css_class("pw-warning-card");
+        let wcard = GtkBox::builder().orientation(Orientation::Vertical).css_classes(["pw-warning-card"]).build();
         if !item.hidden_warnings {
             for w in &warnings {
                 let (title, body) = match w {
@@ -192,7 +193,7 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
             }
         });
         wcard.append(&toggle);
-        root.append(&super::widgets::squircle_card(&wcard, CARD_RADIUS, 0.045, 0.06));
+        root.append(&malus_de_ui::surface::card(&wcard, CARD_RADIUS, alpha::CARD, alpha::CARD_BORDER));
     }
 
     // ---- Historial ----
@@ -221,7 +222,7 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
                 Some(reveal.upcast()),
             );
         }
-        expander.set_child(Some(&super::widgets::squircle_card(&hcard, CARD_RADIUS, 0.045, 0.06)));
+        expander.set_child(Some(&hcard.root));
         root.append(&expander);
     }
 
@@ -267,8 +268,9 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
     (root, timer)
 }
 
-pub(super) fn new_card() -> GtkBox {
-    GtkBox::builder().orientation(Orientation::Vertical).css_classes(["pw-card"]).build()
+/// Tarjeta agrupada del detalle: filo de 1 px y separadores a 12 px de los lados.
+pub(super) fn new_card() -> Grouped {
+    Grouped::new(CARD_RADIUS, true, 12)
 }
 
 pub(super) fn value_label(text: &str) -> Label {
@@ -281,10 +283,7 @@ pub(super) fn value_label(text: &str) -> Label {
         .build()
 }
 
-pub(super) fn append_row(card: &GtkBox, label: &str, value: &impl IsA<gtk4::Widget>, extra: Option<gtk4::Widget>) {
-    if card.first_child().is_some() {
-        card.append(&gtk4::Separator::builder().css_classes(["pw-card-sep"]).build());
-    }
+pub(super) fn append_row(card: &Grouped, label: &str, value: &impl IsA<gtk4::Widget>, extra: Option<gtk4::Widget>) {
     let row = GtkBox::builder().spacing(12).css_classes(["pw-field"]).build();
     let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
     col.append(&Label::builder().label(label).xalign(0.0).css_classes(["pw-field-label"]).build());
@@ -298,16 +297,7 @@ pub(super) fn append_row(card: &GtkBox, label: &str, value: &impl IsA<gtk4::Widg
 }
 
 pub(super) fn icon_button(icon: &str, tooltip: &str) -> Button {
-    let img = Image::from_icon_name(icon);
-    img.set_pixel_size(15);
-    let b = Button::builder()
-        .child(&img)
-        .tooltip_text(tooltip)
-        .has_frame(false)
-        .css_classes(["pw-icon-button"])
-        .build();
-    super::widgets::squircle_button(&b, super::widgets::ButtonLook::Icon, 0, 0);
-    b
+    malus_de_ui::button::icon(icon, tooltip)
 }
 
 fn copy_button(ui: &UiRc, field: CopyField) -> gtk4::Widget {

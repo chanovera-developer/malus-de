@@ -117,12 +117,13 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 - [x] `crates/ui` con `tokens` y `shape` (trazo squircle, globo, pintado común) y pruebas de las formas.
 - [x] `crates/ui-gallery` vacía, con la página de valores comunes.
 
-### Fase 1 — Lo de Contraseñas ⬜
-- [ ] Botón (suave, icono, fila de menú, botón de menú), tarjeta, lista con selección, lista agrupada con «copiar al hacer clic», menú emergente, velo de modal y semáforo con puntos apagados.
-- [ ] Contraseñas los usa y borra sus copias de `widgets.rs`.
+### Fase 1 — Lo de Contraseñas ✅
+- [x] Botón (suave, icono, fila de menú, botón de menú), tarjeta, lista con selección, lista agrupada con «copiar al hacer clic», menú emergente, campo y velo de modal.
+- [x] Contraseñas los usa y borra sus copias de `widgets.rs`.
+- El semáforo pasa a la fase 2: Contraseñas usa el `WindowControls` de GTK con la hoja común de `malus-de-common`, no una copia propia.
 
 ### Fase 2 — Lo de `malus-de-common` ⬜
-- [ ] `MacSwitch`, `GlassPill`, campos de cristal y semáforo pasan a `malus-de-ui`. `malus-de-common` los reexporta un tiempo para no romper a nadie.
+- [ ] `MacSwitch`, `GlassPill`, campos de cristal y semáforo (con los puntos apagados) pasan a `malus-de-ui`. `malus-de-common` los reexporta un tiempo para no romper a nadie.
 
 ### Fase 3 — Lo de Ajustes y Branches ⬜
 - [ ] `MacSelect` y los helpers squircle de `wifi_pane.rs`.
