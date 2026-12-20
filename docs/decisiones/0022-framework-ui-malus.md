@@ -133,9 +133,11 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 - **El aspecto del interruptor** viaja con el crate como base, por debajo de las hojas de las apps y de la del sistema, para que funcione también fuera de Malus. Las copias de Ajustes, Branches y la barra superior siguen mandando en sus apps hasta la fase 3; la de Diálogos, que no tenía efecto (la tapaba la del sistema), se borra.
 
 ### Fase 3 — Lo de Ajustes y Branches ⬜
-- [ ] `MacSelect` y los helpers squircle de `wifi_pane.rs`.
+- [x] El select: `malus_de_ui::select::Select`, con separadores, opciones ocultas, acciones al final y cambio de opciones en vivo. La Configuración de la Terminal lo usa.
+- [ ] Los helpers squircle de `wifi_pane.rs`.
+- [ ] El `Select` en la galería.
 - [x] El globo de `finder_popover.rs` (adelantado a la fase 2): `malus_de_ui::bubble`, con pico (`Bubble::with_arrow`) o sin él (`Bubble::menu`, y `popover::style` para un `Popover` ya hecho). Branches lo usa a través de una capa fina con su API de siempre.
-- [ ] Ajustes y Branches los usan, panel a panel, comparando capturas en la galería.
+- [ ] Ajustes y Branches los usan, panel a panel, comparando capturas en la galería, y borran sus copias de `MacSelect` (Wi-Fi, Red, General y VPN en Ajustes; `file_chooser.rs` en Branches).
 - [ ] Una sola hoja del interruptor: las copias de Ajustes, Branches y la barra superior se reducen a sus variantes (cristal oscuro, menús claros) o desaparecen.
 
 ### Fase 4 — El resto de apps ⬜

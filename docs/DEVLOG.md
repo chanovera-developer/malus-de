@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: el selector emergente (`Select`)
+
+El selector emergente de macOS (pop-up button) llega a `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 3). La Terminal es la primera en usarlo.
+
+### Cambios Clave
+- **`malus_de_ui::select::Select`:**
+  - El botón muestra la opción elegida y un círculo con `⌃⌄`, que se funde en un fondo squircle suave al pasar el cursor.
+  - El menú de cristal se abre alineado encima del botón, con la opción elegida sobre él y una `✓`.
+  - Admite separadores, opciones ocultas, acciones al final (`SelectAction`), cambiar las opciones en vivo y elegir sin disparar la señal (`set_selected_silent`).
+- **Terminal:**
+  - La Configuración elige el perfil de color con `Select`, con «Automático (Malus Glass)» separado de las paletas.
+  - Las pestañas llevan el botón de cierre de las de Branches y pasan a 30 px de alto.
+- **Pendiente:** Ajustes y el selector de archivos de Branches siguen con sus copias de `MacSelect`, y la galería aún no muestra el `Select`.
+
+---
+
 ## [2026-12-20] — App Terminal nativa (`malus-de-terminal`)
 
 Primera versión de la terminal propia de Malus ([ADR 0023](decisiones/0023-app-terminal.md)).
