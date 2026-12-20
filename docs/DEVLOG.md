@@ -4,6 +4,47 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — App Contraseñas y animación estándar de modales
+
+Malus DE tiene app de contraseñas propia, con la interfaz de la de macOS, y el botón «Abrir Contraseñas» de Ajustes deja de lanzar seahorse o KeePassXC. Además, los modales ya no aparecen de golpe ni se cierran con el Agujero Negro: el compositor anima todos igual.
+
+### Cambios Clave
+- **App Contraseñas ([`crates/passwords`](../crates/passwords)), [ADR 0020](decisiones/0020-app-contrasenas.md), fases 0 a 2 en parte**:
+  - **`passwords-core`:** elementos sobre Secret Service (esquema `org.malus_de.Passwords`), Eliminado de 30 días, TOTP (RFC 6238, `otpauth://`), generador al estilo de Apple, fortaleza y detección de reutilizadas.
+  - **Ventana de tres columnas:** barra lateral de cristal con mosaicos por categoría, lista y detalle.
+    - Cabeceras de 53 px con 8 px de margen en los cuatro lados.
+    - Buscador de 37 px, el alto de la cápsula del botón de la barra lateral. Antes medía 31, porque se igualaba con la holgura del anillo de foco.
+    - Ordenar (solo con dos elementos o más) y «+» en una cápsula de cristal.
+    - Mosaicos con radio de 32 px.
+    - Glifos propios de barra lateral, ↑↓ y «+». El del tema era un chevron.
+    - La llave del tema de iconos en el detalle vacío.
+  - **Bloqueo** con la contraseña del usuario (PAM). La autenticación pasa de `session-lock` a `malus_de_common::pam_auth` para compartirla. Los semáforos quedan en el mismo sitio antes y después de desbloquear.
+  - **Menús globales** por dbusmenu. El primero lleva `x-malus-app-menu` y la barra superior lo pone en el menú con el nombre de la app. Con Super en el atajo, Control se muestra como ⌃.
+  - **Ventana «Acerca de Contraseñas»** como la de macOS, con el copyright de Malus DE.
+  - **Instalación:** `.desktop` e icono en `install-session.sh`.
+- **Animación estándar de modales en el compositor ([ADR 0021](decisiones/0021-animacion-modales.md))**:
+  - **Problema:** los modales aparecían de golpe y se cerraban con el Agujero Negro (680 ms) al cancelar, o de golpe al confirmar. Cada caso hacía algo distinto.
+  - **Detección (`is_modal_window`):** solo lo que declara el cliente.
+    - Padre Wayland o la marca `modal` de `xdg-dialog-v1`, que el compositor anuncia ahora.
+    - Transitoria, modal o de tipo diálogo en X11.
+    - Diálogos propios sin padre: portal, polkit y `malus-de-dialogs`. Los de apagar y cerrar sesión, por título.
+    - Sin el criterio de tamaño que usaba `is_dialog_or_modal_window`.
+  - **Apertura:** zoom desde el centro, de 0,96 a 1, con fundido, 180 ms. Es un perfil más del zoom de Quick Look (`ZoomProfile::Modal`), así que el render no cambió.
+  - **Cierre:** la inversa en 150 ms sobre la captura que ya hacía el Agujero Negro (`CloseEffect::ModalZoom`), con su sombra. Sin Agujero Negro en modales, se cierren como se cierren.
+  - **«Reducir movimiento»:** solo fundido. El compositor lee `reduced-motion` del keyfile de GSettings, como ya hacía con el tema.
+  - Los modales con barra de título del servidor (SSD) siguen sin animación, porque esa barra no se escala.
+- **Ajustes, Accesibilidad > Movimiento ([`accessibility_pane.rs`](../crates/settings/src/accessibility_pane.rs))**: «Reducir movimiento» nunca llegaba al sistema. Guardaba `reduced-motion` con `set_boolean`, pero la clave es un enum (`'no-preference'` / `'reduce'`), y la escritura fallaba sin avisar.
+- **Ajustes, Almacenamiento ([`storage_info.rs`](../crates/settings/src/storage_info.rs))**: al desinstalar una app se borran las copias de sus `.desktop` en `~/.local/share/applications` y `~/.config/autostart`. Solo se borran las que lanzan un programa que ya no existe o el Flatpak desinstalado. Antes la app seguía en la lista de apps.
+
+### Verificación
+- `cargo test -p malus-de-compositor`: 161 passed. Las pruebas nuevas cubren la detección de modales (Wayland, X11 y por título), las curvas de apertura y cierre, el cierre a mitad de la apertura, «Reducir movimiento» y la lectura de `reduced-motion`.
+- `cargo test -p malus-de-passwords`: 15 passed. `-p malus-de-settings`: pasan, incluida la prueba de lanzadores huérfanos.
+- `cargo test -p malus-de-common`: falla `control_center_config_default_layout_and_dnd_operations_work` (11 widgets frente a 12). Es anterior a estos cambios: `config.rs` no se tocó.
+- Probado en pantalla: la animación de apertura y cierre de los modales.
+- Sin probar en pantalla: modales de apps de terceros (GTK 3, Qt, Electron, X11), «Reducir movimiento» y el global `xdg_wm_dialog_v1`.
+
+---
+
 ## [2026-12-20] — Malus Link comprueba la identidad de los equipos; fuera AirPlay; ADR del teléfono
 
 La «confianza» de Malus Link era una etiqueta que cualquier equipo podía copiar. Ahora la identidad de cada equipo está ligada a su certificado TLS. De paso, la página de Malus Link y continuidad se ajusta a lo que de verdad se va a hacer.
