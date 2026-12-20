@@ -4,6 +4,31 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — Almacenamiento: vaciado automático del basurero y «Optimizar el almacenamiento»
+
+«Vaciar basurero automáticamente» guardaba una preferencia que nadie leía, y «Optimizar el almacenamiento» era solo una fila con la insignia de pendiente. Malus DE no tiene el `gsd-housekeeping` de GNOME, así que nadie vaciaba el basurero ni borraba las miniaturas viejas. Las dos opciones funcionan ahora.
+
+### Cambios Clave
+- **Limpieza ([`housekeeping.rs`](../crates/common/src/housekeeping.rs))**:
+  - `purge_trash`: borra lo que lleva más de 30 días en `~/.local/share/Trash`. La fecha de borrado es la modificación del `.trashinfo`, que se escribe al tirar el elemento.
+  - `purge_thumbnails`: borra las miniaturas (todos los tamaños y `fail/`) que no se han abierto en 90 días.
+  - Runtimes de Flatpak sin uso del usuario (`flatpak uninstall --user --unused`), como mucho una vez por semana. Los del sistema no, porque pedirían la contraseña sin aviso.
+  - `StoragePrefs` lee solo `auto_empty_trash_30d` y `optimize_storage` de `general-settings.toml`.
+- **Barra ([`main.rs`](../crates/top-bar/src/main.rs))**: `start_background` hace una pasada a los 2 minutos de arrancar y luego cada 6 horas, en un hilo.
+- **Ajustes ([`general_pane.rs`](../crates/settings/src/general_pane.rs))**:
+  - Activar cualquiera de las dos opciones lanza una pasada al momento.
+  - «Optimizar el almacenamiento» tiene botón Activar/Activado. Con una autorización de `pkexec` escribe `/etc/systemd/journald.conf.d/50-malus-storage.conf` (`SystemMaxUse=500M`), reinicia journald y recorta el registro; al desactivarla quita esa configuración. La cancelación o los errores aparecen bajo la fila.
+  - Preferencia nueva `optimize_storage` con `#[serde(default)]`, para que los archivos de ajustes existentes se sigan leyendo.
+  - La descripción dice exactamente lo que hace; la anterior prometía borrar «paquetes huérfanos», que no conviene hacer solo. «Guardar en la nube» sigue pendiente.
+- Pendiente: los basureros de otros discos (`.Trash-<uid>`) no se vacían.
+
+### Verificación
+- `cargo build --release -p malus-de-settings -p malus-de-top-bar`: sin advertencias.
+- `cargo test --release -p malus-de-common housekeeping`: 3 passed (basurero por antigüedad, miniaturas en subcarpetas, lectura de las preferencias).
+- No se ha probado todavía en pantalla.
+
+---
+
 ## [2026-12-19] — Actualizaciones automáticas en Fedora, Debian y Arch
 
 El interruptor «Actualizaciones automáticas» de Ajustes > General > Actualización de software solo guardaba una preferencia que nadie leía. Ahora activa de verdad la búsqueda y descarga diaria de actualizaciones (sin instalarlas, como «Buscar y descargar actualizaciones automáticamente» en macOS), y la instalación de Malus DE la deja activada.
