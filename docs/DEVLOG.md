@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: fase 0 (`malus-de-ui`)
+
+Empieza el crate común de componentes del [ADR 0022](decisiones/0022-framework-ui-malus.md), con los valores y las formas que comparten todos.
+
+### Cambios Clave
+- **`crates/ui` (`malus-de-ui`):**
+  - `tokens`: exponente squircle (4.2), radios (campo 8, botón 9, fila 10, tarjeta 14, menú 16, mosaico 32), radio de ventana leído de la configuración, radio concéntrico, tamaños de texto, opacidades, colores del sistema y acento. Que los radios crecen con el tamaño se comprueba al compilar.
+  - `shape`: rectángulo squircle con esquinas a elegir, globo con pico en cualquier lado y en un solo contorno (el pico no entra en las esquinas), y pintado común: relleno, filo de 1 px, anillo de foco y sombra suave.
+  - Las pruebas pintan en una imagen en memoria, sin pantalla, y comprueban píxeles: esquina squircle más llena que la circular, radio limitado a medio lado, esquinas rectas que siguen rectas, y el pico fuera del cuerpo, en su lado y fuera de las esquinas.
+- **`crates/ui-gallery` (`malus-de-ui-gallery`):** una ventana con la página «Valores comunes»: radios, escala de texto, opacidades, colores y los cuatro globos.
+- Sin avisos de clippy en los dos crates.
+
+---
+
 ## [2026-12-20] — Contraseñas: contraseñas vulneradas (fase 4, primera parte) y Wi-Fi como en macOS
 
 Seguridad avisa de las contraseñas que aparecen en filtraciones conocidas, sin que la contraseña salga del equipo.

@@ -1,0 +1,15 @@
+[package]
+name = "malus-de-ui-gallery"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Galería de los componentes de malus-de-ui (ADR 0022)"
+
+[[bin]]
+name = "malus-de-ui-gallery"
+path = "src/main.rs"
+
+[dependencies]
+gtk4.workspace = true
+malus-de-ui.workspace = true

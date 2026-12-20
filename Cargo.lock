@@ -2311,6 +2311,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-ui"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+ "malus-de-common",
+]
+
+[[package]]
+name = "malus-de-ui-gallery"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+ "malus-de-ui",
+]
+
+[[package]]
 name = "malus-de-wallpaper"
 version = "0.1.0"
 dependencies = [

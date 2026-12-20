@@ -1,0 +1,15 @@
+[package]
+name = "malus-de-ui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Componentes de interfaz de Malus DE: valores comunes, formas squircle y controles (ADR 0022)"
+
+[lib]
+name = "malus_de_ui"
+path = "src/lib.rs"
+
+[dependencies]
+gtk4.workspace = true
+malus-de-common.workspace = true

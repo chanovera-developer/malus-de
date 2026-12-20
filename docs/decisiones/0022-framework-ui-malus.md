@@ -113,9 +113,9 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 
 ## Fases
 
-### Fase 0 — Crate y valores comunes ⬜
-- [ ] `crates/ui` con `tokens` y `shape` (trazo squircle, globo, pintado común) y pruebas de las formas.
-- [ ] `crates/ui-gallery` vacía, con la página de valores comunes.
+### Fase 0 — Crate y valores comunes ✅
+- [x] `crates/ui` con `tokens` y `shape` (trazo squircle, globo, pintado común) y pruebas de las formas.
+- [x] `crates/ui-gallery` vacía, con la página de valores comunes.
 
 ### Fase 1 — Lo de Contraseñas ⬜
 - [ ] Botón (suave, icono, fila de menú, botón de menú), tarjeta, lista con selección, lista agrupada con «copiar al hacer clic», menú emergente, velo de modal y semáforo con puntos apagados.
