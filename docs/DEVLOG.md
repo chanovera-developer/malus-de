@@ -4,6 +4,34 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — AirDrop pasa a llamarse Malus Link
+
+La función de compartir con equipos cercanos se llama ahora Malus Link en todo el escritorio. Malus Link envía por LocalSend en la red local y, con la radio AWDL, habla el protocolo de AirDrop con Mac e iPhone; por eso «AirDrop» se mantiene solo donde se refiere a esa compatibilidad.
+
+### Cambios Clave
+- **Ajustes > General ([`settings_system.toml`](../crates/common/locales/es/settings_system.toml))**: el subpanel «AirDrop y continuidad» es ahora «Malus Link y continuidad». La descripción aclara que también comparte con Mac y iPhone que tengan AirDrop, y Handoff deja de llevar «(Malus Link)». La búsqueda de Ajustes encuentra la página por «malus link», «continuidad» y «handoff», y también por «airdrop».
+- **Resto del escritorio**:
+  - Centro de Control (widget y panel).
+  - Ajustes > Barra de menús.
+  - Notificaciones de envío y recepción, cuya app también se llama «Malus Link» ([`airdrop.rs`](../crates/link/src/airdrop.rs)).
+  - Envío de archivos desde la barra.
+  - Diálogo de compartir y menú de Branches.
+  - Ayuda de Wi-Fi.
+  - Mensajes de `malus-ctl airdrop`.
+- **Branches ([`app_window.rs`](../crates/branches/src/app_window.rs))**: el diálogo de compartir tenía sus textos escritos en el código; ahora usa las claves de traducción.
+- **Se mantiene «AirDrop»**:
+  - En la compatibilidad con Apple: el interruptor «Compatibilidad Apple AirDrop (AWDL)», «Enviar al primer Mac o iPhone cercano (AirDrop)» y la indicación para el iPhone.
+  - En la etiqueta que distingue en la lista a los dispositivos encontrados por AirDrop de los de LocalSend.
+  - En el subcomando `malus-ctl airdrop`, porque `malus-ctl link` ya existe para la integración móvil.
+  - En lo interno: métodos D-Bus como `SendAirDropFile`, claves de traducción y registros. Cambiar los métodos D-Bus rompería la comunicación entre componentes.
+
+### Verificación
+- `cargo build --release` de settings, branches, link, ctl, top-bar y dock: sin advertencias.
+- `cargo test --release -p malus-de-settings menubar`: 2 passed (la lista de controles espera «Malus Link»).
+- No se ha revisado en pantalla.
+
+---
+
 ## [2026-12-19] — Almacenamiento con botones ⓘ, desinstalar con dependencias y modales animados
 
 Ajustes > General > Almacenamiento tenía filas con tamaños y nada más. Ahora cada categoría tiene su botón ⓘ con un modal adaptado de los de macOS, y desde Aplicaciones se puede desinstalar una app junto con lo que solo usaba ella. De paso, los modales de Ajustes se animan, sus botones finales van a la derecha y Branches muestra el basurero como el Finder.
