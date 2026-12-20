@@ -3716,6 +3716,16 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
         .vexpand(true)
         .build();
     art_box.append(&art_icon);
+    // Portada del álbum: recortada en cuadrado y fija a 40×40 (un `Picture` pediría el tamaño
+    // de la imagen y ensancharía la tarjeta), con las esquinas redondeadas del cuadro.
+    let art_pic = Image::builder()
+        .pixel_size(40)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .visible(false)
+        .build();
+    art_box.append(&art_pic);
+    art_box.set_overflow(gtk4::Overflow::Hidden);
     card.append(&art_box);
 
     let info_box = GtkBox::builder()
@@ -3792,6 +3802,43 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
     card.append(&controls_box);
 
     let current_bus = Rc::new(RefCell::new(String::new()));
+    // Portada mostrada ahora (URL + título: algunos reproductores reutilizan la misma URL).
+    let shown_art: Rc<RefCell<Option<(String, String)>>> = Rc::new(RefCell::new(None));
+    let art_gen = Rc::new(Cell::new(0u64));
+    let set_art: Rc<dyn Fn(Option<(String, String)>)> = {
+        let pic = art_pic.clone();
+        let icon = art_icon.clone();
+        let shown = shown_art.clone();
+        let gen = art_gen.clone();
+        Rc::new(move |art: Option<(String, String)>| {
+            if *shown.borrow() == art {
+                return;
+            }
+            *shown.borrow_mut() = art.clone();
+            let my_gen = gen.get().wrapping_add(1);
+            gen.set(my_gen);
+            let Some((url, _)) = art else {
+                pic.set_paintable(gdk::Paintable::NONE);
+                pic.set_visible(false);
+                icon.set_visible(true);
+                return;
+            };
+            let (pic, icon, gen) = (pic.clone(), icon.clone(), gen.clone());
+            glib::MainContext::default().spawn_local(async move {
+                let file = gtk4::gio::File::for_uri(&url);
+                let texture = match file.load_contents_future().await {
+                    Ok((bytes, _)) => square_cover_texture(&bytes, 80),
+                    Err(_) => None,
+                };
+                if gen.get() != my_gen {
+                    return;
+                }
+                pic.set_paintable(texture.as_ref());
+                pic.set_visible(texture.is_some());
+                icon.set_visible(texture.is_none());
+            });
+        })
+    };
     let t_c = title_lbl.clone();
     let a_c = artist_lbl.clone();
     let pi_c = play_icon.clone();
@@ -3802,10 +3849,12 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
         let a = a_c.clone();
         let pi = pi_c.clone();
         let bus = bus_c.clone();
+        let set_art = set_art.clone();
 
         glib::MainContext::default().spawn_local(async move {
             if let Some(media) = MprisService::get_current_media().await {
                 *bus.borrow_mut() = media.player_bus.clone();
+                set_art(media.art_url.clone().map(|u| (u, media.title.clone())));
                 t_lbl_ref.set_label(&media.title);
                 if media.artist.trim().is_empty() {
                     a.set_visible(false);
@@ -3820,6 +3869,7 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
                 }
             } else {
                 *bus.borrow_mut() = String::new();
+                set_art(None);
                 t_lbl_ref.set_label(t("control_center.not_playing"));
                 a.set_label("");
                 a.set_visible(false);
@@ -3850,7 +3900,38 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
     }
 
     refresh();
+    // Seguir al reproductor en vivo: al empezar a sonar algo (o pausarlo, o cambiar de
+    // canción) la tarjeta se actualiza sin tener que volver a abrir el Centro de Control.
+    {
+        let card_w = card.downgrade();
+        let rf = refresh.clone();
+        MprisService::watch_changes(move || {
+            if card_w.upgrade().is_some() {
+                rf();
+            }
+        });
+    }
     (card, refresh)
+}
+
+/// Recorta la imagen al cuadrado central y la escala a `side`×`side` píxeles (el doble del
+/// cuadro de la portada, para que se vea nítida con escala 2×).
+fn square_cover_texture(bytes: &[u8], side: i32) -> Option<gdk::Texture> {
+    use gtk4::gdk_pixbuf::{InterpType, PixbufLoader};
+    let loader = PixbufLoader::new();
+    loader.write(bytes).ok()?;
+    loader.close().ok()?;
+    let pixbuf = loader.pixbuf()?;
+    let (w, h) = (pixbuf.width(), pixbuf.height());
+    let crop = w.min(h);
+    if crop <= 0 {
+        return None;
+    }
+    let square = pixbuf.new_subpixbuf((w - crop) / 2, (h - crop) / 2, crop, crop);
+    let scaled = square.scale_simple(side, side, InterpType::Bilinear)?;
+    #[allow(deprecated)]
+    let texture = gdk::Texture::for_pixbuf(&scaled);
+    Some(texture)
 }
 
 /// Píldora 4×1 de Pantalla (brillo) estilo macOS Tahoe.

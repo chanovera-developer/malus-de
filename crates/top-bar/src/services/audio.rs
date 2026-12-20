@@ -796,10 +796,20 @@ pub struct MprisMediaInfo {
     pub title: String,
     pub artist: String,
     pub is_playing: bool,
+    /// Portada (`mpris:artUrl`): `file://` en los navegadores, `https://` en otros reproductores.
+    pub art_url: Option<String>,
 }
 
 /// Servicio D-Bus para integración con reproductores multimedia (MPRIS)
 pub struct MprisService;
+
+/// Quita las capas de variant (`v`) que envuelven un valor D-Bus.
+fn unwrap_variant<'a>(mut value: &'a Value<'a>) -> &'a Value<'a> {
+    while let Value::Value(inner) = value {
+        value = inner;
+    }
+    value
+}
 
 impl MprisService {
     async fn shared_session_connection() -> Option<Connection> {
@@ -819,6 +829,58 @@ impl MprisService {
     }
 
     /// Obtiene información de la pista y estado del reproductor multimedia activo
+    /// Avisa con `on_change` cada vez que un reproductor MPRIS aparece o desaparece, o cambia
+    /// su estado o lo que suena (p. ej. al empezar un video en el navegador). Los avisos que
+    /// llegan seguidos se agrupan en uno.
+    pub fn watch_changes(on_change: impl Fn() + 'static) {
+        use zbus::export::futures_util::{stream, StreamExt};
+        let on_change = std::rc::Rc::new(on_change);
+        glib::MainContext::default().spawn_local(async move {
+            let Some(conn) = Self::shared_session_connection().await else {
+                return;
+            };
+            let rules = (|| -> zbus::Result<_> {
+                let props = zbus::MatchRule::builder()
+                    .msg_type(zbus::message::Type::Signal)
+                    .interface("org.freedesktop.DBus.Properties")?
+                    .member("PropertiesChanged")?
+                    .path("/org/mpris/MediaPlayer2")?
+                    .arg(0, "org.mpris.MediaPlayer2.Player")?
+                    .build();
+                let owners = zbus::MatchRule::builder()
+                    .msg_type(zbus::message::Type::Signal)
+                    .sender("org.freedesktop.DBus")?
+                    .interface("org.freedesktop.DBus")?
+                    .member("NameOwnerChanged")?
+                    .arg0ns("org.mpris.MediaPlayer2")?
+                    .build();
+                Ok((props, owners))
+            })();
+            let Ok((props, owners)) = rules else {
+                return;
+            };
+            let (Ok(props), Ok(owners)) = (
+                zbus::MessageStream::for_match_rule(props, &conn, Some(64)).await,
+                zbus::MessageStream::for_match_rule(owners, &conn, Some(64)).await,
+            ) else {
+                tracing::warn!("No se pudo vigilar los reproductores MPRIS");
+                return;
+            };
+            let mut signals = stream::select(props, owners);
+            let pending = std::rc::Rc::new(std::cell::Cell::new(false));
+            while signals.next().await.is_some() {
+                if pending.replace(true) {
+                    continue;
+                }
+                let (pending, on_change) = (pending.clone(), on_change.clone());
+                glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+                    pending.set(false);
+                    on_change();
+                });
+            }
+        });
+    }
+
     pub async fn get_current_media() -> Option<MprisMediaInfo> {
         let conn = Self::shared_session_connection().await?;
 
@@ -866,7 +928,7 @@ impl MprisService {
             .ok()?;
 
         let status_val: OwnedValue = status_reply.body().deserialize().ok()?;
-        let is_playing = match &*status_val {
+        let is_playing = match unwrap_variant(&status_val) {
             Value::Str(s) => s.as_str() == "Playing",
             _ => false,
         };
@@ -884,12 +946,13 @@ impl MprisService {
             .ok()?;
 
         let meta_val: OwnedValue = meta_reply.body().deserialize().ok()?;
-        let meta_map = match &*meta_val {
+        let meta_map = match unwrap_variant(&meta_val) {
             Value::Dict(d) => {
                 let mut map = HashMap::new();
                 for (k, v) in d.iter() {
-                    if let Value::Str(ks) = k {
-                        map.insert(ks.as_str(), v);
+                    // Las entradas de `a{sv}` llegan envueltas en un variant (`Value::Value`).
+                    if let Value::Str(ks) = unwrap_variant(k) {
+                        map.insert(ks.as_str(), unwrap_variant(v));
                     }
                 }
                 map
@@ -911,7 +974,7 @@ impl MprisService {
                 Value::Array(arr) => {
                     let artists: Vec<String> = arr
                         .iter()
-                        .filter_map(|item| match item {
+                        .filter_map(|item| match unwrap_variant(item) {
                             Value::Str(s) => Some(s.as_str().to_string()),
                             _ => None,
                         })
@@ -931,6 +994,14 @@ impl MprisService {
             return None;
         }
 
+        let art_url = meta_map
+            .get("mpris:artUrl")
+            .and_then(|v| match v {
+                Value::Str(s) => Some(s.as_str().trim().to_string()),
+                _ => None,
+            })
+            .filter(|u| !u.is_empty());
+
         // Nombre amigable del reproductor (ej: "org.mpris.MediaPlayer2.brave.instance..." -> "Brave")
         let raw_suffix = bus_name.trim_start_matches("org.mpris.MediaPlayer2.");
         let clean_name = raw_suffix.split('.').next().unwrap_or(raw_suffix);
@@ -942,6 +1013,7 @@ impl MprisService {
             title,
             artist,
             is_playing,
+            art_url,
         })
     }
 
@@ -1225,5 +1297,13 @@ mod tests {
         assert_eq!(devs[2].description, "soundcore Space One");
         assert!(devs[2].is_default);
         assert_eq!(devs[2].icon_name, "audio-headset-symbolic");
+    }
+
+    #[test]
+    fn mpris_values_are_read_through_variant_wrappers() {
+        let wrapped = Value::Value(Box::new(Value::Value(Box::new(Value::from("Playing")))));
+        assert!(matches!(unwrap_variant(&wrapped), Value::Str(s) if s.as_str() == "Playing"));
+        let plain = Value::from("Paused");
+        assert!(matches!(unwrap_variant(&plain), Value::Str(s) if s.as_str() == "Paused"));
     }
 }
