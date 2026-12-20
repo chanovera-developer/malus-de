@@ -108,6 +108,8 @@ pub fn is_terminal_app_id(app_id: &str) -> bool {
         return false;
     }
     const TERMINALS: &[&str] = &[
+        "dev.malus.terminal",
+        "malus-de-terminal",
         "ptyxis",
         "gnome-terminal",
         "alacritty",
@@ -898,6 +900,7 @@ mod tests {
 
     #[test]
     fn recognizes_linux_terminal_emulators() {
+        assert!(is_terminal_app_id("dev.malus.Terminal"));
         assert!(is_terminal_app_id("org.gnome.Ptyxis"));
         assert!(is_terminal_app_id("Alacritty"));
         assert!(is_terminal_app_id("kitty"));

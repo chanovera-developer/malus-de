@@ -495,6 +495,6 @@ else
     echo "Para iniciar Malus DE desde la terminal (TTY real, no SSH):"
     echo "  /usr/local/bin/malus-session"
 fi
-echo "Terminal incluida: Ptyxis (ptyxis)"
+echo "Terminal incluida: Terminal de Malus (malus-de-terminal); Ptyxis queda como alternativa"
 echo "Registro de sesión: ~/.local/share/malus-de/session.log"
 echo "============================================================"

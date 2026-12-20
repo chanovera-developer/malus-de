@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Terminal
+Name[es]=Terminal
+GenericName=Terminal Emulator
+GenericName[es]=Emulador de terminal
+Comment=Native Malus DE terminal with Liquid Glass, autosuggestions, and syntax highlighting
+Comment[es]=Terminal nativa de Malus DE con Liquid Glass, autosugerencias y resaltado de sintaxis
+Exec=malus-de-terminal
+Icon=dev.malus.Terminal
+Terminal=false
+Type=Application
+StartupNotify=true
+StartupWMClass=dev.malus.Terminal
+Categories=System;TerminalEmulator;GTK;
+Keywords=Terminal;Shell;Console;Bash;Zsh;Command;Malus;
+Keywords[es]=Terminal;Consola;Shell;Comandos;Bash;Zsh;Malus;

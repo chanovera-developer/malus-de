@@ -20,6 +20,7 @@ members = [
     "crates/branches",
     "crates/portal",
     "crates/passwords",
+    "crates/terminal",
     "crates/ui",
     "crates/ui-gallery",
 ]

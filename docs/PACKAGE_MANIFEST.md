@@ -39,6 +39,7 @@ flowchart TD
         D1["Compositor, Top Bar, Dock, Canopy, Wallpaper"]
         D2["malus-de-branches (Explorador Finder nativo)"]
         D3["malus-de-settings (Preferencias nativas)"]
+        D4["malus-de-terminal (Terminal nativa, ADR 0023)"]
     end
 
     subgraph "Nivel 4: Apps Complementarias Opcionales"

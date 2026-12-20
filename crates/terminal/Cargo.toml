@@ -1,0 +1,33 @@
+[package]
+name = "malus-de-terminal"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Terminal nativa de Malus DE con Liquid Glass, autosugerencias y resaltado de sintaxis (ADR 0023)"
+
+[lib]
+name = "terminal_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "malus-de-terminal"
+path = "src/main.rs"
+
+[dependencies]
+alacritty_terminal = "0.25"
+async-channel.workspace = true
+clap.workspace = true
+gtk4.workspace = true
+glib.workspace = true
+gio.workspace = true
+libadwaita.workspace = true
+libc = "0.2"
+malus-de-common = { workspace = true, features = ["gtk-ui"] }
+malus-de-ui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zbus.workspace = true

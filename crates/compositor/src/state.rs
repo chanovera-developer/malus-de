@@ -1233,6 +1233,12 @@ pub fn is_quicklook_identifier(lower: &str) -> bool {
         || lower == "malus-de-preview"
 }
 
+/// Identifica la app Terminal nativa de Malus DE (`malus-de-terminal`, ADR 0023),
+/// que usa desenfoque GPU completo de ventana manteniendo persistencia de geometría.
+pub fn is_malus_terminal_identifier(lower: &str) -> bool {
+    lower == "dev.malus.terminal" || lower == "malus-de-terminal"
+}
+
 /// Identifica la ventana "Obtener información" de Branches lanzada como proceso
 /// independiente (`branches --info`). Debe abrirse junto al elemento invocado.
 pub fn is_get_info_identifier(lower: &str) -> bool {
@@ -1248,13 +1254,39 @@ pub fn should_persist_window_geometry(app_id: &str) -> bool {
     !is_quicklook_identifier(&lower) && !is_get_info_identifier(&lower)
 }
 
-/// Identifica si una ventana corresponde a una tarjeta translúcida completa (p. ej. Quick Look).
-pub fn is_full_translucent_window(window: &smithay::desktop::Window) -> bool {
+/// Identifica si una ventana corresponde específicamente a Quick Look / Preview (zoom desde icono).
+pub fn is_quicklook_window(window: &smithay::desktop::Window) -> bool {
     let check = |app_id: &Option<String>| -> bool {
         app_id
             .as_deref()
             .map(str::to_lowercase)
             .is_some_and(|lower| is_quicklook_identifier(&lower))
+    };
+
+    if let Some(surface) = window.wl_surface() {
+        let (app_id, _) = toplevel_info(&surface);
+        if check(&app_id) {
+            return true;
+        }
+    }
+    if let Some(toplevel) = window.toplevel() {
+        let (app_id, _) = toplevel_info(toplevel.wl_surface());
+        if check(&app_id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Identifica si una ventana corresponde a una tarjeta/ventana translúcida completa (Quick Look o Malus Terminal).
+pub fn is_full_translucent_window(window: &smithay::desktop::Window) -> bool {
+    let check = |app_id: &Option<String>| -> bool {
+        app_id
+            .as_deref()
+            .map(str::to_lowercase)
+            .is_some_and(|lower| {
+                is_quicklook_identifier(&lower) || is_malus_terminal_identifier(&lower)
+            })
     };
 
     if let Some(surface) = window.wl_surface() {
@@ -1326,6 +1358,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
                 || lower.contains("malus-de-branches")
                 || lower.contains("malus_de_branches")
                 || is_quicklook_identifier(&lower)
+                || is_malus_terminal_identifier(&lower)
             {
                 return true;
             }
@@ -1392,7 +1425,9 @@ impl WindowRenderFlags {
             .as_deref()
             .is_some_and(is_browser_identifier);
 
-        let is_full_translucent = id_lower.as_deref().is_some_and(is_quicklook_identifier);
+        let is_full_translucent = id_lower
+            .as_deref()
+            .is_some_and(|lower| is_quicklook_identifier(lower) || is_malus_terminal_identifier(lower));
 
         let is_branches = !is_full_translucent
             && (id_lower.as_deref().is_some_and(|lower| {
@@ -4264,6 +4299,7 @@ impl MalusState {
             || app_lower == "dev.malus.settings"
             || app_lower == "dev.malus.clipboard"
             || app_lower == "dev.malus.passwords"
+            || app_lower == "dev.malus.terminal"
         {
             return (20.5, 24.0);
         }
@@ -7648,7 +7684,7 @@ impl MalusState {
             }
             QuickLookZoomSpace::ClientWindow => {
                 let window = self.space.elements().rev().find(|w| {
-                    !is_full_translucent_window(w)
+                    !is_quicklook_window(w)
                         && self.window_client_pid(w) == Some(pid as i32)
                 })?;
                 let loc = self.space.element_location(window)?;
@@ -7686,7 +7722,7 @@ impl MalusState {
                     .space
                     .elements()
                     .filter(|w| {
-                        is_full_translucent_window(w)
+                        is_quicklook_window(w)
                             && self.window_client_pid(w) == Some(pid as i32)
                     })
                     .filter_map(|w| {
@@ -7738,7 +7774,7 @@ impl MalusState {
             .space
             .elements()
             .filter_map(|w| {
-                let quick_look = is_full_translucent_window(w);
+                let quick_look = is_quicklook_window(w);
                 let profile = if quick_look || is_file_chooser_window(w) {
                     ZoomProfile::QuickLook
                 } else if Self::is_modal_window(w) {
@@ -12820,6 +12856,8 @@ mod tests {
             "dev.malus.branches.quicklook"
         ));
         assert!(!super::should_persist_window_geometry("dev.malus.Preview"));
+        assert!(super::is_malus_terminal_identifier("dev.malus.terminal"));
+        assert!(super::should_persist_window_geometry("dev.malus.Terminal"));
         assert!(!super::should_persist_window_geometry(
             "dev.malus.Branches.Info"
         ));

@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — App Terminal nativa (`malus-de-terminal`)
+
+Primera versión de la terminal propia de Malus ([ADR 0023](decisiones/0023-app-terminal.md)).
+
+### Cambios Clave
+- **`crates/terminal`:** biblioteca `terminal_core` sin GTK y app `malus-de-terminal` (`dev.malus.Terminal`).
+  - Núcleo: emulación VT sobre `alacritty_terminal`, PTY (tamaño, `ECHO`, proceso en primer plano, carpeta), marcas `OSC 7` y `OSC 133`, historial con autosugerencias por carpeta, resaltado de la línea activa, enlaces y perfiles de color en `terminal.toml`.
+  - App: lienzo Pango/Cairo con fondo translúcido, pestañas con marquesina (se para sin foco), paneles divididos, búsqueda, menú global por `dbusmenu` y ventana de Configuración con `malus-de-ui`.
+  - La integración con la shell entra por un rc temporal (`--rcfile` / `ZDOTDIR`): no toca los dotfiles del usuario.
+- **Compositor:** `dev.malus.terminal` desenfoca la ventana entera (`is_full_translucent_window`) y cuenta como terminal para los atajos (`⌘C`/`⌘V` sin robar `Ctrl+C`). Quick Look conserva su zoom desde el icono con `is_quicklook_window`.
+- **Instalación:** `install-session.sh` copia el binario, el `.desktop` y el icono. También instala `malus-de-passwords`, que faltaba en la lista aunque su `.desktop` sí se instalaba.
+- 188 pruebas en verde entre terminal, ui y compositor. Falta probarla en pantalla.
+
+---
+
 ## [2026-12-20] — Sombra del pico de los globos
 
 El compositor sombreaba solo el cuerpo de los globos; el pico se quedaba sin sombra, en los de `malus-de-ui` y en los del Dock.
