@@ -12,9 +12,7 @@ cli_settings = "Open the Branches Settings window"
 cli_path = "Initial path or URI to open (e.g., /path, file:///..., trash:///, default: $HOME)"
 cli_val_file = "FILE"
 cli_val_path = "PATH"
-trash_banner_message = "Trash — Put items back or empty Trash permanently"
-trash_restore_btn = "Put Back"
-trash_empty_btn = "Empty Trash"
+trash_empty_btn = "Empty"
 
 [branches.sidebar]
 recents = "Recents"

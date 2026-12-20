@@ -1966,7 +1966,9 @@ impl BranchesWindow {
         tab_bar_box.append(&tabs_strip);
         tab_bar_box.append(&new_tab_btn);
 
-        // Barra contextual de Papelera (se muestra cuando la ruta activa es Trash/files)
+        // Barra del basurero, como la del Finder: el título a la izquierda y «Vaciar» a la
+        // derecha (se muestra cuando la ruta activa es Trash/files; restaurar está en el menú
+        // contextual de cada elemento).
         let trash_banner_box = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(8)
@@ -1974,33 +1976,20 @@ impl BranchesWindow {
             .hexpand(true)
             .visible(false)
             .build();
-        let trash_icon = gtk4::Image::from_icon_name("user-trash-symbolic");
-        trash_icon.set_pixel_size(16);
         let trash_banner_lbl = Label::builder()
-            .label(if es {
-                "Papelera — Puedes restaurar elementos o vaciarla permanentemente"
-            } else {
-                "Trash — Put items back or empty Trash permanently"
-            })
+            .label(malus_de_common::i18n::t("branches.sidebar.trash"))
             .halign(Align::Start)
             .hexpand(true)
             .ellipsize(gtk4::pango::EllipsizeMode::End)
             .css_classes(["branches-trash-banner-label"])
             .build();
-        let restore_banner_btn = Button::builder()
-            .label(if es { "Restaurar" } else { "Put Back" })
-            .action_name("win.restore_trash")
-            .valign(Align::Center)
-            .build();
         let empty_banner_btn = Button::builder()
-            .label(if es { "Vaciar Papelera" } else { "Empty Trash" })
+            .label(malus_de_common::i18n::t("branches.app.trash_empty_btn"))
             .action_name("win.empty_trash")
             .valign(Align::Center)
-            .css_classes(["destructive-action"])
+            .css_classes(["branches-trash-empty-btn"])
             .build();
-        trash_banner_box.append(&trash_icon);
         trash_banner_box.append(&trash_banner_lbl);
-        trash_banner_box.append(&restore_banner_btn);
         trash_banner_box.append(&empty_banner_btn);
 
         let tab_stack = Stack::builder()
@@ -4835,15 +4824,10 @@ impl BranchesWindow {
     }
 
     fn folder_display_title(path: &PathBuf) -> String {
-        let es = malus_de_common::is_spanish_locale();
         if path == &PathBuf::from("/") {
             "Malus SSD".to_string()
         } else if path.ends_with("Trash/files") {
-            if es {
-                "Papelera".to_string()
-            } else {
-                "Trash".to_string()
-            }
+            malus_de_common::i18n::t("branches.sidebar.trash").to_string()
         } else {
             path.file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -5893,8 +5877,15 @@ impl BranchesWindow {
         self.path_bar.update_path(path);
         self.terminal_drawer.sync_to_branches_folder(path);
         self.sidebar.highlight_path(path);
-        self.trash_banner_box
-            .set_visible(crate::operations::is_in_trash_dir(path));
+        let in_trash = crate::operations::is_in_trash_dir(path);
+        self.trash_banner_box.set_visible(in_trash);
+        if in_trash {
+            // «Vaciar» solo se puede pulsar si hay algo que vaciar.
+            let has_items = std::fs::read_dir(path).map(|mut rd| rd.next().is_some()).unwrap_or(false);
+            if let Some(btn) = self.trash_banner_box.last_child() {
+                btn.set_sensitive(has_items);
+            }
+        }
 
         let free = get_free_space(path);
         self.status_bar
@@ -6038,13 +6029,13 @@ impl BranchesWindow {
                 "Are you sure you want to remove these items from Cloud Storage?"
             };
             let detail = if es {
-                "Se trasladará a la Papelera y dejará de estar sincronizado en la nube."
+                "Se trasladará al basurero y dejará de estar sincronizado en la nube."
             } else {
                 "It will be moved to the Trash and removed from Cloud Storage."
             };
             let cancel_lbl = if es { "Cancelar" } else { "Cancel" };
             let confirm_lbl = if es {
-                "Trasladar a la Papelera"
+                "Trasladar al basurero"
             } else {
                 "Move to Trash"
             };
@@ -6228,7 +6219,7 @@ impl BranchesWindow {
             return;
         }
         let body = if es {
-            format!("¿Vaciar los {} elementos de la Papelera permanentemente? Esta acción no se puede deshacer.", count)
+            format!("¿Vaciar los {} elementos del basurero permanentemente? Esta acción no se puede deshacer.", count)
         } else {
             format!(
                 "Permanently empty {} item(s) from the Trash? This cannot be undone.",
@@ -6237,9 +6228,9 @@ impl BranchesWindow {
         };
         let bw = self.clone_ref();
         self.confirm_destructive_dialog(
-            if es { "Vaciar Papelera" } else { "Empty Trash" },
+            if es { "Vaciar basurero" } else { "Empty Trash" },
             &body,
-            if es { "Vaciar Papelera" } else { "Empty Trash" },
+            if es { "Vaciar basurero" } else { "Empty Trash" },
             move || {
                 if let Err(err) = crate::operations::empty_trash() {
                     gtk4::AlertDialog::builder()
