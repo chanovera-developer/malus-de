@@ -26,6 +26,7 @@ GTK no trae nada de eso, así que cada app ha ido construyendo sus piezas, y hoy
 | Trazo squircle (`squircle_path_4corners`) | `common/src/icon_selection.rs`, mezclado con la selección de iconos |
 | Semáforo | CSS `common/src/styles/windowcontrols-*.css` + `sidebar_window.rs` |
 | Select (`MacSelect`) | `settings/src/wifi_pane.rs`, privado; Branches tiene otra copia en `file_chooser.rs` |
+| Rango (deslizador) | CSS de `GtkScale` copiado casi igual en `settings/src/styles/macos-settings.css`, `top-bar/src/styles/style.css` y `branches/src/styles/branches.css`; la variante del Centro de Control (`scale.cc-tahoe-slider`), en `top-bar/src/styles/style.css` |
 | Insignias, tarjetas, botones y controles redondos squircle, filas de menú | `settings/src/wifi_pane.rs` (`make_squircle_badge`, `wrap_squircle_card`, `make_squircle_button`, `make_popover_menu_row`…) |
 | Globo con flecha (pico), coordinado con el compositor (IPC `PopupArrow`) | `branches/src/finder_popover.rs` |
 | Botones squircle (suave, icono, fila de menú), tarjetas, selección de lista, menús emergentes, campos, cápsula «Copiado», velo de modales, semáforo con puntos apagados | `passwords/src/app/widgets.rs`, `about.rs`, `wifi_detail.rs` |
@@ -68,6 +69,16 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 - **Botón**, en los estilos suave, icono, fila de menú, cápsula (redonda del todo) y cristal (`GlassPill`). Fondo squircle dibujado dentro del botón y CSS sin fondo ni radio. Para cambiar el texto, `set_text`, que conserva el fondo. Incluye el botón de menú (`MenuButton`).
 - **Interruptor** (`MacSwitch`).
 - **Select** (`MacSelect`), con separadores, opciones ocultas y acciones al final.
+- **Rango** (deslizador), sobre `GtkScale`, en dos diseños:
+  - **Estándar** (el de la barra de estado de Branches, que ya usan Ajustes y la barra superior):
+    - Riel de 3 px al 14 % del primer plano (blanco al 22 % sobre cristal oscuro), y el tramo lleno de 3 px en acento.
+    - Tirador blanco en cápsula de 16 × 10 px, con filo negro al 12 % y sombra de 1 px. Al pasar el ratón, la sombra sube a 3 px; al pulsarlo, el tirador pasa a `#f4f4f6`.
+    - Marcas opcionales: rayas de 4 × 1 px al 24 % del primer plano y etiquetas de 10,5 px al 62 %. Con marcas, el rango va por pasos (por ejemplo, de 80 a 100 % en la recarga de la batería).
+    - Iconos opcionales a los lados, como el tamaño de los iconos del escritorio en Ajustes.
+    - Desactivado, al 48 % de opacidad.
+  - **Centro de Control:** barra blanca de 4 px sin tirador, igual en modo claro y oscuro: riel blanco al 14 % y tramo lleno blanco, dentro de su cápsula de cristal con título e icono. Para el brillo y el volumen.
+    - Más adelante, cuando se active (al pulsarlo o arrastrarlo), mostrará el globo de cristal (`malus_de_ui::bubble`).
+  - El riel, el tramo lleno y el tirador son cápsulas: son la excepción a la regla de no usar `border-radius` (punto 5).
 - **Campo de texto y buscador:** campo squircle con anillo de foco, y la variante de cristal.
 - **Semáforo:** completo, solo cerrar, o cerrar con puntos apagados (ventanas que no se minimizan ni amplían, como «Acerca de»).
 
@@ -139,7 +150,9 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 - [x] El globo de `finder_popover.rs` (adelantado a la fase 2): `malus_de_ui::bubble`, con pico (`Bubble::with_arrow`) o sin él (`Bubble::menu`, y `popover::style` para un `Popover` ya hecho). Branches lo usa a través de una capa fina con su API de siempre.
 - [ ] Ajustes y Branches los usan, panel a panel, comparando capturas en la galería, y borran sus copias de `MacSelect` (Wi-Fi, Red, General y VPN en Ajustes; `file_chooser.rs` en Branches).
 - [ ] Una sola hoja del interruptor: las copias de Ajustes, Branches y la barra superior se reducen a sus variantes (cristal oscuro, menús claros) o desaparecen.
+- [ ] El rango estándar en `malus-de-ui` (`malus_de_ui::range`), con marcas, pasos e iconos a los lados, y en la galería. Las tres copias de su CSS (Ajustes, Branches y la barra superior) se borran.
 
 ### Fase 4 — El resto de apps ⬜
 - [ ] `dialogs`, `top-bar`, `clipboard`, `link`, `notifications`: revisión y adopción.
+- [ ] El rango del Centro de Control como variante del rango del crate. Después, su globo de cristal al activarlo.
 - [ ] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas.
