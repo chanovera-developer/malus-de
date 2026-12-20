@@ -1313,6 +1313,7 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
     temp_slider.set_value(initial_temp as f64);
     temp_slider.set_draw_value(false);
     temp_slider.set_css_classes(&["bat-limit-slider"]);
+    malus_de_ui::range::style(&temp_slider);
     temp_slider.connect_value_changed(|s| {
         write_night_shift_temperature(s.value().round() as u32);
     });
@@ -1592,6 +1593,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     scale_slider.set_draw_value(false);
     scale_slider.set_hexpand(true);
     scale_slider.set_css_classes(&["bat-limit-slider"]);
+    malus_de_ui::range::style(&scale_slider);
     let step_down_btn = Button::builder()
         .label("−")
         .has_frame(false)
@@ -1897,6 +1899,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     bright_slider.set_hexpand(true);
     bright_slider.set_width_request(220);
     bright_slider.set_css_classes(&["disp-bright-slider"]);
+    malus_de_ui::range::style(&bright_slider);
     for (val, mark_lbl) in [
         (5.0, "5%"),
         (25.0, "25%"),

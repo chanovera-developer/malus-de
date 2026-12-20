@@ -14,14 +14,15 @@
 //! - [`field`]: campos de texto.
 //! - [`modal`]: velo detrás de los modales.
 //! - [`switch`]: interruptor (`MacSwitch`).
+//! - [`range`]: rango (deslizador) estándar, con marcas, pasos e iconos a los lados.
 //! - [`glass`]: cápsulas y campos de cristal (`GlassPill`).
 //! - [`lights`]: semáforo de ventanas propias, con puntos apagados.
 //! - [`sidebar_window`]: ventana con barra lateral de cristal (Ajustes, Portapapeles…).
 //!
 //! Cada componente instala solo la hoja CSS del crate la primera vez que se crea.
 
-pub mod bubble;
 pub mod badge;
+pub mod bubble;
 pub mod button;
 pub mod field;
 pub mod glass;
@@ -30,6 +31,7 @@ pub mod list;
 pub mod modal;
 pub mod paint;
 pub mod popover;
+pub mod range;
 pub mod select;
 pub mod shape;
 pub mod sidebar_window;

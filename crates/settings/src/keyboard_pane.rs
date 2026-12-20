@@ -803,6 +803,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .round_digits(0)
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&rate_scale);
     for tick in 0..=7 {
         rate_scale.add_mark(tick as f64, gtk4::PositionType::Bottom, None);
     }
@@ -855,6 +856,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .round_digits(0)
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&delay_scale);
     for tick in 0..=5 {
         delay_scale.add_mark(tick as f64, gtk4::PositionType::Bottom, None);
     }
@@ -955,6 +957,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .width_request(160)
         .valign(Align::Center)
         .build();
+    malus_de_ui::range::style(&bright_scale);
     bright_row.append(&bright_left);
     bright_row.append(
         &Image::builder()

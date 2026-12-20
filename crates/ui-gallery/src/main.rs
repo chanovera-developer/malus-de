@@ -181,6 +181,32 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     off_select.set_sensitive(false);
     col.append(&row(&[plain.widget().upcast_ref(), rich.widget().upcast_ref(), dotted.widget().upcast_ref(), off_select.widget().upcast_ref()]));
 
+    // Rangos: normal, con marcas y por pasos (la recarga de la batería), con iconos a los lados
+    // (tamaño de los iconos del escritorio) y desactivado.
+    use malus_de_ui::range;
+    let ranges = gtk4::Box::new(Orientation::Horizontal, 24);
+    ranges.set_homogeneous(true);
+    let plain_range = range::new(0.0, 100.0, 1.0);
+    plain_range.set_value(40.0);
+    let stepped = range::new(80.0, 100.0, 5.0);
+    let stops = [80.0, 85.0, 90.0, 95.0, 100.0];
+    let labels: Vec<String> = stops.iter().map(|v| format!("{v} %")).collect();
+    let marks: Vec<(f64, Option<&str>)> = stops.iter().zip(&labels).map(|(v, l)| (*v, Some(l.as_str()))).collect();
+    range::add_marks(&stepped, &marks);
+    range::snap_to(&stepped, &stops);
+    stepped.set_value(90.0);
+    let sized = range::new(32.0, 96.0, 4.0);
+    sized.set_value(64.0);
+    let icons = range::with_icons(&sized, "folder-symbolic", "folder-symbolic");
+    let locked_range = range::new(0.0, 100.0, 1.0);
+    locked_range.set_value(70.0);
+    locked_range.set_sensitive(false);
+    for w in [plain_range.upcast_ref::<gtk4::Widget>(), stepped.upcast_ref(), icons.upcast_ref(), locked_range.upcast_ref()] {
+        w.set_valign(Align::Center);
+        ranges.append(w);
+    }
+    col.append(&ranges);
+
     // Campos.
     let entry = gtk4::Entry::builder().placeholder_text("Campo").width_chars(18).build();
     let search = gtk4::SearchEntry::builder().placeholder_text("Buscar").width_chars(18).build();

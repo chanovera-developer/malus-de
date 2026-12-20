@@ -2752,6 +2752,7 @@ fn a11y_slider_row<F: Fn(f64) + 'static>(
         .css_classes(["bat-limit-slider"])
         .valign(Align::Center)
         .build();
+    malus_de_ui::range::style(&slider);
     slider.add_mark(min_val, gtk4::PositionType::Bottom, Some(min_label));
     slider.add_mark(max_val, gtk4::PositionType::Bottom, Some(max_label));
     slider.connect_value_changed(move |sc| on_change(sc.value()));

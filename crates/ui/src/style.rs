@@ -7,6 +7,7 @@ use std::cell::Cell;
 const CSS: &str = include_str!("style.css");
 const SWITCH_CSS: &str = include_str!("switch.css");
 const PILL_CSS: &str = include_str!("pill.css");
+const RANGE_CSS: &str = include_str!("range.css");
 
 /// Por encima de las hojas de las apps (hasta `USER + 3`) y de la del sistema (`gtk.css`, de
 /// prioridad de usuario, que da fondo y relleno a todo `popover > contents`): ninguna regla
@@ -21,6 +22,7 @@ thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
     static SWITCH_INSTALLED: Cell<bool> = const { Cell::new(false) };
     static PILL_INSTALLED: Cell<bool> = const { Cell::new(false) };
+    static RANGE_INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Instala la hoja en la pantalla por defecto, una sola vez. Los componentes la llaman al
@@ -44,6 +46,11 @@ pub(crate) fn ensure_switch() {
 /// Instala el aspecto base de la cápsula, una sola vez.
 pub(crate) fn ensure_pill() {
     ensure_base(&PILL_INSTALLED, PILL_CSS);
+}
+
+/// Instala el aspecto base del rango, una sola vez.
+pub(crate) fn ensure_range() {
+    ensure_base(&RANGE_INSTALLED, RANGE_CSS);
 }
 
 /// Instala `css` por debajo de las hojas de las apps, si `installed` no dice que ya está.
@@ -79,7 +86,7 @@ mod tests {
 
     #[test]
     fn stylesheet_has_no_rounded_corners_but_capsules() {
-        for line in CSS.lines().chain(super::SWITCH_CSS.lines()).chain(super::PILL_CSS.lines()).filter(|l| l.contains("border-radius:")) {
+        for line in CSS.lines().chain(super::SWITCH_CSS.lines()).chain(super::PILL_CSS.lines()).chain(super::RANGE_CSS.lines()).filter(|l| l.contains("border-radius:")) {
             let value = line.split(':').nth(1).unwrap().trim().trim_end_matches(';');
             assert!(value == "0" || value == "0px" || value == "99px" || value == "999px", "radio no squircle: {line}");
         }

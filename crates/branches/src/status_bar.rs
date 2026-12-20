@@ -72,6 +72,7 @@ impl StatusBar {
             BranchesConfig::MAX_ICON_SIZE as f64,
             4.0,
         );
+        malus_de_ui::range::style(&zoom_scale);
         zoom_scale.add_css_class("branches-status-zoom-scale");
         zoom_scale.set_draw_value(false);
         zoom_scale.set_halign(Align::End);

@@ -1691,6 +1691,7 @@ fn create_volume_tray_button() -> MenuButton {
     volume_scale.set_hexpand(true);
     volume_scale.set_valign(Align::Center);
     volume_scale.set_css_classes(&["sound-menu-scale"]);
+    malus_de_ui::range::style(&volume_scale);
 
     let max_vol_btn = Button::builder()
         .css_classes(["sound-menu-vol-btn"])

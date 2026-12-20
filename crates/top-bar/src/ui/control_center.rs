@@ -781,6 +781,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         .build();
     link_btn.set_child(Some(&link_icon_label));
     let master_scale_slider = Scale::with_range(Orientation::Horizontal, 100.0, 250.0, 5.0);
+    malus_de_ui::range::style(&master_scale_slider);
     disable_scale_scroll(&master_scale_slider);
     master_scale_slider.set_value((current_disp_cfg.master_scale * 100.0).clamp(100.0, 250.0));
     let scale_row_val = Label::builder()
@@ -6471,6 +6472,7 @@ pub(crate) fn build_per_app_mixer_row(
     slider.set_hexpand(true);
     slider.set_valign(Align::Center);
     slider.set_css_classes(&["sound-menu-scale"]);
+    malus_de_ui::range::style(&slider);
 
     slider_row.append(&mute_btn);
     slider_row.append(&slider);
@@ -6507,6 +6509,7 @@ pub(crate) fn build_per_app_mixer_row(
             ch_scale.set_hexpand(true);
             ch_scale.set_valign(Align::Center);
             ch_scale.set_css_classes(&["sound-menu-scale"]);
+            malus_de_ui::range::style(&ch_scale);
             let ch_pct = Label::builder()
                 .label(format!("{}%", ch_val.round() as i32))
                 .css_classes(["sound-mixer-pct"])

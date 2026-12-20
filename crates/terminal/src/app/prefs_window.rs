@@ -265,6 +265,7 @@ pub fn open_preferences_window(
         .draw_value(false)
         .valign(Align::Center)
         .build();
+    malus_de_ui::range::style(&opacity_scale);
     let opacity_val_lbl = Label::builder()
         .label(&format!("{init_opacity_pct:.0} %"))
         .width_chars(5)
@@ -342,6 +343,7 @@ pub fn open_preferences_window(
         .draw_value(false)
         .valign(Align::Center)
         .build();
+    malus_de_ui::range::style(&size_scale);
     let size_val_lbl = Label::builder()
         .label(&format!("{init_font_pt:.0} pt"))
         .width_chars(5)

@@ -522,6 +522,7 @@ impl ViewOptionsWindow {
                 BranchesConfig::MAX_ICON_SIZE as f64,
                 4.0,
             );
+            malus_de_ui::range::style(&scale);
             scale.set_value(sz as f64);
             scale.set_draw_value(false);
             scale.set_hexpand(true);
@@ -566,6 +567,7 @@ impl ViewOptionsWindow {
                 BranchesConfig::MAX_GRID_SPACING as f64,
                 2.0,
             );
+            malus_de_ui::range::style(&scale);
             scale.set_value(cfg.clamped_grid_spacing() as f64);
             scale.set_draw_value(false);
             scale.set_hexpand(true);

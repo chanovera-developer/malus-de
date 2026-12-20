@@ -669,6 +669,7 @@ pub fn create_menubar_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&cc_bg_slider);
     cc_bg_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
     cc_bg_slider.add_mark(50.0, gtk4::PositionType::Bottom, None);
     cc_bg_slider.add_mark(100.0, gtk4::PositionType::Bottom, None);
@@ -727,6 +728,7 @@ pub fn create_menubar_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&cc_lens_slider);
     cc_lens_slider.add_mark(10.0, gtk4::PositionType::Bottom, None);
     cc_lens_slider.add_mark(65.0, gtk4::PositionType::Bottom, None);
     cc_lens_slider.add_mark(150.0, gtk4::PositionType::Bottom, None);

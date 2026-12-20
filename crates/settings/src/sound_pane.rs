@@ -1206,6 +1206,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     alert_vol_slider.set_width_request(236);
     alert_vol_slider.set_value(cfg.borrow().alert_volume);
     alert_vol_slider.set_css_classes(&["bat-limit-slider"]);
+    malus_de_ui::range::style(&alert_vol_slider);
     {
         let c = cfg.clone();
         alert_vol_slider.connect_value_changed(move |s| {
@@ -1386,6 +1387,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     out_vol_slider.set_width_request(236);
     out_vol_slider.set_value(75.0);
     out_vol_slider.set_css_classes(&["bat-limit-slider"]);
+    malus_de_ui::range::style(&out_vol_slider);
     out_slider_row.append(&out_vol_slider);
     out_slider_row.append(
         &Image::builder()
@@ -1433,6 +1435,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     balance_slider.set_value(0.0);
     balance_slider.add_mark(0.0, PositionType::Bottom, None);
     balance_slider.set_css_classes(&["sound-balance-slider"]);
+    malus_de_ui::range::style(&balance_slider);
     balance_right.append(&balance_slider);
 
     let balance_labels = GtkBox::builder()
@@ -1541,6 +1544,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     in_vol_slider.set_width_request(236);
     in_vol_slider.set_value(75.0);
     in_vol_slider.set_css_classes(&["bat-limit-slider"]);
+    malus_de_ui::range::style(&in_vol_slider);
     in_slider_row.append(&in_vol_slider);
     in_slider_row.append(
         &Image::builder()
@@ -2293,6 +2297,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                     app_slider.set_width_request(156);
                     app_slider.set_value(stream.volume_pct.clamp(0.0, 100.0));
                     app_slider.set_css_classes(&["bat-limit-slider"]);
+                    malus_de_ui::range::style(&app_slider);
 
                     let pct_lbl = Label::builder()
                         .label(if stream.muted {
@@ -2396,6 +2401,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             ch_slider.set_width_request(156);
                             ch_slider.set_value(ch_val.clamp(0.0, 100.0));
                             ch_slider.set_css_classes(&["bat-limit-slider"]);
+                            malus_de_ui::range::style(&ch_slider);
                             let ch_pct = Label::builder()
                                 .label(format!("{}%", ch_val.round() as i32))
                                 .css_classes(["sound-mixer-pct-label"])

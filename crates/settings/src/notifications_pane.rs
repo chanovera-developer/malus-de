@@ -495,6 +495,7 @@ fn build_notifications_main_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&bg_slider);
     bg_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
     bg_slider.add_mark(50.0, gtk4::PositionType::Bottom, None);
     bg_slider.add_mark(100.0, gtk4::PositionType::Bottom, None);
@@ -543,6 +544,7 @@ fn build_notifications_main_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&lens_slider);
     lens_slider.add_mark(10.0, gtk4::PositionType::Bottom, None);
     lens_slider.add_mark(65.0, gtk4::PositionType::Bottom, None);
     lens_slider.add_mark(150.0, gtk4::PositionType::Bottom, None);

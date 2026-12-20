@@ -237,6 +237,7 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&size_slider);
     size_slider.add_mark(36.0, gtk4::PositionType::Bottom, None);
     size_slider.add_mark(66.0, gtk4::PositionType::Bottom, None);
     size_slider.add_mark(96.0, gtk4::PositionType::Bottom, None);
@@ -309,6 +310,7 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&mag_slider);
     mag_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
     mag_slider.add_mark(24.0, gtk4::PositionType::Bottom, None);
     mag_slider.add_mark(48.0, gtk4::PositionType::Bottom, None);
@@ -382,6 +384,7 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&bg_slider);
     bg_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
     bg_slider.add_mark(50.0, gtk4::PositionType::Bottom, None);
     bg_slider.add_mark(100.0, gtk4::PositionType::Bottom, None);
@@ -451,6 +454,7 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&lens_slider);
     lens_slider.add_mark(10.0, gtk4::PositionType::Bottom, None);
     lens_slider.add_mark(65.0, gtk4::PositionType::Bottom, None);
     lens_slider.add_mark(150.0, gtk4::PositionType::Bottom, None);
@@ -622,6 +626,7 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&radius_main_slider);
     radius_main_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
     radius_main_slider.add_mark(16.0, gtk4::PositionType::Bottom, None);
     radius_main_slider.add_mark(36.0, gtk4::PositionType::Bottom, None);
@@ -651,6 +656,7 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&top_r_slider);
     top_r_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
     top_r_slider.add_mark(16.0, gtk4::PositionType::Bottom, None);
     top_r_slider.add_mark(36.0, gtk4::PositionType::Bottom, None);
@@ -674,6 +680,7 @@ pub fn create_dock_pane(
         .css_classes(["bat-limit-slider", "dock-range-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&bot_r_slider);
     bot_r_slider.add_mark(0.0, gtk4::PositionType::Bottom, None);
     bot_r_slider.add_mark(16.0, gtk4::PositionType::Bottom, None);
     bot_r_slider.add_mark(36.0, gtk4::PositionType::Bottom, None);

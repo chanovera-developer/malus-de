@@ -999,6 +999,7 @@ fn show_battery_charging_dialog(
         .css_classes(["bat-limit-slider"])
         .valign(Align::Center)
         .build();
+    malus_de_ui::range::style(&slider);
     for pct in [80, 85, 90, 95, 100] {
         slider.add_mark(
             pct as f64,

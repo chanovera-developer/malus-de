@@ -731,6 +731,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .css_classes(["bat-limit-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&speed_scale);
     for i in 0..=9 {
         speed_scale.add_mark(i as f64, gtk4::PositionType::Bottom, None);
     }
@@ -784,6 +785,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .css_classes(["bat-limit-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&click_scale);
     for i in 0..=2 {
         click_scale.add_mark(i as f64, gtk4::PositionType::Bottom, None);
     }

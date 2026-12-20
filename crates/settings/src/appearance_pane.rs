@@ -445,6 +445,7 @@ fn build_appearance_main_pane(
         .hexpand(true)
         .css_classes(["bat-limit-slider"])
         .build();
+    malus_de_ui::range::style(&glass_slider);
     let glass_preview_ref = glass_preview.clone();
     {
         let op_c = glass_op.clone();
@@ -1239,6 +1240,7 @@ fn make_corner_radius_row(
         .css_classes(["bat-limit-slider"])
         .valign(Align::Center)
         .build();
+    malus_de_ui::range::style(&slider);
     slider.add_mark(0.0, gtk4::PositionType::Bottom, Some("0 px"));
     let rec_mark = format!("{recommended_px:.0} px");
     slider.add_mark(recommended_px, gtk4::PositionType::Bottom, Some(&rec_mark));
@@ -1593,6 +1595,7 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
         .css_classes(["bat-limit-slider"])
         .valign(Align::Center)
         .build();
+    malus_de_ui::range::style(&icon_sz_slider);
     icon_sz_slider.add_mark(32.0, gtk4::PositionType::Bottom, Some("32 px"));
     icon_sz_slider.add_mark(64.0, gtk4::PositionType::Bottom, Some("64 px"));
     icon_sz_slider.add_mark(96.0, gtk4::PositionType::Bottom, Some("96 px"));

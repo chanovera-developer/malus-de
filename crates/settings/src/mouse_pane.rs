@@ -707,6 +707,7 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
         .css_classes(["bat-limit-slider"])
         .hexpand(true)
         .build();
+    malus_de_ui::range::style(&speed_scale);
     for i in 0..=9 {
         speed_scale.add_mark(i as f64, gtk4::PositionType::Bottom, None);
     }

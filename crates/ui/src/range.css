@@ -1,0 +1,89 @@
+/* malus-de-ui: la hoja del rango estándar (range::style), el de la barra de estado de Branches.
+   Riel de 3 px al 14 % del primer plano y tramo lleno de acento; tirador blanco en cápsula de
+   16 × 10 px. El riel, el tramo y el tirador son cápsulas (radio = alto / 2), así que van en
+   CSS. Se instala por debajo de las hojas de las apps, que añaden sus variantes (el cristal
+   oscuro de los menús de la barra superior) o su relleno. */
+
+scale.mui-range {
+    padding: 4px 0 2px 0;
+    min-height: 16px;
+}
+
+scale.mui-range contents {
+    padding: 0;
+    margin: 0;
+}
+
+scale.mui-range trough {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: alpha(currentColor, 0.14);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+}
+
+scale.mui-range trough > highlight {
+    min-height: 3px;
+    border-radius: 999px;
+    background-color: @accent_bg_color;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    margin: 0;
+    padding: 0;
+}
+
+scale.mui-range trough > slider {
+    min-width: 16px;
+    min-height: 10px;
+    border-radius: 999px;
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid alpha(#000000, 0.12);
+    box-shadow: 0 1px 2px alpha(#000000, 0.18);
+    margin: -4px 0;
+    padding: 0;
+    transform: none;
+    opacity: 1;
+}
+
+scale.mui-range:hover trough > slider,
+scale.mui-range trough > slider:hover {
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px alpha(#000000, 0.24);
+}
+
+scale.mui-range:active trough > slider,
+scale.mui-range trough > slider:active {
+    background-color: #f4f4f6;
+}
+
+/* Marcas (range::add_marks): rayas de 4 × 1 px al 24 % y etiquetas de 10,5 px al 62 %. */
+scale.mui-range marks {
+    margin-top: 5px;
+    font-size: 10.5px;
+    color: alpha(currentColor, 0.62);
+}
+
+scale.mui-range marks indicator {
+    min-height: 4px;
+    min-width: 1px;
+    background-color: alpha(currentColor, 0.24);
+    color: alpha(currentColor, 0.24);
+}
+
+/* Iconos a los lados (range::with_icons). */
+image.mui-range-icon {
+    color: alpha(currentColor, 0.62);
+}
+
+scale.mui-range:disabled {
+    opacity: 0.48;
+}
+
+scale.mui-range:disabled trough > slider {
+    box-shadow: 0 1px 2px alpha(#000000, 0.12);
+}

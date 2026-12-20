@@ -1456,6 +1456,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
         .visible(expanded.get())
         .build();
     let slider = Scale::with_range(Orientation::Horizontal, 0.0, 23.0, 1.0);
+    malus_de_ui::range::style(&slider);
     slider.set_hexpand(true);
     slider.set_draw_value(false);
     slider.set_value(f64::from(cfg.borrow().all_limit_hours));
