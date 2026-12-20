@@ -162,6 +162,8 @@ pub struct SystemInfoSnapshot {
     pub docs_bytes: u64,
     pub photos_bytes: u64,
     pub downloads_bytes: u64,
+    pub mail_bytes: u64,
+    pub dev_bytes: u64,
     pub home_other_bytes: u64,
     pub system_data_bytes: u64,
     pub os_base_bytes: u64,
@@ -1315,7 +1317,7 @@ fn build_software_update_subpane(
 // ============================================================================
 
 fn build_storage_subpane(
-    _parent_window: &ApplicationWindow,
+    parent_window: &ApplicationWindow,
     prefs: &Rc<RefCell<GeneralPreferences>>,
     sys_snap: &Rc<RefCell<SystemInfoSnapshot>>,
 ) -> (ScrolledWindow, Rc<dyn Fn()>) {
@@ -1520,34 +1522,35 @@ fn build_storage_subpane(
     }
     pane.append(&wrap_squircle_card(&rec_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Categorías de usuario
+    // Categorías de usuario, cada una con su ⓘ (modales en `storage_info`). Tras borrar algo
+    // desde un modal se recalcula el panel: `refresh_slot` se llena al final.
+    use crate::storage_info::{info_button, Category};
+    let refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let on_changed: Rc<dyn Fn()> = {
+        let slot = refresh_slot.clone();
+        Rc::new(move || {
+            let f = slot.borrow().clone();
+            if let Some(f) = f {
+                f();
+            }
+        })
+    };
+    let cat_row = |cat: Category| {
+        let (top, bot) = cat.colors();
+        let (row, lbl) = storage_cat_row(cat.icon(), top, bot, cat.title());
+        row.append(&info_button(cat, parent_window, on_changed.clone()));
+        (row, lbl)
+    };
     let cat_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    let (r_apps, l_apps) = storage_cat_row(
-        "system-software-install-symbolic",
-        GRAY_TOP,
-        GRAY_BOT,
-        t("settings_general.storage_legend_apps"),
-    );
-    let (r_trash, l_trash) = storage_cat_row("user-trash-symbolic", GRAY_TOP, GRAY_BOT, t("settings_general.storage_cat_trash"));
-    let (r_docs, l_docs) = storage_cat_row(
-        "folder-documents-symbolic",
-        GRAY_TOP,
-        GRAY_BOT,
-        t("settings_general.storage_cat_docs"),
-    );
-    let (r_phot, l_phot) = storage_cat_row(
-        "folder-pictures-symbolic",
-        ORANGE_TOP,
-        ORANGE_BOT,
-        t("settings_general.storage_cat_photos"),
-    );
-    let (r_down, l_down) = storage_cat_row(
-        "folder-download-symbolic",
-        (0.259, 0.565, 0.976),
-        (0.235, 0.518, 0.949),
-        t("settings_general.storage_cat_downloads"),
-    );
-    for (idx, r) in [r_apps, r_trash, r_docs, r_phot, r_down]
+    let (r_apps, l_apps) = cat_row(Category::Apps);
+    let (r_trash, l_trash) = cat_row(Category::Trash);
+    let (r_mail, l_mail) = cat_row(Category::Mail);
+    let (r_dev, l_dev) = cat_row(Category::Developer);
+    let (r_docs, l_docs) = cat_row(Category::Documents);
+    let (r_phot, l_phot) = cat_row(Category::Photos);
+    let (r_cloud, l_cloud) = cat_row(Category::Cloud);
+    l_cloud.set_label(t("settings_general.storage_cloud_not_set_up"));
+    for (idx, r) in [r_apps, r_trash, r_mail, r_dev, r_docs, r_phot, r_cloud]
         .into_iter()
         .enumerate()
     {
@@ -1558,7 +1561,7 @@ fn build_storage_subpane(
     }
     pane.append(&wrap_squircle_card(&cat_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Categorías del sistema
+    // Categorías del sistema (como en macOS, solo el sistema tiene ⓘ).
     let sys_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (r_usr, l_usr) = storage_cat_row(
         "system-users-symbolic",
@@ -1566,12 +1569,7 @@ fn build_storage_subpane(
         GRAY_BOT,
         t("settings_general.storage_cat_other_users"),
     );
-    let (r_os, l_os) = storage_cat_row(
-        "computer-symbolic",
-        GRAY_TOP,
-        GRAY_BOT,
-        t("settings_general.storage_cat_os"),
-    );
+    let (r_os, l_os) = cat_row(Category::System);
     let (r_dat, l_dat) = storage_cat_row(
         "view-more-symbolic",
         GRAY_TOP,
@@ -1605,7 +1603,8 @@ fn build_storage_subpane(
             let lt = l_trash.clone();
             let ld = l_docs.clone();
             let lp = l_phot.clone();
-            let ldw = l_down.clone();
+            let lm = l_mail.clone();
+            let ldv = l_dev.clone();
             let lu = l_usr.clone();
             let lo = l_os.clone();
             let ldt = l_dat.clone();
@@ -1621,9 +1620,10 @@ fn build_storage_subpane(
                     ));
                     la.set_label(&format_bytes_human(s.apps_bytes));
                     lt.set_label(&format_bytes_human(s.trash_bytes));
-                    ld.set_label(&format_bytes_human(s.docs_bytes));
+                    ld.set_label(&format_bytes_human(s.docs_bytes + s.downloads_bytes));
                     lp.set_label(&format_bytes_human(s.photos_bytes));
-                    ldw.set_label(&format_bytes_human(s.downloads_bytes));
+                    lm.set_label(&format_bytes_human(s.mail_bytes));
+                    ldv.set_label(&format_bytes_human(s.dev_bytes));
                     lu.set_label(&format_bytes_human(s.home_other_bytes));
                     lo.set_label(&format_bytes_human(s.os_base_bytes));
                     ldt.set_label(&format_bytes_human(s.system_data_bytes));
@@ -1633,6 +1633,7 @@ fn build_storage_subpane(
             });
         })
     };
+    *refresh_slot.borrow_mut() = Some(refresh.clone());
     (scrolled, refresh)
 }
 
@@ -4048,6 +4049,8 @@ fn collect_system_info_fast() -> SystemInfoSnapshot {
         docs_bytes: 0,
         photos_bytes: 0,
         downloads_bytes: 0,
+        mail_bytes: 0,
+        dev_bytes: 0,
         home_other_bytes: 0,
         system_data_bytes: 0,
         os_base_bytes: root_used_bytes,
@@ -4097,19 +4100,27 @@ pub(crate) fn parse_df_bytes_output(raw: &str) -> Option<(String, u64, u64, u64)
 }
 
 fn populate_storage_breakdown(snap: &mut SystemInfoSnapshot) {
+    use crate::storage_info as si;
     let home = std::env::var("HOME").unwrap_or_else(|_| "/home".to_string());
     let home_p = Path::new(&home);
     snap.trash_bytes = dir_size_quick(&home_p.join(".local/share/Trash"));
-    snap.docs_bytes =
-        dir_size_quick(&home_p.join(t("settings_general.storage_cat_docs"))).max(dir_size_quick(&home_p.join("Documents")));
-    snap.photos_bytes =
-        dir_size_quick(&home_p.join("Imágenes")).max(dir_size_quick(&home_p.join("Pictures")));
-    snap.downloads_bytes =
-        dir_size_quick(&home_p.join(t("settings_general.storage_cat_downloads"))).max(dir_size_quick(&home_p.join("Downloads")));
+    let [docs, downloads] = si::documents_dirs();
+    snap.docs_bytes = dir_size_quick(&docs);
+    snap.downloads_bytes = dir_size_quick(&downloads);
+    snap.photos_bytes = si::photos_dirs().iter().map(|d| dir_size_quick(d)).sum();
+    snap.mail_bytes = si::mail_total();
+    snap.dev_bytes = si::developer_total();
     let cache_bytes = dir_size_quick(&home_p.join(".cache"));
     let flatpak_bytes = dir_size_quick(&home_p.join(".local/share/flatpak"));
 
-    snap.apps_bytes = flatpak_bytes.saturating_add((snap.root_used_bytes / 10).min(12_000_000_000));
+    // Lo mismo que suma el modal de Aplicaciones; si no hay gestor de paquetes conocido,
+    // la estimación de antes.
+    let apps_real: u64 = si::collect_apps().iter().map(|a| a.size).sum();
+    snap.apps_bytes = if apps_real > 0 {
+        apps_real
+    } else {
+        flatpak_bytes.saturating_add((snap.root_used_bytes / 10).min(12_000_000_000))
+    };
     snap.system_data_bytes = cache_bytes.saturating_add(snap.root_used_bytes / 5);
     snap.home_other_bytes = dir_size_quick(&home_p.join("Proyectos"));
     let accounted = snap

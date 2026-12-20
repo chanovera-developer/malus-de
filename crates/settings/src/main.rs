@@ -42,6 +42,7 @@ mod system_report;
 mod trackpad_pane;
 mod users_pane;
 mod mac_dialogs;
+mod storage_info;
 mod vpn_cisco;
 mod vpn_ikev2;
 mod vpn_l2tp;

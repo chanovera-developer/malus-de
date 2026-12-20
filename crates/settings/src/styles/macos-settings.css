@@ -2451,3 +2451,53 @@ label.system-report-md-cell {
 .system-report-md-detail {
     padding-top: 14px;
 }
+
+/* Modales de Almacenamiento (ⓘ): tabla con marco, columnas del explorador y título. */
+.storage-info-table {
+    border: 1px solid alpha(@borders, 0.6);
+    border-radius: 8px;
+    background-color: alpha(@view_bg_color, 0.6);
+}
+
+.storage-info-column {
+    border-right: 1px solid alpha(@borders, 0.45);
+}
+
+label.storage-info-title {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+label.storage-info-path {
+    min-height: 16px;
+}
+
+/* Casillas compactas del diálogo de desinstalar (dependencias, runtime, datos). */
+checkbutton.storage-info-check {
+    min-height: 14px;
+    padding: 0px;
+    margin: 0px;
+}
+
+checkbutton.storage-info-check check {
+    min-width: 13px;
+    min-height: 13px;
+    padding: 0px;
+    margin: 0px;
+    border-radius: 4px;
+    border: 1px solid alpha(@window_fg_color, 0.2);
+    background-color: alpha(@window_fg_color, 0.06);
+    background-image: none;
+    box-shadow: none;
+    -gtk-icon-size: 9px;
+}
+
+checkbutton.storage-info-check:checked check {
+    background-color: @accent_bg_color;
+    border-color: @accent_bg_color;
+    color: #ffffff;
+}
+
+checkbutton.storage-info-check:disabled check {
+    opacity: 0.55;
+}
