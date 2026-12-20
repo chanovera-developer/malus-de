@@ -159,6 +159,19 @@ void main() {
 }
 "#;
 
+/// Sombra de ventana: `(blur_radius, offset_y, opacidad)` en píxeles físicos. La inactiva
+/// usa la penumbra amplia que antes tenía la activa, y la activa es algo más intensa y
+/// profunda, para que ambas se lean como ventanas flotantes y la activa destaque.
+/// La usan el dibujo y el tamaño del área de la sombra: cambiarla aquí mantiene los dos al día.
+pub(crate) fn window_shadow_style(is_active: bool, scale: f64) -> (f32, f32, f32) {
+    let s = scale as f32;
+    if is_active {
+        (44.0 * s, 14.0 * s, 0.17)
+    } else {
+        (36.0 * s, 10.0 * s, 0.12)
+    }
+}
+
 #[derive(Debug)]
 pub struct WindowShadowPipeline {
     program: ffi::types::GLuint,
@@ -312,15 +325,9 @@ impl WindowShadowPipeline {
             return;
         }
 
-        // Parámetros de sombra calibrados para un efecto más discreto y menos intenso.
-        // - Opacidad reducida para que la penumbra sea más sutil
-        // - Luz cenital superior: la sombra se proyecta suavemente hacia abajo (offset_y)
-        // - Penumbra amplia y circular que aporta flotabilidad tridimensional limpia y orgánica
-        let (blur_radius, spread, offset_y, opacity) = if is_active {
-            (36.0 * scale as f32, 0.0f32, 10.0 * scale as f32, 0.12f32)
-        } else {
-            (8.0 * scale as f32, 0.0f32, 2.0 * scale as f32, 0.04f32)
-        };
+        // Luz cenital: la sombra cae hacia abajo (offset_y) con una penumbra amplia y circular.
+        let (blur_radius, offset_y, opacity) = window_shadow_style(is_active, scale);
+        let spread = 0.0f32;
 
         self.render_shadow_with_style(
             gl,
@@ -749,11 +756,7 @@ impl WindowShadowRenderElement {
         is_active: bool,
         scale: f64,
     ) -> Self {
-        let (blur_radius, offset_y) = if is_active {
-            (36.0 * scale as f32, 10.0 * scale as f32)
-        } else {
-            (8.0 * scale as f32, 2.0 * scale as f32)
-        };
+        let (blur_radius, offset_y, _) = window_shadow_style(is_active, scale);
 
         let pad_x = (blur_radius * 2.5).round() as i32;
         let pad_y_top = (blur_radius * 1.8).round() as i32;
