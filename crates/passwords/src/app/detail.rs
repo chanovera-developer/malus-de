@@ -291,7 +291,7 @@ fn append_row(card: &GtkBox, label: &str, value: &impl IsA<gtk4::Widget>, extra:
     card.append(&row);
 }
 
-fn icon_button(icon: &str, tooltip: &str) -> Button {
+pub(super) fn icon_button(icon: &str, tooltip: &str) -> Button {
     let img = Image::from_icon_name(icon);
     img.set_pixel_size(15);
     Button::builder()

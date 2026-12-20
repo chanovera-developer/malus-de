@@ -9,6 +9,7 @@ use passwords_core::generator::{generate, Style};
 use passwords_core::model::{Item, ItemKind};
 use passwords_core::strength::{strength, Strength};
 use passwords_core::totp::Totp;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Radio squircle de los campos del editor.
@@ -84,6 +85,9 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         .build();
     let gen_pop = Popover::builder().has_arrow(false).build();
     let gen_col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
+    // Última contraseña propuesta por el generador: se apunta en «Contraseñas generadas» al
+    // cerrar la hoja, se guarde o no (si se cancela, es la única copia).
+    let generated: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     for (style, label) in [
         (Style::Strong, t("passwords.generate_strong")),
         (Style::NoSpecialCharacters, t("passwords.generate_plain")),
@@ -92,9 +96,12 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         let b = Button::builder().label(label).has_frame(false).css_classes(["pw-menu-row"]).build();
         let password = password.clone();
         let pop = gen_pop.clone();
+        let generated = generated.clone();
         b.connect_clicked(move |_| {
             pop.popdown();
-            password.set_text(&generate(style));
+            let value = generate(style);
+            password.set_text(&value);
+            *generated.borrow_mut() = Some(value);
         });
         gen_col.append(&b);
     }
@@ -133,7 +140,38 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         .text(item.totp.clone().unwrap_or_default())
         .placeholder_text(t("passwords.editor_code_hint"))
         .build();
-    add(t("passwords.field_code"), widgets::squircle_field(&code, Some(FIELD_RADIUS)).upcast_ref());
+    // Con botón para leer el QR de configuración de una imagen o de la pantalla.
+    let code_status = Label::builder().xalign(0.0).wrap(true).visible(false).css_classes(["pw-qr-status"]).build();
+    let scan_btn = {
+        let code = code.clone();
+        let status = code_status.clone();
+        super::qr_scan::button(
+            &dialog,
+            Rc::new(move |result: Result<String, String>| {
+                status.set_visible(true);
+                match result {
+                    Ok(uri) => {
+                        code.set_text(&uri);
+                        status.set_label(t("passwords.qr_read"));
+                        status.set_css_classes(&["pw-qr-status"]);
+                    }
+                    Err(message) => {
+                        status.set_label(&message);
+                        status.set_css_classes(&["pw-qr-status", "pw-editor-error"]);
+                    }
+                }
+            }),
+        )
+    };
+    let code_row = GtkBox::builder().spacing(6).build();
+    let code_field = widgets::squircle_field(&code, Some(FIELD_RADIUS));
+    code_field.set_hexpand(true);
+    code_row.append(&code_field);
+    code_row.append(&scan_btn);
+    let code_col = GtkBox::builder().orientation(Orientation::Vertical).spacing(4).build();
+    code_col.append(&code_row);
+    code_col.append(&code_status);
+    add(t("passwords.field_code"), code_col.upcast_ref());
 
     let notes = TextView::builder()
         .wrap_mode(gtk4::WrapMode::WordChar)
@@ -190,17 +228,12 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
     let weak = Rc::downgrade(ui);
     let d = dialog.clone();
     let first_field = title.clone();
+    let websites_for_close = websites.clone();
     save.connect_clicked(move |_| {
         let Some(ui) = weak.upgrade() else { return };
         let mut out = item.clone();
         out.title = title.text().trim().to_string();
-        out.urls = websites
-            .text()
-            .split([',', ' ', '\n'])
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
+        out.urls = parse_urls(&websites.text());
         out.username = username.text().trim().to_string();
         out.password = password.text().to_string();
         let buffer = notes.buffer();
@@ -236,6 +269,22 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
         d.close();
     });
 
+    {
+        let weak = Rc::downgrade(ui);
+        let websites = websites_for_close;
+        dialog.connect_close_request(move |_| {
+            if let (Some(ui), Some(value)) = (weak.upgrade(), generated.borrow_mut().take()) {
+                ui.send(Command::RecordGenerated(value, parse_urls(&websites.text())));
+            }
+            glib::Propagation::Proceed
+        });
+    }
+
     dialog.present();
     first_field.grab_focus();
+}
+
+/// Sitios del campo «Sitios web»: separados por comas, espacios o saltos de línea.
+fn parse_urls(text: &str) -> Vec<String> {
+    text.split([',', ' ', '\n']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
 }

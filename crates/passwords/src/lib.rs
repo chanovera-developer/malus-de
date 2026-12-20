@@ -7,9 +7,11 @@
 //! - [`totp`]: códigos de verificación (RFC 6238) y URIs `otpauth://`.
 //! - [`generator`]: contraseñas seguras al estilo de Apple (`abcdef-ghijk1-lmnOpq`).
 //! - [`strength`]: contraseñas débiles y reutilizadas.
+//! - [`qr`]: lectura de códigos QR `otpauth://` en imágenes y capturas.
 
 pub mod generator;
 pub mod model;
+pub mod qr;
 pub mod secret_service;
 pub mod strength;
 pub mod totp;

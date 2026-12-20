@@ -1,6 +1,6 @@
 //! La colección de elementos: categorías, búsqueda, orden y Eliminado de 30 días.
 
-use crate::model::{Item, PasswordChange};
+use crate::model::{Item, ItemKind, PasswordChange};
 use crate::strength;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -135,7 +135,7 @@ impl Library {
     /// Avisos de Seguridad de un elemento (vacío si está oculto o en Eliminado).
     pub fn warnings(&self, item: &Item) -> Vec<Warning> {
         let mut out = Vec::new();
-        if item.is_deleted() || item.password.is_empty() {
+        if item.is_deleted() || item.is_generated() || item.password.is_empty() {
             return out;
         }
         if strength::is_weak(&item.password) {
@@ -144,7 +144,7 @@ impl Library {
         let reused = self
             .items
             .iter()
-            .any(|o| o.id != item.id && !o.is_deleted() && o.password == item.password);
+            .any(|o| o.id != item.id && !o.is_deleted() && !o.is_generated() && o.password == item.password);
         if reused {
             out.push(Warning::Reused);
         }
@@ -152,6 +152,9 @@ impl Library {
     }
 
     fn in_category(&self, item: &Item, category: Category) -> bool {
+        if item.is_generated() {
+            return false;
+        }
         match category {
             Category::Deleted => item.is_deleted(),
             _ if item.is_deleted() => false,
@@ -182,6 +185,13 @@ impl Library {
             SortOrder::DateCreated => out.sort_by_key(|i| std::cmp::Reverse(i.created)),
             SortOrder::DateModified => out.sort_by_key(|i| std::cmp::Reverse(i.modified)),
         }
+        out
+    }
+
+    /// «Contraseñas generadas», de la más reciente a la más antigua.
+    pub fn generated(&self) -> Vec<&Item> {
+        let mut out: Vec<&Item> = self.items.iter().filter(|i| i.is_generated()).collect();
+        out.sort_by_key(|i| std::cmp::Reverse(i.created));
         out
     }
 
@@ -233,6 +243,16 @@ impl Vault {
         let id = item.id.clone();
         self.lib.items.push(item);
         Ok(id)
+    }
+
+    /// Apunta una contraseña del generador en «Contraseñas generadas», con los sitios que
+    /// tuviera el elemento al generarla. Si ya estaba apuntada, no la repite. Devuelve su `id`.
+    pub fn record_generated(&mut self, password: &str, urls: Vec<String>, now: i64) -> Result<String, StoreError> {
+        if let Some(existing) = self.lib.items.iter().find(|i| i.is_generated() && i.password == password) {
+            return Ok(existing.id.clone());
+        }
+        let item = Item { kind: ItemKind::Generated, password: password.to_string(), urls, ..Default::default() };
+        self.add(item, now)
     }
 
     /// Guarda los cambios de un elemento. Si cambió la contraseña, la anterior pasa al historial.
@@ -385,6 +405,32 @@ mod tests {
         let mut v = Vault::new(Box::new(backend));
         v.load(TRASH_RETENTION_SECS + 1).unwrap();
         assert!(v.items().is_empty());
+    }
+
+    #[test]
+    fn generated_passwords_stay_out_of_categories_and_security() {
+        let mut v = vault();
+        let id = v.add(account("GitHub", "ana", "hocpug-9tazzy-Wefzib"), 10).unwrap();
+        // La misma contraseña apuntada como generada: no cuenta como reutilizada.
+        let gen = v.record_generated("hocpug-9tazzy-Wefzib", vec!["github.com".into()], 20).unwrap();
+        // Repetirla no la duplica.
+        assert_eq!(v.record_generated("hocpug-9tazzy-Wefzib", vec![], 30).unwrap(), gen);
+        // Una débil generada a mano tampoco sale en Seguridad.
+        v.record_generated("123456", vec![], 40).unwrap();
+
+        let item = v.get(&id).unwrap().clone();
+        assert!(v.warnings(&item).is_empty());
+        for category in Category::ALL {
+            assert!(v.list(category, "", SortOrder::Title).iter().all(|i| !i.is_generated()), "{category:?}");
+        }
+        assert_eq!(v.count(Category::All), 1);
+        assert_eq!(v.count(Category::Security), 0);
+
+        let generated = v.generated();
+        assert_eq!(generated.len(), 2);
+        // La más reciente primero.
+        assert_eq!(generated[0].password, "123456");
+        assert_eq!(generated[1].urls, vec!["github.com".to_string()]);
     }
 
     #[test]

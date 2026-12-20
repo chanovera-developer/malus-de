@@ -16,6 +16,8 @@ pub enum Command {
     Restore(String),
     DeleteNow(String),
     SetHiddenWarnings(String, bool),
+    /// Apunta una contraseña del generador en «Contraseñas generadas» (contraseña y sitios).
+    RecordGenerated(String, Vec<String>),
     /// Olvida los elementos (la app se bloqueó).
     Forget,
 }
@@ -106,6 +108,8 @@ pub fn spawn() -> (mpsc::Sender<Command>, async_channel::Receiver<Reply>) {
                     Command::Restore(id) => v.restore(&id).map(|_| Some(id)),
                     Command::DeleteNow(id) => v.delete_now(&id).map(|_| None),
                     Command::SetHiddenWarnings(id, hidden) => v.set_hidden_warnings(&id, hidden).map(|_| Some(id)),
+                    // Sin `focus`: no se selecciona nada en la lista.
+                    Command::RecordGenerated(password, urls) => v.record_generated(&password, urls, now).map(|_| None),
                     Command::Forget => unreachable!(),
                 };
                 let reply = match result {

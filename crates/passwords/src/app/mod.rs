@@ -5,9 +5,11 @@ mod about;
 mod detail;
 mod editor;
 mod fixed_width;
+mod generated;
 mod glyphs;
 mod lock;
 mod menu;
+mod qr_scan;
 mod shell;
 mod widgets;
 mod worker;
@@ -372,6 +374,9 @@ impl Ui {
     fn refresh_all(&self) {
         self.refresh_tiles();
         self.refresh_list();
+        if let Some(rc) = self.self_rc() {
+            generated::refresh(&rc);
+        }
     }
 
     fn refresh_tiles(&self) {
@@ -771,6 +776,13 @@ impl Ui {
             ui.shell.search.grab_focus();
         }));
         add("about", &[], Box::new(|ui| ui.show_about()));
+        add("generated", &[], Box::new(|ui| {
+            if let Some(rc) = ui.self_rc() {
+                if !ui.locked.get() {
+                    generated::show(&rc);
+                }
+            }
+        }));
         add("hide", &["<Super>h"], Box::new(|_| {
             let _ = malus_de_common::ipc::send_ipc_message(&malus_de_common::ipc::IpcMessage::HideActiveWindow);
         }));
@@ -840,6 +852,7 @@ impl Ui {
             ("new", !locked),
             ("lock", !locked),
             ("find", !locked),
+            ("generated", !locked),
             ("copy-username", has(&|i| !i.username.is_empty())),
             ("copy-password", has(&|i| !i.password.is_empty())),
             ("copy-code", has(&|i| i.totp.is_some())),

@@ -153,7 +153,7 @@ fn menus(state: &MenuState) -> Vec<(String, bool, Vec<Node>)> {
                     enabled: true,
                 },
                 Sep,
-                off(t("passwords.menu_generated"), &[]),
+                item(t("passwords.menu_generated"), "generated", &[]),
                 Sep,
                 item(
                     if state.sidebar_visible { t("passwords.menu_hide_sidebar") } else { t("passwords.menu_show_sidebar") },
@@ -283,6 +283,9 @@ impl MenuServer {
     }
 }
 
+/// Nodo de `GetLayout`: id, propiedades e hijos (firma `(ia{sv}av)` de dbusmenu).
+type Layout = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+
 #[zbus::interface(name = "com.canonical.dbusmenu")]
 impl MenuServer {
     fn get_layout(
@@ -290,7 +293,7 @@ impl MenuServer {
         _parent_id: i32,
         _recursion_depth: i32,
         _property_names: Vec<String>,
-    ) -> (u32, (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>)) {
+    ) -> (u32, Layout) {
         let (menus, _) = layout(&self.snapshot());
         let mut root_props = HashMap::new();
         root_props.insert("children-display".to_string(), ov("submenu"));

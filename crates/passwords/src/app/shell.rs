@@ -89,7 +89,7 @@ fn sidebar_button() -> (gtk4::Widget, Button) {
 }
 
 /// Glifo de Cairo del color del widget (sigue el `color` del CSS, también en `:hover`).
-fn glyph_icon(draw: fn(&gtk4::cairo::Context, f64, f64, (f64, f64, f64, f64))) -> gtk4::DrawingArea {
+fn glyph_icon(draw: glyphs::DrawGlyph) -> gtk4::DrawingArea {
     let icon = gtk4::DrawingArea::builder().content_width(18).content_height(18).can_target(false).build();
     icon.set_draw_func(move |area, cr, w, h| {
         let c = area.color();

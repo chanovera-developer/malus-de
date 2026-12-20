@@ -197,10 +197,11 @@ Igual que la de macOS:
 - [x] Ventana «Acerca de Contraseñas» (`about.rs`), como la de macOS: icono, nombre, versión y copyright de Malus DE; minimizar y zoom apagados.
 - `MALUS_PASSWORDS_MEMORY=1` abre la app con un llavero en memoria y elementos de ejemplo, sin bloqueo (pruebas y capturas).
 
-### Fase 2 — Elementos y códigos 🟡
-- [x] Nueva contraseña y edición, con historial y generador. Falta «Contraseñas generadas».
+### Fase 2 — Elementos y códigos ✅
+- [x] Nueva contraseña y edición, con historial y generador.
+- [x] «Contraseñas generadas» (Visualización ▸ Contraseñas generadas): el editor apunta la última contraseña que propuso el generador al cerrar la hoja, se guarde o no (`ItemKind::Generated`, sin duplicados). Quedan fuera de las categorías y de Seguridad; la ventana permite revelar, copiar y eliminar.
 - [x] Códigos: `otpauth://` y clave manual.
-- [ ] QR de imagen y de la pantalla.
+- [x] QR de imagen y de la pantalla (`passwords_core::qr`, con `rqrr`): botón junto al campo del código. La pantalla se captura por IPC al compositor (como Capturas) con la hoja del editor oculta, y el PNG se borra tras leerlo. Si hay varios QR, se toma el primero que sea un `otpauth://totp` válido.
 - [x] Copiar con marca de secreto (`x-kde-passwordManagerHint`) y vaciado a los 90 s; `crates/clipboard` ya respetaba la marca.
 
 ### Fase 3 — Wi-Fi ⬜

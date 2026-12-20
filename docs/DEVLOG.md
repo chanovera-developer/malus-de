@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Contraseñas: fase 2 cerrada (contraseñas generadas y QR)
+
+La app Contraseñas ya no pierde la contraseña que propuso el generador si no se llega a guardar la cuenta, y lee el QR de configuración de un código de verificación desde una imagen o desde la pantalla.
+
+### Cambios Clave
+- **«Contraseñas generadas» ([ADR 0020](decisiones/0020-app-contrasenas.md), fase 2):**
+  - Nuevo tipo `ItemKind::Generated` en el llavero, con la etiqueta «Contraseñas: contraseña generada (dominio)».
+  - El editor apunta la última propuesta del generador al cerrar la hoja, se guarde o se cancele. Si la misma contraseña ya está apuntada, no se repite.
+  - No cuentan en las categorías ni en Seguridad (débiles o reutilizadas).
+  - Ventana propia en Visualización ▸ Contraseñas generadas: sitio, fecha, revelar, copiar (con marca de secreto) y eliminar con confirmación. Se actualiza con la biblioteca y se cierra al bloquear.
+- **Lectura de QR (`passwords_core::qr`, crate `rqrr`):**
+  - Botón junto al campo del código, con dos opciones: desde la pantalla y desde una imagen.
+  - **Pantalla:** se oculta la hoja del editor, se pide un fotograma al compositor por IPC (`CaptureScreenshot`) y se borra el PNG tras leerlo.
+  - **Imagen:** con el panel Abrir de Malus. La transparencia se trata como fondo blanco.
+  - Si hay varios QR, se toma el primero que sea un `otpauth://totp` válido. Cuando no lo hay, se distingue entre «ningún QR» y «QR que no es de verificación».
+- **Pruebas:** QR reales generados con `qrcode` (dependencia solo de pruebas), y contraseñas generadas que no entran en las categorías ni en Seguridad. En total pasan 18 pruebas de la biblioteca y 1 del binario.
+
+---
+
 ## [2026-12-20] — App Contraseñas y animación estándar de modales
 
 Malus DE tiene app de contraseñas propia, con la interfaz de la de macOS, y el botón «Abrir Contraseñas» de Ajustes deja de lanzar seahorse o KeePassXC. Además, los modales ya no aparecen de golpe ni se cierran con el Agujero Negro: el compositor anima todos igual.

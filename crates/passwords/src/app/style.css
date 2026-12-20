@@ -188,6 +188,8 @@ window.pw-editor {
 label.pw-editor-title { font-size: 15px; font-weight: 700; }
 label.pw-editor-label { font-size: 13px; color: alpha(@view_fg_color, 0.75); }
 label.pw-editor-error { color: @destructive_color; font-size: 12px; }
+label.pw-qr-status { font-size: 12px; color: alpha(@view_fg_color, 0.65); }
+label.pw-qr-status.pw-editor-error { color: @destructive_color; }
 label.pw-strength { font-size: 11px; font-weight: 600; }
 label.pw-strength.weak { color: @destructive_color; }
 label.pw-strength.fair { color: #ff9500; }
@@ -207,3 +209,15 @@ scrolledwindow.pw-sq-field {
     box-shadow: none;
     outline: none;
 }
+
+/* ---- Contraseñas generadas ---- */
+window.pw-generated, window.pw-generated.background { background-color: @view_bg_color; }
+box.pw-generated-bar { min-height: 38px; padding: 0 10px; background: none; box-shadow: none; }
+label.pw-generated-title { font-weight: 700; font-size: 13px; }
+label.pw-generated-note { margin: 2px 18px 10px; font-size: 12px; color: alpha(@view_fg_color, 0.65); }
+box.pw-generated-list { margin: 0 12px 12px; }
+box.pw-generated-row { padding: 10px 8px; border-bottom: 1px solid alpha(@view_fg_color, 0.08); }
+box.pw-generated-row:last-child { border-bottom: none; }
+label.pw-generated-site { font-weight: 600; }
+label.pw-generated-date { font-size: 11px; color: alpha(@view_fg_color, 0.6); }
+label.pw-generated-empty { color: alpha(@view_fg_color, 0.55); margin-top: 60px; }

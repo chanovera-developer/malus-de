@@ -11,6 +11,9 @@ pub enum ItemKind {
     Password,
     /// Solo un código de verificación.
     Code,
+    /// Contraseña propuesta por el generador («Visualización > Contraseñas generadas»), se
+    /// haya guardado o no en un elemento. No sale en ninguna categoría ni en Seguridad.
+    Generated,
 }
 
 impl ItemKind {
@@ -18,6 +21,7 @@ impl ItemKind {
         match self {
             ItemKind::Password => "password",
             ItemKind::Code => "code",
+            ItemKind::Generated => "generated",
         }
     }
 }
@@ -55,6 +59,11 @@ pub struct Item {
 impl Item {
     pub fn new(kind: ItemKind) -> Self {
         Self { kind, ..Default::default() }
+    }
+
+    /// Contraseña generada (ver [`ItemKind::Generated`]).
+    pub fn is_generated(&self) -> bool {
+        self.kind == ItemKind::Generated
     }
 
     pub fn is_deleted(&self) -> bool {

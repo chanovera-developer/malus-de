@@ -67,7 +67,7 @@ impl SecretServiceBackend {
             .and_then(|r| r.child_value(0).str().map(str::to_string))
             .filter(|p| p != "/");
         let this = Self { conn, session, collection: alias.unwrap_or_else(|| DEFAULT_COLLECTION.to_string()) };
-        this.unlock(&[this.collection.clone()])?;
+        this.unlock(std::slice::from_ref(&this.collection))?;
         Ok(this)
     }
 
@@ -171,6 +171,13 @@ impl SecretServiceBackend {
     }
 
     fn label(item: &Item) -> String {
+        if item.is_generated() {
+            // Se ve en otros gestores del llavero (Seahorse): que se sepa qué es.
+            return match item.primary_domain() {
+                Some(d) => format!("Contraseñas: contraseña generada ({d})"),
+                None => "Contraseñas: contraseña generada".to_string(),
+            };
+        }
         format!("Contraseñas: {}", item.display_title())
     }
 

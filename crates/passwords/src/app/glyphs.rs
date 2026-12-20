@@ -4,6 +4,9 @@
 use gtk4::cairo::Context;
 use std::f64::consts::PI;
 
+/// Firma de los glifos: contexto, ancho, alto y color RGBA.
+pub type DrawGlyph = fn(&Context, f64, f64, (f64, f64, f64, f64));
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
     Key,
