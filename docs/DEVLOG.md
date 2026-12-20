@@ -4,6 +4,37 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — Malus Link funcional en Ajustes, privacidad, separadores y sombras más intensas
+
+La página de Malus Link en Ajustes ya cambia la visibilidad real del servicio y explica qué pasa con tus datos. Además, las líneas entre filas de Ajustes, que nunca se veían, aparecen, y la sombra de las ventanas inactivas deja de ser casi invisible.
+
+### Cambios Clave
+- **Malus Link y continuidad ([`general_pane.rs`](../crates/settings/src/general_pane.rs))**:
+  - El desplegable de visibilidad usa el `MacSelect` de Malus en lugar del antiguo de GNOME. El mismo cambio llega a los desplegables de AirPlay y de Idioma y región, que usan la misma función.
+  - Lee el modo del demonio al abrir (`GetAirDropMode`) y lo cambia por D-Bus (`SetAirDropMode`). Si el demonio no responde, avisa debajo de la fila.
+  - Malus Link pierde la etiqueta «por implementar». «Contactos conocidos» la conserva, porque esa lista aún no existe en el demonio.
+  - El interruptor de continuidad se llama ahora «Graft» y lleva una descripción. Sigue «por implementar»; el diseño está en el [ADR 0018](decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md).
+- **«Acerca de Malus Link y la privacidad…» ([`link_privacy.rs`](../crates/settings/src/link_privacy.rs))**: nueva fila con este botón y su modal, adaptado del de macOS.
+  - Solo se desplaza el texto, que se desvanece bajo el pie fijo.
+  - Página «Malus Link y la privacidad»: cómo viajan los archivos (LocalSend en la red local, AWDL con Apple), el rechazo del destinatario, el cifrado, Descargas y los 10 minutos de «Todos».
+  - Página «Datos y la privacidad»: icono propio y filas desplegables Malus Link, Informes de fallos y Actualizaciones de software.
+  - No hay enlace a una política de privacidad porque Malus no la tiene.
+- **Separadores entre filas ([`macos-settings.css`](../crates/settings/src/styles/macos-settings.css))**: la clase `wifi-hairline-sep` se usaba en 254 sitios sin tener estilo, así que todas esas líneas eran invisibles. Ahora es una línea fina, como la de la lista de Wi-Fi.
+- **En inglés**, el subpanel pasa de «Malus Link & Handoff» a «Malus Link & Continuity».
+- **Sombras de ventana ([`shadow.rs`](../crates/compositor/src/shadow.rs))**:
+  - La ventana inactiva usa la sombra que tenía la activa: difuminado 36 px, caída 10 px, opacidad 0.12. Antes eran 8 px, 2 px y 0.04.
+  - La activa sube a 44 px, 14 px y 0.17.
+  - Los valores están en una sola función, `window_shadow_style`, que usan tanto el dibujo como el tamaño del área de la sombra.
+- **ADR 0018, Graft**: continuidad entre equipos con Malus sin cuenta, mediante emparejamiento con código y SPAKE2, «Mis equipos», actividad solo por TLS mutuo e icono en el Dock. Queda para más adelante.
+  - Al revisar Malus Link se vio que hoy el cliente acepta cualquier certificado y que la huella de cada equipo es declarada. Por eso «Sólo contactos» es suplantable desde la misma red. La fase 0 del ADR lo corrige.
+
+### Verificación
+- `cargo build --release -p malus-de-settings` y `-p malus-de-compositor`: sin advertencias.
+- `gdbus` contra el demonio en marcha: `GetAirDropMode` devuelve `('everyone',)`.
+- No se ha revisado en pantalla, y el compositor nuevo no está instalado en `/usr/local/bin`.
+
+---
+
 ## [2026-12-19] — AirDrop pasa a llamarse Malus Link
 
 La función de compartir con equipos cercanos se llama ahora Malus Link en todo el escritorio. Malus Link envía por LocalSend en la red local y, con la radio AWDL, habla el protocolo de AirDrop con Mac e iPhone; por eso «AirDrop» se mantiene solo donde se refiere a esa compatibilidad.
