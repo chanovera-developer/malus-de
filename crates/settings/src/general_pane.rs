@@ -39,10 +39,6 @@ pub struct GeneralPreferences {
     pub airdrop_mode: usize, // 0 = Nadie, 1 = Sólo contactos, 2 = Todos
     pub handoff_enabled: bool,
     pub iphone_widgets_enabled: bool,
-    pub airplay_receiver_enabled: bool,
-    pub airplay_access_mode: usize,
-    pub airplay_require_password: bool,
-    pub airplay_password: String,
     pub autofill_passwords: bool,
     pub autofill_keyring_provider: bool,
     pub delete_verification_codes: bool,
@@ -72,10 +68,6 @@ impl Default for GeneralPreferences {
             airdrop_mode: 2,
             handoff_enabled: true,
             iphone_widgets_enabled: true,
-            airplay_receiver_enabled: true,
-            airplay_access_mode: 0,
-            airplay_require_password: true,
-            airplay_password: String::new(),
             autofill_passwords: true,
             autofill_keyring_provider: true,
             delete_verification_codes: false,
@@ -1924,7 +1916,7 @@ fn build_airdrop_subpane(
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&pref_switch_row(
         t("settings_general.continuity_graft"),
-        Some(t("settings_general.continuity_graft_desc")),
+        None,
         prefs.borrow().handoff_enabled,
         {
             let p = prefs.clone();
@@ -1966,74 +1958,6 @@ fn build_airdrop_subpane(
     ));
     pane.append(&wrap_squircle_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // AirPlay
-    let hdr4 = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .margin_top(6)
-        .build();
-    hdr4.append(
-        &Label::builder()
-            .label(t("settings_general.airplay_section"))
-            .css_classes(["wifi-section-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    hdr4.append(&make_pending_badge());
-    pane.append(&hdr4);
-    let c4 = GtkBox::builder().orientation(Orientation::Vertical).build();
-    c4.append(&pref_switch_row(
-        t("settings_general.airplay_receiver_title"),
-        Some(t("settings_general.airplay_receiver_desc")),
-        prefs.borrow().airplay_receiver_enabled,
-        {
-            let p = prefs.clone();
-            move |val| {
-                p.borrow_mut().airplay_receiver_enabled = val;
-                p.borrow().save();
-            }
-        },
-    ));
-    c4.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    let r_ap_who = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(12)
-        .css_classes(["wifi-pref-row"])
-        .build();
-    let ap_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .build();
-    ap_col.append(
-        &Label::builder()
-            .label(t("settings_general.airplay_allow_title"))
-            .css_classes(["wifi-row-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    ap_col.append(
-        &Label::builder()
-            .label(t("settings_general.airplay_allow_desc"))
-            .css_classes(["card-section-sub"])
-            .wrap(true)
-            .xalign(0.0)
-            .build(),
-    );
-    r_ap_who.append(&ap_col);
-    r_ap_who.append(&make_simple_selector(
-        &[t("settings_general.airplay_opt_current_user"), t("settings_general.airplay_opt_same_net"), t("settings_general.airdrop_opt_everyone")],
-        prefs.borrow().airplay_access_mode,
-        {
-            let p = prefs.clone();
-            move |idx| {
-                p.borrow_mut().airplay_access_mode = idx;
-                p.borrow().save();
-            }
-        },
-    ));
-    c4.append(&r_ap_who);
-    pane.append(&wrap_squircle_card(&c4, WIFI_CARD_SQUIRCLE_RADIUS));
 
     scrolled
 }
