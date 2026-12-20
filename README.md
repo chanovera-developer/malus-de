@@ -169,6 +169,7 @@ La documentación de instalación y soporte para Fedora está en:
   - [ADR 0013 — Progreso de descargas Chromium/Brave en el Dock](./docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md)
   - [ADR 0014 — Pendientes del Dock para Beta](./docs/decisiones/0014-dock-beta-pendiente.md)
   - [ADR 0015 — Pendientes de Branches para Beta](./docs/decisiones/0015-branches-beta-pendiente.md)
+  - [ADR 0017 — Nube: servicios externos con archivos a demanda](./docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md)
 
 ## Licencia
 
