@@ -101,6 +101,9 @@ pub fn create_status_tray_widget() -> GtkBox {
         super::control_center::open_control_center_for_drag();
     });
 
+    // Iconos de apps externas (Telegram, Zoom…): a la izquierda de los del sistema, como en macOS.
+    tray.append(&super::sni_tray::create_sni_tray_box());
+
     // 0. Indicador y selector rápido de Teclado (LAT / ES / US)
     let kb_widget = create_keyboard_tray_button();
     tray.append(&kb_widget);

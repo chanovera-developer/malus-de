@@ -348,6 +348,29 @@ impl DbusMenuService {
         Ok(categories)
     }
 
+    /// Elementos del primer nivel de un menú (menús contextuales de la bandeja: a
+    /// diferencia del menú global, sus hijos directos son ya las opciones).
+    pub async fn fetch_items(service: &str, path: &str) -> Result<Vec<DbusMenuItem>> {
+        let connection = zbus::Connection::session().await?;
+        let reply = connection
+            .call_method(
+                Some(service),
+                path,
+                Some("com.canonical.dbusmenu"),
+                "GetLayout",
+                &(0i32, -1i32, Vec::<String>::new()),
+            )
+            .await?;
+        let (_revision, (_root_id, _root_props, raw_items)): (
+            u32,
+            (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>),
+        ) = reply.body().deserialize()?;
+        Ok(raw_items
+            .iter()
+            .filter_map(|v| parse_raw_item_from_value(v))
+            .collect())
+    }
+
     /// Dispara el evento 'clicked' sobre un item de menú
     pub async fn trigger_event(service: &str, path: &str, item_id: i32) -> Result<()> {
         let connection = zbus::Connection::session().await?;

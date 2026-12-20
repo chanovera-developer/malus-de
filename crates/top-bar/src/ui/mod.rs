@@ -10,6 +10,7 @@ pub mod global_menu;
 pub mod menubar_extras;
 pub mod power_profile;
 pub mod recording_indicator;
+pub mod sni_tray;
 pub mod status_tray;
 pub mod system_menu;
 pub mod theme;

@@ -394,6 +394,9 @@ fn build_ui(app: &Application) {
     // Proxies de la VPN conectada (Ajustes > VPN > Proxies).
     crate::services::vpn_proxy::start();
 
+    // Bandeja de apps externas (StatusNotifierItem): antes de construir las barras.
+    ui::sni_tray::start();
+
     let (dbus_menu_service, registrar) = crate::services::dbusmenu::DbusMenuService::new();
     crate::services::dbusmenu::DbusMenuService::start_registrar_server(registrar);
     let dbus_service_arc = std::sync::Arc::new(dbus_menu_service);

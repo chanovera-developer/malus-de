@@ -949,7 +949,7 @@ fn render_dbus_categories(
     }
 }
 
-fn append_dbus_menu_item(
+pub(crate) fn append_dbus_menu_item(
     menu_box: &GtkBox,
     item: &DbusMenuItem,
     service: &str,
@@ -1047,6 +1047,26 @@ fn append_dbus_menu_item(
     // Elemento regular de menú
     let btn = create_menu_row(&item.label, item.shortcut.as_deref());
     btn.set_sensitive(item.enabled);
+    // Opciones activables (casilla / radio): la marca va delante de la etiqueta.
+    if item.toggle_type.as_deref().is_some_and(|t| t == "checkmark" || t == "radio") {
+        let row = btn.child().and_then(|child| {
+            child.clone().downcast::<GtkBox>().ok().or_else(|| {
+                child
+                    .downcast::<gtk4::Overlay>()
+                    .ok()
+                    .and_then(|ov| ov.last_child())
+                    .and_then(|c| c.downcast::<GtkBox>().ok())
+            })
+        });
+        if let Some(row) = row {
+            let mark = Label::builder()
+                .label(if item.toggle_state == 1 { "✓" } else { "" })
+                .width_chars(1)
+                .css_classes(["menu-row-label"])
+                .build();
+            row.prepend(&mark);
+        }
+    }
 
     let pop_c = parent_popover.clone();
     let srv = service.to_string();
