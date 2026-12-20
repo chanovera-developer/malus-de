@@ -1025,7 +1025,7 @@ pub fn notify_airdrop(summary: &str, body: &str) {
     std::thread::spawn(move || {
         let _ = Command::new("notify-send")
             .args([
-                "--app-name=AirDrop",
+                "--app-name=Malus Link",
                 "--icon=network-wireless-hotspot-symbolic",
                 &summary,
                 &body,

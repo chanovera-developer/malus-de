@@ -65,7 +65,7 @@ mailto_body = "Hola,\n\nAdjunto el archivo de diagnóstico generado tras un cier
 [config_ui]
 widget_wifi = "Wi-Fi"
 widget_bluetooth = "Bluetooth"
-widget_air_drop = "AirDrop"
+widget_air_drop = "Malus Link"
 widget_now_playing = "Ahora suena"
 widget_stage_manager = "Organizador visual"
 widget_screen_mirroring = "Duplicar pantalla"

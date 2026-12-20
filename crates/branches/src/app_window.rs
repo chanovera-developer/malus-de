@@ -8371,7 +8371,7 @@ pub fn share_paths_via_malus_link(
                 let mut builder = gtk4::Window::builder()
                     .modal(true)
                     .resizable(false)
-                    .title("AirDrop / Malus Link")
+                    .title(malus_de_common::i18n::t("branches.dialogs.malus_link_title"))
                     .default_width(360);
                 if let Some(ref p) = parent_opt {
                     builder = builder.transient_for(p).destroy_with_parent(true);
@@ -8386,11 +8386,7 @@ pub fn share_paths_via_malus_link(
                 vbox.set_margin_start(16);
                 vbox.set_margin_end(16);
                 let hdr = Label::builder()
-                    .label(if es {
-                        "Enviar selección vía AirDrop / Malus Link:"
-                    } else {
-                        "Send selection via AirDrop / Malus Link:"
-                    })
+                    .label(malus_de_common::i18n::t("branches.dialogs.malus_link_header"))
                     .halign(Align::Start)
                     .css_classes(["heading"])
                     .build();
@@ -8439,11 +8435,7 @@ pub fn share_paths_via_malus_link(
                 }
 
                 let auto_btn = Button::builder()
-                    .label(if es {
-                        "📡 Enviar al primer dispositivo AirDrop cercano (Mac / iPhone)"
-                    } else {
-                        "📡 Send to first nearby AirDrop device (Mac / iPhone)"
-                    })
+                    .label(malus_de_common::i18n::t("branches.dialogs.malus_link_auto_btn"))
                     .halign(Align::Fill)
                     .build();
                 wire_share_btn(&auto_btn, "auto".to_string(), dialog.clone(), paths.clone());
@@ -8451,11 +8443,7 @@ pub fn share_paths_via_malus_link(
 
                 if devices.is_empty() {
                     let hint = Label::builder()
-                        .label(if es {
-                            "Pon AirDrop en «Todos durante 10 min» en tu MacBook Air o iPhone y pulsa arriba para enviar."
-                        } else {
-                            "Set AirDrop to Everyone (10 min) on your MacBook Air or iPhone and click above to send."
-                        })
+                        .label(malus_de_common::i18n::t("branches.dialogs.malus_link_hint"))
                         .wrap(true)
                         .halign(Align::Start)
                         .css_classes(["dim-label"])

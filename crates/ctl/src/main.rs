@@ -60,7 +60,7 @@ enum Commands {
         action: LinkAction,
     },
 
-    /// Controla AirDrop nativo (AWDL/owly) para compartir archivos con MacBook y iPhone
+    /// Controla la compatibilidad de Malus Link con AirDrop (AWDL/owly) para compartir con MacBook y iPhone
     #[command(name = "airdrop")]
     AirDrop {
         #[command(subcommand)]

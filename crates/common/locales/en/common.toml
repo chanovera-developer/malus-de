@@ -65,7 +65,7 @@ mailto_body = "Hello,\n\nAttached is the diagnostic report generated after an un
 [config_ui]
 widget_wifi = "Wi-Fi"
 widget_bluetooth = "Bluetooth"
-widget_air_drop = "AirDrop"
+widget_air_drop = "Malus Link"
 widget_now_playing = "Now Playing"
 widget_stage_manager = "Stage Manager"
 widget_screen_mirroring = "Screen Mirroring"

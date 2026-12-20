@@ -1890,7 +1890,7 @@ mod tests {
                 "Wi-Fi",
                 "Bluetooth",
                 "Batería",
-                "AirDrop",
+                "Malus Link",
                 "Enfoque",
                 "Duplicar pantalla",
                 "Pantalla",
