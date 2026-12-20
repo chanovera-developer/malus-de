@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Qué es un elemento. Las llaves de acceso y las redes Wi-Fi llegarán en otras fases.
+/// Qué es un elemento. Las llaves de acceso llegarán en otra fase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ItemKind {
@@ -14,6 +14,10 @@ pub enum ItemKind {
     /// Contraseña propuesta por el generador («Visualización > Contraseñas generadas»), se
     /// haya guardado o no en un elemento. No sale en ninguna categoría ni en Seguridad.
     Generated,
+    /// Red Wi-Fi guardada en NetworkManager ([`crate::wifi`]). Solo lectura: nunca se guarda
+    /// en el llavero; se lee de nuevo en cada carga y se edita en Ajustes > Wi-Fi.
+    #[serde(rename = "wifi")]
+    WiFi,
 }
 
 impl ItemKind {
@@ -22,8 +26,37 @@ impl ItemKind {
             ItemKind::Password => "password",
             ItemKind::Code => "code",
             ItemKind::Generated => "generated",
+            ItemKind::WiFi => "wifi",
         }
     }
+}
+
+/// Seguridad de una red Wi-Fi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum WifiSecurity {
+    #[default]
+    Open,
+    Wep,
+    /// WPA/WPA2 Personal (`wpa-psk`).
+    WpaPersonal,
+    /// WPA3 Personal (`sae`).
+    Wpa3Personal,
+    /// Abierta con cifrado oportunista (`owe`): sin contraseña.
+    Owe,
+    /// WPA Enterprise (802.1X): usuario y certificado, no se comparte por QR.
+    Enterprise,
+}
+
+/// Datos propios de una red Wi-Fi ([`ItemKind::WiFi`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct WifiInfo {
+    /// UUID de la conexión en NetworkManager.
+    pub uuid: String,
+    pub security: WifiSecurity,
+    /// Red oculta (no anuncia su nombre).
+    pub hidden: bool,
 }
 
 /// Contraseña anterior de un elemento.
@@ -54,6 +87,9 @@ pub struct Item {
     /// «Ocultar recomendación» en Seguridad.
     pub hidden_warnings: bool,
     pub history: Vec<PasswordChange>,
+    /// Solo en las redes Wi-Fi.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wifi: Option<WifiInfo>,
 }
 
 impl Item {
@@ -64,6 +100,11 @@ impl Item {
     /// Contraseña generada (ver [`ItemKind::Generated`]).
     pub fn is_generated(&self) -> bool {
         self.kind == ItemKind::Generated
+    }
+
+    /// Red Wi-Fi de NetworkManager (de solo lectura).
+    pub fn is_wifi(&self) -> bool {
+        self.kind == ItemKind::WiFi
     }
 
     pub fn is_deleted(&self) -> bool {

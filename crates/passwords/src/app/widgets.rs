@@ -5,7 +5,7 @@ use super::glyphs::{self, Glyph, Rgb};
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Overlay, StateFlags};
 use malus_de_common::i18n::t;
-use passwords_core::model::Item;
+use passwords_core::model::{Item, WifiSecurity};
 use std::cell::Cell;
 use std::f64::consts::PI;
 use std::rc::Rc;
@@ -354,6 +354,8 @@ impl Empty {
 pub fn monogram(item: &Item, size: i32) -> DrawingArea {
     let title = item.display_title();
     let letter = title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+    // Las redes Wi-Fi llevan el glifo y el color de su mosaico en vez de la inicial.
+    let wifi = item.is_wifi();
     let area = DrawingArea::builder()
         .content_width(size)
         .content_height(size)
@@ -369,8 +371,13 @@ pub fn monogram(item: &Item, size: i32) -> DrawingArea {
         cr.arc(r, h - r, r, PI / 2.0, PI);
         cr.arc(r, r, r, PI, 1.5 * PI);
         cr.close_path();
-        cr.set_source_rgb(0.56, 0.56, 0.58);
+        let bg = if wifi { glyphs::hex(0x5ac8fa) } else { (0.56, 0.56, 0.58) };
+        cr.set_source_rgb(bg.0, bg.1, bg.2);
         let _ = cr.fill();
+        if wifi {
+            glyphs::draw(cr, Glyph::Wifi, w / 2.0, h / 2.0 + h * 0.04, w * 0.72, (1.0, 1.0, 1.0), bg);
+            return;
+        }
         cr.set_source_rgb(1.0, 1.0, 1.0);
         cr.select_font_face("Sans", gtk4::cairo::FontSlant::Normal, gtk4::cairo::FontWeight::Normal);
         cr.set_font_size(h * 0.62);
@@ -380,6 +387,18 @@ pub fn monogram(item: &Item, size: i32) -> DrawingArea {
         }
     });
     area
+}
+
+/// Nombre de la seguridad de una red Wi-Fi, como en Ajustes.
+pub fn wifi_security_label(security: WifiSecurity) -> &'static str {
+    t(match security {
+        WifiSecurity::Open => "passwords.wifi_open",
+        WifiSecurity::Wep => "passwords.wifi_wep",
+        WifiSecurity::WpaPersonal => "passwords.wifi_wpa",
+        WifiSecurity::Wpa3Personal => "passwords.wifi_wpa3",
+        WifiSecurity::Owe => "passwords.wifi_owe",
+        WifiSecurity::Enterprise => "passwords.wifi_enterprise",
+    })
 }
 
 /// Qué muestra la segunda línea de una fila.
@@ -412,6 +431,9 @@ pub fn list_row(item: &Item, subtitle: RowSubtitle) -> GtkBox {
             .build(),
     );
     let (text, red) = match subtitle {
+        RowSubtitle::Username if item.is_wifi() => {
+            (wifi_security_label(item.wifi.as_ref().map(|w| w.security).unwrap_or_default()).to_string(), false)
+        }
         RowSubtitle::Username => {
             let text = if !item.username.is_empty() {
                 item.username.clone()

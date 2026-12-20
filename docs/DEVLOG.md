@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Contraseñas: redes Wi-Fi (fase 3)
+
+El mosaico Wi-Fi de Contraseñas deja de estar vacío: muestra las redes guardadas en NetworkManager con su contraseña y un QR para conectar un teléfono.
+
+### Cambios Clave
+- **`passwords_core::wifi` ([ADR 0020](decisiones/0020-app-contrasenas.md), fase 3):**
+  - Lee las redes por D-Bus en el bus del sistema: `ListConnections`, `GetSettings` (SSID, seguridad, oculta) y `GetSecrets` (`psk` o clave WEP).
+  - Si polkit no deja leer la contraseña, la red sale igual, sin ella.
+  - Genera el texto del QR en formato `WIFI:` con los caracteres especiales escapados. Las redes empresariales no se comparten.
+- **En la app:**
+  - Las redes entran en la biblioteca como `ItemKind::WiFi`, de solo lectura. No se guardan en el llavero, se vuelven a leer al abrir el mosaico y se olvidan al bloquear.
+  - Solo aparecen en el mosaico Wi-Fi: no en Todo ni en Seguridad.
+  - Fila y monograma con el glifo Wi-Fi y la seguridad de la red como subtítulo.
+  - Detalle propio: red y contraseña (revelar y copiar), «Editar en Ajustes» (abre Ajustes > Wi-Fi) y «Mostrar código QR de red», que dibuja el QR con Cairo sobre una tarjeta blanca.
+  - Editar y eliminar quedan desactivados para las redes.
+- **Pruebas:** lectura de los ajustes y secretos de NetworkManager a partir de `Variant`s, texto del QR y categorías. Una prueba ignorada (`-- --ignored`) lee las redes del equipo sin imprimir contraseñas.
+
+---
+
 ## [2026-12-20] — Contraseñas: fase 2 cerrada (contraseñas generadas y QR)
 
 La app Contraseñas ya no pierde la contraseña que propuso el generador si no se llega a guardar la cuenta, y lee el QR de configuración de un código de verificación desde una imagen o desde la pantalla.

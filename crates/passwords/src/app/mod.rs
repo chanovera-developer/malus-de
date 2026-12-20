@@ -12,6 +12,7 @@ mod menu;
 mod qr_scan;
 mod shell;
 mod widgets;
+mod wifi_detail;
 mod worker;
 
 use glyphs::Glyph;
@@ -369,6 +370,10 @@ impl Ui {
         self.category.set(category);
         *self.selected.borrow_mut() = None;
         self.refresh_all();
+        // Las redes pueden haber cambiado en Ajustes > Wi-Fi desde la última carga.
+        if category == Category::WiFi {
+            self.send(Command::ReloadWifi);
+        }
     }
 
     fn refresh_all(&self) {
@@ -584,7 +589,7 @@ impl Ui {
     }
 
     pub fn trash_selected(&self) {
-        let Some(item) = self.selected_item() else { return };
+        let Some(item) = self.selected_item().filter(|i| !i.is_wifi()) else { return };
         let Some(ui) = self.self_rc() else { return };
         let title = item.display_title();
         let window = ui.shell.window.clone().upcast::<gtk4::Window>();
@@ -761,7 +766,7 @@ impl Ui {
         add("copy-website", &["<Super><Alt><Shift>c", "<Control><Alt><Shift>c"], Box::new(|ui| ui.copy_field(CopyField::Website)));
         add("edit-item", &["<Super><Shift>e", "<Control><Shift>e"], Box::new(|ui| {
             if let (Some(rc), Some(item)) = (ui.self_rc(), ui.selected_item()) {
-                if !item.is_deleted() {
+                if !item.is_deleted() && !item.is_wifi() {
                     editor::open(&rc, Some(item));
                 }
             }
@@ -857,9 +862,10 @@ impl Ui {
             ("copy-password", has(&|i| !i.password.is_empty())),
             ("copy-code", has(&|i| i.totp.is_some())),
             ("copy-website", has(&|i| !i.urls.is_empty())),
-            ("edit-item", has(&|i| !i.is_deleted())),
-            ("hide-warning", has(&|i| !i.is_deleted() && !i.password.is_empty())),
-            ("delete", has(&|_| true)),
+            ("edit-item", has(&|i| !i.is_deleted() && !i.is_wifi())),
+            ("hide-warning", has(&|i| !i.is_deleted() && !i.is_wifi() && !i.password.is_empty())),
+            // Las redes Wi-Fi se borran en Ajustes > Wi-Fi.
+            ("delete", has(&|i| !i.is_wifi())),
         ];
         for (name, enabled) in &states {
             if let Some(a) = self.app.lookup_action(name).and_then(|a| a.downcast::<gio::SimpleAction>().ok()) {

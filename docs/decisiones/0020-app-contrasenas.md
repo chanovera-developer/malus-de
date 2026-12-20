@@ -204,8 +204,12 @@ Igual que la de macOS:
 - [x] QR de imagen y de la pantalla (`passwords_core::qr`, con `rqrr`): botón junto al campo del código. La pantalla se captura por IPC al compositor (como Capturas) con la hoja del editor oculta, y el PNG se borra tras leerlo. Si hay varios QR, se toma el primero que sea un `otpauth://totp` válido.
 - [x] Copiar con marca de secreto (`x-kde-passwordManagerHint`) y vaciado a los 90 s; `crates/clipboard` ya respetaba la marca.
 
-### Fase 3 — Wi-Fi ⬜
-- [ ] Redes de NetworkManager con su contraseña y QR para compartir.
+### Fase 3 — Wi-Fi ✅
+- [x] Redes de NetworkManager con su contraseña y QR para compartir (`passwords_core::wifi`, por gio en el bus del sistema).
+  - El hilo del llavero las lee en cada carga y al abrir el mosaico, y las añade a la biblioteca como `ItemKind::WiFi` (`id` `wifi:<uuid>`). Nunca se guardan en el llavero y se olvidan al bloquear.
+  - Solo salen en su mosaico: ni en Todo ni en Seguridad. Editar y eliminar quedan desactivados; «Editar en Ajustes» abre Ajustes > Wi-Fi.
+  - Si polkit no deja leer la contraseña, la red sale igual, sin ella. Las redes empresariales (802.1X) no tienen QR.
+  - El QR (`WIFI:T:WPA;S:…;P:…;;`, crate `qrcode`) solo se muestra al pedirlo, porque lleva la contraseña.
 
 ### Fase 4 — Seguridad y privacidad ⬜
 - [ ] Débiles, reutilizadas y vulneradas (HIBP con k-anonimato y relleno); ocultar recomendación; «Cambiar contraseña en el sitio web».

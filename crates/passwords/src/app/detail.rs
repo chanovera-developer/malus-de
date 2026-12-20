@@ -16,6 +16,9 @@ const MASK: &str = "••••••••••••";
 
 /// Vista del elemento y, si tiene código, el temporizador que lo actualiza cada segundo.
 pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
+    if item.is_wifi() {
+        return (super::wifi_detail::build(ui, item), None);
+    }
     let root = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(16)
@@ -261,11 +264,11 @@ pub fn build(ui: &UiRc, item: &Item) -> (GtkBox, Option<glib::SourceId>) {
     (root, timer)
 }
 
-fn new_card() -> GtkBox {
+pub(super) fn new_card() -> GtkBox {
     GtkBox::builder().orientation(Orientation::Vertical).css_classes(["pw-card"]).build()
 }
 
-fn value_label(text: &str) -> Label {
+pub(super) fn value_label(text: &str) -> Label {
     Label::builder()
         .label(text)
         .xalign(0.0)
@@ -275,7 +278,7 @@ fn value_label(text: &str) -> Label {
         .build()
 }
 
-fn append_row(card: &GtkBox, label: &str, value: &impl IsA<gtk4::Widget>, extra: Option<gtk4::Widget>) {
+pub(super) fn append_row(card: &GtkBox, label: &str, value: &impl IsA<gtk4::Widget>, extra: Option<gtk4::Widget>) {
     if card.first_child().is_some() {
         card.append(&gtk4::Separator::builder().css_classes(["pw-card-sep"]).build());
     }

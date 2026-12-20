@@ -135,7 +135,7 @@ impl Library {
     /// Avisos de Seguridad de un elemento (vacío si está oculto o en Eliminado).
     pub fn warnings(&self, item: &Item) -> Vec<Warning> {
         let mut out = Vec::new();
-        if item.is_deleted() || item.is_generated() || item.password.is_empty() {
+        if item.is_deleted() || item.is_generated() || item.is_wifi() || item.password.is_empty() {
             return out;
         }
         if strength::is_weak(&item.password) {
@@ -144,7 +144,7 @@ impl Library {
         let reused = self
             .items
             .iter()
-            .any(|o| o.id != item.id && !o.is_deleted() && !o.is_generated() && o.password == item.password);
+            .any(|o| o.id != item.id && !o.is_deleted() && !o.is_generated() && !o.is_wifi() && o.password == item.password);
         if reused {
             out.push(Warning::Reused);
         }
@@ -155,14 +155,19 @@ impl Library {
         if item.is_generated() {
             return false;
         }
+        // Las redes Wi-Fi solo salen en su mosaico (como en macOS, no en Todo).
+        if item.is_wifi() {
+            return category == Category::WiFi;
+        }
         match category {
             Category::Deleted => item.is_deleted(),
             _ if item.is_deleted() => false,
             Category::All => true,
             Category::Codes => item.totp.is_some(),
             Category::Security => !item.hidden_warnings && !self.warnings(item).is_empty(),
-            // Fases futuras: llaves de acceso (navegador propio) y Wi-Fi (NetworkManager).
-            Category::Passkeys | Category::WiFi => false,
+            Category::WiFi => false,
+            // Fase futura: llaves de acceso (navegador propio).
+            Category::Passkeys => false,
         }
     }
 
@@ -405,6 +410,22 @@ mod tests {
         let mut v = Vault::new(Box::new(backend));
         v.load(TRASH_RETENTION_SECS + 1).unwrap();
         assert!(v.items().is_empty());
+    }
+
+    #[test]
+    fn wifi_networks_only_show_in_their_tile() {
+        let mut items = crate::wifi::sample();
+        items.push(account("GitHub", "ana", "123456"));
+        // Una red con la misma contraseña débil que una cuenta: ni débil ni reutilizada.
+        items[0].password = "123456".into();
+        let lib = Library::new(items);
+        assert_eq!(lib.count(Category::WiFi), 4);
+        assert_eq!(lib.count(Category::All), 1);
+        assert!(lib.list(Category::All, "", SortOrder::Title).iter().all(|i| !i.is_wifi()));
+        assert!(lib.warnings(&lib.items()[0]).is_empty());
+        let github = lib.items().iter().find(|i| i.title == "GitHub").unwrap();
+        assert_eq!(lib.warnings(github), vec![Warning::Weak]);
+        assert_eq!(lib.list(Category::WiFi, "ofi", SortOrder::Title).len(), 1);
     }
 
     #[test]
