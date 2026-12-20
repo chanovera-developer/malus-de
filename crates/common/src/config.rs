@@ -3031,6 +3031,9 @@ pub struct MenuBarConfig {
     pub dark_mode: bool,
     #[serde(default)]
     pub desktop_finder: bool,
+    /// Icono del historial del portapapeles en la barra de menús.
+    #[serde(default)]
+    pub clipboard: bool,
     /// Mostrar también una barra de menús (sin menú global) en las pantallas secundarias.
     #[serde(default)]
     pub show_on_secondary_displays: bool,
@@ -3153,6 +3156,7 @@ impl Default for MenuBarConfig {
             window_tiling: true,
             dark_mode: false,
             desktop_finder: false,
+            clipboard: false,
             show_on_secondary_displays: false,
             secondary_bars: std::collections::BTreeMap::new(),
         }
@@ -3227,6 +3231,7 @@ impl MenuBarConfig {
             }
             ControlWidgetKind::DarkMode => self.dark_mode,
             ControlWidgetKind::DesktopFinder => self.desktop_finder,
+            ControlWidgetKind::Clipboard => self.clipboard,
             ControlWidgetKind::Focus => self.focus && self.focus_mode == 0,
             ControlWidgetKind::Display => self.display && self.display_mode == 0,
             ControlWidgetKind::Sound => self.sound,
@@ -3253,6 +3258,7 @@ impl MenuBarConfig {
             }
             ControlWidgetKind::DarkMode => self.dark_mode = visible,
             ControlWidgetKind::DesktopFinder => self.desktop_finder = visible,
+            ControlWidgetKind::Clipboard => self.clipboard = visible,
             ControlWidgetKind::Focus => {
                 self.focus = visible;
                 if visible {
@@ -3290,6 +3296,7 @@ pub enum ControlWidgetKind {
     Focus,
     Display,
     Sound,
+    Clipboard,
 }
 
 impl ControlWidgetKind {
@@ -3305,6 +3312,7 @@ impl ControlWidgetKind {
         Self::Focus,
         Self::Display,
         Self::Sound,
+        Self::Clipboard,
     ];
 
     pub fn id(self) -> &'static str {
@@ -3320,6 +3328,7 @@ impl ControlWidgetKind {
             Self::Focus => "focus",
             Self::Display => "display",
             Self::Sound => "sound",
+            Self::Clipboard => "clipboard",
         }
     }
 
@@ -3336,6 +3345,7 @@ impl ControlWidgetKind {
             "focus" => Some(Self::Focus),
             "display" => Some(Self::Display),
             "sound" => Some(Self::Sound),
+            "clipboard" => Some(Self::Clipboard),
             _ => None,
         }
     }
@@ -3358,6 +3368,7 @@ impl ControlWidgetKind {
             Self::Focus => "config_ui.widget_focus",
             Self::Display => "config_ui.widget_display",
             Self::Sound => "config_ui.widget_sound",
+            Self::Clipboard => "config_ui.widget_clipboard",
         };
         crate::i18n::t_for(lang, key)
     }
@@ -3366,7 +3377,7 @@ impl ControlWidgetKind {
         match self {
             Self::Wifi | Self::Bluetooth | Self::AirDrop => "connectivity",
             Self::NowPlaying => "now_playing",
-            Self::StageManager | Self::DesktopFinder => "desktop",
+            Self::StageManager | Self::DesktopFinder | Self::Clipboard => "desktop",
             Self::ScreenMirroring | Self::Display | Self::DarkMode => "display",
             Self::Focus => "focus",
             Self::Sound => "sound",
@@ -3386,12 +3397,13 @@ impl ControlWidgetKind {
             Self::Focus => "weather-clear-night-symbolic",
             Self::Display => "display-brightness-symbolic",
             Self::Sound => "audio-volume-high-symbolic",
+            Self::Clipboard => "edit-paste-symbolic",
         }
     }
 
     pub fn default_span(self) -> (u8, u8) {
         match self {
-            Self::Wifi | Self::Bluetooth | Self::AirDrop | Self::Focus => (2, 1),
+            Self::Wifi | Self::Bluetooth | Self::AirDrop | Self::Focus | Self::Clipboard => (2, 1),
             Self::NowPlaying => (2, 2),
             Self::StageManager | Self::ScreenMirroring | Self::DarkMode | Self::DesktopFinder => {
                 (1, 1)

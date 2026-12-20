@@ -1987,6 +1987,7 @@ dependencies = [
  "gio",
  "glib",
  "gtk4",
+ "libadwaita",
  "libc",
  "malus-de-common",
  "serde",

@@ -193,6 +193,9 @@ pub enum IpcMessage {
     },
     /// Invocación del Historial Visual del Portapapeles (Super + V)
     ToggleClipboardHistory,
+    /// El gestor del portapapeles acaba de poner un elemento en la selección: el compositor
+    /// envía Ctrl+V (Ctrl+Mayús+V en terminales) a la ventana activa en cuanto recupere el foco.
+    PasteIntoFocusedWindow,
     /// Invocación del Selector de Emojis y Símbolos (Super + .)
     ToggleEmojiPicker,
     /// Invocación del Menú flotante Snap Layouts (Super + Z)

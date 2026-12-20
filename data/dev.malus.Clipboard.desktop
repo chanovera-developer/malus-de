@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Clipboard
+Name[es]=Portapapeles
+GenericName=Clipboard History
+GenericName[es]=Historial del portapapeles
+Comment=Copy again what you copied before
+Comment[es]=Vuelve a copiar lo que copiaste antes
+Exec=malus-de-clipboard --show
+Icon=edit-paste
+Terminal=false
+Type=Application
+StartupNotify=true
+StartupWMClass=dev.malus.Clipboard
+Categories=Utility;GTK;
+Keywords=Clipboard;History;Paste;Copy;Malus;
+Keywords[es]=Portapapeles;Historial;Pegar;Copiar;Malus;

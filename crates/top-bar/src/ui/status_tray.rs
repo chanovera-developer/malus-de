@@ -194,10 +194,19 @@ pub fn create_status_tray_widget() -> GtkBox {
     attach_drag_source(
         &desktop_finder_widget,
         DragPayload::FromTray(ControlWidgetKind::DesktopFinder),
-        Some(open_cc_on_drag),
+        Some(open_cc_on_drag.clone()),
         None,
     );
     tray.append(&desktop_finder_widget);
+
+    let clipboard_widget = super::clipboard_tray::create_clipboard_tray_button();
+    attach_drag_source(
+        &clipboard_widget,
+        DragPayload::FromTray(ControlWidgetKind::Clipboard),
+        Some(open_cc_on_drag),
+        None,
+    );
+    tray.append(&clipboard_widget);
 
     // 6c. Ranura visual compacta [+] de destino en modo edición o mientras se arrastra un control al tray
     let drop_plus_slot = GtkBox::builder()
@@ -288,6 +297,7 @@ pub fn create_status_tray_widget() -> GtkBox {
         canopy_btn.set_visible(cfg.canopy);
         dark_mode_widget.set_visible(cfg.dark_mode);
         desktop_finder_widget.set_visible(cfg.desktop_finder);
+        clipboard_widget.set_visible(cfg.clipboard);
         refresh_dark_mode_tray();
         super::power_profile::refresh_power_profile_visibility();
         super::auto_tiling::refresh_auto_tiling_visibility();

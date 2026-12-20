@@ -3,6 +3,7 @@ pub mod auto_tiling;
 pub mod bar_registry;
 pub mod branches_menu;
 pub mod cc_dnd;
+pub mod clipboard_tray;
 pub mod clock;
 pub mod control_center;
 pub mod control_center_editor;

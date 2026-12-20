@@ -13,8 +13,9 @@ calloop-wayland-source.workspace = true
 gio.workspace = true
 glib.workspace = true
 gtk4.workspace = true
+libadwaita.workspace = true
 libc = "0.2"
-malus-de-common.workspace = true
+malus-de-common = { workspace = true, features = ["gtk-ui"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

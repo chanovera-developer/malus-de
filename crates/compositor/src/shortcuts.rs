@@ -13,6 +13,47 @@ const XKB_KEYCODE_CONTROL_L: u32 = 29 + 8;
 const XKB_KEYCODE_SHIFT_L: u32 = 42 + 8;
 /// Keycode XKB (`evdev + 8`) de `L` (evdev 38 -> XKB 46), usado para `⌘K -> Ctrl+L` en terminal.
 const XKB_KEYCODE_L: u32 = 38 + 8;
+const XKB_KEYCODE_V: u32 = 47 + 8;
+
+/// Pulsación sintética de pegar (Ctrl+V, o Ctrl+Mayús+V en terminales) hacia la ventana con
+/// el foco, sin pasar por los atajos del compositor. Los modificadores físicos se restauran.
+pub fn send_synthetic_paste(
+    state: &mut MalusState,
+    keyboard: &KeyboardHandle<MalusState>,
+    terminal: bool,
+) {
+    let real_mods = keyboard.modifier_state();
+    let mut synth = real_mods;
+    synth.ctrl = true;
+    synth.shift = terminal;
+    synth.alt = false;
+    synth.logo = false;
+    // Mismo reloj que los eventos de libinput (monótono, en ms).
+    let ts = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let time = (ts.tv_sec as u64 * 1000 + ts.tv_nsec as u64 / 1_000_000) as u32;
+    let key = |state: &mut MalusState, code: u32, key_state: KeyState, mods_changed: bool| {
+        keyboard.input_forward(
+            state,
+            Keycode::new(code),
+            key_state,
+            SERIAL_COUNTER.next_serial(),
+            time,
+            mods_changed,
+        );
+    };
+    keyboard.set_modifier_state(synth);
+    key(state, XKB_KEYCODE_CONTROL_L, KeyState::Pressed, true);
+    if terminal {
+        key(state, XKB_KEYCODE_SHIFT_L, KeyState::Pressed, false);
+    }
+    key(state, XKB_KEYCODE_V, KeyState::Pressed, false);
+    key(state, XKB_KEYCODE_V, KeyState::Released, false);
+    keyboard.set_modifier_state(real_mods);
+    if terminal {
+        key(state, XKB_KEYCODE_SHIFT_L, KeyState::Released, false);
+    }
+    key(state, XKB_KEYCODE_CONTROL_L, KeyState::Released, true);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RemappedPressedKey {

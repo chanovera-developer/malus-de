@@ -51,6 +51,9 @@ pub struct SidebarWindowSpec {
     pub search_placeholder: Option<String>,
     /// Cápsula ‹ › con el historial de filas visitadas.
     pub navigation: bool,
+    /// El buscador filtra las filas de la barra lateral. Con `false` no las toca: la app
+    /// filtra su propio contenido con [`SidebarWindow::search_entry`].
+    pub search_filters_rows: bool,
 }
 
 impl Default for SidebarWindowSpec {
@@ -61,6 +64,7 @@ impl Default for SidebarWindowSpec {
             height: 680,
             search_placeholder: Some(crate::i18n::t("common.search").to_string()),
             navigation: true,
+            search_filters_rows: true,
         }
     }
 }
@@ -318,7 +322,9 @@ impl SidebarWindow {
             }),
         };
         this.wire_navigation();
-        this.wire_search();
+        if spec.search_filters_rows {
+            this.wire_search();
+        }
         // Los callbacks suelen capturar la propia SidebarWindow (ciclo de Rc):
         // al destruirse la ventana se sueltan para que todo se libere.
         let weak = Rc::downgrade(&this.inner);

@@ -5,6 +5,7 @@
 
 pub mod apps;
 pub mod audio;
+pub mod clipboard;
 #[cfg(feature = "dbus")]
 pub mod bluetooth;
 pub mod config;

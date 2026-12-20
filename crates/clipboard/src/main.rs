@@ -1,14 +1,13 @@
 mod data_control;
+mod window;
 
 use anyhow::{bail, Context, Result};
 use async_channel::{Receiver, Sender};
 use data_control::{try_start_data_control, CapturedSelection, DataControlHandle};
 use gio::prelude::*;
 use gtk4::prelude::*;
-use gtk4::{
-    Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, Entry, Label, ListBox,
-    Orientation, ScrolledWindow,
-};
+use gtk4::Application;
+use malus_de_common::clipboard::ClipboardCommand;
 use malus_de_common::{
     i18n::{t, tf},
     ipc::{ipc_socket_path, IpcMessage},
@@ -16,7 +15,9 @@ use malus_de_common::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::RefCell,
     collections::VecDeque,
+    rc::Rc,
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
@@ -142,25 +143,127 @@ struct CaptureHeader {
     sensitive_hint: bool,
 }
 
-enum UiEvent {
+pub(crate) enum UiEvent {
     Refresh,
+    ShowWindow,
     ToggleWindow,
     SensitiveSkipped,
+    Copied,
     LanguageChanged,
 }
 
+/// Estado del gestor que comparten el servicio, el socket de comandos y la ventana.
 #[derive(Clone)]
-struct HistoryUi {
-    window: ApplicationWindow,
-    search: Entry,
-    list: ListBox,
-    status: Label,
-    history: Arc<Mutex<ClipboardHistory>>,
-    history_path: PathBuf,
-    settings_path: PathBuf,
-    sync_primary_selection: Arc<AtomicBool>,
-    filter_sensitive_content: Arc<AtomicBool>,
-    data_control: Option<DataControlHandle>,
+pub(crate) struct Manager {
+    pub history: Arc<Mutex<ClipboardHistory>>,
+    pub history_path: PathBuf,
+    pub settings_path: PathBuf,
+    pub sync_primary_selection: Arc<AtomicBool>,
+    pub filter_sensitive_content: Arc<AtomicBool>,
+    pub data_control: Option<DataControlHandle>,
+    pub event_tx: Sender<UiEvent>,
+}
+
+impl Manager {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, ClipboardHistory>> {
+        self.history
+            .lock()
+            .map_err(|_| anyhow::anyhow!("El historial del portapapeles está bloqueado"))
+    }
+
+    fn save(&self, history: &ClipboardHistory) -> Result<()> {
+        save_history(&self.history_path, history)
+    }
+
+    fn refresh(&self) {
+        let _ = self.event_tx.send_blocking(UiEvent::Refresh);
+    }
+
+    /// Copia otra vez el elemento `id` y lo sube al principio del historial.
+    pub fn restore(&self, id: u64) -> Result<()> {
+        let item = self
+            .lock()?
+            .items
+            .iter()
+            .find(|it| it.id == id)
+            .cloned()
+            .context("El elemento ya no está en el historial")?;
+        mark_manager_copy(&self.history, &item)?;
+        if let Err(error) = self.save(&*self.lock()?) {
+            error!("No se pudo persistir el historial al restaurar: {error:#}");
+        }
+        copy_to_selection(self.data_control.as_ref(), &item.mime_type, &item.data, false)?;
+        info!("Elemento del historial copiado al portapapeles");
+        self.refresh();
+        let _ = self.event_tx.send_blocking(UiEvent::Copied);
+        Ok(())
+    }
+
+    pub fn toggle_pin(&self, id: u64) -> Result<()> {
+        let mut history = self.lock()?;
+        if let Some(item) = history.items.iter_mut().find(|it| it.id == id) {
+            item.pinned = !item.pinned;
+        }
+        let result = self.save(&history);
+        drop(history);
+        self.refresh();
+        result
+    }
+
+    pub fn remove(&self, id: u64) -> Result<()> {
+        let mut history = self.lock()?;
+        history.items.retain(|it| it.id != id);
+        let result = self.save(&history);
+        drop(history);
+        self.refresh();
+        result
+    }
+
+    pub fn clear(&self) -> Result<()> {
+        let mut history = self.lock()?;
+        history.items.clear();
+        history.manager_copy = None;
+        let result = self.save(&history);
+        drop(history);
+        self.refresh();
+        result
+    }
+
+    pub fn save_settings(&self) -> Result<()> {
+        save_settings(
+            &self.settings_path,
+            ClipboardSettings {
+                sync_primary_selection: self.sync_primary_selection.load(Ordering::Relaxed),
+                filter_sensitive_content: self.filter_sensitive_content.load(Ordering::Relaxed),
+            },
+        )
+    }
+
+    fn apply(&self, command: ClipboardCommand) -> Result<()> {
+        match command {
+            ClipboardCommand::Show => {
+                let _ = self.event_tx.send_blocking(UiEvent::ShowWindow);
+                Ok(())
+            }
+            ClipboardCommand::Toggle => {
+                let _ = self.event_tx.send_blocking(UiEvent::ToggleWindow);
+                Ok(())
+            }
+            ClipboardCommand::Restore { id } => self.restore(id),
+            ClipboardCommand::Paste { id } => {
+                self.restore(id)?;
+                // El elemento ya es la selección: el compositor espera a que la ventana
+                // de destino recupere el foco y le manda la pulsación de pegar.
+                malus_de_common::ipc::send_ipc_message(
+                    &malus_de_common::ipc::IpcMessage::PasteIntoFocusedWindow,
+                )
+                .context("No se pudo pedir al compositor que pegue")
+            }
+            ClipboardCommand::TogglePin { id } => self.toggle_pin(id),
+            ClipboardCommand::Remove { id } => self.remove(id),
+            ClipboardCommand::Clear => self.clear(),
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -172,16 +275,35 @@ fn main() -> Result<()> {
             let primary_selection = std::env::args().any(|argument| argument == "--primary");
             capture_clipboard_change(primary_selection)
         }
+        // Desde el lanzador o la barra de menús: si el gestor no está en marcha, arrancarlo.
+        Some("--show") if !manager_is_running() => run_manager(true),
+        Some("--show") => send_to_manager(ClipboardCommand::Show),
+        Some("--toggle") => send_to_manager(ClipboardCommand::Toggle),
         Some("--help") => {
             println!("{}", t("clipboard.cli_help"));
             Ok(())
         }
         Some(argument) => bail!("{}", tf("clipboard.cli_unknown_arg", &[("arg", argument)])),
-        None => run_manager(),
+        None => {
+            // Abierto desde el lanzador con el gestor ya en marcha: mostrar su ventana.
+            if manager_is_running() {
+                return send_to_manager(ClipboardCommand::Show);
+            }
+            run_manager(false)
+        }
     }
 }
 
-fn run_manager() -> Result<()> {
+fn manager_is_running() -> bool {
+    clipboard_socket_path().is_ok_and(|path| UnixStream::connect(path).is_ok())
+}
+
+fn send_to_manager(command: ClipboardCommand) -> Result<()> {
+    malus_de_common::clipboard::send(&command)
+        .context("El gestor de portapapeles no está en marcha")
+}
+
+fn run_manager(show_on_start: bool) -> Result<()> {
     let history_path = history_path()?;
     let history = Arc::new(Mutex::new(load_history(&history_path)?));
     let settings_path = settings_path()?;
@@ -191,48 +313,57 @@ fn run_manager() -> Result<()> {
     let (event_tx, event_rx) = async_channel::unbounded();
 
     let app = Application::builder()
-        .application_id("org.malus.de.clipboard")
+        .application_id(window::APP_ID)
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     let _hold_guard = app.hold();
+    // Colores con nombre de libadwaita (`@view_bg_color`…) que usa la plantilla de la ventana.
+    if gtk4::init().is_ok() {
+        if let Err(err) = libadwaita::init() {
+            warn!("No se pudo iniciar libadwaita: {err}");
+        }
+    }
 
+    let manager_slot: Arc<Mutex<Option<Manager>>> = Arc::new(Mutex::new(None));
     let data_control = start_clipboard_service(
         history.clone(),
         history_path.clone(),
         event_tx.clone(),
         sync_primary_selection.clone(),
         filter_sensitive_content.clone(),
+        manager_slot.clone(),
     )?;
+    let manager = Manager {
+        history,
+        history_path,
+        settings_path,
+        sync_primary_selection,
+        filter_sensitive_content,
+        data_control,
+        event_tx: event_tx.clone(),
+    };
+    *manager_slot.lock().unwrap() = Some(manager.clone());
 
-    let ui_state: Arc<Mutex<Option<HistoryUi>>> = Arc::new(Mutex::new(None));
-    let ui_state_activate = ui_state.clone();
-    let history_activate = history.clone();
-    let history_path_activate = history_path.clone();
-    let settings_path_activate = settings_path.clone();
-    let sync_primary_activate = sync_primary_selection.clone();
-    let filter_sensitive_activate = filter_sensitive_content.clone();
-    let data_control_activate = data_control.clone();
-    app.connect_activate(move |application| {
-        if ui_state_activate.lock().unwrap().is_some() {
-            return;
-        }
-        let ui = build_history_ui(
-            application,
-            history_activate.clone(),
-            history_path_activate.clone(),
-            settings_path_activate.clone(),
-            sync_primary_activate.clone(),
-            filter_sensitive_activate.clone(),
-            data_control_activate.clone(),
-        );
-        *ui_state_activate.lock().unwrap() = Some(ui);
-    });
+    let ui: Rc<RefCell<Option<window::HistoryWindow>>> = Rc::new(RefCell::new(None));
+    {
+        let ui = ui.clone();
+        let manager = manager.clone();
+        app.connect_activate(move |application| {
+            if ui.borrow().is_none() {
+                let win = window::HistoryWindow::new(application, manager.clone());
+                if show_on_start {
+                    win.show();
+                }
+                *ui.borrow_mut() = Some(win);
+            }
+        });
+    }
 
     start_compositor_listener(event_tx)?;
-    poll_ui_events(event_rx, ui_state);
+    poll_ui_events(event_rx, ui);
 
     info!("Gestor de portapapeles iniciado; historial persistente de hasta {MAX_HISTORY_ITEMS} elementos.");
-    app.run();
+    app.run_with_args::<&str>(&[]);
     Ok(())
 }
 
@@ -437,6 +568,7 @@ fn start_clipboard_service(
     event_tx: Sender<UiEvent>,
     sync_primary_selection: Arc<AtomicBool>,
     filter_sensitive_content: Arc<AtomicBool>,
+    manager: Arc<Mutex<Option<Manager>>>,
 ) -> Result<Option<DataControlHandle>> {
     let socket_path = clipboard_socket_path()?;
     if let Ok(metadata) = fs::symlink_metadata(&socket_path) {
@@ -509,9 +641,11 @@ fn start_clipboard_service(
                         let sync_primary_selection = sync_primary_for_listener.clone();
                         let filter_sensitive_content = filter_sensitive_for_listener.clone();
                         let data_control = data_control_for_listener.clone();
+                        let manager = manager.lock().ok().and_then(|m| m.clone());
                         thread::spawn(move || {
                             if let Err(error) = handle_capture(
                                 stream,
+                                manager,
                                 history,
                                 history_path,
                                 event_tx,
@@ -934,8 +1068,10 @@ fn send_capture(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_capture(
     stream: UnixStream,
+    manager: Option<Manager>,
     history: Arc<Mutex<ClipboardHistory>>,
     history_path: PathBuf,
     event_tx: Sender<UiEvent>,
@@ -948,6 +1084,11 @@ fn handle_capture(
     reader
         .read_line(&mut line)
         .context("No se pudo leer el encabezado del portapapeles")?;
+    // Comandos de la barra de menús, el Centro de Control o `--show`.
+    if let Ok(command) = serde_json::from_str::<ClipboardCommand>(&line) {
+        let manager = manager.context("El gestor aún no está listo")?;
+        return manager.apply(command);
+    }
     let header: CaptureHeader =
         serde_json::from_str(&line).context("El encabezado del portapapeles no es válido")?;
     if header.size > MAX_CLIPBOARD_BYTES || header.mime_type.len() > 256 {
@@ -1168,428 +1309,23 @@ fn start_compositor_listener(event_tx: Sender<UiEvent>) -> Result<()> {
     Ok(())
 }
 
-fn build_history_ui(
-    application: &Application,
-    history: Arc<Mutex<ClipboardHistory>>,
-    history_path: PathBuf,
-    settings_path: PathBuf,
-    sync_primary_selection: Arc<AtomicBool>,
-    filter_sensitive_content: Arc<AtomicBool>,
-    data_control: Option<DataControlHandle>,
-) -> HistoryUi {
-    let window = ApplicationWindow::builder()
-        .application(application)
-        .title(t("clipboard.window_title"))
-        .default_width(460)
-        .default_height(540)
-        .build();
-    window.connect_close_request(|window| {
-        window.set_visible(false);
-        glib::Propagation::Stop
-    });
-    let layout = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(10)
-        .margin_top(16)
-        .margin_bottom(16)
-        .margin_start(16)
-        .margin_end(16)
-        .build();
-    let heading = Label::builder()
-        .label(t("clipboard.window_title"))
-        .xalign(0.0)
-        .css_classes(["title-2"])
-        .build();
-    layout.append(&heading);
-
-    let search = Entry::builder()
-        .placeholder_text(t("clipboard.search_placeholder"))
-        .hexpand(true)
-        .build();
-    layout.append(&search);
-
-    let sync_primary_button = CheckButton::with_label(t("clipboard.sync_primary"));
-    sync_primary_button.set_active(sync_primary_selection.load(Ordering::Relaxed));
-    layout.append(&sync_primary_button);
-    let filter_sensitive_button =
-        CheckButton::with_label(t("clipboard.filter_sensitive"));
-    filter_sensitive_button.set_active(filter_sensitive_content.load(Ordering::Relaxed));
-    layout.append(&filter_sensitive_button);
-    let privacy_note = Label::builder()
-        .label(t("clipboard.privacy_note"))
-        .xalign(0.0)
-        .wrap(true)
-        .css_classes(["dim-label", "caption"])
-        .build();
-    layout.append(&privacy_note);
-
-    let list = ListBox::builder()
-        .selection_mode(gtk4::SelectionMode::None)
-        .build();
-    let scroller = ScrolledWindow::builder().child(&list).vexpand(true).build();
-    layout.append(&scroller);
-
-    let status = Label::builder()
-        .label(t("clipboard.status_select_item"))
-        .xalign(0.0)
-        .wrap(true)
-        .build();
-    layout.append(&status);
-
-    let clear_button = Button::with_label(t("clipboard.clear_history"));
-    layout.append(&clear_button);
-    window.set_child(Some(&layout));
-
-    let ui = HistoryUi {
-        window: window.clone(),
-        search: search.clone(),
-        list: list.clone(),
-        status: status.clone(),
-        history: history.clone(),
-        history_path,
-        settings_path,
-        sync_primary_selection: sync_primary_selection.clone(),
-        filter_sensitive_content: filter_sensitive_content.clone(),
-        data_control,
-    };
-    let ui_search = ui.clone();
-    search.connect_changed(move |_| refresh_history(&ui_search));
-
-    let ui_enter = ui.clone();
-    search.connect_activate(move |_| {
-        if let Some(row) = filtered_items(&ui_enter).into_iter().next() {
-            let found = ui_enter
-                .history
-                .lock()
-                .ok()
-                .and_then(|h| h.items.iter().find(|it| it.id == row.id).cloned());
-            if let Some(item) = found {
-                restore_clipboard_item(&ui_enter, &item);
-            }
-        }
-    });
-
-    let ui_clear = ui.clone();
-    clear_button.connect_clicked(move |_| match ui_clear.history.lock() {
-        Ok(mut history) => {
-            history.items.clear();
-            history.manager_copy = None;
-            let save_result = save_history(&ui_clear.history_path, &history);
-            drop(history);
-            match save_result {
-                Ok(()) => refresh_history(&ui_clear),
-                Err(error) => {
-                    refresh_history(&ui_clear);
-                    ui_clear.status.set_label(&tf(
-                        "clipboard.error_save_empty",
-                        &[("error", &format!("{error:#}"))],
-                    ));
-                    error!("No se pudo persistir el borrado del historial: {error:#}");
-                }
-            }
-        }
-        Err(error) => {
-            ui_clear
-                .status
-                .set_label(t("clipboard.error_access_history"));
-            error!("El historial del portapapeles está bloqueado: {error}");
-        }
-    });
-
-    let ui_sync = ui.clone();
-    sync_primary_button.connect_toggled(move |button| {
-        let enabled = button.is_active();
-        ui_sync
-            .sync_primary_selection
-            .store(enabled, Ordering::Relaxed);
-        match save_settings(
-            &ui_sync.settings_path,
-            ClipboardSettings {
-                sync_primary_selection: enabled,
-                filter_sensitive_content: ui_sync.filter_sensitive_content.load(Ordering::Relaxed),
-            },
-        ) {
-            Ok(()) => ui_sync.status.set_label(if enabled {
-                t("clipboard.status_sync_enabled")
-            } else {
-                t("clipboard.status_sync_disabled")
-            }),
-            Err(error) => {
-                ui_sync.status.set_label(&tf(
-                    "clipboard.error_save_sync_pref",
-                    &[("error", &format!("{error:#}"))],
-                ));
-                error!("No se pudo guardar la preferencia del portapapeles: {error:#}");
-            }
-        }
-    });
-
-    let ui_filter = ui.clone();
-    filter_sensitive_button.connect_toggled(move |button| {
-        let enabled = button.is_active();
-        ui_filter
-            .filter_sensitive_content
-            .store(enabled, Ordering::Relaxed);
-        match save_settings(
-            &ui_filter.settings_path,
-            ClipboardSettings {
-                sync_primary_selection: ui_filter.sync_primary_selection.load(Ordering::Relaxed),
-                filter_sensitive_content: enabled,
-            },
-        ) {
-            Ok(()) => ui_filter.status.set_label(if enabled {
-                t("clipboard.status_filter_enabled")
-            } else {
-                t("clipboard.status_filter_disabled")
-            }),
-            Err(error) => {
-                ui_filter.status.set_label(&tf(
-                    "clipboard.error_save_filter_pref",
-                    &[("error", &format!("{error:#}"))],
-                ));
-                error!("No se pudo guardar la preferencia del filtro sensible: {error:#}");
-            }
-        }
-    });
-
-    window.set_visible(false);
-    refresh_history(&ui);
-    ui
-}
-
-struct FilteredItemRow {
-    id: u64,
-    mime_type: String,
-    pinned: bool,
-    preview: String,
-}
-
-fn refresh_history(ui: &HistoryUi) {
-    while let Some(child) = ui.list.first_child() {
-        ui.list.remove(&child);
-    }
-    let items = filtered_items(ui);
-
-    ui.status.set_label(if items.is_empty() {
-        t("clipboard.empty_state")
-    } else {
-        t("clipboard.status_select_item")
-    });
-
-    for item in items {
-        let row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(8)
-            .margin_top(4)
-            .margin_bottom(4)
-            .margin_start(4)
-            .margin_end(4)
-            .build();
-        let content = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(3)
-            .hexpand(true)
-            .build();
-        let preview = Label::builder()
-            .label(&item.preview)
-            .xalign(0.0)
-            .wrap(true)
-            .max_width_chars(52)
-            .build();
-        content.append(&preview);
-        let mime = Label::builder()
-            .label(&item.mime_type)
-            .xalign(0.0)
-            .css_classes(["dim-label", "caption"])
-            .build();
-        content.append(&mime);
-
-        let copy_button = Button::with_label(t("clipboard.copy_button"));
-        let item_id_for_copy = item.id;
-        let ui_for_copy = ui.clone();
-        copy_button.connect_clicked(move |_| {
-            let found = ui_for_copy
-                .history
-                .lock()
-                .ok()
-                .and_then(|h| h.items.iter().find(|it| it.id == item_id_for_copy).cloned());
-            if let Some(found_item) = found {
-                restore_clipboard_item(&ui_for_copy, &found_item);
-            }
-        });
-
-        let pin_button = Button::with_label(if item.pinned { "★" } else { "☆" });
-        let history_for_pin = ui.history.clone();
-        let ui_for_pin = ui.clone();
-        let item_id = item.id;
-        pin_button.connect_clicked(move |_| {
-            let mut save_error = None;
-            match history_for_pin.lock() {
-                Ok(mut history) => {
-                    if let Some(item) = history.items.iter_mut().find(|item| item.id == item_id) {
-                        item.pinned = !item.pinned;
-                    }
-                    if let Err(error) = save_history(&ui_for_pin.history_path, &history) {
-                        error!("No se pudo persistir el estado fijado: {error:#}");
-                        save_error = Some(error);
-                    }
-                }
-                Err(error) => {
-                    error!("El historial del portapapeles está bloqueado: {error}");
-                    save_error = Some(anyhow::anyhow!("El historial está bloqueado: {error}"));
-                }
-            }
-            refresh_history(&ui_for_pin);
-            if let Some(error) = save_error {
-                ui_for_pin.status.set_label(&tf(
-                    "clipboard.error_save_pinned",
-                    &[("error", &format!("{error:#}"))],
-                ));
-            }
-        });
-
-        row.append(&content);
-        row.append(&copy_button);
-        row.append(&pin_button);
-        ui.list.append(&row);
-    }
-}
-
-fn filtered_items(ui: &HistoryUi) -> Vec<FilteredItemRow> {
-    let query = ui.search.text().to_string().to_lowercase();
-    ui.history
-        .lock()
-        .unwrap()
-        .items
-        .iter()
-        .filter_map(|item| {
-            let preview = item_preview(item);
-            if query.is_empty()
-                || preview.to_lowercase().contains(&query)
-                || item.mime_type.to_lowercase().contains(&query)
-            {
-                Some(FilteredItemRow {
-                    id: item.id,
-                    mime_type: item.mime_type.clone(),
-                    pinned: item.pinned,
-                    preview,
-                })
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
-fn restore_clipboard_item(ui: &HistoryUi, item: &ClipboardItem) {
-    if let Err(error) = mark_manager_copy(&ui.history, item) {
-        ui.status.set_label(&tf(
-            "clipboard.error_prepare_clipboard",
-            &[("error", &format!("{error:#}"))],
-        ));
-        error!("No se pudo preparar la restauración del historial: {error:#}");
-        return;
-    }
-    if let Ok(history) = ui.history.lock() {
-        if let Err(error) = save_history(&ui.history_path, &history) {
-            ui.status.set_label(&tf(
-                "clipboard.error_save_history",
-                &[("error", &format!("{error:#}"))],
-            ));
-            error!("No se pudo persistir el historial al restaurar: {error:#}");
-        }
-    }
-    match copy_to_selection(ui.data_control.as_ref(), &item.mime_type, &item.data, false) {
-        Ok(()) => {
-            ui.window.set_visible(false);
-            info!("Elemento del historial copiado al portapapeles");
-        }
-        Err(error) => {
-            ui.status.set_label(&tf(
-                "clipboard.error_copy",
-                &[("error", &format!("{error:#}"))],
-            ));
-            error!("No se pudo restaurar un elemento del historial: {error:#}");
-        }
-    }
-}
-
-fn item_preview(item: &ClipboardItem) -> String {
-    if item.mime_type.starts_with("image/") {
-        let size_kib = item.data.len().div_ceil(1024).to_string();
-        return tf(
-            "clipboard.preview_image",
-            &[
-                ("format", item.mime_type.trim_start_matches("image/")),
-                ("size_kib", &size_kib),
-            ],
-        );
-    }
-    match item.mime_type.as_str() {
-        "application/pdf" => {
-            let size_kib = item.data.len().div_ceil(1024).to_string();
-            tf("clipboard.preview_pdf", &[("size_kib", &size_kib)])
-        }
-        "text/uri-list" => String::from_utf8_lossy(&item.data)
-            .lines()
-            .find(|line| !line.trim().is_empty() && !line.starts_with('#'))
-            .unwrap_or_else(|| t("clipboard.preview_empty_file_list"))
-            .to_string(),
-        _ => {
-            if !item.mime_type.starts_with("text/")
-                && !matches!(
-                    item.mime_type.as_str(),
-                    "application/rtf"
-                        | "application/vnd.oasis.opendocument.text"
-                        | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                        | "application/vnd.ms-word"
-                )
-            {
-                return format!(
-                    "{} ({} KiB)",
-                    item.mime_type,
-                    item.data.len().div_ceil(1024)
-                );
-            }
-            let snippet_bytes = &item.data[..item.data.len().min(1024)];
-            let text = String::from_utf8_lossy(snippet_bytes);
-            let first_line = text.lines().next().unwrap_or_default();
-            let preview: String = first_line.chars().take(160).collect();
-            if preview.is_empty() {
-                t("clipboard.preview_empty_content").to_string()
-            } else {
-                preview
-            }
-        }
-    }
-}
-
-fn poll_ui_events(receiver: Receiver<UiEvent>, ui_state: Arc<Mutex<Option<HistoryUi>>>) {
+fn poll_ui_events(receiver: Receiver<UiEvent>, ui: Rc<RefCell<Option<window::HistoryWindow>>>) {
     glib::MainContext::default().spawn_local(async move {
         while let Ok(event) = receiver.recv().await {
             if matches!(event, UiEvent::LanguageChanged) {
                 malus_de_common::i18n::reload_from_disk();
-                let visible_win = ui_state
-                    .lock()
-                    .ok()
-                    .and_then(|guard| {
-                        guard.as_ref().and_then(|ui| {
-                            if ui.window.is_visible() && ui.window.opacity() > 0.05 {
-                                Some((ui.window.clone(), ui.window.opacity()))
-                            } else {
-                                None
-                            }
-                        })
-                    });
-                if let Some((win, start_op)) = visible_win {
-                    let started = std::time::Instant::now();
-                    let duration_ms = 165.0_f64;
-                    glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-                        let t = (started.elapsed().as_secs_f64() * 1000.0 / duration_ms)
-                            .clamp(0.0, 1.0);
-                        let eased = t * t * t;
-                        win.set_opacity((start_op * (1.0 - eased)).clamp(0.0, 1.0));
-                        win.queue_draw();
+                let visible = ui
+                    .borrow()
+                    .as_ref()
+                    .map(|w| w.gtk_window())
+                    .filter(|w| w.is_visible() && w.opacity() > 0.05);
+                if let Some(win) = visible {
+                    // Fundido antes de reiniciarse con el idioma nuevo.
+                    let start_op = win.opacity();
+                    let started = Instant::now();
+                    glib::timeout_add_local(Duration::from_millis(16), move || {
+                        let t = (started.elapsed().as_secs_f64() * 1000.0 / 165.0).clamp(0.0, 1.0);
+                        win.set_opacity((start_op * (1.0 - t * t * t)).clamp(0.0, 1.0));
                         if t >= 1.0 {
                             malus_de_common::i18n::exec_restart_self();
                         }
@@ -1602,29 +1338,14 @@ fn poll_ui_events(receiver: Receiver<UiEvent>, ui_state: Arc<Mutex<Option<Histor
                 }
                 return;
             }
-            let mut ui_guard = ui_state.lock().unwrap();
-            if ui_guard.is_none() {
-                continue;
-            }
-            let ui = ui_guard.as_mut().unwrap();
+            let guard = ui.borrow();
+            let Some(win) = guard.as_ref() else { continue };
             match event {
-                UiEvent::Refresh => {
-                    if ui.window.is_visible() {
-                        refresh_history(ui);
-                    }
-                }
-                UiEvent::SensitiveSkipped => ui
-                    .status
-                    .set_label(t("clipboard.status_sensitive_skipped")),
-                UiEvent::ToggleWindow => {
-                    if ui.window.is_visible() {
-                        ui.window.set_visible(false);
-                    } else {
-                        ui.window.present();
-                        ui.search.grab_focus();
-                        refresh_history(ui);
-                    }
-                }
+                UiEvent::Refresh => win.refresh(),
+                UiEvent::ShowWindow => win.show(),
+                UiEvent::ToggleWindow => win.toggle(),
+                UiEvent::SensitiveSkipped => win.set_status(t("clipboard.status_sensitive_skipped")),
+                UiEvent::Copied => win.set_status(t("clipboard.status_copied")),
                 UiEvent::LanguageChanged => {}
             }
         }

@@ -742,6 +742,8 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     let (focus_btn, focus_row, focus_icon_circle, focus_icon, focus_title, focus_sub) =
         create_tahoe_focus_pill();
 
+    let (clipboard_btn, clipboard_row, clipboard_sub) = create_tahoe_clipboard_pill();
+
     let current_disp_cfg = malus_de_common::config::DisplaysConfig::load();
     let (display_inner, display_header, brightness_scale, disp_pct, disp_icon) =
         create_tahoe_display_slider_pill(&current_disp_cfg);
@@ -953,6 +955,11 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     let (focus_card, focus_card_inner) = wrap_subview(&focus_subview);
     stack.add_named(&focus_card, Some("focus"));
 
+    let (clipboard_subview, refresh_clipboard_subview) =
+        create_clipboard_subview(make_on_back(), &cc_window);
+    let (clipboard_card, clipboard_card_inner) = wrap_subview(&clipboard_subview);
+    stack.add_named(&clipboard_card, Some("clipboard"));
+
     // ==========================================
     // Capa de animación morph (widget ↔ subvista, 60 fps + blur GPU sincronizado)
     // ==========================================
@@ -1048,6 +1055,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         ("displays", displays_card.clone().upcast()),
         ("sound", sound_card.clone().upcast()),
         ("focus", focus_card.clone().upcast()),
+        ("clipboard", clipboard_card.clone().upcast()),
     ]));
     let subview_inners: Rc<HashMap<&'static str, gtk4::Widget>> = Rc::new(HashMap::from([
         ("wifi", wifi_card_inner.clone().upcast()),
@@ -1056,6 +1064,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         ("displays", displays_card_inner.clone().upcast()),
         ("sound", sound_card_inner.clone().upcast()),
         ("focus", focus_card_inner.clone().upcast()),
+        ("clipboard", clipboard_card_inner.clone().upcast()),
     ]));
 
     let send_glass_now: Rc<dyn Fn()> = {
@@ -1201,6 +1210,14 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             (
                 ControlWidgetKind::Focus,
                 (focus_btn.clone().upcast(), focus_row.clone().upcast(), true),
+            ),
+            (
+                ControlWidgetKind::Clipboard,
+                (
+                    clipboard_btn.clone().upcast(),
+                    clipboard_row.clone().upcast(),
+                    true,
+                ),
             ),
             (
                 ControlWidgetKind::Sound,
@@ -1851,6 +1868,13 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             sound_header.clone().upcast(),
             tile_r,
             false,
+        ),
+        (
+            ControlWidgetKind::Clipboard,
+            clipboard_btn.clone().upcast(),
+            clipboard_btn.clone().upcast(),
+            tile_r,
+            true,
         ),
     ];
 
@@ -2759,6 +2783,42 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         desktop_btn.add_controller(rclick);
     }
 
+    // 8b. Portapapeles (clic: subvista con lo último copiado; subtítulo: el último elemento)
+    {
+        let open_s = open_subview.clone();
+        let rf = refresh_clipboard_subview.clone();
+        let em = edit_mode.clone();
+        clipboard_btn.connect_clicked(move |_| {
+            if em.get() {
+                return;
+            }
+            rf();
+            open_s("clipboard", ControlWidgetKind::Clipboard);
+        });
+
+        let refresh = {
+            let sub = clipboard_sub.clone();
+            move || {
+                let text = crate::ui::clipboard_tray::latest_preview()
+                    .unwrap_or_else(|| t("clipboard.cc_subtitle_empty").to_string());
+                sub.set_label(&text);
+            }
+        };
+        refresh();
+        // El gestor reescribe el historial en cada cambio: vigilarlo mantiene el subtítulo al día.
+        if let Some(path) = malus_de_common::clipboard::history_path() {
+            let file = gtk4::gio::File::for_path(path);
+            if let Ok(monitor) =
+                file.monitor_file(gtk4::gio::FileMonitorFlags::WATCH_MOVES, gtk4::gio::Cancellable::NONE)
+            {
+                monitor.connect_changed(move |_, _, _, _| refresh());
+                clipboard_btn.connect_destroy(move |_| {
+                    let _ = &monitor;
+                });
+            }
+        }
+    }
+
     // 9. No molestar / Enfoque (clic abre selector de perfiles; clic derecho alterna rápido No molestar)
     {
         let open_s = open_subview.clone();
@@ -3191,6 +3251,72 @@ fn create_tahoe_circle_control(icon_name: &str, tooltip: &str) -> (Button, Image
     (btn, icon, Rc::new(Cell::new(false)))
 }
 
+/// Tarjeta 2×1 del Portapapeles: icono, título y el último elemento copiado.
+fn create_tahoe_clipboard_pill() -> (Button, GtkBox, Label) {
+    let btn = Button::builder()
+        .css_classes(["cc-glass-pill", "cc-glass-focus-pill"])
+        .has_frame(false)
+        .focus_on_click(false)
+        .width_request(CC_PILL_WIDTH)
+        .height_request(CC_CELL_SIZE)
+        .valign(Align::Fill)
+        .halign(Align::Fill)
+        .build();
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(7)
+        .valign(Align::Center)
+        .hexpand(true)
+        .build();
+    let icon_circle = GtkBox::builder()
+        .css_classes(["cc-tahoe-icon-circle"])
+        .width_request(38)
+        .height_request(38)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .build();
+    icon_circle.append(
+        &Image::builder()
+            .icon_name("edit-paste-symbolic")
+            .pixel_size(17)
+            .halign(Align::Center)
+            .valign(Align::Center)
+            .hexpand(true)
+            .vexpand(true)
+            .build(),
+    );
+    let text_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .valign(Align::Center)
+        .hexpand(true)
+        .spacing(1)
+        .build();
+    text_box.append(
+        &Label::builder()
+            .label(t("config_ui.widget_clipboard"))
+            .css_classes(["cc-glass-title"])
+            .xalign(0.0)
+            .width_chars(4)
+            .max_width_chars(9)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build(),
+    );
+    let sub = Label::builder()
+        .css_classes(["cc-glass-subtitle"])
+        .xalign(0.0)
+        .width_chars(4)
+        .max_width_chars(9)
+        .single_line_mode(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build();
+    text_box.append(&sub);
+    row.append(&icon_circle);
+    row.append(&text_box);
+    btn.set_child(Some(&row));
+    apply_capsule_glass_fill_button(&btn, 7, 10);
+    (btn, row, sub)
+}
+
 /// Tarjeta squircle 2×1 de No molestar / Enfoque con glifo simbólico uniforme (`17px`).
 fn create_tahoe_focus_pill() -> (Button, GtkBox, GtkBox, Image, Label, Label) {
     let btn = Button::builder()
@@ -3275,6 +3401,94 @@ fn create_tahoe_focus_pill() -> (Button, GtkBox, GtkBox, Image, Label, Label) {
     apply_capsule_glass_fill_button(&btn, 7, 10);
 
     (btn, row, icon_circle, icon, title_lbl, sub_lbl)
+}
+
+/// Subvista «Portapapeles»: fijados y copiados recientemente (clic: vuelve a copiarlo) y,
+/// al final, el botón que abre la ventana completa.
+fn create_clipboard_subview(on_back: Rc<dyn Fn()>, popover: &Window) -> (GtkBox, Rc<dyn Fn()>) {
+    let view_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .css_classes(["cc-subview"])
+        .spacing(8)
+        .build();
+
+    let header = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .css_classes(["cc-subview-header"])
+        .spacing(6)
+        .build();
+    let back_btn = Button::builder()
+        .css_classes(["cc-back-btn"])
+        .has_frame(false)
+        .tooltip_text(t("control_center.back"))
+        .build();
+    back_btn.set_child(Some(&Image::from_icon_name("go-previous-symbolic")));
+    back_btn.connect_clicked(move |_| on_back());
+    header.append(&back_btn);
+    header.append(
+        &Label::builder()
+            .label(t("config_ui.widget_clipboard"))
+            .css_classes(["cc-subview-title"])
+            .hexpand(true)
+            .xalign(0.0)
+            .build(),
+    );
+    view_box.append(&header);
+
+    let scrolled = ScrolledWindow::builder()
+        .hscrollbar_policy(PolicyType::Never)
+        .vscrollbar_policy(PolicyType::Automatic)
+        .max_content_height(320)
+        .propagate_natural_height(true)
+        .vexpand(false)
+        .build();
+    let content_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .vexpand(false)
+        .build();
+    scrolled.set_child(Some(&content_box));
+    view_box.append(&scrolled);
+
+    view_box.append(&Separator::new(Orientation::Horizontal));
+    let open_btn = Button::builder()
+        .css_classes(["cc-footer-btn"])
+        .has_frame(false)
+        .halign(Align::Fill)
+        .hexpand(true)
+        .build();
+    open_btn.set_child(Some(
+        &Label::builder()
+            .label(t("clipboard.tray_open"))
+            .xalign(0.0)
+            .halign(Align::Start)
+            .hexpand(true)
+            .build(),
+    ));
+    crate::ui::system_menu::attach_tray_squircle_button(&open_btn, false, false, 4, 8);
+    {
+        let pop_c = popover.clone();
+        open_btn.connect_clicked(move |_| {
+            pop_c.set_visible(false);
+            crate::ui::clipboard_tray::open_clipboard_window();
+        });
+    }
+    view_box.append(&open_btn);
+
+    let refresh: Rc<dyn Fn()> = {
+        let pop_c = popover.clone();
+        Rc::new(move || {
+            while let Some(child) = content_box.first_child() {
+                content_box.remove(&child);
+            }
+            let pop_r = pop_c.clone();
+            crate::ui::clipboard_tray::append_history_sections(
+                &content_box,
+                Rc::new(move || pop_r.set_visible(false)),
+            );
+        })
+    };
+    (view_box, refresh)
 }
 
 fn create_focus_subview(

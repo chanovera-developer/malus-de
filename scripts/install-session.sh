@@ -138,6 +138,11 @@ mkdir -p /usr/share/applications
 cp -f "$PROJECT_DIR/data/dev.malus.Settings.desktop" /usr/share/applications/dev.malus.Settings.desktop
 chmod 644 /usr/share/applications/dev.malus.Settings.desktop
 echo "   ✔ /usr/share/applications/dev.malus.Settings.desktop"
+if [ -f "$PROJECT_DIR/data/dev.malus.Clipboard.desktop" ]; then
+    cp -f "$PROJECT_DIR/data/dev.malus.Clipboard.desktop" /usr/share/applications/dev.malus.Clipboard.desktop
+    chmod 644 /usr/share/applications/dev.malus.Clipboard.desktop
+    echo "   ✔ /usr/share/applications/dev.malus.Clipboard.desktop"
+fi
 if [ -f "$PROJECT_DIR/data/dev.malus.Branches.desktop" ]; then
     cp -f "$PROJECT_DIR/data/dev.malus.Branches.desktop" /usr/share/applications/dev.malus.Branches.desktop
     chmod 644 /usr/share/applications/dev.malus.Branches.desktop

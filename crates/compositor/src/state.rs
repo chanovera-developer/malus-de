@@ -578,6 +578,9 @@ pub struct MalusState {
         HashMap<WlSurface, (Vec<crate::black_hole::CachedSurfaceLayer>, Instant)>,
     pub pending_black_holes: Vec<crate::black_hole::PendingBlackHoleClose>,
     pub snap_transitions: HashMap<WlSurface, SnapTransition>,
+    /// Pegado pedido por el portapapeles (instante de la petición): se envía Ctrl+V cuando
+    /// el foco de teclado vuelve a una ventana (al cerrarse el menú desde el que se pidió).
+    pub pending_paste: Option<Instant>,
     /// Zoom de apertura/cierre de cada ventana de Quick Look (estilo macOS).
     pub quicklook_zooms: HashMap<WlSurface, crate::quicklook_zoom::QuickLookZoom>,
     /// Icono de origen anunciado por un cliente para la próxima ventana de Quick Look.
@@ -1192,6 +1195,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
             if lower.contains("malus.settings")
                 || lower.contains("malus-de-settings")
                 || lower.contains("malus_de_settings")
+                || lower.contains("malus.clipboard")
                 || lower == "branches"
                 || lower.contains("malus.branches")
                 || lower.contains("malus-de-branches")
@@ -1279,6 +1283,7 @@ impl WindowRenderFlags {
                 lower.contains("malus.settings")
                     || lower.contains("malus-de-settings")
                     || lower.contains("malus_de_settings")
+                    || lower.contains("malus.clipboard")
             })
             || title_lower.as_deref().is_some_and(|lower| {
                 lower == "ajustes del sistema"
@@ -2285,6 +2290,7 @@ impl MalusState {
             cached_close_snapshots: HashMap::new(),
             pending_black_holes: Vec::new(),
             snap_transitions: HashMap::new(),
+            pending_paste: None,
             quicklook_zooms: HashMap::new(),
             pending_quicklook_open: None,
             popup_arrow_shapes: HashMap::new(),
@@ -3392,7 +3398,48 @@ impl MalusState {
         )
     }
 
+    /// Envía el pegado pendiente en cuanto el foco de teclado está en una ventana de
+    /// aplicación (no en la barra ni en un menú). Se descarta si no ocurre en 1,5 s.
+    fn tick_pending_paste(&mut self) {
+        let Some(requested) = self.pending_paste else {
+            return;
+        };
+        let elapsed = requested.elapsed();
+        if elapsed > std::time::Duration::from_millis(1500) {
+            self.pending_paste = None;
+            tracing::warn!("📋 Pegado descartado: ninguna ventana recuperó el foco de teclado");
+            return;
+        }
+        // Margen para que el cliente reciba el foco antes que la pulsación.
+        if elapsed < std::time::Duration::from_millis(60) {
+            return;
+        }
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            self.pending_paste = None;
+            return;
+        };
+        let Some(focus) = keyboard.current_focus() else {
+            return;
+        };
+        let is_window = self
+            .space
+            .elements()
+            .any(|w| w.wl_surface().is_some_and(|s| *s == focus));
+        if !is_window {
+            return;
+        }
+        self.pending_paste = None;
+        let terminal = app_id_for_surface(&focus)
+            .is_some_and(|id| crate::shortcuts::is_terminal_app_id(&id));
+        tracing::info!(
+            "📋 Pegando el elemento del portapapeles en la ventana activa ({})",
+            if terminal { "Ctrl+Mayús+V" } else { "Ctrl+V" }
+        );
+        crate::shortcuts::send_synthetic_paste(self, &keyboard, terminal);
+    }
+
     pub fn process_ipc_messages(&mut self) {
+        self.tick_pending_paste();
         while let Some(msg) = self.ipc_broadcaster.try_recv() {
             if self.is_session_locked() && !Self::ipc_message_allowed_when_locked(&msg) {
                 tracing::warn!(
@@ -3591,6 +3638,13 @@ impl MalusState {
                 }
                 msg @ IpcMessage::BranchesMenuStateChanged { .. } => {
                     self.ipc_broadcaster.broadcast(&msg);
+                }
+                // Edición > Mostrar portapapeles (barra de menús): lo atiende el gestor.
+                IpcMessage::ToggleClipboardHistory => {
+                    self.ipc_broadcaster.broadcast(&IpcMessage::ToggleClipboardHistory);
+                }
+                IpcMessage::PasteIntoFocusedWindow => {
+                    self.pending_paste = Some(Instant::now());
                 }
                 IpcMessage::AnimateRestore { window_id } => {
                     tracing::info!(
@@ -4027,7 +4081,10 @@ impl MalusState {
             return (crate::ssd::BTN_CLOSE_X, crate::ssd::BTN_Y);
         }
         let app_lower = app_id.unwrap_or("").trim().to_ascii_lowercase();
-        if app_lower == "dev.malus.branches" || app_lower == "dev.malus.settings" {
+        if app_lower == "dev.malus.branches"
+            || app_lower == "dev.malus.settings"
+            || app_lower == "dev.malus.clipboard"
+        {
             return (20.5, 24.0);
         }
         if app_lower.contains("antigravity")

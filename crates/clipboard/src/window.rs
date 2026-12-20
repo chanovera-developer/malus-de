@@ -1,0 +1,781 @@
+//! Ventana del historial del portapapeles, hecha con la plantilla `SidebarWindow`.
+//!
+//! - Barra lateral: el buscador filtra el historial; las filas eligen qué se ve (todo, fijados o
+//!   un tipo de contenido) y la página de ajustes.
+//! - Contenido: lista de elementos con miniatura, vista previa y estrella para fijar. Doble clic
+//!   o Intro copia; Supr quita; el clic derecho abre el menú del elemento.
+//! - Cerrar la ventana solo la oculta: el gestor sigue en marcha y se abre desde la barra de
+//!   menús, el Centro de Control o el lanzador.
+
+use gtk4::prelude::*;
+use gtk4::{
+    gdk, gio, glib, Align, Box as GtkBox, Button, EventControllerKey, GestureClick, Image, Label,
+    ListBox, ListBoxRow, Orientation, PopoverMenu, SelectionMode, Stack,
+};
+use malus_de_common::clipboard::ClipKind;
+use malus_de_common::i18n::{t, tf};
+use malus_de_common::mac_switch::MacSwitch;
+use malus_de_common::sidebar_window::{SidebarWindow, SidebarWindowSpec};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+use tracing::error;
+
+use crate::{ClipboardItem, Manager};
+
+pub const APP_ID: &str = "dev.malus.Clipboard";
+
+const CSS: &str = include_str!("window.css");
+
+/// Qué elementos muestra la lista (fila elegida en la barra lateral).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    Pinned,
+    Kind(ClipKind),
+}
+
+const KIND_ROWS: &[(&str, ClipKind)] = &[
+    ("text", ClipKind::Text),
+    ("link", ClipKind::Link),
+    ("image", ClipKind::Image),
+    ("files", ClipKind::Files),
+    ("other", ClipKind::Other),
+];
+
+fn filter_for_id(id: &str) -> Option<Filter> {
+    match id {
+        "all" => Some(Filter::All),
+        "pinned" => Some(Filter::Pinned),
+        _ => KIND_ROWS.iter().find(|(k, _)| *k == id).map(|(_, kind)| Filter::Kind(*kind)),
+    }
+}
+
+/// Miniaturas ya decodificadas por id, con el tamaño original de la imagen.
+type ThumbCache = std::collections::HashMap<u64, Option<(gdk::Texture, i32, i32)>>;
+
+/// Elemento ya preparado para la lista.
+struct Entry {
+    id: u64,
+    pinned: bool,
+    kind: ClipKind,
+    title: String,
+    size: usize,
+    image: Option<gdk::Texture>,
+}
+
+/// Lado de la miniatura en píxeles lógicos (se decodifica al doble para pantallas HiDPI).
+const THUMB_SIZE: i32 = 40;
+
+/// Miniatura de una imagen copiada y su tamaño original. Se decodifica ya reducida
+/// (`PixbufLoader` con `set_size`), no la imagen entera.
+fn thumbnail(data: &[u8]) -> Option<(gdk::Texture, i32, i32)> {
+    use gtk4::gdk_pixbuf::{InterpType, PixbufLoader};
+    let side = THUMB_SIZE * 2;
+    let loader = PixbufLoader::new();
+    let original = Rc::new(Cell::new((0, 0)));
+    {
+        let original = original.clone();
+        loader.connect_size_prepared(move |l, w, h| {
+            original.set((w, h));
+            // Lado corto a 2× la miniatura, para recortarla luego en cuadrado.
+            let scale = (side as f64 / w.min(h).max(1) as f64).min(1.0);
+            l.set_size(((w as f64 * scale).round() as i32).max(1), ((h as f64 * scale).round() as i32).max(1));
+        });
+    }
+    let fed = loader.write(data).is_ok();
+    let closed = loader.close().is_ok();
+    if !(fed && closed) {
+        return None;
+    }
+    let pixbuf = loader.pixbuf()?;
+    let (w, h) = (pixbuf.width(), pixbuf.height());
+    let s = w.min(h);
+    let square = pixbuf.new_subpixbuf((w - s) / 2, (h - s) / 2, s, s);
+    let square = if s > side { square.scale_simple(side, side, InterpType::Bilinear)? } else { square };
+    let (ow, oh) = original.get();
+    #[allow(deprecated)]
+    Some((gdk::Texture::for_pixbuf(&square), ow, oh))
+}
+
+impl Entry {
+    fn from_item(item: &ClipboardItem, thumbs: &mut ThumbCache) -> Self {
+        let kind = ClipKind::classify(&item.mime_type, &item.data);
+        let title = match kind {
+            // Dos líneas de texto real, con los saltos convertidos en espacios.
+            ClipKind::Text | ClipKind::Link => {
+                let head = String::from_utf8_lossy(&item.data[..item.data.len().min(2048)]).into_owned();
+                let flat: String = head.split_whitespace().collect::<Vec<_>>().join(" ");
+                if flat.is_empty() {
+                    malus_de_common::clipboard::preview(&item.mime_type, &item.data)
+                } else {
+                    flat.chars().take(400).collect()
+                }
+            }
+            _ => malus_de_common::clipboard::preview(&item.mime_type, &item.data),
+        };
+        let thumb = if kind == ClipKind::Image {
+            thumbs.entry(item.id).or_insert_with(|| thumbnail(&item.data)).clone()
+        } else {
+            None
+        };
+        let (image, title) = match thumb {
+            Some((texture, w, h)) => {
+                let format = item.mime_type.trim_start_matches("image/").to_uppercase();
+                let title = tf(
+                    "clipboard.image_title",
+                    &[("format", &format), ("width", &w.to_string()), ("height", &h.to_string())],
+                );
+                (Some(texture), title)
+            }
+            None => (None, title),
+        };
+        Self { id: item.id, pinned: item.pinned, kind, title, size: item.data.len(), image }
+    }
+
+    fn matches(&self, filter: Filter, query: &str) -> bool {
+        let by_filter = match filter {
+            Filter::All => true,
+            Filter::Pinned => self.pinned,
+            Filter::Kind(kind) => self.kind == kind,
+        };
+        by_filter && (query.is_empty() || self.title.to_lowercase().contains(query))
+    }
+}
+
+struct Inner {
+    sw: SidebarWindow,
+    manager: Manager,
+    filter: Cell<Filter>,
+    list: ListBox,
+    list_stack: Stack,
+    empty_title: Label,
+    empty_detail: Label,
+    status: Label,
+    count: Label,
+    /// Id del elemento de cada fila de la lista, en orden.
+    row_ids: RefCell<Vec<u64>>,
+    /// Miniaturas ya decodificadas, por id (decodificar 10 MB de PNG en cada cambio es lento).
+    thumbs: RefCell<ThumbCache>,
+    status_timer: RefCell<Option<glib::SourceId>>,
+}
+
+/// La ventana vive mientras el gestor: cerrarla la oculta.
+#[derive(Clone)]
+pub struct HistoryWindow {
+    inner: Rc<Inner>,
+}
+
+impl HistoryWindow {
+    pub fn new(app: &gtk4::Application, manager: Manager) -> Self {
+        install_css();
+        let sw = SidebarWindow::new(
+            app,
+            &SidebarWindowSpec {
+                title: t("clipboard.window_title").to_string(),
+                width: 880,
+                height: 600,
+                search_placeholder: Some(t("clipboard.search_placeholder").to_string()),
+                navigation: false,
+                search_filters_rows: false,
+            },
+        );
+        sw.window().add_css_class("malus-clipboard-window");
+        sw.window().connect_close_request(|w| {
+            w.set_visible(false);
+            glib::Propagation::Stop
+        });
+
+        // ---- Barra lateral ----
+        let history = sw.add_group(t("clipboard.group_history"));
+        sw.add_row(Some(history), "all", "edit-paste-symbolic", t("clipboard.filter_all"));
+        sw.add_row(Some(history), "pinned", "starred-symbolic", t("clipboard.filter_pinned"));
+        let kinds = sw.add_group(t("clipboard.group_kinds"));
+        for (id, kind) in KIND_ROWS {
+            sw.add_row(Some(kinds), id, kind.icon_name(), kind.label());
+        }
+        let manage = sw.add_group(t("clipboard.group_manager"));
+        sw.add_row(Some(manage), "settings", "emblem-system-symbolic", t("clipboard.settings_title"));
+
+        // ---- Lista ----
+        let list = ListBox::builder()
+            .selection_mode(SelectionMode::Single)
+            .css_classes(["clip-list"])
+            .build();
+        let (empty, empty_title, empty_detail) = empty_state();
+        let list_stack = Stack::builder().vexpand(true).build();
+        list_stack.add_named(&list, Some("items"));
+        list_stack.add_named(&empty, Some("empty"));
+        let list_page = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .margin_start(20)
+            .margin_end(20)
+            .margin_top(10)
+            .margin_bottom(16)
+            .build();
+        list_page.append(&list_stack);
+        sw.add_page("list", &SidebarWindow::scrolled_page(&list_page));
+        sw.add_page("settings", &SidebarWindow::scrolled_page(&settings_page(&manager)));
+
+        // ---- Pie: número de elementos y avisos ----
+        let footer = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).build();
+        let count = Label::builder().xalign(0.0).css_classes(["clip-footer-label"]).build();
+        let status = Label::builder()
+            .xalign(1.0)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .css_classes(["clip-footer-label"])
+            .build();
+        footer.append(&count);
+        footer.append(&status);
+        sw.set_footer(&footer);
+
+        // ---- Barra de herramientas: borrar el historial ----
+        let pill = malus_de_common::glass_pill::GlassPill::new_box();
+        pill.add_css_class("branches-nav-group");
+        let clear_icon = Image::from_icon_name("user-trash-symbolic");
+        clear_icon.set_pixel_size(17);
+        let clear = Button::builder()
+            .child(&clear_icon)
+            .tooltip_text(t("clipboard.clear_history"))
+            .css_classes(["branches-nav-btn"])
+            .has_frame(false)
+            .valign(Align::Center)
+            .build();
+        pill.append(&clear);
+        sw.toolbar_end().append(&pill);
+
+        let this = Self {
+            inner: Rc::new(Inner {
+                sw,
+                manager,
+                filter: Cell::new(Filter::All),
+                list,
+                list_stack,
+                empty_title,
+                empty_detail,
+                status,
+                count,
+                row_ids: RefCell::new(Vec::new()),
+                thumbs: RefCell::new(std::collections::HashMap::new()),
+                status_timer: RefCell::new(None),
+            }),
+        };
+        this.install_actions();
+        this.wire(&clear);
+        this.inner.sw.select("all");
+        this.refresh();
+        this
+    }
+
+    pub fn gtk_window(&self) -> gtk4::ApplicationWindow {
+        self.inner.sw.window().clone()
+    }
+
+    pub fn show(&self) {
+        self.refresh();
+        let win = self.inner.sw.window();
+        win.present();
+        if let Some(entry) = self.inner.sw.search_entry() {
+            entry.grab_focus();
+        }
+    }
+
+    pub fn toggle(&self) {
+        if self.inner.sw.window().is_visible() {
+            self.inner.sw.window().set_visible(false);
+        } else {
+            self.show();
+        }
+    }
+
+    /// Aviso en el pie durante unos segundos.
+    pub fn set_status(&self, text: &str) {
+        let inner = &self.inner;
+        inner.status.set_label(text);
+        if let Some(id) = inner.status_timer.borrow_mut().take() {
+            id.remove();
+        }
+        let weak = Rc::downgrade(inner);
+        let id = glib::timeout_add_local_once(std::time::Duration::from_secs(4), move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.status_timer.borrow_mut().take();
+                inner.status.set_label("");
+            }
+        });
+        *inner.status_timer.borrow_mut() = Some(id);
+    }
+
+    fn query(&self) -> String {
+        self.inner
+            .sw
+            .search_entry()
+            .map(|e| e.text().trim().to_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// Rehace la lista con el historial, el filtro y la búsqueda actuales.
+    pub fn refresh(&self) {
+        let inner = &self.inner;
+        let selected = self.selected_id();
+        let entries: Vec<Entry> = match inner.manager.history.lock() {
+            Ok(history) => {
+                let mut thumbs = inner.thumbs.borrow_mut();
+                thumbs.retain(|id, _| history.items.iter().any(|it| it.id == *id));
+                history.items.iter().map(|it| Entry::from_item(it, &mut thumbs)).collect()
+            }
+            Err(_) => Vec::new(),
+        };
+        let total = entries.len();
+        let pinned = entries.iter().filter(|e| e.pinned).count();
+        let query = self.query();
+        let filter = inner.filter.get();
+
+        while let Some(child) = inner.list.first_child() {
+            inner.list.remove(&child);
+        }
+        let mut ids = Vec::new();
+        for entry in entries.iter().filter(|e| e.matches(filter, &query)) {
+            let row = self.build_row(entry);
+            inner.list.append(&row);
+            if selected == Some(entry.id) {
+                inner.list.select_row(Some(&row));
+            }
+            ids.push(entry.id);
+        }
+        let shown = ids.len();
+        *inner.row_ids.borrow_mut() = ids;
+
+        if shown == 0 {
+            let (title, detail) = if total == 0 {
+                (t("clipboard.empty_title"), t("clipboard.empty_state"))
+            } else if !query.is_empty() {
+                (t("clipboard.no_results_title"), t("clipboard.no_results_detail"))
+            } else {
+                (t("clipboard.empty_filter_title"), t("clipboard.empty_filter_detail"))
+            };
+            inner.empty_title.set_label(title);
+            inner.empty_detail.set_label(detail);
+            inner.list_stack.set_visible_child_name("empty");
+        } else {
+            inner.list_stack.set_visible_child_name("items");
+        }
+
+        let mut count = tf("clipboard.count_items", &[("count", &total.to_string())]);
+        if pinned > 0 {
+            count.push_str(" · ");
+            count.push_str(&tf("clipboard.count_pinned", &[("count", &pinned.to_string())]));
+        }
+        inner.count.set_label(&count);
+        if inner.sw.current().as_deref() != Some("settings") {
+            self.update_subtitle(shown, total);
+        }
+    }
+
+    fn update_subtitle(&self, shown: usize, total: usize) {
+        let text = if shown == total {
+            None
+        } else {
+            Some(tf("clipboard.count_shown", &[("shown", &shown.to_string()), ("total", &total.to_string())]))
+        };
+        self.inner.sw.set_subtitle(text.as_deref());
+    }
+
+    fn selected_id(&self) -> Option<u64> {
+        let row = self.inner.list.selected_row()?;
+        self.inner.row_ids.borrow().get(row.index() as usize).copied()
+    }
+
+    fn build_row(&self, entry: &Entry) -> ListBoxRow {
+        let row_box = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(12)
+            .css_classes(["clip-row"])
+            .build();
+
+        let thumb = GtkBox::builder()
+            .css_classes(["clip-thumb", kind_class(entry.kind)])
+            .width_request(THUMB_SIZE)
+            .height_request(THUMB_SIZE)
+            .hexpand(false)
+            .halign(Align::Start)
+            .valign(Align::Center)
+            .build();
+        thumb.set_overflow(gtk4::Overflow::Hidden);
+        match &entry.image {
+            Some(texture) => {
+                let picture = Image::builder().paintable(texture).pixel_size(THUMB_SIZE).build();
+                thumb.append(&picture);
+            }
+            None => {
+                let icon = Image::builder()
+                    .icon_name(entry.kind.icon_name())
+                    .pixel_size(18)
+                    .hexpand(true)
+                    .halign(Align::Center)
+                    .valign(Align::Center)
+                    .build();
+                thumb.append(&icon);
+            }
+        }
+        row_box.append(&thumb);
+
+        let text = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(2)
+            .hexpand(true)
+            .valign(Align::Center)
+            .build();
+        let title = Label::builder()
+            .label(&entry.title)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .lines(2)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .width_chars(10)
+            .max_width_chars(80)
+            .css_classes(["clip-title"])
+            .build();
+        let meta = Label::builder()
+            .label(if entry.image.is_some() {
+                glib::format_size(entry.size as u64).to_string()
+            } else {
+                format!("{} · {}", entry.kind.label(), glib::format_size(entry.size as u64))
+            })
+            .xalign(0.0)
+            .css_classes(["clip-meta"])
+            .build();
+        text.append(&title);
+        text.append(&meta);
+        row_box.append(&text);
+
+        let star = Image::from_icon_name(if entry.pinned { "starred-symbolic" } else { "non-starred-symbolic" });
+        star.set_pixel_size(15);
+        let pin = Button::builder()
+            .child(&star)
+            .has_frame(false)
+            .valign(Align::Center)
+            .tooltip_text(if entry.pinned { t("clipboard.unpin") } else { t("clipboard.pin") })
+            .css_classes(["clip-pin"])
+            .build();
+        if entry.pinned {
+            pin.add_css_class("pinned");
+        }
+        pin.set_action_name(Some("clip.pin"));
+        pin.set_action_target_value(Some(&entry.id.to_variant()));
+        row_box.append(&pin);
+
+        let row = ListBoxRow::builder().child(&row_box).build();
+        row.set_tooltip_text(Some(&entry.title.chars().take(600).collect::<String>()));
+        // Arrastrar la fila la suelta en otra app (texto, imagen o archivos).
+        malus_de_common::clipboard::drag::attach(&row, entry.id, None);
+
+        // Menú del elemento con el clic derecho.
+        let menu_click = GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+        {
+            let this = self.clone();
+            let row_w = row.downgrade();
+            let (id, pinned) = (entry.id, entry.pinned);
+            menu_click.connect_pressed(move |gesture, _, x, y| {
+                gesture.set_state(gtk4::EventSequenceState::Claimed);
+                if let Some(row) = row_w.upgrade() {
+                    this.inner.list.select_row(Some(&row));
+                    show_item_menu(&row, id, pinned, x, y);
+                }
+            });
+        }
+        row.add_controller(menu_click);
+        row
+    }
+
+    fn install_actions(&self) {
+        let group = gio::SimpleActionGroup::new();
+        let add = |name: &str, f: Rc<dyn Fn(&HistoryWindow, u64) -> anyhow::Result<()>>| {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::UINT64));
+            let this = self.clone();
+            action.connect_activate(move |_, param| {
+                let Some(id) = param.and_then(|p| p.get::<u64>()) else { return };
+                if let Err(err) = f(&this, id) {
+                    error!("Acción del historial: {err:#}");
+                    this.set_status(&tf("clipboard.error_action", &[("error", &format!("{err:#}"))]));
+                }
+            });
+            group.add_action(&action);
+        };
+        add("copy", Rc::new(|w, id| w.inner.manager.restore(id)));
+        add("pin", Rc::new(|w, id| w.inner.manager.toggle_pin(id)));
+        add("remove", Rc::new(|w, id| w.inner.manager.remove(id)));
+        self.inner.sw.window().insert_action_group("clip", Some(&group));
+    }
+
+    fn wire(&self, clear: &Button) {
+        let inner = &self.inner;
+
+        {
+            let this = self.clone();
+            inner.sw.connect_selected(move |id| {
+                let page = if id == "settings" { "settings" } else { "list" };
+                this.inner.sw.stack().set_visible_child_name(page);
+                if let Some(filter) = filter_for_id(id) {
+                    this.inner.filter.set(filter);
+                    this.refresh();
+                } else {
+                    this.inner.sw.set_subtitle(None);
+                }
+            });
+        }
+
+        if let Some(entry) = inner.sw.search_entry() {
+            let this = self.clone();
+            entry.connect_search_changed(move |_| {
+                // Buscar desde los ajustes vuelve a la lista.
+                if this.inner.sw.current().as_deref() == Some("settings") {
+                    this.inner.sw.select("all");
+                }
+                this.refresh();
+            });
+            let this = self.clone();
+            entry.connect_activate(move |_| {
+                if let Some(id) = this.inner.row_ids.borrow().first().copied() {
+                    this.copy(id);
+                }
+            });
+        }
+
+        {
+            let this = self.clone();
+            inner.list.connect_row_activated(move |_, row| {
+                let id = this.inner.row_ids.borrow().get(row.index() as usize).copied();
+                if let Some(id) = id {
+                    this.copy(id);
+                }
+            });
+        }
+
+        {
+            let this = self.clone();
+            clear.connect_clicked(move |_| this.confirm_clear());
+        }
+
+        let keys = EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        {
+            let this = self.clone();
+            keys.connect_key_pressed(move |_, key, _, state| {
+                let cmd = state.intersects(
+                    gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::META_MASK | gdk::ModifierType::SUPER_MASK,
+                );
+                let search = this.inner.sw.search_entry().cloned();
+                let in_search = search.as_ref().is_some_and(|s| s.has_focus() || s.focus_child().is_some());
+                match key {
+                    gdk::Key::f if cmd => {
+                        if let Some(s) = search {
+                            s.grab_focus();
+                        }
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::w if cmd => {
+                        this.inner.sw.window().set_visible(false);
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Escape => {
+                        match search.filter(|s| !s.text().is_empty()) {
+                            Some(s) => s.set_text(""),
+                            None => this.inner.sw.window().set_visible(false),
+                        }
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Delete | gdk::Key::KP_Delete if !in_search => {
+                        if let Some(id) = this.selected_id() {
+                            let _ = this.inner.manager.remove(id);
+                        }
+                        glib::Propagation::Stop
+                    }
+                    gdk::Key::Down if in_search => {
+                        if let Some(row) = this.inner.list.row_at_index(0) {
+                            this.inner.list.select_row(Some(&row));
+                            row.grab_focus();
+                        }
+                        glib::Propagation::Stop
+                    }
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+        }
+        inner.sw.window().add_controller(keys);
+    }
+
+    fn copy(&self, id: u64) {
+        if let Err(err) = self.inner.manager.restore(id) {
+            error!("No se pudo copiar un elemento del historial: {err:#}");
+            self.set_status(&tf("clipboard.error_copy", &[("error", &format!("{err:#}"))]));
+        }
+    }
+
+    fn confirm_clear(&self) {
+        let dialog = gtk4::AlertDialog::builder()
+            .message(t("clipboard.clear_confirm_title"))
+            .detail(t("clipboard.clear_confirm_detail"))
+            .buttons([t("common.cancel"), t("clipboard.clear_confirm_button")])
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let this = self.clone();
+        dialog.choose(Some(self.inner.sw.window()), gio::Cancellable::NONE, move |res| {
+            if res == Ok(1) {
+                match this.inner.manager.clear() {
+                    Ok(()) => this.set_status(t("clipboard.status_cleared")),
+                    Err(err) => {
+                        error!("No se pudo persistir el borrado del historial: {err:#}");
+                        this.set_status(&tf("clipboard.error_save_empty", &[("error", &format!("{err:#}"))]));
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn kind_class(kind: ClipKind) -> &'static str {
+    match kind {
+        ClipKind::Text => "clip-kind-text",
+        ClipKind::Link => "clip-kind-link",
+        ClipKind::Image => "clip-kind-image",
+        ClipKind::Files => "clip-kind-files",
+        ClipKind::Other => "clip-kind-other",
+    }
+}
+
+fn show_item_menu(row: &ListBoxRow, id: u64, pinned: bool, x: f64, y: f64) {
+    let menu = gio::Menu::new();
+    let item = |label: &str, action: &str| {
+        let it = gio::MenuItem::new(Some(label), None);
+        it.set_action_and_target_value(Some(action), Some(&id.to_variant()));
+        it
+    };
+    let first = gio::Menu::new();
+    first.append_item(&item(t("clipboard.copy_button"), "clip.copy"));
+    first.append_item(&item(if pinned { t("clipboard.unpin") } else { t("clipboard.pin") }, "clip.pin"));
+    menu.append_section(None, &first);
+    let second = gio::Menu::new();
+    second.append_item(&item(t("clipboard.remove"), "clip.remove"));
+    menu.append_section(None, &second);
+
+    let popover = PopoverMenu::from_model(Some(&menu));
+    popover.set_has_arrow(false);
+    popover.set_halign(Align::Start);
+    popover.set_parent(row);
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    popover.connect_closed(|p| {
+        let p = p.clone();
+        glib::idle_add_local_once(move || p.unparent());
+    });
+    popover.popup();
+}
+
+fn empty_state() -> (GtkBox, Label, Label) {
+    let page = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .valign(Align::Center)
+        .halign(Align::Center)
+        .vexpand(true)
+        .margin_top(60)
+        .css_classes(["clip-empty"])
+        .build();
+    let icon = Image::from_icon_name("edit-paste-symbolic");
+    icon.set_pixel_size(48);
+    icon.add_css_class("clip-empty-icon");
+    let title = Label::builder().css_classes(["clip-empty-title"]).build();
+    let detail = Label::builder()
+        .css_classes(["clip-empty-detail"])
+        .wrap(true)
+        .justify(gtk4::Justification::Center)
+        .max_width_chars(46)
+        .build();
+    page.append(&icon);
+    page.append(&title);
+    page.append(&detail);
+    (page, title, detail)
+}
+
+fn settings_page(manager: &Manager) -> GtkBox {
+    let page = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .margin_start(24)
+        .margin_end(24)
+        .margin_top(16)
+        .margin_bottom(20)
+        .build();
+    let card = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .css_classes(["clip-settings-card"])
+        .build();
+
+    let switch_row = |title: &str, detail: &str, flag: &std::sync::Arc<std::sync::atomic::AtomicBool>| {
+        let row = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(12)
+            .css_classes(["clip-settings-row"])
+            .build();
+        let text = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
+        text.append(&Label::builder().label(title).xalign(0.0).wrap(true).css_classes(["clip-settings-title"]).build());
+        text.append(&Label::builder().label(detail).xalign(0.0).wrap(true).css_classes(["clip-settings-detail"]).build());
+        row.append(&text);
+        let switch = MacSwitch::new(flag.load(Ordering::Relaxed));
+        switch.widget().set_valign(Align::Center);
+        row.append(switch.widget());
+        let flag = flag.clone();
+        let manager = manager.clone();
+        switch.connect_state_set(move |_, active| {
+            flag.store(active, Ordering::Relaxed);
+            if let Err(err) = manager.save_settings() {
+                error!("No se pudo guardar la preferencia del portapapeles: {err:#}");
+            }
+            glib::Propagation::Proceed
+        });
+        row
+    };
+    card.append(&switch_row(
+        t("clipboard.filter_sensitive"),
+        t("clipboard.filter_sensitive_detail"),
+        &manager.filter_sensitive_content,
+    ));
+    card.append(&gtk4::Separator::new(Orientation::Horizontal));
+    card.append(&switch_row(
+        t("clipboard.sync_primary"),
+        t("clipboard.sync_primary_detail"),
+        &manager.sync_primary_selection,
+    ));
+    page.append(&card);
+    page.append(
+        &Label::builder()
+            .label(t("clipboard.privacy_note"))
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["clip-settings-note"])
+            .build(),
+    );
+    page.append(
+        &Label::builder()
+            .label(t("clipboard.tray_note"))
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["clip-settings-note"])
+            .build(),
+    );
+    page
+}
+
+fn install_css() {
+    let Some(display) = gdk::Display::default() else { return };
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_string(CSS);
+    gtk4::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
