@@ -4,6 +4,80 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — Centro de Control: «Ahora suena» sigue al navegador, con portada, y la expansión de widgets ya no salta
+
+El widget «Ahora suena» detecta la música de YouTube en Brave (y de cualquier reproductor MPRIS), se actualiza en vivo y muestra la portada. Al expandir un widget pequeño (Wi‑Fi, AirDrop…) a su subvista, el telón de fondo ya no da un salto en el último fotograma.
+
+### Cambios Clave
+- **Lectura de MPRIS ([`audio.rs`](../crates/top-bar/src/services/audio.rs))**:
+  - Los valores de `Metadata` (`a{sv}`) llegan envueltos en un variant (`Value::Value`) y el código solo aceptaba `Value::Str`: título y artista quedaban vacíos y el reproductor se descartaba, con cualquier app. `unwrap_variant` quita esas capas. Arregla también el «Ahora suena» de la barra de menús.
+  - `MprisService::watch_changes` escucha `PropertiesChanged` de `org.mpris.MediaPlayer2.Player` y `NameOwnerChanged` de `org.mpris.MediaPlayer2.*`, y agrupa los avisos seguidos (150 ms). La tarjeta del Centro de Control se refresca sola.
+  - `MprisMediaInfo` lleva `art_url` (`mpris:artUrl`).
+- **Portada ([`control_center.rs`](../crates/top-bar/src/ui/control_center.rs))**: se carga con `gio::File` (`file://` de los navegadores o `https://`), se recorta al cuadrado central y se escala a 80×80 (`square_cover_texture`). Se muestra en un `Image` fijo de 40×40 con las esquinas del cuadro: un `Picture` pedía el tamaño de la imagen (150×83 en YouTube) y ensanchaba la tarjeta. Solo se recarga al cambiar de canción, y una carga vieja no pisa a la nueva.
+- **Expansión sin salto ([`control_center.rs`](../crates/top-bar/src/ui/control_center.rs))**: el borde inferior del telón del compositor sigue el alto de la ventana del Centro de Control. Durante la animación la ventana conservaba el alto de la rejilla y al terminar se encogía de golpe al de la subvista. Ahora, si la subvista es más baja, la ventana se encoge con una curva suave durante la animación, sin bajar nunca de lo que aún se dibuja (cristal en morph, subvista desplazada y relleno inferior de la pila). El diseño del telón no cambia.
+
+### Verificación
+- `cargo build --release -p malus-de-top-bar`: sin advertencias.
+- `cargo test --release -p malus-de-top-bar audio`: 5 passed, con la prueba nueva `mpris_values_are_read_through_variant_wrappers`.
+- Probado contra Brave reproduciendo YouTube: antes «nada sonando», ahora título, artista y estado. La portada se vio en pantalla (y se corrigió que estiraba la tarjeta).
+- La expansión del Centro de Control se probó en pantalla.
+
+---
+
+## [2026-12-19] — Portapapeles: gestor con ventana, menú en la barra y widget del Centro de Control
+
+El historial del portapapeles pasa a ser una app completa: una ventana con barra lateral, un icono en la barra de menús con los últimos elementos y un widget 2×1 en el Centro de Control. Elegir un elemento desde la barra lo pega en la ventana activa.
+
+### Cambios Clave
+- **Historial compartido ([`clipboard.rs`](../crates/common/src/clipboard.rs))**:
+  - El gestor escucha en un socket local por pantalla Wayland. Una línea JSON (`ClipboardCommand`: `Show`, `Toggle`, `Restore`, `Paste`, `TogglePin`, `Remove`, `Clear`) le pide cada acción (`send`).
+  - `~/.local/share/malus-de/clipboard-history.dat` es una línea JSON con el índice seguida de los datos de cada elemento. La barra lo lee sin pasar por el gestor (`read_history`, `read_item`).
+  - Clasificación en texto, enlace, imagen, archivos u otro (`ClipKind`), vistas previas, y arrastre de un elemento a otra app (`drag::attach`: archivos como lista de archivos, imágenes como textura y texto como texto).
+- **Gestor y ventana ([`main.rs`](../crates/clipboard/src/main.rs), [`window.rs`](../crates/clipboard/src/window.rs), [`window.css`](../crates/clipboard/src/window.css))**:
+  - `malus-de-clipboard --show | --toggle` arranca el gestor o se lo pide al que ya está en marcha.
+  - La ventana usa `SidebarWindow`: el buscador filtra el historial (opción nueva `search_filters_rows: false` de la plantilla, [`sidebar_window.rs`](../crates/common/src/sidebar_window.rs)), y la barra lateral elige todo, fijados, un tipo o los ajustes. Cada fila tiene miniatura, vista previa y estrella para fijar; doble clic o Intro copia, Supr quita y el clic derecho abre el menú.
+  - Cerrar la ventana solo la oculta: el gestor sigue guardando lo que copias.
+  - Lanzador `dev.malus.Clipboard` ([`dev.malus.Clipboard.desktop`](../data/dev.malus.Clipboard.desktop)), instalado por [`install-session.sh`](../scripts/install-session.sh).
+- **Barra de menús y Centro de Control ([`clipboard_tray.rs`](../crates/top-bar/src/ui/clipboard_tray.rs), [`status_tray.rs`](../crates/top-bar/src/ui/status_tray.rs), [`control_center.rs`](../crates/top-bar/src/ui/control_center.rs), [`config.rs`](../crates/common/src/config.rs))**:
+  - Nuevo `ControlWidgetKind::Clipboard`: icono opcional en la barra de menús con fijados y copiados recientemente, y tarjeta 2×1 en el Centro de Control con el último elemento, que abre una subvista con morph. El subtítulo se actualiza vigilando el archivo del historial.
+- **Pegar en la ventana activa ([`state.rs`](../crates/compositor/src/state.rs), [`shortcuts.rs`](../crates/compositor/src/shortcuts.rs), [`ipc.rs`](../crates/common/src/ipc.rs))**: con `PasteIntoFocusedWindow` el compositor espera a que una ventana de app recupere el foco de teclado (al cerrarse el menú; se descarta a los 1,5 s) y le envía Ctrl+V, o Ctrl+Mayús+V en una terminal (`send_synthetic_paste`).
+- **Arrastrar desde menús emergentes (pendiente, [`grabs.rs`](../crates/compositor/src/grabs.rs), [`state.rs`](../crates/compositor/src/state.rs))**:
+  - Smithay solo acepta `wl_data_device.start_drag` si su serial es el del grab de puntero activo. Con un menú abierto ese grab lleva el serial del clic que lo abrió, así que el arrastre se rechazaba sin aviso.
+  - `RearmablePopupPointerGrab` reinstala el grab del popup con el serial de cada pulsación dentro de él (`rearm_popup_pointer_grab`), sin soltar el grab de teclado.
+  - Con eso el arrastre ya arranca, pero se cancela unos 120 ms después, justo cuando `drag::attach` cierra el menú. Pendiente: no cerrar el menú durante el arrastre.
+
+### Verificación
+- `cargo build --release` de clipboard, compositor y top-bar.
+- Probado en pantalla: pulsar un elemento del menú de la barra lo pega en la ventana activa. El arrastre desde ese menú todavía no funciona.
+
+---
+
+## [2026-12-19] — Barra de menús: iconos de apps externas (StatusNotifierItem)
+
+Zoom, Telegram, Discord, Steam y las demás apps que publican un icono de bandeja lo muestran en la barra de menús, a la izquierda de los iconos del sistema, como en macOS.
+
+### Cambios Clave
+- **Watcher y host ([`status_notifier.rs`](../crates/top-bar/src/services/status_notifier.rs))**: la barra hace de `org.kde.StatusNotifierWatcher` y de host a la vez. Lee las propiedades de cada icono, sigue sus señales (`NewIcon`, `NewStatus`…) y detecta cuándo la app se va (`NameOwnerChanged`).
+- **Iconos ([`sni_tray.rs`](../crates/top-bar/src/ui/sni_tray.rs), [`status_tray.rs`](../crates/top-bar/src/ui/status_tray.rs))**: cada barra, principal y secundarias, tiene su caja de iconos, que se actualiza en el sitio para no cerrar un menú abierto. Clic izquierdo: `Activate` (o el menú si la app solo tiene menú); clic central: `SecondaryActivate`; clic derecho: el menú `com.canonical.dbusmenu` de la app; rueda: `Scroll`.
+- **Menús ([`dbusmenu.rs`](../crates/top-bar/src/services/dbusmenu.rs), [`global_menu.rs`](../crates/top-bar/src/ui/global_menu.rs))**: `fetch_items` lee el primer nivel del menú de una app, que se dibuja con las filas del menú global. Las opciones de casilla o radio muestran la marca ✓ delante de la etiqueta.
+
+### Verificación
+- `cargo build --release -p malus-de-top-bar`.
+
+---
+
+## [2026-12-19] — Compositor: el punto activo del cursor sigue a `wl_surface.offset`
+
+Los botones del semáforo a veces no respondían hasta mover la ventana. GTK cambia de imagen de cursor (flecha ↔ texto…) moviendo el punto activo con `wl_surface.offset`, sin repetir `set_cursor`, y Smithay no lo aplica solo: el punto activo se quedaba viejo y la punta dibujada no coincidía con el punto que pulsa.
+
+### Cambios Clave
+- **[`state.rs`](../crates/compositor/src/state.rs)**: en el commit de una superficie de cursor, el `buffer_delta` se resta del `hotspot` de `CursorImageSurfaceData`.
+
+### Verificación
+- `cargo build --release -p malus-de-compositor`.
+
+---
+
 ## [2026-12-19] — Dock: fondo en squircle pintado por el propio Dock
 
 Los iconos ampliados que sobresalen por encima del Dock ya no pierden la esquina. Antes el compositor recortaba toda la superficie del Dock con una máscara squircle, y esa máscara también cortaba los iconos ampliados por la parte de arriba.
