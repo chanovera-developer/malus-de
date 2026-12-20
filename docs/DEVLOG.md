@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — ADR 0017: nube con servicios externos y archivos a demanda
+
+Hasta tener un servicio propio, la nube de Malus DE será la de servicios externos (Google Drive, OneDrive…), con la experiencia de sus clientes de Windows y macOS: archivos a demanda, carpetas de home en la nube y estado visible. Linux no tiene el mecanismo de archivos marcador en que se apoyan esos clientes, así que el diseño se monta con piezas de Linux. Queda como plan por fases en el [ADR 0017](decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md).
+
+### Decisiones
+- **Motor:** `rclone` (MIT, en Fedora, Debian y Arch), con `fuse3`.
+- **Archivos a demanda:** `rclone mount --vfs-cache-mode full` en `~/Nube/<Servicio>`, con caché local limitada en tamaño y antigüedad.
+- **Carpetas de home:** siguen siendo locales y se sincronizan en las dos direcciones con `rclone bisync`, disparado por inotify y cada pocos minutos. Apuntarlas al montaje se descarta: fallarían sin red.
+- **Servicio `malus-de-cloud`:** único que habla con rclone (`rclone rcd` y su API de control). Ajustes, Branches y la barra usan la interfaz D-Bus `dev.malus.Cloud`; el servicio propio futuro será otro proveedor detrás de ella.
+- **Integración:** cuentas con OAuth en Ajustes, sección «Nube» e iconos de estado por archivo en Branches (leyendo la caché VFS) y un icono de estado en la barra.
+- **Restricción principal:** el permiso de acceso completo a Google Drive es «restringido» y exige verificación y una evaluación de seguridad anual (CASA). OneDrive solo requiere registrar la app en Microsoft Entra.
+- Alternativas descartadas: GNOME Online Accounts + gvfs, onedriver, abraunegg/onedrive, el cliente de Nextcloud con archivos virtuales e Insync.
+
+---
+
 ## [2026-12-19] — Almacenamiento: vaciado automático del basurero y «Optimizar el almacenamiento»
 
 «Vaciar basurero automáticamente» guardaba una preferencia que nadie leía, y «Optimizar el almacenamiento» era solo una fila con la insignia de pendiente. Malus DE no tiene el `gsd-housekeeping` de GNOME, así que nadie vaciaba el basurero ni borraba las miniaturas viejas. Las dos opciones funcionan ahora.
