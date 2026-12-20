@@ -99,8 +99,11 @@ sudo dnf install -y \
     rsms-inter-vf-fonts \
     qt5-qtwayland \
     qt6-qtwayland \
-    xorg-x11-server-Xwayland
+    xorg-x11-server-Xwayland \
+    dnf5-plugin-automatic
 ```
+
+> **Actualizaciones automáticas:** `automate-install.sh` las activa con [`scripts/malus-de-auto-updates.sh`](../scripts/malus-de-auto-updates.sh): buscar y descargar a diario, sin instalar. En Fedora usa `dnf5-automatic.timer`, en Debian `apt-daily.timer` y en Arch `checkupdates --download` (`pacman-contrib`). Ajustes > General > Actualización de software las activa o desactiva después.
 
 ### B. Dependencias de Compilación (`dnf` para desarrolladores)
 ```bash
@@ -230,7 +233,8 @@ sudo pacman -S --needed \
     inter-font \
     qt5-wayland \
     qt6-wayland \
-    xorg-xwayland
+    xorg-xwayland \
+    pacman-contrib
 ```
 
 ### B. Dependencias de Compilación (`pacman` para desarrolladores)

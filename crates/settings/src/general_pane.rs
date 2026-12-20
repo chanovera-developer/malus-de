@@ -939,6 +939,62 @@ fn info_kv_row(key: &str, val: &str) -> (GtkBox, Label) {
 // 3. Subvista "Actualización de software" (General03.png)
 // ============================================================================
 
+/// Script que activa, desactiva o consulta las actualizaciones automáticas en Fedora, Debian y
+/// Arch (el mismo que usa `automate-install.sh`).
+const AUTO_UPDATES_SCRIPT: &str = include_str!("../../../scripts/malus-de-auto-updates.sh");
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum AutoUpdatesState {
+    Enabled,
+    Disabled,
+    /// Distribución sin soporte en el script.
+    Unsupported,
+}
+
+/// Estado real de las actualizaciones automáticas (temporizador o configuración del sistema).
+fn auto_updates_state() -> AutoUpdatesState {
+    match Command::new("sh")
+        .args(["-c", AUTO_UPDATES_SCRIPT, "malus-de-auto-updates", "status"])
+        .output()
+        .ok()
+        .and_then(|o| o.status.code())
+    {
+        Some(0) => AutoUpdatesState::Enabled,
+        Some(2) => AutoUpdatesState::Unsupported,
+        _ => AutoUpdatesState::Disabled,
+    }
+}
+
+fn auto_updates_state_text(state: AutoUpdatesState) -> &'static str {
+    match state {
+        AutoUpdatesState::Enabled => t("settings_general.update_enabled"),
+        AutoUpdatesState::Disabled => t("settings_general.update_disabled"),
+        AutoUpdatesState::Unsupported => t("settings_general.update_auto_unsupported"),
+    }
+}
+
+/// Activa o desactiva las actualizaciones automáticas con una sola autorización de polkit.
+fn set_auto_updates(enable: bool) -> Result<(), String> {
+    let action = if enable { "enable" } else { "disable" };
+    let out = Command::new("pkexec")
+        .args(["sh", "-c", AUTO_UPDATES_SCRIPT, "malus-de-auto-updates", action])
+        .output()
+        .map_err(|e| tf("settings_general.update_auto_error", &[("error", &format!("pkexec: {e}"))]))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    // pkexec sale con 126 si se cancela o se niega la autorización.
+    if out.status.code() == Some(126) {
+        return Err(t("settings_general.update_auto_cancelled").to_string());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let detail = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    Err(tf(
+        "settings_general.update_auto_error",
+        &[("error", if detail.is_empty() { "?" } else { detail })],
+    ))
+}
+
 fn build_software_update_subpane(
     parent_window: &ApplicationWindow,
     prefs: &Rc<RefCell<GeneralPreferences>>,
@@ -1008,12 +1064,11 @@ fn build_software_update_subpane(
             .hexpand(true)
             .build(),
     );
+    // El estado mostrado es el del temporizador de dnf5-automatic, no solo la preferencia.
+    let auto_state_now = auto_updates_state();
+    prefs.borrow_mut().auto_updates_enabled = auto_state_now == AutoUpdatesState::Enabled;
     let auto_state_lbl = Label::builder()
-        .label(if prefs.borrow().auto_updates_enabled {
-            t("settings_general.update_enabled")
-        } else {
-            t("settings_general.update_disabled")
-        })
+        .label(auto_updates_state_text(auto_state_now))
         .css_classes(["card-section-sub"])
         .build();
     let info_lbl = Label::builder()
@@ -1029,10 +1084,19 @@ fn build_software_update_subpane(
         .valign(Align::Center)
         .build();
     let info_wrap = wrap_squircle_round_control(&info_btn, 20, RoundControlStyle::CircleOutline);
+    info_btn.set_sensitive(auto_state_now != AutoUpdatesState::Unsupported);
     auto_row.append(&auto_state_lbl);
     auto_row.append(&info_wrap);
     auto_card.append(&auto_row);
     pane.append(&wrap_squircle_card(&auto_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    // Error o cancelación al activar/desactivar (oculto si todo fue bien).
+    let auto_error_lbl = Label::builder()
+        .css_classes(["card-section-sub"])
+        .wrap(true)
+        .xalign(0.0)
+        .visible(false)
+        .build();
+    pane.append(&auto_error_lbl);
 
     pane.append(
         &Label::builder()
@@ -1062,21 +1126,20 @@ fn build_software_update_subpane(
             st_c.set_label(t("settings_general.update_checking"));
             let (tx, rx) = async_channel::bounded::<String>(1);
             std::thread::spawn(move || {
-                let msg = match Command::new("dnf")
-                    .args(["check-update", "-q", "--cacheonly"])
+                // Cuenta con la herramienta de la distribución (dnf, apt o checkupdates).
+                let count = Command::new("sh")
+                    .args(["-c", AUTO_UPDATES_SCRIPT, "malus-de-auto-updates", "check"])
                     .output()
-                {
-                    Ok(out) if out.status.code() == Some(100) => {
-                        let count = String::from_utf8_lossy(&out.stdout)
-                            .lines()
-                            .filter(|l| !l.trim().is_empty())
-                            .count();
-                        tf(
-                            "settings_general.update_available_count",
-                            &[("count", &count.to_string())],
-                        )
-                    }
-                    _ => t("settings_general.update_up_to_date").to_string(),
+                    .ok()
+                    .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                let msg = if count > 0 {
+                    tf(
+                        "settings_general.update_available_count",
+                        &[("count", &count.to_string())],
+                    )
+                } else {
+                    t("settings_general.update_up_to_date").to_string()
                 };
                 let _ = tx.send_blocking(msg);
             });
@@ -1095,6 +1158,8 @@ fn build_software_update_subpane(
         let win_c = parent_window.clone();
         let prefs_c = prefs.clone();
         let st_lbl = auto_state_lbl.clone();
+        let err_lbl = auto_error_lbl.clone();
+        let info_btn_c = info_btn.clone();
         info_btn.connect_clicked(move |_| {
             let dlg = gtk4::Window::builder()
                 .transient_for(&win_c)
@@ -1129,25 +1194,64 @@ fn build_software_update_subpane(
                     .build(),
             );
             let sw = Switch::builder()
-                .active(prefs_c.borrow().auto_updates_enabled)
+                .active(auto_updates_state() == AutoUpdatesState::Enabled)
                 .css_classes(["macos-switch"])
                 .valign(Align::Center)
                 .build();
             row.append(&*sw);
             card.append(&row);
             vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+            vbox.append(
+                &Label::builder()
+                    .label(t("settings_general.update_auto_dialog_note"))
+                    .css_classes(["card-section-sub"])
+                    .wrap(true)
+                    .max_width_chars(48)
+                    .xalign(0.0)
+                    .build(),
+            );
 
             let (ok_w, ok_b) = make_squircle_button(t("settings_general.done_btn"), true, None);
             ok_w.set_halign(Align::End);
             let d_ok = dlg.clone();
             let p_ok = prefs_c.clone();
             let lbl_ok = st_lbl.clone();
+            let err_ok = err_lbl.clone();
+            let info_ok = info_btn_c.clone();
             ok_b.connect_clicked(move |_| {
                 let active = sw.is_active();
-                p_ok.borrow_mut().auto_updates_enabled = active;
-                p_ok.borrow().save();
-                lbl_ok.set_label(if active { t("settings_general.update_enabled") } else { t("settings_general.update_disabled") });
                 crate::close_attached_modal(&d_ok);
+                let current = auto_updates_state();
+                if current == AutoUpdatesState::Unsupported
+                    || active == (current == AutoUpdatesState::Enabled)
+                {
+                    return;
+                }
+                err_ok.set_visible(false);
+                info_ok.set_sensitive(false);
+                lbl_ok.set_label(if active {
+                    t("settings_general.update_auto_enabling")
+                } else {
+                    t("settings_general.update_auto_disabling")
+                });
+                let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
+                std::thread::spawn(move || {
+                    let _ = tx.send_blocking(set_auto_updates(active));
+                });
+                let (p, lbl, err, info) =
+                    (p_ok.clone(), lbl_ok.clone(), err_ok.clone(), info_ok.clone());
+                glib::spawn_future_local(async move {
+                    let result = rx.recv().await.unwrap_or_else(|e| Err(e.to_string()));
+                    let state = auto_updates_state();
+                    p.borrow_mut().auto_updates_enabled = state == AutoUpdatesState::Enabled;
+                    p.borrow().save();
+                    lbl.set_label(auto_updates_state_text(state));
+                    if let Err(msg) = result {
+                        err.set_label(&msg);
+                        err.set_visible(true);
+                    }
+                    info.set_sensitive(true);
+                });
             });
             vbox.append(&ok_w);
             dlg.set_child(Some(&vbox));

@@ -148,6 +148,7 @@ PKGS_FEDORA=(
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam
     qt5-qtwayland qt6-qtwayland
     ptyxis tesseract tesseract-langpack-spa
+    dnf5-plugin-automatic
     rust cargo gcc clang pkgconf-pkg-config git curl
     gtk4-devel libadwaita-devel gtk4-layer-shell-devel gdk-pixbuf2-devel
     'pkgconfig(gbm)' libdrm-devel wayland-devel libinput-devel libseat-devel
@@ -163,6 +164,7 @@ PKGS_ARCH=(
     ffmpeg gvfs udisks2 inter-font adwaita-icon-theme gsettings-desktop-schemas
     qt5-wayland qt6-wayland
     ptyxis tesseract tesseract-data-spa tesseract-data-eng
+    pacman-contrib
     base-devel rust clang git curl pkgconf
     libdrm wayland libinput libxkbcommon sqlite dbus systemd-libs pam
 )
@@ -278,6 +280,14 @@ else
     as_user mkdir -p "$(dirname "$INSTALL_DIR")"
     echo "⬇️  Clonando $REPO_URL en $INSTALL_DIR..."
     as_user git clone --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"
+fi
+
+# Actualizaciones automáticas (Ajustes > General > Actualización de software): buscar y
+# descargar una vez al día, sin instalar (dnf5-automatic, apt-daily o checkupdates).
+if $SUDO sh "$INSTALL_DIR/scripts/malus-de-auto-updates.sh" enable >/dev/null 2>&1; then
+    echo "   ✔ Actualizaciones automáticas activadas (buscar y descargar a diario)"
+else
+    echo "   ⚠ No se pudieron activar las actualizaciones automáticas"
 fi
 
 if [ "$SKIP_BUILD" = false ]; then
