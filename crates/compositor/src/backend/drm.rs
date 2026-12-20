@@ -4562,8 +4562,12 @@ pub fn run_drm() -> Result<()> {
                             };
 
                             let (win_screen_rect, ssd_elem) = if uses_ssd {
+                                // Con zoom (modal que se abre, ADR 0021) la barra se dibuja a la
+                                // escala del fotograma y con su opacidad, pegada al contenido.
+                                let (tb_scale, tb_alpha) =
+                                    zoom_fx.map_or((scale, 1.0), |(a, k, _)| (scale * k, a));
                                 let tb_phys_h =
-                                    (crate::ssd::SSD_TITLEBAR_HEIGHT as f64 * scale).round() as i32;
+                                    (crate::ssd::SSD_TITLEBAR_HEIGHT as f64 * tb_scale).round() as i32;
                                 let tb_loc = Point::from((
                                     win_screen_rect.loc.x,
                                     win_screen_rect.loc.y - tb_phys_h,
@@ -4576,16 +4580,17 @@ pub fn run_drm() -> Result<()> {
                                     )),
                                 );
                                 let ssd_title = crate::state::window_title_for_ssd(window);
-                                let elem = state.ssd.render_element_for_window(
+                                let elem = state.ssd.render_element_for_window_alpha(
                                     &mut renderer,
                                     main_surface.as_ref(),
                                     tb_loc,
                                     win_screen_rect.size.w,
                                     tb_phys_h,
-                                    scale,
+                                    tb_scale,
                                     &ssd_title,
                                     is_active,
                                     is_dark_theme,
+                                    tb_alpha,
                                 );
                                 (full_rect, elem)
                             } else {

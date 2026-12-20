@@ -4271,7 +4271,7 @@ impl MalusState {
     ) {
         // Modales (ADR 0021): zoom corto de cierre, nunca Agujero Negro, se cierren como se
         // cierren. Mismo criterio que la apertura (`sync_quicklook_zooms`).
-        if Self::is_modal_window(win) && !window_uses_ssd(win) {
+        if Self::is_modal_window(win) {
             self.enqueue_modal_close(win, surf, is_fullscreen, is_active);
             return;
         }
@@ -4442,7 +4442,8 @@ impl MalusState {
                     loc.x as f64 + geo.size.w as f64 / 2.0,
                     loc.y as f64 + geo.size.h as f64 / 2.0,
                 )),
-                uses_ssd: false,
+                // La captura incluye la barra SSD, así que se encoge con el resto.
+                uses_ssd: window_uses_ssd(win),
                 is_fullscreen,
                 is_active,
                 is_firefox: is_firefox_window(win),
@@ -7638,8 +7639,8 @@ impl MalusState {
         }
         // Quick Look crece desde el icono; el panel Abrir/Guardar (hoja o suelto) y sus
         // diálogos aparecen con el mismo zoom, desde su centro, como las hojas de macOS. El resto
-        // de modales, con el zoom estándar (ADR 0021); los de decoración del servidor quedan
-        // fuera porque la barra SSD no se escala con la ventana.
+        // de modales, con el zoom estándar (ADR 0021), también los de decoración del servidor:
+        // el render dibuja su barra a la escala y opacidad del fotograma.
         let fresh: Vec<_> = self
             .space
             .elements()
@@ -7647,7 +7648,7 @@ impl MalusState {
                 let quick_look = is_full_translucent_window(w);
                 let profile = if quick_look || is_file_chooser_window(w) {
                     ZoomProfile::QuickLook
-                } else if Self::is_modal_window(w) && !window_uses_ssd(w) {
+                } else if Self::is_modal_window(w) {
                     ZoomProfile::Modal
                 } else {
                     return None;

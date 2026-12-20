@@ -222,6 +222,28 @@ impl SsdManager {
         is_active: bool,
         is_dark: bool,
     ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
+        self.render_element_for_window_alpha(
+            renderer, surface, loc_phys, width_phys, height_phys, scale, title, is_active, is_dark,
+            1.0,
+        )
+    }
+
+    /// Como [`Self::render_element_for_window`], con opacidad: la barra de un modal que se
+    /// abre con zoom (ADR 0021) se dibuja a la escala del fotograma y con su fundido.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_element_for_window_alpha(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        surface: &WlSurface,
+        loc_phys: Point<i32, Physical>,
+        width_phys: i32,
+        height_phys: i32,
+        scale: f64,
+        title: &str,
+        is_active: bool,
+        is_dark: bool,
+        alpha: f32,
+    ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
         if width_phys <= 4 || height_phys <= 4 {
             return None;
         }
@@ -271,7 +293,7 @@ impl SsdManager {
             renderer,
             loc_phys.to_f64(),
             &entry.buffer,
-            Some(1.0),
+            Some(alpha),
             None,
             None,
             Kind::Unspecified,

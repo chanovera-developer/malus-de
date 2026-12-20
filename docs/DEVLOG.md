@@ -32,7 +32,7 @@ Malus DE tiene app de contraseñas propia, con la interfaz de la de macOS, y el 
   - **Apertura:** zoom desde el centro, de 0,96 a 1, con fundido, 180 ms. Es un perfil más del zoom de Quick Look (`ZoomProfile::Modal`), así que el render no cambió.
   - **Cierre:** la inversa en 150 ms sobre la captura que ya hacía el Agujero Negro (`CloseEffect::ModalZoom`), con su sombra. Sin Agujero Negro en modales, se cierren como se cierren.
   - **«Reducir movimiento»:** solo fundido. El compositor lee `reduced-motion` del keyfile de GSettings, como ya hacía con el tema.
-  - Los modales con barra de título del servidor (SSD) siguen sin animación, porque esa barra no se escala.
+  - Los modales con barra de título del servidor (SSD) también se animan: durante el zoom, la barra se dibuja a la escala y la opacidad del fotograma, y al cerrar va incluida en la captura.
 - **Ajustes, Accesibilidad > Movimiento ([`accessibility_pane.rs`](../crates/settings/src/accessibility_pane.rs))**: «Reducir movimiento» nunca llegaba al sistema. Guardaba `reduced-motion` con `set_boolean`, pero la clave es un enum (`'no-preference'` / `'reduce'`), y la escritura fallaba sin avisar.
 - **Ajustes, Almacenamiento ([`storage_info.rs`](../crates/settings/src/storage_info.rs))**: al desinstalar una app se borran las copias de sus `.desktop` en `~/.local/share/applications` y `~/.config/autostart`. Solo se borran las que lanzan un programa que ya no existe o el Flatpak desinstalado. Antes la app seguía en la lista de apps.
 
