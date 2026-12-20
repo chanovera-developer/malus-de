@@ -5120,7 +5120,8 @@ fn show_network_details_dialog(
         });
         footer.append(&forget_wrap);
     }
-    footer.append(&GtkBox::builder().hexpand(true).build());
+    // Todo a la derecha: el espaciador va primero.
+    footer.prepend(&GtkBox::builder().hexpand(true).build());
     let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
     let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
     cancel_wrap.set_width_request(78);

@@ -1146,7 +1146,8 @@ fn show_bt_device_details_dialog(
     });
     footer.append(&toggle_wrap);
 
-    footer.append(&GtkBox::builder().hexpand(true).build());
+    // Todo a la derecha: el espaciador va primero.
+    footer.prepend(&GtkBox::builder().hexpand(true).build());
 
     let (done_wrap, done_btn) =
         make_squircle_button(t("settings_bluetooth.done_button"), true, None);

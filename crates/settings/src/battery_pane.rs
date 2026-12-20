@@ -910,7 +910,8 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
         extra_c.set_visible(!extra_c.is_visible());
     });
     footer.append(&det_wrap);
-    footer.append(&GtkBox::builder().hexpand(true).build());
+    // Todo a la derecha: el espaciador va primero.
+    footer.prepend(&GtkBox::builder().hexpand(true).build());
 
     let (ok_wrap, ok_btn) = make_squircle_button(t("settings_battery.done_btn"), true, None);
     let d_c = dialog.clone();
@@ -1085,7 +1086,8 @@ fn show_battery_charging_dialog(
     let note_c = hw_note.clone();
     det_btn.connect_clicked(move |_| note_c.set_visible(!note_c.is_visible()));
     footer.append(&det_wrap);
-    footer.append(&GtkBox::builder().hexpand(true).build());
+    // Todo a la derecha: el espaciador va primero.
+    footer.prepend(&GtkBox::builder().hexpand(true).build());
 
     let (ok_wrap, ok_btn) = make_squircle_button(t("settings_battery.done_btn"), true, None);
     let d_ok = dialog.clone();

@@ -1237,7 +1237,8 @@ fn show_service_details_dialog(
         footer.append(&toggle_wrap);
     }
 
-    footer.append(&GtkBox::builder().hexpand(true).build());
+    // Todo a la derecha: el espaciador va primero.
+    footer.prepend(&GtkBox::builder().hexpand(true).build());
     let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     let d_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_ok));

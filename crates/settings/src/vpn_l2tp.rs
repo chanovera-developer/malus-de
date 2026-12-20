@@ -1679,7 +1679,8 @@ pub(crate) fn vpn_modal_footer(
         });
         footer.append(&del_wrap);
     }
-    footer.append(&GtkBox::builder().hexpand(true).build());
+    // Todo a la derecha: el espaciador va primero.
+    footer.prepend(&GtkBox::builder().hexpand(true).build());
     let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
     cancel_wrap.set_width_request(78);
     ok_wrap.set_width_request(78);

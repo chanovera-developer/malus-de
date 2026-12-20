@@ -133,7 +133,8 @@ pub fn create_vpn_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, Rc
         Some(t("settings_vpn.about_privacy_tooltip")),
     );
     footer.append(&privacy_wrap);
-    footer.append(&GtkBox::builder().hexpand(true).build());
+    // Todo a la derecha: el espaciador va primero.
+    footer.prepend(&GtkBox::builder().hexpand(true).build());
 
     let (add_wrap, add_menu_btn) =
         build_squircle_chevron_menu_button("list-add-symbolic", t("settings_vpn.add_vpn_tooltip"));
@@ -707,7 +708,8 @@ fn show_vpn_details_dialog(
     });
 
     footer.append(&del_wrap);
-    footer.append(&GtkBox::builder().hexpand(true).build());
+    // Todo a la derecha: el espaciador va primero.
+    footer.prepend(&GtkBox::builder().hexpand(true).build());
     let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
     let d_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_ok));

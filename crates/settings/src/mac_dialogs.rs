@@ -66,14 +66,14 @@ fn alert_body_box() -> GtkBox {
         .build()
 }
 
-/// Aviso informativo con un único «OK» a todo lo ancho.
+/// Aviso informativo con un único «OK» a la derecha.
 pub(crate) fn show_mac_alert(parent: &ApplicationWindow, title: &str, body: &str) {
     let dialog = alert_window(parent, title, 320);
     let vbox = alert_body_box();
     vbox.append(&alert_texts(title, body));
     let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
-    ok_wrap.set_hexpand(true);
-    ok_wrap.add_css_class("mac-alert-wide-button");
+    ok_wrap.set_halign(gtk4::Align::End);
+    ok_wrap.set_width_request(88);
     vbox.append(&ok_wrap);
     let d = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d));
@@ -81,7 +81,7 @@ pub(crate) fn show_mac_alert(parent: &ApplicationWindow, title: &str, body: &str
     crate::present_attached_modal(&dialog, parent);
 }
 
-/// Confirmación con «Cancelar» y el botón de la acción (`confirm_label`), ambos a lo ancho.
+/// Confirmación con «Cancelar» y el botón de la acción (`confirm_label`), a la derecha.
 pub(crate) fn show_mac_confirm(
     parent: &ApplicationWindow,
     title: &str,
@@ -96,9 +96,12 @@ pub(crate) fn show_mac_confirm(
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .homogeneous(true)
+        .halign(gtk4::Align::End)
         .build();
     let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
     let (ok_wrap, ok_btn) = make_squircle_button(confirm_label, true, None);
+    cancel_wrap.set_width_request(88);
+    ok_wrap.set_width_request(88);
     buttons.append(&cancel_wrap);
     buttons.append(&ok_wrap);
     vbox.append(&buttons);
