@@ -19,6 +19,7 @@ REPO_URL="https://github.com/chanovera-developer/malus-de.git"
 BRANCH="${MALUS_BRANCH:-main}"
 INSTALL_DIR="${MALUS_DIR:-}"
 SKIP_BUILD=false
+DEV_MODE=false
 ASSUME_YES=false
 FORCE_TTY_AUTOSTART=false
 FORCE_DM=""
@@ -30,6 +31,7 @@ Uso: automate-install.sh [opciones]
   --dir RUTA        Carpeta donde clonar/compilar (por defecto: ~/malus-de)
   --branch RAMA     Rama de Git (por defecto: main)
   --skip-build      Omitir `cargo build` si ya está compilado
+  --dev             Modo desarrollo: instala además clippy y rustfmt
   --tty-autostart   Sin gestor de login: iniciar Malus DE automáticamente en TTY1
   --dm NOMBRE       Instalar gestor de login: malus (nativo) | greetd | sddm | lightdm | gdm | tuigreet
   -y, --yes         No preguntar (en modo CLI instala Malus DE Greeter por defecto)
@@ -45,6 +47,7 @@ while [ $# -gt 0 ]; do
         --dir) INSTALL_DIR="${2:-}"; shift 2 ;;
         --branch) BRANCH="${2:-}"; shift 2 ;;
         --skip-build) SKIP_BUILD=true; shift ;;
+        --dev) DEV_MODE=true; shift ;;
         --tty-autostart) FORCE_TTY_AUTOSTART=true; shift ;;
         --dm) FORCE_DM="${2:-}"; shift 2 ;;
         -y|--yes) ASSUME_YES=true; shift ;;
@@ -246,6 +249,26 @@ if ! command -v cargo >/dev/null 2>&1; then
     curl -fsSL https://sh.rustup.rs | as_user sh -s -- -y --profile minimal
     # shellcheck disable=SC1091
     . "$TARGET_HOME/.cargo/env"
+fi
+
+# Modo desarrollo: herramientas para trabajar en el código (`cargo clippy`, `cargo fmt`).
+# En Arch ya vienen dentro del paquete `rust`.
+if [ "$DEV_MODE" = true ]; then
+    echo "🛠️  Modo desarrollo: instalando clippy y rustfmt..."
+    if command -v rustup >/dev/null 2>&1 || [ -x "$TARGET_HOME/.cargo/bin/rustup" ]; then
+        as_user rustup component add clippy rustfmt
+    else
+        case "$FAMILY" in
+            fedora) pkg_install clippy rustfmt ;;
+            debian) pkg_install rust-clippy rustfmt ;;
+            arch) ;;
+        esac
+    fi
+    if as_user cargo clippy --version >/dev/null 2>&1; then
+        echo "   ✔ $(as_user cargo clippy --version)"
+    else
+        echo "   ⚠ clippy no quedó disponible; instálalo a mano." >&2
+    fi
 fi
 
 # ------------------------------------------------------------------------------

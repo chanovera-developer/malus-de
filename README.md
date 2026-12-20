@@ -30,6 +30,9 @@ curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/a
 
 # Usar otra carpeta de compilación o rama de Git
 curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --dir ~/src/malus-de --branch main
+
+# Modo desarrollo: instala además clippy y rustfmt
+curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --dev
 ```
 
 </details>
