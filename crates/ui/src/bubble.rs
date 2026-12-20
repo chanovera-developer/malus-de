@@ -4,8 +4,9 @@
 //!
 //! El relleno translúcido y el reflejo de cristal se dibujan aquí con un único contorno (cuerpo
 //! squircle n = 4.2 + pico), de modo que el reflejo sigue la curva del pico en lugar de cruzar su
-//! base. El compositor desenfoca y sombrea solo el cuerpo, y lo recorta con el mismo squircle
-//! (aviso IPC `PopupArrow`). El radio es concéntrico con la ventana: radio de ventana −
+//! base. El compositor desenfoca solo el cuerpo y lo recorta con el mismo squircle (aviso IPC
+//! `PopupArrow`); la sombra sigue también al pico, cuyo centro se le anuncia aparte
+//! (`PopupArrowCenter`). El radio es concéntrico con la ventana: radio de ventana −
 //! separación de la barra al borde, igual que las cápsulas de la barra.
 
 use crate::shape::{self, Arrow, Side, ARROW_BASE};
@@ -13,7 +14,7 @@ use gtk4::cairo::Context;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{gdk, DrawingArea, Orientation, Overlay, Popover};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Altura del pico (px lógicos).
@@ -92,9 +93,15 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool) {
     root.add_overlay(&rim);
     pop.set_child(Some(&root));
 
+    // Último centro del pico enviado al compositor (NaN: ninguno en esta apertura).
+    let sent_center = Rc::new(Cell::new(f64::NAN));
     let pop_weak = pop.downgrade();
+    let sent = sent_center.clone();
     fill.set_draw_func(move |area, cr, w, h| {
         if let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h)) {
+            if let Some((cx, _)) = s.arrow {
+                report_arrow_center(&sent, cx - s.bx);
+            }
             paint_fill(cr, &s, is_dark());
         }
     });
@@ -108,6 +115,7 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool) {
     // Avisar al compositor antes de cada apertura, y redibujar cuando el popup se coloca (el
     // compositor puede desplazarlo para que quepa en pantalla, y el pico debe seguir al botón).
     pop.connect_show(move |pop| {
+        sent_center.set(f64::NAN);
         // El texto sigue al mismo modo que el relleno (el de Malus, no el del tema de GTK):
         // si no, podía quedar blanco sobre cristal claro.
         if is_dark() {
@@ -184,6 +192,21 @@ fn contour(cr: &Context, g: &Geometry, inset: f64) {
         }
         None => shape::squircle(cr, x, y, w, h, r),
     }
+}
+
+/// Avisa al compositor de dónde cae el pico (desde el borde izquierdo del cuerpo), para que lo
+/// sombree con el cuerpo; solo si se ha movido desde el último aviso.
+fn report_arrow_center(sent: &Cell<f64>, center: f64) {
+    let last = sent.get();
+    if !last.is_nan() && (last - center).abs() < 0.25 {
+        return;
+    }
+    sent.set(center);
+    let _ = malus_de_common::ipc::IpcClient::send_command(malus_de_common::ipc::IpcMessage::PopupArrowCenter {
+        pid: std::process::id(),
+        center,
+        base: ARROW_BASE,
+    });
 }
 
 fn is_dark() -> bool {

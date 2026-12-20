@@ -80,6 +80,23 @@ render_elements! {
     Blur = crate::blur::BlurRenderElement,
 }
 
+/// Flecha de un popover estilo Finder ya colocada: franja del pico y radio del cuerpo en px
+/// físicos, y contorno del pico para su sombra si el cliente anunció dónde cae.
+type PopupArrowDraw = (
+    Rectangle<i32, Physical>,
+    f32,
+    Option<crate::state::ArrowOutline>,
+);
+
+/// Popup de una ventana listo para dibujar: superficies, rectángulo del cuerpo, si lleva
+/// efectos (desenfoque y sombra) y su flecha, si la tiene.
+type PopupDraw = (
+    Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Rectangle<i32, Physical>,
+    bool,
+    Option<PopupArrowDraw>,
+);
+
 /// Aplica los ajustes de Trackpad y Mouse de `InputConfig` a un dispositivo libinput.
 fn apply_libinput_device_config(
     device: &mut LibinputDevice,
@@ -4451,13 +4468,9 @@ pub fn run_drm() -> Result<()> {
                             }
 
                             // (superficies, rectángulo del cuerpo, efectos, flecha superior estilo
-                            // Finder: franja de la flecha y radio del cuerpo en px físicos).
-                            let mut popup_elems: Vec<(
-                                Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
-                                Rectangle<i32, Physical>,
-                                bool,
-                                Option<(Rectangle<i32, Physical>, f32)>,
-                            )> = Vec::new();
+                            // Finder: franja de la flecha, radio del cuerpo en px físicos y
+                            // contorno del pico para su sombra, si el cliente anunció dónde cae).
+                            let mut popup_elems: Vec<PopupDraw> = Vec::new();
                             let mut popup_shadow_rects = Vec::new();
                             let popup_effects_enabled = win_flags.popup_effects_enabled;
                             let raw_popups: Vec<_> =
@@ -4492,7 +4505,11 @@ pub fn run_drm() -> Result<()> {
                                             Point::from((popup_rect.loc.x, popup_rect.loc.y + ah)),
                                             Size::from((popup_rect.size.w, popup_rect.size.h - ah)),
                                         );
-                                        (body, Some((strip, (shape.radius * scale) as f32)))
+                                        let outline = shape.shadow_outline(body.size.w, scale);
+                                        (
+                                            body,
+                                            Some((strip, (shape.radius * scale) as f32, outline)),
+                                        )
                                     }
                                     None => (popup_rect, None),
                                 };
@@ -5229,7 +5246,9 @@ pub fn run_drm() -> Result<()> {
                             _,
                         ) in window_render_data.iter().rev()
                         {
-                            for (popup_elems, popup_rect, popup_effects, _) in popups.iter().rev() {
+                            for (popup_elems, popup_rect, popup_effects, popup_arrow) in
+                                popups.iter().rev()
+                            {
                                 let win_popup_r = super::window_popup_corner_radius(
                                     *popup_rect,
                                     win_phys_r,
@@ -5251,13 +5270,14 @@ pub fn run_drm() -> Result<()> {
                                         tracker_elements.push(MalusDrmElement::Blur(menu_blur));
                                     }
                                     if let Some(pipeline) = shadow_pipeline.as_ref() {
-                                        let menu_shadow = crate::shadow::MenuShadowRenderElement::new(
+                                        let menu_shadow = crate::shadow::MenuShadowRenderElement::with_arrow(
                                             smithay::backend::renderer::element::Id::new(),
                                             smithay::backend::renderer::utils::CommitCounter::default(),
                                             pipeline.clone(),
                                             *popup_rect,
                                             win_popup_r,
                                             scale,
+                                            popup_arrow.and_then(|(_, _, outline)| outline),
                                         );
                                         tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
                                     }
@@ -7707,7 +7727,7 @@ pub fn run_drm() -> Result<()> {
                                     for (popup_elems, popup_rect, popup_effects_enabled, popup_arrow) in
                                         popups
                                     {
-                                        let arrow_strip = popup_arrow.map(|(strip, _)| strip);
+                                        let arrow_strip = popup_arrow.map(|(strip, ..)| strip);
                                         if !damage.iter().any(|d| {
                                             d.overlaps(*popup_rect)
                                                 || arrow_strip.is_some_and(|a| d.overlaps(a))
@@ -7715,7 +7735,7 @@ pub fn run_drm() -> Result<()> {
                                             continue;
                                         }
                                         let popup_r = match popup_arrow {
-                                            Some((_, r)) => r
+                                            Some((_, r, _)) => r
                                                 .min(popup_rect.size.w as f32 * 0.5)
                                                 .min(popup_rect.size.h as f32 * 0.5),
                                             None => super::window_popup_corner_radius(
@@ -7746,13 +7766,21 @@ pub fn run_drm() -> Result<()> {
                                                 });
                                             }
                                             if let Some(shadow) = shadow_pipeline.as_ref() {
+                                                // Con pico anunciado, la sombra sigue cuerpo + pico.
+                                                let arrow_outline = popup_arrow
+                                                    .and_then(|(_, _, outline)| outline);
                                                 let _ = frame.with_context(|gl| {
-                                                    shadow.render_menu_shadow(
+                                                    shadow.render_menu_shadow_with_arrow(
                                                         gl,
                                                         &projection,
                                                         *popup_rect,
                                                         popup_r,
+                                                        4.2,
                                                         scale,
+                                                        1.0,
+                                                        arrow_outline
+                                                            .as_ref()
+                                                            .map_or(&[][..], |a| &a[..]),
                                                     );
                                                 });
                                             }
@@ -8036,6 +8064,24 @@ pub fn run_drm() -> Result<()> {
                                     super::dock_popover_corner_radius(blur_rect, scale)
                                 };
 
+                                // Cola del globo (la anuncia el Dock): se sombrea con el cuerpo y se
+                                // escala con él mientras la pila se abre o se cierra.
+                                let dock_tail = (!*is_submenu)
+                                    .then(|| state.dock_popup_tail_for(base_blur_rect, scale))
+                                    .flatten()
+                                    .and_then(|tail| tail.shadow_outline(base_blur_rect, scale))
+                                    .map(|mut outline| {
+                                        let sx = blur_rect.size.w as f32
+                                            / base_blur_rect.size.w.max(1) as f32;
+                                        let sy = blur_rect.size.h as f32
+                                            / base_blur_rect.size.h.max(1) as f32;
+                                        for p in outline.iter_mut() {
+                                            p[0] *= sx;
+                                            p[1] *= sy;
+                                        }
+                                        outline
+                                    });
+
                                 if !is_frameless_fan {
                                     if let Some(mut blur) =
                                         blur_pipeline.as_ref().and_then(|b| b.lock().ok())
@@ -8051,13 +8097,17 @@ pub fn run_drm() -> Result<()> {
                                                 blur_rect,
                                             );
                                             if let Some(shadow) = shadow_pipeline.as_ref() {
-                                                shadow.render_menu_shadow_alpha(
+                                                shadow.render_menu_shadow_with_arrow(
                                                     gl,
                                                     &projection,
                                                     blur_rect,
                                                     dock_popup_radius,
+                                                    4.2,
                                                     scale,
                                                     shadow_alpha,
+                                                    dock_tail
+                                                        .as_ref()
+                                                        .map_or(&[][..], |a| &a[..]),
                                                 );
                                             }
                                             blur.render_captured_blur(
@@ -8073,13 +8123,15 @@ pub fn run_drm() -> Result<()> {
                                             .map(|(_, s, _)| ((s - 0.18) / 0.82).clamp(0.0, 1.0) as f32)
                                             .unwrap_or(1.0);
                                         let _ = frame.with_context(|gl| {
-                                            shadow.render_menu_shadow_alpha(
+                                            shadow.render_menu_shadow_with_arrow(
                                                 gl,
                                                 &projection,
                                                 blur_rect,
                                                 dock_popup_radius,
+                                                4.2,
                                                 scale,
                                                 shadow_alpha,
+                                                dock_tail.as_ref().map_or(&[][..], |a| &a[..]),
                                             );
                                         });
                                     }

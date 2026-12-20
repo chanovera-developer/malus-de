@@ -4,7 +4,8 @@
 //!   forma de todos los bordes redondeados del sistema (nunca el `border-radius` circular).
 //! - [`bubble`]: globo, cuerpo squircle con un pico hacia su botón, en un solo contorno (para
 //!   que rellenos, filos y reflejos sigan la curva del pico en vez de cortarse en su base).
-//! - Pintado común: [`fill`], [`hairline`], [`focus_ring`] y [`soft_shadow`].
+//! - Pintado común: [`fill`], [`hairline`], [`focus_ring`], [`soft_shadow`] y
+//!   [`soft_bubble_shadow`].
 //!
 //! Solo trazan y pintan: no saben de widgets. Los componentes los usan en sus `DrawingArea`.
 
@@ -167,7 +168,7 @@ pub fn bubble(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64
     };
     let r = clamp_radius(radius, lw, lh);
     cr.move_to(r, 0.0);
-    // El perfil es el de `malus_de_common::popup_arrow`.
+    // El perfil es el de `malus_de_common::popup_arrow`, que el compositor usa para sombrearlo.
     if let Some(half) = popup_arrow::half_base(arrow.base, arrow.height, lw, r) {
         let cx = popup_arrow::clamp_center(offset, half, lw, r);
         cr.line_to(cx - half, 0.0);
@@ -240,6 +241,30 @@ pub fn soft_shadow(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius
     }
 }
 
+/// Como [`soft_shadow`], pero bajo un globo: las capas siguen también el pico, que crece con
+/// el cuerpo (su punta sale `k` px más y su base se ensancha) en lugar de quedarse sin sombra.
+#[allow(clippy::too_many_arguments)]
+pub fn soft_bubble_shadow(
+    cr: &Context,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+    arrow: Arrow,
+    spread: f64,
+) {
+    const LAYERS: usize = 8;
+    for i in 0..LAYERS {
+        let k = spread * i as f64 / LAYERS as f64;
+        // El cuerpo empieza `k` px antes, así que el centro del pico se aleja `k` de su inicio.
+        let grown = Arrow { offset: arrow.offset + k, base: arrow.base + k * 1.6, ..arrow };
+        bubble(cr, x - k, y - k + 2.0, width + 2.0 * k, height + 2.0 * k, radius + k, grown);
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.035 * (1.0 - i as f64 / LAYERS as f64));
+        let _ = cr.fill();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +290,28 @@ mod tests {
             // ARGB32 en orden nativo (little endian): el alfa es el cuarto byte.
             data[y as usize * stride + x as usize * 4 + 3] > 128
         }
+    }
+
+    #[test]
+    fn bubble_shadow_reaches_past_the_arrow_tip() {
+        // Alfa del píxel (x, y) tras pintar `draw` en una imagen de 200 × 200.
+        let alpha_at = |draw: &dyn Fn(&Context), x: usize, y: usize| {
+            let mut surface = ImageSurface::create(Format::ARgb32, 200, 200).unwrap();
+            {
+                let cr = Context::new(&surface).unwrap();
+                draw(&cr);
+            }
+            surface.flush();
+            let stride = surface.stride() as usize;
+            let alpha = surface.data().unwrap()[y * stride + x * 4 + 3];
+            alpha
+        };
+        // Cuerpo en (40, 60) de 120 × 80, pico arriba centrado: la punta queda en y = 49.
+        let arrow = Arrow::standard(Side::Top, 60.0);
+        let with_arrow = |cr: &Context| soft_bubble_shadow(cr, 40.0, 60.0, 120.0, 80.0, 12.0, arrow, 8.0);
+        let body_only = |cr: &Context| soft_shadow(cr, 40.0, 60.0, 120.0, 80.0, 12.0, 8.0);
+        assert!(alpha_at(&with_arrow, 100, 47) > 0, "sombra junto a la punta");
+        assert_eq!(alpha_at(&body_only, 100, 47), 0, "el cuerpo solo no llega tan arriba");
     }
 
     #[test]

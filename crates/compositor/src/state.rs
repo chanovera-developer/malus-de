@@ -111,6 +111,86 @@ pub const SHEET_RESIZE_DURATION: Duration = Duration::from_millis(280);
 pub struct PopupArrowShape {
     pub arrow_height: f64,
     pub radius: f64,
+    /// Centro del pico (desde el borde izquierdo del cuerpo) y ancho de su base, si el cliente
+    /// los ha anunciado (`PopupArrowCenter`): entonces la sombra sigue también al pico.
+    pub tip: Option<(f64, f64)>,
+}
+
+/// Muestras por tramo cúbico del contorno del pico que se manda al shader de sombras.
+const ARROW_OUTLINE_SAMPLES: usize = 6;
+/// Puntos del contorno del pico (`3 * muestras + 1`, de base a base pasando por la punta).
+pub const ARROW_OUTLINE_POINTS: usize = 3 * ARROW_OUTLINE_SAMPLES + 1;
+/// Contorno del pico en px físicos, relativo a la esquina superior izquierda del cuerpo (la
+/// punta queda en `y < 0`). De tamaño fijo para que viaje por copia con el resto del popup.
+pub type ArrowOutline = [[f32; 2]; ARROW_OUTLINE_POINTS];
+
+impl PopupArrowShape {
+    /// Contorno del pico para sombrearlo, con el mismo perfil y los mismos límites con que lo
+    /// dibuja el cliente (`malus_de_common::popup_arrow`). `None` sin centro anunciado o si el
+    /// pico no cabe en un cuerpo de `body_width` px físicos.
+    pub fn shadow_outline(&self, body_width: i32, scale: f64) -> Option<ArrowOutline> {
+        use malus_de_common::popup_arrow;
+        let (center, base) = self.tip?;
+        if scale <= 0.0 || body_width <= 0 {
+            return None;
+        }
+        let width = body_width as f64 / scale;
+        let half = popup_arrow::half_base(base, self.arrow_height, width, self.radius)?;
+        let cx = popup_arrow::clamp_center(center, half, width, self.radius);
+        let points = popup_arrow::outline(cx, half, self.arrow_height, ARROW_OUTLINE_SAMPLES);
+        let mut outline = [[0.0; 2]; ARROW_OUTLINE_POINTS];
+        for (dst, (x, y)) in outline.iter_mut().zip(points) {
+            *dst = [(x * scale) as f32, (y * scale) as f32];
+        }
+        Some(outline)
+    }
+}
+
+/// Cola de un globo del Dock tal como la anuncia (`IpcMessage::DockPopupTail`), en px lógicos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DockPopupTail {
+    pub body_w: f64,
+    pub body_h: f64,
+    pub side: malus_de_common::popup_arrow::Side,
+    /// Centro de la base, a lo largo del lado, desde la esquina superior izquierda del cuerpo.
+    pub center: f64,
+    pub half: f64,
+    pub height: f64,
+}
+
+/// Colas del Dock que se recuerdan a la vez (menú, pila, etiqueta...): las más antiguas se olvidan.
+const DOCK_POPUP_TAILS_MAX: usize = 16;
+/// Diferencia de tamaño (px lógicos) entre el cuerpo que anuncia el Dock y el que deduce el
+/// compositor (`dock_popover_blur_rect`, con medio píxel de redondeo en el margen inferior).
+const DOCK_POPUP_TAIL_SIZE_TOLERANCE: f64 = 2.0;
+
+impl DockPopupTail {
+    /// Contorno de la cola para sombrearla en el cuerpo `body` (px físicos, el que deduce el
+    /// compositor para este popup sin animar), relativo a su esquina superior izquierda.
+    pub fn shadow_outline(&self, body: Rectangle<i32, smithay::utils::Physical>, scale: f64) -> Option<ArrowOutline> {
+        if scale <= 0.0 {
+            return None;
+        }
+        let size = (body.size.w as f64 / scale, body.size.h as f64 / scale);
+        let points = malus_de_common::popup_arrow::outline_on_side(
+            self.side,
+            self.center,
+            self.half,
+            self.height,
+            size,
+            ARROW_OUTLINE_SAMPLES,
+        );
+        let mut outline = [[0.0; 2]; ARROW_OUTLINE_POINTS];
+        for (dst, (x, y)) in outline.iter_mut().zip(points) {
+            *dst = [(x * scale) as f32, (y * scale) as f32];
+        }
+        Some(outline)
+    }
+
+    fn fits(&self, body_w: f64, body_h: f64) -> bool {
+        (self.body_w - body_w).abs() <= DOCK_POPUP_TAIL_SIZE_TOLERANCE
+            && (self.body_h - body_h).abs() <= DOCK_POPUP_TAIL_SIZE_TOLERANCE
+    }
 }
 
 /// Ventana de tiempo para casar un aviso `PopupArrow` con el popup que lo motivó (el aviso IPC y
@@ -601,6 +681,11 @@ pub struct MalusState {
     /// con flecha aunque aparezcan justo antes del popover.
     pub popup_grab_requested: HashSet<WlSurface>,
     pub pending_popup_arrow: Option<(i32, PopupArrowShape, Instant)>,
+    /// Centro del pico llegado antes que la forma a la que pertenece (pid, centro, base).
+    pub pending_popup_arrow_tip: Option<(i32, (f64, f64), Instant)>,
+    /// Colas de los globos del Dock, la más reciente al final. Se emparejan con sus popups por
+    /// el tamaño del cuerpo (ver [`DockPopupTail`]).
+    pub dock_popup_tails: Vec<DockPopupTail>,
     pub snap_preview: Option<Rectangle<i32, Logical>>,
     pub moving_window_surface: Option<WlSurface>,
     /// Última posición conocida del puntero; evita leer `PointerHandle::current_location()`
@@ -2383,6 +2468,8 @@ impl MalusState {
             popup_first_seen: HashMap::new(),
             popup_grab_requested: HashSet::new(),
             pending_popup_arrow: None,
+            pending_popup_arrow_tip: None,
+            dock_popup_tails: Vec::new(),
             snap_preview: None,
             moving_window_surface: None,
             last_pointer_location: None,
@@ -3578,6 +3665,12 @@ impl MalusState {
                     radius,
                 } => {
                     self.handle_popup_arrow_request(pid, arrow_height, radius);
+                }
+                IpcMessage::PopupArrowCenter { pid, center, base } => {
+                    self.handle_popup_arrow_center(pid, center, base);
+                }
+                IpcMessage::DockPopupTail { body_w, body_h, tail } => {
+                    self.handle_dock_popup_tail(body_w, body_h, tail);
                 }
                 IpcMessage::StopScreenRecording => {
                     tracing::info!("📥 Solicitud IPC de parada de grabación recibida");
@@ -7709,17 +7802,88 @@ impl MalusState {
         if !(arrow_height.is_finite() && radius.is_finite()) || arrow_height < 0.0 || arrow_height > 64.0 {
             return;
         }
+        let now = Instant::now();
         let shape = PopupArrowShape {
             arrow_height,
             radius: radius.clamp(0.0, 64.0),
+            tip: self.take_pending_popup_arrow_tip(pid as i32, now),
         };
-        let now = Instant::now();
         // Si el popup ya apareció (el aviso llegó tarde), se asigna al menú visible más reciente.
         match self.popup_arrow_candidate(pid as i32, now) {
             Some(surface) => {
                 self.popup_arrow_shapes.insert(surface, shape);
             }
             None => self.pending_popup_arrow = Some((pid as i32, shape, now)),
+        }
+    }
+
+    /// Centro del pico del popover con flecha que muestra `pid`: se guarda en su forma (o en la
+    /// que espera emparejarse, o para la que aún no ha llegado).
+    pub fn handle_popup_arrow_center(&mut self, pid: u32, center: f64, base: f64) {
+        if !(center.is_finite() && base.is_finite()) || !(0.0..=4096.0).contains(&center) || !(0.0..=128.0).contains(&base) {
+            return;
+        }
+        let pid = pid as i32;
+        let tip = Some((center, base));
+        if let Some((p, shape, _)) = self.pending_popup_arrow.as_mut() {
+            if *p == pid {
+                shape.tip = tip;
+                return;
+            }
+        }
+        let shown = self
+            .popup_arrow_shapes
+            .keys()
+            .filter(|s| s.alive() && self.surface_client_pid(s) == Some(pid))
+            .max_by_key(|s| self.popup_first_seen.get(*s).copied())
+            .cloned();
+        match shown.and_then(|s| self.popup_arrow_shapes.get_mut(&s)) {
+            Some(shape) => shape.tip = tip,
+            None => self.pending_popup_arrow_tip = Some((pid, (center, base), Instant::now())),
+        }
+    }
+
+    /// Cola de un globo del Dock: sustituye a la anterior del mismo tamaño de cuerpo.
+    pub fn handle_dock_popup_tail(
+        &mut self,
+        body_w: f64,
+        body_h: f64,
+        tail: Option<(malus_de_common::popup_arrow::Side, f64, f64, f64)>,
+    ) {
+        let valid = |v: f64, max: f64| v.is_finite() && (0.0..=max).contains(&v);
+        if !(valid(body_w, 8192.0) && valid(body_h, 8192.0)) {
+            return;
+        }
+        self.dock_popup_tails
+            .retain(|t| (t.body_w - body_w).abs() > 0.01 || (t.body_h - body_h).abs() > 0.01);
+        let Some((side, center, half, height)) = tail else {
+            return;
+        };
+        if !(valid(center, 8192.0) && valid(half, 64.0) && valid(height, 64.0)) {
+            return;
+        }
+        if self.dock_popup_tails.len() >= DOCK_POPUP_TAILS_MAX {
+            self.dock_popup_tails.remove(0);
+        }
+        self.dock_popup_tails.push(DockPopupTail { body_w, body_h, side, center, half, height });
+    }
+
+    /// Cola anunciada para un globo del Dock cuyo cuerpo (px físicos) es `body`.
+    pub fn dock_popup_tail_for(&self, body: Rectangle<i32, smithay::utils::Physical>, scale: f64) -> Option<DockPopupTail> {
+        if scale <= 0.0 {
+            return None;
+        }
+        let (w, h) = (body.size.w as f64 / scale, body.size.h as f64 / scale);
+        self.dock_popup_tails.iter().rev().find(|t| t.fits(w, h)).copied()
+    }
+
+    fn take_pending_popup_arrow_tip(&mut self, pid: i32, now: Instant) -> Option<(f64, f64)> {
+        match self.pending_popup_arrow_tip {
+            Some((p, tip, at)) if p == pid && now.saturating_duration_since(at) <= POPUP_ARROW_MATCH_WINDOW => {
+                self.pending_popup_arrow_tip = None;
+                Some(tip)
+            }
+            _ => None,
         }
     }
 
@@ -7758,11 +7922,20 @@ impl MalusState {
         for surface in mapped {
             self.popup_first_seen.entry(surface).or_insert(now);
         }
-        if let Some((pid, shape, _)) = self.pending_popup_arrow {
+        if let Some((pid, mut shape, _)) = self.pending_popup_arrow {
             if let Some(surface) = self.popup_arrow_candidate(pid, now) {
                 self.pending_popup_arrow = None;
+                if shape.tip.is_none() {
+                    shape.tip = self.take_pending_popup_arrow_tip(pid, now);
+                }
                 self.popup_arrow_shapes.insert(surface, shape);
             }
+        }
+        if self
+            .pending_popup_arrow_tip
+            .is_some_and(|(_, _, at)| now.saturating_duration_since(at) > POPUP_ARROW_MATCH_WINDOW)
+        {
+            self.pending_popup_arrow_tip = None;
         }
     }
 
@@ -12556,6 +12729,57 @@ pub fn spawn_pending_session_restore_thread(socket_name: String) {
 #[cfg(test)]
 mod tests {
     use super::{is_browser_identifier, parse_color_scheme};
+
+    #[test]
+    fn arrow_shadow_outline_follows_the_announced_tip() {
+        use super::{PopupArrowShape, ARROW_OUTLINE_POINTS};
+        let mut shape = PopupArrowShape { arrow_height: 11.0, radius: 20.0, tip: None };
+        assert!(shape.shadow_outline(400, 2.0).is_none());
+
+        // Cuerpo de 200 px lógicos a escala 2, pico de 28 px centrado en x = 80.
+        shape.tip = Some((80.0, 28.0));
+        let outline = shape.shadow_outline(400, 2.0).expect("el pico cabe");
+        assert_eq!(outline.len(), ARROW_OUTLINE_POINTS);
+        assert_eq!(outline[0], [132.0, 0.0]);
+        let last = outline[ARROW_OUTLINE_POINTS - 1];
+        assert!((last[0] - 188.0).abs() < 1e-3 && last[1].abs() < 1e-3);
+        let top = outline.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        assert!(top < -21.0 && top >= -22.0, "punta a 11 px lógicos: {top}");
+
+        // Un centro pegado al borde se lleva a la parte recta del lado, como en el cliente.
+        shape.tip = Some((0.0, 28.0));
+        assert_eq!(shape.shadow_outline(400, 2.0).unwrap()[0], [40.0, 0.0]);
+
+        // Sin sitio entre las esquinas no hay pico que sombrear.
+        assert!(shape.shadow_outline(90, 2.0).is_none());
+    }
+
+    #[test]
+    fn dock_tail_outline_points_toward_the_dock() {
+        use super::DockPopupTail;
+        use malus_de_common::popup_arrow::Side;
+        use smithay::utils::Rectangle;
+        // Cuerpo de 240 × 300 px lógicos a escala 1,5 (360 × 450 físicos).
+        let body = Rectangle::new((500, 400).into(), (360, 450).into());
+        let mut tail = DockPopupTail {
+            body_w: 240.0,
+            body_h: 300.0,
+            side: Side::Bottom,
+            center: 100.0,
+            half: 14.0,
+            height: 11.0,
+        };
+        assert!(tail.fits(240.0, 300.5) && !tail.fits(260.0, 300.0));
+
+        let outline = tail.shadow_outline(body, 1.5).unwrap();
+        let tip = outline[outline.len() / 2];
+        assert!((tip[0] - 150.0).abs() < 1e-3, "centro a 100 px lógicos: {tip:?}");
+        assert!(tip[1] > 450.0 + 15.0, "la punta sale por debajo del cuerpo: {tip:?}");
+
+        tail.side = Side::Left;
+        let tip = tail.shadow_outline(body, 1.5).unwrap()[outline.len() / 2];
+        assert!(tip[0] < -15.0 && (tip[1] - 150.0).abs() < 1e-3, "{tip:?}");
+    }
 
     #[test]
     fn reduced_motion_is_read_from_the_a11y_section_only() {

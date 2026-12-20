@@ -402,6 +402,25 @@ pub enum IpcMessage {
         arrow_height: f64,
         radius: f64,
     },
+    /// Posición del pico del popover con flecha que el proceso `pid` está mostrando: su centro,
+    /// en px lógicos desde el borde izquierdo del cuerpo, y el ancho de su base (perfil en
+    /// [`crate::popup_arrow`]). Con ella el compositor sombrea también el pico. El cliente la
+    /// manda cada vez que cambia (el popup puede moverse para caber en pantalla).
+    PopupArrowCenter {
+        pid: u32,
+        center: f64,
+        base: f64,
+    },
+    /// Cola de un globo del Dock (menú contextual, pila o etiqueta), para que el compositor la
+    /// sombree con el cuerpo. Los popups del Dock se reconocen por el tamaño de su cuerpo
+    /// (`body_w` × `body_h`, px lógicos, sin márgenes de sombra ni de cola). `tail` lleva el lado,
+    /// el centro de la base (desde la esquina superior izquierda del cuerpo, a lo largo del
+    /// lado), la semibase y el alto, ya colocados como los dibuja el Dock; `None`: sin cola.
+    DockPopupTail {
+        body_w: f64,
+        body_h: f64,
+        tail: Option<(crate::popup_arrow::Side, f64, f64, f64)>,
+    },
     /// Acción enviada desde la barra de menús superior hacia la ventana activa de Branches
     BranchesMenuAction {
         action: String,

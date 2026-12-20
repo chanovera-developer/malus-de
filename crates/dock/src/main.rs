@@ -2620,17 +2620,16 @@ fn find_dock_button_at_point(
     best.map(|(_, btn)| btn)
 }
 
-/// Cola de los menús contextuales y pilas del Dock: mismas medidas que la flecha de los menús de
-/// la barra de Branches (`finder_popover.rs`), base de 28 px y 11 px de alto.
-const CONTEXT_MENU_TAIL_W: f64 = 28.0;
-const CONTEXT_MENU_TAIL_H: f64 = 11.0;
-/// Redondeo de la punta de la cola (el mismo de Branches).
-const TAIL_TIP_ROUNDNESS: f64 = 2.4;
+/// Cola de los menús contextuales y pilas del Dock: el pico de los globos de Malus
+/// (`malus_de_common::popup_arrow`), base de 28 px y 11 px de alto.
+const CONTEXT_MENU_TAIL_W: f64 = malus_de_common::popup_arrow::BASE;
+const CONTEXT_MENU_TAIL_H: f64 = malus_de_common::popup_arrow::HEIGHT;
 
-/// Añade al trazado una cola con el perfil de la flecha de Branches: flancos cóncavos que se
-/// funden con el borde y punta redondeada. `(cx, cy)` es el centro de la base sobre el borde,
-/// `du` la dirección en que avanza el trazado a lo largo del borde y `dn` la dirección hacia
-/// fuera. Empieza con un `line_to` hasta el inicio de la base.
+/// Añade al trazado una cola con el perfil de `malus_de_common::popup_arrow` (el mismo con que
+/// el compositor la sombrea): flancos cóncavos que se funden con el borde y punta redondeada.
+/// `(cx, cy)` es el centro de la base sobre el borde, `du` la dirección en que avanza el trazado
+/// a lo largo del borde y `dn` la dirección hacia fuera. Empieza con un `line_to` hasta el inicio
+/// de la base.
 fn append_tahoe_tail(
     cr: &gtk4::cairo::Context,
     (cx, cy): (f64, f64),
@@ -2639,25 +2638,76 @@ fn append_tahoe_tail(
     half: f64,
     th: f64,
 ) {
-    let tip = TAIL_TIP_ROUNDNESS.min(half * 0.5);
-    let p = |u: f64, n: f64| (cx + du.0 * u + dn.0 * n, cy + du.1 * u + dn.1 * n);
-    let (x, y) = p(-half, 0.0);
+    // En `segments` la x corre a lo largo del borde y la y es la distancia hacia fuera, negativa.
+    let p = |(u, y): (f64, f64)| (cx + du.0 * u - dn.0 * y, cy + du.1 * u - dn.1 * y);
+    let (x, y) = p((-half, 0.0));
     cr.line_to(x, y);
-    let curve = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
-        let (a, b, c) = (p(a.0, a.1), p(b.0, b.1), p(c.0, c.1));
+    for [a, b, c] in malus_de_common::popup_arrow::segments(0.0, half, th) {
+        let (a, b, c) = (p(a), p(b), p(c));
         cr.curve_to(a.0, a.1, b.0, b.1, c.0, c.1);
+    }
+}
+
+/// Cola ya colocada en un cuerpo `(bx, by, bw, bh)` de radio `radius`: lado del Dock, centro de
+/// la base a lo largo de ese lado (en las coordenadas del cuerpo), semibase y alto. `None` si
+/// no cabe entre las esquinas.
+fn tahoe_tail_placement(
+    (bx, by, bw, bh): (f64, f64, f64, f64),
+    radius: f64,
+    tail: Option<(DockPosition, f64, f64, f64)>,
+) -> Option<(DockPosition, f64, f64, f64)> {
+    let (pos, center, tw, th) = tail?;
+    let r = radius.min(bw * 0.5).min(bh * 0.5).max(1.0);
+    let half = match pos {
+        DockPosition::Bottom => (tw * 0.5).min((bw * 0.5 - r).max(0.0)),
+        DockPosition::Left | DockPosition::Right => (tw * 0.5).min((bh * 0.5 - r).max(0.0)),
     };
-    curve(
-        (-half * 0.52, 0.0),
-        (-half * 0.34, th - tip * 1.1),
-        (-tip, th - tip * 0.62),
-    );
-    curve((-tip * 0.45, th), (tip * 0.45, th), (tip, th - tip * 0.62));
-    curve(
-        (half * 0.34, th - tip * 1.1),
-        (half * 0.52, 0.0),
-        (half, 0.0),
-    );
+    if half < 4.0 || th < 2.0 {
+        return None;
+    }
+    let center = match pos {
+        DockPosition::Bottom => {
+            let min_cx = (bx + r + half).min(bx + bw * 0.5);
+            let max_cx = (bx + bw - r - half).max(bx + bw * 0.5);
+            center.clamp(min_cx, max_cx)
+        }
+        DockPosition::Left | DockPosition::Right => {
+            let lo = by + r + half + 2.0;
+            center.clamp(lo, (by + bh - r - half - 2.0).max(lo))
+        }
+    };
+    Some((pos, center, half, th))
+}
+
+/// Cola anunciada al compositor para un tamaño de cuerpo: lado y centro, en cuartos de px.
+type SentDockTail = Option<(DockPosition, i64)>;
+
+thread_local! {
+    /// Última cola anunciada al compositor por tamaño de cuerpo (en cuartos de px), para no
+    /// repetir el aviso en cada redibujado.
+    static SENT_DOCK_TAILS: RefCell<HashMap<(i64, i64), SentDockTail>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Avisa al compositor de dónde cae la cola del globo de cuerpo `bw` × `bh` (`tail` como la
+/// devuelve [`tahoe_tail_placement`], con el centro ya relativo al cuerpo), para que la sombree.
+fn report_dock_tail(bw: f64, bh: f64, tail: Option<(DockPosition, f64, f64, f64)>) {
+    let key = ((bw * 4.0).round() as i64, (bh * 4.0).round() as i64);
+    let sent = tail.map(|(pos, center, _, _)| (pos, (center * 4.0).round() as i64));
+    let changed = SENT_DOCK_TAILS.with(|map| map.borrow_mut().insert(key, sent) != Some(sent));
+    if !changed {
+        return;
+    }
+    use malus_de_common::popup_arrow::Side;
+    let tail = tail.map(|(pos, center, half, th)| {
+        let side = match pos {
+            DockPosition::Bottom => Side::Bottom,
+            DockPosition::Left => Side::Left,
+            DockPosition::Right => Side::Right,
+        };
+        (side, center, half, th)
+    });
+    let _ = send_ipc_message(&IpcMessage::DockPopupTail { body_w: bw, body_h: bh, tail });
 }
 
 fn append_cairo_squircle_arc(
@@ -2690,6 +2740,7 @@ fn build_tahoe_bubble_path(
     let r = radius.min(bw * 0.5).min(bh * 0.5).max(1.0);
     let right = bx + bw;
     let bottom = by + bh;
+    let tail = tahoe_tail_placement((bx, by, bw, bh), radius, tail);
 
     cr.new_sub_path();
     // Borde superior: izquierda -> derecha
@@ -2706,12 +2757,8 @@ fn build_tahoe_bubble_path(
     );
 
     // Borde derecho (con cola si el Dock está a la derecha)
-    if let Some((DockPosition::Right, center_y, tw, th)) = tail {
-        let half = (tw * 0.5).min((bh * 0.5 - r).max(0.0));
-        if half >= 4.0 && th >= 2.0 {
-            let cy = center_y.clamp(by + r + half + 2.0, bottom - r - half - 2.0);
-            append_tahoe_tail(cr, (right, cy), (0.0, 1.0), (1.0, 0.0), half, th);
-        }
+    if let Some((DockPosition::Right, cy, half, th)) = tail {
+        append_tahoe_tail(cr, (right, cy), (0.0, 1.0), (1.0, 0.0), half, th);
     }
     cr.line_to(right, bottom - r);
 
@@ -2726,14 +2773,8 @@ fn build_tahoe_bubble_path(
     );
 
     // Borde inferior (con cola orgánica curva estilo macOS Tahoe si el Dock está abajo)
-    if let Some((DockPosition::Bottom, center_x, tw, th)) = tail {
-        let half = (tw * 0.5).min((bw * 0.5 - r).max(0.0));
-        if half >= 4.0 && th >= 2.0 {
-            let min_cx = (bx + r + half).min(bx + bw * 0.5);
-            let max_cx = (right - r - half).max(bx + bw * 0.5);
-            let cx = center_x.clamp(min_cx, max_cx);
-            append_tahoe_tail(cr, (cx, bottom), (-1.0, 0.0), (0.0, 1.0), half, th);
-        }
+    if let Some((DockPosition::Bottom, cx, half, th)) = tail {
+        append_tahoe_tail(cr, (cx, bottom), (-1.0, 0.0), (0.0, 1.0), half, th);
     }
     cr.line_to(bx + r, bottom);
 
@@ -2748,12 +2789,8 @@ fn build_tahoe_bubble_path(
     );
 
     // Borde izquierdo (con cola si el Dock está a la izquierda)
-    if let Some((DockPosition::Left, center_y, tw, th)) = tail {
-        let half = (tw * 0.5).min((bh * 0.5 - r).max(0.0));
-        if half >= 4.0 && th >= 2.0 {
-            let cy = center_y.clamp(by + r + half + 2.0, bottom - r - half - 2.0);
-            append_tahoe_tail(cr, (bx, cy), (0.0, -1.0), (-1.0, 0.0), half, th);
-        }
+    if let Some((DockPosition::Left, cy, half, th)) = tail {
+        append_tahoe_tail(cr, (bx, cy), (0.0, -1.0), (-1.0, 0.0), half, th);
     }
     cr.line_to(bx, by + r);
 
@@ -2868,6 +2905,15 @@ fn draw_tahoe_bubble_surface(
         default_center
     };
     let (bx, by, tail) = (g, g, Some((pos, tail_center, tw, th)));
+
+    // El compositor sombrea cuerpo y cola: le decimos dónde queda la cola, relativa al cuerpo.
+    let placed = tahoe_tail_placement((bx, by, bw, bh), radius, tail).map(
+        |(pos, center, half, th)| match pos {
+            DockPosition::Bottom => (pos, center - bx, half, th),
+            DockPosition::Left | DockPosition::Right => (pos, center - by, half, th),
+        },
+    );
+    report_dock_tail(bw, bh, placed);
 
     let _ = cr.save();
 

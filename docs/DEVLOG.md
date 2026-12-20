@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Sombra del pico de los globos
+
+El compositor sombreaba solo el cuerpo de los globos; el pico se quedaba sin sombra, en los de `malus-de-ui` y en los del Dock.
+
+### Cambios Clave
+- **Un solo perfil del pico (`malus_de_common::popup_arrow`):** lo usan el dibujo de `malus-de-ui`, el del Dock y el compositor, así que los tres ven la misma silueta.
+  - `outline_on_side` gira el perfil hacia cualquier lado del cuerpo.
+  - El Dock dibuja su cola con `popup_arrow::segments`, en lugar de su copia de las medidas.
+- **Shader de sombras:** une al cuerpo squircle un SDF de polígono con el contorno del pico, en la sombra de contacto, en la penumbra y en el recorte interior (sin sombra bajo el pico translúcido). Sin pico anunciado, la sombra es la de siempre.
+- **Globos de ventana (`malus_de_ui::bubble`):** anuncian dónde cae el pico con un aviso IPC nuevo, `PopupArrowCenter`, cada vez que se mueve. El compositor lo guarda con la forma `PopupArrow` del popup, llegue antes o después que ella.
+- **Menús, pilas y etiquetas del Dock:** su cola apunta hacia el dock (abajo, a la izquierda o a la derecha).
+  - Son popups de su capa y van por otro camino del compositor, sin `PopupArrow`. El Dock anuncia cada cola con `DockPopupTail` al dibujarla, solo si cambia, y el compositor la empareja con el popup por el tamaño del cuerpo.
+  - En las pilas, el contorno se escala con la animación de apertura y cierre.
+  - Con el dock a un lado, colocar la cola en un globo muy bajo ya no puede hacer fallar a `clamp`.
+- **Galería:** sus globos de muestra son dibujos de la app, no popups, así que el compositor no los sombrea. Usan `shape::soft_bubble_shadow`, que sigue también el pico, en lugar de `soft_shadow`, que solo sigue el cuerpo.
+- **Comprobado:** el shader compila en la GPU (radeonsi) y un globo renderizado fuera de pantalla muestra la sombra alrededor del pico. Pruebas nuevas del contorno en cada lado, del emparejamiento por tamaño y de la sombra de la galería. Falta verlo en la sesión.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: fase 2 (lo de `malus-de-common`)
 
 El interruptor, la cápsula de cristal y la ventana con barra lateral se mudan de `malus-de-common` a `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md)).

@@ -21,6 +21,9 @@ use smithay::{
 };
 use tracing::{error, info};
 
+/// Puntos de contorno de pico que admite el shader (`MAX_ARROW_POINTS` en GLSL).
+const MAX_ARROW_POINTS: usize = 32;
+
 const SHADOW_VERT_SRC: &str = r#"#version 300 es
 precision highp float;
 
@@ -87,6 +90,43 @@ uniform float u_spread;         // Expansión sólida de la sombra
 uniform float u_offset_y;       // Desplazamiento de luz cenital (luz hacia abajo, u_offset_y > 0)
 uniform float u_opacity;        // Opacidad pico de la sombra
 uniform float u_contact_strength;
+// Pico de los globos (contorno abierto de base a base, en px relativos a la esquina superior
+// izquierda de la ventana; la punta en y < 0). Con u_arrow_count == 0 no hay pico.
+const int MAX_ARROW_POINTS = 32;
+uniform int u_arrow_count;
+uniform vec2 u_arrow_pts[MAX_ARROW_POINTS];
+
+// Distancia con signo a un polígono (cerrado por su base), de Inigo Quilez.
+float arrow_sdf(vec2 p) {
+    float d = dot(p - u_arrow_pts[0], p - u_arrow_pts[0]);
+    float s = 1.0;
+    for (int i = 0; i < MAX_ARROW_POINTS; i++) {
+        if (i >= u_arrow_count) {
+            break;
+        }
+        int j = (i == 0) ? u_arrow_count - 1 : i - 1;
+        vec2 vi = u_arrow_pts[i];
+        vec2 vj = u_arrow_pts[j];
+        vec2 e = vj - vi;
+        vec2 w = p - vi;
+        vec2 b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+        d = min(d, dot(b, b));
+        bvec3 c = bvec3(p.y >= vi.y, p.y < vj.y, e.x * w.y > e.y * w.x);
+        if (all(c) || all(not(c))) {
+            s = -s;
+        }
+    }
+    return s * sqrt(d);
+}
+
+// Une el pico (si lo hay) a la distancia `d` del cuerpo; `p` es relativo a la esquina superior
+// izquierda de la ventana y `grow` ensancha el pico como `u_spread` al cuerpo.
+float with_arrow(float d, vec2 p, float grow) {
+    if (u_arrow_count < 3) {
+        return d;
+    }
+    return min(d, arrow_sdf(p) - grow);
+}
 
 // Distancia con signo analítica a un rectángulo con esquinas circulares perfectas (Euclidiana L2)
 float rounded_box_sdf(vec2 p, vec2 b, float r) {
@@ -119,7 +159,11 @@ void main() {
     // de la ventana para garantizar cero desfases ni líneas blancas visibles.
     vec2 p_win = v_local_px - win_center;
     float r_win = (p_win.y < 0.0) ? r_top : r_bot;
-    float d_win = squircle_sdf(p_win, win_half, r_win, u_exponent);
+    float d_win = with_arrow(
+        squircle_sdf(p_win, win_half, r_win, u_exponent),
+        v_local_px - u_pad,
+        0.0
+    );
     float inner_mask = smoothstep(-1.5, 0.0, d_win);
 
     if (inner_mask <= 0.001) {
@@ -135,7 +179,11 @@ void main() {
     vec2 contact_center = win_center + vec2(0.0, u_offset_y * 0.2);
     vec2 p_contact = v_local_px - contact_center;
     float r_contact = (p_contact.y < 0.0) ? r_top : r_bot;
-    float d_contact = max(rounded_box_sdf(p_contact, win_half, r_contact), 0.0);
+    float d_contact = max(with_arrow(
+        rounded_box_sdf(p_contact, win_half, r_contact),
+        p_contact + win_half,
+        0.0
+    ), 0.0);
     float contact_sigma = max(u_blur_radius * 0.22, 2.0);
     float contact = exp(-pow(d_contact / contact_sigma, 2.0)) * u_contact_strength;
 
@@ -144,7 +192,11 @@ void main() {
     vec2 p_ambient = v_local_px - ambient_center;
     vec2 ambient_half = win_half + vec2(u_spread);
     float r_ambient = (p_ambient.y < 0.0) ? r_top : r_bot;
-    float d_ambient = max(rounded_box_sdf(p_ambient, ambient_half, r_ambient + u_spread), 0.0);
+    float d_ambient = max(with_arrow(
+        rounded_box_sdf(p_ambient, ambient_half, r_ambient + u_spread),
+        p_ambient + win_half,
+        u_spread
+    ), 0.0);
     float ambient_sigma = max(u_blur_radius * 0.85, 6.0);
     float ambient = exp(-pow(d_ambient / ambient_sigma, 2.0)) * 0.72;
 
@@ -188,6 +240,8 @@ pub struct WindowShadowPipeline {
     u_offset_y: ffi::types::GLint,
     u_opacity: ffi::types::GLint,
     u_contact_strength: ffi::types::GLint,
+    u_arrow_count: ffi::types::GLint,
+    u_arrow_pts: ffi::types::GLint,
 }
 
 impl WindowShadowPipeline {
@@ -266,6 +320,15 @@ impl WindowShadowPipeline {
                 c"u_contact_strength".as_ptr() as *const ffi::types::GLchar,
             );
 
+            let u_arrow_count = gl.GetUniformLocation(
+                program,
+                c"u_arrow_count".as_ptr() as *const ffi::types::GLchar,
+            );
+            let u_arrow_pts = gl.GetUniformLocation(
+                program,
+                c"u_arrow_pts".as_ptr() as *const ffi::types::GLchar,
+            );
+
             info!("✨ [WindowShadowPipeline] Pipeline de sombras squircle superelípticas (n=4.2) inicializado en GPU");
 
             Some(Self {
@@ -283,6 +346,8 @@ impl WindowShadowPipeline {
                 u_offset_y,
                 u_opacity,
                 u_contact_strength,
+                u_arrow_count,
+                u_arrow_pts,
             })
         }
     }
@@ -399,6 +464,7 @@ impl WindowShadowPipeline {
             10.0 * scale as f32,
             0.12,
             0.28,
+            &[],
         );
     }
 
@@ -466,6 +532,32 @@ impl WindowShadowPipeline {
         scale: f64,
         alpha: f32,
     ) {
+        self.render_menu_shadow_with_arrow(
+            gl,
+            projection,
+            menu_rect,
+            corner_radius,
+            exponent,
+            scale,
+            alpha,
+            &[],
+        );
+    }
+
+    /// Sombra de un globo: la del menú, siguiendo también el contorno del pico (`arrow`, en px
+    /// físicos relativos a la esquina superior izquierda de `menu_rect`; vacío si no hay pico).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_menu_shadow_with_arrow(
+        &self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        menu_rect: Rectangle<i32, Physical>,
+        corner_radius: f32,
+        exponent: f32,
+        scale: f64,
+        alpha: f32,
+        arrow: &[[f32; 2]],
+    ) {
         let a = alpha.clamp(0.0, 1.0);
         if a <= 0.001 {
             return;
@@ -474,10 +566,11 @@ impl WindowShadowPipeline {
         let spread = 0.0f32;
         let offset_y = 6.0 * scale as f32;
         let opacity = 0.15f32 * a;
-        self.render_shadow_with_style_and_exponent(
+        self.render_shadow_with_style_and_radii(
             gl,
             projection,
             menu_rect,
+            corner_radius,
             corner_radius,
             exponent,
             blur_radius,
@@ -485,6 +578,7 @@ impl WindowShadowPipeline {
             offset_y,
             opacity,
             0.18 * a,
+            arrow,
         );
     }
 
@@ -541,6 +635,7 @@ impl WindowShadowPipeline {
             offset_y,
             opacity,
             contact_strength,
+            &[],
         );
     }
 
@@ -558,10 +653,13 @@ impl WindowShadowPipeline {
         offset_y: f32,
         opacity: f32,
         contact_strength: f32,
+        arrow: &[[f32; 2]],
     ) {
         if win_rect.size.w <= 0 || win_rect.size.h <= 0 {
             return;
         }
+        // Más puntos de los que admite el shader: se sombrea solo el cuerpo.
+        let arrow = if arrow.len() <= MAX_ARROW_POINTS { arrow } else { &[] };
 
         // Expansión del quad de sombra para dar margen completo a la penumbra difusa:
         // Puesto que la luz viene de arriba, la sombra cae hacia abajo (+Y):
@@ -650,6 +748,11 @@ impl WindowShadowPipeline {
             gl.Uniform1f(self.u_offset_y, offset_y);
             gl.Uniform1f(self.u_opacity, opacity);
             gl.Uniform1f(self.u_contact_strength, contact_strength);
+            // Los uniformes persisten en el programa: hay que poner el pico a cero cuando no lo hay.
+            gl.Uniform1i(self.u_arrow_count, arrow.len() as i32);
+            if !arrow.is_empty() {
+                gl.Uniform2fv(self.u_arrow_pts, arrow.len() as i32, arrow.as_ptr() as *const f32);
+            }
 
             // Desactivar atributos previos para renderizar directamente vía gl_VertexID procedural
             // e impedir cualquier interferencia de VertexAttribDivisor previo de Smithay
@@ -971,11 +1074,31 @@ pub struct MenuShadowRenderElement {
     menu_rect: Rectangle<i32, Physical>,
     corner_radius: f32,
     scale: f64,
+    /// Contorno del pico del globo, si lo tiene (ver [`crate::state::ArrowOutline`]).
+    arrow: Option<crate::state::ArrowOutline>,
     geometry: Rectangle<i32, Physical>,
     src: Rectangle<f64, Buffer>,
 }
 
+const _: () = assert!(crate::state::ARROW_OUTLINE_POINTS <= MAX_ARROW_POINTS);
+
 impl MenuShadowRenderElement {
+    /// Sombra de un globo cuyo pico sombrea también, si `arrow` lo trae.
+    pub fn with_arrow(
+        id: impl Into<Id>,
+        commit: CommitCounter,
+        pipeline: Arc<WindowShadowPipeline>,
+        menu_rect: Rectangle<i32, Physical>,
+        corner_radius: f32,
+        scale: f64,
+        arrow: Option<crate::state::ArrowOutline>,
+    ) -> Self {
+        Self {
+            arrow,
+            ..Self::new(id, commit, pipeline, menu_rect, corner_radius, scale)
+        }
+    }
+
     pub fn new(
         id: impl Into<Id>,
         commit: CommitCounter,
@@ -1005,6 +1128,7 @@ impl MenuShadowRenderElement {
             menu_rect,
             corner_radius,
             scale,
+            arrow: None,
             geometry,
             src,
         }
@@ -1064,12 +1188,15 @@ impl RenderElement<GlesRenderer> for MenuShadowRenderElement {
     ) -> Result<(), GlesError> {
         let projection = *frame.projection();
         frame.with_context(|gl| {
-            self.pipeline.render_menu_shadow(
+            self.pipeline.render_menu_shadow_with_arrow(
                 gl,
                 &projection,
                 self.menu_rect,
                 self.corner_radius,
+                4.2,
                 self.scale,
+                1.0,
+                self.arrow.as_ref().map_or(&[][..], |a| &a[..]),
             );
         })
     }

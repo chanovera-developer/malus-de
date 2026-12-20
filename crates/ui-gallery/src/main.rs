@@ -342,8 +342,9 @@ fn bubbles() -> gtk4::FlowBox {
                     Side::Top | Side::Bottom => bw / 2.0,
                     Side::Left | Side::Right => bh / 2.0,
                 };
-                shape::soft_shadow(cr, x, y, bw, bh, radius::POPOVER, 8.0);
-                shape::bubble(cr, x, y, bw, bh, radius::POPOVER, Arrow::standard(side, along));
+                let arrow = Arrow::standard(side, along);
+                shape::soft_bubble_shadow(cr, x, y, bw, bh, radius::POPOVER, arrow, 8.0);
+                shape::bubble(cr, x, y, bw, bh, radius::POPOVER, arrow);
                 let dark = fg.r > 0.5;
                 shape::fill(cr, if dark { Rgba::hex(0x2c2c2e) } else { Rgba::hex(0xffffff) });
             }),
