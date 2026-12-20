@@ -13,29 +13,19 @@ use malus_de_ui::switch::MacSwitch as Switch;
 
 /// Con superelipse n=4.2, r=19.0 px iguala la profundidad visual de esquina (~2.9 px) de `border-radius: 10px` en el sidebar.
 pub(crate) const WIFI_CARD_SQUIRCLE_RADIUS: f64 = 19.0;
-const WIFI_BUTTON_SQUIRCLE_RADIUS: f64 = 11.5;
 pub(crate) const WIFI_BADGE_SQUIRCLE_RADIUS: f64 = 15.0;
 const WIFI_MENU_ITEM_SQUIRCLE_RADIUS: f64 = 14.0;
 
-/// Dibuja una insignia cuadrada-squircle azul estilo macOS con el glifo centrado.
-pub(crate) fn make_squircle_badge(
-    size: i32,
-    icon_name: &str,
-    icon_px: i32,
-    radius: f64,
-) -> Overlay {
-    // Colores muestreados exactamente de macOS: (66, 144, 249) -> (60, 132, 242)
-    make_squircle_colored_badge(
-        size,
-        icon_name,
-        icon_px,
-        radius,
-        (0.259, 0.565, 0.976),
-        (0.235, 0.518, 0.949),
-    )
+// Los helpers squircle de Ajustes dibujan con `malus-de-ui` (ADR 0022, fase 3). Conservan su
+// firma para no tocar los cientos de llamadas; cada panel los irá cambiando por el crate.
+
+/// Insignia squircle azul estilo macOS con el glifo centrado (`malus_de_ui::badge`).
+pub(crate) fn make_squircle_badge(size: i32, icon_name: &str, icon_px: i32, radius: f64) -> Overlay {
+    let (top, bottom) = malus_de_ui::badge::BLUE;
+    malus_de_ui::badge::badge(size, icon_name, icon_px, radius, top, bottom)
 }
 
-/// Dibuja una insignia cuadrada-squircle estilo macOS con gradiente vertical configurable.
+/// Insignia squircle estilo macOS con degradado vertical de `top_rgb` a `bot_rgb`.
 pub(crate) fn make_squircle_colored_badge(
     size: i32,
     icon_name: &str,
@@ -44,139 +34,25 @@ pub(crate) fn make_squircle_colored_badge(
     top_rgb: (f64, f64, f64),
     bot_rgb: (f64, f64, f64),
 ) -> Overlay {
-    let overlay = Overlay::builder()
-        .width_request(size)
-        .height_request(size)
-        .halign(Align::Center)
-        .valign(Align::Start)
-        .build();
-
-    let bg = DrawingArea::new();
-    bg.set_content_width(size);
-    bg.set_content_height(size);
-    bg.set_can_target(false);
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let grad = gtk4::cairo::LinearGradient::new(0.0, 0.0, 0.0, height);
-        grad.add_color_stop_rgba(0.0, top_rgb.0, top_rgb.1, top_rgb.2, 1.0);
-        grad.add_color_stop_rgba(1.0, bot_rgb.0, bot_rgb.1, bot_rgb.2, 1.0);
-
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        crate::squircle_path(cr, width - 1.0, height - 1.0, radius);
-        let _ = cr.set_source(&grad);
-        let _ = cr.fill_preserve();
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-        let _ = cr.restore();
-    });
-
-    let icon = Image::builder()
-        .icon_name(icon_name)
-        .pixel_size(icon_px)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .css_classes(["wifi-badge-glyph"])
-        .build();
-
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(&icon);
-    overlay
+    let rgba = |(r, g, b): (f64, f64, f64)| malus_de_ui::Rgba::new(r, g, b, 1.0);
+    malus_de_ui::badge::badge(size, icon_name, icon_px, radius, rgba(top_rgb), rgba(bot_rgb))
 }
 
-/// Dibuja la insignia cuadrada-squircle azul de Wi-Fi estilo macOS con el glifo centrado.
+/// Insignia squircle azul de Wi-Fi.
 fn make_squircle_wifi_badge(size: i32, icon_px: i32, radius: f64) -> Overlay {
     make_squircle_badge(size, "network-wireless-symbolic", icon_px, radius)
 }
 
-/// Envuelve un contenedor tipo tarjeta con fondo gris claro y borde Squircle en Cairo.
-/// El radio por defecto es 10.0px (idéntico al radio de las secciones y filas de la barra lateral).
+/// Tarjeta de sección (`malus_de_ui::surface::section_card`), que se repinta al cambiar el acento.
 pub(crate) fn wrap_squircle_card(inner: &GtkBox, radius: f64) -> Overlay {
-    let overlay = Overlay::builder()
-        .hexpand(true)
-        .vexpand(false)
-        .valign(Align::Start)
-        .build();
-    let bg = DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(false);
-    bg.set_valign(Align::Fill);
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let dark = libadwaita::StyleManager::default().is_dark();
-        let tint_content = malus_de_common::config::load_tint_content_pane();
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        crate::squircle_path(cr, width - 1.0, height - 1.0, radius);
-        if tint_content {
-            let (r, g, b) = crate::accent_color();
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.042);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.025);
-            }
-            let _ = cr.fill_preserve();
-            cr.set_source_rgba(r, g, b, if dark { 0.088 } else { 0.072 });
-            let _ = cr.fill_preserve();
-            cr.set_line_width(1.0);
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.070);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
-            }
-            let _ = cr.stroke_preserve();
-            cr.set_source_rgba(r, g, b, if dark { 0.19 } else { 0.155 });
-            let _ = cr.stroke();
-        } else {
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.055);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.036);
-            }
-            let _ = cr.fill_preserve();
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.095);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.075);
-            }
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
-        }
-        let _ = cr.restore();
-    });
+    let (card, bg) = malus_de_ui::surface::section_card(inner, radius);
     crate::register_accent_draw_area(&bg);
-
-    let bg_weak = bg.downgrade();
-    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(area) = bg_weak.upgrade() {
-            area.queue_draw();
-        }
-    });
-
-    inner.set_vexpand(false);
-    inner.set_valign(Align::Start);
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(inner);
-    overlay.set_measure_overlay(inner, true);
-    overlay
+    card
 }
 
-/// Crea un botón estilo macOS compacto y ajustado al texto con forma cápsula/squircle.
-pub(crate) fn make_squircle_button(
-    label: &str,
-    primary: bool,
-    tooltip: Option<&str>,
-) -> (Overlay, Button) {
+/// Botón cápsula estilo macOS ajustado al texto; con `primary`, de acento
+/// (`malus_de_ui::surface::pill`).
+pub(crate) fn make_squircle_button(label: &str, primary: bool, tooltip: Option<&str>) -> (Overlay, Button) {
     let btn = Button::builder()
         .label(label)
         .has_frame(false)
@@ -184,263 +60,40 @@ pub(crate) fn make_squircle_button(
         .vexpand(false)
         .halign(Align::Center)
         .valign(Align::Center)
-        .css_classes([if primary {
-            "wifi-squircle-btn-primary"
-        } else {
-            "wifi-squircle-btn"
-        }])
+        .css_classes([if primary { "wifi-squircle-btn-primary" } else { "wifi-squircle-btn" }])
         .build();
     if let Some(tip) = tooltip {
         btn.set_tooltip_text(Some(tip));
     }
-
-    let bg = DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(true);
+    let look = if primary { malus_de_ui::surface::Pill::Accent } else { malus_de_ui::surface::Pill::Soft };
+    let (overlay, bg) = malus_de_ui::surface::pill(&btn, look);
     crate::register_accent_draw_area(&bg);
-
-    let btn_weak = btn.downgrade();
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let flags = btn_weak
-            .upgrade()
-            .map(|b| b.state_flags())
-            .unwrap_or(StateFlags::empty());
-        let hovered = flags.contains(StateFlags::PRELIGHT);
-        let active = flags.contains(StateFlags::ACTIVE);
-        let insensitive = flags.contains(StateFlags::INSENSITIVE);
-        let dark = libadwaita::StyleManager::default().is_dark();
-
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        let pill_r = ((height - 1.0) * 0.48).max(WIFI_BUTTON_SQUIRCLE_RADIUS);
-        crate::squircle_path(cr, width - 1.0, height - 1.0, pill_r);
-        if primary {
-            let alpha = if insensitive { 0.45 } else { 1.0 };
-            let (r, g, b) = crate::accent_color();
-            if active {
-                cr.set_source_rgba(r * 0.8, g * 0.8, b * 0.8, alpha);
-            } else if hovered {
-                cr.set_source_rgba(
-                    r + (1.0 - r) * 0.08,
-                    g + (1.0 - g) * 0.08,
-                    b + (1.0 - b) * 0.08,
-                    alpha,
-                );
-            } else {
-                cr.set_source_rgba(r, g, b, alpha);
-            }
-            let _ = cr.fill_preserve();
-            cr.set_source_rgba(r * 0.75, g * 0.75, b * 0.75, 0.25 * alpha);
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
-        } else {
-            if dark {
-                if active {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
-                } else if hovered {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
-                } else {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-                }
-            } else if active {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.16);
-            } else if hovered {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.11);
-            } else {
-                // macOS usa gris translúcido rgba(0,0,0,0.075):
-                // En fondo blanco (255) genera exactamente (236, 236, 236) [#ECECEC]
-                // En fondo de tarjeta (247) genera exactamente (228, 228, 228) [#E4E4E4]
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.075);
-            }
-            let _ = cr.fill_preserve();
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.14);
-            } else if active || hovered {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.09);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.065);
-            }
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
-        }
-        let _ = cr.restore();
-    });
-
-    let bg_state = bg.clone();
-    btn.connect_state_flags_changed(move |_, _| {
-        bg_state.queue_draw();
-    });
-
-    let bg_theme = bg.downgrade();
-    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(area) = bg_theme.upgrade() {
-            area.queue_draw();
-        }
-    });
-
-    let overlay = Overlay::builder()
-        .hexpand(false)
-        .vexpand(false)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(&btn);
-    overlay.set_measure_overlay(&btn, true);
     (overlay, btn)
 }
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(crate) enum RoundControlStyle {
-    /// Botón redondo sólido estilo macOS (ej. botón '?' con relleno gris #ECECEC / rgba(0,0,0,0.075))
+    /// Botón redondo sólido estilo macOS (el `?`).
     SolidButton,
-    /// Botón circular con contorno (ej. botón '⋯' de fila en macOS: borde circular sutil y fondo al pasar el cursor)
+    /// Círculo con contorno (el `⋯` de una fila).
     CircleOutline,
-    /// Botón con fondo transparente en reposo que se resalta solo al pasar el cursor (ej. botón '🔄' de refrescar)
+    /// Transparente en reposo, resaltado al pasar el cursor (recargar).
     SubtleHover,
 }
 
-/// Envuelve botones compactos (`⋯`, `?`, recargar) con un Squircle redondo con los estilos muestreados de macOS.
+/// Fondo redondo de un botón compacto (`⋯`, `?`, recargar): `malus_de_ui::surface::round`.
 pub(crate) fn wrap_squircle_round_control<W: gtk4::prelude::IsA<gtk4::Widget>>(
     widget: &W,
     size: i32,
     style: RoundControlStyle,
 ) -> Overlay {
-    let w_ref = widget.as_ref();
-    let overlay = Overlay::builder()
-        .width_request(size)
-        .height_request(size)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-
-    let bg = DrawingArea::new();
-    bg.set_content_width(size);
-    bg.set_content_height(size);
-    bg.set_can_target(false);
-
-    let w_weak = w_ref.downgrade();
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let flags = w_weak
-            .upgrade()
-            .map(|x| x.state_flags())
-            .unwrap_or(StateFlags::empty());
-        let hovered = flags.contains(StateFlags::PRELIGHT);
-        let active = flags.contains(StateFlags::ACTIVE);
-        let dark = libadwaita::StyleManager::default().is_dark();
-        let _ = cr.save();
-        if matches!(
-            style,
-            RoundControlStyle::CircleOutline | RoundControlStyle::SolidButton
-        ) {
-            let cx = width * 0.5;
-            let cy = height * 0.5;
-            let circle_r = (width.min(height) - 1.0) * 0.5;
-            cr.new_sub_path();
-            cr.arc(cx, cy, circle_r, 0.0, std::f64::consts::TAU);
-            cr.close_path();
-        } else {
-            cr.translate(0.5, 0.5);
-            let radius = (width.min(height) - 1.0) * 0.48;
-            crate::squircle_path(cr, width - 1.0, height - 1.0, radius);
-        }
-
-        match style {
-            RoundControlStyle::SolidButton => {
-                // Estilo botón '?' de macOS: fondo gris (236, 236, 236) idéntico a Avanzado...
-                if dark {
-                    if active {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
-                    } else if hovered {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
-                    } else {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-                    }
-                } else if active {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.16);
-                } else if hovered {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.11);
-                } else {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.075);
-                }
-                let _ = cr.fill_preserve();
-                if dark {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.14);
-                } else if active || hovered {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.09);
-                } else {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.065);
-                }
-                cr.set_line_width(1.0);
-                let _ = cr.stroke();
-            }
-            RoundControlStyle::CircleOutline => {
-                // Estilo botón '⋯' de macOS: contorno circular visible en reposo
-                if hovered || active {
-                    if dark {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, if active { 0.20 } else { 0.14 });
-                    } else {
-                        cr.set_source_rgba(0.0, 0.0, 0.0, if active { 0.14 } else { 0.08 });
-                    }
-                    let _ = cr.fill_preserve();
-                }
-                if dark {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, if active { 0.30 } else { 0.22 });
-                } else {
-                    cr.set_source_rgba(0.0, 0.0, 0.0, if active { 0.26 } else { 0.18 });
-                }
-                cr.set_line_width(1.0);
-                let _ = cr.stroke();
-            }
-            RoundControlStyle::SubtleHover => {
-                // Estilo botón '🔄': transparente en reposo, resaltado al interactuar
-                if hovered || active {
-                    if dark {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, if active { 0.20 } else { 0.14 });
-                    } else {
-                        cr.set_source_rgba(0.0, 0.0, 0.0, if active { 0.14 } else { 0.075 });
-                    }
-                    let _ = cr.fill_preserve();
-                    if dark {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
-                    } else {
-                        cr.set_source_rgba(0.0, 0.0, 0.0, 0.09);
-                    }
-                    cr.set_line_width(1.0);
-                    let _ = cr.stroke();
-                }
-            }
-        }
-        let _ = cr.restore();
-    });
-
-    let bg_state = bg.clone();
-    w_ref.connect_state_flags_changed(move |_, _| {
-        bg_state.queue_draw();
-    });
-
-    let bg_theme = bg.downgrade();
-    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(area) = bg_theme.upgrade() {
-            area.queue_draw();
-        }
-    });
-
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(w_ref);
-    overlay.set_measure_overlay(w_ref, true);
-    overlay
+    use malus_de_ui::surface::Round;
+    let look = match style {
+        RoundControlStyle::SolidButton => Round::Solid,
+        RoundControlStyle::CircleOutline => Round::Outline,
+        RoundControlStyle::SubtleHover => Round::Subtle,
+    };
+    malus_de_ui::surface::round(widget, size, look)
 }
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -1751,81 +1404,8 @@ pub(crate) fn build_squircle_chevron_menu_button(
         .tooltip_text(tooltip)
         .build();
 
-    let bg = DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(true);
+    let (overlay, bg) = malus_de_ui::surface::pill(&btn, malus_de_ui::surface::Pill::Soft);
     crate::register_accent_draw_area(&bg);
-
-    let btn_weak = btn.downgrade();
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let flags = btn_weak
-            .upgrade()
-            .map(|b| b.state_flags())
-            .unwrap_or(StateFlags::empty());
-        let hovered = flags.contains(StateFlags::PRELIGHT);
-        let active = flags.contains(StateFlags::ACTIVE);
-        let dark = libadwaita::StyleManager::default().is_dark();
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        let r = ((height - 1.0) * 0.48).max(WIFI_BUTTON_SQUIRCLE_RADIUS);
-        crate::squircle_path(cr, width - 1.0, height - 1.0, r);
-        if dark {
-            cr.set_source_rgba(
-                1.0,
-                1.0,
-                1.0,
-                if active {
-                    0.22
-                } else if hovered {
-                    0.16
-                } else {
-                    0.10
-                },
-            );
-        } else {
-            cr.set_source_rgba(
-                0.0,
-                0.0,
-                0.0,
-                if active {
-                    0.16
-                } else if hovered {
-                    0.11
-                } else {
-                    0.075
-                },
-            );
-        }
-        let _ = cr.fill_preserve();
-        cr.set_source_rgba(
-            if dark { 1.0 } else { 0.0 },
-            if dark { 1.0 } else { 0.0 },
-            if dark { 1.0 } else { 0.0 },
-            if dark { 0.14 } else { 0.065 },
-        );
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-        let _ = cr.restore();
-    });
-
-    let bg_state = bg.clone();
-    btn.connect_state_flags_changed(move |_, _| bg_state.queue_draw());
-
-    let overlay = Overlay::builder()
-        .hexpand(false)
-        .vexpand(false)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(&btn);
-    overlay.set_measure_overlay(&btn, true);
     (overlay, btn)
 }
 

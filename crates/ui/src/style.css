@@ -95,3 +95,6 @@ label.mui-copied-pill {
 
 /* Velo detrás de un modal (modal::Scrim). */
 box.mui-scrim { background-color: rgba(0, 0, 0, 0.22); }
+
+/* Glifo de una insignia (badge::badge), blanco sobre el color. */
+image.mui-badge-glyph { color: #ffffff; }

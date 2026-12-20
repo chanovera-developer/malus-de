@@ -3,7 +3,9 @@
 //! - [`tokens`]: valores comunes (forma, radios, texto, opacidades, colores).
 //! - [`shape`]: formas squircle y globos, y su pintado.
 //! - [`paint`]: colores vistos desde un widget (primer plano, tema, acento).
-//! - [`surface`]: fondos squircle, tarjetas y la superficie de los menús.
+//! - [`surface`]: fondos squircle, tarjetas (también la de sección de Ajustes), cápsulas y
+//!   controles redondos.
+//! - [`badge`]: insignia squircle de color con un glifo (filas de Ajustes).
 //! - [`button`]: botones suave, de icono y fila de menú.
 //! - [`bubble`]: globo de cristal con pico, y menú de cristal sin él.
 //! - [`popover`]: el menú de cristal para un `Popover` ya hecho.
@@ -19,6 +21,7 @@
 //! Cada componente instala solo la hoja CSS del crate la primera vez que se crea.
 
 pub mod bubble;
+pub mod badge;
 pub mod button;
 pub mod field;
 pub mod glass;

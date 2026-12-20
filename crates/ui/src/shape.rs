@@ -202,6 +202,18 @@ pub fn fill(cr: &Context, color: Rgba) {
     let _ = cr.fill();
 }
 
+/// Rellena el trazo actual con `color` y lo conserva (para perfilarlo o rellenarlo otra vez).
+pub fn fill_preserve(cr: &Context, color: Rgba) {
+    cr.set_source_rgba(color.r, color.g, color.b, color.a);
+    let _ = cr.fill_preserve();
+}
+
+/// Perfila el trazo actual con `color` (al grosor de línea vigente) y lo conserva.
+pub fn stroke_preserve(cr: &Context, color: Rgba) {
+    cr.set_source_rgba(color.r, color.g, color.b, color.a);
+    let _ = cr.stroke_preserve();
+}
+
 /// Filo de 1 px de un squircle, por dentro del rectángulo (para que no se corte en el borde
 /// del área de dibujo).
 pub fn hairline(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64, color: Rgba) {

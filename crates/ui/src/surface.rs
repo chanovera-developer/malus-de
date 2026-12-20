@@ -82,3 +82,241 @@ pub fn card(content: &impl IsA<gtk4::Widget>, radius: f64, fill: f64, border: f6
     overlay.set_measure_overlay(content.as_ref(), true);
     overlay
 }
+
+/// Rellena el trazo actual con `fill`, lo perfila con un filo de 1 px de `stroke` y lo descarta.
+fn fill_and_stroke(cr: &gtk4::cairo::Context, fill: Rgba, stroke: Rgba) {
+    cr.set_source_rgba(fill.r, fill.g, fill.b, fill.a);
+    let _ = cr.fill_preserve();
+    cr.set_source_rgba(stroke.r, stroke.g, stroke.b, stroke.a);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+}
+
+/// Blanco (tema oscuro) o negro (claro) con opacidad `a`: los grises translúcidos de macOS.
+fn ink(dark: bool, a: f64) -> Rgba {
+    if dark {
+        Rgba::new(1.0, 1.0, 1.0, a)
+    } else {
+        Rgba::new(0.0, 0.0, 0.0, a)
+    }
+}
+
+/// Tarjeta de sección de Ajustes: gris translúcido con filo y radio squircle `radius`. Con
+/// «Teñir el panel de contenido» (Apariencia) se tiñe con el acento. El `DrawingArea` devuelto
+/// es el fondo, para repintarlo cuando cambie el acento.
+pub fn section_card(content: &impl IsA<gtk4::Widget>, radius: f64) -> (Overlay, DrawingArea) {
+    crate::style::ensure();
+    let content = content.as_ref();
+    let overlay = Overlay::builder().hexpand(true).vexpand(false).valign(gtk4::Align::Start).build();
+    let bg = DrawingArea::builder().can_target(false).hexpand(true).vexpand(false).valign(gtk4::Align::Fill).build();
+    bg.set_draw_func(move |area, cr, w, h| {
+        let (w, h) = (w as f64, h as f64);
+        if w <= 2.0 || h <= 2.0 {
+            return;
+        }
+        let dark = crate::glass::widget_is_dark(area);
+        shape::squircle(cr, 0.5, 0.5, w - 1.0, h - 1.0, radius);
+        if malus_de_common::config::load_tint_content_pane() {
+            let accent = crate::tokens::accent();
+            shape::fill_preserve(cr, ink(dark, if dark { 0.042 } else { 0.025 }));
+            shape::fill_preserve(cr, accent.with_alpha(if dark { 0.088 } else { 0.072 }));
+            cr.set_line_width(1.0);
+            shape::stroke_preserve(cr, ink(dark, if dark { 0.070 } else { 0.055 }));
+            shape::stroke_preserve(cr, accent.with_alpha(if dark { 0.19 } else { 0.155 }));
+            cr.new_path();
+        } else {
+            fill_and_stroke(cr, ink(dark, if dark { 0.055 } else { 0.036 }), ink(dark, if dark { 0.095 } else { 0.075 }));
+        }
+    });
+    content.set_vexpand(false);
+    content.set_valign(gtk4::Align::Start);
+    overlay.set_child(Some(&bg));
+    overlay.add_overlay(content);
+    overlay.set_measure_overlay(content, true);
+    (overlay, bg)
+}
+
+/// Aspecto de una cápsula ([`pill`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pill {
+    /// Gris translúcido (Avanzado…, Detalles…, `••• ⌄`).
+    Soft,
+    /// Acento (el botón principal de un pie: Aceptar, Conectar…).
+    Accent,
+}
+
+/// Radio mínimo de una cápsula: más bajas, se ven como squircle y no como cápsula.
+const PILL_MIN_RADIUS: f64 = 11.5;
+
+/// Pone detrás de `control` (un botón o un `MenuButton`) una cápsula squircle con el aspecto
+/// `look`, que sigue su estado (cursor, pulsado, desactivado). `control` lleva la clase
+/// `mui-pill` (y `mui-pill-accent` con [`Pill::Accent`]), cuyo aspecto base (pill.css: 22 px
+/// de alto mínimo, 10 px de relleno a los lados y texto de 12 px) cada app puede ajustar. El `DrawingArea` devuelto es el fondo, para
+/// repintarlo cuando cambie el acento.
+pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> (Overlay, DrawingArea) {
+    crate::style::ensure();
+    crate::style::ensure_pill();
+    let control = control.as_ref();
+    control.add_css_class("mui-pill");
+    if look == Pill::Accent {
+        control.add_css_class("mui-pill-accent");
+    }
+    let bg = DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
+    let weak = control.downgrade();
+    bg.set_draw_func(move |area, cr, w, h| {
+        let (w, h) = (w as f64, h as f64);
+        if w <= 2.0 || h <= 2.0 {
+            return;
+        }
+        let flags = weak.upgrade().map(|c| c.state_flags()).unwrap_or(StateFlags::empty());
+        let hover = flags.contains(StateFlags::PRELIGHT);
+        let pressed = flags.contains(StateFlags::ACTIVE);
+        let dark = crate::glass::widget_is_dark(area);
+        shape::squircle(cr, 0.5, 0.5, w - 1.0, h - 1.0, ((h - 1.0) * 0.48).max(PILL_MIN_RADIUS));
+        match look {
+            Pill::Accent => {
+                let a = if flags.contains(StateFlags::INSENSITIVE) { 0.45 } else { 1.0 };
+                let accent = crate::tokens::accent();
+                let fill = if pressed {
+                    accent.scaled(0.8)
+                } else if hover {
+                    accent.toward_white(0.08)
+                } else {
+                    accent
+                };
+                fill_and_stroke(cr, fill.with_alpha(a), accent.scaled(0.75).with_alpha(0.25 * a));
+            }
+            Pill::Soft => {
+                let fill = match (dark, pressed, hover) {
+                    (true, true, _) => 0.22,
+                    (true, false, true) => 0.16,
+                    (true, false, false) => 0.10,
+                    (false, true, _) => 0.16,
+                    (false, false, true) => 0.11,
+                    // Sobre blanco da #ECECEC, y sobre una tarjeta #E4E4E4, como macOS.
+                    (false, false, false) => 0.075,
+                };
+                let stroke = match (dark, pressed || hover) {
+                    (true, _) => 0.14,
+                    (false, true) => 0.09,
+                    (false, false) => 0.065,
+                };
+                fill_and_stroke(cr, ink(dark, fill), ink(dark, stroke));
+            }
+        }
+    });
+    {
+        let bg = bg.clone();
+        control.connect_state_flags_changed(move |_, _| bg.queue_draw());
+    }
+    let overlay = Overlay::builder().hexpand(false).vexpand(false).halign(gtk4::Align::Center).valign(gtk4::Align::Center).build();
+    overlay.set_child(Some(&bg));
+    overlay.add_overlay(control);
+    overlay.set_measure_overlay(control, true);
+    (overlay, bg)
+}
+
+/// Aspecto de un control redondo ([`round`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Round {
+    /// Círculo gris relleno (el `?` de ayuda).
+    Solid,
+    /// Círculo con contorno; se rellena al pasar el cursor (el `⋯` de una fila).
+    Outline,
+    /// Squircle transparente que solo aparece al pasar el cursor (recargar).
+    Subtle,
+}
+
+/// Pone detrás de `control` un fondo redondo de `size` × `size` con el aspecto `look`, que sigue
+/// su estado.
+pub fn round(control: &impl IsA<gtk4::Widget>, size: i32, look: Round) -> Overlay {
+    crate::style::ensure();
+    let control = control.as_ref();
+    let overlay = Overlay::builder()
+        .width_request(size)
+        .height_request(size)
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .build();
+    let bg = DrawingArea::builder().content_width(size).content_height(size).can_target(false).build();
+    let weak = control.downgrade();
+    bg.set_draw_func(move |area, cr, w, h| {
+        let (w, h) = (w as f64, h as f64);
+        if w <= 2.0 || h <= 2.0 {
+            return;
+        }
+        let flags = weak.upgrade().map(|c| c.state_flags()).unwrap_or(StateFlags::empty());
+        let hover = flags.contains(StateFlags::PRELIGHT);
+        let pressed = flags.contains(StateFlags::ACTIVE);
+        let dark = crate::glass::widget_is_dark(area);
+        match look {
+            Round::Solid | Round::Outline => {
+                cr.new_sub_path();
+                cr.arc(w * 0.5, h * 0.5, (w.min(h) - 1.0) * 0.5, 0.0, std::f64::consts::TAU);
+                cr.close_path();
+            }
+            Round::Subtle => {
+                shape::squircle(cr, 0.5, 0.5, w - 1.0, h - 1.0, (w.min(h) - 1.0) * 0.48);
+            }
+        }
+        cr.set_line_width(1.0);
+        match look {
+            Round::Solid => {
+                let fill = match (dark, pressed, hover) {
+                    (true, true, _) => 0.22,
+                    (true, false, true) => 0.16,
+                    (true, false, false) => 0.10,
+                    (false, true, _) => 0.16,
+                    (false, false, true) => 0.11,
+                    (false, false, false) => 0.075,
+                };
+                let stroke = match (dark, pressed || hover) {
+                    (true, _) => 0.14,
+                    (false, true) => 0.09,
+                    (false, false) => 0.065,
+                };
+                fill_and_stroke(cr, ink(dark, fill), ink(dark, stroke));
+            }
+            Round::Outline => {
+                if hover || pressed {
+                    let a = match (dark, pressed) {
+                        (true, true) => 0.20,
+                        (true, false) => 0.14,
+                        (false, true) => 0.14,
+                        (false, false) => 0.08,
+                    };
+                    shape::fill_preserve(cr, ink(dark, a));
+                }
+                let a = match (dark, pressed) {
+                    (true, true) => 0.30,
+                    (true, false) => 0.22,
+                    (false, true) => 0.26,
+                    (false, false) => 0.18,
+                };
+                shape::stroke_preserve(cr, ink(dark, a));
+                cr.new_path();
+            }
+            Round::Subtle => {
+                if hover || pressed {
+                    let a = match (dark, pressed) {
+                        (true, true) => 0.20,
+                        (true, false) => 0.14,
+                        (false, true) => 0.14,
+                        (false, false) => 0.075,
+                    };
+                    fill_and_stroke(cr, ink(dark, a), ink(dark, if dark { 0.16 } else { 0.09 }));
+                } else {
+                    cr.new_path();
+                }
+            }
+        }
+    });
+    {
+        let bg = bg.clone();
+        control.connect_state_flags_changed(move |_, _| bg.queue_draw());
+    }
+    overlay.set_child(Some(&bg));
+    overlay.add_overlay(control);
+    overlay.set_measure_overlay(control, true);
+    overlay
+}

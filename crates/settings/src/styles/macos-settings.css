@@ -1032,10 +1032,6 @@ viewport {
     margin-bottom: 0px;
 }
 
-.wifi-badge-glyph {
-    color: #ffffff;
-}
-
 .wifi-row-separator {
     min-height: 1px;
     background-color: alpha(@borders, 0.45);

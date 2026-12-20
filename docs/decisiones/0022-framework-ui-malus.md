@@ -145,7 +145,12 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 
 ### Fase 3 — Lo de Ajustes y Branches ⬜
 - [x] El select: `malus_de_ui::select::Select`, con separadores, opciones ocultas, acciones al final y cambio de opciones en vivo. La Configuración de la Terminal lo usa.
-- [ ] Los helpers squircle de `wifi_pane.rs`.
+- [x] Los helpers squircle de `wifi_pane.rs` dibujan con el crate y conservan su firma, para no tocar sus ~700 llamadas (eso va con «panel a panel»):
+  - Insignias (`make_squircle_badge`, `make_squircle_colored_badge`): `malus_de_ui::badge`, con el azul de macOS en `badge::BLUE`.
+  - Tarjeta de sección (`wrap_squircle_card`): `surface::section_card`, teñida de acento con «Teñir el panel de contenido».
+  - Cápsulas (`make_squircle_button` y el `••• ⌄` de `build_squircle_chevron_menu_button`): `surface::pill`, gris (`Pill::Soft`) o de acento (`Pill::Accent`). Su aspecto base (`pill.css`) va por debajo de las hojas de las apps, como el del interruptor.
+  - Controles redondos (`wrap_squircle_round_control`): `surface::round`, con `Round::Solid` (`?`), `Round::Outline` (`⋯`) y `Round::Subtle` (recargar).
+  - Todos en la galería. Las filas de menú (`make_popover_action_row`) se quedan hasta que esos menús pasen al cristal del crate.
 - [x] El `Select` en la galería: normal, con separador, opción oculta y acción, con un punto delante del valor (`Select::prepend`) y desactivado.
 - [x] El globo de `finder_popover.rs` (adelantado a la fase 2): `malus_de_ui::bubble`, con pico (`Bubble::with_arrow`) o sin él (`Bubble::menu`, y `popover::style` para un `Popover` ya hecho). Branches lo usa a través de una capa fina con su API de siempre.
 - [x] Ajustes y Branches borran sus copias de `MacSelect`. Ajustes usa el `Select` (Wi-Fi, Red, General y VPN). Los selectores de «Ubicación» y de tipo de archivo de `file_chooser.rs`, cuyo menú cambia al abrirse, usan sus piezas: `select::trigger` (botón de 24 o 22 px, `Size`) y `select::Menu` (opciones con icono, títulos, separadores, acciones y el alineado de macOS). Las reglas CSS `mac-select*` y `branches-fc-location*` se borran (menos la del texto del valor); el menú «+» de la VPN conserva las suyas como `mac-menu-item` y `mac-menu-separator`.

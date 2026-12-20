@@ -1,0 +1,31 @@
+/* malus-de-ui: aspecto base de la cápsula (surface::pill). El fondo squircle lo dibuja Cairo
+   detrás del botón; aquí solo el botón transparente, su alto, relleno y texto. Se instala por
+   debajo de las hojas de las apps, que pueden ajustarlo. */
+
+button.mui-pill,
+button.mui-pill:hover,
+button.mui-pill:active,
+button.mui-pill:focus,
+button.mui-pill:disabled {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 0 10px;
+    margin: 0;
+    min-width: 0;
+    min-height: 22px;
+    font-size: 12px;
+    font-weight: 500;
+    color: @window_fg_color;
+}
+
+button.mui-pill.mui-pill-accent,
+button.mui-pill.mui-pill-accent:hover,
+button.mui-pill.mui-pill-accent:active,
+button.mui-pill.mui-pill-accent:focus,
+button.mui-pill.mui-pill-accent:disabled,
+button.mui-pill.mui-pill-accent label {
+    color: @accent_fg_color;
+    font-weight: 600;
+}

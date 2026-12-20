@@ -142,6 +142,16 @@ impl Rgba {
         )
     }
 
+    /// El mismo color con sus canales multiplicados por `k` (más oscuro si `k < 1`).
+    pub fn scaled(self, k: f64) -> Self {
+        Self { r: self.r * k, g: self.g * k, b: self.b * k, a: self.a }
+    }
+
+    /// El mismo color acercado al blanco en la proporción `t` (`0..=1`).
+    pub fn toward_white(self, t: f64) -> Self {
+        Self { r: self.r + (1.0 - self.r) * t, g: self.g + (1.0 - self.g) * t, b: self.b + (1.0 - self.b) * t, a: self.a }
+    }
+
     pub const fn with_alpha(self, a: f64) -> Self {
         Self { a, ..self }
     }
