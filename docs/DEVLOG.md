@@ -38,8 +38,11 @@ Malus DE tiene app de contraseñas propia, con la interfaz de la de macOS, y el 
 
 ### Verificación
 - `cargo test -p malus-de-compositor`: 161 passed. Las pruebas nuevas cubren la detección de modales (Wayland, X11 y por título), las curvas de apertura y cierre, el cierre a mitad de la apertura, «Reducir movimiento» y la lectura de `reduced-motion`.
-- `cargo test -p malus-de-passwords`: 15 passed. `-p malus-de-settings`: pasan, incluida la prueba de lanzadores huérfanos.
-- `cargo test -p malus-de-common`: falla `control_center_config_default_layout_and_dnd_operations_work` (11 widgets frente a 12). Es anterior a estos cambios: `config.rs` no se tocó.
+- `cargo test -p malus-de-passwords`: 15 passed.
+- `cargo test -p malus-de-common`: 125 passed. `-p malus-de-settings`: 101 passed, en paralelo y con `--test-threads=1`. Tres pruebas que fallaban desde antes, arregladas:
+  - `control_center_config_default_layout_and_dnd_operations_work` esperaba todos los widgets en la disposición por defecto, pero el del Portapapeles es opcional desde que se añadió. Ahora lo comprueba así, y comprueba también que se puede añadir y quitar.
+  - `gtk_ui_smoke_checks` esperaba el ancho mínimo de antes de que las páginas reservaran el hueco de la barra lateral translúcida (`fd9285ac`): 440 px en lugar de 212 + 440.
+  - `wallpaper_pane_builds_under_gtk_init` (y cualquier otra prueba con GTK) fallaba si GTK ya se había inicializado desde otro hilo. Las pruebas con GTK corren ahora en un único hilo dedicado ([`gtk_test.rs`](../crates/settings/src/gtk_test.rs)).
 - Probado en pantalla: la animación de apertura y cierre de los modales.
 - Sin probar en pantalla: modales de apps de terceros (GTK 3, Qt, Electron, X11), «Reducir movimiento» y el global `xdg_wm_dialog_v1`.
 

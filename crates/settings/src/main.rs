@@ -27,6 +27,8 @@ mod displays_pane;
 mod dock_pane;
 mod focus_pane;
 mod general_pane;
+#[cfg(test)]
+mod gtk_test;
 mod keyboard_pane;
 mod lockscreen_pane;
 mod menubar_pane;
@@ -2470,161 +2472,162 @@ mod tests {
     #[test]
     fn gtk_ui_smoke_checks() {
         malus_de_common::i18n::set_language(malus_de_common::i18n::Language::Es);
-        if gtk4::init().is_err() {
-            return;
-        }
-        let _ = libadwaita::init();
-        load_macos_settings_css();
+        crate::gtk_test::run(|| {
+            load_macos_settings_css();
 
-        // 1. Verificar filtro de selector de fondo (FileDialog)
-        let filter = super::wallpaper_pane::build_wallpaper_file_filter();
-        assert_eq!(
-            filter.name().as_deref(),
-            Some("Archivos de imagen (*.jpg, *.png, *.webp, *.svg)")
-        );
-        let filters = gtk4::gio::ListStore::new::<gtk4::FileFilter>();
-        filters.append(&filter);
-        let dialog = gtk4::FileDialog::builder()
-            .title("Seleccionar fondo de pantalla")
-            .accept_label("Establecer Fondo")
-            .modal(true)
-            .filters(&filters)
-            .default_filter(&filter)
-            .build();
-        assert_eq!(dialog.title(), "Seleccionar fondo de pantalla");
-        assert_eq!(dialog.accept_label().as_deref(), Some("Establecer Fondo"));
-        assert!(dialog.is_modal());
+            // 1. Verificar filtro de selector de fondo (FileDialog)
+            let filter = super::wallpaper_pane::build_wallpaper_file_filter();
+            assert_eq!(
+                filter.name().as_deref(),
+                Some("Archivos de imagen (*.jpg, *.png, *.webp, *.svg)")
+            );
+            let filters = gtk4::gio::ListStore::new::<gtk4::FileFilter>();
+            filters.append(&filter);
+            let dialog = gtk4::FileDialog::builder()
+                .title("Seleccionar fondo de pantalla")
+                .accept_label("Establecer Fondo")
+                .modal(true)
+                .filters(&filters)
+                .default_filter(&filter)
+                .build();
+            assert_eq!(dialog.title(), "Seleccionar fondo de pantalla");
+            assert_eq!(dialog.accept_label().as_deref(), Some("Establecer Fondo"));
+            assert!(dialog.is_modal());
 
-        // 2. Verificar alto <= 36 px y squircle del filtro lateral
-        let search_entry = build_sidebar_search_entry();
-        let shell = create_squircle_search_shell(&search_entry);
-        let (_entry_min_h, _entry_nat_h, _, _) = search_entry.measure(Orientation::Vertical, 200);
-        let (min_h, nat_h, _, _) = shell.measure(Orientation::Vertical, 200);
-        assert!(
-            min_h <= SIDEBAR_SEARCH_MAX_HEIGHT,
-            "La altura mínima ({min_h}) supera {SIDEBAR_SEARCH_MAX_HEIGHT}px"
-        );
-        assert!(
-            nat_h <= SIDEBAR_SEARCH_MAX_HEIGHT,
-            "La altura natural ({nat_h}) supera {SIDEBAR_SEARCH_MAX_HEIGHT}px"
-        );
-        assert_eq!(SETTINGS_SIDEBAR_WIDTH, 212);
-        let (min_w, _, _, _) = shell.measure(Orientation::Horizontal, -1);
-        assert!(
-            min_w <= SETTINGS_SIDEBAR_WIDTH - 20,
-            "El ancho mínimo del buscador ({min_w}) excede el espacio útil de la sidebar ({SETTINGS_SIDEBAR_WIDTH}px)"
-        );
-        assert!(SIDEBAR_SEARCH_HEIGHT <= SIDEBAR_SEARCH_MAX_HEIGHT);
+            // 2. Verificar alto <= 36 px y squircle del filtro lateral
+            let search_entry = build_sidebar_search_entry();
+            let shell = create_squircle_search_shell(&search_entry);
+            let (_entry_min_h, _entry_nat_h, _, _) = search_entry.measure(Orientation::Vertical, 200);
+            let (min_h, nat_h, _, _) = shell.measure(Orientation::Vertical, 200);
+            assert!(
+                min_h <= SIDEBAR_SEARCH_MAX_HEIGHT,
+                "La altura mínima ({min_h}) supera {SIDEBAR_SEARCH_MAX_HEIGHT}px"
+            );
+            assert!(
+                nat_h <= SIDEBAR_SEARCH_MAX_HEIGHT,
+                "La altura natural ({nat_h}) supera {SIDEBAR_SEARCH_MAX_HEIGHT}px"
+            );
+            assert_eq!(SETTINGS_SIDEBAR_WIDTH, 212);
+            let (min_w, _, _, _) = shell.measure(Orientation::Horizontal, -1);
+            assert!(
+                min_w <= SETTINGS_SIDEBAR_WIDTH - 20,
+                "El ancho mínimo del buscador ({min_w}) excede el espacio útil de la sidebar ({SETTINGS_SIDEBAR_WIDTH}px)"
+            );
+            assert!(SIDEBAR_SEARCH_HEIGHT <= SIDEBAR_SEARCH_MAX_HEIGHT);
 
-        // 3. Verificar altura fija (sin vexpand) y alineación izquierda en ítems de la sidebar
-        let nav_btn =
-            build_sidebar_nav_button("preferences-desktop-appearance-symbolic", "Aspecto");
-        assert!(!nav_btn.property::<bool>("vexpand"));
-        assert_eq!(nav_btn.valign(), Align::Start);
-        let (btn_min_h, btn_nat_h, _, _) = nav_btn.measure(Orientation::Vertical, 200);
-        assert!(
-            btn_min_h <= 36 && btn_nat_h <= 36,
-            "La fila de la sidebar creció verticalmente: min={btn_min_h}, nat={btn_nat_h}"
-        );
+            // 3. Verificar altura fija (sin vexpand) y alineación izquierda en ítems de la sidebar
+            let nav_btn =
+                build_sidebar_nav_button("preferences-desktop-appearance-symbolic", "Aspecto");
+            assert!(!nav_btn.property::<bool>("vexpand"));
+            assert_eq!(nav_btn.valign(), Align::Start);
+            let (btn_min_h, btn_nat_h, _, _) = nav_btn.measure(Orientation::Vertical, 200);
+            assert!(
+                btn_min_h <= 36 && btn_nat_h <= 36,
+                "La fila de la sidebar creció verticalmente: min={btn_min_h}, nat={btn_nat_h}"
+            );
 
-        // 4. Smoke checks de widgets squircle compartidos entre Wi-Fi y Bluetooth
-        let bt_badge = wifi_pane::make_squircle_badge(
-            34,
-            "bluetooth-active-symbolic",
-            18,
-            wifi_pane::WIFI_BADGE_SQUIRCLE_RADIUS,
-        );
-        assert_eq!(bt_badge.width_request(), 34);
-        assert_eq!(bt_badge.height_request(), 34);
+            // 4. Smoke checks de widgets squircle compartidos entre Wi-Fi y Bluetooth
+            let bt_badge = wifi_pane::make_squircle_badge(
+                34,
+                "bluetooth-active-symbolic",
+                18,
+                wifi_pane::WIFI_BADGE_SQUIRCLE_RADIUS,
+            );
+            assert_eq!(bt_badge.width_request(), 34);
+            assert_eq!(bt_badge.height_request(), 34);
 
-        let card_inner = GtkBox::new(Orientation::Vertical, 0);
-        let card_wrap =
-            wifi_pane::wrap_squircle_card(&card_inner, wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS);
-        assert!(card_wrap.child().is_some());
+            let card_inner = GtkBox::new(Orientation::Vertical, 0);
+            let card_wrap =
+                wifi_pane::wrap_squircle_card(&card_inner, wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS);
+            assert!(card_wrap.child().is_some());
 
-        let (btn_wrap, btn) = wifi_pane::make_squircle_button("Conectar", false, None);
-        assert!(btn_wrap.child().is_some());
-        assert_eq!(btn.label().as_deref(), Some("Conectar"));
+            let (btn_wrap, btn) = wifi_pane::make_squircle_button("Conectar", false, None);
+            assert!(btn_wrap.child().is_some());
+            assert_eq!(btn.label().as_deref(), Some("Conectar"));
 
-        let fw_badge = wifi_pane::make_squircle_colored_badge(
-            34,
-            "security-high-symbolic",
-            18,
-            wifi_pane::WIFI_BADGE_SQUIRCLE_RADIUS,
-            (0.988, 0.584, 0.129),
-            (0.945, 0.459, 0.039),
-        );
-        assert_eq!(fw_badge.width_request(), 34);
-        assert_eq!(fw_badge.height_request(), 34);
+            let fw_badge = wifi_pane::make_squircle_colored_badge(
+                34,
+                "security-high-symbolic",
+                18,
+                wifi_pane::WIFI_BADGE_SQUIRCLE_RADIUS,
+                (0.988, 0.584, 0.129),
+                (0.945, 0.459, 0.039),
+            );
+            assert_eq!(fw_badge.width_request(), 34);
+            assert_eq!(fw_badge.height_request(), 34);
 
-        let (help_wrap, _) = wifi_pane::make_help_circle_button("Ayuda");
-        assert_eq!(help_wrap.width_request(), 22);
-        assert_eq!(help_wrap.height_request(), 22);
+            let (help_wrap, _) = wifi_pane::make_help_circle_button("Ayuda");
+            assert_eq!(help_wrap.width_request(), 22);
+            assert_eq!(help_wrap.height_request(), 22);
 
-        let (pill_wrap, pill_btn) =
-            wifi_pane::build_squircle_chevron_menu_button("list-add-symbolic", "Añadir");
-        assert_eq!(pill_btn.height_request(), 22);
-        let (pill_min_w, pill_nat_w, _, _) = pill_wrap.measure(Orientation::Horizontal, -1);
-        let (pill_min_h, pill_nat_h, _, _) = pill_wrap.measure(Orientation::Vertical, -1);
-        assert!(
-            pill_min_w <= 44 && pill_nat_w <= 44,
-            "La píldora + ⌄ está demasiado ancha: min={pill_min_w}, nat={pill_nat_w}"
-        );
-        assert_eq!(
-            pill_min_h <= 24 && pill_nat_h <= 24,
-            true,
-            "La píldora + ⌄ excede altura compacta: min={pill_min_h}, nat={pill_nat_h}"
-        );
+            let (pill_wrap, pill_btn) =
+                wifi_pane::build_squircle_chevron_menu_button("list-add-symbolic", "Añadir");
+            assert_eq!(pill_btn.height_request(), 22);
+            let (pill_min_w, pill_nat_w, _, _) = pill_wrap.measure(Orientation::Horizontal, -1);
+            let (pill_min_h, pill_nat_h, _, _) = pill_wrap.measure(Orientation::Vertical, -1);
+            assert!(
+                pill_min_w <= 44 && pill_nat_w <= 44,
+                "La píldora + ⌄ está demasiado ancha: min={pill_min_w}, nat={pill_nat_w}"
+            );
+            assert_eq!(
+                pill_min_h <= 24 && pill_nat_h <= 24,
+                true,
+                "La píldora + ⌄ excede altura compacta: min={pill_min_h}, nat={pill_nat_h}"
+            );
 
-        // 5. Verificar configuración compacta (~2/3) del ancho mínimo del panel derecho
-        assert_eq!(SETTINGS_RIGHT_PANE_MIN_WIDTH, 440);
-        let test_stack = Stack::new();
-        let test_sw = ScrolledWindow::builder()
-            .hscrollbar_policy(PolicyType::Never)
-            .build();
-        let wide_box = GtkBox::builder().width_request(700).build();
-        test_sw.set_child(Some(&wide_box));
-        test_stack.add_named(&test_sw, Some("wide"));
-        configure_right_pane_stack(&test_stack);
-        assert!(!test_stack.is_hhomogeneous());
-        assert_eq!(test_sw.hscrollbar_policy(), PolicyType::Automatic);
-        assert_eq!(test_sw.min_content_width(), SETTINGS_RIGHT_PANE_MIN_WIDTH);
-        let (stack_min_w, _, _, _) = test_stack.measure(Orientation::Horizontal, -1);
-        assert!(
-            stack_min_w <= SETTINGS_RIGHT_PANE_MIN_WIDTH + 16,
-            "El ancho mínimo del Stack derecho ({stack_min_w}) supera el objetivo compacto"
-        );
+            // 5. Verificar configuración compacta (~2/3) del ancho mínimo del panel derecho
+            assert_eq!(SETTINGS_RIGHT_PANE_MIN_WIDTH, 440);
+            let test_stack = Stack::new();
+            let test_sw = ScrolledWindow::builder()
+                .hscrollbar_policy(PolicyType::Never)
+                .build();
+            let wide_box = GtkBox::builder().width_request(700).build();
+            test_sw.set_child(Some(&wide_box));
+            test_stack.add_named(&test_sw, Some("wide"));
+            configure_right_pane_stack(&test_stack);
+            assert!(!test_stack.is_hhomogeneous());
+            assert_eq!(test_sw.hscrollbar_policy(), PolicyType::Automatic);
+            assert_eq!(test_sw.min_content_width(), SETTINGS_RIGHT_PANE_MIN_WIDTH);
+            // Las páginas ocupan todo el ancho y reservan a la izquierda el hueco de la barra
+            // lateral translúcida, que va por encima: el mínimo es ese hueco más el panel compacto.
+            assert_eq!(test_sw.margin_start(), SETTINGS_SIDEBAR_WIDTH);
+            let (stack_min_w, _, _, _) = test_stack.measure(Orientation::Horizontal, -1);
+            assert!(
+                stack_min_w <= SETTINGS_SIDEBAR_WIDTH + SETTINGS_RIGHT_PANE_MIN_WIDTH + 16,
+                "El ancho mínimo del Stack derecho ({stack_min_w}) supera el objetivo compacto"
+            );
 
-        // 6. Verificar carga perezosa + caché por página en los cargadores con subvistas
-        let app = Application::builder()
-            .application_id("org.malus_de.SettingsTestLazyLoaders")
-            .build();
-        let win = ApplicationWindow::builder().application(&app).build();
-        let lazy_stack = Stack::new();
-        let noop_nav: Rc<dyn Fn(&str)> = Rc::new(|_| {});
+            // 6. Verificar carga perezosa + caché por página en los cargadores con subvistas
+            let app = Application::builder()
+                .application_id("org.malus_de.SettingsTestLazyLoaders")
+                .build();
+            let win = ApplicationWindow::builder().application(&app).build();
+            let lazy_stack = Stack::new();
+            let noop_nav: Rc<dyn Fn(&str)> = Rc::new(|_| {});
 
-        let gen_loader = general_pane::create_general_pane_loader(&win, &lazy_stack, noop_nav.clone());
-        let a11y_loader =
-            accessibility_pane::create_accessibility_pane_loader(&win, &lazy_stack, noop_nav.clone());
-        let app_loader = appearance_pane::create_appearance_pane_loader(&lazy_stack, noop_nav);
-        assert_eq!(lazy_stack.pages().n_items(), 0);
+            let gen_loader = general_pane::create_general_pane_loader(&win, &lazy_stack, noop_nav.clone());
+            let a11y_loader =
+                accessibility_pane::create_accessibility_pane_loader(&win, &lazy_stack, noop_nav.clone());
+            let app_loader = appearance_pane::create_appearance_pane_loader(&lazy_stack, noop_nav);
+            assert_eq!(lazy_stack.pages().n_items(), 0);
 
-        gen_loader("about");
-        assert_eq!(lazy_stack.pages().n_items(), 1);
-        let first_about = lazy_stack.child_by_name("about").expect("about built");
-        assert_eq!(first_about.margin_start(), SETTINGS_SIDEBAR_WIDTH);
-        gen_loader("about");
-        assert_eq!(lazy_stack.pages().n_items(), 1);
-        assert_eq!(lazy_stack.child_by_name("about").as_ref(), Some(&first_about));
+            gen_loader("about");
+            assert_eq!(lazy_stack.pages().n_items(), 1);
+            let first_about = lazy_stack.child_by_name("about").expect("about built");
+            assert_eq!(first_about.margin_start(), SETTINGS_SIDEBAR_WIDTH);
+            gen_loader("about");
+            assert_eq!(lazy_stack.pages().n_items(), 1);
+            assert_eq!(lazy_stack.child_by_name("about").as_ref(), Some(&first_about));
 
-        a11y_loader("accessibility");
-        assert_eq!(lazy_stack.pages().n_items(), 2);
-        app_loader("appearance");
-        assert_eq!(lazy_stack.pages().n_items(), 3);
-        // Subvistas no visitadas siguen sin construirse hasta que se abran
-        assert!(lazy_stack.child_by_name("a11y-voiceover").is_none());
-        assert!(lazy_stack.child_by_name("general-storage").is_none());
-        assert!(lazy_stack.child_by_name("appearance-themes").is_none());
+            a11y_loader("accessibility");
+            assert_eq!(lazy_stack.pages().n_items(), 2);
+            app_loader("appearance");
+            assert_eq!(lazy_stack.pages().n_items(), 3);
+            // Subvistas no visitadas siguen sin construirse hasta que se abran
+            assert!(lazy_stack.child_by_name("a11y-voiceover").is_none());
+            assert!(lazy_stack.child_by_name("general-storage").is_none());
+            assert!(lazy_stack.child_by_name("appearance-themes").is_none());
+        });
     }
 
     #[test]

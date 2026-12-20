@@ -2922,17 +2922,15 @@ mod tests {
 
     #[test]
     fn displays_pane_builds_under_gtk_init() {
-        if gtk4::init().is_err() {
-            return;
-        }
-        let _ = libadwaita::init();
-        let app = gtk4::Application::builder()
-            .application_id("org.malus_de.SettingsTestDisplays")
-            .build();
-        let win = ApplicationWindow::builder().application(&app).build();
-        let (scrolled, refresh) = create_displays_pane(&win);
-        refresh();
-        assert!(scrolled.child().is_some());
+        crate::gtk_test::run(|| {
+            let app = gtk4::Application::builder()
+                .application_id("org.malus_de.SettingsTestDisplays")
+                .build();
+            let win = ApplicationWindow::builder().application(&app).build();
+            let (scrolled, refresh) = create_displays_pane(&win);
+            refresh();
+            assert!(scrolled.child().is_some());
+        });
     }
 
     #[test]

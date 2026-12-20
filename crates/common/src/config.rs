@@ -9668,7 +9668,16 @@ apps = []
     #[test]
     fn control_center_config_default_layout_and_dnd_operations_work() {
         let mut cfg = ControlCenterConfig::default();
-        assert_eq!(cfg.widgets.len(), ControlWidgetKind::ALL.len());
+        // Todos de serie salvo el Portapapeles, que es opcional (se añade desde «Editar
+        // controles», como su icono de la barra de menús, que también viene apagado).
+        for &kind in ControlWidgetKind::ALL {
+            assert_eq!(
+                cfg.contains(kind),
+                kind != ControlWidgetKind::Clipboard,
+                "{kind:?} en la disposición por defecto"
+            );
+        }
+        assert_eq!(cfg.widgets.len(), ControlWidgetKind::ALL.len() - 1);
         assert!(cfg.contains(ControlWidgetKind::Wifi));
         assert!(cfg.contains(ControlWidgetKind::Sound));
         assert_eq!(cfg.max_row_end(), 6);
@@ -9679,6 +9688,11 @@ apps = []
         assert!(!cfg.remove_widget(ControlWidgetKind::DarkMode));
         assert!(cfg.add_widget(ControlWidgetKind::DarkMode));
         assert!(cfg.contains(ControlWidgetKind::DarkMode));
+
+        // El opcional se añade y luego se quita sin tocar la disposición de serie.
+        assert!(cfg.add_widget(ControlWidgetKind::Clipboard));
+        assert!(cfg.contains(ControlWidgetKind::Clipboard));
+        assert!(cfg.remove_widget(ControlWidgetKind::Clipboard));
 
         // Colocar un widget sobre otro intercambia / reposiciona limpiamente
         cfg.place_widget_at(ControlWidgetKind::DarkMode, 2, 2);
