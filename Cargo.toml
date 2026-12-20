@@ -19,6 +19,7 @@ members = [
     "crates/render",
     "crates/branches",
     "crates/portal",
+    "crates/passwords",
 ]
 
 [workspace.package]

@@ -65,6 +65,8 @@ pub struct DbusMenuCategory {
     pub id: i32,
     pub title: String,
     pub items: Vec<DbusMenuItem>,
+    /// La app pide que estas entradas vayan en el menú con su nombre (`x-malus-app-menu`).
+    pub is_app_menu: bool,
 }
 
 pub struct AppMenuRegistrar {
@@ -457,7 +459,8 @@ fn parse_raw_category_from_value(val: &Value) -> Option<DbusMenuCategory> {
             }
         }
 
-        return Some(DbusMenuCategory { id, title, items });
+        let is_app_menu = extract_bool_from_dict(&fields[1], "x-malus-app-menu").unwrap_or(false);
+        return Some(DbusMenuCategory { id, title, items, is_app_menu });
     }
     None
 }
@@ -583,11 +586,16 @@ fn parse_shortcut_value(val: &Value<'_>) -> Option<String> {
                 let mut modifiers = Vec::new();
                 let mut key_str = String::new();
 
+                // Con Super en la combinación, Control es ⌃ (como Ctrl+⌘ en macOS); si no, ⌘.
+                let has_super = keys.iter().any(|k| {
+                    matches!(unwrap_val(k), Value::Str(s) if s.as_str().eq_ignore_ascii_case("super"))
+                });
                 for k in keys.iter() {
                     let k = unwrap_val(k);
                     if let Value::Str(s) = k {
                         let name = s.as_str();
                         match name.to_lowercase().as_str() {
+                            "control" | "ctrl" if has_super => modifiers.push("⌃"),
                             "control" | "ctrl" => modifiers.push("⌘"),
                             "shift" => modifiers.push("⇧"),
                             "alt" => modifiers.push("⌥"),
@@ -604,6 +612,10 @@ fn parse_shortcut_value(val: &Value<'_>) -> Option<String> {
                                     "down" => "↓".to_string(),
                                     "left" => "←".to_string(),
                                     "right" => "→".to_string(),
+                                    "comma" => ",".to_string(),
+                                    "period" => ".".to_string(),
+                                    "minus" => "-".to_string(),
+                                    "plus" => "+".to_string(),
                                     c => c.to_uppercase(),
                                 };
                             }
@@ -651,6 +663,13 @@ mod tests {
         );
         let outer_val2 = Value::Array(vec![keys_val2].into());
         assert_eq!(parse_shortcut_value(&outer_val2), Some("⌘⇧P".to_string()));
+
+        let combo = |keys: &[&'static str]| {
+            let inner = Value::Array(keys.iter().map(|k| Value::from(*k)).collect::<Vec<_>>().into());
+            Value::Array(vec![inner].into())
+        };
+        assert_eq!(parse_shortcut_value(&combo(&["Control", "Super", "c"])), Some("⌃⌘C".to_string()));
+        assert_eq!(parse_shortcut_value(&combo(&["Super", "comma"])), Some("⌘,".to_string()));
     }
 
     #[test]

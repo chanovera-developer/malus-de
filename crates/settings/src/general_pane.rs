@@ -2010,14 +2010,19 @@ fn build_autofill_subpane(
             .build(),
     );
     b_top.append(&b_txt);
-    b_top.append(&make_pending_badge());
     banner.append(&b_top);
     let (open_pw_wrap, open_pw_btn) = make_squircle_button(t("settings_general.autofill_open_pw_btn"), false, None);
     open_pw_wrap.set_halign(Align::End);
     open_pw_btn.connect_clicked(|_| {
-        let _ = Command::new("seahorse")
-            .spawn()
-            .or_else(|_| Command::new("keepassxc").spawn());
+        // La app Contraseñas (ADR 0020): la del PATH o la que está junto a Ajustes.
+        let sibling = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("malus-de-passwords")));
+        let launched = Command::new("malus-de-passwords").spawn().is_ok()
+            || sibling.is_some_and(|path| Command::new(path).spawn().is_ok());
+        if !launched {
+            tracing::warn!("No se encontró malus-de-passwords");
+        }
     });
     banner.append(&open_pw_wrap);
     pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));

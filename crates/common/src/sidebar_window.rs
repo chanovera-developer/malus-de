@@ -350,6 +350,12 @@ impl SidebarWindow {
         &self.inner.toolbar_end
     }
 
+    /// Columna de la barra lateral, bajo el buscador: para añadir contenido propio (los
+    /// mosaicos de Contraseñas) en lugar de filas o junto a ellas.
+    pub fn sidebar_body(&self) -> &GtkBox {
+        &self.inner.sidebar_body
+    }
+
     pub fn search_entry(&self) -> Option<&SearchEntry> {
         self.inner.search.as_ref()
     }

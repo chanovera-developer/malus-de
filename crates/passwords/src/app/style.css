@@ -1,0 +1,209 @@
+/* Contraseñas: barra lateral de cristal (plantilla común), lista y detalle. */
+
+window.malus-passwords-window { background: transparent; }
+
+/* ---- Barra lateral ---- */
+/* 53 px: la cápsula de 37 queda con 8 px arriba y abajo, los mismos que a los lados
+   (`SIDEBAR_INSET`). Las tres cabeceras miden lo mismo. */
+box.pw-side-header { min-height: 53px; padding: 0; }
+/* Botón de la barra lateral: medidas de los de Branches (cápsula sola de 46 × 37). El cristal,
+   el brillo y el resaltado los dibuja `GlassPill`; el botón solo cambia de color. */
+box.pw-tool-pill {
+    padding: 4px;
+    min-height: 29px;
+    border-radius: 0;
+    background: none;
+    border: none;
+    box-shadow: none;
+}
+button.pw-tool-btn,
+button.pw-tool-btn:hover,
+button.pw-tool-btn:active,
+menubutton.pw-tool-btn > button,
+menubutton.pw-tool-btn > button:hover,
+menubutton.pw-tool-btn > button:checked {
+    min-height: 29px;
+    min-width: 38px;
+    padding: 0;
+    margin: 0;
+    border-radius: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    color: alpha(@window_fg_color, 0.82);
+    transition: color 120ms ease;
+}
+button.pw-tool-btn:hover,
+button.pw-tool-btn:active,
+menubutton.pw-tool-btn > button:hover,
+menubutton.pw-tool-btn > button:checked { color: @window_fg_color; }
+grid.pw-tiles { margin-top: 6px; }
+/* El fondo squircle de los mosaicos lo dibuja `widgets::Tile`; el botón, transparente. */
+button.pw-tile,
+button.pw-tile:hover,
+button.pw-tile:active,
+button.pw-tile:focus-visible {
+    outline: none;
+    padding: 8px 9px;
+    border-radius: 0;
+    background: none;
+    min-height: 58px;
+    box-shadow: none;
+}
+button.pw-tile.selected label { color: white; }
+label.pw-tile-count { font-weight: 600; font-size: 13px; color: alpha(@view_fg_color, 0.55); }
+label.pw-tile-title { font-weight: 600; font-size: 13px; }
+
+box.pw-share-section { margin-top: 18px; }
+label.pw-side-section-title { font-size: 11px; font-weight: 600; color: alpha(@view_fg_color, 0.5); padding: 0 6px; }
+box.pw-share-card { padding: 12px; }
+box.pw-share-icon {
+    min-width: 30px; min-height: 30px;
+    border-radius: 7px;
+    background-color: alpha(white, 0.9);
+}
+label.pw-share-title { font-weight: 700; font-size: 13px; }
+label.pw-share-body { font-size: 13px; color: alpha(@view_fg_color, 0.65); }
+separator.pw-share-sep { background-color: alpha(@view_fg_color, 0.12); min-height: 1px; margin: 8px 0 6px; }
+button.pw-share-close { min-width: 18px; min-height: 18px; padding: 0; background: none; box-shadow: none; color: alpha(@view_fg_color, 0.55); }
+
+/* ---- Contenido (lista y detalle) ---- */
+box.pw-content { background-color: @view_bg_color; }
+separator.pw-col-sep { background-color: alpha(@view_fg_color, 0.10); min-width: 1px; }
+box.pw-list-header { min-height: 53px; padding: 0 12px 0 16px; }
+label.pw-menu-title { font-size: 11px; font-weight: 600; color: alpha(@view_fg_color, 0.5); padding: 2px 10px 4px; }
+label.pw-list-title { font-weight: 700; font-size: 14px; }
+label.pw-list-subtitle { font-size: 12px; color: alpha(@view_fg_color, 0.55); }
+box.pw-banner {
+    margin: 6px 12px 14px;
+    padding: 10px 14px;
+    border-radius: 11px;
+    background-color: alpha(@view_fg_color, 0.045);
+}
+label.pw-banner-text { font-size: 12px; color: alpha(@view_fg_color, 0.65); }
+/* Como la cabecera de la barra lateral: 53 px sin relleno vertical (el campo de 37 queda con
+   8 px arriba y abajo) y el borde visible del campo a 8 px del de la ventana: 5 px de relleno
+   más los 3 px de holgura del anillo de foco (`FIELD_RING`). */
+box.pw-detail-header { min-height: 53px; padding: 0 5px; }
+/* Alto de la cápsula del botón de la barra lateral (46 × 37). */
+entry.pw-search { min-height: 37px; padding: 0 12px; }
+
+/* ---- Lista ---- */
+list.pw-list { background: transparent; padding: 0 8px 8px; }
+list.pw-list > row {
+    padding: 0;
+    border-radius: 8px;
+    background: transparent;
+    outline: none;
+}
+list.pw-list > row:hover { background-color: alpha(@view_fg_color, 0.04); }
+list.pw-list > row:selected { background-color: alpha(@view_fg_color, 0.10); color: inherit; }
+list.pw-list:focus-within > row:selected { background-color: @accent_bg_color; color: @accent_fg_color; }
+list.pw-list:focus-within > row:selected label.pw-row-subtitle { color: alpha(@accent_fg_color, 0.85); }
+list.pw-list > row:selected box.pw-row-text,
+list.pw-list > row:last-child box.pw-row-text { border-bottom-color: transparent; }
+box.pw-row { padding: 0 8px; }
+.pw-monogram { margin: 8px 0; }
+box.pw-row-text { padding: 8px 0; border-bottom: 1px solid alpha(@view_fg_color, 0.09); }
+label.pw-row-title { font-weight: 600; }
+label.pw-row-subtitle { font-size: 12px; color: alpha(@view_fg_color, 0.55); }
+label.pw-row-subtitle.pw-red { color: #ff3b30; }
+
+.pw-empty-glyph { color: alpha(@view_fg_color, 0.30); }
+label.pw-empty-title { font-weight: 700; font-size: 15px; color: alpha(@view_fg_color, 0.55); }
+label.pw-empty-body { font-size: 14px; color: alpha(@view_fg_color, 0.55); }
+button.pw-soft-button {
+    border-radius: 7px; padding: 3px 14px; min-height: 24px;
+    background-color: alpha(@view_fg_color, 0.07); box-shadow: none;
+}
+button.pw-soft-button:hover { background-color: alpha(@view_fg_color, 0.12); }
+
+/* ---- Aviso breve ---- */
+box.pw-toast {
+    padding: 7px 16px;
+    border-radius: 99px;
+    background-color: alpha(@window_bg_color, 0.92);
+    box-shadow: 0 4px 16px alpha(black, 0.18), inset 0 0 0 1px alpha(@view_fg_color, 0.08);
+}
+label.pw-toast-label { font-weight: 600; font-size: 13px; }
+
+/* ---- Detalle ---- */
+label.pw-detail-title { font-size: 22px; font-weight: 700; }
+label.pw-detail-subtitle { font-size: 12px; color: alpha(@view_fg_color, 0.6); }
+box.pw-card {
+    border-radius: 10px;
+    background-color: alpha(@view_fg_color, 0.045);
+    border: 1px solid alpha(@borders, 0.35);
+}
+box.pw-card separator.pw-card-sep {
+    min-height: 1px;
+    background-color: alpha(@borders, 0.45);
+    margin: 0 12px;
+}
+.pw-field { padding: 9px 14px; }
+label.pw-field-label { font-size: 12px; color: alpha(@view_fg_color, 0.6); }
+label.pw-field-value { font-size: 14px; }
+label.pw-secret { font-family: monospace; letter-spacing: 1px; }
+label.pw-code { font-family: monospace; font-size: 20px; font-weight: 600; letter-spacing: 2px; }
+label.pw-code-remaining { font-size: 12px; color: alpha(@view_fg_color, 0.6); font-feature-settings: "tnum"; }
+button.pw-icon-button { min-width: 26px; min-height: 26px; padding: 0; border-radius: 7px; }
+button.pw-icon-button:hover { background-color: alpha(@view_fg_color, 0.08); }
+button.pw-link, .pw-link-button { padding: 0; min-height: 0; color: @accent_color; }
+button.pw-link label { color: @accent_color; }
+button.pw-pill-button { border-radius: 99px; padding: 3px 14px; min-height: 24px; }
+button.pw-pill-button.destructive { color: @destructive_color; }
+image.pw-warning-icon { color: #ff9500; }
+label.pw-warning-title { font-weight: 600; }
+expander.pw-history title label { font-weight: 600; }
+
+/* ---- Bloqueo ---- */
+windowhandle.pw-lock { background-color: @window_bg_color; }
+image.pw-lock-icon { -gtk-icon-shadow: 0 2px 6px alpha(black, 0.18); }
+label.pw-lock-title { font-size: 20px; font-weight: 700; }
+label.pw-lock-body { color: alpha(@view_fg_color, 0.65); }
+entry.pw-lock-entry { padding: 0 12px; min-height: 28px; }
+label.pw-lock-error { color: @destructive_color; font-size: 12px; }
+@keyframes pw-shake {
+    0% { margin-left: 0; margin-right: 0; }
+    20% { margin-left: 16px; margin-right: 0; }
+    40% { margin-left: 0; margin-right: 16px; }
+    60% { margin-left: 10px; margin-right: 0; }
+    80% { margin-left: 0; margin-right: 6px; }
+    100% { margin-left: 0; margin-right: 0; }
+}
+overlay.pw-shake { animation: pw-shake 0.35s ease-out; }
+
+/* ---- Menús ---- */
+label.pw-menu-header { font-size: 12px; font-weight: 600; opacity: 0.55; padding: 4px 10px 2px; }
+button.pw-menu-row { padding: 4px 10px; border-radius: 6px; min-height: 0; }
+button.pw-menu-row:hover { background-color: @accent_bg_color; color: @accent_fg_color; }
+
+/* ---- Editor ---- */
+window.pw-editor {
+    border-radius: 14px;
+    background-color: @window_bg_color;
+    border: 1px solid alpha(@borders, 0.6);
+}
+label.pw-editor-title { font-size: 15px; font-weight: 700; }
+label.pw-editor-label { font-size: 13px; color: alpha(@view_fg_color, 0.75); }
+label.pw-editor-error { color: @destructive_color; font-size: 12px; }
+label.pw-strength { font-size: 11px; font-weight: 600; }
+label.pw-strength.weak { color: @destructive_color; }
+label.pw-strength.fair { color: #ff9500; }
+label.pw-strength.strong { color: #30b85a; }
+scrolledwindow.pw-notes-frame { border-radius: 8px; }
+textview.pw-notes, textview.pw-notes text { background: transparent; }
+
+/* ---- Campos squircle ----
+ * El fondo, el filo y el anillo de foco los dibuja `widgets::squircle_field` (n = 4.2);
+ * el campo de GTK queda transparente encima. */
+entry.pw-sq-field,
+entry.pw-sq-field:focus-within,
+entry.pw-sq-field:disabled,
+scrolledwindow.pw-sq-field {
+    background: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+}

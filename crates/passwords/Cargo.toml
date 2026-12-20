@@ -1,0 +1,31 @@
+[package]
+name = "malus-de-passwords"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Contraseñas: gestor de contraseñas y códigos de verificación de Malus DE (ADR 0020)"
+
+[lib]
+name = "passwords_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "malus-de-passwords"
+path = "src/main.rs"
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "0.2"
+sha1 = "0.10"
+sha2 = "0.10"
+gtk4.workspace = true
+malus-de-common = { workspace = true, features = ["gtk-ui"] }
+malus-de-dialogs.workspace = true
+libadwaita.workspace = true
+async-channel.workspace = true
+zbus.workspace = true
+tracing.workspace = true

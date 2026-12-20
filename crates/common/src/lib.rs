@@ -29,6 +29,7 @@ pub mod quicklook_zoom;
 pub mod logging;
 #[cfg(feature = "gtk-ui")]
 pub mod mac_switch;
+pub mod pam_auth;
 pub mod session_restore;
 pub mod system_proxy;
 pub mod vpn_prefs;

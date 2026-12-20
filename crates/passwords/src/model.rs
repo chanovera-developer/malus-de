@@ -1,0 +1,126 @@
+//! Elementos de Contraseñas.
+
+use serde::{Deserialize, Serialize};
+
+/// Qué es un elemento. Las llaves de acceso y las redes Wi-Fi llegarán en otras fases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemKind {
+    /// Cuenta con contraseña (puede llevar también código de verificación).
+    #[default]
+    Password,
+    /// Solo un código de verificación.
+    Code,
+}
+
+impl ItemKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ItemKind::Password => "password",
+            ItemKind::Code => "code",
+        }
+    }
+}
+
+/// Contraseña anterior de un elemento.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordChange {
+    pub password: String,
+    /// Cuándo dejó de usarse.
+    pub changed_at: i64,
+}
+
+/// Un elemento del llavero. Se guarda entero, como JSON, en el secreto de Secret Service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Item {
+    pub id: String,
+    pub kind: ItemKind,
+    pub title: String,
+    pub username: String,
+    pub urls: Vec<String>,
+    pub password: String,
+    /// URI `otpauth://totp/…` del código de verificación.
+    pub totp: Option<String>,
+    pub notes: String,
+    pub created: i64,
+    pub modified: i64,
+    /// En Eliminado desde este momento; se borra del todo a los 30 días.
+    pub deleted_at: Option<i64>,
+    /// «Ocultar recomendación» en Seguridad.
+    pub hidden_warnings: bool,
+    pub history: Vec<PasswordChange>,
+}
+
+impl Item {
+    pub fn new(kind: ItemKind) -> Self {
+        Self { kind, ..Default::default() }
+    }
+
+    pub fn is_deleted(&self) -> bool {
+        self.deleted_at.is_some()
+    }
+
+    /// Título visible: el puesto por el usuario o, si falta, el dominio del primer sitio.
+    pub fn display_title(&self) -> String {
+        if !self.title.trim().is_empty() {
+            return self.title.trim().to_string();
+        }
+        self.urls.first().map(|u| domain_of(u)).unwrap_or_default()
+    }
+
+    /// Dominio del primer sitio web (`accounts.example.com`).
+    pub fn primary_domain(&self) -> Option<String> {
+        self.urls.first().map(|u| domain_of(u)).filter(|d| !d.is_empty())
+    }
+
+    /// ¿Coincide con la búsqueda? Busca en título, usuario, sitios y notas, sin mayúsculas.
+    pub fn matches(&self, query: &str) -> bool {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        self.title.to_lowercase().contains(&q)
+            || self.username.to_lowercase().contains(&q)
+            || self.urls.iter().any(|u| u.to_lowercase().contains(&q))
+            || self.notes.to_lowercase().contains(&q)
+    }
+}
+
+/// `https://www.example.com/login` → `example.com`.
+pub fn domain_of(url: &str) -> String {
+    let s = url.trim();
+    let s = s.split_once("://").map(|(_, rest)| rest).unwrap_or(s);
+    let host = s.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit_once('@').map(|(_, h)| h).unwrap_or(host);
+    let host = host.split(':').next().unwrap_or("");
+    host.trim_start_matches("www.").to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domains_are_extracted() {
+        assert_eq!(domain_of("https://www.Example.com/login?x=1"), "example.com");
+        assert_eq!(domain_of("accounts.google.com"), "accounts.google.com");
+        assert_eq!(domain_of("http://user@host.org:8080/a"), "host.org");
+    }
+
+    #[test]
+    fn display_title_falls_back_to_domain() {
+        let mut item = Item::new(ItemKind::Password);
+        item.urls = vec!["https://www.github.com".into()];
+        assert_eq!(item.display_title(), "github.com");
+        item.title = " GitHub ".into();
+        assert_eq!(item.display_title(), "GitHub");
+    }
+
+    #[test]
+    fn old_json_without_fields_still_loads() {
+        let item: Item = serde_json::from_str(r#"{"id":"a","title":"x"}"#).unwrap();
+        assert_eq!(item.kind, ItemKind::Password);
+        assert!(item.history.is_empty());
+    }
+}

@@ -19,6 +19,8 @@ pub struct GlobalMenuHandles {
     pub app_menu_content: GtkBox,
     pub app_menu_submenus: Rc<RefCell<Vec<Popover>>>,
     pub app_menu_is_branches: Rc<Cell<bool>>,
+    /// App cuyo menú con nombre viene de su dbusmenu (`x-malus-app-menu`).
+    pub app_menu_dbus_app: Rc<RefCell<Option<String>>>,
     pub hide_btn: Rc<RefCell<Option<Button>>>,
     pub quit_btn: Rc<RefCell<Option<Button>>>,
     pub menus_container: GtkBox,
@@ -688,6 +690,7 @@ pub fn create_global_menu_widget(dbus_menu_service: Arc<DbusMenuService>) -> Glo
         app_menu_content: content,
         app_menu_submenus: Rc::new(RefCell::new(Vec::new())),
         app_menu_is_branches: Rc::new(Cell::new(false)),
+        app_menu_dbus_app: Rc::new(RefCell::new(None)),
         hide_btn: Rc::new(RefCell::new(None)),
         quit_btn: Rc::new(RefCell::new(None)),
         menus_container,
@@ -750,6 +753,7 @@ fn populate_generic_app_menu(handles: &GlobalMenuHandles, display_name: &str) {
     *handles.hide_btn.borrow_mut() = Some(hide_btn);
     *handles.quit_btn.borrow_mut() = Some(quit_btn);
     handles.app_menu_is_branches.set(false);
+    *handles.app_menu_dbus_app.borrow_mut() = None;
     crate::ui::theme::apply_theme_to_popover(
         &handles.app_menu_popover,
         crate::ui::theme::is_dark_mode_enabled(),
@@ -764,7 +768,12 @@ pub fn update_active_app_menu(
     title: Option<&str>,
     display_name: &str,
 ) {
+    // El menú lo puso la propia app por D-Bus: no pisarlo mientras siga activa.
+    if app_id.is_some() && handles.app_menu_dbus_app.borrow().as_deref() == app_id {
+        return;
+    }
     if crate::ui::branches_menu::is_branches_app(app_id, title) {
+        *handles.app_menu_dbus_app.borrow_mut() = None;
         if !handles.app_menu_is_branches.get() {
             clear_app_menu_contents(handles);
             crate::ui::branches_menu::populate_branches_app_menu(
@@ -895,6 +904,16 @@ fn render_dbus_categories(
         handles.menus_container.remove(&child);
     }
 
+    let mut categories = categories;
+    if let Some(pos) = categories.iter().position(|c| c.is_app_menu) {
+        let cat = categories.remove(pos);
+        render_dbus_app_menu(handles, &cat, service, path);
+    } else if handles.app_menu_dbus_app.borrow().is_some() {
+        // Ya no lo manda: volver al menú genérico.
+        let name = handles.app_title_label.label().to_string();
+        populate_generic_app_menu(handles, &name);
+    }
+
     for cat in categories {
         let label = Label::builder()
             .label(&cat.title)
@@ -947,6 +966,21 @@ fn render_dbus_categories(
         menu_btn.set_popover(Some(&popover));
         handles.menus_container.append(&menu_btn);
     }
+}
+
+/// Pone en el menú con el nombre de la app las entradas que la app marcó con `x-malus-app-menu`.
+fn render_dbus_app_menu(handles: &GlobalMenuHandles, cat: &DbusMenuCategory, service: &str, path: &str) {
+    clear_app_menu_contents(handles);
+    handles.app_menu_content.set_width_request(-1);
+    for item in &cat.items {
+        append_dbus_menu_item(&handles.app_menu_content, item, service, path, &handles.app_menu_popover);
+    }
+    handles.app_menu_is_branches.set(false);
+    *handles.app_menu_dbus_app.borrow_mut() = handles.current_active.borrow().0.clone();
+    crate::ui::theme::apply_theme_to_popover(
+        &handles.app_menu_popover,
+        crate::ui::theme::is_dark_mode_enabled(),
+    );
 }
 
 pub(crate) fn append_dbus_menu_item(

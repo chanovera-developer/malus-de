@@ -143,6 +143,11 @@ if [ -f "$PROJECT_DIR/data/dev.malus.Clipboard.desktop" ]; then
     chmod 644 /usr/share/applications/dev.malus.Clipboard.desktop
     echo "   ✔ /usr/share/applications/dev.malus.Clipboard.desktop"
 fi
+if [ -f "$PROJECT_DIR/data/dev.malus.Passwords.desktop" ]; then
+    cp -f "$PROJECT_DIR/data/dev.malus.Passwords.desktop" /usr/share/applications/dev.malus.Passwords.desktop
+    chmod 644 /usr/share/applications/dev.malus.Passwords.desktop
+    echo "   ✔ /usr/share/applications/dev.malus.Passwords.desktop"
+fi
 if [ -f "$PROJECT_DIR/data/dev.malus.Branches.desktop" ]; then
     cp -f "$PROJECT_DIR/data/dev.malus.Branches.desktop" /usr/share/applications/dev.malus.Branches.desktop
     chmod 644 /usr/share/applications/dev.malus.Branches.desktop
@@ -164,6 +169,17 @@ if [ -f "$PROJECT_DIR/data/icons/branches-logo.svg" ]; then
         gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
     fi
     echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Branches.svg"
+fi
+if [ -f "$PROJECT_DIR/data/icons/passwords-logo.svg" ]; then
+    mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
+    cp -f "$PROJECT_DIR/data/icons/passwords-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg
+    chmod 644 /usr/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg
+    cp -f "$PROJECT_DIR/data/icons/passwords-logo.svg" /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg
+    chmod 644 /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Passwords.svg"
 fi
 # Ajustes > Wi-Fi > Avanzado: regla de polkit fija y carpeta de opciones (1777, como /tmp), para
 # que activar «Solicitar la autorización del administrador» no pida contraseña cada vez.
