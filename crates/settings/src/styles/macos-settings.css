@@ -2513,3 +2513,39 @@ checkbutton.storage-info-check:checked check {
 checkbutton.storage-info-check:disabled check {
     opacity: 0.55;
 }
+
+/* Línea fina entre filas de una tarjeta (la usan casi todos los paneles). */
+.wifi-hairline-sep {
+    min-height: 1px;
+    background-color: alpha(@borders, 0.45);
+    margin: 0px 12px;
+}
+
+/* «Acerca de Malus Link y la privacidad» */
+.link-privacy-title {
+    font-weight: 700;
+    font-size: 15px;
+}
+
+.link-privacy-text {
+    font-size: 13px;
+    line-height: 1.35;
+}
+
+.link-privacy-row {
+    padding: 9px 0px;
+}
+
+.link-privacy-row-title {
+    font-weight: 700;
+    font-size: 13px;
+}
+
+.link-privacy-sep {
+    min-height: 1px;
+    background-color: alpha(@borders, 0.45);
+}
+
+.link-privacy-fade {
+    background-image: linear-gradient(to bottom, alpha(@view_bg_color, 0), @view_bg_color);
+}

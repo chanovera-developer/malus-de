@@ -13,7 +13,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_badge,
+    make_help_circle_button, make_squircle_badge,
     make_squircle_button, make_squircle_colored_badge, wrap_squircle_card,
     wrap_squircle_round_control, RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS,
     WIFI_CARD_SQUIRCLE_RADIUS,
@@ -1756,7 +1756,7 @@ fn draw_storage_bar(cr: &gtk4::cairo::Context, w: f64, h: f64, snap: &SystemInfo
 // ============================================================================
 
 fn build_airdrop_subpane(
-    _parent_window: &ApplicationWindow,
+    parent_window: &ApplicationWindow,
     prefs: &Rc<RefCell<GeneralPreferences>>,
 ) -> ScrolledWindow {
     let (scrolled, pane) = make_scrolled_pane();
@@ -1772,7 +1772,6 @@ fn build_airdrop_subpane(
             .xalign(0.0)
             .build(),
     );
-    hdr.append(&make_pending_badge());
     pane.append(&hdr);
 
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1801,19 +1800,61 @@ fn build_airdrop_subpane(
             .xalign(0.0)
             .build(),
     );
-    let ad_btn = make_simple_selector(
-        &[t("settings_general.airdrop_opt_off"), t("settings_general.airdrop_opt_contacts"), t("settings_general.airdrop_opt_everyone")],
-        prefs.borrow().airdrop_mode,
-        {
-            let p = prefs.clone();
-            move |idx| {
-                p.borrow_mut().airdrop_mode = idx;
-                p.borrow().save();
+    // Visibilidad real de Malus Link: se lee del demonio al abrir y se cambia por D-Bus
+    // (lo mismo que hace el Centro de Control). La preferencia guardada es el valor de
+    // reserva si el demonio no responde.
+    let ad_opts = [
+        t("settings_general.airdrop_opt_off"),
+        t("settings_general.airdrop_opt_contacts"),
+        t("settings_general.airdrop_opt_everyone"),
+    ];
+    let ad_select = crate::wifi_pane::MacSelect::new(&ad_opts, prefs.borrow().airdrop_mode.min(2) as u32);
+    ad_select.widget.set_valign(Align::Center);
+    let ad_err = Label::builder()
+        .label(t("settings_general.airdrop_link_unavailable"))
+        .css_classes(["card-section-sub"])
+        .wrap(true)
+        .xalign(0.0)
+        .visible(false)
+        .build();
+    ad_col.append(&ad_err);
+    {
+        let (tx, rx) = async_channel::bounded::<Option<String>>(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(link_airdrop_mode());
+        });
+        let (sel, err, p) = (ad_select.clone(), ad_err.clone(), prefs.clone());
+        let opts: Vec<String> = ad_opts.iter().map(|s| s.to_string()).collect();
+        glib::spawn_future_local(async move {
+            match rx.recv().await.ok().flatten() {
+                Some(mode) => {
+                    let idx = airdrop_mode_index(&mode);
+                    sel.set_items(opts, idx as u32);
+                    p.borrow_mut().airdrop_mode = idx;
+                    p.borrow().save();
+                }
+                None => err.set_visible(true),
             }
-        },
-    );
+        });
+    }
+    {
+        let (p, err) = (prefs.clone(), ad_err.clone());
+        ad_select.connect_changed(move |idx| {
+            let idx = idx as usize;
+            p.borrow_mut().airdrop_mode = idx;
+            p.borrow().save();
+            let (tx, rx) = async_channel::bounded::<bool>(1);
+            std::thread::spawn(move || {
+                let _ = tx.send_blocking(set_link_airdrop_mode(AIRDROP_MODES[idx.min(2)]));
+            });
+            let err = err.clone();
+            glib::spawn_future_local(async move {
+                err.set_visible(!rx.recv().await.unwrap_or(false));
+            });
+        });
+    }
     r_ad.append(&ad_col);
-    r_ad.append(&ad_btn);
+    r_ad.append(&ad_select.widget);
     c1.append(&r_ad);
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -1842,10 +1883,27 @@ fn build_airdrop_subpane(
             .xalign(0.0)
             .build(),
     );
-    let (adm_wrap, _) = make_squircle_button(t("settings_general.airdrop_manage_btn"), false, None);
+    // La lista de contactos conocidos aún no existe en el demonio.
+    let kn_badge = make_pending_badge();
+    kn_badge.set_valign(Align::Center);
     r_known.append(&kn_col);
-    r_known.append(&adm_wrap);
+    r_known.append(&kn_badge);
     c1.append(&r_known);
+    c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    let r_privacy = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .css_classes(["wifi-pref-row"])
+        .build();
+    let (privacy_wrap, privacy_btn) =
+        make_squircle_button(t("settings_general.link_privacy_btn"), false, None);
+    privacy_wrap.set_halign(Align::End);
+    privacy_wrap.set_hexpand(true);
+    {
+        let win = parent_window.clone();
+        privacy_btn.connect_clicked(move |_| crate::link_privacy::show_link_privacy(&win));
+    }
+    r_privacy.append(&privacy_wrap);
+    c1.append(&r_privacy);
     pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Continuidad
@@ -1865,8 +1923,8 @@ fn build_airdrop_subpane(
     pane.append(&hdr2);
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&pref_switch_row(
-        t("settings_general.continuity_handoff"),
-        None,
+        t("settings_general.continuity_graft"),
+        Some(t("settings_general.continuity_graft_desc")),
         prefs.borrow().handoff_enabled,
         {
             let p = prefs.clone();
@@ -3868,88 +3926,55 @@ fn selector_row<F: Fn(usize) + 'static>(
     row
 }
 
+/// Modos de visibilidad de Malus Link en el orden del selector (los de `org.malus_de.Link`).
+const AIRDROP_MODES: [&str; 3] = ["off", "contacts", "everyone"];
+
+pub(crate) fn airdrop_mode_index(mode: &str) -> usize {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "off" | "disabled" | "none" => 0,
+        "contacts" | "contacts_only" => 1,
+        _ => 2,
+    }
+}
+
+fn link_dbus_call(method: &str, args: Option<&glib::Variant>, reply: &str) -> Option<glib::Variant> {
+    let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+    conn.call_sync(
+        Some("org.malus_de.Link"),
+        "/org/malus_de/Link",
+        "org.malus_de.Link",
+        method,
+        args,
+        Some(glib::VariantTy::new(reply).ok()?),
+        gio::DBusCallFlags::NONE,
+        2500,
+        gio::Cancellable::NONE,
+    )
+    .ok()
+}
+
+/// Modo de visibilidad actual de Malus Link, o `None` si el demonio no responde.
+fn link_airdrop_mode() -> Option<String> {
+    link_dbus_call("GetAirDropMode", None, "(s)")?.get::<(String,)>().map(|(m,)| m)
+}
+
+fn set_link_airdrop_mode(mode: &str) -> bool {
+    link_dbus_call("SetAirDropMode", Some(&(mode,).to_variant()), "(b)")
+        .and_then(|v| v.get::<(bool,)>())
+        .is_some_and(|(ok,)| ok)
+}
+
 fn make_simple_selector<F: Fn(usize) + 'static>(
     options: &[&str],
     initial_idx: usize,
     on_select: F,
-) -> gtk4::MenuButton {
-    let selected = Rc::new(Cell::new(initial_idx.min(options.len().saturating_sub(1))));
-    let opts: Vec<String> = options.iter().map(|s| s.to_string()).collect();
-    let cb = Rc::new(on_select);
-
-    let inner = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(6)
-        .valign(Align::Center)
-        .build();
-    let cur_lbl = Label::builder()
-        .label(opts.get(selected.get()).map(String::as_str).unwrap_or(""))
-        .css_classes(["card-section-sub"])
-        .build();
-    inner.append(&cur_lbl);
-    inner.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(12)
-            .build(),
-    );
-
-    let btn = gtk4::MenuButton::builder()
-        .child(&inner)
-        .has_frame(false)
-        .always_show_arrow(false)
-        .css_classes(["fw-rule-action-btn"])
-        .valign(Align::Center)
-        .build();
-    let pop = gtk4::Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
-    btn.set_popover(Some(&pop));
-
-    let rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let reb_fn: Rc<dyn Fn()> = {
-        let pop_c = pop;
-        let sel_c = selected;
-        let lbl_c = cur_lbl;
-        let opts_c = opts;
-        let cb_c = cb;
-        let self_ref = rebuild.clone();
-        Rc::new(move || {
-            let mbox = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(1)
-                .margin_top(4)
-                .margin_bottom(4)
-                .margin_start(4)
-                .margin_end(4)
-                .build();
-            let cur = sel_c.get();
-            for (idx, opt) in opts_c.iter().enumerate() {
-                let (w, b) = make_popover_action_row(opt, true, (idx == cur).then_some("✓"));
-                let pc = pop_c.clone();
-                let sc = sel_c.clone();
-                let lc = lbl_c.clone();
-                let os = opt.clone();
-                let cbc = cb_c.clone();
-                let rfc = self_ref.clone();
-                b.connect_clicked(move |_| {
-                    pc.popdown();
-                    sc.set(idx);
-                    lc.set_label(&os);
-                    if let Some(f) = rfc.borrow().as_ref() {
-                        f();
-                    }
-                    cbc(idx);
-                });
-                mbox.append(&w);
-            }
-            pop_c.set_child(Some(&mbox));
-        })
-    };
-    *rebuild.borrow_mut() = Some(reb_fn.clone());
-    reb_fn();
-    btn
+) -> Button {
+    // Pop-up de Malus (valor elegido y círculo ⌃⌄; el menú se abre sobre el botón).
+    let initial = initial_idx.min(options.len().saturating_sub(1)) as u32;
+    let select = crate::wifi_pane::MacSelect::new(options, initial);
+    select.connect_changed(move |idx| on_select(idx as usize));
+    select.widget.set_valign(Align::Center);
+    select.widget.clone()
 }
 
 // ============================================================================
