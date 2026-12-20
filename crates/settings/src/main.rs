@@ -361,7 +361,8 @@ thread_local! {
     static SETTINGS_ACCENT_PROVIDER: RefCell<Option<CssProvider>> = const { RefCell::new(None) };
     static SETTINGS_ACCENT_DRAW_AREAS: RefCell<Vec<glib::WeakRef<DrawingArea>>> = const { RefCell::new(Vec::new()) };
     static SETTINGS_NAVIGATE_PANEL: RefCell<Option<Rc<dyn Fn(&str)>>> = const { RefCell::new(None) };
-    static SETTINGS_MODAL_STACK: RefCell<Vec<(gtk4::Window, Rc<dyn Fn()>)>> = const { RefCell::new(Vec::new()) };
+    /// Modales anclados abiertos: (diálogo, retirada inmediata, cierre animado).
+    static SETTINGS_MODAL_STACK: RefCell<Vec<(gtk4::Window, Rc<dyn Fn()>, Rc<dyn Fn()>)>> = const { RefCell::new(Vec::new()) };
     static SETTINGS_ACTIVE_PANEL: RefCell<Option<String>> = const { RefCell::new(None) };
     static SETTINGS_LAST_SAVED_PANEL: RefCell<Option<String>> = const { RefCell::new(None) };
     static SETTINGS_MAIN_WINDOW: RefCell<Option<glib::WeakRef<ApplicationWindow>>> =
@@ -1580,7 +1581,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     esc_ctrl.connect_key_pressed(|_, key, _, _| {
         if key == gtk4::gdk::Key::Escape {
             let top = SETTINGS_MODAL_STACK.with(|stack| {
-                stack.borrow().last().map(|(w, _)| w.clone())
+                stack.borrow().last().map(|(w, _, _)| w.clone())
             });
             if let Some(dlg) = top {
                 close_attached_modal(&dlg);
@@ -1785,22 +1786,25 @@ fn draw_settings_modal_surface(
     let _ = cr.restore();
 }
 
-/// Cierra un modal anclado retirando su hoja y la capa de atenuación inmediatamente.
+/// Cierra un modal anclado: la hoja se encoge y se desvanece con el velo, y al terminar la
+/// transición se retira la capa y se destruye el diálogo.
 pub(crate) fn close_attached_modal(dialog: &gtk4::Window) {
-    let cleanup = SETTINGS_MODAL_STACK.with(|stack| {
+    let animate_out = SETTINGS_MODAL_STACK.with(|stack| {
         let s = stack.borrow();
         s.iter()
             .rev()
-            .find(|(w, _)| w == dialog)
-            .map(|(_, cb)| cb.clone())
+            .find(|(w, _, _)| w == dialog)
+            .map(|(_, _, out)| out.clone())
     });
-    if let Some(cb) = cleanup {
-        cb();
-        dialog.destroy();
+    if let Some(out) = animate_out {
+        out();
     } else {
         dialog.close();
     }
 }
+
+/// Duración de la entrada y la salida de los modales (igual que la transición del CSS).
+const MODAL_TRANSITION_MS: u64 = 200;
 
 /// Presenta un diálogo modal como hoja centrada y anclada dentro del `Overlay` de la ventana
 /// de Ajustes, poniendo una capa oscura translúcida sobre la ventana trasera (sin volverla
@@ -1945,7 +1949,7 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
             SETTINGS_MODAL_STACK.with(|stack| {
                 let mut s = stack.borrow_mut();
                 if let Some(ref d) = dlg_opt {
-                    s.retain(|(w, _)| w != d);
+                    s.retain(|(w, _, _)| w != d);
                 } else {
                     s.pop();
                 }
@@ -1954,8 +1958,50 @@ pub(crate) fn present_attached_modal(dialog: &gtk4::Window, parent: &impl IsA<gt
         })
     };
 
+    // Entrada: la hoja nace oculta y encogida; al segundo fotograma se quita la clase y el CSS
+    // la lleva a su tamaño con el velo.
+    backdrop_box.add_css_class("settings-modal-hidden");
+    sheet_card.add_css_class("settings-modal-hidden");
+    {
+        let (bb, sc) = (backdrop_box.clone(), sheet_card.clone());
+        let frames = std::cell::Cell::new(0u8);
+        backdrop_handle.add_tick_callback(move |_, _| {
+            if frames.replace(frames.get() + 1) == 0 {
+                return glib::ControlFlow::Continue;
+            }
+            bb.remove_css_class("settings-modal-hidden");
+            sc.remove_css_class("settings-modal-hidden");
+            glib::ControlFlow::Break
+        });
+    }
+    // Salida: el mismo camino al revés y, al acabar, la retirada inmediata de siempre.
+    let animate_out: Rc<dyn Fn()> = {
+        let (bb, sc, handle) = (backdrop_box.clone(), sheet_card.clone(), backdrop_handle.clone());
+        let cleanup = cleanup.clone();
+        let dlg_weak = dialog.downgrade();
+        let closing = Rc::new(std::cell::Cell::new(false));
+        Rc::new(move || {
+            if closing.replace(true) {
+                return;
+            }
+            handle.set_can_target(false);
+            bb.add_css_class("settings-modal-hidden");
+            sc.add_css_class("settings-modal-hidden");
+            let (cleanup, dlg_weak) = (cleanup.clone(), dlg_weak.clone());
+            glib::timeout_add_local_once(
+                std::time::Duration::from_millis(MODAL_TRANSITION_MS),
+                move || {
+                    cleanup();
+                    if let Some(d) = dlg_weak.upgrade() {
+                        d.destroy();
+                    }
+                },
+            );
+        })
+    };
+
     SETTINGS_MODAL_STACK.with(|stack| {
-        stack.borrow_mut().push((dialog.clone(), cleanup.clone()));
+        stack.borrow_mut().push((dialog.clone(), cleanup.clone(), animate_out));
     });
 
     let c1 = cleanup.clone();

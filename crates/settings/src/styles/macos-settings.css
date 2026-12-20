@@ -1338,10 +1338,22 @@ switch.macos-switch image {
 
 .settings-modal-backdrop {
     background-color: rgba(0, 0, 0, 0.22);
+    transition: opacity 200ms ease-out;
 }
 
 .settings-modal-sheet {
     background-color: transparent;
+    transition: opacity 200ms ease-out, transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+/* Entrada y salida de los modales (main.rs: present_attached_modal / close_attached_modal). */
+.settings-modal-backdrop.settings-modal-hidden {
+    opacity: 0;
+}
+
+.settings-modal-sheet.settings-modal-hidden {
+    opacity: 0;
+    transform: scale(0.94);
 }
 
 .settings-modal-surface {
