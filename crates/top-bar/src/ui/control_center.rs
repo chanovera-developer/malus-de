@@ -304,6 +304,8 @@ const CC_PILL_WIDTH: i32 = CC_CELL_SIZE * 2 + CC_GRID_SPACING;
 const CC_FULL_WIDTH: i32 = CC_CELL_SIZE * 4 + CC_GRID_SPACING * 3;
 
 const CC_TILE_SQUIRCLE_RADIUS: f64 = 44.0;
+/// Relleno inferior de `.cc-floating-stack` (style.css).
+const CC_STACK_BOTTOM_PAD: f64 = 8.0;
 const CC_SUBVIEW_SQUIRCLE_RADIUS: f64 = 32.0;
 const CC_EDIT_BTN_SQUIRCLE_RADIUS: f64 = 16.0;
 
@@ -1448,6 +1450,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
             let win_t = win_c.clone();
             let ro_t = ro_c.clone();
+            let stack_t = stack_c.clone();
             let sub_card_t = sub_card.clone();
             let dst_cell_t = dst_rect_cell.clone();
             let hide_bg_t = hide_bg_c.clone();
@@ -1502,6 +1505,33 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                     ro_t.set_size_request(-1, -1);
                     sync_t();
                     return glib::ControlFlow::Break;
+                }
+
+                // Si la subvista es más baja que la rejilla, la ventana se encoge poco a poco hasta
+                // su alto final en vez de hacerlo de golpe al terminar: el telón del compositor sigue
+                // el alto de la ventana y saltaba en el último fotograma.
+                let final_h = {
+                    let fw = stack_t.width();
+                    stack_t
+                        .measure(Orientation::Vertical, if fw > 0 { fw } else { -1 })
+                        .1 as f64
+                };
+                if final_h > 0.0 && final_h < canvas_h {
+                    let s = ((t - 0.2) / 0.7).clamp(0.0, 1.0);
+                    let s = s * s * (3.0 - 2.0 * s);
+                    let curve = canvas_h + (final_h - canvas_h) * s;
+                    // Nunca por debajo de lo que aún se dibuja: el cristal en morph y la subvista
+                    // desplazada/escalada (más el relleno inferior de la pila).
+                    let dst = dst_cell_t.get();
+                    let card_bottom = dst.y
+                        + dst.h * 0.5
+                        + frame.subview_dy
+                        + dst.h * 0.5 * frame.subview_scale;
+                    let morph_bottom = frame.rect.y + frame.rect.h;
+                    let h = curve
+                        .max(card_bottom.max(morph_bottom) + CC_STACK_BOTTOM_PAD)
+                        .clamp(final_h, canvas_h);
+                    ro_t.set_size_request(canvas_w.ceil() as i32, h.ceil() as i32);
                 }
 
                 *mgs_t.borrow_mut() = Some((frame.rect, frame.radius, frame.exponent));
