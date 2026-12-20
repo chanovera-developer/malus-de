@@ -4,6 +4,38 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-19] — Almacenamiento con botones ⓘ, desinstalar con dependencias y modales animados
+
+Ajustes > General > Almacenamiento tenía filas con tamaños y nada más. Ahora cada categoría tiene su botón ⓘ con un modal adaptado de los de macOS, y desde Aplicaciones se puede desinstalar una app junto con lo que solo usaba ella. De paso, los modales de Ajustes se animan, sus botones finales van a la derecha y Branches muestra el basurero como el Finder.
+
+### Cambios Clave
+- **Modales de Almacenamiento ([`storage_info.rs`](../crates/settings/src/storage_info.rs))**: recopilan en un hilo y borran siempre con confirmación, solo dentro de la carpeta personal (o desinstalando).
+  - Aplicaciones: tabla ordenable con nombre, clase, último acceso y tamaño. Paquetes del sistema (rpm, dpkg o pacman), Flatpak y AppImage; las entradas del mismo paquete cuentan una vez.
+  - Basurero: elementos con su fecha de eliminación (`.trashinfo`), borrado uno a uno y «Vaciar basurero…».
+  - Correo: espacio de Thunderbird, Evolution, Geary, KMail, Mailspring y Claws Mail, con botón para abrir cada una.
+  - Desarrollador: cachés de Cargo, npm, pip, uv, Go, Gradle, Maven, Dart, ccache, JetBrains y Hugging Face, más las compilaciones `target/` (con `CACHEDIR.TAG`) y `node_modules` de los proyectos. Las toolchains de rustup y los contenedores de Podman se muestran pero no se borran. La caché de módulos de Go está en solo lectura, así que antes de borrarla se le devuelve el permiso de escritura.
+  - Documentos: pestañas Archivos grandes (≥ 50 MB, sin carpetas ocultas ni cachés), Descargas, Apps no compatibles (AppImage o binarios de otra arquitectura) y un explorador por columnas. Lo que se elimina aquí va al basurero.
+  - Fotos (Imágenes, Vídeos y la biblioteca de Shotwell), Nube (solo la interfaz, a la espera del [ADR 0017](decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md)) y Sistema (kernels instalados, firmware, total de paquetes, runtimes de Flatpak, Malus DE y registro).
+  - «Mostrar en Branches» usa `org.freedesktop.FileManager1.ShowItems`.
+- **Desinstalar con dependencias exclusivas**:
+  - Paquetes: simulación sin contraseña con `dnf remove --assumeno`, `apt-get -s remove --auto-remove` o `pacman -Rsp`. Si otras apps dependen del paquete, no se desinstala desde aquí y el diálogo dice cuáles.
+  - Flatpak: el runtime (y sus `.Locale`/`.Debug`) solo se ofrece si ninguna otra app lo usa; los datos de `~/.var/app/<id>` van desmarcados.
+  - El diálogo lista cada elemento con su casilla y el total a liberar. Antes de ejecutar con `pkexec` se vuelve a simular exactamente lo marcado y se rechaza si el gestor quitaría algo más.
+  - Malus DE y los paquetes base (systemd, glibc, kernel, gestores de paquetes…) quedan protegidos.
+- **Panel ([`general_pane.rs`](../crates/settings/src/general_pane.rs))**: filas nuevas Correo, Desarrollador y Nube; Descargas se suma a Documentos; Aplicaciones muestra el tamaño real en vez de una estimación; tras borrar algo el panel se recalcula.
+- **Modales de Ajustes ([`main.rs`](../crates/settings/src/main.rs))**: la hoja entra desde el 94 % de su tamaño con un fundido y sale al revés (200 ms con transiciones CSS). La capa se retira al acabar la salida.
+- **Botones finales a la derecha**: en las confirmaciones y avisos genéricos ([`mac_dialogs.rs`](../crates/settings/src/mac_dialogs.rs)) y en los pies de Wi-Fi, VPN, L2TP, Bluetooth, Red y Batería, que tenían un botón suelto a la izquierda.
+- **Basurero en Branches ([`app_window.rs`](../crates/branches/src/app_window.rs))**: la barra es ahora el título «Basurero» y un botón «Vaciar», desactivado si no hay nada; restaurar sigue en el menú contextual. «Papelera» pasa a ser «Basurero» en Branches, el Dock, la barra superior y Privacidad.
+
+### Verificación
+- `cargo build --release -p malus-de-settings -p malus-de-branches`: sin advertencias.
+- `cargo test --release -p malus-de-settings storage_info`: 13 passed (tamaños, archivos grandes, compilaciones de proyectos, borrado de árboles de solo lectura, rechazo fuera de la carpeta personal, salidas de dnf, apt y pacman, referencias de Flatpak, paquetes protegidos).
+- Con los datos reales de este equipo: se listan 10 apps, 52 elementos en el basurero, 36 GB en `target/` y los dos `.gguf` de 32 GB. Los planes de desinstalar coinciden con la simulación de dnf (por ejemplo, `code` + `socat`; `firefox` + 13 dependencias).
+- Fallos que ya estaban antes de estos cambios: `gtk_ui_smoke_checks` y `wallpaper_pane_builds_under_gtk_init` (inicializan GTK desde hilos distintos) y `control_center_config_default_layout_and_dnd_operations_work` en `malus-de-common`.
+- Sin probar: la desinstalación real, Flatpak (no hay ninguno instalado), Debian y Arch. Tampoco se han revisado en pantalla los modales, la animación ni la barra del basurero.
+
+---
+
 ## [2026-12-19] — ADR 0017: nube con servicios externos y archivos a demanda
 
 Hasta tener un servicio propio, la nube de Malus DE será la de servicios externos (Google Drive, OneDrive…), con la experiencia de sus clientes de Windows y macOS: archivos a demanda, carpetas de home en la nube y estado visible. Linux no tiene el mecanismo de archivos marcador en que se apoyan esos clientes, así que el diseño se monta con piezas de Linux. Queda como plan por fases en el [ADR 0017](decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md).
