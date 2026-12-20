@@ -4424,9 +4424,17 @@ pub fn run_drm() -> Result<()> {
                                 );
                             // (alfa, escala, origen físico de la superficie) del zoom de Quick Look.
                             let zoom_fx = ql_zoom.map(|(f, _)| (f.alpha, f.k, phys_loc));
+                            // Captura viva para el efecto de cierre: Agujero Negro (si está activo)
+                            // o zoom de cierre de los modales (ADR 0021), que no depende de él.
+                            let is_modal_zoom = state
+                                .quicklook_zooms
+                                .get(main_surface.as_ref())
+                                .is_some_and(|z| {
+                                    z.profile == crate::quicklook_zoom::ZoomProfile::Modal
+                                });
                             if !is_transitioning
                                 && zoom_fx.is_none()
-                                && state.desktop_dock_cfg.black_hole_close_effect
+                                && (state.desktop_dock_cfg.black_hole_close_effect || is_modal_zoom)
                             {
                                 let snap_root_id =
                                     smithay::backend::renderer::element::Id::from_wayland_resource(
@@ -8615,6 +8623,49 @@ pub fn run_drm() -> Result<()> {
                                 }
                             }
 
+                            // Cierre de modales (ADR 0021): la captura, con su sombra, encoge hacia
+                            // 0,96 mientras se desvanece. No usa el pipeline del Agujero Negro.
+                            if black_hole_active_on_output {
+                                let out_name = out_surface.output.name();
+                                let modal_now = Instant::now();
+                                for bh in &active_black_holes {
+                                    if bh.output_name != out_name {
+                                        continue;
+                                    }
+                                    let Some((rect, alpha, radius)) = bh.modal_frame(modal_now)
+                                    else {
+                                        continue;
+                                    };
+                                    if alpha <= 0.002 {
+                                        continue;
+                                    }
+                                    if let Some(shadow) = shadow_pipeline.as_ref() {
+                                        let _ = frame.with_context(|gl| {
+                                            shadow.render_shadow_alpha(
+                                                gl,
+                                                &projection,
+                                                rect,
+                                                radius,
+                                                bh.is_active,
+                                                scale,
+                                                alpha,
+                                            );
+                                        });
+                                    }
+                                    let _ = frame.render_texture_from_to(
+                                        &bh.texture,
+                                        Rectangle::from_size(bh.texture.size()).to_f64(),
+                                        rect,
+                                        &[Rectangle::from_size(rect.size)],
+                                        &[],
+                                        Transform::Normal,
+                                        alpha,
+                                        None,
+                                        &[],
+                                    );
+                                }
+                            }
+
                             // 🕳️ EFECTO AGUJERO NEGRO AL CERRAR VENTANAS
                             if black_hole_active_on_output {
                                 if let Some(ref bh_pipeline) = black_hole_pipeline {
@@ -8624,7 +8675,7 @@ pub fn run_drm() -> Result<()> {
                                         blur_pipeline.as_ref().and_then(|b| b.lock().ok());
                                     let _ = frame.with_context(|gl| {
                                         for bh in &active_black_holes {
-                                            if bh.output_name == out_name {
+                                            if bh.output_name == out_name && !bh.is_modal() {
                                                 if let Some(glass) = bh.live_backdrop {
                                                     let alpha = bh.live_backdrop_alpha(bh_now);
                                                     if alpha > 0.002 {

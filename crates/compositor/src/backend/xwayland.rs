@@ -131,6 +131,29 @@ pub(crate) fn is_dialog_or_transient_props(
         )
 }
 
+/// Modal X11 para la animación de apertura y cierre (ADR 0021): transitoria
+/// (`WM_TRANSIENT_FOR`), modal (`_NET_WM_STATE_MODAL`) o de tipo diálogo. Más estricta que
+/// [`is_dialog_or_transient_props`]: las paletas (`Utility`) y las pantallas de bienvenida
+/// (`Splash`) no son modales.
+pub(crate) fn is_modal_props(
+    is_override_redirect: bool,
+    is_transient: bool,
+    is_modal: bool,
+    window_type: Option<WmWindowType>,
+) -> bool {
+    !is_override_redirect
+        && (is_transient || is_modal || matches!(window_type, Some(WmWindowType::Dialog)))
+}
+
+pub fn is_modal(surface: &X11Surface) -> bool {
+    is_modal_props(
+        surface.is_override_redirect(),
+        surface.is_transient_for().is_some(),
+        surface.is_popup(),
+        surface.window_type(),
+    )
+}
+
 pub fn is_dialog_or_transient(surface: &X11Surface) -> bool {
     is_dialog_or_transient_props(
         surface.is_override_redirect(),
@@ -782,6 +805,20 @@ mod tests {
             true,
             Some(WmWindowType::Dialog)
         ));
+    }
+
+    #[test]
+    fn x11_modal_classification_is_stricter_than_dialog() {
+        assert!(is_modal_props(false, true, false, None));
+        assert!(is_modal_props(false, false, true, None));
+        assert!(is_modal_props(false, false, false, Some(WmWindowType::Dialog)));
+        // Paletas y pantallas de bienvenida: diálogos para el botón de cerrar, no modales.
+        assert!(!is_modal_props(false, false, false, Some(WmWindowType::Utility)));
+        assert!(!is_modal_props(false, false, false, Some(WmWindowType::Splash)));
+        assert!(!is_modal_props(false, false, false, Some(WmWindowType::Normal)));
+        assert!(!is_modal_props(false, false, false, None));
+        // Menús y tooltips (override-redirect) nunca.
+        assert!(!is_modal_props(true, true, true, Some(WmWindowType::Dialog)));
     }
 
     #[test]

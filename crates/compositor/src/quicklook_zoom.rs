@@ -4,6 +4,9 @@
 //! en Branches) hasta su tamaño final mientras aparece; al cerrarse se encoge de vuelta hacia el
 //! icono mientras se desvanece. Sin icono conocido, crece o se encoge levemente desde su centro.
 //! La escala es uniforme: la tarjeta conserva sus proporciones y su squircle.
+//!
+//! El mismo mecanismo anima los modales (ADR 0021) con su propio perfil ([`ZoomProfile::Modal`]):
+//! un zoom corto desde su centro, de 0,96 a 1, con fundido.
 
 use std::time::{Duration, Instant};
 
@@ -13,6 +16,37 @@ pub const CLOSE_DURATION: Duration = Duration::from_millis(240);
 pub const PENDING_OPEN_TTL: Duration = Duration::from_secs(4);
 /// Escala inicial/final cuando no hay icono de origen.
 const NO_SOURCE_SCALE: f64 = 0.86;
+
+/// Modales (ADR 0021, secciones 3 y 4): apertura ease-out y cierre ease-in, más cortos.
+pub const MODAL_OPEN_DURATION: Duration = Duration::from_millis(180);
+pub const MODAL_CLOSE_DURATION: Duration = Duration::from_millis(150);
+const MODAL_SCALE: f64 = 0.96;
+/// Parte de la apertura en la que la opacidad llega a 1.
+const MODAL_FADE_END: f64 = 0.6;
+
+/// Tipo de animación: Quick Look (desde el icono; también el panel Abrir/Guardar, desde su
+/// centro) o modal estándar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoomProfile {
+    QuickLook,
+    Modal,
+}
+
+impl ZoomProfile {
+    pub fn open_duration(self) -> Duration {
+        match self {
+            Self::QuickLook => OPEN_DURATION,
+            Self::Modal => MODAL_OPEN_DURATION,
+        }
+    }
+
+    pub fn close_duration(self) -> Duration {
+        match self {
+            Self::QuickLook => CLOSE_DURATION,
+            Self::Modal => MODAL_CLOSE_DURATION,
+        }
+    }
+}
 
 /// Rectángulo en coordenadas lógicas globales.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +86,9 @@ pub struct QuickLookZoom {
     pub start: Instant,
     /// Icono desde el que se abrió (destino por defecto del cierre).
     pub origin: Option<ZRect>,
+    pub profile: ZoomProfile,
+    /// «Reducir movimiento» al abrirse: el modal solo se funde, sin escala.
+    pub reduced_motion: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -136,6 +173,38 @@ pub fn close_frame(final_rect: ZRect, from: ZoomFrame, icon: Option<ZRect>, t: f
     }
 }
 
+/// Modal encogido en su centro e invisible: inicio de la apertura y final del cierre.
+pub fn modal_hidden_frame(final_rect: ZRect) -> ZoomFrame {
+    let (cx, cy) = final_rect.center();
+    ZoomFrame { k: MODAL_SCALE, cx, cy, alpha: 0.0 }
+}
+
+/// Apertura de un modal: de 0,96 a 1 con frenado (`1 − (1 − t)³`); opaco al 60 % del recorrido.
+pub fn modal_open_frame(final_rect: ZRect, t: f64) -> ZoomFrame {
+    let t = t.clamp(0.0, 1.0);
+    let (cx, cy) = final_rect.center();
+    let e = 1.0 - (1.0 - t).powi(3);
+    ZoomFrame { k: lerp(MODAL_SCALE, 1.0, e), cx, cy, alpha: smoothstep(0.0, MODAL_FADE_END, t) as f32 }
+}
+
+/// Cierre de un modal: la inversa, con aceleración (`t³`) desde el fotograma visible `from`.
+pub fn modal_close_frame(final_rect: ZRect, from: ZoomFrame, t: f64) -> ZoomFrame {
+    let t = t.clamp(0.0, 1.0);
+    let to = modal_hidden_frame(final_rect);
+    let e = t * t * t;
+    ZoomFrame {
+        k: lerp(from.k, to.k, e),
+        cx: lerp(from.cx, to.cx, e),
+        cy: lerp(from.cy, to.cy, e),
+        alpha: (from.alpha as f64 * (1.0 - smoothstep(0.0, 1.0, t))) as f32,
+    }
+}
+
+/// «Reducir movimiento»: el mismo fotograma sin escala, solo con su opacidad.
+pub fn without_motion(frame: ZoomFrame) -> ZoomFrame {
+    ZoomFrame { k: 1.0, ..frame }
+}
+
 /// Rectángulo que ocupa la ventana en un fotograma.
 pub fn frame_rect(final_rect: ZRect, frame: ZoomFrame) -> ZRect {
     let w = final_rect.w * frame.k;
@@ -145,25 +214,57 @@ pub fn frame_rect(final_rect: ZRect, frame: ZoomFrame) -> ZRect {
 
 impl QuickLookZoom {
     pub fn opening(origin: Option<ZRect>, now: Instant) -> Self {
-        Self { phase: ZoomPhase::Opening, start: now, origin }
+        Self {
+            phase: ZoomPhase::Opening,
+            start: now,
+            origin,
+            profile: ZoomProfile::QuickLook,
+            reduced_motion: false,
+        }
+    }
+
+    /// Apertura estándar de un modal (ADR 0021); con `reduced_motion`, solo fundido.
+    pub fn modal_opening(now: Instant, reduced_motion: bool) -> Self {
+        Self { phase: ZoomPhase::Opening, start: now, origin: None, profile: ZoomProfile::Modal, reduced_motion }
     }
 
     /// Fotograma actual, o `None` cuando la ventana está en reposo (sin transformar).
     pub fn frame(&self, final_rect: ZRect, now: Instant) -> Option<ZoomFrame> {
+        let frame = self.frame_with_motion(final_rect, now);
+        if self.profile == ZoomProfile::Modal && self.reduced_motion {
+            frame.map(without_motion)
+        } else {
+            frame
+        }
+    }
+
+    fn frame_with_motion(&self, final_rect: ZRect, now: Instant) -> Option<ZoomFrame> {
+        let modal = self.profile == ZoomProfile::Modal;
         match self.phase {
             ZoomPhase::Opening => {
-                let t = progress(self.start, now, OPEN_DURATION);
-                (t < 1.0).then(|| open_frame(final_rect, self.origin, t))
+                let t = progress(self.start, now, self.profile.open_duration());
+                (t < 1.0).then(|| {
+                    if modal {
+                        modal_open_frame(final_rect, t)
+                    } else {
+                        open_frame(final_rect, self.origin, t)
+                    }
+                })
             }
             ZoomPhase::Shown => None,
             ZoomPhase::Closing { from, target } => {
-                let t = progress(self.start, now, CLOSE_DURATION);
-                let mut frame = close_frame(final_rect, from, target, t);
+                let t = progress(self.start, now, self.profile.close_duration());
+                let mut frame = if modal {
+                    modal_close_frame(final_rect, from, t)
+                } else {
+                    close_frame(final_rect, from, target, t)
+                };
                 if t >= 1.0 {
                     frame.alpha = 0.0;
                 }
                 Some(frame)
             }
+            ZoomPhase::Hidden if modal => Some(modal_hidden_frame(final_rect)),
             ZoomPhase::Hidden => Some(ZoomFrame { alpha: 0.0, ..icon_frame(final_rect, self.origin) }),
         }
     }
@@ -171,10 +272,10 @@ impl QuickLookZoom {
     /// Avanza las fases terminadas: apertura → reposo, cierre → oculta.
     pub fn advance(&mut self, now: Instant) {
         match self.phase {
-            ZoomPhase::Opening if progress(self.start, now, OPEN_DURATION) >= 1.0 => {
+            ZoomPhase::Opening if progress(self.start, now, self.profile.open_duration()) >= 1.0 => {
                 self.phase = ZoomPhase::Shown;
             }
-            ZoomPhase::Closing { .. } if progress(self.start, now, CLOSE_DURATION) >= 1.0 => {
+            ZoomPhase::Closing { .. } if progress(self.start, now, self.profile.close_duration()) >= 1.0 => {
                 self.phase = ZoomPhase::Hidden;
             }
             _ => {}
@@ -245,5 +346,61 @@ mod tests {
         z.advance(t0 + OPEN_DURATION);
         assert_eq!(z.phase, ZoomPhase::Shown);
         assert!(z.frame(FINAL, t0 + OPEN_DURATION).is_none());
+    }
+
+    #[test]
+    fn modal_opens_from_096_around_its_center() {
+        let start = modal_open_frame(FINAL, 0.0);
+        assert_eq!((start.cx, start.cy), FINAL.center());
+        assert!((start.k - 0.96).abs() < 1e-9);
+        assert_eq!(start.alpha, 0.0);
+        // Mitad: ya casi a tamaño (frenado) y bastante visible.
+        let mid = modal_open_frame(FINAL, 0.5);
+        assert!(mid.k > 0.99 && mid.k < 1.0);
+        assert!(mid.alpha > 0.7 && mid.alpha < 1.0);
+        // Opaco al 60 % y en reposo al final.
+        assert_eq!(modal_open_frame(FINAL, 0.6).alpha, 1.0);
+        assert_eq!(modal_open_frame(FINAL, 1.0), rest_frame(FINAL));
+    }
+
+    #[test]
+    fn modal_close_is_the_inverse_and_accelerates() {
+        let rest = rest_frame(FINAL);
+        // Ease-in: al principio apenas se mueve.
+        let early = modal_close_frame(FINAL, rest, 0.25);
+        assert!(early.k > 0.995);
+        let end = modal_close_frame(FINAL, rest, 1.0);
+        assert!((end.k - 0.96).abs() < 1e-9);
+        assert_eq!((end.cx, end.cy), FINAL.center());
+        assert_eq!(end.alpha, 0.0);
+    }
+
+    #[test]
+    fn reduced_motion_modal_only_fades() {
+        let t0 = Instant::now();
+        let z = QuickLookZoom::modal_opening(t0, true);
+        let mid = z.frame(FINAL, t0 + MODAL_OPEN_DURATION / 2).unwrap();
+        assert_eq!(mid.k, 1.0);
+        assert_eq!((mid.cx, mid.cy), FINAL.center());
+        assert!(mid.alpha > 0.0 && mid.alpha < 1.0);
+    }
+
+    #[test]
+    fn modal_profile_uses_its_own_durations() {
+        let t0 = Instant::now();
+        let mut z = QuickLookZoom::modal_opening(t0, false);
+        assert_eq!(z.profile, ZoomProfile::Modal);
+        let mid = t0 + MODAL_OPEN_DURATION / 2;
+        assert_eq!(z.frame(FINAL, mid).unwrap(), modal_open_frame(FINAL, 0.5));
+        z.advance(t0 + MODAL_OPEN_DURATION);
+        assert_eq!(z.phase, ZoomPhase::Shown);
+        // Cierre desde una apertura a medias: parte del fotograma visible.
+        let mut z = QuickLookZoom::modal_opening(t0, false);
+        let visible = z.frame(FINAL, mid).unwrap();
+        z.begin_close(FINAL, None, mid);
+        assert_eq!(z.frame(FINAL, mid).unwrap(), visible);
+        z.advance(mid + MODAL_CLOSE_DURATION);
+        assert_eq!(z.phase, ZoomPhase::Hidden);
+        assert_eq!(z.frame(FINAL, mid + MODAL_CLOSE_DURATION).unwrap().alpha, 0.0);
     }
 }

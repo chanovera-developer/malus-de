@@ -501,6 +501,8 @@ pub struct MalusState {
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
     pub xdg_decoration_state: smithay::wayland::shell::xdg::decoration::XdgDecorationState,
+    /// `xdg-dialog-v1`: los clientes marcan sus diálogos como modales (ADR 0021, fase 4).
+    pub xdg_dialog_state: smithay::wayland::shell::xdg::dialog::XdgDialogState,
     pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
     pub xwayland_wms: HashMap<smithay::xwayland::xwm::XwmId, smithay::xwayland::X11Wm>,
     pub x11_display: Option<String>,
@@ -740,6 +742,16 @@ pub fn set_x11_surface_metadata(
             guard.title = title;
         }
     });
+}
+
+/// Marca `modal` de `xdg_dialog_v1.set_modal` (falsa si el cliente no usa el protocolo).
+pub fn toplevel_is_modal(surface: &WlSurface) -> bool {
+    smithay::wayland::compositor::with_states(surface, |states| {
+        states
+            .data_map
+            .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+            .is_some_and(|m| m.lock().unwrap().modal)
+    })
 }
 
 pub fn toplevel_info(surface: &WlSurface) -> (Option<String>, Option<String>) {
@@ -1098,6 +1110,27 @@ pub fn is_file_chooser_identifier(lower: &str) -> bool {
     is_sheet_identifier(lower) || lower.contains("branches.panel")
 }
 
+/// `app_id` de los diálogos propios o del sistema que no declaran padre (portal, polkit,
+/// `malus-de-dialogs`, compartir de Branches). Los mismos que `is_dialog_or_modal_window`.
+fn is_modal_app_id(app_id: &str) -> bool {
+    let lower = app_id.trim().to_ascii_lowercase();
+    lower.contains("xdg-desktop-portal")
+        || lower.contains("filechooser")
+        || lower.contains("polkit")
+        || lower.contains("malus.dialogs")
+        || lower.contains("malus.branches.share")
+}
+
+/// Núcleo de `MalusState::is_modal_window` (ADR 0021, sección 2), sin depender de una ventana.
+/// Los diálogos de apagar, reiniciar y cerrar sesión los abre la barra superior sin padre (es
+/// una capa): se reconocen por título, como en `is_power_or_session_modal`.
+fn is_modal_props(has_parent: bool, x11_modal: bool, app_id: &str, title: &str) -> bool {
+    has_parent
+        || x11_modal
+        || is_modal_app_id(app_id)
+        || is_power_or_session_modal(Some(app_id), Some(title))
+}
+
 /// Ventana que aparece con el zoom desde su centro (panel Abrir/Guardar y sus diálogos).
 fn is_file_chooser_window(window: &smithay::desktop::Window) -> bool {
     window
@@ -1202,6 +1235,7 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
                 || lower.contains("malus-de-settings")
                 || lower.contains("malus_de_settings")
                 || lower.contains("malus.clipboard")
+                || lower.contains("malus.passwords")
                 || lower == "branches"
                 || lower.contains("malus.branches")
                 || lower.contains("malus-de-branches")
@@ -1290,6 +1324,7 @@ impl WindowRenderFlags {
                     || lower.contains("malus-de-settings")
                     || lower.contains("malus_de_settings")
                     || lower.contains("malus.clipboard")
+                    || lower.contains("malus.passwords")
             })
             || title_lower.as_deref().is_some_and(|lower| {
                 lower == "ajustes del sistema"
@@ -1356,6 +1391,46 @@ fn read_system_dark_mode(settings_path: &std::path::Path) -> Option<bool> {
             None
         }
     }
+}
+
+/// `reduced-motion='reduce'` en `[org/gnome/desktop/a11y/interface]` del keyfile de GSettings.
+fn parse_reduced_motion(settings: &str) -> bool {
+    let mut in_section = false;
+    for line in settings.lines().map(str::trim) {
+        if line.starts_with('[') && line.ends_with(']') {
+            in_section = line == "[org/gnome/desktop/a11y/interface]";
+        } else if in_section {
+            if let Some(value) = line.strip_prefix("reduced-motion=") {
+                return value.trim().trim_matches(['\'', '\"']) == "reduce";
+            }
+        }
+    }
+    false
+}
+
+/// «Reducir movimiento» (Ajustes > Accesibilidad > Movimiento): las animaciones de modales pasan a
+/// ser solo fundido (ADR 0021). Se relee el keyfile como mucho cada 500 ms y solo si cambió.
+pub fn is_reduced_motion() -> bool {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Option<std::time::SystemTime>, bool)>>> =
+        OnceLock::new();
+    let mut cached = CACHE
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cached.as_ref().is_some_and(|(at, _, _)| at.elapsed() < Duration::from_millis(500)) {
+        return cached.as_ref().is_some_and(|(_, _, v)| *v);
+    }
+    let path = settings_keyfile_path();
+    let mtime = path.as_ref().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+    let value = match cached.as_ref() {
+        Some((_, prev, v)) if *prev == mtime => *v,
+        _ => path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .is_some_and(|text| parse_reduced_motion(&text)),
+    };
+    *cached = Some((Instant::now(), mtime, value));
+    value
 }
 
 /// Indica si el esquema de color GTK activo en la sesión es oscuro (`prefer-dark`).
@@ -2201,6 +2276,8 @@ impl MalusState {
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
         let xdg_decoration_state =
             smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(&dh);
+        let xdg_dialog_state =
+            smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<Self>(&dh);
         let xwayland_shell_state =
             smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
         let layer_shell_state = WlrLayerShellState::new::<Self>(&dh);
@@ -2239,6 +2316,7 @@ impl MalusState {
             compositor_state,
             xdg_shell_state,
             xdg_decoration_state,
+            xdg_dialog_state,
             xwayland_shell_state,
             xwayland_wms: HashMap::new(),
             x11_display: None,
@@ -4092,6 +4170,7 @@ impl MalusState {
         if app_lower == "dev.malus.branches"
             || app_lower == "dev.malus.settings"
             || app_lower == "dev.malus.clipboard"
+            || app_lower == "dev.malus.passwords"
         {
             return (20.5, 24.0);
         }
@@ -4190,6 +4269,12 @@ impl MalusState {
         is_fullscreen: bool,
         is_active: bool,
     ) {
+        // Modales (ADR 0021): zoom corto de cierre, nunca Agujero Negro, se cierren como se
+        // cierren. Mismo criterio que la apertura (`sync_quicklook_zooms`).
+        if Self::is_modal_window(win) && !window_uses_ssd(win) {
+            self.enqueue_modal_close(win, surf, is_fullscreen, is_active);
+            return;
+        }
         let hint_entry = self.close_button_hints.remove(surf);
         let (surf_app_id, surf_title) = toplevel_info(surf);
         let fresh_hint = hint_entry.and_then(|(hint_pt, hint_at, reason)| {
@@ -4284,6 +4369,7 @@ impl MalusState {
 
                 self.pending_black_holes
                     .push(crate::black_hole::PendingBlackHoleClose {
+                        effect: crate::black_hole::CloseEffect::BlackHole,
                         surface: surf.clone(),
                         geometry: geo,
                         location: loc,
@@ -4314,6 +4400,80 @@ impl MalusState {
             .retain(|_, (_, at, _)| at.elapsed() < std::time::Duration::from_secs(10));
     }
 
+    /// Encola el zoom de cierre de un modal sobre su última captura. Si aún se estaba abriendo,
+    /// parte de la escala y opacidad visibles ahora.
+    fn enqueue_modal_close(
+        &mut self,
+        win: &smithay::desktop::Window,
+        surf: &WlSurface,
+        is_fullscreen: bool,
+        is_active: bool,
+    ) {
+        let now = Instant::now();
+        let from = self
+            .window_final_zoom_rect(win)
+            .and_then(|r| self.quicklook_zooms.get(surf).and_then(|z| z.frame(r, now)))
+            .map_or((1.0, 1.0), |f| (f.k, f.alpha));
+        self.quicklook_zooms.remove(surf);
+        self.close_button_hints.remove(surf);
+        let cached_layers = self
+            .cached_close_snapshots
+            .remove(surf)
+            .map(|(layers, _)| layers)
+            .or_else(|| {
+                self.renderer_context_id
+                    .clone()
+                    .map(|ctx_id| crate::black_hole::capture_surface_tree_snapshot(surf, ctx_id))
+            })
+            .unwrap_or_default();
+        let geo = win.geometry();
+        let visible = from.1 > 0.001 && !self.expose.active && !self.minimized_windows.contains_key(surf);
+        if let (true, Some(loc)) = (visible, self.space.element_location(win)) {
+            self.pending_black_holes.push(crate::black_hole::PendingBlackHoleClose {
+                effect: crate::black_hole::CloseEffect::ModalZoom {
+                    from_k: from.0,
+                    from_alpha: from.1,
+                    reduced_motion: is_reduced_motion(),
+                },
+                surface: surf.clone(),
+                geometry: geo,
+                location: loc,
+                origin_logical: Point::from((
+                    loc.x as f64 + geo.size.w as f64 / 2.0,
+                    loc.y as f64 + geo.size.h as f64 / 2.0,
+                )),
+                uses_ssd: false,
+                is_fullscreen,
+                is_active,
+                is_firefox: is_firefox_window(win),
+                is_translucent: is_translucent_window(win),
+                custom_corner_radius: None,
+                blur_insets: (0, 0, 0, 0),
+                title: window_title_for_ssd(win),
+                cached_layers,
+            });
+        }
+        self.close_button_hints
+            .retain(|_, (_, at, _)| at.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    /// Modal para la animación estándar de apertura y cierre (ADR 0021, sección 2): solo lo que
+    /// el cliente declara (padre Wayland, transitoria/modal/diálogo X11 o `app_id` de diálogo
+    /// propio). A diferencia de [`Self::is_dialog_or_modal_window`], sin criterio de tamaño:
+    /// una ventana normal pequeña no se anima como diálogo.
+    pub(crate) fn is_modal_window(window: &smithay::desktop::Window) -> bool {
+        // Padre (`set_parent`) o marca modal de `xdg-dialog-v1`.
+        let has_parent = window
+            .toplevel()
+            .is_some_and(|t| t.parent().is_some() || toplevel_is_modal(t.wl_surface()));
+        let x11_modal = window.x11_surface().is_some_and(crate::backend::xwayland::is_modal);
+        let (app_id, title) = window
+            .wl_surface()
+            .map(|s| (app_id_for_surface(&s).unwrap_or_default(), toplevel_info(&s).1.unwrap_or_default()))
+            .unwrap_or_default();
+        is_modal_props(has_parent, x11_modal, &app_id, &title)
+    }
+
     /// Determina si una ventana corresponde a un diálogo/modal donde los botones de acción
     /// (Aceptar, Guardar, Abrir, Aplicar, etc.) o `Enter`/`Espacio` confirman una operación
     /// y deben cerrarla sin efecto Hoyo Negro.
@@ -4333,12 +4493,7 @@ impl MalusState {
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
-        if app_id.contains("xdg-desktop-portal")
-            || app_id.contains("filechooser")
-            || app_id.contains("polkit")
-            || app_id.contains("malus.dialogs")
-            || app_id.contains("malus.branches.share")
-        {
+        if is_modal_app_id(&app_id) {
             return true;
         }
         let is_terminal = app_id.contains("ptyxis")
@@ -7464,8 +7619,17 @@ impl MalusState {
     /// Registra el zoom de apertura de las ventanas de Quick Look recién mapeadas (con su primer
     /// búfer) y avanza o descarta los zooms terminados.
     pub fn sync_quicklook_zooms(&mut self, now: Instant) {
-        use crate::quicklook_zoom::{QuickLookZoom, PENDING_OPEN_TTL};
+        use crate::quicklook_zoom::{QuickLookZoom, ZoomProfile, PENDING_OPEN_TTL};
         self.quicklook_zooms.retain(|s, _| s.alive());
+        // Un modal oculto que se vuelve a mostrar sobre la misma `wl_surface` debe animarse otra
+        // vez: su registro se olvida en cuanto deja de estar en el escritorio.
+        let mapped: HashSet<WlSurface> = self
+            .space
+            .elements()
+            .filter_map(|w| w.wl_surface().map(|s| s.into_owned()))
+            .collect();
+        self.quicklook_zooms
+            .retain(|s, z| z.profile != ZoomProfile::Modal || mapped.contains(s));
         if self
             .pending_quicklook_open
             .is_some_and(|p| now.saturating_duration_since(p.at) > PENDING_OPEN_TTL)
@@ -7473,25 +7637,39 @@ impl MalusState {
             self.pending_quicklook_open = None;
         }
         // Quick Look crece desde el icono; el panel Abrir/Guardar (hoja o suelto) y sus
-        // diálogos aparecen con el mismo zoom, desde su centro, como las hojas de macOS.
+        // diálogos aparecen con el mismo zoom, desde su centro, como las hojas de macOS. El resto
+        // de modales, con el zoom estándar (ADR 0021); los de decoración del servidor quedan
+        // fuera porque la barra SSD no se escala con la ventana.
         let fresh: Vec<_> = self
             .space
             .elements()
             .filter_map(|w| {
                 let quick_look = is_full_translucent_window(w);
-                (quick_look || is_file_chooser_window(w)).then_some((w, quick_look))
+                let profile = if quick_look || is_file_chooser_window(w) {
+                    ZoomProfile::QuickLook
+                } else if Self::is_modal_window(w) && !window_uses_ssd(w) {
+                    ZoomProfile::Modal
+                } else {
+                    return None;
+                };
+                Some((w, quick_look, profile))
             })
-            .filter(|(w, _)| {
+            .filter(|(w, _, _)| {
                 let geo = w.geometry();
                 geo.size.w > 1 && geo.size.h > 1
             })
-            .filter_map(|(w, quick_look)| {
+            .filter_map(|(w, quick_look, profile)| {
                 let surface = w.wl_surface()?.into_owned();
                 (!self.quicklook_zooms.contains_key(&surface))
-                    .then(|| (surface, self.window_client_pid(w), quick_look))
+                    .then(|| (surface, self.window_client_pid(w), quick_look, profile))
             })
             .collect();
-        for (surface, pid, quick_look) in fresh {
+        for (surface, pid, quick_look, profile) in fresh {
+            if profile == ZoomProfile::Modal {
+                self.quicklook_zooms
+                    .insert(surface, QuickLookZoom::modal_opening(now, is_reduced_motion()));
+                continue;
+            }
             let origin = match self.pending_quicklook_open {
                 Some(p) if quick_look && pid == Some(p.pid) => {
                     self.pending_quicklook_open = None;
@@ -8183,6 +8361,22 @@ impl smithay::wayland::xdg_foreign::XdgForeignHandler for MalusState {
 smithay::delegate_xdg_foreign!(MalusState);
 delegate_presentation!(MalusState);
 delegate_xdg_decoration!(MalusState);
+
+/// La marca `modal` la guarda Smithay en los atributos del toplevel; `is_modal_window` la lee
+/// (`toplevel_is_modal`) al abrirse y al cerrarse.
+impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for MalusState {
+    fn modal_changed(
+        &mut self,
+        toplevel: smithay::wayland::shell::xdg::ToplevelSurface,
+        is_modal: bool,
+    ) {
+        tracing::debug!(
+            "🪟 [xdg-dialog] '{}' modal={is_modal}",
+            toplevel_info(toplevel.wl_surface()).1.unwrap_or_default()
+        );
+    }
+}
+smithay::delegate_xdg_dialog!(MalusState);
 delegate_xwayland_shell!(MalusState);
 
 impl smithay::wayland::xwayland_shell::XWaylandShellHandler for MalusState {
@@ -12034,6 +12228,7 @@ impl WlrLayerShellHandler for MalusState {
                     Point::from((global_loc.x as f64 + 11.0, global_loc.y as f64 + 11.0));
                 self.pending_black_holes
                     .push(crate::black_hole::PendingBlackHoleClose {
+                        effect: crate::black_hole::CloseEffect::BlackHole,
                         surface: destroyed_wl.clone(),
                         geometry: Rectangle::from_size(size),
                         location: global_loc,
@@ -12360,6 +12555,36 @@ pub fn spawn_pending_session_restore_thread(socket_name: String) {
 #[cfg(test)]
 mod tests {
     use super::{is_browser_identifier, parse_color_scheme};
+
+    #[test]
+    fn reduced_motion_is_read_from_the_a11y_section_only() {
+        use super::parse_reduced_motion;
+        assert!(parse_reduced_motion("[org/gnome/desktop/a11y/interface]\nreduced-motion='reduce'\n"));
+        assert!(!parse_reduced_motion(
+            "[org/gnome/desktop/a11y/interface]\nreduced-motion='no-preference'\n"
+        ));
+        assert!(!parse_reduced_motion("[org/gnome/desktop/interface]\nreduced-motion='reduce'\n"));
+        assert!(!parse_reduced_motion(""));
+    }
+
+    #[test]
+    fn modal_detection_trusts_only_what_the_client_declares() {
+        // Con padre Wayland (`transient_for` de GTK) o X11 modal/transitoria: modal.
+        assert!(super::is_modal_props(true, false, "dev.malus.Passwords", ""));
+        assert!(super::is_modal_props(false, true, "gimp", ""));
+        // Diálogos propios o del sistema sin padre: por `app_id`.
+        assert!(super::is_modal_props(false, false, "dev.malus.dialogs", ""));
+        assert!(super::is_modal_props(false, false, "org.freedesktop.impl.portal.desktop.gtk.xdg-desktop-portal", ""));
+        assert!(super::is_modal_props(false, false, "dev.malus.polkit-agent", ""));
+        assert!(super::is_modal_props(false, false, "dev.malus.Branches.Share", ""));
+        // Ventana normal pequeña sin padre (calculadora, ajustes compactos): no es modal,
+        // aunque `is_dialog_or_modal_window` la trate como diálogo por tamaño.
+        assert!(!super::is_modal_props(false, false, "org.gnome.Calculator", ""));
+        // Terminales y ventanas principales sin padre: nunca.
+        assert!(!super::is_modal_props(false, false, "org.gnome.Ptyxis", ""));
+        assert!(!super::is_modal_props(false, false, "dev.malus.Branches", ""));
+        assert!(!super::is_modal_props(false, false, "", ""));
+    }
 
     #[test]
     fn quicklook_windows_do_not_persist_or_restore_geometry() {
@@ -14327,9 +14552,9 @@ mod tests {
     }
 
     #[test]
-    fn power_and_session_modals_use_black_hole_on_cancel_but_not_on_confirm_or_timeout() {
-        use super::{should_play_black_hole_for_close, BlackHoleCloseReason};
-
+    fn power_and_session_dialogs_are_modals_so_they_never_get_the_black_hole() {
+        // ADR 0021: abiertos por la barra superior sin padre, se reconocen por título y cierran
+        // con el zoom de modal, sea Cancelar, Escape, la X, confirmar o la cuenta atrás.
         for title in [
             "Cerrar sesión",
             "Apagar",
@@ -14339,54 +14564,13 @@ mod tests {
             "Log Out",
             "Confirmación de acción del sistema",
         ] {
-            // Al cancelar (botón Cancelar / Escape) o cerrar -> SÍ usa hoyo negro
             assert!(
-                should_play_black_hole_for_close(
-                    Some("org.malus_de.TopBar"),
-                    Some(title),
-                    Some(BlackHoleCloseReason::CancelAction),
-                ),
-                "debe reproducir hoyo negro al cancelar '{title}'"
-            );
-            assert!(
-                should_play_black_hole_for_close(
-                    Some("org.malus_de.TopBar"),
-                    Some(title),
-                    Some(BlackHoleCloseReason::CompositorClose),
-                ),
-                "debe reproducir hoyo negro al cerrar '{title}'"
-            );
-            // Al confirmar (botón Apagar/Reiniciar/Cerrar sesión) o al terminar la cuenta regresiva -> NO usa hoyo negro
-            assert!(
-                !should_play_black_hole_for_close(
-                    Some("org.malus_de.TopBar"),
-                    Some(title),
-                    Some(BlackHoleCloseReason::ActionConfirmSuppress),
-                ),
-                "no debe reproducir hoyo negro al confirmar '{title}'"
-            );
-            assert!(
-                !should_play_black_hole_for_close(Some("org.malus_de.TopBar"), Some(title), None),
-                "no debe reproducir hoyo negro en cierre automático de '{title}'"
+                super::is_modal_props(false, false, "org.malus_de.TopBar", title),
+                "'{title}' debe ser modal"
             );
         }
-
-        // Ventanas y modales normales: SÍ por defecto, NO si se ejecutó acción
-        assert!(should_play_black_hole_for_close(
-            Some("dev.malus.Branches"),
-            Some("Nueva carpeta"),
-            None,
-        ));
-        assert!(!should_play_black_hole_for_close(
-            Some("dev.malus.Branches"),
-            Some("Nueva carpeta"),
-            Some(BlackHoleCloseReason::ActionConfirmSuppress),
-        ));
-        assert!(should_play_black_hole_for_close(
-            Some("brave-browser"),
-            Some("How to restart Linux - Brave"),
-            None,
-        ));
+        // Una ventana normal de la barra superior no lo es.
+        assert!(!super::is_modal_props(false, false, "org.malus_de.TopBar", "Acerca de este equipo"));
     }
 
     #[test]

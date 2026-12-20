@@ -55,8 +55,20 @@ pub struct CachedSurfaceLayer {
     pub is_root: bool,
 }
 
+/// Efecto de cierre sobre la captura offscreen de la ventana.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CloseEffect {
+    /// Agujero Negro (ventanas principales).
+    BlackHole,
+    /// Zoom estándar de cierre de un modal (ADR 0021): de la escala y opacidad visibles al
+    /// cerrarse (`from_k`, `from_alpha`; 1 y 1 en reposo) a 0,96 y transparente.
+    /// Con `reduced_motion` («Reducir movimiento») solo se funde, sin escala.
+    ModalZoom { from_k: f64, from_alpha: f32, reduced_motion: bool },
+}
+
 /// Superficie (ventana o capa de notificación) en cierre pendiente de capturar su textura offscreen.
 pub struct PendingBlackHoleClose {
+    pub effect: CloseEffect,
     pub surface: WlSurface,
     pub geometry: Rectangle<i32, Logical>,
     pub location: Point<i32, Logical>,
@@ -193,6 +205,10 @@ pub struct LiveBackdropGlass {
 
 /// Estado visual de una animación de cierre en curso sobre un monitor específico.
 pub struct ActiveBlackHoleClose {
+    pub effect: CloseEffect,
+    /// Radio físico de las esquinas de la captura (sombra del zoom de modal).
+    pub corner_radius: f32,
+    pub is_active: bool,
     pub output_name: String,
     pub texture: GlesTexture,
     pub win_rect: Rectangle<i32, Physical>,
@@ -204,6 +220,33 @@ pub struct ActiveBlackHoleClose {
 }
 
 impl ActiveBlackHoleClose {
+    pub fn is_modal(&self) -> bool {
+        matches!(self.effect, CloseEffect::ModalZoom { .. })
+    }
+
+    /// Zoom de cierre de un modal en `now`: rectángulo físico de la captura, opacidad y radio de
+    /// esquina escalado. `None` si el efecto es el Agujero Negro.
+    pub fn modal_frame(&self, now: Instant) -> Option<(Rectangle<i32, Physical>, f32, f32)> {
+        use crate::quicklook_zoom::{frame_rect, modal_close_frame, without_motion, ZRect, ZoomFrame};
+        let CloseEffect::ModalZoom { from_k, from_alpha, reduced_motion } = self.effect else {
+            return None;
+        };
+        let r = self.win_rect;
+        let rest = ZRect { x: r.loc.x as f64, y: r.loc.y as f64, w: r.size.w as f64, h: r.size.h as f64 };
+        let (cx, cy) = rest.center();
+        let from = ZoomFrame { k: from_k, cx, cy, alpha: from_alpha };
+        let mut f = modal_close_frame(rest, from, self.raw_progress(now) as f64);
+        if reduced_motion {
+            f = without_motion(f);
+        }
+        let zr = frame_rect(rest, f);
+        let rect = Rectangle::new(
+            Point::from((zr.x.round() as i32, zr.y.round() as i32)),
+            Size::from(((zr.w.round() as i32).max(1), (zr.h.round() as i32).max(1))),
+        );
+        Some((rect, f.alpha, self.corner_radius * f.k as f32))
+    }
+
     pub fn is_finished(&self, now: Instant) -> bool {
         now.duration_since(self.started_at) >= self.duration
     }
@@ -703,15 +746,19 @@ pub fn capture_closing_window_texture(
         None
     };
 
+    let modal = matches!(pending.effect, CloseEffect::ModalZoom { .. });
     Some(ActiveBlackHoleClose {
+        effect: pending.effect,
+        corner_radius: if should_round { effective_phys_r.unwrap_or(0).max(0) as f32 } else { 0.0 },
+        is_active: pending.is_active,
         output_name: output_name.to_string(),
         texture,
         win_rect: final_screen_rect,
         origin_phys,
         scale: scale as f32,
         started_at: Instant::now(),
-        duration: BLACK_HOLE_DURATION,
-        live_backdrop,
+        duration: if modal { crate::quicklook_zoom::MODAL_CLOSE_DURATION } else { BLACK_HOLE_DURATION },
+        live_backdrop: if modal { None } else { live_backdrop },
     })
 }
 
