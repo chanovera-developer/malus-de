@@ -1,0 +1,135 @@
+# ADR 0022 — `malus-de-ui`: framework de componentes de interfaz
+
+**Fecha:** 2026-12-20
+**Estado:** Propuesto. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
+**Módulos afectados:**
+- Nuevo: `crates/ui` (biblioteca `malus-de-ui`) y `crates/ui-gallery` (app de muestra).
+- `crates/common`: se mudan `mac_switch.rs`, `glass_pill.rs`, la parte de dibujo de `icon_selection.rs` y el CSS del semáforo.
+- `crates/settings`, `crates/branches`, `crates/passwords`, `crates/dialogs`, `crates/top-bar`: adoptan los componentes y borran sus copias.
+
+---
+
+## Contexto
+Malus DE tiene un lenguaje visual propio:
+- Todos los bordes redondeados son squircle n = 4.2, nunca el `border-radius` circular de CSS.
+- Cristal (Liquid Glass) en barras y cápsulas.
+- Radios concéntricos con la ventana.
+- Texto base de 13 px.
+- Semáforo con puntos apagados en las ventanas que no se minimizan.
+
+GTK no trae nada de eso, así que cada app ha ido construyendo sus piezas, y hoy están repartidas y duplicadas:
+
+| Componente | Dónde vive hoy |
+|---|---|
+| Interruptor (`MacSwitch`) | `common/src/mac_switch.rs` |
+| Cápsula de cristal (`GlassPill`), radios concéntricos, contorno de campos | `common/src/glass_pill.rs` |
+| Trazo squircle (`squircle_path_4corners`) | `common/src/icon_selection.rs`, mezclado con la selección de iconos |
+| Semáforo | CSS `common/src/styles/windowcontrols-*.css` + `sidebar_window.rs` |
+| Select (`MacSelect`) | `settings/src/wifi_pane.rs`, privado; Branches tiene otra copia en `file_chooser.rs` |
+| Insignias, tarjetas, botones y controles redondos squircle, filas de menú | `settings/src/wifi_pane.rs` (`make_squircle_badge`, `wrap_squircle_card`, `make_squircle_button`, `make_popover_menu_row`…) |
+| Globo con flecha (pico), coordinado con el compositor (IPC `PopupArrow`) | `branches/src/finder_popover.rs` |
+| Botones squircle (suave, icono, fila de menú), tarjetas, selección de lista, menús emergentes, campos, cápsula «Copiado», velo de modales, semáforo con puntos apagados | `passwords/src/app/widgets.rs`, `about.rs`, `wifi_detail.rs` |
+| Confirmaciones modales | `crates/dialogs` |
+
+**Consecuencias de tenerlo así:**
+- **Cada copia deriva.** Por ejemplo, Contraseñas tenía bordes circulares de CSS mientras Ajustes ya usaba squircle.
+- **Los arreglos no se propagan.** Así se perdió el `padding` de un botón de texto al pasar el ratón por un selector más específico. Pasó lo mismo con la etiqueta de un mosaico que se medía con dos líneas por partirse tras un guion.
+- **Los componentes nuevos se rehacen desde cero.**
+
+## Decisión
+
+### 1. Un crate de componentes: `malus-de-ui`
+- **Biblioteca GTK4** (`crates/ui`), de la que dependen las apps. Solo depende de `gtk4`, `glib` y `cairo`. De `malus-de-common` toma lo justo para leer la configuración (radio de ventana, acento).
+- **`malus-de-common` deja de tener widgets.** Se queda con lo que no es interfaz: configuración, IPC, i18n, PAM, etc.
+- **Cada componente es un tipo con constructor** (`Button::soft("Mostrar")`, `Toggle::new()`, `Select::new(&opciones)`), con señales y métodos propios. Por dentro sigue siendo un widget GTK normal, accesible con `.widget()`, para que se pueda meter en cualquier contenedor.
+
+### 2. Valores comunes (`malus_de_ui::tokens`)
+Un único sitio para lo que hoy está repartido entre constantes y CSS:
+- **Forma:** exponente squircle `4.2`.
+- **Radios:**
+  - Botón: 9 px.
+  - Campo: 8 px.
+  - Fila seleccionada: 10 px.
+  - Tarjeta: 14 px.
+  - Mosaico: 32 px.
+  - Menú emergente: 16 px.
+- **Radio de ventana:** se lee de la configuración (`window_corner_radius`, 32 pt por defecto). Los radios interiores se derivan de él con `concentric_radius(ventana, separación, alto)`.
+- **Texto:** base de 13 px. Títulos de 15, 18 y 22. Secundario de 12 y 11.
+- **Opacidades:** las de rellenos y filos en uso: tarjeta 0.045, suave 0.07/0.12/0.17, separador 0.08, velo 0.22.
+- **Colores:** acento del sistema, rojo de aviso `#ff3b30` y los de las categorías.
+
+### 3. Formas (`malus_de_ui::shape`)
+- **Trazo squircle** de rectángulos, con esquinas sueltas. Es el actual `squircle_path_4corners`, separado de la selección de iconos.
+- **Globo con pico:** cuerpo squircle más un triángulo hacia el botón, en un solo contorno, como el de Branches. El pico puede ir arriba, abajo o a los lados.
+- **Pintado común:** relleno, filo de 1 px, anillo de foco de teclado (acento, 2 px) y sombra suave dibujada dentro del margen.
+
+### 4. Componentes
+**Controles:**
+- **Botón**, en los estilos suave, icono, fila de menú, cápsula (redonda del todo) y cristal (`GlassPill`). Fondo squircle dibujado dentro del botón y CSS sin fondo ni radio. Para cambiar el texto, `set_text`, que conserva el fondo. Incluye el botón de menú (`MenuButton`).
+- **Interruptor** (`MacSwitch`).
+- **Select** (`MacSelect`), con separadores, opciones ocultas y acciones al final.
+- **Campo de texto y buscador:** campo squircle con anillo de foco, y la variante de cristal.
+- **Semáforo:** completo, solo cerrar, o cerrar con puntos apagados (ventanas que no se minimizan ni amplían, como «Acerca de»).
+
+**Superficies:**
+- **Tarjeta**, con relleno y filo opcional.
+- **Lista agrupada:** tarjeta con filas «Etiqueta … valor» y separadores, como el detalle de Wi-Fi y las tarjetas de Ajustes. El valor puede ser texto, botón, interruptor o select, o copiarse con un clic y la cápsula «Copiado».
+- **Lista con selección:** fondo squircle al pasar el ratón y al seleccionar, en acento si la lista tiene el foco.
+- **Menú emergente:** superficie squircle con sombra, filas con marca de verificación, títulos y separadores.
+- **Globo:** menú emergente con pico. Si el compositor lo admite, se coordina con él para el desenfoque y el recorte (IPC `PopupArrow`).
+- **Modal:**
+  - Ventana con padre y sin decoración.
+  - Sin radio propio: el compositor la recorta con el radio de la ventana, el mismo que la padre, y la anima (ADR 0021).
+  - Velo oscuro sobre la ventana padre mientras está abierto.
+  - Cierre con `Esc`, y con `Intro` en el botón por defecto.
+
+**Avisos y otros:**
+- Cápsula «Copiado», aviso al pie de la ventana e insignias squircle de color con glifo.
+
+### 5. CSS: una hoja por componente, cargada por el crate
+- **Cada componente instala su CSS** al usarse por primera vez, con una prioridad fija del crate. Las apps no tienen que copiar reglas.
+- **Las reglas de estado van completas:** normal, `:hover`, `:active`, `:checked`, `:disabled` y foco, en el mismo selector. Así no hay sorpresas de especificidad.
+- **Ningún `border-radius` mayor que 0 salvo en las cápsulas.** Una prueba del crate lo comprueba en sus hojas.
+
+### 6. App galería: `malus-de-ui-gallery`
+- **Una ventana con todos los componentes** en todos sus estados, con conmutadores de modo claro u oscuro, acento, tamaño de barra lateral y radio de ventana.
+- **Sirve para revisar cambios de un vistazo** y para las capturas de los ADR.
+- **Con `--screenshot <ruta>`** guarda una captura de cada página, para comparar antes y después.
+
+### 7. Reglas para las apps
+- **Antes de dibujar un control a mano, se busca en `malus-de-ui`.** Si falta, se añade allí, no en la app.
+- **Las apps solo escriben CSS de maquetación:** márgenes y anchos, nunca fondos, radios o colores de controles.
+
+## Consecuencias
+- **Un arreglo se hace una vez** y llega a todas las apps. Las copias de Ajustes, Branches y Contraseñas desaparecen.
+- **Los componentes nuevos salen ya con el lenguaje de Malus:** squircle, foco, estados y modo oscuro.
+- **`malus-de-common` adelgaza** y deja de arrastrar GTK a programas que no lo necesitan.
+- **Migrar cuesta,** sobre todo en Ajustes, donde los helpers de `wifi_pane.rs` se usan en decenas de paneles. Por eso va por fases, y lo viejo convive con lo nuevo hasta que deja de usarse.
+
+## Riesgos
+- **Cambios visuales sin querer al unificar.** Dos copias que parecían iguales pueden diferir en un píxel o en un color. Para eso está la galería, con capturas antes y después de cada migración.
+- **Componentes que piden ayuda al compositor,** como el globo con `PopupArrow`: el crate tiene que funcionar también sin él, por ejemplo en otras sesiones o en pruebas.
+- **Rendimiento:** cada fondo squircle es un `DrawingArea`. En listas muy largas puede convenir dibujar la fila entera en uno solo. Se mide en la galería con mil filas.
+
+## Fases
+
+### Fase 0 — Crate y valores comunes ⬜
+- [ ] `crates/ui` con `tokens` y `shape` (trazo squircle, globo, pintado común) y pruebas de las formas.
+- [ ] `crates/ui-gallery` vacía, con la página de valores comunes.
+
+### Fase 1 — Lo de Contraseñas ⬜
+- [ ] Botón (suave, icono, fila de menú, botón de menú), tarjeta, lista con selección, lista agrupada con «copiar al hacer clic», menú emergente, velo de modal y semáforo con puntos apagados.
+- [ ] Contraseñas los usa y borra sus copias de `widgets.rs`.
+
+### Fase 2 — Lo de `malus-de-common` ⬜
+- [ ] `MacSwitch`, `GlassPill`, campos de cristal y semáforo pasan a `malus-de-ui`. `malus-de-common` los reexporta un tiempo para no romper a nadie.
+
+### Fase 3 — Lo de Ajustes y Branches ⬜
+- [ ] `MacSelect` y los helpers squircle de `wifi_pane.rs`.
+- [ ] El globo de `finder_popover.rs`.
+- [ ] Ajustes y Branches los usan, panel a panel, comparando capturas en la galería.
+
+### Fase 4 — El resto de apps ⬜
+- [ ] `dialogs`, `top-bar`, `clipboard`, `link`, `notifications`: revisión y adopción.
+- [ ] Se quitan las reexportaciones de `malus-de-common`.
+- [ ] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas.
