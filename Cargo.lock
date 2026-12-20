@@ -2008,6 +2008,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "malus-de-common",
+ "malus-de-ui",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2036,6 +2037,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "malus-de-common",
+ "malus-de-ui",
  "serde",
  "serde_json",
  "toml 0.8.23",
@@ -2104,6 +2106,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "malus-de-common",
+ "malus-de-ui",
 ]
 
 [[package]]
@@ -2285,6 +2288,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "malus-de-common",
+ "malus-de-ui",
  "serde",
  "serde_json",
  "toml 0.8.23",
@@ -2305,6 +2309,7 @@ dependencies = [
  "libadwaita",
  "malus-de-common",
  "malus-de-dialogs",
+ "malus-de-ui",
  "serde",
  "serde_json",
  "tracing",

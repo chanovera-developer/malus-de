@@ -8,7 +8,7 @@ use gtk4::{
     Orientation, Overlay, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner, StateFlags,
 };
 use malus_de_common::i18n::{t, tf};
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 
 /// Con superelipse n=4.2, r=19.0 px iguala la profundidad visual de esquina (~2.9 px) de `border-radius: 10px` en el sidebar.
 pub(crate) const WIFI_CARD_SQUIRCLE_RADIUS: f64 = 19.0;

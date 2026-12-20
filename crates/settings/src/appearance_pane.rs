@@ -4,7 +4,7 @@ use gtk4::{
     EventControllerScroll, EventControllerScrollFlags, GestureClick, Image, Label, MenuButton,
     Orientation, PolicyType, Popover, Scale, ScrolledWindow, Stack,
 };
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use malus_de_common::config::{
     DesktopIconsConfig, DisplaysConfig, CUSTOM_ACCENT_COLOR_IDX, DEFAULT_CUSTOM_ACCENT_HEX,
 };

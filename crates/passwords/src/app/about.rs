@@ -14,25 +14,17 @@
 //! Una sola a la vez: si ya está abierta, se trae al frente.
 
 use gtk4::prelude::*;
-use gtk4::{gdk, gio, glib, Align, Box as GtkBox, Justification, Label, Orientation, PackType, WindowControls, WindowHandle};
+use gtk4::{gdk, gio, glib, Align, Box as GtkBox, Justification, Label, Orientation, WindowHandle};
 use malus_de_common::i18n::{t, tf};
 use std::cell::RefCell;
 
 const LOGO_SVG: &str = include_str!("../../../../data/icons/passwords-logo.svg");
 const ICON_SIZE: i32 = 52;
 
-/// Va por encima de la hoja de semáforos común (prioridad de usuario), que fija sus márgenes.
+/// Por encima de la hoja común de la barra lateral (prioridad de usuario).
 const CSS: &str = "
 window.pw-about, window.pw-about.background { background-color: @view_bg_color; color: @view_fg_color; }
 box.pw-about-bar { min-height: 32px; padding: 0; background: none; box-shadow: none; }
-window.pw-about windowcontrols.start { margin-right: 6px; }
-box.pw-about-dot {
-    min-width: 11.5px; min-height: 11.5px;
-    margin: 10px 6px 10px 0;
-    border-radius: 9999px;
-    border: 0.75px solid alpha(@view_fg_color, 0.10);
-    background-color: alpha(@view_fg_color, 0.10);
-}
 box.pw-about-content { padding: 14px 24px 22px; }
 image.pw-about-icon { -gtk-icon-shadow: 0 3px 8px rgba(0, 0, 0, 0.22); }
 label.pw-about-title { margin-top: 12px; font-size: 15px; font-weight: 700; }
@@ -61,11 +53,6 @@ fn icon() -> gtk4::Image {
     image
 }
 
-/// Círculo apagado (minimizar y zoom no aplican a esta ventana).
-fn dim_dot() -> GtkBox {
-    GtkBox::builder().css_classes(["pw-about-dot"]).valign(Align::Center).sensitive(false).build()
-}
-
 fn install_css() {
     if CSS_READY.with(|c| c.replace(true)) {
         return;
@@ -91,11 +78,9 @@ pub fn show(parent: &gtk4::Window) {
         .build();
 
     // Semáforos: solo cerrar, seguido de minimizar y zoom apagados.
-    let controls = WindowControls::builder().side(PackType::Start).decoration_layout("close:").valign(Align::Center).build();
+    // Minimizar y zoom no aplican a esta ventana: puntos apagados.
     let bar = GtkBox::builder().css_classes(["pw-about-bar"]).build();
-    bar.append(&controls);
-    bar.append(&dim_dot());
-    bar.append(&dim_dot());
+    bar.append(&malus_de_ui::lights::traffic_lights(malus_de_ui::lights::Lights::CloseWithDimmed));
     win.set_titlebar(Some(&WindowHandle::builder().child(&bar).build()));
 
     let content = GtkBox::builder().orientation(Orientation::Vertical).css_classes(["pw-about-content"]).build();

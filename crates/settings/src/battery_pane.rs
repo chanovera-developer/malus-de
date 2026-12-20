@@ -4,7 +4,7 @@ use gtk4::{
     MenuButton, Orientation, Overlay, PolicyType, Popover, Scale, ScrolledWindow,
 };
 use malus_de_common::i18n::{t, tf};
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::fs::{self, OpenOptions};

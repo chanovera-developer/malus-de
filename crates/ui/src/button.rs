@@ -1,12 +1,18 @@
 //! Botones con fondo squircle: suave, de icono y fila de menú.
 //!
+//! La fila de menú se resalta con el acento semitransparente, con radio concéntrico con el
+//! globo, y su texto pasa a blanco.
+//!
 //! El fondo se dibuja dentro del propio botón, que en CSS queda sin fondo, radio ni relleno
 //! (`button.mui-button`). El relleno va como márgenes del contenido.
 
 use crate::paint;
 use crate::shape;
 use crate::surface;
-use crate::tokens::{alpha, radius};
+use crate::tokens::{alpha, concentric_radius, motion, radius};
+use gtk4::glib;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{Align, Button, DrawingArea, Image, Label, MenuButton, Overlay, StateFlags};
 
@@ -39,8 +45,14 @@ pub fn style(button: &Button, look: Look, pad_x: i32, pad_y: i32) {
     content.set_halign(Align::Center);
     content.set_valign(Align::Center);
     button.add_css_class("mui-button");
+    if look == Look::MenuRow {
+        // El texto pasa a blanco sobre el acento (style.css).
+        button.add_css_class("mui-menu-row");
+    }
     let bg = DrawingArea::builder().can_target(false).build();
+    let fade = Rc::new(Fade::default());
     let weak = button.downgrade();
+    let fade_draw = fade.clone();
     bg.set_draw_func(move |area, cr, w, h| {
         let (w, h) = (w as f64, h as f64);
         let Some(button) = weak.upgrade() else { return };
@@ -61,19 +73,89 @@ pub fn style(button: &Button, look: Look, pad_x: i32, pad_y: i32) {
             })),
             Look::Icon if pressed => Some(fg.with_alpha(alpha::ICON_PRESSED)),
             Look::Icon if hover => Some(fg.with_alpha(alpha::ICON_HOVER)),
-            Look::MenuRow if hover || pressed => paint::theme_color(area, "accent_bg_color"),
+            Look::MenuRow if fade_draw.level.get() > 0.0 => {
+                Some(paint::theme_accent(area).with_alpha(alpha::MENU_ROW_HOVER * fade_draw.level.get()))
+            }
             _ => None,
         };
+        // La fila de menú es concéntrica con el globo que la contiene; los demás, radio de botón.
+        let r = match look {
+            Look::MenuRow => concentric_radius(crate::bubble::body_radius(), crate::bubble::BODY_PADDING, h),
+            _ => radius::BUTTON,
+        };
         if let Some(color) = fill {
-            shape::squircle(cr, 0.0, 0.0, w, h, radius::BUTTON);
+            shape::squircle(cr, 0.0, 0.0, w, h, r);
             shape::fill(cr, color);
         }
         if flags.contains(StateFlags::FOCUS_VISIBLE) {
-            shape::focus_ring(cr, 0.0, 0.0, w, h, radius::BUTTON, shape::FOCUS_RING_WIDTH, crate::tokens::accent());
+            shape::focus_ring(cr, 0.0, 0.0, w, h, r, shape::FOCUS_RING_WIDTH, crate::tokens::accent());
         }
     });
     button.set_child(Some(&surface::layer(&bg, &content)));
-    button.connect_state_flags_changed(move |_, _| bg.queue_draw());
+    button.connect_state_flags_changed(move |button, _| {
+        if look == Look::MenuRow {
+            let flags = button.state_flags();
+            let lit = flags.intersects(StateFlags::PRELIGHT | StateFlags::ACTIVE | StateFlags::CHECKED);
+            fade.go(&bg, if lit { 1.0 } else { 0.0 });
+        }
+        bg.queue_draw();
+    });
+}
+
+/// Aparición y desaparición del resaltado de una fila de menú, al ritmo de la transición CSS
+/// del color de su texto (`tokens::motion`). Como GTK, cada cambio de destino parte del nivel
+/// en que esté y dura el tiempo completo.
+#[derive(Default)]
+struct Fade {
+    /// Opacidad relativa del resaltado ahora (`0..=1`).
+    level: Cell<f64>,
+    /// Nivel de partida, nivel de destino e inicio (µs del reloj de fotogramas).
+    from: Cell<f64>,
+    to: Cell<f64>,
+    start: Cell<i64>,
+    tick: RefCell<Option<gtk4::TickCallbackId>>,
+}
+
+impl Fade {
+    fn go(self: &Rc<Self>, area: &DrawingArea, to: f64) {
+        if (self.to.get() - to).abs() < f64::EPSILON && (self.tick.borrow().is_some() || self.level.get() == to) {
+            return;
+        }
+        self.to.set(to);
+        self.from.set(self.level.get());
+        let Some(clock) = area.frame_clock().filter(|_| area.is_mapped()) else {
+            // Sin pintar no hay nada que animar: se salta al final.
+            self.stop();
+            self.level.set(to);
+            return;
+        };
+        self.start.set(clock.frame_time());
+        if self.tick.borrow().is_some() {
+            return;
+        }
+        let fade = Rc::downgrade(self);
+        let id = area.add_tick_callback(move |area, clock| {
+            let Some(fade) = fade.upgrade() else { return glib::ControlFlow::Break };
+            let elapsed = (clock.frame_time() - fade.start.get()) as f64 / 1000.0;
+            let t = (elapsed / motion::MENU_ROW_MS as f64).min(1.0);
+            let eased = motion::cubic_bezier(motion::MENU_ROW_CURVE, t);
+            fade.level.set(fade.from.get() + (fade.to.get() - fade.from.get()) * eased);
+            area.queue_draw();
+            if t >= 1.0 {
+                fade.tick.borrow_mut().take();
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+        *self.tick.borrow_mut() = Some(id);
+    }
+
+    fn stop(&self) {
+        if let Some(id) = self.tick.borrow_mut().take() {
+            id.remove();
+        }
+    }
 }
 
 /// [`style`] para el botón interno de un `MenuButton` (con el icono o la etiqueta ya puestos).

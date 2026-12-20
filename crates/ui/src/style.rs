@@ -5,13 +5,20 @@ use gtk4::{gdk, CssProvider};
 use std::cell::Cell;
 
 const CSS: &str = include_str!("style.css");
+const SWITCH_CSS: &str = include_str!("switch.css");
 
-/// Por encima de la hoja de cada app (`APPLICATION + 2`), para que ninguna regla suya más
-/// específica (`button.x:hover`) devuelva un fondo o un relleno a un componente.
-const PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 3;
+/// Por encima de las hojas de las apps (hasta `USER + 3`) y de la del sistema (`gtk.css`, de
+/// prioridad de usuario, que da fondo y relleno a todo `popover > contents`): ninguna regla
+/// suya devuelve un fondo, un radio o un relleno a un componente.
+const PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_USER + 10;
+
+/// Por debajo de las hojas de las apps: el interruptor trae un aspecto base que cada app (y la
+/// hoja del sistema) puede ajustar.
+const BASE_PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION - 1;
 
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    static SWITCH_INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Instala la hoja en la pantalla por defecto, una sola vez. Los componentes la llaman al
@@ -27,6 +34,18 @@ pub fn ensure() {
     INSTALLED.set(true);
 }
 
+/// Instala el aspecto base del interruptor, una sola vez.
+pub(crate) fn ensure_switch() {
+    if SWITCH_INSTALLED.get() {
+        return;
+    }
+    let Some(display) = gdk::Display::default() else { return };
+    let provider = CssProvider::new();
+    provider.load_from_string(SWITCH_CSS);
+    gtk4::style_context_add_provider_for_display(&display, &provider, BASE_PRIORITY);
+    SWITCH_INSTALLED.set(true);
+}
+
 #[cfg(test)]
 mod tests {
     use super::CSS;
@@ -39,10 +58,18 @@ mod tests {
     }
 
     #[test]
+    fn menu_row_text_moves_with_its_background() {
+        use crate::tokens::motion::{MENU_ROW_CURVE, MENU_ROW_MS};
+        let (x1, y1, x2, y2) = MENU_ROW_CURVE;
+        let rule = format!("transition: color {MENU_ROW_MS}ms cubic-bezier({x1}, {y1}, {x2}, {y2});");
+        assert!(CSS.contains(&rule), "style.css debe llevar {rule}");
+    }
+
+    #[test]
     fn stylesheet_has_no_rounded_corners_but_capsules() {
-        for line in CSS.lines().filter(|l| l.contains("border-radius:")) {
+        for line in CSS.lines().chain(super::SWITCH_CSS.lines()).filter(|l| l.contains("border-radius:")) {
             let value = line.split(':').nth(1).unwrap().trim().trim_end_matches(';');
-            assert!(value == "0" || value == "99px", "radio no squircle: {line}");
+            assert!(value == "0" || value == "0px" || value == "99px" || value == "999px", "radio no squircle: {line}");
         }
     }
 }

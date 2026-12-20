@@ -18,14 +18,40 @@ button.mui-button:disabled {
     padding: 0;
 }
 
-/* Menús emergentes (popover::style): la superficie y su sombra, dibujadas. */
-popover.mui-popover > contents {
+/* Globos y menús de cristal (bubble, popover::style): el contenedor de GTK, transparente
+   (franja del pico incluida); el relleno y el reflejo los dibuja bubble.rs, y el compositor
+   desenfoca, sombrea y recorta el cuerpo. */
+popover.mui-bubble > contents {
     background: none;
     border: none;
     border-radius: 0;
     box-shadow: none;
     padding: 0;
 }
+box.mui-bubble-body {
+    color: #1d1d1f;
+    padding: 5px;
+}
+popover.mui-bubble.mui-dark box.mui-bubble-body { color: #f4f4f5; }
+
+/* Título de un globo (bubble::heading): atenuado, no es una opción. */
+label.mui-bubble-heading {
+    /* Mismo tamaño que las filas (sin font-size propio). */
+    font-weight: 600;
+    color: alpha(currentColor, 0.5);
+    padding: 2px 10px 4px;
+    margin-bottom: 4px;
+}
+
+/* Fila de menú (button::Look::MenuRow): hereda el color del globo; blanco sobre el acento. */
+button.mui-menu-row {
+    color: inherit;
+    /* tokens::motion::MENU_ROW_MS y MENU_ROW_CURVE: el fondo se anima igual en button.rs. */
+    transition: color 150ms cubic-bezier(0, 0, 0.58, 1);
+}
+button.mui-menu-row:hover,
+button.mui-menu-row:active,
+button.mui-menu-row:checked { color: #ffffff; }
 
 /* Lista con selección (list::style): la fila, transparente; aquí solo el color del texto. */
 list.mui-list { background: transparent; }

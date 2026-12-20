@@ -5,7 +5,7 @@ use gtk4::{
     PolicyType, Popover, ScrolledWindow, Stack, StringList, Window,
 };
 use malus_de_common::config::PrivacyConfig;
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::process::Command;
 use std::rc::Rc;

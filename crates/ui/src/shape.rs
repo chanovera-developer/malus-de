@@ -8,6 +8,7 @@
 //!
 //! Solo trazan y pintan: no saben de widgets. Los componentes los usan en sus `DrawingArea`.
 
+use malus_de_common::popup_arrow;
 use crate::tokens::{Rgba, SQUIRCLE_EXPONENT};
 use gtk4::cairo::Context;
 use std::f64::consts::FRAC_PI_2;
@@ -98,6 +99,13 @@ pub enum Side {
     Right,
 }
 
+/// Ancho de la base del pico (el del dock y de Branches).
+pub const ARROW_BASE: f64 = popup_arrow::BASE;
+/// Alto del pico, del cuerpo a la punta.
+pub const ARROW_HEIGHT: f64 = popup_arrow::HEIGHT;
+/// Redondeo de la punta del pico.
+pub const ARROW_TIP: f64 = popup_arrow::TIP;
+
 /// Medidas del pico de un globo.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Arrow {
@@ -112,14 +120,18 @@ pub struct Arrow {
 }
 
 impl Arrow {
-    /// El pico de los menús de Malus (28 × 11), centrado en `offset`.
+    /// El pico de los menús de Malus ([`ARROW_BASE`] × [`ARROW_HEIGHT`]), centrado en `offset`.
     pub fn standard(side: Side, offset: f64) -> Self {
-        Self { side, offset, base: 28.0, height: 11.0 }
+        Self { side, offset, base: ARROW_BASE, height: ARROW_HEIGHT }
     }
 }
 
 /// Traza un globo: cuerpo squircle en `(x, y, width, height)` y el pico por fuera de él. El
-/// pico no se mete en las esquinas: su centro se limita a la parte recta del lado.
+/// pico no se mete en las esquinas: su centro se limita a la parte recta del lado; si no cabe
+/// (menos de 8 px de base o 2 de alto), el globo se queda sin pico.
+///
+/// El pico tiene el perfil de los menús del dock y de Branches: flancos cóncavos que se funden
+/// con el borde y punta redondeada ([`ARROW_TIP`]).
 pub fn bubble(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64, arrow: Arrow) {
     cr.new_path();
     if width <= 0.0 || height <= 0.0 {
@@ -154,16 +166,15 @@ pub fn bubble(cr: &Context, x: f64, y: f64, width: f64, height: f64, radius: f64
         Side::Bottom | Side::Left => lw - arrow.offset,
     };
     let r = clamp_radius(radius, lw, lh);
-    let half = (arrow.base / 2.0).min((lw - 2.0 * r) / 2.0).max(0.0);
-    let cx = offset.clamp(r + half, lw - r - half);
-    let tip = arrow.height;
-    // Hombros suaves en la base y punta ligeramente roma, como en macOS.
-    let shoulder = half * 0.35;
     cr.move_to(r, 0.0);
-    cr.line_to(cx - half - shoulder, 0.0);
-    cr.curve_to(cx - half, 0.0, cx - half * 0.55, -tip * 0.45, cx - 2.0, -tip + 1.0);
-    cr.curve_to(cx - 0.8, -tip - 0.2, cx + 0.8, -tip - 0.2, cx + 2.0, -tip + 1.0);
-    cr.curve_to(cx + half * 0.55, -tip * 0.45, cx + half, 0.0, cx + half + shoulder, 0.0);
+    // El perfil es el de `malus_de_common::popup_arrow`.
+    if let Some(half) = popup_arrow::half_base(arrow.base, arrow.height, lw, r) {
+        let cx = popup_arrow::clamp_center(offset, half, lw, r);
+        cr.line_to(cx - half, 0.0);
+        for [(x1, y1), (x2, y2), (x3, y3)] in popup_arrow::segments(cx, half, arrow.height) {
+            cr.curve_to(x1, y1, x2, y2, x3, y3);
+        }
+    }
     top_right_corner(cr, lw, 0.0, r);
     cr.line_to(lw, lh - r);
     for step in 1..=SEGMENTS {

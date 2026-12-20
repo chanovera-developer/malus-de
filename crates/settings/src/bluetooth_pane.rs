@@ -9,7 +9,7 @@ use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, Entry, EventControllerMotion, Image, Label,
     Orientation, PolicyType, Popover, ScrolledWindow, Spinner,
 };
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

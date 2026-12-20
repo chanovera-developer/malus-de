@@ -12,4 +12,4 @@ path = "src/lib.rs"
 
 [dependencies]
 gtk4.workspace = true
-malus-de-common.workspace = true
+malus-de-common = { workspace = true, features = ["gtk-ui"] }

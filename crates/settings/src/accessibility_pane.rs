@@ -4,7 +4,7 @@ use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, Image,
     Label, MenuButton, Orientation, Overlay, PolicyType, Popover, Scale, ScrolledWindow, Stack,
 };
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::fs;

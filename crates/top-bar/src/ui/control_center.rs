@@ -9,7 +9,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::config::{ControlCenterConfig, ControlWidgetKind};
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{GlassRegion, IpcClient, IpcMessage};
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::process::Command;

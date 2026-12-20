@@ -58,8 +58,8 @@ const APP_ID: &str = "dev.malus.Settings";
 pub(crate) const SETTINGS_SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const SETTINGS_RIGHT_PANE_MIN_WIDTH: i32 = 440;
 // Mismo alto que el buscador de Branches (cápsulas de la barra de herramientas).
-const SIDEBAR_SEARCH_MAX_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
-const SIDEBAR_SEARCH_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
+const SIDEBAR_SEARCH_MAX_HEIGHT: i32 = malus_de_ui::glass::SEARCH_FIELD_HEIGHT;
+const SIDEBAR_SEARCH_HEIGHT: i32 = malus_de_ui::glass::SEARCH_FIELD_HEIGHT;
 // Radio squircle (n=4.2) de medio alto, igual que el buscador de Branches.
 pub(crate) const SIDEBAR_SEARCH_SQUIRCLE_RADIUS: f64 = SIDEBAR_SEARCH_HEIGHT as f64 / 2.0;
 const SQUIRCLE_EXPONENT: f64 = 4.2;
@@ -618,11 +618,11 @@ pub(crate) fn build_sidebar_search_entry() -> SearchEntry {
 }
 
 pub(crate) fn build_sidebar_nav_button(icon_name: &str, label_txt: &str) -> Button {
-    malus_de_common::sidebar_window::nav_button(icon_name, label_txt)
+    malus_de_ui::sidebar_window::nav_button(icon_name, label_txt)
 }
 
 pub(crate) fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
-    let (shell, bg) = malus_de_common::sidebar_window::search_shell(entry);
+    let (shell, bg) = malus_de_ui::sidebar_window::search_shell(entry);
     register_accent_draw_area(&bg);
     let bg_weak = bg.downgrade();
     libadwaita::StyleManager::default().connect_dark_notify(move |_| {
@@ -1301,7 +1301,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
 
     // 1. Botones de navegación [ < | > ] en la misma cápsula de cristal que Branches (squircle
     //    concéntrico, brillo Liquid Glass y resaltado de hover/pulsado dibujados por `GlassPill`).
-    let nav_btn_box = malus_de_common::glass_pill::GlassPill::new_box();
+    let nav_btn_box = malus_de_ui::glass::GlassPill::new_box();
     nav_btn_box.add_css_class("branches-nav-group");
     nav_btn_box.add_css_class("linked");
 
@@ -1602,7 +1602,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
     sidebar.set_width_request(SETTINGS_SIDEBAR_WIDTH);
     sidebar.set_overflow(gtk4::Overflow::Hidden);
 
-    let split_host = malus_de_common::sidebar_window::SplitBox::new(
+    let split_host = malus_de_ui::sidebar_window::SplitBox::new(
         &content_area,
         &sidebar,
         SETTINGS_SIDEBAR_WIDTH,

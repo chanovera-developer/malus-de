@@ -5,7 +5,7 @@ use gtk4::{
     Image, Label, Orientation, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner,
     StringList, Window,
 };
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;

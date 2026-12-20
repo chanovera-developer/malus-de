@@ -6,7 +6,7 @@ use gtk4::{
 };
 use malus_de_common::apps::{index_applications, resolve_icon_file_path, DesktopAppEntry};
 use malus_de_common::config::ScreenTimeConfig;
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

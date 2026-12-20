@@ -16,8 +16,6 @@ pub mod folder_icon;
 #[cfg(feature = "gtk-ui")]
 pub mod frosted_header;
 pub mod i18n;
-#[cfg(feature = "gtk-ui")]
-pub mod glass_pill;
 pub mod housekeeping;
 #[cfg(feature = "gtk-ui")]
 pub mod icon_selection;
@@ -27,16 +25,13 @@ pub mod live_text;
 #[cfg(feature = "gtk-ui")]
 pub mod quicklook_zoom;
 pub mod logging;
-#[cfg(feature = "gtk-ui")]
-pub mod mac_switch;
 pub mod pam_auth;
+pub mod popup_arrow;
 pub mod session_restore;
 pub mod system_proxy;
 pub mod vpn_prefs;
 #[cfg(feature = "gtk-ui")]
 pub mod sidebar_style;
-#[cfg(feature = "gtk-ui")]
-pub mod sidebar_window;
 pub mod theme;
 #[cfg(feature = "gtk-ui")]
 pub mod video_thumb;

@@ -5,23 +5,33 @@
 //! - [`paint`]: colores vistos desde un widget (primer plano, tema, acento).
 //! - [`surface`]: fondos squircle, tarjetas y la superficie de los menús.
 //! - [`button`]: botones suave, de icono y fila de menú.
-//! - [`popover`]: menú emergente.
+//! - [`bubble`]: globo de cristal con pico, y menú de cristal sin él.
+//! - [`popover`]: el menú de cristal para un `Popover` ya hecho.
 //! - [`list`]: lista con selección, lista agrupada y «copiar al hacer clic».
 //! - [`field`]: campos de texto.
 //! - [`modal`]: velo detrás de los modales.
+//! - [`switch`]: interruptor (`MacSwitch`).
+//! - [`glass`]: cápsulas y campos de cristal (`GlassPill`).
+//! - [`lights`]: semáforo de ventanas propias, con puntos apagados.
+//! - [`sidebar_window`]: ventana con barra lateral de cristal (Ajustes, Portapapeles…).
 //!
-//! Cada componente instala solo la hoja CSS del crate la primera vez que se crea. Interruptor,
-//! select y globo con pico llegan en las fases 2 y 3 del ADR.
+//! Cada componente instala solo la hoja CSS del crate la primera vez que se crea. El select llega
+//! en la fase 3 del ADR.
 
+pub mod bubble;
 pub mod button;
 pub mod field;
+pub mod glass;
+pub mod lights;
 pub mod list;
 pub mod modal;
 pub mod paint;
 pub mod popover;
 pub mod shape;
+pub mod sidebar_window;
 mod style;
 pub mod surface;
+pub mod switch;
 pub mod tokens;
 
 pub use tokens::Rgba;

@@ -6,7 +6,7 @@ use gtk4::{
 };
 use malus_de_common::config::{InputConfig, KeyboardPrefsConfig, TextReplacementEntry};
 use malus_de_common::ipc::{IpcClient, IpcMessage};
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::Command;

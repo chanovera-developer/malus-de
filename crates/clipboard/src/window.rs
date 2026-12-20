@@ -14,8 +14,8 @@ use gtk4::{
 };
 use malus_de_common::clipboard::ClipKind;
 use malus_de_common::i18n::{t, tf};
-use malus_de_common::mac_switch::MacSwitch;
-use malus_de_common::sidebar_window::{SidebarWindow, SidebarWindowSpec};
+use malus_de_ui::switch::MacSwitch;
+use malus_de_ui::sidebar_window::{SidebarWindow, SidebarWindowSpec};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -231,7 +231,7 @@ impl HistoryWindow {
         sw.set_footer(&footer);
 
         // ---- Barra de herramientas: borrar el historial ----
-        let pill = malus_de_common::glass_pill::GlassPill::new_box();
+        let pill = malus_de_ui::glass::GlassPill::new_box();
         pill.add_css_class("branches-nav-group");
         let clear_icon = Image::from_icon_name("user-trash-symbolic");
         clear_icon.set_pixel_size(17);

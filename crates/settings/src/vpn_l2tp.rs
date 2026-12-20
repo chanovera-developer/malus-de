@@ -14,7 +14,7 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{Align, ApplicationWindow, Box as GtkBox, Button, Entry, Label, Orientation};
 use malus_de_common::i18n::{t, tf};
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use malus_de_common::system_proxy::GnomeProxy;
 use malus_de_common::vpn_prefs::{
     clear_vpn_config_secrets, read_vpn_config_secret, read_vpn_proxy_secret, write_vpn_config_secret,

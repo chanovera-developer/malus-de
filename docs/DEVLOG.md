@@ -4,6 +4,28 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: fase 2 (lo de `malus-de-common`)
+
+El interruptor, la cápsula de cristal y la ventana con barra lateral se mudan de `malus-de-common` a `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md)).
+
+### Cambios Clave
+- **Movidos con su historial (`git mv`):**
+  - `mac_switch.rs` → `malus_de_ui::switch`.
+  - `glass_pill.rs` → `malus_de_ui::glass`. Su `concentric_radius` era una copia exacta de la de `tokens` y ahora es la misma.
+  - `sidebar_window.rs` y su CSS → `malus_de_ui::sidebar_window`.
+- **Sin reexportaciones en `malus-de-common`:** sería una dependencia circular. Las apps importan desde `malus-de-ui`: 42 archivos de Ajustes, Branches, Portapapeles, Diálogos, la barra superior y Contraseñas, y la dependencia en sus `Cargo.toml`.
+- **Semáforo (`malus_de_ui::lights`):** completo, solo cerrar, o cerrar con puntos apagados. «Acerca de» de Contraseñas lo usa en lugar de su copia. La hoja del semáforo del sistema se queda en `malus-de-common`.
+- **Interruptor:** el crate trae su aspecto base, por debajo de las hojas de las apps y de la del sistema. Se borra la copia de Diálogos, que no tenía efecto.
+- **Globo de cristal (`malus_de_ui::bubble`):** el popover con pico de Branches (`finder_popover.rs`, movido con su historial) pasa al crate, con pico o sin él. Branches lo usa a través de una capa fina.
+  - El botón de compartir de Contraseñas abre ahora ese globo, con el pico hacia el botón.
+  - Los demás menús de Contraseñas (ordenar, generador, leer QR) son menús de cristal sin pico: `popover::style` deja de dibujar una superficie opaca, que tapaba el desenfoque del compositor y quedaba encima del fondo translúcido de la hoja del sistema.
+  - La hoja del crate sube a `USER + 10`: la del sistema (prioridad de usuario) da fondo y relleno a todo `popover > contents`, y ganaba.
+- **El pico de `shape::bubble`** tiene el perfil del dock y de Branches (28 × 11 px, flancos cóncavos, punta redondeada de 2,4 px). Antes era otro.
+- **Galería:** interruptores, cápsula de cristal, los tres semáforos y un botón de compartir con el globo de verdad. Los globos dibujados dicen hacia dónde apunta el pico.
+- Sin avisos de clippy en `malus-de-ui` (un tipo complejo heredado de `sidebar_window`, con alias).
+
+---
+
 ## [2026-12-20] — Framework de interfaz: fase 1 (los componentes de Contraseñas)
 
 Los componentes squircle que nacieron en Contraseñas pasan a `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md)), y Contraseñas los usa desde allí.

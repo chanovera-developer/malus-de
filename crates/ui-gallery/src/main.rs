@@ -81,12 +81,40 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     popover::style(&pop);
     let menu = gtk4::MenuButton::builder().icon_name("view-sort-descending-symbolic").popover(&pop).build();
     button::style_menu_button(&menu, button::Look::Icon, 6, 5);
+    // Globo con pico (compartir) y su contenido de ejemplo.
+    let bubble = malus_de_ui::bubble::Bubble::with_arrow();
+    bubble.set_width(220);
+    bubble.body.append(&malus_de_ui::bubble::heading("Compartir"));
+    for text in ["Correo", "Código QR", "Copiar"] {
+        bubble.body.append(&button::menu_row(text));
+    }
+    let share = gtk4::MenuButton::builder().icon_name("send-to-symbolic").tooltip_text("Compartir").popover(&bubble.popover).build();
+    button::style_menu_button(&share, button::Look::Icon, 6, 5);
     let modal = button::soft("Abrir modal");
     {
         let scrim = scrim.clone();
         modal.connect_clicked(move |b| open_modal(b, &scrim));
     }
-    col.append(&row(&[soft.upcast_ref(), disabled.upcast_ref(), copy.upcast_ref(), reveal.upcast_ref(), menu.upcast_ref(), modal.upcast_ref()]));
+    col.append(&row(&[soft.upcast_ref(), disabled.upcast_ref(), copy.upcast_ref(), reveal.upcast_ref(), menu.upcast_ref(), share.upcast_ref(), modal.upcast_ref()]));
+
+    // Interruptores y cápsula de cristal.
+    let on = malus_de_ui::switch::MacSwitch::new(true);
+    let off = malus_de_ui::switch::MacSwitch::new(false);
+    let locked = malus_de_ui::switch::MacSwitch::builder().active(true).sensitive(false).build();
+    let pill = malus_de_ui::glass::GlassPill::new_box();
+    for (icon, tip) in [("go-previous-symbolic", "Atrás"), ("go-next-symbolic", "Adelante")] {
+        pill.append(&gtk4::Button::builder().icon_name(icon).tooltip_text(tip).has_frame(false).build());
+    }
+    pill.set_valign(Align::Center);
+    col.append(&row(&[on.widget().upcast_ref(), off.widget().upcast_ref(), locked.widget().upcast_ref(), pill.upcast_ref()]));
+
+    // Semáforos: completo, solo cerrar, y cerrar con puntos apagados.
+    use malus_de_ui::lights::{traffic_lights, Lights};
+    col.append(&row(&[
+        traffic_lights(Lights::Full).upcast_ref(),
+        traffic_lights(Lights::CloseOnly).upcast_ref(),
+        traffic_lights(Lights::CloseWithDimmed).upcast_ref(),
+    ]));
 
     // Campos.
     let entry = gtk4::Entry::builder().placeholder_text("Campo").width_chars(18).build();
@@ -299,17 +327,23 @@ fn color_swatches() -> gtk4::FlowBox {
 
 fn bubbles() -> gtk4::FlowBox {
     let f = flow();
-    for (name, side) in [("Arriba", Side::Top), ("Abajo", Side::Bottom), ("Izquierda", Side::Left), ("Derecha", Side::Right)] {
+    // El pico apunta al botón: «pico arriba» es un globo que se abre debajo de su botón.
+    for (name, side) in [
+        ("Pico arriba", Side::Top),
+        ("Pico abajo", Side::Bottom),
+        ("Pico a la izquierda", Side::Left),
+        ("Pico a la derecha", Side::Right),
+    ] {
         f.insert(
             &swatch(name, 150, 110, move |cr, w, h, fg| {
                 // Margen para el pico y la sombra.
-                let (x, y, bw, bh) = (18.0, 18.0, w - 36.0, h - 36.0);
+                let (x, y, bw, bh) = (20.0, 20.0, w - 40.0, h - 40.0);
                 let along = match side {
                     Side::Top | Side::Bottom => bw / 2.0,
                     Side::Left | Side::Right => bh / 2.0,
                 };
                 shape::soft_shadow(cr, x, y, bw, bh, radius::POPOVER, 8.0);
-                shape::bubble(cr, x, y, bw, bh, radius::POPOVER, Arrow { side, offset: along, base: 22.0, height: 9.0 });
+                shape::bubble(cr, x, y, bw, bh, radius::POPOVER, Arrow::standard(side, along));
                 let dark = fg.r > 0.5;
                 shape::fill(cr, if dark { Rgba::hex(0x2c2c2e) } else { Rgba::hex(0xffffff) });
             }),

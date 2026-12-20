@@ -28,18 +28,21 @@ use gtk4::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
+use malus_de_common::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
 
 /// Ancho de la barra lateral (el de Ajustes y Branches).
-pub const SIDEBAR_WIDTH: i32 = crate::config::GLASS_SIDEBAR_WIDTH;
+pub const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 /// Alto de la barra de herramientas (8 px alrededor de cápsulas de 37 px, como Branches).
 pub const HEADER_HEIGHT: i32 = 53;
 /// Alto del buscador de la barra lateral.
-pub const SEARCH_HEIGHT: i32 = crate::glass_pill::SEARCH_FIELD_HEIGHT;
+pub const SEARCH_HEIGHT: i32 = crate::glass::SEARCH_FIELD_HEIGHT;
 /// Radio del buscador (cápsula completa).
 pub const SEARCH_RADIUS: f64 = SEARCH_HEIGHT as f64 / 2.0;
 
 const CSS: &str = include_str!("sidebar_window.css");
+
+/// Lo que se llama al elegir una página (con su id).
+type SelectHandler = Rc<dyn Fn(&str)>;
 
 /// Opciones de la ventana.
 #[derive(Debug, Clone)]
@@ -62,7 +65,7 @@ impl Default for SidebarWindowSpec {
             title: String::new(),
             width: 940,
             height: 680,
-            search_placeholder: Some(crate::i18n::t("common.search").to_string()),
+            search_placeholder: Some(malus_de_common::i18n::t("common.search").to_string()),
             navigation: true,
             search_filters_rows: true,
         }
@@ -102,7 +105,7 @@ struct Inner {
     history: RefCell<Vec<String>>,
     index: Cell<usize>,
     current: RefCell<Option<String>>,
-    on_select: RefCell<Vec<Rc<dyn Fn(&str)>>>,
+    on_select: RefCell<Vec<SelectHandler>>,
     /// Contenidos de las páginas, para dejarles sitio bajo el pie.
     page_insets: RefCell<Vec<glib::WeakRef<gtk4::Widget>>>,
     footer_height: Cell<i32>,
@@ -209,7 +212,7 @@ impl SidebarWindow {
             .margin_start(SIDEBAR_WIDTH)
             .build();
         let (back, forward) = if spec.navigation {
-            let pill = crate::glass_pill::GlassPill::new_box();
+            let pill = crate::glass::GlassPill::new_box();
             pill.add_css_class("branches-nav-group");
             pill.add_css_class("linked");
             let nav_btn = |icon: &str, tip: &str| {
@@ -224,8 +227,8 @@ impl SidebarWindow {
                     .valign(Align::Center)
                     .build()
             };
-            let back = nav_btn("go-previous-symbolic", crate::i18n::t("common.back"));
-            let forward = nav_btn("go-next-symbolic", crate::i18n::t("common.forward"));
+            let back = nav_btn("go-previous-symbolic", malus_de_common::i18n::t("common.back"));
+            let forward = nav_btn("go-next-symbolic", malus_de_common::i18n::t("common.forward"));
             pill.append(&back);
             pill.append(
                 &GtkBox::builder()
@@ -626,13 +629,13 @@ pub fn install_css() {
     }
     let Some(display) = gtk4::gdk::Display::default() else { return };
     let provider = gtk4::CssProvider::new();
-    let scale = crate::config::liquid_glass_scale_for(crate::config::load_liquid_glass_opacity());
-    let side_a = crate::config::scaled_liquid_glass_alpha(0.72, scale, 0.12, 0.96);
+    let scale = malus_de_common::config::liquid_glass_scale_for(malus_de_common::config::load_liquid_glass_opacity());
+    let side_a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.12, 0.96);
     let side_tint =
-        crate::config::sidebar_tint_background_image_css(crate::config::load_tint_windows_with_wallpaper());
-    let content_bg = crate::config::content_pane_split_background_image_css(
+        malus_de_common::config::sidebar_tint_background_image_css(malus_de_common::config::load_tint_windows_with_wallpaper());
+    let content_bg = malus_de_common::config::content_pane_split_background_image_css(
         SIDEBAR_WIDTH as u32,
-        crate::config::load_tint_content_pane(),
+        malus_de_common::config::load_tint_content_pane(),
     );
     provider.load_from_string(&format!(
         "{CSS}\n.malus-sw-sidebar {{ background-color: alpha(@window_bg_color, {side_a:.3}); \
@@ -640,7 +643,7 @@ pub fn install_css() {
          .malus-sw-content {{ background-color: transparent; background-image: {content_bg}; }}\n"
     ));
     gtk4::style_context_add_provider_for_display(&display, &provider, gtk4::STYLE_PROVIDER_PRIORITY_USER);
-    crate::sidebar_style::install_sidebar_size_sync(&display);
+    malus_de_common::sidebar_style::install_sidebar_size_sync(&display);
 }
 
 /// Fila de barra lateral con icono del color de acento y texto (la de Ajustes).
@@ -676,8 +679,8 @@ pub fn nav_button(icon_name: &str, label: &str) -> Button {
         .hexpand(true)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
-    crate::sidebar_style::register_sidebar_row(&btn);
-    crate::sidebar_style::register_sidebar_icon(&glyph);
+    malus_de_common::sidebar_style::register_sidebar_row(&btn);
+    malus_de_common::sidebar_style::register_sidebar_icon(&glyph);
     row.append(&glyph);
     row.append(&lbl);
     btn.set_child(Some(&row));
@@ -718,10 +721,10 @@ pub fn search_shell(entry: &SearchEntry) -> (Overlay, DrawingArea) {
         if w <= 2.0 || h <= 2.0 {
             return;
         }
-        let dark = crate::glass_pill::widget_is_dark(area);
+        let dark = crate::glass::widget_is_dark(area);
         let focused = focus_state.contains_focus();
         if cr.save().is_ok() {
-            crate::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, SEARCH_RADIUS, true, true, true, true);
+            malus_de_common::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, SEARCH_RADIUS, true, true, true, true);
             if dark {
                 cr.set_source_rgba(1.0, 1.0, 1.0, if focused { 0.11 } else { 0.08 });
             } else {
@@ -730,7 +733,7 @@ pub fn search_shell(entry: &SearchEntry) -> (Overlay, DrawingArea) {
             let _ = cr.fill();
             let _ = cr.restore();
         }
-        crate::glass_pill::paint_glass_input_outline(cr, w, h, SEARCH_RADIUS, dark, focused);
+        crate::glass::paint_glass_input_outline(cr, w, h, SEARCH_RADIUS, dark, focused);
     });
     shell.set_child(Some(&bg));
     shell.add_overlay(entry);

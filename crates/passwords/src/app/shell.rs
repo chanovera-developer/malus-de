@@ -88,7 +88,7 @@ fn sidebar_button() -> (gtk4::Widget, Button) {
         .css_classes(["pw-tool-btn"])
         .valign(Align::Center)
         .build();
-    let pill = malus_de_common::glass_pill::GlassPill::new_box();
+    let pill = malus_de_ui::glass::GlassPill::new_box();
     pill.add_css_class("pw-tool-pill");
     pill.append(&button);
     (pill.upcast(), button)
@@ -107,7 +107,7 @@ fn glyph_icon(draw: glyphs::DrawGlyph) -> gtk4::DrawingArea {
 /// Botón de ordenar con su menú de órdenes (cada fila activa `app.sort-<id>`) y las marcas.
 fn sort_button() -> (gtk4::MenuButton, Vec<(&'static str, gtk4::Image)>) {
     let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
-    col.append(&Label::builder().label(t("passwords.sort_by")).xalign(0.0).css_classes(["pw-menu-title"]).build());
+    col.append(&malus_de_ui::bubble::heading(t("passwords.sort_by")));
     let pop = gtk4::Popover::builder().has_arrow(false).child(&col).build();
     malus_de_ui::popover::style(&pop);
     let mut checks = Vec::new();
@@ -172,7 +172,7 @@ fn category_style(c: Category) -> (Glyph, u32, u32) {
 
 impl Shell {
     pub fn new(app: &gtk4::Application) -> Self {
-        malus_de_common::sidebar_window::install_css();
+        malus_de_ui::sidebar_window::install_css();
         let window = ApplicationWindow::builder()
             .application(app)
             .title(t("passwords.app_name"))
@@ -282,7 +282,7 @@ impl Shell {
             .build();
         // Cápsula de cristal como la del botón de la barra lateral (`GlassPill`, 37 px de alto);
         // con ordenar oculto se queda solo con «+».
-        let list_actions = malus_de_common::glass_pill::GlassPill::new_box();
+        let list_actions = malus_de_ui::glass::GlassPill::new_box();
         list_actions.add_css_class("pw-tool-pill");
         list_actions.set_valign(Align::Center);
         list_actions.append(&sort_button);

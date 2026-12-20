@@ -210,7 +210,10 @@ fn share_text(item: &Item) -> String {
 ///  ⧉ Copiar
 /// ```
 fn share_popover(ui: &UiRc, item: &Item, payload: Option<String>) -> Popover {
-    let pop = Popover::builder().css_classes(["pw-share-menu"]).build();
+    // Globo de cristal con pico hacia el botón, como los menús de Branches y del dock.
+    let bubble = malus_de_ui::bubble::Bubble::with_arrow();
+    let pop = bubble.popover.clone();
+    pop.add_css_class("pw-share-menu");
     let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).build();
 
     let preview = GtkBox::builder().spacing(10).css_classes(["pw-share-preview"]).build();
@@ -285,14 +288,13 @@ fn share_popover(ui: &UiRc, item: &Item, payload: Option<String>) -> Popover {
     }
     col.append(&gtk4::Separator::new(Orientation::Horizontal));
     entry(themed("edit-copy-symbolic"), t("passwords.wifi_share_copy"), Box::new(move |ui| ui.copy(&text, true)));
-    pop.set_child(Some(&col));
-    malus_de_ui::popover::style(&pop);
+    bubble.body.append(&col);
     pop
 }
 
 /// Cápsula de cristal de 37 px, como la del botón de la barra lateral.
 fn glass(child: &impl IsA<gtk4::Widget>) -> GtkBox {
-    let pill = malus_de_common::glass_pill::GlassPill::new_box();
+    let pill = malus_de_ui::glass::GlassPill::new_box();
     pill.add_css_class("pw-tool-pill");
     pill.set_valign(Align::Center);
     pill.append(child);

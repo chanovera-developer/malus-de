@@ -29,7 +29,7 @@ const BRANCHES_SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH
 /// caja: a 18 px el trazo visible mide ~16 px, como los iconos de Finder (15–18 pt).
 const TOOLBAR_ICON_PX: i32 = 18;
 /// Cápsula de Finder: 37 pt de alto (botón de 29 + 4 de margen interior por lado).
-const BRANCHES_SEARCH_HEIGHT: i32 = malus_de_common::glass_pill::SEARCH_FIELD_HEIGHT;
+const BRANCHES_SEARCH_HEIGHT: i32 = malus_de_ui::glass::SEARCH_FIELD_HEIGHT;
 const BRANCHES_SEARCH_COLLAPSED_WIDTH: i32 = 37;
 const BRANCHES_SEARCH_EXPANDED_WIDTH: i32 = 196;
 const BRANCHES_SEARCH_ANIM_MS: f64 = 180.0;

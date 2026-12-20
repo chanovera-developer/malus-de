@@ -6,7 +6,7 @@ use gtk4::{
 use malus_de_common::config::{ControlCenterConfig, MenuBarConfig};
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{IpcClient, IpcMessage};
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

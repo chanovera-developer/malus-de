@@ -6,7 +6,7 @@ use gtk4::{
     ScrolledWindow, TextView, Window, WrapMode,
 };
 use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
-use malus_de_common::mac_switch::MacSwitch;
+use malus_de_ui::switch::MacSwitch;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;

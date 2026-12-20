@@ -5,7 +5,7 @@ use gtk4::{
 };
 use malus_de_common::config::CanopyConfig;
 use malus_de_common::i18n::t;
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -15,7 +15,7 @@ use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 
 fn squircle_path(cr: &gtk4::cairo::Context, w: f64, h: f64, radius: f64) {
-    crate::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, radius, true, true, true, true);
+    malus_de_common::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, radius, true, true, true, true);
 }
 
 /// Separación entre la cápsula y el borde de la ventana (= padding de `.branches-header-toolbar`).
@@ -23,15 +23,11 @@ pub const TOOLBAR_EDGE_GAP: f64 = 8.0;
 
 const DIVIDER_CLASS: &str = "branches-pill-divider";
 
-/// Radio squircle concéntrico para un elemento separado `gap` px del borde de una ventana con
-/// radio `window_radius`, acotado a media altura (cápsula completa).
-pub fn concentric_radius(window_radius: f64, gap: f64, height: f64) -> f64 {
-    (window_radius - gap).clamp(0.0, (height / 2.0).max(0.0))
-}
+pub use crate::tokens::concentric_radius;
 
 /// Radio de la cápsula de la barra de herramientas según el radio de ventana configurado.
 pub fn toolbar_pill_radius(height: f64) -> f64 {
-    let window_r = crate::config::DisplaysConfig::current_window_corner_radius();
+    let window_r = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
     concentric_radius(window_r, TOOLBAR_EDGE_GAP, height)
 }
 
@@ -107,7 +103,7 @@ pub fn paint_glass_input_outline(
             (radius - inset).max(0.0),
         );
         if focused {
-            let (r, g, b) = crate::config::load_accent_color();
+            let (r, g, b) = malus_de_common::config::load_accent_color();
             cr.set_source_rgba(r, g, b, if dark { 0.85 } else { 0.80 });
         } else if dark {
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
@@ -127,7 +123,7 @@ pub fn paint_glass_rim(cr: &gtk4::cairo::Context, w: f64, h: f64, radius: f64, d
     if w < 4.0 || h < 4.0 || cr.save().is_err() {
         return;
     }
-    let reduce = crate::config::load_reduce_transparency();
+    let reduce = malus_de_common::config::load_reduce_transparency();
     let r = radius.min(w / 2.0).min(h / 2.0);
     let curve_span = (r * 0.92).max(16.0).min(h * 0.44);
     let top_stop = (curve_span / h).clamp(0.05, 0.44);

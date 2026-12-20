@@ -5,7 +5,7 @@ use gtk4::{
     PolicyType, Popover, ScrolledWindow, StringList, Window,
 };
 use malus_de_common::config::{WalletCardEntry, WalletConfig};
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

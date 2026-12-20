@@ -1,26 +1,22 @@
-//! Menú emergente squircle.
+//! Menú emergente de cristal sin pico, para un `Popover` ya construido.
 
-use crate::surface;
-use crate::tokens::radius;
+use crate::bubble;
 use gtk4::prelude::*;
-use gtk4::Popover;
+use gtk4::{Orientation, Popover};
 
-/// Margen entre el borde del menú y sus filas.
-const INNER: i32 = 6;
-
-/// Da a `pop` la superficie squircle de los menús de Malus, con sombra y sin flecha (la de
-/// GTK no casaría con la curva; el globo con pico de [`crate::shape::bubble`] llega con la
-/// fase 3). Se llama después de ponerle el contenido.
+/// Da a `pop` el cristal de los menús de Malus (el de [`bubble::Bubble::menu`]): relleno
+/// translúcido, reflejo, y desenfoque, sombra y recorte squircle del compositor. Se llama después
+/// de ponerle el contenido. Para un globo con pico, [`bubble::Bubble::with_arrow`].
 pub fn style(pop: &Popover) {
     crate::style::ensure();
-    pop.add_css_class("mui-popover");
+    pop.add_css_class("mui-bubble");
     pop.set_has_arrow(false);
-    if let Some(child) = pop.child() {
-        pop.set_child(None::<&gtk4::Widget>);
-        child.set_margin_start(child.margin_start() + INNER);
-        child.set_margin_end(child.margin_end() + INNER);
-        child.set_margin_top(child.margin_top() + INNER);
-        child.set_margin_bottom(child.margin_bottom() + INNER);
-        pop.set_child(Some(&surface::panel(&child, radius::POPOVER, false, true)));
-    }
+    pop.set_offset(0, 6);
+    let Some(child) = pop.child() else { return };
+    pop.set_child(None::<&gtk4::Widget>);
+    let body = gtk4::Box::builder().orientation(Orientation::Vertical).css_classes(["mui-bubble-body"]).build();
+    body.append(&child);
+    let content = gtk4::Box::new(Orientation::Vertical, 0);
+    content.append(&body);
+    bubble::attach(pop, &content, false);
 }

@@ -4,7 +4,7 @@
 **Estado:** Propuesto. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
 **Módulos afectados:**
 - Nuevo: `crates/ui` (biblioteca `malus-de-ui`) y `crates/ui-gallery` (app de muestra).
-- `crates/common`: se mudan `mac_switch.rs`, `glass_pill.rs`, la parte de dibujo de `icon_selection.rs` y el CSS del semáforo.
+- `crates/common`: se mudan `mac_switch.rs`, `glass_pill.rs`, `sidebar_window.rs` y la parte de dibujo de `icon_selection.rs`. La hoja del semáforo se queda: es del tema del sistema.
 - `crates/settings`, `crates/branches`, `crates/passwords`, `crates/dialogs`, `crates/top-bar`: adoptan los componentes y borran sus copias.
 
 ---
@@ -120,17 +120,24 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 ### Fase 1 — Lo de Contraseñas ✅
 - [x] Botón (suave, icono, fila de menú, botón de menú), tarjeta, lista con selección, lista agrupada con «copiar al hacer clic», menú emergente, campo y velo de modal.
 - [x] Contraseñas los usa y borra sus copias de `widgets.rs`.
-- El semáforo pasa a la fase 2: Contraseñas usa el `WindowControls` de GTK con la hoja común de `malus-de-common`, no una copia propia.
+- El semáforo pasa a la fase 2.
 
-### Fase 2 — Lo de `malus-de-common` ⬜
-- [ ] `MacSwitch`, `GlassPill`, campos de cristal y semáforo (con los puntos apagados) pasan a `malus-de-ui`. `malus-de-common` los reexporta un tiempo para no romper a nadie.
+### Fase 2 — Lo de `malus-de-common` ✅
+- [x] `MacSwitch` (`malus_de_ui::switch`), `GlassPill` y campos de cristal (`malus_de_ui::glass`) pasan a `malus-de-ui`.
+- [x] `sidebar_window` se muda con ellos: usa la cápsula y el campo de cristal por dentro.
+- [x] Semáforo de ventanas propias, con los puntos apagados (`malus_de_ui::lights`). «Acerca de» de Contraseñas lo usa.
+- **Sin reexportaciones:** `malus-de-ui` depende de `malus-de-common` (configuración, i18n), y Cargo no admite dependencias circulares. Las apps importan desde `malus-de-ui` directamente; el cambio fue mecánico en 42 archivos de Ajustes, Branches, Portapapeles, Diálogos, la barra superior y Contraseñas.
+- **La hoja del semáforo se queda en `malus-de-common`:** es parte del `gtk.css` que Malus escribe para todo el sistema y que viste también a las apps de terceros.
+- **Menús y globos de cristal:** la superficie opaca de los menús de la fase 1 tapaba el cristal del compositor y quedaba encima del fondo translúcido que la hoja del sistema da a todo `popover > contents` (prioridad de usuario, por encima de la del crate). Ahora todos son de cristal, como los de Branches y del dock: relleno translúcido y reflejo dibujados con el mismo contorno, y el compositor desenfoca, sombrea y recorta el cuerpo en squircle (`PopupArrow`, con altura de pico 0 en los menús). La hoja del crate pasa a `USER + 10`.
+- **El pico** de `shape::bubble` tiene el perfil del dock y de Branches: base de 28 px, alto de 11 px, flancos cóncavos y punta redondeada de 2,4 px. El perfil está en `malus_de_common::popup_arrow`.
+- **El aspecto del interruptor** viaja con el crate como base, por debajo de las hojas de las apps y de la del sistema, para que funcione también fuera de Malus. Las copias de Ajustes, Branches y la barra superior siguen mandando en sus apps hasta la fase 3; la de Diálogos, que no tenía efecto (la tapaba la del sistema), se borra.
 
 ### Fase 3 — Lo de Ajustes y Branches ⬜
 - [ ] `MacSelect` y los helpers squircle de `wifi_pane.rs`.
-- [ ] El globo de `finder_popover.rs`.
+- [x] El globo de `finder_popover.rs` (adelantado a la fase 2): `malus_de_ui::bubble`, con pico (`Bubble::with_arrow`) o sin él (`Bubble::menu`, y `popover::style` para un `Popover` ya hecho). Branches lo usa a través de una capa fina con su API de siempre.
 - [ ] Ajustes y Branches los usan, panel a panel, comparando capturas en la galería.
+- [ ] Una sola hoja del interruptor: las copias de Ajustes, Branches y la barra superior se reducen a sus variantes (cristal oscuro, menús claros) o desaparecen.
 
 ### Fase 4 — El resto de apps ⬜
 - [ ] `dialogs`, `top-bar`, `clipboard`, `link`, `notifications`: revisión y adopción.
-- [ ] Se quitan las reexportaciones de `malus-de-common`.
 - [ ] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas.

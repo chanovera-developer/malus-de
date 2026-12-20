@@ -8,7 +8,7 @@ use gtk4::{
 };
 use malus_de_common::config::BranchesConfig;
 use malus_de_common::i18n::t;
-use malus_de_common::mac_switch::MacSwitch;
+use malus_de_ui::switch::MacSwitch;
 use std::cell::{Cell, RefCell};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::path::{Path, PathBuf};

@@ -5,7 +5,7 @@ use gtk4::{
     PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner, StringList, Window,
 };
 use malus_de_common::config::{BiometricsConfig, LockScreenConfig};
-use malus_de_common::mac_switch::MacSwitch as Switch;
+use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::process::{Command, Stdio};

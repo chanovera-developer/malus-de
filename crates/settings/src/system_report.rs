@@ -210,7 +210,7 @@ struct ReportUi {
 }
 
 fn build_window(app: &gtk4::Application) -> gtk4::Window {
-    use malus_de_common::sidebar_window::{SidebarWindow, SidebarWindowSpec};
+    use malus_de_ui::sidebar_window::{SidebarWindow, SidebarWindowSpec};
 
     let win = SidebarWindow::new(
         app,

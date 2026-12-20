@@ -36,6 +36,7 @@ impl Deref for MacSwitch {
 impl MacSwitch {
     /// Crea un nuevo `MacSwitch` en el estado inicial indicado.
     pub fn new(active: bool) -> Self {
+        crate::style::ensure_switch();
         let root = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .hexpand(false)
