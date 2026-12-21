@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: los menús de la barra superior
+
+Los menús de la barra pasan al menú de cristal de `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 4), y el compositor aprende a recortarlos con la forma que le anuncian.
+
+### Cambios Clave
+- **Compositor:**
+  - El aviso `PopupArrow`, con el que el menú de cristal anuncia su radio, valía solo para los menús de ventanas. Ahora vale también para los popups de las capas.
+  - Con aviso, los menús de la barra se desenfocan, sombrean y recortan con ese radio, y el compositor no pinta su reflejo encima del que dibuja el crate. Sin aviso, todo sigue como antes: 20 px los menús y 32 los paneles de la bandeja.
+  - El emparejamiento se hace antes de tomar el mapa de capas de la salida. Recorre ahora las capas, y tomar ese mapa dos veces bloquearía el compositor.
+- **Barra:** los menús de Malus, de la aplicación, de la bandeja de apps, de Branches y del clic derecho de la barra, con sus submenús, pasan a `popover::set_content`, y sus filas a `button::style_menu_row`. Se borran `attach_squircle_menu_hover` y el fondo CSS de sus menús.
+- **Crate:** `button::style_menu_row`, la fila de menú con el contenido a todo el ancho. La usan también `menu_row` y `check_row`.
+- **Comprobado:** compilan sin avisos el compositor, la barra, Branches y Ajustes. Pasan las pruebas del compositor (166, una nueva del radio), de la barra y del crate. Falta verlo en pantalla, con el compositor y la barra nuevos instalados.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: lo sencillo de la barra superior
 
 Sigue la fase 4 del [ADR 0022](decisiones/0022-framework-ui-malus.md) con la barra superior, sin tocar el Centro de Control.

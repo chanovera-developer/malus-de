@@ -7841,10 +7841,20 @@ impl MalusState {
             .map(|cred| cred.pid)
     }
 
+    /// Popups abiertos de las ventanas y de las capas (los menús de la barra superior también
+    /// anuncian su forma con `PopupArrow`).
     fn all_popup_surfaces(&self) -> Vec<WlSurface> {
-        self.space
+        let mut roots: Vec<WlSurface> = self
+            .space
             .elements()
             .filter_map(|w| w.wl_surface().map(|s| s.into_owned()))
+            .collect();
+        for output in self.space.outputs() {
+            let layer_map = layer_map_for_output(output);
+            roots.extend(layer_map.layers().map(|layer| layer.wl_surface().clone()));
+        }
+        roots
+            .into_iter()
             .flat_map(|root| {
                 smithay::desktop::PopupManager::popups_for_surface(&root)
                     .map(|(popup, _)| popup.wl_surface().clone())

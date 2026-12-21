@@ -203,19 +203,10 @@ popover.light-popover>arrow {
     margin: 0;
 }
 
-/* El compositor aplica el recorte squircle (superelipse continua n=4.2) y el borde exterior continuo del contenedor igual que en las ventanas; CSS deja las esquinas a 0 y sin borde rectangular interior para que no se corte en las esquinas */
-popover.malus-popover-menu>contents {
-    background-color: rgba(30, 30, 36, 0.72);
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    padding: 6px;
-    color: #f4f4f5;
-    text-shadow: none;
-    -gtk-icon-shadow: none;
-    filter: none;
-}
-
+/* Los menús (malus-popover-menu) son el menú de cristal de malus-de-ui (popover::set_content):
+   el relleno y el reflejo los dibuja el crate, y el compositor desenfoca y recorta con el radio
+   que le anuncia. Los paneles de la bandeja siguen con su fondo CSS: el compositor les aplica el
+   recorte squircle (n = 4.2) y CSS deja las esquinas a 0. */
 popover.control-center-popover>contents {
     background-color: rgba(30, 30, 36, 0.72);
     border: none;
@@ -229,9 +220,7 @@ popover.control-center-popover>contents {
 }
 
 /* Modo Claro en Popovers (misma transparencia 0.72 que las sidebars) */
-popover.light-popover.malus-popover-menu>contents,
-popover.light-popover>contents,
-.light-mode popover.malus-popover-menu>contents {
+popover.light-popover>contents {
     background-color: rgba(244, 246, 250, 0.72);
     border: none;
     border-radius: 0;
@@ -1301,52 +1290,12 @@ popover.light-popover button:hover label.menu-shortcut-hint {
     color: rgba(255, 255, 255, 0.90);
 }
 
-button.popover-menu-item.malus-squircle-menu-item,
-button.popover-menu-item.malus-squircle-menu-item:hover,
-button.popover-menu-item.malus-squircle-menu-item:active,
-button.popover-menu-item.malus-squircle-menu-item:focus,
-button.popover-menu-item.malus-squircle-menu-item:focus-visible,
-popover.malus-popover-menu>contents button.popover-menu-item.malus-squircle-menu-item,
-popover.malus-popover-menu>contents button.popover-menu-item.malus-squircle-menu-item:hover,
-popover.malus-popover-menu>contents button.popover-menu-item.malus-squircle-menu-item:active,
-popover.malus-popover-menu.light-popover>contents button.popover-menu-item.malus-squircle-menu-item,
-popover.malus-popover-menu.light-popover>contents button.popover-menu-item.malus-squircle-menu-item:hover,
-popover.light-popover button.popover-menu-item.malus-squircle-menu-item,
-popover.light-popover button.popover-menu-item.malus-squircle-menu-item:hover {
-    background: transparent;
-    background-color: transparent;
-    background-image: none;
-    padding: 0px;
-    border: none;
-    border-radius: 0px;
-    box-shadow: none;
-    outline: none;
-    outline-width: 0px;
-    transition: none;
-}
-
-button.popover-menu-item.malus-squircle-menu-item *,
-button.popover-menu-item.malus-squircle-menu-item label,
-button.popover-menu-item.malus-squircle-menu-item image {
-    transition: none;
-}
-
-button.popover-menu-item.malus-squircle-menu-item:hover > label,
-button.popover-menu-item.malus-squircle-menu-item:hover > image,
-button.popover-menu-item.malus-squircle-menu-item:hover > box > label,
-button.popover-menu-item.malus-squircle-menu-item:hover > box > image,
-button.popover-menu-item.malus-squircle-menu-item:hover > overlay > label,
-button.popover-menu-item.malus-squircle-menu-item:hover > overlay > image,
-button.popover-menu-item.malus-squircle-menu-item:hover > overlay > box > label,
-button.popover-menu-item.malus-squircle-menu-item:hover > overlay > box > image,
-button.popover-menu-item.malus-squircle-menu-item:hover > overlay > box > box > label,
-button.popover-menu-item.malus-squircle-menu-item:hover > overlay > box > box > image,
-popover.malus-popover-menu.light-popover>contents button.popover-menu-item.malus-squircle-menu-item:hover > label,
-popover.malus-popover-menu.light-popover>contents button.popover-menu-item.malus-squircle-menu-item:hover > image,
-popover.malus-popover-menu.light-popover>contents button.popover-menu-item.malus-squircle-menu-item:hover > overlay > box > label,
-popover.malus-popover-menu.light-popover>contents button.popover-menu-item.malus-squircle-menu-item:hover > overlay > box > image,
-popover.light-popover button.popover-menu-item.malus-squircle-menu-item:hover > overlay > box > label,
-popover.light-popover button.popover-menu-item.malus-squircle-menu-item:hover > overlay > box > image {
+/* Filas de menú: fondo y texto de malus-de-ui (button::style_menu_row). Las etiquetas llevan
+   color propio (menu-dark-text, menu-light-text), así que al resaltar pasan a blanco aquí. */
+button.mui-menu-row:hover label,
+button.mui-menu-row:hover image,
+button.mui-menu-row:active label,
+button.mui-menu-row:active image {
     color: #ffffff;
 }
 

@@ -226,8 +226,7 @@ pub fn check_row(text: &str, checked: bool) -> Button {
     row.append(&Label::builder().label(if checked { "✓" } else { "" }).width_request(14).xalign(0.5).build());
     row.append(&Label::builder().label(text).xalign(0.0).hexpand(true).build());
     let b = Button::builder().child(&row).has_frame(false).hexpand(true).build();
-    style(&b, Look::MenuRow, 8, 3);
-    row.set_halign(Align::Fill);
+    style_menu_row(&b, 8, 3);
     b
 }
 
@@ -241,11 +240,23 @@ pub fn set_checked(row: &Button, checked: bool) {
 
 /// Fila de menú con texto, alineado a la izquierda, que llena el ancho del menú.
 pub fn menu_row(text: &str) -> Button {
-    let label = Label::builder().label(text).xalign(0.0).hexpand(true).build();
+    let label = Label::builder().label(text).xalign(0.0).build();
     let b = Button::builder().child(&label).has_frame(false).build();
-    style(&b, Look::MenuRow, 10, 4);
-    label.set_halign(Align::Fill);
+    style_menu_row(&b, 10, 4);
     b
+}
+
+/// Da a `button` el aspecto de fila de menú ([`Look::MenuRow`]) con su contenido a todo el
+/// ancho (no centrado como en los demás botones de [`style`]): para filas hechas a mano, con
+/// icono, atajo o flecha de submenú.
+pub fn style_menu_row(button: &Button, pad_x: i32, pad_y: i32) {
+    if let Some(content) = button.child() {
+        content.set_hexpand(true);
+    }
+    style(button, Look::MenuRow, pad_x, pad_y);
+    if let Some(content) = content(button) {
+        content.set_halign(Align::Fill);
+    }
 }
 
 /// Botón de ayuda `?`: círculo gris de 22 px ([`surface::Round::Solid`]) que abre un globo

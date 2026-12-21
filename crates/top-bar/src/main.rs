@@ -138,14 +138,11 @@ fn build_topbar_glass_css(opacity: f64) -> String {
     };
     format!(
         "{bar_bg} \
-         popover.malus-popover-menu>contents, \
          popover.control-center-popover>contents {{ \
              background-color: rgba(30, 30, 36, {menu_a:.3}); \
              background-image: {side_tint}; \
          }} \
-         popover.light-popover.malus-popover-menu>contents, \
          popover.light-popover>contents, \
-         .light-mode popover.malus-popover-menu>contents, \
          popover.light-popover.control-center-popover>contents, \
          .light-mode popover.control-center-popover>contents {{ \
              background-color: rgba(244, 246, 250, {menu_a:.3}); \
@@ -1190,7 +1187,8 @@ fn show_bar_context_menu(
         });
         sub_box.append(&row);
     }
-    sub_pop.set_child(Some(&sub_box));
+    malus_de_ui::popover::set_content(&sub_pop, &sub_box);
+    sub_pop.set_offset(0, 0);
     {
         let sp = sub_pop.downgrade();
         auto_hide_row.connect_clicked(move |_| {
@@ -1283,7 +1281,9 @@ fn show_bar_context_menu(
         row.add_controller(enter);
     }
 
-    popover.set_child(Some(&content));
+    malus_de_ui::popover::set_content(&popover, &content);
+
+    popover.set_offset(0, 4);
     {
         let sp = sub_pop.downgrade();
         let sync_c = sync_vis.clone();

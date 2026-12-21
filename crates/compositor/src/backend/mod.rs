@@ -129,6 +129,23 @@ pub(super) fn topbar_popup_corner_radius(
         .min(popup_rect.size.h as f32 * 0.5)
 }
 
+/// Radio de un popup de la barra superior: el que ha anunciado el menú con `PopupArrow` (el
+/// menú de cristal de malus-de-ui, en píxeles lógicos), o si no, el fijo de
+/// [`topbar_popup_corner_radius`]. Nunca más que medio lado.
+pub(super) fn topbar_popup_radius(
+    popup_rect: Rectangle<i32, Physical>,
+    output_size: Size<i32, Physical>,
+    scale: f64,
+    announced_logical: Option<f64>,
+) -> f32 {
+    match announced_logical {
+        Some(r) => ((r * scale.max(1.0)) as f32)
+            .min(popup_rect.size.w as f32 * 0.5)
+            .min(popup_rect.size.h as f32 * 0.5),
+        None => topbar_popup_corner_radius(popup_rect, output_size, scale),
+    }
+}
+
 pub fn frame_interval(refresh_millihz: i32) -> Duration {
     if refresh_millihz > 0 {
         Duration::from_nanos(1_000_000_000_000 / refresh_millihz as u64)
@@ -879,5 +896,18 @@ mod tests {
         let sheet_hidpi = Rectangle::new((0, 0).into(), (1080, 690).into());
         assert_eq!(window_popup_corner_radius(sheet_hidpi, Some(48), 1.5), 48.0);
         assert_eq!(window_popup_corner_radius(sheet, None, 1.0), 0.0);
+    }
+
+    #[test]
+    fn topbar_popup_radius_prefers_the_announced_one() {
+        let output = Size::from((1920, 1080));
+        let menu = Rectangle::new((10, 30).into(), (260, 300).into());
+        // Sin aviso, el fijo de los menús de la barra.
+        assert_eq!(topbar_popup_radius(menu, output, 1.0, None), 20.0);
+        // Con aviso del menú de cristal: el suyo, escalado y sin pasar de medio lado.
+        assert_eq!(topbar_popup_radius(menu, output, 1.0, Some(24.0)), 24.0);
+        assert_eq!(topbar_popup_radius(menu, output, 2.0, Some(24.0)), 48.0);
+        let short = Rectangle::new((10, 30).into(), (260, 30).into());
+        assert_eq!(topbar_popup_radius(short, output, 1.0, Some(24.0)), 15.0);
     }
 }

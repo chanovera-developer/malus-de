@@ -356,7 +356,8 @@ fn show_menu(item: SniItem, anchor: Button) {
                         &popover,
                     );
                 }
-                popover.set_child(Some(&menu_box));
+                malus_de_ui::popover::set_content(&popover, &menu_box);
+                popover.set_offset(0, 4);
                 popover.connect_closed(|p| {
                     let p = p.clone();
                     glib::idle_add_local_once(move || p.unparent());

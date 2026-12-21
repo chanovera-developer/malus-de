@@ -194,7 +194,10 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 - [x] `link`: no tiene interfaz GTK (es el servicio de AirDrop y LocalSend).
 - [ ] `top-bar`:
   - [x] Su trazado squircle (`system_menu::squircle_path`) pasa a `shape::squircle`. «Más información…» de «Acerca de este equipo» pasa a `button::pill` (antes, `border-radius: 6px`). Se borra la regla muerta `link-btn`.
-  - [ ] Menús de la barra en el globo del crate: el compositor recorta los menús de la barra con un radio fijo (20 px, 32 en los paneles de la bandeja, `topbar_popup_corner_radius`) y no atiende al aviso `PopupArrow`, que solo usa en los menús de ventanas. Antes hay que llevar ese aviso a los menús de la barra en el compositor; si no, el desenfoque y el dibujo del globo no coincidirían. Mientras, la fila de menú conserva su radio de 14 px, concéntrico con el de 20.
+  - [x] Menús de la barra (Malus, aplicación, bandeja de apps, Branches y el clic derecho de la barra, con sus submenús): menú de cristal del crate con `popover::set_content`, y filas con `button::style_menu_row` (nuevo en el crate: fila de menú con el contenido a todo el ancho, que usan también `menu_row` y `check_row`). La barra borra `attach_squircle_menu_hover` y el fondo CSS de `malus-popover-menu`.
+    - El compositor atiende ahora el aviso `PopupArrow` también en los popups de las capas: los menús de la barra se desenfocan, sombrean y recortan con el radio que anuncia el menú (`topbar_popup_radius`), y sin aviso, con el fijo de antes. Con aviso no pinta su reflejo, que ya dibuja el crate.
+    - El emparejamiento (`sync_popup_arrow_shapes`) pasa a antes de tomar el mapa de capas de la salida: recorre ahora también las capas, y tomarlo dos veces bloquearía el compositor. Así la forma vale ya en el primer fotograma del menú.
+    - Los paneles de la bandeja (Sonido, Wi-Fi, Bluetooth, Batería…) siguen con su fondo CSS y el radio fijo de 32 px.
   - [ ] Botones de la barra y reloj: `border-radius: 12px` con 24 px de alto, que es una cápsula; falta decidir si pasan a fondo squircle dibujado y verlo en pantalla.
   - Quedan fuera las 35 reglas `cc-*` y los dibujos de `cc_dnd` y del editor: son del Centro de Control.
   - Las reglas `modelbutton` solo alcanzan los menús internos de GTK (el clic derecho de un campo): la barra no tiene menús `gio`.

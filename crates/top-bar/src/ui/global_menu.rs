@@ -669,7 +669,9 @@ pub fn create_global_menu_widget(dbus_menu_service: Arc<DbusMenuService>) -> Glo
         .margin_end(0)
         .build();
 
-    popover.set_child(Some(&content));
+    malus_de_ui::popover::set_content(&popover, &content);
+
+    popover.set_offset(0, 4);
     app_title_btn.set_popover(Some(&popover));
 
     container.append(&app_title_btn);
@@ -962,7 +964,9 @@ fn render_dbus_categories(
             });
         });
 
-        popover.set_child(Some(&menu_box));
+        malus_de_ui::popover::set_content(&popover, &menu_box);
+
+        popover.set_offset(0, 4);
         menu_btn.set_popover(Some(&popover));
         handles.menus_container.append(&menu_btn);
     }
@@ -1023,7 +1027,7 @@ pub(crate) fn append_dbus_menu_item(
         row.append(&chevron);
 
         row_btn.set_child(Some(&row));
-        crate::ui::system_menu::attach_squircle_menu_hover(&row_btn);
+        malus_de_ui::button::style_menu_row(&row_btn, 10, 4);
 
         let sub_popover = Popover::builder()
             .css_classes(["malus-popover-menu"])
@@ -1056,7 +1060,9 @@ pub(crate) fn append_dbus_menu_item(
             append_dbus_menu_item(&sub_box, child, service, path, parent_popover);
         }
 
-        sub_popover.set_child(Some(&sub_box));
+        malus_de_ui::popover::set_content(&sub_popover, &sub_box);
+
+        sub_popover.set_offset(0, 0);
 
         let sp_clone = sub_popover.clone();
         let srv = service.to_string();
@@ -1298,7 +1304,9 @@ fn render_static_categories(handles: &GlobalMenuHandles, categories: &[MenuCateg
             menu_box.append(&btn);
         }
 
-        popover.set_child(Some(&menu_box));
+        malus_de_ui::popover::set_content(&popover, &menu_box);
+
+        popover.set_offset(0, 4);
         menu_btn.set_popover(Some(&popover));
         handles.menus_container.append(&menu_btn);
     }
@@ -1334,7 +1342,7 @@ pub fn create_menu_row(label_text: &str, shortcut: Option<&str>) -> Button {
     }
 
     btn.set_child(Some(&row));
-    crate::ui::system_menu::attach_squircle_menu_hover(&btn);
+    malus_de_ui::button::style_menu_row(&btn, 10, 4);
     btn
 }
 

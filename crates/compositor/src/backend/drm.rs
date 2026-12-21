@@ -4009,6 +4009,10 @@ pub fn run_drm() -> Result<()> {
 
                 // Preparar animaciones Genie activas que intersecten este monitor
                 let now = Instant::now();
+                // Antes de tomar el mapa de capas de la salida: empareja también los popups de
+                // las capas (menús de la barra), y volver a tomarlo con él en mano lo bloquearía.
+                // Así, además, la forma anunciada vale ya en el primer fotograma del menú.
+                state.sync_popup_arrow_shapes(now);
                 let active_genies: Vec<crate::state::GenieAnimation> = state
                     .active_animations
                     .iter()
@@ -4264,7 +4268,12 @@ pub fn run_drm() -> Result<()> {
                                         layer_loc + popup_offset.to_physical_precise_round(scale),
                                         popup_geometry.size.to_physical_precise_round(scale),
                                     );
-                                    topbar_popups.push((elems, popup_rect));
+                                    // Radio anunciado por el menú de cristal de malus-de-ui, si lo hay.
+                                    let announced_r = state
+                                        .popup_arrow_shapes
+                                        .get(popup.wl_surface())
+                                        .map(|shape| shape.radius);
+                                    topbar_popups.push((elems, popup_rect, announced_r));
                                 }
                             } else if crate::state::is_dock_namespace(&surface.namespace()) {
                                 if !has_fullscreen_window {
@@ -4328,7 +4337,6 @@ pub fn run_drm() -> Result<()> {
 
                 let is_dark_theme = crate::state::is_dark_color_scheme();
                 state.sync_quicklook_zooms(now);
-                state.sync_popup_arrow_shapes(now);
                 let mut window_render_data = Vec::new();
                 for window in state.space.elements() {
                     if let Some(loc) = state.space.element_location(window) {
@@ -4933,9 +4941,13 @@ pub fn run_drm() -> Result<()> {
                     let popup_corner_radius =
                         (super::POPUP_MENU_CORNER_RADIUS_LOGICAL * scale) as f32;
                     let mut live_popup_keys = std::collections::HashSet::new();
-                    for (popups, popup_rect) in topbar_popups.iter().rev() {
-                        let topbar_popup_r =
-                            super::topbar_popup_corner_radius(*popup_rect, out_surface.size, scale);
+                    for (popups, popup_rect, announced_r) in topbar_popups.iter().rev() {
+                        let topbar_popup_r = super::topbar_popup_radius(
+                            *popup_rect,
+                            out_surface.size,
+                            scale,
+                            *announced_r,
+                        );
                         let popup_key = popups
                             .first()
                             .map(|elem| elem.id().clone())
@@ -6122,7 +6134,7 @@ pub fn run_drm() -> Result<()> {
                 }
 
                 // Expansión de daño de popups (Top Bar menus, Control Center, Calendario)
-                for (_, popup_rect) in &topbar_popups {
+                for (_, popup_rect, _) in &topbar_popups {
                     let pad = (32.0 * scale).round() as i32;
                     this_frame_extra_damage.push(Rectangle::new(
                         (popup_rect.loc.x - pad, popup_rect.loc.y - pad).into(),
@@ -8183,14 +8195,15 @@ pub fn run_drm() -> Result<()> {
                                 .dock_stack_popup_opened_at
                                 .retain(|k, _| live_dock_stack_keys.contains(k));
 
-                            for (popup_elems, popup_rect) in &topbar_popups {
+                            for (popup_elems, popup_rect, announced_r) in &topbar_popups {
                                 if !damage.iter().any(|d| d.overlaps(*popup_rect)) {
                                     continue;
                                 }
-                                let topbar_popup_r = super::topbar_popup_corner_radius(
+                                let topbar_popup_r = super::topbar_popup_radius(
                                     *popup_rect,
                                     out_surface.size,
                                     scale,
+                                    *announced_r,
                                 );
                                 let topbar_popup_r_i32 = topbar_popup_r.round() as i32;
                                 if let Some(mut blur) =
@@ -8245,8 +8258,12 @@ pub fn run_drm() -> Result<()> {
                                     );
                                     frame.clear_tex_program_override();
                                 }
-                                if let Some(mut blur) =
-                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                // El menú de cristal de malus-de-ui (radio anunciado) dibuja su
+                                // propio reflejo: aquí saldría doble.
+                                if let Some(mut blur) = blur_pipeline
+                                    .as_ref()
+                                    .filter(|_| announced_r.is_none())
+                                    .and_then(|b| b.lock().ok())
                                 {
                                     let _ = frame.with_context(|gl| {
                                         blur.render_glass_highlight(

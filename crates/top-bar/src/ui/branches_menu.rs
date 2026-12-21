@@ -326,7 +326,7 @@ fn create_check_menu_item_dynamic(
     }
 
     btn.set_child(Some(&row));
-    crate::ui::system_menu::attach_squircle_menu_hover(&btn);
+    malus_de_ui::button::style_menu_row(&btn, 10, 4);
     (btn, check)
 }
 
@@ -358,7 +358,8 @@ fn attach_cascading_submenu(
     sub_pop.set_offset(4, 0);
     sub_pop.set_vexpand(false);
     sub_pop.set_valign(Align::Start);
-    sub_pop.set_child(Some(submenu_content));
+    malus_de_ui::popover::set_content(&sub_pop, submenu_content);
+    sub_pop.set_offset(4, 0);
     sub_pop.set_parent(menu_vbox);
     crate::ui::theme::register_popover(&sub_pop);
 
@@ -1157,7 +1158,9 @@ fn create_category_menu_button(title: &str, width_request: i32) -> (MenuButton, 
         .margin_bottom(2)
         .build();
 
-    popover.set_child(Some(&menu_box));
+    malus_de_ui::popover::set_content(&popover, &menu_box);
+
+    popover.set_offset(0, 4);
     popover.connect_show(|_| {
         sync_bar_visibility_from_config();
         request_live_branches_state_sync();

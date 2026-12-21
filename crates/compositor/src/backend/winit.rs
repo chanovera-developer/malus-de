@@ -1250,7 +1250,11 @@ pub fn run_winit() -> Result<()> {
                                         layer_loc + popup_offset.to_physical_precise_round(1.0),
                                         popup_geometry.size.to_physical_precise_round(1.0),
                                     );
-                                    topbar_popups.push((elems, popup_rect));
+                                    let announced_r = state
+                                        .popup_arrow_shapes
+                                        .get(popup.wl_surface())
+                                        .map(|shape| shape.radius);
+                                    topbar_popups.push((elems, popup_rect, announced_r));
                                 }
                             } else if crate::state::is_dock_namespace(&surface.namespace()) {
                                 if !has_fullscreen_window {
@@ -2963,9 +2967,9 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        for (popup_elems, popup_rect) in &topbar_popups {
+                        for (popup_elems, popup_rect, announced_r) in &topbar_popups {
                             let topbar_popup_r =
-                                super::topbar_popup_corner_radius(*popup_rect, size, 1.0);
+                                super::topbar_popup_radius(*popup_rect, size, 1.0, *announced_r);
                             let topbar_popup_r_i32 = topbar_popup_r.round() as i32;
                             if let Some(blur) = blur_pipeline.as_mut() {
                                 let _ = frame.with_context(|gl| {
@@ -3010,7 +3014,8 @@ pub fn run_winit() -> Result<()> {
                                 );
                                 frame.clear_tex_program_override();
                             }
-                            if let Some(blur) = blur_pipeline.as_mut() {
+                            // El menú de cristal de malus-de-ui dibuja su propio reflejo.
+                            if let Some(blur) = blur_pipeline.as_mut().filter(|_| announced_r.is_none()) {
                                 let _ = frame.with_context(|gl| {
                                     blur.render_glass_highlight(
                                         gl,

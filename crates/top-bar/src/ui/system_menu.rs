@@ -534,7 +534,8 @@ pub fn create_system_menu() -> MenuButton {
         let limit = malus_de_common::config::MenuBarConfig::load().recent_items_count;
         recent_btn_c.set_visible(limit > 0);
     });
-    popover.set_child(Some(&content_box));
+    malus_de_ui::popover::set_content(&popover, &content_box);
+    popover.set_offset(0, 4);
     crate::ui::theme::register_popover(&popover);
     menu_btn.set_popover(Some(&popover));
 
@@ -605,68 +606,8 @@ fn create_menu_item(
     }
 
     btn.set_child(Some(&row));
-    attach_squircle_menu_hover(&btn);
+    malus_de_ui::button::style_menu_row(&btn, 10, 4);
     (btn, label)
-}
-
-/// Envuelve el contenido de un botón de menú en un Overlay con un squircle Cairo del color de acento.
-pub fn attach_squircle_menu_hover(btn: &Button) {
-    let Some(inner) = btn.child() else {
-        return;
-    };
-    btn.add_css_class("malus-squircle-menu-item");
-    btn.set_child(gtk4::Widget::NONE);
-    inner.set_margin_top(4);
-    inner.set_margin_bottom(4);
-    inner.set_margin_start(10);
-    inner.set_margin_end(10);
-
-    let bg = gtk4::DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(true);
-
-    let btn_weak = btn.downgrade();
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let Some(b) = btn_weak.upgrade() else {
-            return;
-        };
-        let flags = b.state_flags();
-        if flags.contains(gtk4::StateFlags::INSENSITIVE) {
-            return;
-        }
-        let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
-        let active = flags.contains(gtk4::StateFlags::ACTIVE);
-        if !hovered && !active {
-            return;
-        }
-        let _ = cr.save();
-        malus_de_ui::shape::squircle(cr, 0.0, 0.0, width, height, 14.0);
-        let (red, green, blue) = malus_de_common::config::load_accent_color();
-        if active {
-            cr.set_source_rgba(red * 0.78, green * 0.78, blue * 0.78, 0.86);
-        } else {
-            cr.set_source_rgba(red, green, blue, 0.74);
-        }
-        let _ = cr.fill();
-        let _ = cr.restore();
-    });
-
-    let bg_state = bg.clone();
-    btn.connect_state_flags_changed(move |_, _| {
-        bg_state.queue_draw();
-    });
-
-    let overlay = gtk4::Overlay::builder().hexpand(true).build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(&inner);
-    overlay.set_measure_overlay(&inner, true);
-    btn.set_child(Some(&overlay));
 }
 
 /// Radio squircle (n=4.2) para filas interactivas de los paneles de la bandeja y Centro de Control.
