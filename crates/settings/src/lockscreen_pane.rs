@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const LOCKSCREEN_PANEL_ID: &str = "lockscreen";
 
@@ -614,7 +614,7 @@ pub fn create_lockscreen_pane(
 
     let (a11y_wrap, a11y_btn) =
         button::pill(t("settings_lockscreen.a11y_options_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_lockscreen.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_lockscreen.help_tooltip"));
 
     let help_popover = gtk4::Popover::builder()
         .has_arrow(true)

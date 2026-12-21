@@ -20,7 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::general_pane::make_pending_badge;
 use crate::squircle_path;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 fn color_profile_options() -> [&'static str; 4] {
     [
@@ -2090,7 +2090,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
 
     let (adv_wrap, adv_btn) = button::pill(t("settings_displays.advanced_btn"), surface::Pill::Soft);
     let (ns_wrap, ns_btn) = button::pill(t("settings_displays.night_shift_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_displays.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_displays.help_tooltip"));
     let help_pop = Popover::new();
     help_pop.set_child(Some(
         &Label::builder()

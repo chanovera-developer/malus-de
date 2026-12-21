@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{detail_kv_row, make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{detail_kv_row, WIFI_CARD_SQUIRCLE_RADIUS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LowPowerSchedule {
@@ -409,7 +409,7 @@ pub fn create_battery_pane(
     let (options_wrap, options_btn) = button::pill(t("settings_battery.options_btn"), surface::Pill::Soft);
     footer.append(&options_wrap);
 
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_battery.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_battery.help_tooltip"));
     help_btn.set_popover(Some(&build_battery_help_popover()));
     footer.append(&help_wrap);
     pane.append(&footer);

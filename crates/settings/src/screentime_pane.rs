@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const SCREENTIME_PANEL_ID: &str = "screentime";
 pub const SCREENTIME_APPS_SUBPANEL_ID: &str = "screentime-apps";
@@ -325,7 +325,7 @@ fn make_help_footer(tooltip: &str) -> GtkBox {
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, _) = make_help_circle_button(tooltip);
+    let (help_wrap, _) = button::help(tooltip);
     footer.append(&help_wrap);
     footer
 }
@@ -1288,7 +1288,7 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
         .build();
     let (new_sched_wrap, new_sched_btn) = button::pill(t("settings_screentime.add_schedule_btn"), surface::Pill::Soft);
     new_sched_btn.set_sensitive(false);
-    let (help_wrap, _) = make_help_circle_button(t("settings_screentime.schedule_help_tooltip"));
+    let (help_wrap, _) = button::help(t("settings_screentime.schedule_help_tooltip"));
     footer.append(&new_sched_wrap);
     footer.append(&help_wrap);
     pane.append(&footer);

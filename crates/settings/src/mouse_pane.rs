@@ -13,7 +13,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const MOUSE_PANEL_ID: &str = "mouse";
 
@@ -823,7 +823,7 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
 
     let (adv_wrap, adv_btn) = button::pill(t("settings_mouse.advanced_btn"), surface::Pill::Soft);
     let (bt_wrap, bt_btn) = button::pill(t("settings_mouse.setup_bt_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_mouse.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_mouse.help_tooltip"));
     let help_pop = Popover::new();
     let help_lbl = Label::builder()
         .label(

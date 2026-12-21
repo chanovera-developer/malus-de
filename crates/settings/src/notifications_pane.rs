@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const NOTIFICATIONS_PANEL_ID: &str = "notifications";
 pub const NOTIFICATIONS_APP_SUBPANEL_ID: &str = "notifications-app";
@@ -744,7 +744,7 @@ fn build_notifications_main_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, _) = make_help_circle_button(t("settings_notifications.help_tooltip"));
+    let (help_wrap, _) = button::help(t("settings_notifications.help_tooltip"));
     footer.append(&help_wrap);
     pane.append(&footer);
 

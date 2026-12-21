@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: el `?` y el `••• ⌄`
+
+Los dos últimos controles propios de Ajustes pasan a `malus_de_ui::button` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 3).
+
+### Cambios Clave
+- **`button::help(ayuda)`:** el `?` de 22 px que abre el globo de ayuda de cada panel.
+- **`button::menu_pill(icono, ayuda)`:** la cápsula gris con icono y `⌄` (`••• ⌄` de Red, `+ ⌄` de VPN y de la barra de Ajustes).
+- **CSS en el crate:** sus reglas pasan a la hoja del crate, sin `border-radius` (el `?` llevaba `999px`). Ajustes borra `make_help_circle_button`, `build_squircle_chevron_menu_button` y las reglas `wifi-help-btn` y `net-more-pill-btn`. La «i» de Canopy usa la clase `mui-help`.
+- **Galería:**
+  - Inicia libadwaita, como las apps. Sin él, colores del tema como `window_fg_color` no eran los de las apps, y la cápsula salía con el texto casi blanco en claro. El modo oscuro pasa por `adw::StyleManager`.
+  - Sus `MenuButton` llevan popover: sin él, GTK los desactiva y salían atenuados.
+- **Comprobado** en las capturas de la galería, en claro y en oscuro: pasan las pruebas de Ajustes y del crate, y Ajustes arranca sin avisos.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: las tablas del modal de Detalles
 
 Las tarjetas con filas «título … control» y «clave … valor» de Ajustes pasan a `malus_de_ui::list` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 3).

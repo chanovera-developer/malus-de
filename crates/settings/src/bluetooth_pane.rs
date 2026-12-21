@@ -1,5 +1,5 @@
 use malus_de_ui::{badge, button, list, popover, surface};
-use crate::wifi_pane::{detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{detail_kv_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 use malus_de_common::i18n::{t, tf};
 use gtk4::prelude::*;
 use gtk4::{
@@ -185,7 +185,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .vexpand(false)
         .margin_top(2)
         .build();
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_bluetooth.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_bluetooth.help_tooltip"));
     help_row.append(&help_wrap);
     my_section_box.append(&help_row);
 

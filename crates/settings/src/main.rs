@@ -2560,12 +2560,12 @@ mod tests {
             assert_eq!(fw_badge.width_request(), 34);
             assert_eq!(fw_badge.height_request(), 34);
 
-            let (help_wrap, _) = wifi_pane::make_help_circle_button("Ayuda");
+            let (help_wrap, _) = button::help("Ayuda");
             assert_eq!(help_wrap.width_request(), 22);
             assert_eq!(help_wrap.height_request(), 22);
 
             let (pill_wrap, pill_btn) =
-                wifi_pane::build_squircle_chevron_menu_button("list-add-symbolic", "Añadir");
+                button::menu_pill("list-add-symbolic", "Añadir");
             assert_eq!(pill_btn.height_request(), 22);
             let (pill_min_w, pill_nat_w, _, _) = pill_wrap.measure(Orientation::Horizontal, -1);
             let (pill_min_h, pill_nat_h, _, _) = pill_wrap.measure(Orientation::Vertical, -1);

@@ -37,6 +37,13 @@ fn main() -> glib::ExitCode {
         builder = builder.application_id(APP_ID);
     }
     let app = builder.build();
+    // Como las apps de Malus: libadwaita define los colores del tema (`window_fg_color`…) que
+    // usan las hojas del crate.
+    app.connect_startup(|_| {
+        if let Err(err) = libadwaita::init() {
+            eprintln!("No se pudo iniciar libadwaita: {err}");
+        }
+    });
     app.connect_activate(move |app| {
         let (window, page) = build(app);
         if let Some(dir) = shots.clone() {
@@ -46,29 +53,15 @@ fn main() -> glib::ExitCode {
     app.run_with_args(&args)
 }
 
-/// Pone la galería en claro o en oscuro (Malus usa Adwaita con `prefer-dark`).
+/// Pone la galería en claro o en oscuro, con libadwaita como las apps de Malus.
 fn set_dark(dark: bool) {
-    let Some(settings) = gtk4::Settings::default() else { return };
-    // GTK 4.20 cambió `prefer-dark` por `gtk-interface-color-scheme`; se usa si existe.
-    let scheme = settings
-        .find_property("gtk-interface-color-scheme")
-        .and_then(|p| glib::EnumClass::with_type(p.value_type()))
-        .and_then(|c| c.to_value_by_nick(if dark { "dark" } else { "light" }));
-    if let Some(value) = scheme {
-        settings.set_property_from_value("gtk-interface-color-scheme", &value);
-    } else {
-        settings.set_gtk_application_prefer_dark_theme(dark);
-    }
+    let scheme = if dark { libadwaita::ColorScheme::ForceDark } else { libadwaita::ColorScheme::ForceLight };
+    libadwaita::StyleManager::default().set_color_scheme(scheme);
 }
 
 /// Si la galería está en oscuro.
 fn is_dark() -> bool {
-    let Some(settings) = gtk4::Settings::default() else { return false };
-    if settings.find_property("gtk-interface-color-scheme").is_some() {
-        let v = settings.property_value("gtk-interface-color-scheme");
-        return glib::EnumValue::from_value(&v).is_some_and(|(_, e)| e.nick() == "dark");
-    }
-    settings.is_gtk_application_prefer_dark_theme()
+    libadwaita::StyleManager::default().is_dark()
 }
 
 /// Captura `page` entera (también lo que queda fuera del desplazamiento) en claro y en oscuro,
@@ -249,7 +242,23 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     off_btn.set_sensitive(false);
     let more_menu = gtk4::MenuButton::builder().icon_name("view-more-symbolic").has_frame(false).height_request(22).build();
     let more = surface::pill(&more_menu, Pill::Soft);
-    let help = surface::round(&gtk4::Button::builder().label("?").has_frame(false).build(), 22, Round::Solid);
+    // Sin popover, GTK desactiva un MenuButton: cada uno lleva el suyo.
+    let menu_of = |rows: &[&str]| {
+        let b = malus_de_ui::bubble::Bubble::menu();
+        for r in rows {
+            b.body.append(&button::menu_row(r));
+        }
+        b.popover
+    };
+    let (help, help_btn) = button::help("Ayuda");
+    let help_bubble = malus_de_ui::bubble::Bubble::menu();
+    help_bubble.body.append(&Label::builder().label("Texto de ayuda del panel.").margin_top(8).margin_bottom(8).margin_start(12).margin_end(12).build());
+    help_btn.set_popover(Some(&help_bubble.popover));
+    let (more_pill, more_pill_btn) = button::menu_pill("view-more-symbolic", "Acciones");
+    more_pill_btn.set_popover(Some(&menu_of(&["Desactivar servicio", "Cambiar nombre…"])));
+    let (add_pill, add_pill_btn) = button::menu_pill("list-add-symbolic", "Añadir");
+    add_pill_btn.set_popover(Some(&menu_of(&["Añadir configuración VPN…"])));
+    more_menu.set_popover(Some(&menu_of(&["Opción"])));
     let dots = surface::round(&gtk4::Button::builder().icon_name("view-more-horizontal-symbolic").has_frame(false).build(), 22, Round::Outline);
     let reload = surface::round(&gtk4::Button::builder().icon_name("view-refresh-symbolic").has_frame(false).build(), 26, Round::Subtle);
     col.append(&row(&[
@@ -260,6 +269,8 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
         off_pill.upcast_ref(),
         more.upcast_ref(),
         help.upcast_ref(),
+        more_pill.upcast_ref(),
+        add_pill.upcast_ref(),
         dots.upcast_ref(),
         reload.upcast_ref(),
     ]));

@@ -12,7 +12,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const PRINTERS_PANEL_ID: &str = "printers";
 
@@ -1303,7 +1303,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
 
     let (add_wrap, add_btn) =
         button::pill(t("settings_printers.add_printer_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_printers.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_printers.help_tooltip"));
     let help_pop = Popover::new();
     let help_lbl = Label::builder()
         .label(

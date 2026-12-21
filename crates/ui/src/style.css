@@ -98,3 +98,67 @@ box.mui-scrim { background-color: rgba(0, 0, 0, 0.22); }
 
 /* Glifo de una insignia (badge::badge), blanco sobre el color. */
 image.mui-badge-glyph { color: #ffffff; }
+
+/* Botón de ayuda «?» (button::help): sin fondo de CSS, lo dibuja surface::round. También para
+   un botón normal con la clase (la «i» de Canopy). */
+menubutton.mui-help,
+menubutton.mui-help > button,
+button.mui-help,
+button.mui-help:hover,
+button.mui-help:active,
+menubutton.mui-help > button:hover,
+menubutton.mui-help > button:active,
+menubutton.mui-help > button:checked {
+    background: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 0;
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+}
+menubutton.mui-help > button {
+    min-width: 22px;
+    min-height: 22px;
+}
+
+/* Botón de menú en cápsula (button::menu_pill): la cápsula la dibuja surface::pill. */
+menubutton.mui-menu-pill {
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    min-height: 22px;
+}
+menubutton.mui-menu-pill > button,
+menubutton.mui-menu-pill > button:hover,
+menubutton.mui-menu-pill > button:active,
+menubutton.mui-menu-pill > button:checked {
+    background: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 0 7px;
+    margin: 0;
+    min-width: 0;
+    min-height: 22px;
+}
+
+/* Sin la flecha propia de GTK ni huecos en los dos. */
+menubutton.mui-help arrow,
+menubutton.mui-menu-pill arrow {
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+}
+menubutton.mui-help > button > box,
+menubutton.mui-menu-pill > button > box {
+    border-spacing: 0;
+    padding: 0;
+    margin: 0;
+}

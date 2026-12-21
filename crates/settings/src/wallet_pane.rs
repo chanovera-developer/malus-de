@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const WALLET_PANEL_ID: &str = "wallet";
 
@@ -738,7 +738,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         .build();
     let (privacy_wrap, privacy_btn) =
         button::pill(t("settings_wallet.privacy_link_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_wallet.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_wallet.help_tooltip"));
 
     let help_popover = Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()

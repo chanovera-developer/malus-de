@@ -13,7 +13,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const ACCOUNTS_PANEL_ID: &str = "accounts";
 
@@ -597,7 +597,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
 
     let (add_wrap, add_btn) = button::pill(t("settings_accounts.add_account_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_accounts.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_accounts.help_tooltip"));
 
     let help_popover = Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()

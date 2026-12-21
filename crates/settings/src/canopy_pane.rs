@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const CANOPY_PANEL_ID: &str = "canopy";
 pub const CANOPY_PANEL_TITLE: &str = "Canopy";
@@ -368,7 +368,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     let (priv_wrap, priv_btn) = button::pill(t("settings_canopy.search_privacy_btn"), surface::Pill::Soft);
     priv_btn.set_tooltip_text(Some(t("settings_canopy.pending_tooltip")));
     priv_btn.set_sensitive(false);
-    let (help_wrap, _) = make_help_circle_button(t("settings_canopy.help_tooltip"));
+    let (help_wrap, _) = button::help(t("settings_canopy.help_tooltip"));
     footer.append(&priv_wrap);
     footer.append(&help_wrap);
     pane.append(&footer);
@@ -541,7 +541,7 @@ fn make_files_info_button() -> gtk4::Overlay {
         .label("i")
         .has_frame(false)
         .tooltip_text(t("settings_canopy.files_info_tooltip"))
-        .css_classes(["wifi-help-btn"])
+        .css_classes(["mui-help"])
         .width_request(20)
         .height_request(20)
         .valign(Align::Center)

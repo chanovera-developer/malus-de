@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{detail_kv_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VpnProtocolKind {
@@ -130,10 +130,10 @@ pub fn create_vpn_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, Rc
     footer.prepend(&GtkBox::builder().hexpand(true).build());
 
     let (add_wrap, add_menu_btn) =
-        build_squircle_chevron_menu_button("list-add-symbolic", t("settings_vpn.add_vpn_tooltip"));
+        button::menu_pill("list-add-symbolic", t("settings_vpn.add_vpn_tooltip"));
     footer.append(&add_wrap);
 
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_vpn.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_vpn.help_tooltip"));
     let help_pop = build_vpn_help_popover();
     help_btn.set_popover(Some(&help_pop));
     footer.append(&help_wrap);

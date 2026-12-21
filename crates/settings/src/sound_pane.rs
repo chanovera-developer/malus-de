@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const SOUND_PANEL_ID: &str = "sound";
 
@@ -1635,7 +1635,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_sound.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_sound.help_tooltip"));
     let help_pop = Popover::builder()
         .autohide(true)
         .child(

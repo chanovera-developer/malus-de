@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const FOCUS_PANEL_ID: &str = "focus";
 pub const FOCUS_DETAIL_SUBPANEL_ID: &str = "focus-detail";
@@ -304,7 +304,7 @@ fn build_focus_main_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, _) = make_help_circle_button(t("settings_focus.help_tooltip"));
+    let (help_wrap, _) = button::help(t("settings_focus.help_tooltip"));
     footer.append(&help_wrap);
     pane.append(&footer);
 

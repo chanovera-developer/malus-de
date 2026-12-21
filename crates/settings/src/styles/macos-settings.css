@@ -1065,39 +1065,6 @@ menubutton.wifi-more-btn > button {
     color: alpha(@window_fg_color, 0.72);
 }
 
-.wifi-help-btn,
-menubutton.wifi-help-btn > button {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    border-radius: 999px;
-    min-width: 22px;
-    min-height: 22px;
-    padding: 0px;
-    margin: 0px;
-    font-size: 12px;
-    font-weight: 600;
-    color: @window_fg_color;
-}
-
-.wifi-help-btn label {
-    color: @window_fg_color;
-}
-
-menubutton.wifi-help-btn arrow {
-    min-width: 0px;
-    min-height: 0px;
-    margin: 0px;
-    padding: 0px;
-    opacity: 0;
-}
-
-menubutton.wifi-help-btn > button > box {
-    border-spacing: 0px;
-    padding: 0px;
-    margin: 0px;
-}
-
 /* Toggle estilo macOS Tahoe (píldora 2:1 con perilla blanca ancha) */
 switch.macos-switch {
     min-width: 36px;
@@ -1278,42 +1245,6 @@ label.bt-inline-desc link:hover {
 
 .net-warn-icon {
     color: #e6a100;
-}
-
-menubutton.net-more-pill-btn {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    padding: 0px;
-    margin: 0px;
-    min-width: 0px;
-    min-height: 22px;
-}
-
-menubutton.net-more-pill-btn > button {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    border-radius: 0px;
-    padding: 0px 7px;
-    margin: 0px;
-    min-width: 0px;
-    min-height: 22px;
-    color: @window_fg_color;
-}
-
-menubutton.net-more-pill-btn > button > box {
-    border-spacing: 0px;
-    padding: 0px;
-    margin: 0px;
-}
-
-menubutton.net-more-pill-btn arrow {
-    min-width: 0px;
-    min-height: 0px;
-    margin: 0px;
-    padding: 0px;
-    opacity: 0;
 }
 
 .fw-apps-frame {

@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const BIOMETRICS_PANEL_ID: &str = "biometrics";
 
@@ -675,7 +675,7 @@ pub fn create_biometrics_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_biometrics.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_biometrics.help_tooltip"));
     let help_popover = Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()
         .orientation(Orientation::Vertical)

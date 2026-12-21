@@ -17,7 +17,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const ACCENT_COLORS: [(&str, (f64, f64, f64)); 9] = [
     ("Multicolor", (0.04, 0.52, 1.0)),
@@ -1143,7 +1143,7 @@ fn build_appearance_main_pane(
         button::pill(t("settings_appearance.more_accessibility_btn"), surface::Pill::Soft);
     let nav_a11y = navigate.clone();
     a11y_btn.connect_clicked(move |_| nav_a11y("a11y-display"));
-    let (help_wrap, _) = make_help_circle_button(t("settings_appearance.help_tooltip"));
+    let (help_wrap, _) = button::help(t("settings_appearance.help_tooltip"));
     footer.append(&a11y_wrap);
     footer.append(&help_wrap);
     pane.append(&footer);

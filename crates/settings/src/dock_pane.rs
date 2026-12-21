@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 const POSITION_OPTION_KEYS: [&str; 3] = [
     "settings_dock.pos_bottom",
@@ -1613,7 +1613,7 @@ pub fn create_dock_pane(
         button::pill(t("settings_dock.btn_shortcuts"), surface::Pill::Soft);
     let (hot_corners_wrap, hot_corners_btn) =
         button::pill(t("settings_dock.btn_hot_corners"), surface::Pill::Soft);
-    let (help_wrap, _) = make_help_circle_button(t("settings_dock.help_tooltip"));
+    let (help_wrap, _) = button::help(t("settings_dock.help_tooltip"));
     footer.append(&shortcuts_wrap);
     footer.append(&hot_corners_wrap);
     footer.append(&help_wrap);

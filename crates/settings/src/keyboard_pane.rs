@@ -14,7 +14,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 /// Velocidades de repetición (caracteres/segundo) mapeadas al deslizador 0..=7 (0 = Desactivada).
 const REPEAT_RATES: [i32; 8] = [0, 10, 15, 20, 25, 33, 45, 60];
@@ -1365,7 +1365,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     let (setup_wrap, setup_btn) = button::pill(t("settings_keyboard.setup_keyboard_btn"), surface::Pill::Soft);
     setup_btn.set_sensitive(false);
     setup_btn.set_tooltip_text(Some(t("settings_keyboard.setup_keyboard_tooltip")));
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_keyboard.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_keyboard.help_tooltip"));
 
     let help_popover = Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()

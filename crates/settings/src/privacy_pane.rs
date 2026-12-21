@@ -12,7 +12,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const PRIVACY_PANEL_ID: &str = "privacy";
 pub const PRIVACY_LOCATION_SUBPANEL_ID: &str = "privacy-location";
@@ -1538,7 +1538,7 @@ fn build_privacy_main_pane(
         .margin_top(2)
         .build();
     let (adv_wrap, adv_btn) = button::pill(t("settings_privacy.advanced_btn"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_privacy.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_privacy.help_tooltip"));
 
     let help_popover = Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()

@@ -466,7 +466,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .build();
 
     let (advanced_wrap, advanced_btn) = button::pill(t("settings_wifi.advanced_button"), surface::Pill::Soft);
-    let (help_wrap, help_btn) = make_help_circle_button(t("settings_wifi.help_tooltip"));
+    let (help_wrap, help_btn) = button::help(t("settings_wifi.help_tooltip"));
 
     footer_actions.append(&advanced_wrap);
     footer_actions.append(&help_wrap);
@@ -1256,60 +1256,6 @@ fn populate_wifi_list_card(
         row_box.append(&right_icons);
         card.append(&row_box);
     }
-}
-
-/// Botón circular de ayuda `?` centrado (estilo macOS) compartido entre Wi-Fi, Bluetooth, Red y VPN.
-pub(crate) fn make_help_circle_button(tooltip: &str) -> (Overlay, MenuButton) {
-    let help_lbl = Label::builder()
-        .label("?")
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-    let help_btn = MenuButton::builder()
-        .child(&help_lbl)
-        .css_classes(["wifi-help-btn"])
-        .has_frame(false)
-        .always_show_arrow(false)
-        .valign(Align::Center)
-        .tooltip_text(tooltip)
-        .build();
-    let help_wrap = surface::round(&help_btn, 22, surface::Round::Solid);
-    (help_wrap, help_btn)
-}
-
-/// Botón tipo píldora squircle compacta de 22 px con icono + flecha hacia abajo (`••• ⌄`, `+ ⌄`).
-pub(crate) fn build_squircle_chevron_menu_button(
-    icon_name: &str,
-    tooltip: &str,
-) -> (Overlay, MenuButton) {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(2)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-    row.append(&Image::builder().icon_name(icon_name).pixel_size(12).build());
-    row.append(
-        &Image::builder()
-            .icon_name("pan-down-symbolic")
-            .pixel_size(10)
-            .build(),
-    );
-
-    let btn = MenuButton::builder()
-        .child(&row)
-        .has_frame(false)
-        .always_show_arrow(false)
-        .hexpand(false)
-        .vexpand(false)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .height_request(22)
-        .css_classes(["net-more-pill-btn"])
-        .tooltip_text(tooltip)
-        .build();
-
-    (surface::pill(&btn, surface::Pill::Soft), btn)
 }
 
 fn deterministic_private_mac(ssid: &str) -> String {

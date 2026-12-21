@@ -14,7 +14,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const DARK_TOP: (f64, f64, f64) = (0.20, 0.20, 0.22);
 const DARK_BOT: (f64, f64, f64) = (0.10, 0.10, 0.12);
@@ -736,7 +736,7 @@ fn build_a11y_hub_pane(
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (hw, _) = make_help_circle_button(t("settings_accessibility.help_tooltip"));
+    let (hw, _) = button::help(t("settings_accessibility.help_tooltip"));
     footer.append(&hw);
     pane.append(&footer);
 
@@ -855,7 +855,7 @@ fn build_voiceover_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
     util_btn.connect_clicked(|_| {
         let _ = Command::new("orca").arg("-s").spawn();
     });
-    let (hw, _) = make_help_circle_button(t("settings_accessibility.voiceover_help_tooltip"));
+    let (hw, _) = button::help(t("settings_accessibility.voiceover_help_tooltip"));
     actions.append(&tut_w);
     actions.append(&util_w);
     actions.append(&hw);

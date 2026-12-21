@@ -11,7 +11,7 @@ use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 const RECENT_OPTIONS: [(u32, Option<&str>); 7] = [
     (0, Some("settings_menubar.recent_none")),
@@ -868,7 +868,7 @@ pub fn create_menubar_pane(
         .build();
     let (reset_wrap, reset_btn) =
         button::pill(t("settings_menubar.btn_reset_cc"), surface::Pill::Soft);
-    let (help_wrap, _) = make_help_circle_button(t("settings_menubar.help_tooltip"));
+    let (help_wrap, _) = button::help(t("settings_menubar.help_tooltip"));
     footer.append(&reset_wrap);
     footer.append(&help_wrap);
     pane.append(&footer);

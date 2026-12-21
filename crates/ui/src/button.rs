@@ -247,3 +247,39 @@ pub fn menu_row(text: &str) -> Button {
     label.set_halign(Align::Fill);
     b
 }
+
+/// Botón de ayuda `?`: círculo gris de 22 px ([`surface::Round::Solid`]) que abre un globo
+/// (pásale el `Popover` con `set_popover`). Devuelve lo que hay que colocar y el botón.
+pub fn help(tooltip: &str) -> (gtk4::Overlay, MenuButton) {
+    crate::style::ensure();
+    let label = Label::builder().label("?").halign(Align::Center).valign(Align::Center).build();
+    let btn = MenuButton::builder()
+        .child(&label)
+        .css_classes(["mui-help"])
+        .has_frame(false)
+        .always_show_arrow(false)
+        .valign(Align::Center)
+        .tooltip_text(tooltip)
+        .build();
+    (surface::round(&btn, 22, surface::Round::Solid), btn)
+}
+
+/// Botón de menú en cápsula gris de 22 px con un icono y `⌄` (`••• ⌄`, `+ ⌄`), como los de las
+/// listas de Red y VPN. Devuelve lo que hay que colocar y el botón.
+pub fn menu_pill(icon_name: &str, tooltip: &str) -> (gtk4::Overlay, MenuButton) {
+    crate::style::ensure();
+    let row = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(2).halign(Align::Center).valign(Align::Center).build();
+    row.append(&gtk4::Image::builder().icon_name(icon_name).pixel_size(12).build());
+    row.append(&gtk4::Image::builder().icon_name("pan-down-symbolic").pixel_size(10).build());
+    let btn = MenuButton::builder()
+        .child(&row)
+        .css_classes(["mui-menu-pill"])
+        .has_frame(false)
+        .always_show_arrow(false)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .height_request(22)
+        .tooltip_text(tooltip)
+        .build();
+    (surface::pill(&btn, surface::Pill::Soft), btn)
+}

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{detail_kv_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const FIREWALL_BADGE_TOP: (f64, f64, f64) = (0.988, 0.584, 0.129);
 const FIREWALL_BADGE_BOT: (f64, f64, f64) = (0.945, 0.459, 0.039);
@@ -459,10 +459,10 @@ pub fn create_network_panes(
         .build();
 
     let (more_pill_wrap, more_menu_btn) =
-        build_squircle_chevron_menu_button("view-more-symbolic", t("settings_network.service_actions_tooltip"));
+        button::menu_pill("view-more-symbolic", t("settings_network.service_actions_tooltip"));
     bottom_actions.append(&more_pill_wrap);
 
-    let (net_help_wrap, net_help_btn) = make_help_circle_button(t("settings_network.help_tooltip"));
+    let (net_help_wrap, net_help_btn) = button::help(t("settings_network.help_tooltip"));
     let net_help_pop = build_help_popover(
         t("settings_network.help_title"),
         t("settings_network.help_body"),
@@ -588,7 +588,7 @@ pub fn create_network_panes(
     let (fw_opt_wrap, fw_opt_btn) = button::pill(t("settings_network.fw_options_button"), surface::Pill::Soft);
     fw_actions.append(&fw_opt_wrap);
 
-    let (fw_help_wrap, fw_help_btn) = make_help_circle_button(t("settings_network.fw_help_tooltip"));
+    let (fw_help_wrap, fw_help_btn) = button::help(t("settings_network.fw_help_tooltip"));
     let fw_help_pop = build_help_popover(
         t("settings_network.fw_help_title"),
         t("settings_network.fw_help_body"),

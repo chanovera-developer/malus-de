@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const GRAY_TOP: (f64, f64, f64) = (0.612, 0.620, 0.647);
 const GRAY_BOT: (f64, f64, f64) = (0.486, 0.494, 0.522);
@@ -1142,7 +1142,7 @@ fn build_software_update_subpane(
         .halign(Align::End)
         .build();
     let (help_wrap, _) =
-        make_help_circle_button(t("settings_general.update_help_tooltip"));
+        button::help(t("settings_general.update_help_tooltip"));
     help_row.append(&help_wrap);
     pane.append(&help_row);
 
