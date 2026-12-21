@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, bubble, button, surface};
 use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::system_proxy::{
@@ -773,11 +773,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
     });
 
     // Botón "?"
-    let help_popover = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
-    let help_pop_box = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let help_bubble = bubble::Bubble::menu();
     let help_lbl = Label::builder()
         .label(t("settings_wifi.help_body"))
         .wrap(true)
@@ -788,9 +784,8 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .margin_start(12)
         .margin_end(12)
         .build();
-    help_pop_box.append(&help_lbl);
-    help_popover.set_child(Some(&help_pop_box));
-    help_btn.set_popover(Some(&help_popover));
+    help_bubble.body.append(&help_lbl);
+    help_btn.set_popover(Some(&help_bubble.popover));
 
     // Refresco periódico + sincronización instantánea vía D-Bus NetworkManager mientras el panel esté visible
     let timer_source: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
@@ -1146,19 +1141,12 @@ fn populate_wifi_list_card(
                 surface::round(&more_btn, 20, surface::Round::Outline);
             right_icons.append(&more_wrap);
 
-            let popover = Popover::builder()
-                .has_arrow(false)
-                .css_classes(["wifi-macos-popover", "mac-menu"])
-                .build();
-            let menu_box = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(0)
-                .build();
+            // Menú de cristal de malus-de-ui; todas las filas dejan sitio a la ✓.
+            let menu = bubble::Bubble::menu();
+            let popover = menu.popover.clone();
+            let menu_box = menu.body.clone();
 
-            let (auto_wrap, auto_btn) = make_popover_menu_row(
-                if net.autoconnect { Some("✓") } else { None },
-                t("settings_wifi.auto_join"),
-            );
+            let auto_btn = button::check_row(t("settings_wifi.auto_join"), net.autoconnect);
             let pop_c = popover.clone();
             let ssid_c = net.ssid.clone();
             let next_val = !net.autoconnect;
@@ -1167,11 +1155,10 @@ fn populate_wifi_list_card(
                 pop_c.popdown();
                 set_wifi_autoconnect_async(ssid_c.clone(), next_val, rel_c.clone());
             });
-            auto_wrap.add_css_class("wifi-known-menu-item");
-            menu_box.append(&auto_wrap);
-            menu_box.append(&GtkBox::builder().css_classes(["wifi-menu-separator"]).build());
+            menu_box.append(&auto_btn);
+            menu_box.append(&bubble::separator());
 
-            let (copy_pw_wrap, copy_pw_btn) = make_popover_menu_row(None, t("settings_wifi.copy_password"));
+            let copy_pw_btn = button::check_row(t("settings_wifi.copy_password"), false);
             copy_pw_btn.set_sensitive(net.is_secured());
             let pop_c = popover.clone();
             let ssid_c = net.ssid.clone();
@@ -1180,10 +1167,9 @@ fn populate_wifi_list_card(
                 pop_c.popdown();
                 copy_wifi_password_async(ssid_c.clone(), &ban_c);
             });
-            copy_pw_wrap.add_css_class("wifi-known-menu-item");
-            menu_box.append(&copy_pw_wrap);
+            menu_box.append(&copy_pw_btn);
 
-            let (det_wrap, det_item) = make_popover_menu_row(None, t("settings_wifi.network_settings"));
+            let det_item = button::check_row(t("settings_wifi.network_settings"), false);
             let pop_c = popover.clone();
             let win_c = parent_window.clone();
             let snap_c = snapshot.clone();
@@ -1194,11 +1180,10 @@ fn populate_wifi_list_card(
                 pop_c.popdown();
                 show_network_details_dialog(&win_c, &snap_c, Some(&net_c), &ban_c, &rel_c);
             });
-            det_wrap.add_css_class("wifi-known-menu-item");
-            menu_box.append(&det_wrap);
-            menu_box.append(&GtkBox::builder().css_classes(["wifi-menu-separator"]).build());
+            menu_box.append(&det_item);
+            menu_box.append(&bubble::separator());
 
-            let (forget_wrap, forget_item) = make_popover_menu_row(None, t("settings_wifi.forget_network_ellipsis"));
+            let forget_item = button::check_row(t("settings_wifi.forget_network_ellipsis"), false);
             let pop_c = popover.clone();
             let ssid_c = net.ssid.clone();
             let ban_c = banner.clone();
@@ -1207,10 +1192,8 @@ fn populate_wifi_list_card(
                 pop_c.popdown();
                 forget_wifi_async(ssid_c.clone(), &ban_c, &rel_c);
             });
-            forget_wrap.add_css_class("wifi-known-menu-item");
-            menu_box.append(&forget_wrap);
+            menu_box.append(&forget_item);
 
-            popover.set_child(Some(&menu_box));
             more_btn.set_popover(Some(&popover));
         } else {
             let more_btn = Button::builder()
@@ -4915,22 +4898,15 @@ fn show_advanced_dialog(
             .tooltip_text(t("settings_wifi.network_options_tooltip"))
             .build();
         row.append(&surface::round(&more_btn, 18, surface::Round::Outline));
-        let popover = Popover::builder()
-            .has_arrow(false)
-            .css_classes(["wifi-macos-popover", "mac-menu"])
-            .build();
-        let menu_box = GtkBox::builder()
-            .orientation(Orientation::Vertical)
-            .spacing(0)
-            .build();
-        let separator = || GtkBox::builder().css_classes(["wifi-menu-separator"]).build();
+        // Menú de cristal de malus-de-ui; todas las filas dejan sitio a la ✓.
+        let menu = bubble::Bubble::menu();
+        let popover = menu.popover.clone();
+        let menu_box = menu.body.clone();
+        let separator = bubble::separator;
 
         // «Conexión automática»: la ✓ refleja el estado actual del menú.
         let auto_on = Rc::new(Cell::new(net.autoconnect));
-        let (auto_wrap, auto_btn) = make_popover_menu_row(
-            if net.autoconnect { Some("✓") } else { None },
-            t("settings_wifi.auto_join"),
-        );
+        let auto_btn = button::check_row(t("settings_wifi.auto_join"), net.autoconnect);
         {
             let (pop, ssid, rel, on) = (popover.clone(), net.ssid.clone(), trigger_reload.clone(), auto_on.clone());
             let btn = auto_btn.clone();
@@ -4938,22 +4914,14 @@ fn show_advanced_dialog(
                 pop.popdown();
                 let next = !on.get();
                 on.set(next);
-                // La ✓ es la primera etiqueta de la fila.
-                if let Some(check) = btn
-                    .child()
-                    .and_then(|c| c.first_child())
-                    .and_then(|c| c.downcast::<Label>().ok())
-                {
-                    check.set_label(if next { "✓" } else { "" });
-                }
+                button::set_checked(&btn, next);
                 set_wifi_autoconnect_async(ssid.clone(), next, rel.clone());
             });
         }
-        auto_wrap.add_css_class("wifi-known-menu-item");
-        menu_box.append(&auto_wrap);
+        menu_box.append(&auto_btn);
         menu_box.append(&separator());
 
-        let (copy_wrap, copy_btn) = make_popover_menu_row(None, t("settings_wifi.copy_password"));
+        let copy_btn = button::check_row(t("settings_wifi.copy_password"), false);
         {
             let (pop, ssid, ban) = (popover.clone(), net.ssid.clone(), banner.clone());
             copy_btn.connect_clicked(move |_| {
@@ -4961,12 +4929,10 @@ fn show_advanced_dialog(
                 copy_wifi_password_async(ssid.clone(), &ban);
             });
         }
-        copy_wrap.add_css_class("wifi-known-menu-item");
-        menu_box.append(&copy_wrap);
+        menu_box.append(&copy_btn);
         menu_box.append(&separator());
 
-        let (remove_wrap, remove_btn) =
-            make_popover_menu_row(None, t("settings_wifi.adv_remove_from_list"));
+        let remove_btn = button::check_row(t("settings_wifi.adv_remove_from_list"), false);
         {
             let (pop, ssid, ban, rel) =
                 (popover.clone(), net.ssid.clone(), banner.clone(), trigger_reload.clone());
@@ -4978,9 +4944,7 @@ fn show_advanced_dialog(
                 forget_wifi_async(ssid.clone(), &ban, &rel);
             });
         }
-        remove_wrap.add_css_class("wifi-known-menu-item");
-        menu_box.append(&remove_wrap);
-        popover.set_child(Some(&menu_box));
+        menu_box.append(&remove_btn);
         more_btn.set_popover(Some(&popover));
         rows_box.append(&row);
     }

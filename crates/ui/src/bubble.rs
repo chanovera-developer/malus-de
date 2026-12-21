@@ -71,6 +71,19 @@ impl Bubble {
     }
 }
 
+/// Línea de separación entre grupos de filas de un globo o menú.
+pub fn separator() -> gtk4::Separator {
+    crate::style::ensure();
+    gtk4::Separator::builder()
+        .orientation(Orientation::Horizontal)
+        .css_classes(["mui-separator"])
+        .margin_top(5)
+        .margin_bottom(5)
+        .margin_start(8)
+        .margin_end(8)
+        .build()
+}
+
 /// Título de un globo o menú: del tamaño de las filas, seminegrita y atenuado, para que no se confunda con
 /// una opción (como los títulos de sección de los menús de macOS).
 pub fn heading(text: &str) -> gtk4::Label {

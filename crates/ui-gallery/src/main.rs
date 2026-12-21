@@ -74,10 +74,15 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
             img.set_icon_name(Some(if shown { "view-reveal-symbolic" } else { "view-conceal-symbolic" }));
         }
     });
+    // Menú con columna de ✓ (como el «⋯» de una red en Wi-Fi) y separadores.
     let menu_box = gtk4::Box::new(Orientation::Vertical, 0);
-    for text in ["Nombre", "Fecha de creación", "Fecha de modificación"] {
-        menu_box.append(&button::menu_row(text));
+    menu_box.append(&button::check_row("Conexión automática", true));
+    menu_box.append(&malus_de_ui::bubble::separator());
+    for text in ["Copiar contraseña", "Configuración de la red…"] {
+        menu_box.append(&button::check_row(text, false));
     }
+    menu_box.append(&malus_de_ui::bubble::separator());
+    menu_box.append(&button::check_row("Olvidar esta red…", false));
     let pop = gtk4::Popover::builder().child(&menu_box).build();
     popover::style(&pop);
     let menu = gtk4::MenuButton::builder().icon_name("view-sort-descending-symbolic").popover(&pop).build();

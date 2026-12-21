@@ -218,6 +218,27 @@ pub fn pill(text: &str, look: surface::Pill) -> (Overlay, Button) {
     (surface::pill(&b, look), b)
 }
 
+/// Fila de menú con una columna para la `✓` delante del texto, marcada si `checked` (para un
+/// menú con opciones que se activan, como «Conexión automática»). Para cambiar la marca,
+/// [`set_checked`].
+pub fn check_row(text: &str, checked: bool) -> Button {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    row.append(&Label::builder().label(if checked { "✓" } else { "" }).width_request(14).xalign(0.5).build());
+    row.append(&Label::builder().label(text).xalign(0.0).hexpand(true).build());
+    let b = Button::builder().child(&row).has_frame(false).hexpand(true).build();
+    style(&b, Look::MenuRow, 8, 3);
+    row.set_halign(Align::Fill);
+    b
+}
+
+/// Pone o quita la `✓` de una fila de [`check_row`].
+pub fn set_checked(row: &Button, checked: bool) {
+    let check = content(row).and_then(|c| c.first_child()).and_downcast::<Label>();
+    if let Some(check) = check {
+        check.set_label(if checked { "✓" } else { "" });
+    }
+}
+
 /// Fila de menú con texto, alineado a la izquierda, que llena el ancho del menú.
 pub fn menu_row(text: &str) -> Button {
     let label = Label::builder().label(text).xalign(0.0).hexpand(true).build();

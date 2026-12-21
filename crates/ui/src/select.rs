@@ -11,7 +11,7 @@ use crate::glass;
 use crate::popover;
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{gdk, Align, Box as GtkBox, Button, DrawingArea, Image, Label, Orientation, Popover, Separator, StateFlags};
+use gtk4::{gdk, Align, Box as GtkBox, Button, DrawingArea, Image, Label, Orientation, Popover, StateFlags};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -331,16 +331,7 @@ impl Menu {
 
     /// Línea de separación.
     pub fn append_separator(&self) {
-        self.body.append(
-            &Separator::builder()
-                .orientation(Orientation::Horizontal)
-                .css_classes(["mui-separator"])
-                .margin_top(5)
-                .margin_bottom(5)
-                .margin_start(ROW_PAD_X)
-                .margin_end(ROW_PAD_X)
-                .build(),
-        );
+        self.body.append(&bubble::separator());
     }
 
     /// Título de sección («Favoritos»), alineado con el texto de las opciones.
