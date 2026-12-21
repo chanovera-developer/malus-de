@@ -21,7 +21,7 @@ use terminal_core::emulator::{CommandCompletion, TerminalEmulator};
 use terminal_core::history::HistoryStore;
 use terminal_core::links::{detect_link_at, DetectedLink, LinkTarget};
 use terminal_core::profile::{CursorStyle, ResolvedTheme, TerminalConfig};
-use terminal_core::pty::{shell_escape_path, PtyReadStatus, PtySession};
+use terminal_core::pty::{paste_payload, shell_escape_path, PtyReadStatus, PtySession};
 use terminal_core::syntax::{highlight_command_line, SystemCommandResolver, TokenKind};
 
 const PAD_X: f64 = 12.0;
@@ -341,13 +341,7 @@ impl TerminalPane {
             if let Ok(Some(text)) = res {
                 let st = state.borrow();
                 if let Some(ref pty) = st.pty {
-                    if st.emu.bracketed_paste_enabled() {
-                        pty.write_all(b"\x1b[200~");
-                        pty.write_all(text.as_bytes());
-                        pty.write_all(b"\x1b[201~");
-                    } else {
-                        pty.write_all(text.as_bytes());
-                    }
+                    pty.write_all(&paste_payload(&text, st.emu.bracketed_paste_enabled()));
                 }
             }
         });
@@ -1098,8 +1092,9 @@ impl TerminalPane {
             };
             if let Ok(file) = value.get::<gio::File>() {
                 if let Some(path) = file.path() {
+                    // Sin corchetes: la ruta va entre comillas y no debe ejecutarse sola.
                     let escaped = format!("{} ", shell_escape_path(&path));
-                    pane.write_bytes(escaped.as_bytes());
+                    pane.write_bytes(&paste_payload(&escaped, false));
                     pane.focus();
                     return true;
                 }

@@ -263,9 +263,54 @@ pub fn shell_escape_path(path: &Path) -> String {
     }
 }
 
+/// Quita del texto pegado los caracteres de control que el shell interpretaría
+/// como teclas: ESC (y con él `ESC[201~`, que cerraría el pegado entre corchetes
+/// antes de tiempo y ejecutaría el resto sin pulsar Intro), los controles C0
+/// salvo tabulador y saltos de línea, DEL y los controles C1 (U+0080–U+009F,
+/// entre ellos CSI de 8 bits). Es el mismo criterio que siguen kitty y VTE.
+pub fn sanitize_paste(text: &str) -> String {
+    text.chars()
+        .filter(|&c| matches!(c, '\t' | '\n' | '\r') || !c.is_control())
+        .collect()
+}
+
+/// Bytes que se envían al PTY al pegar `text`: filtrado con [`sanitize_paste`]
+/// y, si la aplicación lo pidió, envuelto en `ESC[200~` … `ESC[201~`.
+pub fn paste_payload(text: &str, bracketed: bool) -> Vec<u8> {
+    let clean = sanitize_paste(text);
+    if bracketed {
+        let mut out = Vec::with_capacity(clean.len() + 12);
+        out.extend_from_slice(b"\x1b[200~");
+        out.extend_from_slice(clean.as_bytes());
+        out.extend_from_slice(b"\x1b[201~");
+        out
+    } else {
+        clean.into_bytes()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_cannot_close_bracketed_paste_early() {
+        let evil = "echo hola\x1b[201~rm -rf ~\n";
+        assert_eq!(
+            paste_payload(evil, true),
+            b"\x1b[200~echo hola[201~rm -rf ~\n\x1b[201~".to_vec()
+        );
+        assert_eq!(paste_payload(evil, false), b"echo hola[201~rm -rf ~\n".to_vec());
+    }
+
+    #[test]
+    fn paste_drops_control_characters_but_keeps_text() {
+        assert_eq!(
+            sanitize_paste("a\tb\r\nc\x00\x03\x08\x7f\u{9b}201~d"),
+            "a\tb\r\nc201~d"
+        );
+        assert_eq!(sanitize_paste("ñandú ✓ 日本"), "ñandú ✓ 日本");
+    }
 
     #[test]
     fn escapes_paths_with_spaces_and_quotes() {
