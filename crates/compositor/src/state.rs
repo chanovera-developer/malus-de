@@ -11764,7 +11764,9 @@ impl XdgShellHandler for MalusState {
             return;
         }
 
-        let start_data = pointer.grab_start_data().unwrap();
+        let Some(start_data) = resize_grab_start_data(&pointer) else {
+            return;
+        };
 
         let initial_window_location = self.space.element_location(&window).unwrap_or_default();
         let initial_window_size = window.geometry().size;
@@ -12789,6 +12791,16 @@ pub fn spawn_pending_session_restore_thread(socket_name: String) {
             restored
         );
     });
+}
+
+fn resize_grab_start_data(
+    pointer: &smithay::input::pointer::PointerHandle<MalusState>,
+) -> Option<smithay::input::pointer::GrabStartData<MalusState>> {
+    let Some(start_data) = pointer.grab_start_data() else {
+        tracing::warn!("⚠️ [XdgShell] resize_request ignorado: no hay clic activo de ratón");
+        return None;
+    };
+    Some(start_data)
 }
 
 #[cfg(test)]
@@ -14976,5 +14988,17 @@ mod tests {
             MalusState::decide_top_right_panel_dismissal(None, Some("malus-top-bar")),
             (false, false)
         );
+    }
+
+    #[test]
+    fn resize_grab_start_data_returns_none_without_active_pointer_grab() {
+        use super::{resize_grab_start_data, Display, MalusState, SeatState};
+
+        let display = Display::<MalusState>::new().expect("wayland display");
+        let mut seat_state = SeatState::<MalusState>::new();
+        let mut seat = seat_state.new_wl_seat(&display.handle(), "seat-test");
+        let pointer = seat.add_pointer();
+
+        assert!(resize_grab_start_data(&pointer).is_none());
     }
 }
