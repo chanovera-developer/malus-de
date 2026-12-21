@@ -11,6 +11,7 @@ use gtk4::{
     Separator, Spinner, TextView, Window, WindowHandle,
 };
 use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
+use malus_de_common::sandbox::{self, DecoderLimits};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::fs;
@@ -2689,7 +2690,9 @@ fn decode_image_rgba_offthread(path: &Path, ext: &str) -> Option<DecodedRgbaFram
     let scale_vf = format!(
         "scale='min({QL_MAX_DECODE_W},iw)':'min({QL_MAX_DECODE_H},ih)':force_original_aspect_ratio=decrease"
     );
-    let ok = Command::new("ffmpeg")
+    // Aislado (ADR 0024, M3): solo lee la imagen y solo escribe `tmp_png`.
+    sandbox::create_output_file(&tmp_png).ok()?;
+    let ok = sandbox::decoder_command("ffmpeg", path, Some(&tmp_png), DecoderLimits::ONE_SHOT)
         .args(["-y", "-loglevel", "error", "-i"])
         .arg(safe_ffmpeg_input_arg(path))
         .args(["-frames:v", "1", "-vf", &scale_vf])
@@ -2825,7 +2828,7 @@ fn safe_ffmpeg_input_arg(path: &Path) -> std::ffi::OsString {
 }
 
 fn query_pdf_page_count(path: &Path) -> u32 {
-    let Ok(out) = Command::new("pdfinfo")
+    let Ok(out) = sandbox::decoder_command("pdfinfo", path, None, DecoderLimits::ONE_SHOT)
         .arg("--")
         .arg(safe_cli_path_arg(path))
         .output()
@@ -2841,7 +2844,12 @@ fn query_pdf_page_count(path: &Path) -> u32 {
 fn render_pdf_page_rgba_offthread(path: &Path, page: u32) -> Option<DecodedRgbaFrame> {
     let prefix = unique_temp_path("pdf", "tmp").with_extension("");
     let page_str = page.to_string();
-    let status = Command::new("pdftoppm")
+    // Con `-singlefile`, pdftoppm escribe en `<prefijo>.png`: es lo único que puede escribir.
+    let png_path = PathBuf::from(format!("{}.png", prefix.display()));
+    sandbox::create_output_file(&png_path).ok()?;
+    let mut pdftoppm =
+        sandbox::decoder_command("pdftoppm", path, Some(&png_path), DecoderLimits::ONE_SHOT);
+    let status = pdftoppm
         .args([
             "-png",
             "-f",
@@ -2856,12 +2864,11 @@ fn render_pdf_page_rgba_offthread(path: &Path, page: u32) -> Option<DecodedRgbaF
         .arg(&prefix)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .ok()?;
-    if !status.success() {
+        .status();
+    if !status.is_ok_and(|s| s.success()) {
+        let _ = fs::remove_file(&png_path);
         return None;
     }
-    let png_path = PathBuf::from(format!("{}.png", prefix.display()));
     let frame = if png_path.exists() {
         Pixbuf::from_file(&png_path)
             .ok()
@@ -3039,7 +3046,7 @@ struct MediaMetadata {
 
 fn probe_media_metadata(path: &Path) -> MediaMetadata {
     let mut meta = MediaMetadata::default();
-    let Ok(output) = Command::new("ffprobe")
+    let Ok(output) = sandbox::decoder_command("ffprobe", path, None, DecoderLimits::ONE_SHOT)
         .args([
             "-v",
             "error",
@@ -3124,7 +3131,8 @@ fn extract_video_poster_rgba_offthread(
         _ => "0",
     };
     let tmp_png = unique_temp_path("vposter", "png");
-    let ok = Command::new("ffmpeg")
+    sandbox::create_output_file(&tmp_png).ok()?;
+    let ok = sandbox::decoder_command("ffmpeg", path, Some(&tmp_png), DecoderLimits::ONE_SHOT)
         .args(["-y", "-loglevel", "error", "-ss", seek_arg, "-i"])
         .arg(safe_ffmpeg_input_arg(path))
         .args(["-frames:v", "1", "-vf", "scale='min(760,iw)':-1"])
@@ -3157,7 +3165,7 @@ fn spawn_video_playback(
     media_handles.borrow_mut().push(handle.clone());
 
     let scale_filter = format!("scale={}:{}:flags=fast_bilinear,fps=24", width, height);
-    let child_video = Command::new("ffmpeg")
+    let child_video = sandbox::decoder_command("ffmpeg", path, None, DecoderLimits::STREAM)
         .args(["-re", "-loglevel", "error", "-i"])
         .arg(safe_ffmpeg_input_arg(path))
         .args([
@@ -3588,17 +3596,19 @@ fn create_audio_preview_from_payload(
 fn read_archive_listing_text(path: &Path, ext: &str) -> Option<String> {
     let safe_path = safe_cli_path_arg(path);
     let out = match ext {
-        "zip" => Command::new("unzip")
+        "zip" => sandbox::decoder_command("unzip", path, None, DecoderLimits::ONE_SHOT)
             .args(["-Z1", "--"])
             .arg(&safe_path)
             .output()
             .ok()?,
-        "tar" | "gz" | "tgz" | "bz2" | "xz" => Command::new("tar")
-            .args(["--force-local", "-tf"])
-            .arg(&safe_path)
-            .output()
-            .ok()?,
-        "7z" => Command::new("7z")
+        "tar" | "gz" | "tgz" | "bz2" | "xz" => {
+            sandbox::decoder_command("tar", path, None, DecoderLimits::ONE_SHOT)
+                .args(["--force-local", "-tf"])
+                .arg(&safe_path)
+                .output()
+                .ok()?
+        }
+        "7z" => sandbox::decoder_command("7z", path, None, DecoderLimits::ONE_SHOT)
             .args(["l", "-ba", "--"])
             .arg(&safe_path)
             .output()
@@ -3752,6 +3762,114 @@ fn create_generic_preview(item: &FileItem) -> gtk4::Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tool_available(tool: &str) -> bool {
+        Command::new(tool)
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok()
+    }
+
+    /// Las rutas reales de la vista rápida siguen funcionando con los decodificadores aislados
+    /// (ADR 0024, M3) y no dejan archivos temporales.
+    #[test]
+    fn quick_look_decoders_work_inside_sandbox() {
+        if !malus_de_common::sandbox::sandbox_available() || !tool_available("ffmpeg") {
+            eprintln!("bwrap o ffmpeg no disponibles: prueba omitida");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("malus-ql-sandbox-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let video = dir.join("clip con espacios.mp4");
+        let made = Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=320x240:rate=10")
+            .args(["-t", "2"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let meta = probe_media_metadata(&video);
+        assert_eq!((meta.width, meta.height), (Some(320), Some(240)));
+        let poster = extract_video_poster_rgba_offthread(&video, meta.duration_secs).unwrap();
+        assert_eq!((poster.width, poster.height), (320, 240));
+
+        let inner = dir.join("dentro.txt");
+        fs::write(&inner, b"hola").unwrap();
+        let tar = dir.join("paquete.tar");
+        let made = Command::new("tar")
+            .arg("-C")
+            .arg(&dir)
+            .args(["-cf"])
+            .arg(&tar)
+            .arg("dentro.txt")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let listing = read_archive_listing_text(&tar, "tar").unwrap();
+        assert!(listing.contains("dentro.txt"), "listado: {listing}");
+        for (tool, ext, args) in [("zip", "zip", ["-q", "-j"]), ("7z", "7z", ["a", "-bd"])] {
+            if !tool_available(tool) {
+                continue;
+            }
+            let archive = dir.join(format!("paquete.{ext}"));
+            let made = Command::new(tool)
+                .args(args)
+                .arg(&archive)
+                .arg(&inner)
+                .stdout(Stdio::null())
+                .status()
+                .unwrap();
+            assert!(made.success());
+            let listing = read_archive_listing_text(&archive, ext).unwrap();
+            assert!(listing.contains("dentro.txt"), "{ext}: {listing}");
+        }
+
+        if tool_available("pdftoppm") {
+            let objects = [
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] >>",
+            ];
+            let mut body = String::from("%PDF-1.4\n");
+            let mut offsets = Vec::new();
+            for (i, obj) in objects.iter().enumerate() {
+                offsets.push(body.len());
+                body.push_str(&format!("{} 0 obj\n{obj}\nendobj\n", i + 1));
+            }
+            let xref = body.len();
+            body.push_str(&format!(
+                "xref\n0 {}\n0000000000 65535 f \n",
+                objects.len() + 1
+            ));
+            for off in offsets {
+                body.push_str(&format!("{off:010} 00000 n \n"));
+            }
+            body.push_str(&format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            ));
+            let pdf = dir.join("doc.pdf");
+            fs::write(&pdf, body).unwrap();
+            if tool_available("pdfinfo") {
+                assert_eq!(query_pdf_page_count(&pdf), 2);
+            }
+            let page2 = render_pdf_page_rgba_offthread(&pdf, 2).unwrap();
+            assert!(
+                page2.height > page2.width,
+                "debe ser la segunda página (vertical)"
+            );
+        } else {
+            eprintln!("pdftoppm no disponible: parte del PDF omitida");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parse_webp_dimensions_supports_vp8_vp8l_and_vp8x() {

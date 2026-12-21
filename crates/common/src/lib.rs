@@ -26,6 +26,7 @@ pub mod live_text;
 pub mod quicklook_zoom;
 pub mod logging;
 pub mod pam_auth;
+pub mod sandbox;
 pub mod popup_arrow;
 pub mod session_restore;
 pub mod system_proxy;

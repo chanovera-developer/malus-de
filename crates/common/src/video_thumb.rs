@@ -283,7 +283,19 @@ fn run_ffmpeg_extract_frame(
         "scale='min({0},iw)':'min({0},ih)':force_original_aspect_ratio=decrease",
         bucket_px
     );
-    let status = Command::new("ffmpeg")
+    // Aislado (ADR 0024, M3): solo lee el vídeo y solo escribe `out_png`, que se crea vacío
+    // antes (el intento anterior pudo dejarlo).
+    let _ = fs::remove_file(out_png);
+    if crate::sandbox::create_output_file(out_png).is_err() {
+        return false;
+    }
+    let mut cmd = crate::sandbox::decoder_command(
+        "ffmpeg",
+        video_path,
+        Some(out_png),
+        crate::sandbox::DecoderLimits::ONE_SHOT,
+    );
+    let status = cmd
         .args(["-y", "-loglevel", "error", "-ss", seek_secs, "-i"])
         .arg(safe_ffmpeg_input_arg(video_path))
         .args(["-frames:v", "1", "-vf", &scale_filter])
@@ -418,7 +430,13 @@ pub fn fit_even_dimensions(src_w: i32, src_h: i32, max_w: i32, max_h: i32) -> (i
 }
 
 fn probe_video_dimensions(path: &Path) -> Option<(i32, i32)> {
-    let out = Command::new("ffprobe")
+    let mut cmd = crate::sandbox::decoder_command(
+        "ffprobe",
+        path,
+        None,
+        crate::sandbox::DecoderLimits::ONE_SHOT,
+    );
+    let out = cmd
         .args([
             "-v",
             "error",
@@ -629,7 +647,13 @@ fn start_inline_video_playback(
             let corner_mask = precompute_squircle_corner_mask(play_w as usize, play_h as usize);
             let scale_filter = format!("scale={play_w}:{play_h}:flags=fast_bilinear,fps=24");
 
-            let child_video = Command::new("ffmpeg")
+            let mut cmd = crate::sandbox::decoder_command(
+                "ffmpeg",
+                &path_owned,
+                None,
+                crate::sandbox::DecoderLimits::STREAM,
+            );
+            let child_video = cmd
                 .args(["-re", "-loglevel", "error", "-i"])
                 .arg(safe_ffmpeg_input_arg(&path_owned))
                 .args([

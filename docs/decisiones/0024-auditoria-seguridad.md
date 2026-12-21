@@ -219,10 +219,13 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 - [x] La pregunta es un campo del estado (`ask_user`), así que las pruebas no muestran notificaciones. Prueba de extremo a extremo del rechazo: el envío falla y no llega nada a Descargas.
 - [ ] Prueba con la app LocalSend en otro equipo: aceptar, rechazar, dejar caducar y enviar a un Malus con poco espacio.
 
-### Fase 5 — Decodificadores aislados (M3)
-- [ ] `crates/common/src/sandbox.rs` con `bwrap` y `setrlimit`, con pruebas: sin red y sin acceso fuera de las rutas dadas.
-- [ ] `ffmpeg`, `ffprobe` y `pdftoppm` de miniaturas y vista rápida a través de `sandbox`.
-- [ ] `bubblewrap` en `automate-install.sh` (Fedora, Arch y Debian).
+### Fase 5 — Decodificadores aislados (M3) ✅ (2026-12-21, falta la prueba en pantalla y la del PDF)
+- [x] `crates/common/src/sandbox.rs`: `decoder_command` lanza el programa con `bwrap` (todos los espacios de nombres separados, sin red, sin capacidades, entorno vacío, `/usr` y las bibliotecas en solo lectura, `/tmp` vacío) y le da solo el archivo de entrada en solo lectura y, si hace falta, un único archivo de salida creado antes (`create_output_file`, 0600, nunca reutiliza uno que exista). `setrlimit`: 4 GiB de memoria, 30 s de CPU en las tareas cortas, sin volcados de memoria. Si `bwrap` no está, avisa una vez en el registro y lo lanza sin aislar.
+- [x] Pruebas: no ve `/home` ni escribe fuera de la salida, no tiene más red que `lo`, y `ffmpeg`, `ffprobe` y `pdftoppm` reales funcionan dentro (la parte del PDF se omite si no está `pdftoppm`).
+- [x] Aislados: miniaturas y vídeo en línea de `video_thumb.rs`; en la vista rápida, imágenes HEIC/AVIF/JXL, póster, sondeo y reproducción de vídeo, páginas y número de páginas de PDF (`pdftoppm`, `pdfinfo`) y el listado de archivos comprimidos (`unzip`, `tar`, `7z`). Prueba en `quick_look.rs` que recorre esas rutas reales.
+- [x] `bubblewrap` en `automate-install.sh` (Fedora, Arch y Debian).
+- [ ] Sin aislar todavía: el audio con `ffplay` (necesita el socket de PipeWire/Pulse), la extracción de archivos comprimidos de `jobs.rs` y el fondo de escritorio (escriben muchos archivos en una carpeta elegida) y las vistas previas de capturas propias. Quedan para una revisión posterior.
+- [ ] Prueba en pantalla: miniaturas de vídeo en Branches y el escritorio, y la vista rápida de una imagen HEIC, un vídeo, un PDF y un zip.
 
 ### Fase 6 — Correcciones menores (B1–B4)
 - [ ] B1: validación de NetBIOS, grupo de trabajo y WINS, con pruebas.
