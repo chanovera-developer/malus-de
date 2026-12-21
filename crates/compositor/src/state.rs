@@ -5663,6 +5663,15 @@ impl MalusState {
                 if let Some(clipped) = usable.intersection(zone_global) {
                     usable = clipped;
                 }
+                // Un popup puede solapar con su propia capa. Los menús de la Top Bar caen 1 px
+                // dentro de ella (botón + offset de GTK); como la zona útil empieza bajo la barra
+                // y GTK pide `resize_y`, se recortaba ese píxel del alto y la lista mostraba scroll.
+                let layer_top = output_geo.loc.y + layer_geo.loc.y;
+                let layer_bottom = layer_top + layer_geo.size.h;
+                if layer_bottom <= usable.loc.y && layer_top < usable.loc.y {
+                    usable.size.h += usable.loc.y - layer_top;
+                    usable.loc.y = layer_top;
+                }
                 usable
             };
             let origin = Point::from((
