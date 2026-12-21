@@ -10,7 +10,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -61,11 +60,11 @@ pub fn history_path() -> Option<PathBuf> {
     Some(data_home.join("malus-de/clipboard-history.dat"))
 }
 
-/// Envía `command` al gestor. Falla si el gestor no está en marcha.
+/// Envía `command` al gestor. Falla si el gestor no está en marcha o pertenece a otro UID.
 pub fn send(command: &ClipboardCommand) -> std::io::Result<()> {
     let path = socket_path()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "XDG_RUNTIME_DIR"))?;
-    let mut stream = UnixStream::connect(path)?;
+    let mut stream = crate::ipc::connect_verified_unix_socket(&path)?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     let mut line = serde_json::to_string(command).map_err(std::io::Error::other)?;
     line.push('\n');

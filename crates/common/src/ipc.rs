@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
+use std::fs::DirBuilder;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 /// Tamaño máximo permitido por mensaje IPC (64 KiB) para prevenir DoS por agotamiento de memoria.
@@ -449,35 +450,72 @@ pub enum IpcMessage {
     },
 }
 
+/// Asegura que `dir` exista como directorio real propiedad de `uid` con permisos `0700`.
+/// Usa creación atómica (`DirBuilder::mode(0o700).create`) y rechaza enlaces simbólicos o
+/// carpetas propiedad de otro usuario (ADR 0024, M13).
+fn ensure_private_runtime_dir(dir: &Path, uid: u32) -> bool {
+    match DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => return true,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return false,
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() && meta.uid() == uid => {
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Obtiene la ruta canónica del socket IPC Unix de Malus DE.
-/// Prefiere `XDG_RUNTIME_DIR`; si no está definido, usa un subdirectorio privado por UID (`0o700`)
-/// en lugar de exponer un socket global en `/tmp`.
+/// Prefiere `XDG_RUNTIME_DIR`; si falta, solo usa un directorio `0700` propiedad del UID actual
+/// y nunca devuelve una ruta bajo `/tmp` controlada por otro usuario (ADR 0024, M13).
 pub fn ipc_socket_path() -> PathBuf {
+    let uid = unsafe { libc::geteuid() };
     if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
         let trimmed = runtime_dir.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("malus-de-ipc.sock");
-        }
-    }
-    let uid = unsafe { libc::geteuid() };
-    let private_dir = PathBuf::from(format!("/tmp/malus-de-runtime-{uid}"));
-    if let Ok(meta) = std::fs::symlink_metadata(&private_dir) {
-        if !meta.file_type().is_dir() || meta.uid() != uid {
+            let dir = PathBuf::from(trimmed);
+            if ensure_private_runtime_dir(&dir, uid) {
+                return dir.join("malus-de-ipc.sock");
+            }
             tracing::warn!(
-                "⚠️ Directorio de respaldo IPC no confiable ({:?}); evitando sobrescribirlo",
-                private_dir
+                "⚠️ XDG_RUNTIME_DIR no es confiable ({:?}); usando respaldo privado",
+                dir
             );
-        } else {
-            let _ = std::fs::set_permissions(&private_dir, std::fs::Permissions::from_mode(0o700));
         }
-    } else if std::fs::create_dir_all(&private_dir).is_ok() {
-        let _ = std::fs::set_permissions(&private_dir, std::fs::Permissions::from_mode(0o700));
     }
-    private_dir.join("malus-de-ipc.sock")
+    if let Some(home) = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        let cache_root = home.join(".cache");
+        let malus_cache = cache_root.join("malus-de");
+        let runtime_dir = malus_cache.join("runtime");
+        let _ = std::fs::create_dir_all(&malus_cache);
+        if ensure_private_runtime_dir(&runtime_dir, uid) {
+            return runtime_dir.join("malus-de-ipc.sock");
+        }
+    }
+    let tmp_private = PathBuf::from(format!("/tmp/malus-de-runtime-{uid}"));
+    if ensure_private_runtime_dir(&tmp_private, uid) {
+        return tmp_private.join("malus-de-ipc.sock");
+    }
+    tracing::warn!(
+        "⚠️ Directorio de respaldo IPC no confiable ({:?}); creando carpeta aleatoria privada",
+        tmp_private
+    );
+    static FALLBACK_DIR: OnceLock<PathBuf> = OnceLock::new();
+    let dir = FALLBACK_DIR.get_or_init(|| {
+        crate::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_ipc_runtime")
+            .unwrap_or_else(|_| PathBuf::from("/nonexistent-malus-ipc"))
+    });
+    dir.join("malus-de-ipc.sock")
 }
 
 /// Verifica mediante `SO_PEERCRED` que el proceso conectado al socket Unix pertenece al mismo UID efectivo.
-fn peer_matches_current_uid(stream: &UnixStream) -> bool {
+pub fn peer_matches_current_uid(stream: &UnixStream) -> bool {
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let rc = unsafe {
@@ -494,6 +532,24 @@ fn peer_matches_current_uid(stream: &UnixStream) -> bool {
     }
     let expected_uid = unsafe { libc::geteuid() };
     cred.uid == expected_uid
+}
+
+/// Conecta con el socket IPC del compositor y verifica `SO_PEERCRED` en el lado cliente
+/// para impedir comunicarse con un socket plantado por otro usuario (ADR 0024, M13).
+pub fn connect_ipc_socket() -> std::io::Result<UnixStream> {
+    connect_verified_unix_socket(&ipc_socket_path())
+}
+
+/// Conecta con un socket Unix y exige que el servidor pertenezca al UID efectivo actual.
+pub fn connect_verified_unix_socket(path: &Path) -> std::io::Result<UnixStream> {
+    let stream = UnixStream::connect(path)?;
+    if !peer_matches_current_uid(&stream) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "El servidor del socket Unix no pertenece al usuario actual",
+        ));
+    }
+    Ok(stream)
 }
 
 /// Lee una línea delimitada por `\n` acotando el tamaño máximo para prevenir agotamiento de memoria.
@@ -601,7 +657,16 @@ impl IpcBroadcaster {
     pub fn start_server(&self) -> std::io::Result<()> {
         let path = ipc_socket_path();
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            let uid = unsafe { libc::geteuid() };
+            if !ensure_private_runtime_dir(parent, uid) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "Directorio padre del socket IPC no confiable: {}",
+                        parent.display()
+                    ),
+                ));
+            }
         }
         remove_stale_socket_if_safe(&path)?;
         let listener = UnixListener::bind(&path)?;
@@ -751,8 +816,7 @@ impl IpcBroadcaster {
 
 /// Envía un mensaje IPC de un solo disparo al socket del compositor
 pub fn send_ipc_message(msg: &IpcMessage) -> std::io::Result<()> {
-    let path = ipc_socket_path();
-    let mut stream = UnixStream::connect(path)?;
+    let mut stream = connect_ipc_socket()?;
     let json = serde_json::to_string(msg)?;
     writeln!(stream, "{}", json)?;
     Ok(())
@@ -775,7 +839,7 @@ impl IpcClient {
                 .unwrap_or_default()
                 .as_nanos()
         );
-        let mut stream = UnixStream::connect(ipc_socket_path())?;
+        let mut stream = connect_ipc_socket()?;
         stream.set_read_timeout(Some(std::time::Duration::from_millis(250)))?;
         let request = IpcMessage::QueryFocusedWindow {
             request_id: request_id.clone(),
@@ -821,7 +885,7 @@ impl IpcClient {
                 .unwrap_or_default()
                 .as_nanos()
         );
-        let mut stream = UnixStream::connect(ipc_socket_path())?;
+        let mut stream = connect_ipc_socket()?;
         stream.set_read_timeout(Some(std::time::Duration::from_millis(250)))?;
         let request = IpcMessage::PrepareThemeTransition {
             request_id: request_id.clone(),
@@ -869,7 +933,7 @@ impl IpcClient {
                 .unwrap_or_default()
                 .as_nanos()
         );
-        let mut stream = UnixStream::connect(ipc_socket_path())?;
+        let mut stream = connect_ipc_socket()?;
         stream.set_read_timeout(Some(std::time::Duration::from_millis(1200)))?;
         let request = IpcMessage::PrepareSessionExit {
             request_id: request_id.clone(),
@@ -1360,5 +1424,34 @@ mod tests {
             }
             other => panic!("mensaje inesperado: {other:?}"),
         }
+    }
+
+    #[test]
+    fn ensure_private_runtime_dir_rejects_symlink_and_wrong_owner() {
+        let base = crate::sandbox::create_staging_dir(&std::env::temp_dir(), "ipc_rt_test")
+            .expect("crear staging");
+        let uid = unsafe { libc::geteuid() };
+
+        let good = base.join("good");
+        assert!(ensure_private_runtime_dir(&good, uid));
+        let mode = std::fs::symlink_metadata(&good).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        // Dueño distinto debe rechazarse.
+        assert!(!ensure_private_runtime_dir(&good, uid.wrapping_add(1)));
+
+        // Enlace simbólico precreado debe rechazarse.
+        let link = base.join("symlinked");
+        std::os::unix::fs::symlink(&good, &link).unwrap();
+        assert!(!ensure_private_runtime_dir(&link, uid));
+
+        // Conexión verificada por SO_PEERCRED contra un socket propio debe pasar.
+        let sock_path = good.join("test.sock");
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        let client = connect_verified_unix_socket(&sock_path).expect("SO_PEERCRED válido");
+        assert!(peer_matches_current_uid(&client));
+        drop(client);
+        drop(listener);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

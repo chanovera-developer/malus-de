@@ -18,6 +18,7 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 libc = "0.2"
+sha2 = "0.10"
 gtk4 = { workspace = true, optional = true }
 zbus = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }

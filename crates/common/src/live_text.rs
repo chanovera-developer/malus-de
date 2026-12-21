@@ -234,29 +234,67 @@ fn detect_tesseract_lang() -> Option<String> {
         .clone()
 }
 
-/// Ejecuta Tesseract TSV sobre un archivo de imagen (con escalado 2× automático si la imagen es pequeña).
+/// Crea un directorio privado `0700` para archivos temporales de Live Text (nunca archivos
+/// legibles en `/tmp`, ADR 0024 M8).
+fn create_livetext_staging_dir() -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        let uid = unsafe { libc::geteuid() };
+        if std::fs::symlink_metadata(&runtime_dir)
+            .is_ok_and(|m| m.file_type().is_dir() && m.uid() == uid)
+        {
+            if let Ok(dir) = crate::sandbox::create_staging_dir(&runtime_dir, "malus_livetext") {
+                return Ok(dir);
+            }
+        }
+    }
+    crate::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_livetext")
+}
+
+/// Ejecuta Tesseract TSV sobre un archivo de imagen dentro de `bwrap` (ADR 0024, M8),
+/// con escalado 2× automático en un archivo `0600` privado si la imagen es pequeña.
 fn run_tesseract_tsv_for_file(path: &Path, img_w: i32, img_h: i32) -> Option<LiveTextDocument> {
+    use std::os::unix::fs::OpenOptionsExt;
+
     if img_w <= 2 || img_h <= 2 || !path.is_file() {
         return None;
     }
     let lang = detect_tesseract_lang()?;
 
-    // Si la imagen es pequeña (< 1000 px), escalarla 2× mejora notablemente la precisión en fuentes UI
-    let mut temp_file: Option<PathBuf> = None;
+    // Si la imagen es pequeña (< 1000 px), escalarla 2× mejora notablemente la precisión en fuentes UI.
+    let mut temp_dir: Option<PathBuf> = None;
     let (ocr_path, eff_w, eff_h) = if img_w < 1000 && img_h < 1000 {
-        if let Ok(pb) = gtk4::gdk_pixbuf::Pixbuf::from_file(path) {
+        if let Some((pb, _, _)) = crate::sandbox::decode_untrusted_image_file(
+            path,
+            0,
+            crate::sandbox::MAX_UNTRUSTED_IMAGE_BYTES,
+            crate::sandbox::ThumbnailFit::Original,
+        ) {
             if let Some(scaled) =
                 pb.scale_simple(img_w * 2, img_h * 2, gtk4::gdk_pixbuf::InterpType::Bilinear)
             {
-                let nonce = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0);
-                let tmp = std::env::temp_dir()
-                    .join(format!("malus-livetext-{}-{nonce}.png", std::process::id()));
-                if scaled.savev(&tmp, "png", &[]).is_ok() {
-                    temp_file = Some(tmp.clone());
-                    (tmp, (img_w * 2) as f64, (img_h * 2) as f64)
+                if let (Ok(png_bytes), Ok(staging)) = (
+                    scaled.save_to_bufferv("png", &[]),
+                    create_livetext_staging_dir(),
+                ) {
+                    let tmp = staging.join("scaled.png");
+                    let written = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&tmp)
+                        .and_then(|mut f| f.write_all(&png_bytes))
+                        .is_ok();
+                    if written {
+                        temp_dir = Some(staging);
+                        (tmp, (img_w * 2) as f64, (img_h * 2) as f64)
+                    } else {
+                        let _ = std::fs::remove_dir_all(&staging);
+                        (path.to_path_buf(), img_w as f64, img_h as f64)
+                    }
                 } else {
                     (path.to_path_buf(), img_w as f64, img_h as f64)
                 }
@@ -270,16 +308,30 @@ fn run_tesseract_tsv_for_file(path: &Path, img_w: i32, img_h: i32) -> Option<Liv
         (path.to_path_buf(), img_w as f64, img_h as f64)
     };
 
-    let output = Command::new("tesseract")
-        .arg(&ocr_path)
-        .arg("stdout")
-        .args(["-l", &lang, "--psm", "3", "tsv"])
-        .stderr(Stdio::null())
-        .output()
-        .ok();
+    let abs_ocr_path = if ocr_path.is_absolute() {
+        ocr_path.clone()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&ocr_path))
+            .unwrap_or_else(|_| ocr_path.clone())
+    };
 
-    if let Some(tmp) = temp_file {
-        let _ = std::fs::remove_file(tmp);
+    let output = crate::sandbox::decoder_command(
+        "tesseract",
+        &abs_ocr_path,
+        None,
+        crate::sandbox::DecoderLimits::ONE_SHOT,
+    )
+    .arg(&abs_ocr_path)
+    .arg("stdout")
+    .args(["-l", &lang, "--psm", "3", "tsv"])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .output()
+    .ok();
+
+    if let Some(staging) = temp_dir {
+        let _ = std::fs::remove_dir_all(staging);
     }
 
     let output = output?;

@@ -287,8 +287,17 @@ pub fn parse_desktop_file_any(path: &Path) -> Option<DesktopAppEntry> {
     parse_desktop_file_inner(path, true)
 }
 
+/// Convierte un `.desktop` en entrada del Dock solo si es de confianza (`System` o `Trusted`),
+/// para impedir anclar y ejecutar lanzadores descargados sin pasar por A1 (ADR 0024, M5).
 pub fn desktop_file_to_dock_app(path: &Path) -> Option<DockAppConfig> {
     if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
+        return None;
+    }
+    if desktop_entry_trust(path) == DesktopTrust::Untrusted {
+        tracing::warn!(
+            "🔒 [SECURITY] Se bloqueó anclar al Dock un lanzador .desktop sin confianza: {:?}",
+            path
+        );
         return None;
     }
     parse_desktop_file_any(path).map(|entry| entry.to_dock_app())
@@ -1022,7 +1031,11 @@ mod tests {
         assert_eq!(entry.exec, "/usr/bin/demo --flag");
         assert_eq!(entry.icon, "demo-icon");
 
-        let dock_app = desktop_file_to_dock_app(&visible_path).expect("dock app config");
+        // Un .desktop fuera de las carpetas de aplicaciones y sin marca de confianza debe
+        // rechazarse al intentar anclarlo al Dock (ADR 0024, M5).
+        assert!(desktop_file_to_dock_app(&visible_path).is_none());
+
+        let dock_app = entry.to_dock_app();
         assert_eq!(dock_app.name, "Demo App");
         assert_eq!(dock_app.command, "/usr/bin/demo --flag");
         assert_eq!(dock_app.icon, "demo-icon");
@@ -1164,6 +1177,11 @@ mod tests {
             classify_desktop_trust(&downloads.join("no.desktop"), &app_dirs, uid, true),
             DesktopTrust::Untrusted
         );
+
+        // Anclar un .desktop no confiable al Dock debe rechazarse (ADR 0024, M5).
+        let untrusted = downloads.join("evil-drop.desktop");
+        fs::write(&untrusted, entry).unwrap();
+        assert!(desktop_file_to_dock_app(&untrusted).is_none());
 
         let _ = fs::remove_dir_all(&root);
     }

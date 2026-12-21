@@ -19,45 +19,67 @@ pub const DEFAULT_CRASH_ENDPOINT: &str = "https://crash.chano.dev/report";
 static HOOK_INSTALLED: Once = Once::new();
 static HANDLING_PANIC: AtomicBool = AtomicBool::new(false);
 
-/// Devuelve el directorio de almacenamiento para volcados de fallo (`~/.local/share/malus-de/crashes`).
+/// Devuelve el directorio de almacenamiento para volcados de fallo (`~/.local/share/malus-de/crashes`),
+/// usando un directorio privado `0700` como último respaldo en lugar de `/tmp` compartido (ADR 0024, B8).
 pub fn crash_reports_dir() -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let home = std::env::var_os("HOME")
+        .or_else(|| {
+            std::env::var_os("HOME")
                 .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/tmp"));
-            home.join(".local/share")
+                .map(|h| PathBuf::from(h).join(".local/share"))
         });
-    base.join("malus-de").join("crashes")
+    if let Some(base) = base {
+        return base.join("malus-de").join("crashes");
+    }
+    static PRIVATE_FALLBACK: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PRIVATE_FALLBACK
+        .get_or_init(|| {
+            crate::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_crashes")
+                .unwrap_or_else(|_| PathBuf::from("/nonexistent-malus-crashes"))
+        })
+        .clone()
 }
 
 /// Ruta al registro de sesión (`~/.local/share/malus-de/session.log`).
 pub fn session_log_path() -> PathBuf {
     crash_reports_dir()
         .parent()
-        .unwrap_or_else(|| Path::new("/tmp"))
-        .join("session.log")
+        .map(|p| p.join("session.log"))
+        .unwrap_or_else(|| crash_reports_dir().join("session.log"))
 }
 
 /// Ruta al marcador de cierre de sesión intencional (`~/.local/share/malus-de/clean-exit`).
 pub fn clean_exit_marker_path() -> PathBuf {
     crash_reports_dir()
         .parent()
-        .unwrap_or_else(|| Path::new("/tmp"))
-        .join("clean-exit")
+        .map(|p| p.join("clean-exit"))
+        .unwrap_or_else(|| crash_reports_dir().join("clean-exit"))
+}
+
+/// Escribe un archivo con permisos estrictos `0600` dentro de una carpeta `0700` (ADR 0024, B8).
+fn write_private_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    file.write_all(content)
 }
 
 /// Marca que la sesión actual está finalizando intencionalmente (cerrar sesión, reiniciar o apagar)
 /// para que `malus-session` no genere un reporte de fallo al cerrarse el compositor.
 pub fn mark_clean_session_exit() {
     let path = clean_exit_marker_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(&path, b"clean\n");
+    let _ = write_private_file(&path, b"clean\n");
 }
 
 /// Instala el hook global de panics una sola vez para el binario indicado.
@@ -172,7 +194,7 @@ pub fn write_panic_report(
         home_dir.as_deref(),
     );
 
-    fs::write(&path, report)?;
+    write_private_file(&path, report.as_bytes())?;
     Ok(path)
 }
 

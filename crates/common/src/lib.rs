@@ -4,6 +4,7 @@
 //! para sockets Unix, gestión de temas y configuración de logging estructurado.
 
 pub mod apps;
+pub mod archive;
 pub mod audio;
 pub mod clipboard;
 #[cfg(feature = "dbus")]
@@ -46,16 +47,19 @@ pub fn is_spanish_locale() -> bool {
     i18n::current_language() == i18n::Language::Es
 }
 
-fn drag_anchor_candidate_paths() -> Vec<std::path::PathBuf> {
-    let mut paths = Vec::with_capacity(2);
-    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        paths.push(std::path::PathBuf::from(runtime_dir).join("malus-de-drag-anchor.txt"));
+/// Ruta privada del ancla de arrastre bajo `XDG_RUNTIME_DIR`; nunca usa `/tmp` compartido
+/// (ADR 0024, B9).
+fn drag_anchor_path() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)?;
+    let uid = unsafe { libc::geteuid() };
+    let meta = std::fs::symlink_metadata(&runtime_dir).ok()?;
+    if !meta.file_type().is_dir() || meta.uid() != uid {
+        return None;
     }
-    let tmp_path = std::env::temp_dir().join("malus-de-drag-anchor.txt");
-    if !paths.contains(&tmp_path) {
-        paths.push(tmp_path);
-    }
-    paths
+    Some(runtime_dir.join("malus-de-drag-anchor.txt"))
 }
 
 /// Guarda temporalmente el punto de agarre del arrastre actual para alinear con precisión
@@ -67,6 +71,17 @@ pub fn write_drag_anchor(path: &std::path::Path, offset_x: f64, offset_y: f64) {
 /// Guarda temporalmente los puntos de agarre de uno o varios elementos arrastrados simultáneamente,
 /// preservando sus desplazamientos relativos entre procesos (Branches <-> Escritorio).
 pub fn write_drag_anchors(anchors: &[(std::path::PathBuf, (f64, f64))]) {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let Some(candidate) = drag_anchor_path() else {
+        return;
+    };
+    let uid = unsafe { libc::geteuid() };
+    if let Ok(meta) = std::fs::symlink_metadata(&candidate) {
+        if !meta.file_type().is_file() || meta.uid() != uid {
+            return;
+        }
+    }
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -75,10 +90,15 @@ pub fn write_drag_anchors(anchors: &[(std::path::PathBuf, (f64, f64))]) {
     for (path, (ox, oy)) in anchors {
         payload.push_str(&format!("{},{}\t{}\n", ox, oy, path.to_string_lossy()));
     }
-    for candidate in drag_anchor_candidate_paths() {
-        if std::fs::write(&candidate, &payload).is_ok() {
-            break;
-        }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&candidate)
+    {
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+        let _ = file.write_all(payload.as_bytes());
     }
 }
 
@@ -93,10 +113,14 @@ fn paths_match(stored_path: &str, expected_path: &std::path::Path) -> bool {
 
 /// Lee el punto de agarre compartido si corresponde a `expected_path` y fue registrado recientemente (< 60 s).
 pub fn read_drag_anchor(expected_path: &std::path::Path) -> Option<(f64, f64)> {
-    let raw = drag_anchor_candidate_paths()
-        .into_iter()
-        .filter_map(|candidate| std::fs::read_to_string(candidate).ok())
-        .next()?;
+    use std::os::unix::fs::MetadataExt;
+    let candidate = drag_anchor_path()?;
+    let uid = unsafe { libc::geteuid() };
+    let meta = std::fs::symlink_metadata(&candidate).ok()?;
+    if !meta.file_type().is_file() || meta.uid() != uid {
+        return None;
+    }
+    let raw = std::fs::read_to_string(&candidate).ok()?;
 
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

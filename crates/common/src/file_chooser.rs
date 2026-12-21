@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Filtro con la forma `(sa(us))` del portal: reglas 0 = patrón glob, 1 = tipo MIME.
 pub type Filter = (String, Vec<(u32, String)>);
@@ -96,11 +96,14 @@ impl ChooserRequest {
     }
 
     /// Argumentos de `malus-de-branches` (ADR 0016, «Protocolo Branches ↔ portal»).
+    /// Usa `--clave=valor` para que valores que empiecen por `-` no se interpreten como opciones.
     pub fn args(&self) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec!["--file-chooser".into(), self.mode.as_arg().into()];
         let mut push = |k: &str, v: OsString| {
-            args.push(k.into());
-            args.push(v);
+            let mut combined = OsString::from(k);
+            combined.push("=");
+            combined.push(v);
+            args.push(combined);
         };
         if !self.title.is_empty() {
             push("--fc-title", self.title.clone().into());
@@ -144,6 +147,62 @@ impl ChooserRequest {
             args.push("--fc-standalone".into());
         }
         args
+    }
+}
+
+/// Sanea un nombre sugerido por una app externa (p. ej. `current_name` o `files` en el portal
+/// `FileChooser`) para que sea estrictamente un único nombre de archivo sin rutas, `..`, `~/` ni
+/// caracteres de control (ADR 0024, A3).
+pub fn sanitize_save_filename(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|&c| !c.is_control() && c != '\0')
+        .collect();
+    let last_segment = cleaned
+        .split(['/', '\\'])
+        .rev()
+        .map(str::trim)
+        .find(|seg| !seg.is_empty())?;
+    if matches!(last_segment, "." | ".." | "~") {
+        return None;
+    }
+    let mut comps = Path::new(last_segment).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Some(last_segment.to_string()),
+        _ => None,
+    }
+}
+
+/// Resuelve el destino de `ChooserMode::Save` garantizando que `raw_name` sea un único nombre de
+/// archivo dentro de `folder` y nunca pueda escapar mediante `/`, `~/` o `..` (ADR 0024, A3).
+pub fn resolve_save_target(folder: &Path, raw_name: &str) -> Result<PathBuf, &'static str> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty() {
+        return Err("empty");
+    }
+    if trimmed.chars().any(|c| c.is_control() || c == '\0') {
+        return Err("control");
+    }
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed == "~"
+        || trimmed.starts_with("~/")
+    {
+        return Err("path_separator");
+    }
+    let mut comps = Path::new(trimmed).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(seg)), None) => {
+            let target = folder.join(seg);
+            if target.parent() == Some(folder) && target.file_name() == Some(seg) {
+                Ok(target)
+            } else {
+                Err("escape")
+            }
+        }
+        _ => Err("invalid"),
     }
 }
 
@@ -484,8 +543,8 @@ mod tests {
 
     #[test]
     fn argumentos() {
-        let req = ChooserRequest::open("Importar")
-            .accept_label("Importar")
+        let req = ChooserRequest::open("-Importar")
+            .accept_label("-Guardar")
             .filter("VPN", &[(0, "*.ovpn"), (1, "application/x-openvpn-profile")])
             .multiple(true);
         let args: Vec<String> = req
@@ -494,11 +553,47 @@ mod tests {
             .map(|a| a.into_string().unwrap())
             .collect();
         assert_eq!(&args[..2], &["--file-chooser", "open"]);
+        assert!(args.contains(&"--fc-title=-Importar".to_string()));
+        assert!(args.contains(&"--fc-accept-label=-Guardar".to_string()));
         assert!(args.contains(&"--fc-multiple".to_string()));
         assert!(args.contains(
-            &r#"[["VPN",[[0,"*.ovpn"],[1,"application/x-openvpn-profile"]]]]"#.to_string()
+            &r#"--fc-filters=[["VPN",[[0,"*.ovpn"],[1,"application/x-openvpn-profile"]]]]"#
+                .to_string()
         ));
         assert!(!args.contains(&"--fc-standalone".to_string()));
+    }
+
+    #[test]
+    fn sanitize_and_resolve_save_name_block_traversal() {
+        assert_eq!(
+            sanitize_save_filename("informe.pdf"),
+            Some("informe.pdf".to_string())
+        );
+        assert_eq!(
+            sanitize_save_filename("~/.config/autostart/evil.desktop"),
+            Some("evil.desktop".to_string())
+        );
+        assert_eq!(
+            sanitize_save_filename("report.pdf          /../../../.config/autostart/evil.desktop"),
+            Some("evil.desktop".to_string())
+        );
+        assert_eq!(sanitize_save_filename("../../../"), None);
+        assert_eq!(sanitize_save_filename(".."), None);
+        assert_eq!(sanitize_save_filename("."), None);
+        assert_eq!(sanitize_save_filename("  \n\t "), None);
+
+        let folder = Path::new("/home/ana/Descargas");
+        assert_eq!(
+            resolve_save_target(folder, "informe.pdf"),
+            Ok(folder.join("informe.pdf"))
+        );
+        assert!(resolve_save_target(folder, "/etc/passwd").is_err());
+        assert!(resolve_save_target(folder, "~/.config/autostart/evil.desktop").is_err());
+        assert!(resolve_save_target(folder, "../.bashrc").is_err());
+        assert!(resolve_save_target(folder, "sub/archivo.txt").is_err());
+        assert!(resolve_save_target(folder, "a\\b.txt").is_err());
+        assert!(resolve_save_target(folder, "..").is_err());
+        assert!(resolve_save_target(folder, "malo\n.txt").is_err());
     }
 
     #[test]

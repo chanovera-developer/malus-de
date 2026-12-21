@@ -107,6 +107,16 @@ pub fn zeroize_bytes(bytes: &mut [u8]) {
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Sobrescribe con ceros todo el búfer subyacente de una cadena (contraseñas, secretos)
+/// antes de vaciarla (ADR 0024, B13).
+pub fn zeroize_string(secret: &mut String) {
+    // SAFETY: tras poner todos los bytes a 0 (UTF-8 válido) vaciamos la cadena inmediatamente.
+    unsafe {
+        zeroize_bytes(secret.as_mut_vec());
+    }
+    secret.clear();
+}
+
 unsafe fn free_partial_pam_replies(replies: *mut PamResponse, count: isize) {
     for j in 0..count {
         let resp_ptr = (*replies.offset(j)).resp;

@@ -202,15 +202,6 @@ fn precompute_squircle_corner_mask(width: usize, height: usize) -> Vec<(usize, u
     ops
 }
 
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
-}
-
 fn bucket_decode_px(target_px: i32) -> i32 {
     if target_px <= 144 {
         128
@@ -221,12 +212,26 @@ fn bucket_decode_px(target_px: i32) -> i32 {
     }
 }
 
+/// Carpeta de caché de miniaturas de vídeo; nunca usa `/tmp` compartido (ADR 0024, B9).
 pub fn video_thumb_cache_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("malus-de").join("video-thumbs")
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".cache"))
+        });
+    if let Some(base) = base {
+        return base.join("malus-de").join("video-thumbs");
+    }
+    static PRIVATE_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PRIVATE_CACHE
+        .get_or_init(|| {
+            crate::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_vthumbs")
+                .unwrap_or_else(|_| PathBuf::from("/nonexistent-malus-vthumbs"))
+        })
+        .clone()
 }
 
 pub fn video_thumb_cache_path(
@@ -235,13 +240,14 @@ pub fn video_thumb_cache_path(
     file_size: u64,
     bucket_px: i32,
 ) -> PathBuf {
+    use sha2::{Digest, Sha256};
     let key = format!(
         "{}\0{modified_secs}\0{file_size}\0{bucket_px}",
         path.to_string_lossy()
     );
-    let h1 = fnv1a_64(key.as_bytes());
-    let h2 = fnv1a_64(&key.as_bytes().iter().rev().copied().collect::<Vec<u8>>());
-    video_thumb_cache_dir().join(format!("{h1:016x}{h2:016x}.png"))
+    let digest = Sha256::digest(key.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    video_thumb_cache_dir().join(format!("{hex}.png"))
 }
 
 fn prune_disk_cache_if_needed(cache_dir: &Path) {
@@ -672,7 +678,15 @@ fn start_inline_video_playback(
 
             if play_audio && !stop_worker.load(Ordering::SeqCst) {
                 if let Ok(audio_child) = Command::new("ffplay")
-                    .args(["-nodisp", "-autoexit", "-loglevel", "quiet", "-i"])
+                    .args([
+                        "-protocol_whitelist",
+                        "file",
+                        "-nodisp",
+                        "-autoexit",
+                        "-loglevel",
+                        "quiet",
+                        "-i",
+                    ])
                     .arg(safe_ffmpeg_input_arg(&path_owned))
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
