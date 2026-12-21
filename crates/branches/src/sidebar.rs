@@ -3826,16 +3826,7 @@ pub(crate) fn create_cairo_tag_dot(color_id: &str, size: i32) -> gtk4::DrawingAr
             return;
         }
         cr.arc(cx, cy, r, 0.0, std::f64::consts::PI * 2.0);
-        let rgba: Option<(f64, f64, f64)> = match cid.as_str() {
-            "red" => Some((1.0, 0.231, 0.188)),
-            "orange" => Some((1.0, 0.584, 0.0)),
-            "yellow" => Some((1.0, 0.8, 0.0)),
-            "green" => Some((0.204, 0.78, 0.349)),
-            "blue" => Some((0.0, 0.478, 1.0)),
-            "purple" => Some((0.686, 0.322, 0.871)),
-            "gray" => Some((0.557, 0.557, 0.576)),
-            _ => None,
-        };
+        let rgba = malus_de_ui::tokens::color::tag(&cid).map(|c| (c.r, c.g, c.b));
         if let Some((red, green, blue)) = rgba {
             cr.set_source_rgba(red, green, blue, 1.0);
             let _ = cr.fill_preserve();

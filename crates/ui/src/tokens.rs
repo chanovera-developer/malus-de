@@ -176,6 +176,21 @@ pub mod color {
     pub const BLUE: Rgba = Rgba::hex(0x0a84ff);
     /// Texto oscuro sobre superficies siempre claras (modal del código QR).
     pub const INK: Rgba = Rgba::hex(0x1d1d1f);
+
+    /// Color de una etiqueta de Branches por su identificador (`red`, `orange`, `yellow`,
+    /// `green`, `blue`, `purple`, `gray`); `None` si es una etiqueta sin color.
+    pub fn tag(id: &str) -> Option<Rgba> {
+        Some(match id {
+            "red" => Rgba::hex(0xff3b30),
+            "orange" => Rgba::hex(0xff9500),
+            "yellow" => Rgba::hex(0xffcc00),
+            "green" => Rgba::hex(0x34c759),
+            "blue" => Rgba::hex(0x007aff),
+            "purple" => Rgba::hex(0xaf52de),
+            "gray" => Rgba::hex(0x8e8e93),
+            _ => return None,
+        })
+    }
 }
 
 /// Color de acento elegido en Ajustes > Apariencia.

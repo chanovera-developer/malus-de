@@ -80,6 +80,7 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
     - Más adelante, cuando se active (al pulsarlo o arrastrarlo), mostrará el globo de cristal (`malus_de_ui::bubble`).
   - El riel, el tramo lleno y el tirador son cápsulas: son la excepción a la regla de no usar `border-radius` (punto 5).
 - **Campo de texto y buscador:** campo squircle con anillo de foco, y la variante de cristal.
+- **Punto de color** (`button::dot`): las etiquetas de Branches, con sus colores en `tokens::color::tag`. Lo usan el menú contextual de Branches y su menú Archivo en la barra.
 - **Semáforo:** completo, solo cerrar, o cerrar con puntos apagados (ventanas que no se minimizan ni amplían, como «Acerca de»).
 
 **Superficies:**

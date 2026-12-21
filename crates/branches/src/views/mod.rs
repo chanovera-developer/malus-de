@@ -1744,14 +1744,11 @@ pub(super) fn show_item_context_menu(
                         color_id: fav_id.clone(),
                         hidden_in_sidebar: false,
                     });
-                let dot_area = crate::sidebar::create_cairo_tag_dot(&meta.color_id, 16);
-                let dot_btn = gtk4::Button::builder()
-                    .child(&dot_area)
-                    .has_frame(false)
-                    .valign(gtk4::Align::Center)
-                    .tooltip_text(&meta.label)
-                    .css_classes(["flat", "branches-context-tag-dot-btn"])
-                    .build();
+                let dot_btn = malus_de_ui::button::dot(
+                    malus_de_ui::tokens::color::tag(&meta.color_id),
+                    16,
+                    Some(&meta.label),
+                );
                 let aw = anchor_widget.downgrade();
                 let t_str = target_str.clone();
                 let tag_id = meta.tag_id.clone();

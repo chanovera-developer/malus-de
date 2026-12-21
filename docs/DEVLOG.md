@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: los puntos de etiqueta
+
+Al probar los menús de la barra, las etiquetas del menú Archivo de Branches no se veían como en su menú contextual: separadas y no alineadas a la izquierda, con otros colores y otro dibujo.
+
+### Cambios Clave
+- **`button::dot`:** punto de color de 16 px sin fondo que crece un poco al pasar el cursor. Sin color, es un anillo gris.
+- **`tokens::color::tag`:** los colores de las etiquetas, los de Branches. La barra usaba otros.
+- **Uso:** el menú contextual de Branches y su menú Archivo en la barra usan los dos el punto del crate, en una fila alineada a la izquierda. La barra de Branches toma los colores del token. Se borran sus reglas CSS (`branches-context-tag-dot-btn`).
+- **Galería:** los siete colores y el punto sin color.
+- **Comprobado:** compila, y pasan las pruebas del crate y de la barra. En Branches falla solo `multi_selection_helpers_and_views_work_across_list_columns_and_gallery`, que ya fallaba antes.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: los menús de la barra superior
 
 Los menús de la barra pasan al menú de cristal de `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 4), y el compositor aprende a recortarlos con la forma que le anuncian.

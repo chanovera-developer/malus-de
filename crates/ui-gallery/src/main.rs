@@ -239,6 +239,10 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     let (advanced, _) = button::pill("Avanzado…", Pill::Soft);
     let (connect, _) = button::pill("Conectar", Pill::Accent);
     let (delete, _) = button::pill("Eliminar", Pill::Destructive);
+    let tag_dots = gtk4::Box::new(Orientation::Horizontal, 6);
+    for id in ["red", "orange", "yellow", "green", "blue", "purple", "gray", "sin-color"] {
+        tag_dots.append(&button::dot(malus_de_ui::tokens::color::tag(id), 16, Some(id)));
+    }
     let (off_pill, off_btn) = button::pill("Desactivado", Pill::Accent);
     off_btn.set_sensitive(false);
     let more_menu = gtk4::MenuButton::builder().icon_name("view-more-symbolic").has_frame(false).height_request(22).build();
@@ -268,6 +272,7 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
         advanced.upcast_ref(),
         connect.upcast_ref(),
         delete.upcast_ref(),
+        tag_dots.upcast_ref(),
         off_pill.upcast_ref(),
         more.upcast_ref(),
         help.upcast_ref(),

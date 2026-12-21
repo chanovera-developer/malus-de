@@ -204,6 +204,48 @@ pub fn icon(icon_name: &str, tooltip: &str) -> Button {
     b
 }
 
+/// Botón de un punto de color (las etiquetas de Branches): círculo de `size` px relleno de
+/// `color` con filo negro al 18 %, o solo un anillo gris si no hay color. Sin fondo; crece un
+/// poco al pasar el cursor (clase `mui-dot`).
+pub fn dot(color: Option<crate::tokens::Rgba>, size: i32, tooltip: Option<&str>) -> Button {
+    crate::style::ensure();
+    let area = DrawingArea::builder()
+        .content_width(size)
+        .content_height(size)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .can_target(false)
+        .build();
+    area.set_draw_func(move |_, cr, w, h| {
+        let r = (w.min(h) as f64 / 2.0) - 1.0;
+        if r <= 0.5 {
+            return;
+        }
+        cr.arc(w as f64 / 2.0, h as f64 / 2.0, r, 0.0, std::f64::consts::TAU);
+        match color {
+            Some(c) => {
+                cr.set_source_rgba(c.r, c.g, c.b, 1.0);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.18);
+                cr.set_line_width(1.0);
+            }
+            None => {
+                cr.set_source_rgba(0.55, 0.55, 0.58, 0.75);
+                cr.set_line_width(1.3);
+            }
+        }
+        let _ = cr.stroke();
+    });
+    let b = Button::builder()
+        .child(&area)
+        .has_frame(false)
+        .valign(Align::Center)
+        .css_classes(["mui-dot"])
+        .build();
+    b.set_tooltip_text(tooltip);
+    b
+}
+
 /// Botón de texto en cápsula squircle ([`surface::pill`]): gris o de acento (el principal de un
 /// pie). Devuelve la cápsula, que es lo que se añade, y el botón.
 pub fn pill(text: &str, look: surface::Pill) -> (Overlay, Button) {

@@ -14,17 +14,7 @@ use std::process::Command;
 use std::rc::Rc;
 use tracing::{info, warn};
 
-/// Colores de etiquetas de Branches / macOS Finder (Rojo, Naranja, Amarillo, Verde, Azul, Púrpura, Gris).
-const TAG_DOT_COLORS: [(f64, f64, f64); 7] = [
-    (1.00, 0.37, 0.34), // Rojo
-    (1.00, 0.62, 0.04), // Naranja
-    (1.00, 0.84, 0.04), // Amarillo
-    (0.19, 0.82, 0.35), // Verde
-    (0.04, 0.52, 1.00), // Azul
-    (0.75, 0.35, 0.95), // Púrpura
-    (0.56, 0.56, 0.58), // Gris
-];
-
+/// Etiquetas de Branches en el menú Archivo (sus colores, `malus_de_ui::tokens::color::tag`).
 const TAG_DOT_IDS: [&str; 7] = ["red", "orange", "yellow", "green", "blue", "purple", "gray"];
 
 /// Estado vivo de la ventana activa de Branches sincronizado por IPC con la barra de menús.
@@ -1170,9 +1160,11 @@ fn create_category_menu_button(title: &str, width_request: i32) -> (MenuButton, 
 }
 
 fn create_tag_dots_row(popover: &Popover) -> GtkBox {
+    // La misma fila que en el menú contextual de Branches: puntos de 16 px alineados a la izquierda.
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(6)
+        .halign(Align::Start)
         .margin_start(10)
         .margin_end(10)
         .margin_top(4)
@@ -1180,30 +1172,9 @@ fn create_tag_dots_row(popover: &Popover) -> GtkBox {
         .valign(Align::Center)
         .build();
 
-    for (idx, (r, g, b)) in TAG_DOT_COLORS.into_iter().enumerate() {
-        let dot = gtk4::DrawingArea::builder()
-            .content_width(14)
-            .content_height(14)
-            .valign(Align::Center)
-            .build();
-        dot.set_draw_func(move |_, cr, w, h| {
-            let cx = w as f64 / 2.0;
-            let cy = h as f64 / 2.0;
-            let radius = (w.min(h) as f64 / 2.0) - 1.0;
-            cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
-            cr.set_source_rgba(r, g, b, 0.85);
-            let _ = cr.fill_preserve();
-            cr.set_source_rgba(r * 0.72, g * 0.72, b * 0.72, 0.85);
-            cr.set_line_width(0.8);
-            let _ = cr.stroke();
-        });
-        let btn = Button::builder()
-            .has_frame(false)
-            .child(&dot)
-            .valign(Align::Center)
-            .build();
+    for tag_id in TAG_DOT_IDS {
+        let btn = malus_de_ui::button::dot(malus_de_ui::tokens::color::tag(tag_id), 16, None);
         let pop = popover.clone();
-        let tag_id = TAG_DOT_IDS[idx];
         btn.connect_clicked(move |_| {
             pop.popdown();
             send_branches_action("toggle_tag", Some(tag_id));

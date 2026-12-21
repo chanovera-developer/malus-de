@@ -191,3 +191,21 @@ searchentry.mui-glass-input > image {
     padding: 0;
     margin: 0;
 }
+
+/* Punto de color (button::dot): el círculo lo dibuja Cairo; el botón, sin fondo ni relleno. */
+button.mui-dot,
+button.mui-dot:hover,
+button.mui-dot:active,
+button.mui-dot:focus {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    transition: transform 100ms ease;
+}
+button.mui-dot:hover,
+button.mui-dot:active { transform: scale(1.18); }
