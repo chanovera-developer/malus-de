@@ -4,6 +4,39 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Segunda auditoría de seguridad (fases 8–12 del ADR 0024)
+
+Revisión integral de los 22 crates de Rust, las reglas de `polkit`, los scripts de instalación/sesión y `services/crash-worker` tras el commit `64aa6dc9`, con corrección completa de los 25 hallazgos nuevos (`A3–A7`, `M4–M14`, `B6–B14`) registrados en [ADR 0024](decisiones/0024-auditoria-seguridad.md).
+
+### Cambios Clave
+- **Fase 8 — Portal `SaveFile`, extracción aislada y terminal embebido (`A3`, `A4`, `A5`, `M14`):**
+  - `malus-de-portal` y `malus-de-branches` sanean `current_name` (`sanitize_save_filename`, `resolve_save_target`), bloquean `/`, `~/` y `..` en `Save` (cerrando el escape Flatpak) y muestran confirmación con lista de archivos al sobrescribir en `SaveFiles`.
+  - Nuevo módulo común `crates/common/src/archive.rs` + `sandbox::create_staging_dir` (`0700` aleatorio criptográfico) y `sandbox::extractor_command` (`bwrap` con `RLIMIT_FSIZE` y `--size 128 MiB` en `--tmpfs /tmp`), adoptados en Branches y el escritorio: inspección previa aislada contra symlinks/hardlinks/bombas de compresión y verificación post-extracción.
+  - El cajón de terminal de Branches adopta `sanitize_paste`, `paste_payload` y `shell_escape_path_safe` (compatible con `bash`, `zsh` y `fish`, filtrando bytes de control PTY en `cwd`, Drag & Drop y pegado).
+- **Fase 9 — Endurecimiento de LocalSend y Malus Link (`A6`, `A7`, `M6`, `M7`, `B10`):**
+  - Añadido `--` en `notify-send` (`ask_airdrop` / `notify_airdrop`), arranque por defecto en `AirDropMode::Off` y caducidad automática de «Todos» a los 10 minutos.
+  - Eliminado `verify_sender_by_callback` (vulnerable a retransmisión TCP): «Solo contactos» acepta sin preguntar únicamente con certificado de cliente TLS en la conexión entrante.
+  - Máquina de estados atómica `UploadState` (409 en reenvíos), comprobación de espacio libre, topes de hilos HTTP (`16`), respuestas multicast (`8`) y pares (`256`), lectura incremental sin preasignar `Content-Length`, bloqueo permanente de degradación HTTPS→HTTP para contactos confiables, defensa contra symlinks en `Descargas` y `POST /register` cerrado (403) en modo `Off`.
+- **Fase 10 — Compositor, lanzadores `.desktop`, polkit Wi-Fi y secretos del portapapeles (`M4`, `M5`, `M9`, `M11`, `B6`):**
+  - El compositor captura `SO_PEERCRED` en `insert_client` (`drm.rs` y `winit.rs`) y detecta aislamientos sin `wp_security_context_v1` (`.flatpak-info`, cgroup `app-flatpak-`/`snap.`, espacio de montaje distinto).
+  - Eliminado el respaldo `gio::DesktopAppInfo` en Branches/Escritorio, rechazados los `.desktop` sin confianza al anclar al Dock y bloqueado `⌘+clic` sobre `.desktop` no confiables en Terminal.
+  - `/var/lib/malus-de/wifi-admin` pasa a `0755 root:root` con gestión exclusiva vía `pkexec`.
+  - El portapapeles ya no lee ni replica hacia `PRIMARY` selecciones sensibles; Ajustes copia claves Wi-Fi con `x-kde-passwordManagerHint=secret` y borrado a los 45 s; Contraseñas no degrada a `set_text` sin marca.
+- **Fase 11 — Decodificadores, barra superior e IPC (`M8`, `M10`, `M12`, `M13`, `B14`):**
+  - `tesseract` (Live Text) corre dentro de `bwrap` sin PNGs `0644` en `/tmp`; nuevo decodificador raster acotado (`decode_untrusted_image_bytes`/`file`, sin SVG/XML ni dimensiones desorbitadas) en Portapapeles, pila del Dock, Notificaciones y portadas MPRIS; `-protocol_whitelist file` en todas las invocaciones de `ffplay`.
+  - `mpris:artUrl` restringido a archivos locales regulares (excluyendo `/dev`, `/proc`, `/sys`) o `https://` públicos acotados a 5 s y 8 MiB; `StatusNotifierItem` valida `IconPixmap` con `checked_mul` (`1..=512`) y saca `find_icon_file` del hilo principal con presupuesto acotado.
+  - `ipc.rs` asegura carpetas `0700`, rechaza respaldos `/tmp` ajenos y verifica `SO_PEERCRED` también en clientes (`connect_ipc_socket`); eliminados respaldos `/tmp` en integración de shell (Terminal y Branches); socket del portapapeles con `0600`, `SO_PEERCRED`, tope de 16 clientes y lectura de encabezado acotada a 8 KiB; `CString` preasignados antes de `fork()` en `terminal/pty.rs`.
+- **Fase 12 — Higiene CLI, registros, `crash-worker` y `zeroize` (`B7`, `B8`, `B9`, `B11`, `B12`, `B13`):**
+  - Añadido `--` y rechazo de `-` inicial en CUPS, `hostnamectl` y gestores de paquetes; conexiones Wi-Fi abiertas y ocultas migradas a D-Bus (`Settings` y `TopBar`).
+  - Notificaciones ya no registran `summary`/`body` en `INFO`; informes de fallo, historial de Terminal y servidores recientes de Branches con permisos `0600` (sin contraseñas embebidas en URIs ni respaldos `/tmp`); página de prueba de `lp` por `stdin`, póster de vídeo por `pipe:1` en `bwrap`, eliminación de `/tmp/malus-de-drag-anchor.txt` y caché de miniaturas de vídeo con `SHA-256`.
+  - `services/crash-worker` con `CRASH_API_TOKEN` *fail-closed* y binding `[[ratelimits]]`; percent-encoding en `mailto:` y `Read::take(150_000)` en Quick Look; `zeroize_string` aplicado en Contraseñas, bloqueo/greeter y `polkit-agent` (cerrando la carrera de `CancelAuthentication` durante `preparing`).
+
+### Verificación
+- Pruebas unitarias en verde en `malus-de-common` (`archive`, `sandbox`, `file_chooser`, `apps`, `ipc`, `crash`, `pam_auth`, `video_thumb`), `malus-de-portal`, `malus-de-link` (25/25), `malus-de-compositor` (`client_trust`), `malus-de-clipboard` (11/11), `malus-de-top-bar` (47/47 no-hardware), `malus-de-terminal` (15/15), `malus-de-branches`, `malus-de-passwords` (30/30) y `malus-de-session-lock` (14/14).
+- `sh -n data/polkit/setup-wifi-admin.sh`, `node --check services/crash-worker/src/index.js` y `cargo check` sin advertencias en todos los crates afectados.
+
+---
+
 ## [2026-12-21] — Auditoría de seguridad del proyecto
 
 Revisión de todo el repositorio y plan de corrección por fases ([ADR 0024](decisiones/0024-auditoria-seguridad.md)).
