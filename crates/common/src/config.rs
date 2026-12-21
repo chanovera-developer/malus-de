@@ -194,7 +194,7 @@ impl Default for ParsedAppearanceSettings {
             accent_color_idx: 0,
             custom_accent_rgb: DEFAULT_CUSTOM_ACCENT_RGB,
             sidebar_icon_size_idx: 1,
-            tint_windows_with_wallpaper: true,
+            tint_windows_with_wallpaper: false,
             tint_content_pane: false,
             window_buttons_right: false,
             icon_widget_style_idx: 0,
@@ -2476,9 +2476,7 @@ pub struct DockConfig {
     pub magnification_max_size: u32,
     pub floating_gap: u32,
     pub corner_radius: u32,
-    #[serde(default)]
     pub corner_radius_top: Option<u32>,
-    #[serde(default)]
     pub corner_radius_bottom: Option<u32>,
     pub background_opacity: f32,
     pub blur_strength: u32,
@@ -2568,6 +2566,12 @@ pub enum DockIndicatorStyle {
 }
 
 fn default_dock_downloads_folder() -> Option<DockFolderConfig> {
+    let make_folder = |p: PathBuf| DockFolderConfig {
+        path: p.to_string_lossy().into_owned(),
+        sort_by: DockFolderSortBy::DateAdded,
+        display_as: DockFolderDisplayAs::Stack,
+        view_as: DockFolderViewAs::Grid,
+    };
     let home = std::env::var("HOME").ok().map(PathBuf::from)?;
     let user_dirs = home.join(".config/user-dirs.dirs");
     if let Ok(content) = std::fs::read_to_string(user_dirs) {
@@ -2579,7 +2583,7 @@ fn default_dock_downloads_folder() -> Option<DockFolderConfig> {
                     let expanded = unquoted.replace("$HOME", &home.to_string_lossy());
                     let p = PathBuf::from(expanded);
                     if p.is_dir() {
-                        return Some(DockFolderConfig::new(p.to_string_lossy().into_owned()));
+                        return Some(make_folder(p));
                     }
                 }
             }
@@ -2588,7 +2592,7 @@ fn default_dock_downloads_folder() -> Option<DockFolderConfig> {
     for name in ["Descargas", "Downloads"] {
         let p = home.join(name);
         if p.is_dir() {
-            return Some(DockFolderConfig::new(p.to_string_lossy().into_owned()));
+            return Some(make_folder(p));
         }
     }
     None
@@ -2599,17 +2603,17 @@ impl Default for DockConfig {
         Self {
             position: DockPosition::Bottom,
             style: DockStyle::Floating,
-            icon_size: 48,
+            icon_size: 54,
             magnification_enabled: true,
-            magnification_max_size: 62,
+            magnification_max_size: 78,
             floating_gap: 4,
-            corner_radius: 24,
-            corner_radius_top: None,
-            corner_radius_bottom: None,
+            corner_radius: 48,
+            corner_radius_top: Some(48),
+            corner_radius_bottom: Some(48),
             background_opacity: DEFAULT_DOCK_BACKGROUND_OPACITY,
             blur_strength: 24,
-            blur_enabled: true,
-            refraction_enabled: false,
+            blur_enabled: false,
+            refraction_enabled: true,
             refraction_intensity: DEFAULT_DOCK_REFRACTION_INTENSITY,
             genie_effect: true,
             indicator_style: DockIndicatorStyle::Dot,
@@ -2617,7 +2621,7 @@ impl Default for DockConfig {
             auto_hide: false,
             animate_opening: true,
             show_indicators: true,
-            show_recent_apps: true,
+            show_recent_apps: false,
             minimize_to_app_icon: false,
             titlebar_double_click_action: 0,
             show_on_secondary_displays: false,
@@ -2628,8 +2632,8 @@ impl Default for DockConfig {
                     icon: "dev.malus.Branches".to_string(),
                     command: "malus-de-branches".to_string(),
                     matchers: vec![
+                        "dev.malus.Branches".into(),
                         "malus-de-branches".into(),
-                        "dev.malus.branches".into(),
                         "branches".into(),
                     ],
                     icon_appearance: DockIconAppearance::Auto,
@@ -2642,29 +2646,7 @@ impl Default for DockConfig {
                         "dev.malus.Terminal".into(),
                         "dev.malus.terminal".into(),
                         "malus-de-terminal".into(),
-                    ],
-                    icon_appearance: DockIconAppearance::Auto,
-                },
-                DockAppConfig {
-                    name: "Editor de Texto".to_string(),
-                    icon: "org.gnome.TextEditor".to_string(),
-                    command: "gnome-text-editor -s".to_string(),
-                    matchers: vec![
-                        "texteditor".into(),
-                        "text-editor".into(),
-                        "gedit".into(),
-                        "org.gnome.texteditor".into(),
-                    ],
-                    icon_appearance: DockIconAppearance::Auto,
-                },
-                DockAppConfig {
-                    name: "Calculadora".to_string(),
-                    icon: "org.gnome.Calculator".to_string(),
-                    command: "gnome-calculator".to_string(),
-                    matchers: vec![
-                        "calculator".into(),
-                        "calculadora".into(),
-                        "org.gnome.calculator".into(),
+                        "terminal".into(),
                     ],
                     icon_appearance: DockIconAppearance::Auto,
                 },
@@ -2673,12 +2655,12 @@ impl Default for DockConfig {
                     icon: "dev.malus.Settings".to_string(),
                     command: "malus-de-settings".to_string(),
                     matchers: vec![
-                        "malus-de-settings".into(),
+                        "dev.malus.Settings".into(),
                         "dev.malus.settings".into(),
+                        "malus-de-settings".into(),
+                        "ajustes del sistema".into(),
                         "ajustes".into(),
                         "settings".into(),
-                        "configuración".into(),
-                        "configuracion".into(),
                     ],
                     icon_appearance: DockIconAppearance::Auto,
                 },
@@ -2692,7 +2674,7 @@ impl Default for DockConfig {
 pub const DOCK_SQUIRCLE_EXPONENT: f32 = 3.7;
 
 /// Opacidad de fondo predeterminada del Dock (independiente de la transparencia global Liquid Glass).
-pub const DEFAULT_DOCK_BACKGROUND_OPACITY: f32 = 0.42;
+pub const DEFAULT_DOCK_BACKGROUND_OPACITY: f32 = 0.0;
 
 /// Intensidad óptica predeterminada del lente de refracción Liquid Glass del Dock (`0.10..=1.50`).
 pub const DEFAULT_DOCK_REFRACTION_INTENSITY: f32 = 0.65;
@@ -3179,31 +3161,31 @@ impl Default for MenuBarConfig {
             clock_flash_separators: false,
             battery_show_percentage: true,
             battery_show_in_control_center: true,
-            canopy: true,
-            wifi: true,
+            canopy: false,
+            wifi: false,
             bluetooth: false,
-            battery: true,
+            battery: false,
             airdrop: false,
-            focus: true,
+            focus: false,
             focus_mode: 1,
-            screen_mirroring: true,
+            screen_mirroring: false,
             screen_mirroring_mode: 1,
-            display: true,
+            display: false,
             display_mode: 1,
-            sound: true,
+            sound: false,
             sound_mode: 1,
-            now_playing: true,
+            now_playing: false,
             now_playing_mode: 1,
             fast_user_switching: false,
             fast_user_switching_mode: 2,
             input_source: false,
             time_machine: false,
             keyboard_brightness: false,
-            timer: true,
+            timer: false,
             timer_mode: 1,
             weather: false,
-            power_profile: true,
-            window_tiling: true,
+            power_profile: false,
+            window_tiling: false,
             dark_mode: false,
             desktop_finder: false,
             clipboard: false,
@@ -3473,7 +3455,7 @@ pub struct ControlWidgetEntry {
 }
 
 /// Opacidad de fondo predeterminada de los widgets del Centro de Control (independiente del deslizador global).
-pub const DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY: f32 = 0.72;
+pub const DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY: f32 = 0.0;
 
 /// Intensidad óptica predeterminada del lente de refracción Liquid Glass del Centro de Control (`0.10..=1.50`).
 pub const DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY: f32 = 0.65;
@@ -3493,8 +3475,8 @@ impl Default for ControlCenterConfig {
     fn default() -> Self {
         Self {
             background_opacity: DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY,
-            blur_enabled: true,
-            refraction_enabled: false,
+            blur_enabled: false,
+            refraction_enabled: true,
             refraction_intensity: DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY,
             widgets: vec![
                 ControlWidgetEntry {
@@ -3526,17 +3508,10 @@ impl Default for ControlCenterConfig {
                     row_span: 1,
                 },
                 ControlWidgetEntry {
-                    kind: ControlWidgetKind::StageManager,
+                    kind: ControlWidgetKind::Clipboard,
                     col: 2,
                     row: 2,
-                    col_span: 1,
-                    row_span: 1,
-                },
-                ControlWidgetEntry {
-                    kind: ControlWidgetKind::ScreenMirroring,
-                    col: 3,
-                    row: 2,
-                    col_span: 1,
+                    col_span: 2,
                     row_span: 1,
                 },
                 ControlWidgetEntry {
@@ -3547,7 +3522,7 @@ impl Default for ControlCenterConfig {
                     row_span: 1,
                 },
                 ControlWidgetEntry {
-                    kind: ControlWidgetKind::DesktopFinder,
+                    kind: ControlWidgetKind::ScreenMirroring,
                     col: 1,
                     row: 3,
                     col_span: 1,
@@ -3992,9 +3967,9 @@ impl Default for DesktopDockConfig {
         Self {
             show_items_on_desktop: true,
             show_items_in_stage_manager: false,
-            click_wallpaper_shows_desktop: 0,
+            click_wallpaper_shows_desktop: 1,
             stage_manager_enabled: false,
-            stage_manager_recent_apps: true,
+            stage_manager_recent_apps: false,
             stage_manager_app_windows: 0,
             widgets_on_desktop: true,
             widgets_in_stage_manager: true,
@@ -4297,7 +4272,7 @@ impl DesktopIconsConfig {
         cfg.save()
     }
 
-    pub const DEFAULT_ICON_SIZE: u32 = 64;
+    pub const DEFAULT_ICON_SIZE: u32 = 63;
     pub const MIN_ICON_SIZE: u32 = 32;
     pub const MAX_ICON_SIZE: u32 = 96;
 
@@ -4478,10 +4453,10 @@ impl Default for BranchesConfig {
             list_icon_size: 18,
             show_hidden: false,
             show_hard_disks_on_desktop: false,
-            show_external_disks_on_desktop: true,
-            show_optical_media_on_desktop: true,
+            show_external_disks_on_desktop: false,
+            show_optical_media_on_desktop: false,
             show_connected_servers_on_desktop: false,
-            new_window_target: Self::TARGET_RECENTS.to_string(),
+            new_window_target: Self::TARGET_HOME.to_string(),
             sync_desktop_and_documents: false,
             open_folders_in_tabs: true,
             suggest_file_names: true,
@@ -4495,8 +4470,8 @@ impl Default for BranchesConfig {
             sidebar_show_downloads: true,
             sidebar_show_videos: false,
             sidebar_show_music: false,
-            sidebar_show_pictures: false,
-            sidebar_show_cloud_storage: true,
+            sidebar_show_pictures: true,
+            sidebar_show_cloud_storage: false,
             sidebar_show_home: true,
             sidebar_show_computer: false,
             sidebar_show_hard_disks: true,
@@ -4551,13 +4526,13 @@ impl Default for BranchesConfig {
             gallery_show_filename: false,
             spring_loaded_folders: true,
             spring_loaded_delay_ms: 600,
-            terminal_drawer_height: 240,
+            terminal_drawer_height: 343,
         }
     }
 }
 
 impl BranchesConfig {
-    pub const DEFAULT_ICON_SIZE: u32 = DesktopIconsConfig::DEFAULT_ICON_SIZE;
+    pub const DEFAULT_ICON_SIZE: u32 = 70;
     pub const MIN_ICON_SIZE: u32 = 32;
     pub const MAX_ICON_SIZE: u32 = 128;
     pub const MIN_GRID_SPACING: u32 = 0;
@@ -4614,8 +4589,8 @@ impl BranchesConfig {
             "title".to_string(),
             "flexible_space".to_string(),
             "view".to_string(),
+            "terminal".to_string(),
             "group".to_string(),
-            "split".to_string(),
             "share".to_string(),
             "tags".to_string(),
             "action".to_string(),
@@ -5763,9 +5738,9 @@ impl DisplayOutputConfig {
 impl Default for DisplaysConfig {
     fn default() -> Self {
         Self {
-            linked_physical_1to1: true,
+            linked_physical_1to1: false,
             master_scale: 1.0,
-            brightness: 80.0,
+            brightness: 100.0,
             show_resolutions_as_list: false,
             screen_corner_radius: 32.0,
             window_corner_radius: 32.0,
@@ -6540,7 +6515,7 @@ impl AppNotificationRule {
 }
 
 /// Opacidad de fondo predeterminada de notificaciones y globos OSD de volumen/brillo (independiente del deslizador global).
-pub const DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY: f32 = 0.66;
+pub const DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY: f32 = 0.475;
 
 /// Intensidad óptica predeterminada del lente de refracción Liquid Glass en notificaciones y globos OSD (`0.10..=1.50`).
 pub const DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY: f32 = 0.65;
@@ -6562,8 +6537,8 @@ impl Default for NotificationsConfig {
         Self {
             preview_mode: NotificationPreviewMode::default(),
             background_opacity: DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY,
-            blur_enabled: true,
-            refraction_enabled: false,
+            blur_enabled: false,
+            refraction_enabled: true,
             refraction_intensity: DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY,
             app_rules: std::collections::BTreeMap::new(),
         }
@@ -7904,9 +7879,15 @@ mod tests {
 
         // Apariencia aislada de notificaciones y globos OSD (opacidad, blur XOR refracción e intensidad)
         assert!((parsed.clamped_background_opacity() - DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY).abs() < 1e-5);
-        assert!(parsed.effective_blur_enabled());
-        assert!(!parsed.effective_refraction_enabled());
+        assert!(!parsed.effective_blur_enabled());
+        assert!(parsed.effective_refraction_enabled());
         assert!((parsed.clamped_refraction_intensity() - DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY).abs() < 1e-5);
+
+        let mut blur_cfg = NotificationsConfig::default();
+        blur_cfg.blur_enabled = true;
+        blur_cfg.refraction_enabled = false;
+        assert!(blur_cfg.effective_blur_enabled());
+        assert!(!blur_cfg.effective_refraction_enabled());
 
         let mut refract_cfg = NotificationsConfig::default();
         refract_cfg.background_opacity = 1.4;
@@ -8319,15 +8300,16 @@ mod tests {
         let default_cfg = DockConfig::default();
         let toml_str = toml::to_string_pretty(&default_cfg).expect("Serialización falló");
         let parsed: DockConfig = toml::from_str(&toml_str).expect("Deserialización falló");
-        assert_eq!(parsed.apps.len(), 5);
-        assert_eq!(parsed.icon_size, 48);
-        assert_eq!(parsed.magnification_max_size, 62);
+        assert_eq!(parsed.apps.len(), 3);
+        assert_eq!(parsed.icon_size, 54);
+        assert_eq!(parsed.magnification_max_size, 78);
         assert_eq!(parsed.floating_gap, 4);
+        assert_eq!(parsed.corner_radius, 48);
         assert_eq!(parsed.position, DockPosition::Bottom);
-        assert!(parsed.blur_enabled);
-        assert!(parsed.effective_blur_enabled());
-        assert!(!parsed.refraction_enabled);
-        assert!(!parsed.effective_refraction_enabled());
+        assert!(!parsed.blur_enabled);
+        assert!(!parsed.effective_blur_enabled());
+        assert!(parsed.refraction_enabled);
+        assert!(parsed.effective_refraction_enabled());
         assert!((parsed.clamped_refraction_intensity() - DEFAULT_DOCK_REFRACTION_INTENSITY).abs() < 1e-5);
 
         let mut linked = parsed.clone();
@@ -8338,9 +8320,10 @@ mod tests {
         assert!((linked.clamped_refraction_intensity() - 1.50).abs() < 1e-5);
         linked.refraction_intensity = 0.0;
         assert!((linked.clamped_refraction_intensity() - 0.10).abs() < 1e-5);
-        linked.blur_enabled = false;
-        assert!(linked.effective_refraction_enabled());
-        assert!(!linked.effective_blur_enabled());
+        linked.refraction_enabled = false;
+        linked.blur_enabled = true;
+        assert!(!linked.effective_refraction_enabled());
+        assert!(linked.effective_blur_enabled());
     }
 
     #[test]
@@ -8361,10 +8344,10 @@ mod tests {
         assert_eq!(parsed.icon_size, 56);
         assert!(!parsed.magnification_enabled);
         assert_eq!(parsed.floating_gap, 14);
-        assert_eq!(parsed.corner_radius, 24); // default
+        assert_eq!(parsed.corner_radius, 48); // default
         assert!(parsed.animate_opening);
         assert!(parsed.show_indicators);
-        assert!(parsed.show_recent_apps);
+        assert!(!parsed.show_recent_apps);
         assert!(!parsed.auto_hide);
         assert!(!parsed.minimize_to_app_icon);
         assert_eq!(parsed.apps.len(), 1);
@@ -8465,14 +8448,14 @@ mod tests {
     fn test_dock_config_load_or_create_default() {
         let cfg = DockConfig::load_or_create_default();
         assert!(!cfg.apps.is_empty());
-        assert_eq!(DockConfig::default().apps.len(), 5);
+        assert_eq!(DockConfig::default().apps.len(), 3);
         assert!(cfg.icon_size > 0);
     }
 
     #[test]
     fn test_displays_config_brightness() {
         let mut cfg = DisplaysConfig::default();
-        assert_eq!(cfg.brightness, 80.0);
+        assert_eq!(cfg.brightness, 100.0);
         cfg.brightness = 95.0;
         let toml_str = toml::to_string(&cfg).unwrap();
         let parsed: DisplaysConfig = toml::from_str(&toml_str).unwrap();
@@ -8482,6 +8465,8 @@ mod tests {
     #[test]
     fn test_displays_config_1to1_and_arrangement() {
         let mut cfg = DisplaysConfig::default();
+        assert!(!cfg.linked_physical_1to1);
+        cfg.linked_physical_1to1 = true;
         cfg.outputs = vec![
             DisplayOutputConfig {
                 connector: "DP-1".to_string(),
@@ -9082,9 +9067,13 @@ apps = []
         let branches = BranchesConfig::default();
         let desktop = DesktopIconsConfig::default();
 
-        assert_eq!(branches.icon_size, desktop.icon_size);
-        assert_eq!(branches.icon_size, 64);
-        assert_eq!(branches.icon_grid_metrics(), desktop.icon_grid_metrics());
+        assert_eq!(branches.icon_size, 70);
+        assert_eq!(desktop.icon_size, 63);
+        assert_eq!(branches.new_window_target, BranchesConfig::TARGET_HOME);
+        assert!(branches.sidebar_show_pictures);
+        assert!(!branches.sidebar_show_cloud_storage);
+        assert_eq!(branches.terminal_drawer_height, 343);
+        assert!(branches.icon_grid_metrics().icon_size >= desktop.icon_grid_metrics().icon_size);
 
         let custom = BranchesConfig {
             icon_size: 200,
@@ -9233,7 +9222,7 @@ apps = []
         assert!(!def.show_background);
         assert_eq!(def.recent_items_count, 10);
         assert!(def.show_gallery_suggestions);
-        assert!(def.canopy && def.wifi && def.battery && !def.bluetooth && !def.airdrop);
+        assert!(!def.canopy && !def.wifi && !def.battery && !def.bluetooth && !def.airdrop);
 
         let serialized = toml::to_string_pretty(&def).unwrap();
         let parsed: MenuBarConfig = toml::from_str(&serialized).unwrap();
@@ -9255,14 +9244,17 @@ apps = []
         assert!(!dock_def.auto_hide);
         assert!(dock_def.animate_opening);
         assert!(dock_def.show_indicators);
-        assert!(dock_def.show_recent_apps);
+        assert!(!dock_def.show_recent_apps);
         assert!(!dock_def.minimize_to_app_icon);
         assert_eq!(dock_def.titlebar_double_click_action, 0);
-        assert!((dock_def.dock_corner_radius() - 36.0).abs() < f32::EPSILON);
-        assert_eq!(dock_def.dock_corner_radii(), (36.0, 36.0));
-        let mut dock_large = dock_def.clone();
+        assert!((dock_def.dock_corner_radius() - 48.0).abs() < f32::EPSILON);
+        assert_eq!(dock_def.dock_corner_radii(), (48.0, 48.0));
+        let mut dock_auto = dock_def.clone();
+        dock_auto.corner_radius_top = None;
+        dock_auto.corner_radius_bottom = None;
+        let mut dock_large = dock_auto.clone();
         dock_large.icon_size = 96;
-        assert!(dock_large.dock_corner_radius() > dock_def.dock_corner_radius());
+        assert!(dock_large.dock_corner_radius() > dock_auto.dock_corner_radius());
         let mut dock_classic = dock_def.clone();
         dock_classic.floating_gap = 0;
         dock_classic.corner_radius_top = Some(12);
@@ -9760,17 +9752,21 @@ apps = []
     #[test]
     fn control_center_config_default_layout_and_dnd_operations_work() {
         let mut cfg = ControlCenterConfig::default();
-        // Todos de serie salvo el Portapapeles, que es opcional (se añade desde «Editar
-        // controles», como su icono de la barra de menús, que también viene apagado).
+        // Disposición predeterminada actual: incluye Portapapeles y excluye StageManager y DesktopFinder.
         for &kind in ControlWidgetKind::ALL {
+            let expected = !matches!(
+                kind,
+                ControlWidgetKind::StageManager | ControlWidgetKind::DesktopFinder
+            );
             assert_eq!(
                 cfg.contains(kind),
-                kind != ControlWidgetKind::Clipboard,
+                expected,
                 "{kind:?} en la disposición por defecto"
             );
         }
-        assert_eq!(cfg.widgets.len(), ControlWidgetKind::ALL.len() - 1);
+        assert_eq!(cfg.widgets.len(), ControlWidgetKind::ALL.len() - 2);
         assert!(cfg.contains(ControlWidgetKind::Wifi));
+        assert!(cfg.contains(ControlWidgetKind::Clipboard));
         assert!(cfg.contains(ControlWidgetKind::Sound));
         assert_eq!(cfg.max_row_end(), 6);
 
@@ -9781,10 +9777,10 @@ apps = []
         assert!(cfg.add_widget(ControlWidgetKind::DarkMode));
         assert!(cfg.contains(ControlWidgetKind::DarkMode));
 
-        // El opcional se añade y luego se quita sin tocar la disposición de serie.
-        assert!(cfg.add_widget(ControlWidgetKind::Clipboard));
-        assert!(cfg.contains(ControlWidgetKind::Clipboard));
-        assert!(cfg.remove_widget(ControlWidgetKind::Clipboard));
+        // Un widget opcional no incluido se añade y luego se quita sin tocar la disposición de serie.
+        assert!(cfg.add_widget(ControlWidgetKind::StageManager));
+        assert!(cfg.contains(ControlWidgetKind::StageManager));
+        assert!(cfg.remove_widget(ControlWidgetKind::StageManager));
 
         // Colocar un widget sobre otro intercambia / reposiciona limpiamente
         cfg.place_widget_at(ControlWidgetKind::DarkMode, 2, 2);
@@ -9803,9 +9799,15 @@ apps = []
 
         // Apariencia aislada del Centro de Control (opacidad, desenfoque XOR refracción e intensidad)
         assert!((parsed.clamped_background_opacity() - DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY).abs() < 1e-5);
-        assert!(parsed.effective_blur_enabled());
-        assert!(!parsed.effective_refraction_enabled());
+        assert!(!parsed.effective_blur_enabled());
+        assert!(parsed.effective_refraction_enabled());
         assert!((parsed.clamped_refraction_intensity() - DEFAULT_CONTROL_CENTER_REFRACTION_INTENSITY).abs() < 1e-5);
+
+        let mut blur_cfg = ControlCenterConfig::default();
+        blur_cfg.blur_enabled = true;
+        blur_cfg.refraction_enabled = false;
+        assert!(blur_cfg.effective_blur_enabled());
+        assert!(!blur_cfg.effective_refraction_enabled());
 
         let mut refract_cfg = ControlCenterConfig::default();
         refract_cfg.background_opacity = 1.5;

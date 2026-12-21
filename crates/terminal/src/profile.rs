@@ -125,12 +125,12 @@ pub struct TerminalConfig {
 impl Default for TerminalConfig {
     fn default() -> Self {
         Self {
-            theme_mode: ThemeMode::System,
+            theme_mode: ThemeMode::Dark,
             profile_id: "auto".to_string(),
             custom_bg: None,
             custom_fg: None,
             custom_cursor: None,
-            opacity: 0.68,
+            opacity: 0.95,
             blur_enabled: true,
             font_family: "JetBrains Mono".to_string(),
             font_size: 13.0,
@@ -484,11 +484,13 @@ mod tests {
     #[test]
     fn resolves_system_theme_and_independent_override() {
         let mut cfg = TerminalConfig::default();
-        let dark = cfg.resolve_theme(true, false);
+        let dark = cfg.resolve_theme(false, false);
         assert_eq!(dark.palette.id, "malus_glass_dark");
-        assert!((dark.bg_alpha - 0.68).abs() < 1e-6);
+        assert!((dark.bg_alpha - 0.95).abs() < 1e-6);
         assert!(dark.blur_active);
 
+        // En modo Automático sigue el tema claro/oscuro del entorno
+        cfg.theme_mode = ThemeMode::System;
         let light = cfg.resolve_theme(false, false);
         assert_eq!(light.palette.id, "malus_glass_light");
 

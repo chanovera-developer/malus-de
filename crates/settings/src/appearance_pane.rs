@@ -106,7 +106,7 @@ impl Default for AppearancePreferences {
             icon_widget_style_idx: 0,
             folder_color_idx: 0,
             sidebar_icon_size_idx: 1,
-            tint_windows_with_wallpaper: true,
+            tint_windows_with_wallpaper: false,
             tint_content_pane: false,
             window_buttons_right: false,
             show_scrollbars_idx: 0,
