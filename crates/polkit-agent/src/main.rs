@@ -100,7 +100,7 @@ fn main() {
         std::mem::forget(app.hold());
         load_css();
 
-        let (agent_tx, agent_rx) = async_channel::unbounded::<AgentEvent>();
+        let (agent_tx, agent_rx) = async_channel::bounded::<AgentEvent>(64);
         let (helper_tx, helper_rx) = async_channel::unbounded::<(u64, HelperEvent)>();
         with_ctrl(|c| {
             c.app = Some(app.clone());

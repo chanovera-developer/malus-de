@@ -40,6 +40,7 @@ pub enum AgentEvent {
 pub enum AgentError {
     #[zbus(error)]
     ZBus(zbus::Error),
+    NotAuthorized(String),
     Cancelled(String),
     Failed(String),
 }
@@ -48,22 +49,89 @@ struct Agent {
     tx: async_channel::Sender<AgentEvent>,
 }
 
-#[zbus::interface(name = "org.freedesktop.PolicyKit1.AuthenticationAgent")]
+/// Comprueba que el remitente D-Bus coincide con el propietario actual de
+/// `org.freedesktop.PolicyKit1` (fail-closed ante ausencia de remitente o error de consulta).
+fn validate_polkit_sender(
+    sender: Option<&str>,
+    polkit_owner: Result<&str, &str>,
+) -> Result<(), &'static str> {
+    let Some(sender) = sender.filter(|s| !s.is_empty()) else {
+        return Err("sin remitente D-Bus");
+    };
+    let owner = polkit_owner
+        .map_err(|_| "no se pudo resolver org.freedesktop.PolicyKit1")?
+        .trim();
+    if owner.is_empty() || sender != owner {
+        return Err("remitente distinto de org.freedesktop.PolicyKit1");
+    }
+    Ok(())
+}
+
+async fn polkit_name_owner(conn: &zbus::Connection) -> Result<String, String> {
+    let reply = conn
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &("org.freedesktop.PolicyKit1",),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    reply
+        .body()
+        .deserialize::<String>()
+        .map_err(|e| e.to_string())
+}
+
 impl Agent {
+    async fn authorize_sender<F, Fut>(
+        sender: Option<&str>,
+        lookup_owner: F,
+    ) -> Result<(), AgentError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<String, String>>,
+    {
+        if sender.is_none_or(str::is_empty) {
+            tracing::warn!("🛡️ [Polkit] Petición rechazada: mensaje D-Bus sin remitente");
+            return Err(AgentError::NotAuthorized("Remitente no autorizado".into()));
+        }
+        let owner_res = lookup_owner().await;
+        if let Err(reason) =
+            validate_polkit_sender(sender, owner_res.as_deref().map_err(String::as_str))
+        {
+            tracing::warn!(
+                "🛡️ [Polkit] Petición rechazada ({reason}, sender={:?}, owner={:?})",
+                sender,
+                owner_res
+            );
+            return Err(AgentError::NotAuthorized("Remitente no autorizado".into()));
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
-    async fn begin_authentication(
+    async fn handle_begin_authentication<F, Fut>(
         &self,
+        sender: Option<&str>,
+        lookup_owner: F,
         action_id: &str,
         message: &str,
-        _icon_name: &str,
-        _details: HashMap<String, String>,
         cookie: &str,
         identities: Vec<(String, HashMap<String, OwnedValue>)>,
-    ) -> Result<(), AgentError> {
+    ) -> Result<(), AgentError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<String, String>>,
+    {
+        Self::authorize_sender(sender, lookup_owner).await?;
         tracing::info!("🛡️ [Polkit] Autenticación solicitada para {action_id}");
         let identities = resolve_identities(&identities);
         if identities.is_empty() {
-            return Err(AgentError::Failed("No hay cuentas que puedan autorizar".into()));
+            return Err(AgentError::Failed(
+                "No hay cuentas que puedan autorizar".into(),
+            ));
         }
         let (reply, result) = async_channel::bounded(1);
         let request = AuthRequest {
@@ -81,13 +149,62 @@ impl Agent {
         }
     }
 
-    async fn cancel_authentication(&self, cookie: &str) {
+    async fn handle_cancel_authentication<F, Fut>(
+        &self,
+        sender: Option<&str>,
+        lookup_owner: F,
+        cookie: &str,
+    ) -> Result<(), AgentError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<String, String>>,
+    {
+        Self::authorize_sender(sender, lookup_owner).await?;
         let _ = self
             .tx
             .send(AgentEvent::Cancel {
                 cookie: cookie.to_string(),
             })
             .await;
+        Ok(())
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.PolicyKit1.AuthenticationAgent")]
+impl Agent {
+    #[allow(clippy::too_many_arguments)]
+    async fn begin_authentication(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        action_id: &str,
+        message: &str,
+        _icon_name: &str,
+        _details: HashMap<String, String>,
+        cookie: &str,
+        identities: Vec<(String, HashMap<String, OwnedValue>)>,
+    ) -> Result<(), AgentError> {
+        let sender = header.sender().map(|s| s.as_str());
+        self.handle_begin_authentication(
+            sender,
+            || polkit_name_owner(conn),
+            action_id,
+            message,
+            cookie,
+            identities,
+        )
+        .await
+    }
+
+    async fn cancel_authentication(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        cookie: &str,
+    ) -> Result<(), AgentError> {
+        let sender = header.sender().map(|s| s.as_str());
+        self.handle_cancel_authentication(sender, || polkit_name_owner(conn), cookie)
+            .await
     }
 }
 
@@ -295,5 +412,142 @@ mod tests {
         assert_eq!(find_identity(&ids, ""), None);
         assert_eq!(display_name(&ids[0]), "Cristian Vera");
         assert_eq!(display_name(&ids[1]), "admin");
+    }
+
+    fn current_user_identities() -> Vec<(String, HashMap<String, OwnedValue>)> {
+        let uid = unsafe { libc::getuid() };
+        let mut details = HashMap::new();
+        details.insert("uid".to_string(), OwnedValue::from(uid));
+        vec![("unix-user".to_string(), details)]
+    }
+
+    #[test]
+    fn validate_polkit_sender_enforces_exact_owner_fail_closed() {
+        assert!(validate_polkit_sender(Some(":1.42"), Ok(":1.42")).is_ok());
+        assert!(validate_polkit_sender(Some(":1.99"), Ok(":1.42")).is_err());
+        assert!(validate_polkit_sender(None, Ok(":1.42")).is_err());
+        assert!(validate_polkit_sender(Some(""), Ok(":1.42")).is_err());
+        assert!(validate_polkit_sender(Some(":1.42"), Ok("")).is_err());
+        assert!(validate_polkit_sender(Some(":1.42"), Err("NameHasNoOwner")).is_err());
+    }
+
+    #[test]
+    fn begin_authentication_accepts_only_polkit_owner() {
+        // Propietario válido de org.freedesktop.PolicyKit1 -> permitido
+        let (tx, rx) = async_channel::bounded(4);
+        let agent = Agent { tx };
+        let responder = std::thread::spawn(move || {
+            let ev = rx.recv_blocking().expect("evento Begin");
+            match ev {
+                AgentEvent::Begin { request, reply } => {
+                    assert_eq!(request.cookie, "cookie-ok");
+                    assert_eq!(request.message, "Autorizar");
+                    reply.send_blocking(true).unwrap();
+                }
+                AgentEvent::Cancel { .. } => panic!("se esperaba Begin"),
+            }
+        });
+        let res = zbus::block_on(agent.handle_begin_authentication(
+            Some(":1.42"),
+            || async { Ok(":1.42".to_string()) },
+            "org.example.action",
+            "Autorizar",
+            "cookie-ok",
+            current_user_identities(),
+        ));
+        assert!(res.is_ok());
+        responder.join().unwrap();
+
+        // Remitente de otro proceso local -> rechazado sin encolar
+        let (tx, rx) = async_channel::bounded(4);
+        let agent = Agent { tx };
+        let res = zbus::block_on(agent.handle_begin_authentication(
+            Some(":1.99"),
+            || async { Ok(":1.42".to_string()) },
+            "org.example.action",
+            "Phishing",
+            "cookie-bad",
+            current_user_identities(),
+        ));
+        assert!(matches!(res, Err(AgentError::NotAuthorized(_))));
+        assert!(rx.try_recv().is_err());
+
+        // Remitente ausente -> fail-closed sin consultar D-Bus ni encolar
+        let lookup_called = std::sync::atomic::AtomicBool::new(false);
+        let res = zbus::block_on(agent.handle_begin_authentication(
+            None,
+            || {
+                lookup_called.store(true, std::sync::atomic::Ordering::SeqCst);
+                async { Ok(":1.42".to_string()) }
+            },
+            "org.example.action",
+            "Sin remitente",
+            "cookie-none",
+            current_user_identities(),
+        ));
+        assert!(matches!(res, Err(AgentError::NotAuthorized(_))));
+        assert!(!lookup_called.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(rx.try_recv().is_err());
+
+        // Error al consultar GetNameOwner -> fail-closed sin encolar
+        let res = zbus::block_on(agent.handle_begin_authentication(
+            Some(":1.42"),
+            || async { Err("org.freedesktop.DBus.Error.NameHasNoOwner".to_string()) },
+            "org.example.action",
+            "Error bus",
+            "cookie-err",
+            current_user_identities(),
+        ));
+        assert!(matches!(res, Err(AgentError::NotAuthorized(_))));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn cancel_authentication_accepts_only_polkit_owner() {
+        // Propietario válido -> permitido y entrega evento Cancel
+        let (tx, rx) = async_channel::bounded(4);
+        let agent = Agent { tx };
+        let res = zbus::block_on(agent.handle_cancel_authentication(
+            Some(":1.42"),
+            || async { Ok(":1.42".to_string()) },
+            "cookie-cancel",
+        ));
+        assert!(res.is_ok());
+        match rx.try_recv() {
+            Ok(AgentEvent::Cancel { cookie }) => assert_eq!(cookie, "cookie-cancel"),
+            _ => panic!("se esperaba AgentEvent::Cancel"),
+        }
+
+        // Remitente no autorizado -> rechazado sin encolar
+        let res = zbus::block_on(agent.handle_cancel_authentication(
+            Some(":1.99"),
+            || async { Ok(":1.42".to_string()) },
+            "cookie-bad",
+        ));
+        assert!(matches!(res, Err(AgentError::NotAuthorized(_))));
+        assert!(rx.try_recv().is_err());
+
+        // Remitente ausente -> fail-closed sin consultar D-Bus ni encolar
+        let lookup_called = std::sync::atomic::AtomicBool::new(false);
+        let res = zbus::block_on(agent.handle_cancel_authentication(
+            None,
+            || {
+                lookup_called.store(true, std::sync::atomic::Ordering::SeqCst);
+                async { Ok(":1.42".to_string()) }
+            },
+            "cookie-none",
+        ));
+        assert!(matches!(res, Err(AgentError::NotAuthorized(_))));
+        assert!(!lookup_called.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(rx.try_recv().is_err());
+
+        // Error al consultar GetNameOwner -> fail-closed sin encolar
+        let res = zbus::block_on(agent.handle_cancel_authentication(
+            Some(":1.42"),
+            || async { Err("org.freedesktop.DBus.Error.NameHasNoOwner".to_string()) },
+            "cookie-err",
+        ));
+        assert!(matches!(res, Err(AgentError::NotAuthorized(_))));
+        assert!(rx.try_recv().is_err());
     }
 }
