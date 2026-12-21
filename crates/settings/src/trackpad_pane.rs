@@ -1,4 +1,4 @@
-use malus_de_ui::{button, surface};
+use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -1038,7 +1038,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     let (bt_wrap, bt_btn) =
         button::pill(t("settings_trackpad.setup_bt_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_trackpad.help_tooltip"));
-    let help_pop = Popover::builder().has_arrow(true).build();
+    let help_pop = Popover::new();
     let help_lbl = Label::builder()
         .label(
             t("settings_trackpad.help_body"),
@@ -1051,7 +1051,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .margin_start(10)
         .margin_end(10)
         .build();
-    help_pop.set_child(Some(&help_lbl));
+    popover::set_content(&help_pop, &help_lbl);
     help_btn.set_popover(Some(&help_pop));
 
     footer.append(&bt_wrap);

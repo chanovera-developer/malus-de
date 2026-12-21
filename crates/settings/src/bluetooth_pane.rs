@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use crate::wifi_pane::{details_card, details_control_row, details_value_row, detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 use malus_de_common::i18n::{t, tf};
 use gtk4::prelude::*;
@@ -586,10 +586,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
     });
 
     // Popover de ayuda '?'
-    let help_popover = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
+    let help_popover = Popover::new();
     let help_pop_box = GtkBox::builder().orientation(Orientation::Vertical).build();
     let help_lbl_pop = Label::builder()
         .label(t("settings_bluetooth.help_body"))
@@ -602,7 +599,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .margin_end(12)
         .build();
     help_pop_box.append(&help_lbl_pop);
-    help_popover.set_child(Some(&help_pop_box));
+    popover::set_content(&help_popover, &help_pop_box);
     help_btn.set_popover(Some(&help_popover));
 
     // Refresco periódico únicamente mientras el panel esté mapeado (se detiene al cambiar de panel)

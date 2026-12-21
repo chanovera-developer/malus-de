@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const SCREENTIME_PANEL_ID: &str = "screentime";
 pub const SCREENTIME_APPS_SUBPANEL_ID: &str = "screentime-apps";
@@ -929,10 +929,8 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         .build();
     let (add_wrap, add_btn) = button::pill(t("settings_screentime.add_apps_btn"), surface::Pill::Soft);
     let pop = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
         .position(gtk4::PositionType::Bottom)
-        .css_classes(["malus-popover-menu"])
         .build();
     pop.set_parent(&add_btn);
     let pop_unroot = pop.clone();
@@ -1083,7 +1081,6 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
             let box_list = GtkBox::builder()
                 .orientation(Orientation::Vertical)
                 .spacing(2)
-                .css_classes(["wifi-popover-box"])
                 .build();
             let current = c_pop.borrow().always_allowed_apps.clone();
             let mut count = 0usize;
@@ -1091,7 +1088,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                 if current.iter().any(|a| a.eq_ignore_ascii_case(&app.name)) {
                     continue;
                 }
-                let (w, b) = make_popover_action_row(&app.name, false, None);
+                let b = button::menu_row(&app.name);
                 let c_sel = c_pop.clone();
                 let name_sel = app.name.clone();
                 let p_sel = pop_open.clone();
@@ -1114,7 +1111,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                     p_sel.popdown();
                     rf_sel();
                 });
-                box_list.append(&w);
+                box_list.append(&b);
                 count += 1;
             }
             if count == 0 {
@@ -1130,7 +1127,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                 );
             }
             scroll.set_child(Some(&box_list));
-            pop_open.set_child(Some(&scroll));
+            popover::set_content(&pop_open, &scroll);
             pop_open.popup();
         });
     }
@@ -2294,10 +2291,8 @@ where
     );
 
     let popover = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
         .position(gtk4::PositionType::Bottom)
-        .css_classes(["malus-popover-menu"])
         .build();
     let scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
@@ -2309,24 +2304,23 @@ where
     let list = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
-        .css_classes(["wifi-popover-box"])
         .build();
     let cb = Rc::new(on_select);
     for hour in 0u8..24 {
         for minute in [0u8, 30u8] {
             let text = format!("{hour:02}:{minute:02}");
-            let (wrap, btn) = make_popover_action_row(&text, false, None);
+            let btn = button::menu_row(&text);
             let cb_c = cb.clone();
             let pop_c = popover.clone();
             btn.connect_clicked(move |_| {
                 cb_c(hour, minute);
                 pop_c.popdown();
             });
-            list.append(&wrap);
+            list.append(&btn);
         }
     }
     scroll.set_child(Some(&list));
-    popover.set_child(Some(&scroll));
+    popover::set_content(&popover, &scroll);
 
     MenuButton::builder()
         .child(&content)

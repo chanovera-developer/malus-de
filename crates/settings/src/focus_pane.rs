@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const FOCUS_PANEL_ID: &str = "focus";
 pub const FOCUS_DETAIL_SUBPANEL_ID: &str = "focus-detail";
@@ -171,10 +171,8 @@ fn build_focus_main_pane(
         .build();
     let (add_wrap, add_btn) = button::pill(t("settings_focus.add_focus_btn"), surface::Pill::Soft);
     let add_popover = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
         .position(gtk4::PositionType::Bottom)
-        .css_classes(["malus-popover-menu"])
         .build();
     add_popover.set_parent(&add_btn);
     let add_pop_unroot = add_popover.clone();
@@ -420,7 +418,6 @@ fn build_focus_main_pane(
         let pop_box = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .spacing(4)
-            .css_classes(["wifi-popover-box"])
             .width_request(240)
             .build();
         pop_box.append(
@@ -485,7 +482,7 @@ fn build_focus_main_pane(
 
         for &(preset_key, preset_icon, preset_color) in &QUICK_PRESETS {
             let preset_name = t(preset_key);
-            let (item_wrap, item_btn) = make_popover_action_row(preset_name, false, None);
+            let item_btn = button::menu_row(preset_name);
             let cfg_c = cfg.clone();
             let sel_c = selected_mode_id.clone();
             let nav_c = navigate.clone();
@@ -503,10 +500,10 @@ fn build_focus_main_pane(
                 *sel_c.borrow_mut() = new_id;
                 nav_c(FOCUS_DETAIL_SUBPANEL_ID);
             });
-            pop_box.append(&item_wrap);
+            pop_box.append(&item_btn);
         }
 
-        add_popover.set_child(Some(&pop_box));
+        popover::set_content(&add_popover, &pop_box);
         let pop_open = add_popover.clone();
         add_btn.connect_clicked(move |_| {
             pop_open.popup();
@@ -765,10 +762,8 @@ fn build_focus_detail_pane(
 
         let (add_app_wrap, add_app_btn) = button::pill(t("settings_focus.add_app_btn"), surface::Pill::Soft);
         let apps_pop = Popover::builder()
-            .has_arrow(false)
             .autohide(true)
             .position(gtk4::PositionType::Bottom)
-            .css_classes(["malus-popover-menu"])
             .build();
         apps_pop.set_parent(&add_app_btn);
         let apps_pop_unroot = apps_pop.clone();
@@ -791,7 +786,6 @@ fn build_focus_detail_pane(
                 let list = GtkBox::builder()
                     .orientation(Orientation::Vertical)
                     .spacing(2)
-                    .css_classes(["wifi-popover-box"])
                     .build();
                 let already = c_pop
                     .borrow()
@@ -804,7 +798,7 @@ fn build_focus_detail_pane(
                     if already.iter().any(|a| a.eq_ignore_ascii_case(&app.name)) {
                         continue;
                     }
-                    let (row_w, row_b) = make_popover_action_row(&app.name, false, None);
+                    let row_b = button::menu_row(&app.name);
                     let c_sel = c_pop.clone();
                     let id_sel = id_pop.clone();
                     let name_sel = app.name.clone();
@@ -828,7 +822,7 @@ fn build_focus_detail_pane(
                         pop_sel.popdown();
                         rf_sel();
                     });
-                    list.append(&row_w);
+                    list.append(&row_b);
                     added_count += 1;
                 }
                 if added_count == 0 {
@@ -844,7 +838,7 @@ fn build_focus_detail_pane(
                     );
                 }
                 scroll.set_child(Some(&list));
-                pop_open.set_child(Some(&scroll));
+                popover::set_content(&pop_open, &scroll);
                 pop_open.popup();
             });
         }
@@ -1247,10 +1241,8 @@ where
     );
 
     let popover = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
         .position(gtk4::PositionType::Bottom)
-        .css_classes(["malus-popover-menu"])
         .build();
     let scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
@@ -1262,25 +1254,24 @@ where
     let list = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
-        .css_classes(["wifi-popover-box"])
         .build();
 
     let cb = Rc::new(on_select);
     for hour in 0u8..24 {
         for minute in [0u8, 30u8] {
             let text = format!("{hour:02}:{minute:02}");
-            let (wrap, btn) = make_popover_action_row(&text, false, None);
+            let btn = button::menu_row(&text);
             let cb_c = cb.clone();
             let pop_c = popover.clone();
             btn.connect_clicked(move |_| {
                 cb_c(hour, minute);
                 pop_c.popdown();
             });
-            list.append(&wrap);
+            list.append(&btn);
         }
     }
     scroll.set_child(Some(&list));
-    popover.set_child(Some(&scroll));
+    popover::set_content(&popover, &scroll);
 
     MenuButton::builder()
         .child(&content)

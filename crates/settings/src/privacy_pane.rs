@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -1540,7 +1540,7 @@ fn build_privacy_main_pane(
     let (adv_wrap, adv_btn) = button::pill(t("settings_privacy.advanced_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_privacy.help_tooltip"));
 
-    let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
+    let help_popover = Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(6)
@@ -1567,7 +1567,7 @@ fn build_privacy_main_pane(
             .xalign(0.0)
             .build(),
     );
-    help_popover.set_child(Some(&help_box));
+    popover::set_content(&help_popover, &help_box);
     help_btn.set_popover(Some(&help_popover));
 
     footer_row.append(&adv_wrap);

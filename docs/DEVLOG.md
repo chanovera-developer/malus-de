@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: los menús de Ajustes, de cristal
+
+Todos los menús y globos de ayuda de Ajustes usan ya el cristal de `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 3), no solo los de Wi-Fi.
+
+### Cambios Clave
+- **`malus_de_ui::popover::set_content`:** la primera vez viste el `Popover` con el cristal del crate; las siguientes solo cambia el contenido del cuerpo. Así sirve también para los menús que se rehacen al abrirse o al elegir una opción, sin tocar su lógica.
+- **Filas:** `button::check_row` en los menús con `✓` y `button::menu_row` en los demás.
+  - Los menús de Sonido antes solo sangraban la opción elegida; ahora la marcan con `✓`.
+  - Pantallas buscaba la etiqueta de la `✓` recorriendo los hijos del botón, algo que con las filas del crate dejaría de funcionar. Ahora usa `button::set_checked`.
+- **Paneles:** Accesibilidad, Apariencia, Batería, Bluetooth, Canopy, Dock, Focus, Barra de menús, Pantallas, Red, Notificaciones, Tiempo de uso, Sonido y VPN.
+  - Los globos «?» que eran popovers de GTK sin estilo también pasan al cristal: Cuentas, Biometría, Teclado, Ratón, Impresoras, Privacidad, Trackpad, Usuarios y Cartera. Pierden el pico, como el de Wi-Fi.
+- **Se borran** `make_popover_action_row`, `make_popover_menu_row` y las reglas `wifi-macos-popover`, `wifi-menu-action-btn`, `mac-menu*` y `wifi-popover-box`.
+- **Comprobado:** compila sin avisos, pasan las 101 pruebas de Ajustes y arranca sin avisos de GTK. Falta abrir los menús en pantalla.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: prueba de bordes y capturas de la galería
 
 Dos herramientas para migrar Ajustes y Branches sin cambios visuales por sorpresa ([ADR 0022](decisiones/0022-framework-ui-malus.md)).

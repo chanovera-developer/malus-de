@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, CheckButton, DrawingArea, Image, Label,
@@ -11,7 +11,7 @@ use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const RECENT_OPTIONS: [(u32, Option<&str>); 7] = [
     (0, Some("settings_menubar.recent_none")),
@@ -1257,10 +1257,7 @@ fn build_compact_dropdown<F: Fn(usize) + 'static>(
         .css_classes(["fw-rule-action-btn"])
         .valign(Align::Center)
         .build();
-    let pop = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
+    let pop = Popover::new();
     btn.set_popover(Some(&pop));
 
     let rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
@@ -1272,17 +1269,10 @@ fn build_compact_dropdown<F: Fn(usize) + 'static>(
         let cb_c = cb;
         let self_ref = rebuild.clone();
         Rc::new(move || {
-            let mbox = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(1)
-                .margin_top(4)
-                .margin_bottom(4)
-                .margin_start(4)
-                .margin_end(4)
-                .build();
+            let mbox = GtkBox::new(Orientation::Vertical, 0);
             let cur = sel_c.get();
             for (idx, opt) in opts_c.iter().enumerate() {
-                let (w, b) = make_popover_action_row(opt, true, (idx == cur).then_some("✓"));
+                let b = button::check_row(opt, idx == cur);
                 let pc = pop_c.clone();
                 let sc = sel_c.clone();
                 let lc = lbl_c.clone();
@@ -1298,9 +1288,9 @@ fn build_compact_dropdown<F: Fn(usize) + 'static>(
                     }
                     cbc(idx);
                 });
-                mbox.append(&w);
+                mbox.append(&b);
             }
-            pop_c.set_child(Some(&mbox));
+            popover::set_content(&pop_c, &mbox);
         })
     };
     *rebuild.borrow_mut() = Some(reb_fn.clone());

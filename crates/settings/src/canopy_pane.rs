@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, Label, MenuButton, Orientation, PolicyType, Popover,
@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const CANOPY_PANEL_ID: &str = "canopy";
 pub const CANOPY_PANEL_TITLE: &str = "Canopy";
@@ -288,18 +288,15 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .sensitive(cfg.borrow().show_clipboard)
         .build();
     let ret_popover = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
-        .css_classes(["macos-popover"])
         .build();
     let ret_pop_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
-        .css_classes(["wifi-popover-box"])
         .build();
     for &(label_key, minutes) in &RETENTION_OPTIONS {
         let label = t(label_key);
-        let (item_wrap, item_btn) = make_popover_action_row(label, false, None);
+        let item_btn = button::menu_row(label);
         let c = cfg.clone();
         let lbl_c = ret_lbl.clone();
         let pop_c = ret_popover.clone();
@@ -309,9 +306,9 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             lbl_c.set_label(label);
             pop_c.popdown();
         });
-        ret_pop_box.append(&item_wrap);
+        ret_pop_box.append(&item_btn);
     }
-    ret_popover.set_child(Some(&ret_pop_box));
+    popover::set_content(&ret_popover, &ret_pop_box);
     ret_menu_btn.set_popover(Some(&ret_popover));
     ret_row.append(&ret_menu_btn);
     clip_card.append(&ret_row);
@@ -551,9 +548,7 @@ fn make_files_info_button() -> gtk4::Overlay {
         .build();
 
     let popover = Popover::builder()
-        .has_arrow(true)
         .autohide(true)
-        .css_classes(["macos-popover"])
         .build();
     let pop_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -579,7 +574,7 @@ fn make_files_info_button() -> gtk4::Overlay {
             .xalign(0.0)
             .build(),
     );
-    popover.set_child(Some(&pop_box));
+    popover::set_content(&popover, &pop_box);
     popover.set_parent(&btn);
 
     let pop_c = popover.clone();

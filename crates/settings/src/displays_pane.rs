@@ -1,4 +1,4 @@
-use malus_de_ui::{button, surface};
+use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -20,7 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::general_pane::make_pending_badge;
 use crate::squircle_path;
-use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 fn color_profile_options() -> [&'static str; 4] {
     [
@@ -582,40 +582,19 @@ fn build_apple_dropdown_row(
         .sensitive(!pending)
         .build();
 
-    let popover = Popover::builder()
-        .css_classes(["wifi-macos-popover"])
-        .has_arrow(false)
-        .build();
+    let popover = Popover::new();
     popover.set_parent(&trigger);
 
-    let pop_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .margin_top(4)
-        .margin_bottom(4)
-        .margin_start(4)
-        .margin_end(4)
-        .build();
+    let pop_box = GtkBox::new(Orientation::Vertical, 0);
 
     let selected_idx = Rc::new(Cell::new(initial_idx));
-    let checks: Rc<RefCell<Vec<Label>>> = Rc::new(RefCell::new(Vec::new()));
+    let checks: Rc<RefCell<Vec<Button>>> = Rc::new(RefCell::new(Vec::new()));
     let on_sel = Rc::new(on_select);
     let opts_owned: Vec<String> = options.iter().map(|s| (*s).to_string()).collect();
 
     for (idx, opt) in opts_owned.iter().enumerate() {
-        let (row_overlay, item_btn) = make_popover_action_row(
-            opt,
-            true,
-            if idx == initial_idx { Some("✓") } else { None },
-        );
-        if let Some(chk_lbl) = item_btn
-            .child()
-            .and_then(|c| c.downcast::<GtkBox>().ok())
-            .and_then(|b| b.first_child())
-            .and_then(|w| w.downcast::<Label>().ok())
-        {
-            checks.borrow_mut().push(chk_lbl);
-        }
+        let item_btn = button::check_row(opt, idx == initial_idx);
+        checks.borrow_mut().push(item_btn.clone());
         let pop_c = popover.clone();
         let val_c = val_lbl.clone();
         let checks_c = checks.clone();
@@ -628,15 +607,15 @@ fn build_apple_dropdown_row(
                 val_c.set_label(label);
             }
             for (i, c) in checks_c.borrow().iter().enumerate() {
-                c.set_label(if i == idx { "✓" } else { "" });
+                button::set_checked(c, i == idx);
             }
             pop_c.popdown();
             cb_c(idx);
         });
-        pop_box.append(&row_overlay);
+        pop_box.append(&item_btn);
     }
 
-    popover.set_child(Some(&pop_box));
+    popover::set_content(&popover, &pop_box);
     let pop_show = popover.clone();
     trigger.connect_clicked(move |_| {
         pop_show.popup();
@@ -653,7 +632,7 @@ fn build_apple_dropdown_row(
             val_set.set_label(label);
         }
         for (i, c) in checks_set.borrow().iter().enumerate() {
-            c.set_label(if i == idx { "✓" } else { "" });
+            button::set_checked(c, i == idx);
         }
     });
 
@@ -1544,10 +1523,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .has_frame(false)
         .valign(Align::Center)
         .build();
-    let use_as_popover = Popover::builder()
-        .css_classes(["wifi-macos-popover"])
-        .has_arrow(false)
-        .build();
+    let use_as_popover = Popover::new();
     use_as_popover.set_parent(&use_as_btn);
     use_as_row.append(&use_as_btn);
     let use_as_sep = make_card_separator();
@@ -2059,10 +2035,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .has_frame(false)
         .valign(Align::Center)
         .build();
-    let refresh_popover = Popover::builder()
-        .css_classes(["wifi-macos-popover"])
-        .has_arrow(false)
-        .build();
+    let refresh_popover = Popover::new();
     refresh_popover.set_parent(&refresh_menu_btn);
     refresh_row.append(&refresh_menu_btn);
     display_tech_card.append(&refresh_row);
@@ -2118,10 +2091,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     let (adv_wrap, adv_btn) = button::pill(t("settings_displays.advanced_btn"), surface::Pill::Soft);
     let (ns_wrap, ns_btn) = button::pill(t("settings_displays.night_shift_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_displays.help_tooltip"));
-    let help_pop = Popover::builder()
-        .css_classes(["wifi-macos-popover"])
-        .has_arrow(false)
-        .build();
+    let help_pop = Popover::new();
     help_pop.set_child(Some(
         &Label::builder()
             .label(t("settings_displays.help_body"))
@@ -2134,6 +2104,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             .margin_end(12)
             .build(),
     ));
+    popover::style(&help_pop);
     help_btn.set_popover(Some(&help_pop));
 
     bottom_actions.append(&adv_wrap);
@@ -2221,19 +2192,8 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             });
             use_as_btn_c.set_sensitive(multi);
 
-            let ua_pop_box = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(2)
-                .margin_top(4)
-                .margin_bottom(4)
-                .margin_start(4)
-                .margin_end(4)
-                .build();
-            let (row_prim, b_prim) = make_popover_action_row(
-                t("settings_displays.main_display"),
-                true,
-                if output.primary { Some("✓") } else { None },
-            );
+            let ua_pop_box = GtkBox::new(Orientation::Vertical, 0);
+            let b_prim = button::check_row(t("settings_displays.main_display"), output.primary);
             {
                 let pop_c = use_as_pop_c.clone();
                 let sl_c = slot_c.clone();
@@ -2249,14 +2209,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                     }
                 });
             }
-            ua_pop_box.append(&row_prim);
+            ua_pop_box.append(&b_prim);
 
             if cfg.outputs.len() > 1 {
-                let (row_ext, b_ext) = make_popover_action_row(
-                    t("settings_displays.tv_extended"),
-                    true,
-                    if !output.primary { Some("✓") } else { None },
-                );
+                let b_ext = button::check_row(t("settings_displays.tv_extended"), !output.primary);
                 let pop_c = use_as_pop_c.clone();
                 let sl_c = slot_c.clone();
                 b_ext.connect_clicked(move |_| {
@@ -2271,9 +2227,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                         rf();
                     }
                 });
-                ua_pop_box.append(&row_ext);
+                ua_pop_box.append(&b_ext);
             }
-            use_as_pop_c.set_child(Some(&ua_pop_box));
+            popover::set_content(&use_as_pop_c, &ua_pop_box);
 
             // 2. Modo Miniaturas vs Modo Lista (Avanzado -> show_resolutions_as_list)
             let as_list = cfg.show_resolutions_as_list;
@@ -2511,21 +2467,10 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                 "settings_displays.refresh_hz",
                 &[("hz", &format!("{:.0}", output.refresh_rate))],
             ));
-            let r_pop_box = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(2)
-                .margin_top(4)
-                .margin_bottom(4)
-                .margin_start(4)
-                .margin_end(4)
-                .build();
+            let r_pop_box = GtkBox::new(Orientation::Vertical, 0);
             for hz in rates {
                 let active = (hz - output.refresh_rate).abs() < 0.5;
-                let (r_overlay, rb) = make_popover_action_row(
-                    &tf("settings_displays.refresh_hz", &[("hz", &format!("{hz:.0}"))]),
-                    true,
-                    if active { Some("✓") } else { None },
-                );
+                let rb = button::check_row(&tf("settings_displays.refresh_hz", &[("hz", &format!("{hz:.0}"))]), active);
                 let pop_c = ref_pop_c.clone();
                 let sl_c = slot_c.clone();
                 rb.connect_clicked(move |_| {
@@ -2539,9 +2484,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
                         rf();
                     }
                 });
-                r_pop_box.append(&r_overlay);
+                r_pop_box.append(&rb);
             }
-            ref_pop_c.set_child(Some(&r_pop_box));
+            popover::set_content(&ref_pop_c, &r_pop_box);
 
             sync_c.set(false);
         })

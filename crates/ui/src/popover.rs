@@ -20,3 +20,33 @@ pub fn style(pop: &Popover) {
     content.append(&body);
     bubble::attach(pop, &content, false);
 }
+
+/// Pone `content` en `pop` como menú de cristal. La primera vez lo viste con [`style`]; las
+/// siguientes solo cambia el contenido del cuerpo, para los menús que se rehacen al abrirse o al
+/// elegir una opción.
+pub fn set_content(pop: &Popover, content: &impl IsA<gtk4::Widget>) {
+    let Some(body) = find_body(pop.upcast_ref()) else {
+        pop.set_child(Some(content));
+        style(pop);
+        return;
+    };
+    while let Some(child) = body.first_child() {
+        body.remove(&child);
+    }
+    body.append(content);
+}
+
+/// El cuerpo (`box.mui-bubble-body`) de un menú ya vestido.
+fn find_body(widget: &gtk4::Widget) -> Option<gtk4::Box> {
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if c.has_css_class("mui-bubble-body") {
+            return c.downcast::<gtk4::Box>().ok();
+        }
+        if let Some(found) = find_body(&c) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}

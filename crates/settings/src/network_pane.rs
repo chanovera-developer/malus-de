@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, details_card, details_control_row, make_popover_menu_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, details_card, details_control_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const FIREWALL_BADGE_TOP: (f64, f64, f64) = (0.988, 0.584, 0.129);
 const FIREWALL_BADGE_BOT: (f64, f64, f64) = (0.945, 0.459, 0.039);
@@ -1032,22 +1032,12 @@ fn build_network_actions_popover(
     banner: &Label,
     trigger_reload: &Rc<dyn Fn()>,
 ) -> Popover {
-    let popover = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
-    let menu_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(1)
-        .margin_top(4)
-        .margin_bottom(4)
-        .margin_start(4)
-        .margin_end(4)
-        .build();
+    let popover = Popover::new();
+    let menu_box = GtkBox::new(Orientation::Vertical, 0);
 
-    let (add_wrap, add_btn) = make_popover_menu_row(None, t("settings_network.menu_add_service"));
-    let (order_wrap, order_btn) = make_popover_menu_row(None, t("settings_network.menu_set_service_order"));
-    let (loc_wrap, loc_btn) = make_popover_menu_row(None, t("settings_network.menu_locations"));
+    let add_btn = button::menu_row(t("settings_network.menu_add_service"));
+    let order_btn = button::menu_row(t("settings_network.menu_set_service_order"));
+    let loc_btn = button::menu_row(t("settings_network.menu_locations"));
 
     let pop1 = popover.clone();
     let win1 = parent_window.clone();
@@ -1076,20 +1066,17 @@ fn build_network_actions_popover(
         show_locations_dialog(&win3);
     });
 
-    menu_box.append(&add_wrap);
-    menu_box.append(&order_wrap);
-    menu_box.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
-    menu_box.append(&loc_wrap);
+    menu_box.append(&add_btn);
+    menu_box.append(&order_btn);
+    menu_box.append(&malus_de_ui::bubble::separator());
+    menu_box.append(&loc_btn);
 
-    popover.set_child(Some(&menu_box));
+    popover::set_content(&popover, &menu_box);
     popover
 }
 
 fn build_help_popover(title: &str, body: &str) -> Popover {
-    let pop = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
+    let pop = Popover::new();
     let box_inner = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(6)
@@ -1114,7 +1101,7 @@ fn build_help_popover(title: &str, body: &str) -> Popover {
             .xalign(0.0)
             .build(),
     );
-    pop.set_child(Some(&box_inner));
+    popover::set_content(&pop, &box_inner);
     pop
 }
 

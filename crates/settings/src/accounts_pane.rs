@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -599,7 +599,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     let (add_wrap, add_btn) = button::pill(t("settings_accounts.add_account_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_accounts.help_tooltip"));
 
-    let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
+    let help_popover = Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(6)
@@ -626,7 +626,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
             .xalign(0.0)
             .build(),
     );
-    help_popover.set_child(Some(&help_box));
+    popover::set_content(&help_popover, &help_box);
     help_btn.set_popover(Some(&help_popover));
 
     actions_row.append(&add_wrap);

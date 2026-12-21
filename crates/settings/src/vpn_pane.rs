@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VpnProtocolKind {
@@ -377,24 +377,16 @@ fn build_add_vpn_popover(
     banner: &Label,
     trigger_reload: &Rc<dyn Fn()>,
 ) -> Popover {
-    let pop = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover", "mac-menu"])
-        .build();
+    let pop = Popover::new();
 
-    // Mismo relleno que los menús «⋯» (`.mac-menu`, filas de 22 px).
-    let menu_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .build();
+    let menu_box = GtkBox::new(Orientation::Vertical, 0);
 
     for (label, proto) in [
         (t("settings_vpn.menu_l2tp_ipsec"), VpnProtocolKind::L2tpIpsec),
         (t("settings_vpn.menu_cisco_ipsec"), VpnProtocolKind::CiscoIpsec),
         (t("settings_vpn.menu_ikev2"), VpnProtocolKind::Ikev2),
     ] {
-        let (wrap, btn) = make_popover_action_row(label, false, None);
-        btn.add_css_class("mac-menu-item");
+        let btn = button::menu_row(label);
         let pop_c = pop.clone();
         let win_c = parent_window.clone();
         let snap_c = latest_snap.clone();
@@ -432,16 +424,14 @@ fn build_add_vpn_popover(
                 );
             }
         });
-        menu_box.append(&wrap);
+        menu_box.append(&btn);
     }
 
     // Separador sutil + importación nativa Linux (.ovpn / WireGuard .conf)
-    menu_box.append(&GtkBox::builder().css_classes(["mac-menu-separator"]).build());
+    menu_box.append(&malus_de_ui::bubble::separator());
 
-    let (ovpn_wrap, ovpn_btn) = make_popover_action_row(t("settings_vpn.menu_import_openvpn"), false, None);
-    let (wg_wrap, wg_btn) = make_popover_action_row(t("settings_vpn.menu_import_wireguard"), false, None);
-    ovpn_btn.add_css_class("mac-menu-item");
-    wg_btn.add_css_class("mac-menu-item");
+    let ovpn_btn = button::menu_row(t("settings_vpn.menu_import_openvpn"));
+    let wg_btn = button::menu_row(t("settings_vpn.menu_import_wireguard"));
 
     let pop_o = pop.clone();
     let win_o = parent_window.clone();
@@ -475,18 +465,15 @@ fn build_add_vpn_popover(
         );
     });
 
-    menu_box.append(&ovpn_wrap);
-    menu_box.append(&wg_wrap);
+    menu_box.append(&ovpn_btn);
+    menu_box.append(&wg_btn);
 
-    pop.set_child(Some(&menu_box));
+    popover::set_content(&pop, &menu_box);
     pop
 }
 
 fn build_vpn_help_popover() -> Popover {
-    let pop = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
+    let pop = Popover::new();
     let box_inner = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(6)
@@ -511,7 +498,7 @@ fn build_vpn_help_popover() -> Popover {
             .xalign(0.0)
             .build(),
     );
-    pop.set_child(Some(&box_inner));
+    popover::set_content(&pop, &box_inner);
     pop
 }
 

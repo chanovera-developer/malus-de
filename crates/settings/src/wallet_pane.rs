@@ -1,4 +1,4 @@
-use malus_de_ui::{button, surface};
+use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -740,7 +740,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         button::pill(t("settings_wallet.privacy_link_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_wallet.help_tooltip"));
 
-    let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
+    let help_popover = Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(6)
@@ -767,7 +767,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
             .xalign(0.0)
             .build(),
     );
-    help_popover.set_child(Some(&help_box));
+    popover::set_content(&help_popover, &help_box);
     help_btn.set_popover(Some(&help_popover));
 
     footer.append(&privacy_wrap);

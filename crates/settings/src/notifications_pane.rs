@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, surface};
+use malus_de_ui::{badge, button, popover, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const NOTIFICATIONS_PANEL_ID: &str = "notifications";
 pub const NOTIFICATIONS_APP_SUBPANEL_ID: &str = "notifications-app";
@@ -1162,29 +1162,26 @@ fn build_inline_popover_menu<T: Copy + 'static>(
         .build();
 
     let popover = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
-        .css_classes(["macos-popover"])
         .build();
     let pop_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(2)
-        .css_classes(["wifi-popover-box"])
         .build();
 
     let cb = Rc::new(on_select);
     for &(label_key, val) in options {
         let label = t(label_key);
-        let (item_wrap, item_btn) = make_popover_action_row(label, false, None);
+        let item_btn = button::menu_row(label);
         let cb_c = cb.clone();
         let pop_c = popover.clone();
         item_btn.connect_clicked(move |_| {
             cb_c(label, val);
             pop_c.popdown();
         });
-        pop_box.append(&item_wrap);
+        pop_box.append(&item_btn);
     }
-    popover.set_child(Some(&pop_box));
+    popover::set_content(&popover, &pop_box);
     menu_btn.set_popover(Some(&popover));
     menu_btn
 }

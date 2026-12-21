@@ -1,4 +1,4 @@
-use malus_de_ui::surface;
+use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, Image, Label, MenuButton, Orientation, PolicyType,
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const SOUND_PANEL_ID: &str = "sound";
 
@@ -1162,11 +1162,10 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .spacing(2)
         .build();
     let effects_dev_popover = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
-        .css_classes(["wifi-menu-popover"])
         .child(&effects_dev_pop_box)
         .build();
+    popover::style(&effects_dev_popover);
     let effects_dev_menu_btn = build_inline_menu_button(&effects_dev_lbl, &effects_dev_popover);
     effects_dev_row.append(&effects_dev_menu_btn);
     effects_card.append(&effects_dev_row);
@@ -1488,11 +1487,10 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .spacing(2)
         .build();
     let profile_popover = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
-        .css_classes(["wifi-menu-popover"])
         .child(&profile_pop_box)
         .build();
+    popover::style(&profile_popover);
     let profile_menu_btn = build_inline_menu_button(&profile_val_lbl, &profile_popover);
     profile_row.append(&profile_menu_btn);
     output_controls_card.append(&profile_sep);
@@ -1639,9 +1637,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_sound.help_tooltip"));
     let help_pop = Popover::builder()
-        .has_arrow(true)
         .autohide(true)
-        .css_classes(["wifi-menu-popover"])
         .child(
             &Label::builder()
                 .label(t("settings_sound.help_body"))
@@ -1655,6 +1651,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                 .build(),
         )
         .build();
+    popover::style(&help_pop);
     help_btn.set_popover(Some(&help_pop));
     help_row.append(&help_wrap);
     pane.append(&help_row);
@@ -1953,7 +1950,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             }
             for (label, dev_name) in eff_choices {
                 let is_sel = dev_name == selected_eff;
-                let (item_wrap, item_btn) = make_popover_action_row(&label, is_sel, None);
+                let item_btn = button::check_row(&label, is_sel);
                 let cfg_i = cfg_c.clone();
                 let lbl_i = eff_lbl_c.clone();
                 let pop_i = eff_pop_c.clone();
@@ -1964,7 +1961,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                     lbl_i.set_label(&label_c);
                     pop_i.popdown();
                 });
-                eff_pop_box_c.append(&item_wrap);
+                eff_pop_box_c.append(&item_btn);
             }
 
             // 2. Reconstruir filas de dispositivos de la pestaña activa
@@ -2167,8 +2164,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                 prof_lbl_c.set_label(active_desc);
                 for prof in &card.profiles {
                     let is_sel = prof.name == card.active_profile;
-                    let (item_wrap, item_btn) =
-                        make_popover_action_row(&prof.description, is_sel, None);
+                    let item_btn = button::check_row(&prof.description, is_sel);
                     let card_name = card.name.clone();
                     let prof_name = prof.name.clone();
                     let pop_i = prof_pop_c.clone();
@@ -2192,7 +2188,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             }
                         });
                     });
-                    prof_pop_box_c.append(&item_wrap);
+                    prof_pop_box_c.append(&item_btn);
                 }
                 prof_sep_c.set_visible(true);
                 prof_row_c.set_visible(true);
@@ -2491,17 +2487,15 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                             .spacing(2)
                             .build();
                         let route_popover = Popover::builder()
-                            .has_arrow(false)
                             .autohide(true)
-                            .css_classes(["wifi-menu-popover"])
                             .child(&route_pop_box)
                             .build();
+                        popover::style(&route_popover);
                         for dev in &snap.outputs {
                             let is_sel = stream
                                 .sink_index
                                 .is_some_and(|s_idx| dev.index == Some(s_idx));
-                            let (item_wrap, item_btn) =
-                                make_popover_action_row(&dev.description, is_sel, None);
+                            let item_btn = button::check_row(&dev.description, is_sel);
                             let sink_target = dev.name.clone();
                             let pop_i = route_popover.clone();
                             let rf_h = refresh_ref.clone();
@@ -2525,7 +2519,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
                                     }
                                 });
                             });
-                            route_pop_box.append(&item_wrap);
+                            route_pop_box.append(&item_btn);
                         }
                         let route_btn = build_inline_menu_button(&route_val_lbl, &route_popover);
                         route_row.append(&route_btn);
@@ -2778,16 +2772,15 @@ fn build_alert_sound_popover(value_label: &Label, cfg: &Rc<RefCell<SoundConfig>>
         .spacing(2)
         .build();
     let popover = Popover::builder()
-        .has_arrow(false)
         .autohide(true)
-        .css_classes(["wifi-menu-popover"])
         .child(&pop_box)
         .build();
+    popover::style(&popover);
 
     let current = cfg.borrow().alert_sound.clone();
     for (name, _) in ALERT_SOUNDS {
         let is_active = name.eq_ignore_ascii_case(&current);
-        let (item_wrap, item_btn) = make_popover_action_row(name, is_active, None);
+        let item_btn = button::check_row(name, is_active);
         let c = cfg.clone();
         let lbl = value_label.clone();
         let pop = popover.clone();
@@ -2802,7 +2795,7 @@ fn build_alert_sound_popover(value_label: &Label, cfg: &Rc<RefCell<SoundConfig>>
             pop.popdown();
             play_alert_preview(name.to_string(), vol, dev);
         });
-        pop_box.append(&item_wrap);
+        pop_box.append(&item_btn);
     }
 
     build_inline_menu_button(value_label, &popover)

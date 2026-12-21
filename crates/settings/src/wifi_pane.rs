@@ -7,7 +7,7 @@ use malus_de_common::system_proxy::{
 };
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Entry, Image, Label, MenuButton,
-    Orientation, Overlay, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner, StateFlags,
+    Orientation, Overlay, PasswordEntry, PolicyType, Popover, ScrolledWindow, Spinner,
 };
 use malus_de_common::i18n::{t, tf};
 use malus_de_ui::switch::MacSwitch as Switch;
@@ -15,7 +15,6 @@ use malus_de_ui::switch::MacSwitch as Switch;
 /// Con superelipse n=4.2, r=19.0 px iguala la profundidad visual de esquina (~2.9 px) de `border-radius: 10px` en el sidebar.
 pub(crate) const WIFI_CARD_SQUIRCLE_RADIUS: f64 = 19.0;
 pub(crate) const WIFI_BADGE_SQUIRCLE_RADIUS: f64 = 15.0;
-const WIFI_MENU_ITEM_SQUIRCLE_RADIUS: f64 = 14.0;
 
 /// Insignia squircle azul de Wi-Fi.
 fn make_squircle_wifi_badge(size: i32, icon_px: i32, radius: f64) -> Overlay {
@@ -1311,90 +1310,6 @@ pub(crate) fn build_squircle_chevron_menu_button(
         .build();
 
     (surface::pill(&btn, surface::Pill::Soft), btn)
-}
-
-pub(crate) fn make_popover_action_row(
-    text: &str,
-    reserve_check_col: bool,
-    check: Option<&str>,
-) -> (Overlay, Button) {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(if reserve_check_col { 6 } else { 0 })
-        .build();
-    if reserve_check_col {
-        let check_lbl = Label::builder()
-            .label(check.unwrap_or(""))
-            .width_request(14)
-            .xalign(0.5)
-            .build();
-        row.append(&check_lbl);
-    }
-    let text_lbl = Label::builder()
-        .label(text)
-        .xalign(0.0)
-        .hexpand(true)
-        .build();
-    row.append(&text_lbl);
-
-    let btn = Button::builder()
-        .child(&row)
-        .css_classes(["wifi-menu-action-btn"])
-        .has_frame(false)
-        .halign(Align::Fill)
-        .hexpand(true)
-        .build();
-
-    let bg = DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(true);
-
-    let btn_weak = btn.downgrade();
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let Some(b) = btn_weak.upgrade() else {
-            return;
-        };
-        let flags = b.state_flags();
-        if flags.contains(StateFlags::INSENSITIVE) {
-            return;
-        }
-        let hovered = flags.contains(StateFlags::PRELIGHT);
-        let active = flags.contains(StateFlags::ACTIVE);
-        if !hovered && !active {
-            return;
-        }
-        let _ = cr.save();
-        crate::squircle_path(cr, width, height, WIFI_MENU_ITEM_SQUIRCLE_RADIUS);
-        let (r, g, b) = crate::accent_color();
-        if active {
-            cr.set_source_rgba(r * 0.8, g * 0.8, b * 0.8, 0.86);
-        } else {
-            cr.set_source_rgba(r, g, b, 0.74);
-        }
-        let _ = cr.fill();
-        let _ = cr.restore();
-    });
-
-    let bg_state = bg.clone();
-    btn.connect_state_flags_changed(move |_, _| {
-        bg_state.queue_draw();
-    });
-
-    let overlay = Overlay::builder().hexpand(true).build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(&btn);
-    overlay.set_measure_overlay(&btn, true);
-    (overlay, btn)
-}
-
-pub(crate) fn make_popover_menu_row(check: Option<&str>, text: &str) -> (Overlay, Button) {
-    make_popover_action_row(text, true, check)
 }
 
 fn deterministic_private_mac(ssid: &str) -> String {

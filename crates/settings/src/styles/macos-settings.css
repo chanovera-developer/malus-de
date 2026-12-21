@@ -1188,50 +1188,6 @@ switch.macos-switch image {
     color: @window_fg_color;
 }
 
-popover.wifi-macos-popover,
-popover.wifi-macos-popover > contents {
-    padding: 0px;
-    margin: 0px;
-    border-radius: 0px;
-    background: transparent;
-    border: none;
-    box-shadow: none;
-}
-
-.wifi-menu-action-btn,
-.wifi-menu-action-btn:focus,
-.wifi-menu-action-btn:focus-visible {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    outline: none;
-    outline-width: 0px;
-    border-radius: 0px;
-    padding: 3px 8px;
-    min-height: 22px;
-    color: @window_fg_color;
-    font-size: 12.5px;
-    font-weight: 400;
-    transition: none;
-}
-
-.wifi-menu-action-btn *,
-.wifi-menu-action-btn label,
-.wifi-menu-action-btn image {
-    transition: none;
-}
-
-.wifi-menu-action-btn:hover,
-.wifi-menu-action-btn:active {
-    background: transparent;
-    color: #ffffff;
-}
-
-.wifi-menu-action-btn:hover label,
-.wifi-menu-action-btn:active label {
-    color: #ffffff;
-}
-
 /* Panel de Bluetooth estilo macOS Tahoe */
 label.bt-inline-desc link {
     color: @accent_bg_color;
@@ -1931,27 +1887,6 @@ entry.wifi-details-entry.error {
 
 .wifi-details-table-row.odd {
     background-color: alpha(currentColor, 0.035);
-}
-
-/* Menús emergentes estilo macOS («⋯»): del borde a la primera y la última opción
-   hay el mismo espacio que entre el texto y una línea de separación (5 px), en cualquier
-   ventana. El selector con «window» gana a la regla general de la ventana de Ajustes. */
-window popover.wifi-macos-popover.mac-menu > contents,
-popover.wifi-macos-popover.mac-menu > contents {
-    padding: 5px;
-}
-
-button.wifi-menu-action-btn.mac-menu-item {
-    /* 18 + 2 + 2 = 22 px por opción, como los menús de macOS. */
-    min-height: 18px;
-    padding: 2px 8px;
-    font-size: 13px;
-}
-
-.mac-menu-separator {
-    min-height: 1px;
-    margin: 5px 8px;
-    background-color: alpha(@window_fg_color, 0.12);
 }
 
 /* Encabezados de sección del modal de Detalles (DNS). */

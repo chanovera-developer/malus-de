@@ -1,4 +1,4 @@
-use malus_de_ui::{button, surface};
+use malus_de_ui::{button, popover, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Image, Label,
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{detail_kv_row, make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{detail_kv_row, make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LowPowerSchedule {
@@ -651,10 +651,7 @@ fn make_selector_menu_button<F: Fn(usize) + 'static>(
         .valign(Align::Center)
         .build();
 
-    let pop = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
+    let pop = Popover::new();
     btn.set_popover(Some(&pop));
 
     let rebuild_popover: Rc<dyn Fn()> = {
@@ -667,18 +664,10 @@ fn make_selector_menu_button<F: Fn(usize) + 'static>(
         let self_slot_c = self_slot.clone();
 
         let func: Rc<dyn Fn()> = Rc::new(move || {
-            let menu_box = GtkBox::builder()
-                .orientation(Orientation::Vertical)
-                .spacing(1)
-                .margin_top(4)
-                .margin_bottom(4)
-                .margin_start(4)
-                .margin_end(4)
-                .build();
+            let menu_box = GtkBox::new(Orientation::Vertical, 0);
             let cur = sel_c.get();
             for (idx, opt) in opts_c.iter().enumerate() {
-                let (wrap, item_btn) =
-                    make_popover_action_row(opt, true, (idx == cur).then_some("✓"));
+                let item_btn = button::check_row(opt, idx == cur);
                 let p_click = pop_c.clone();
                 let s_click = sel_c.clone();
                 let l_click = lbl_c.clone();
@@ -694,9 +683,9 @@ fn make_selector_menu_button<F: Fn(usize) + 'static>(
                     }
                     cb_click(idx);
                 });
-                menu_box.append(&wrap);
+                menu_box.append(&item_btn);
             }
-            pop_c.set_child(Some(&menu_box));
+            popover::set_content(&pop_c, &menu_box);
         });
         *self_slot.borrow_mut() = Some(func.clone());
         func
@@ -724,10 +713,7 @@ fn make_selector_menu_button<F: Fn(usize) + 'static>(
 }
 
 fn build_battery_help_popover() -> Popover {
-    let pop = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["wifi-macos-popover"])
-        .build();
+    let pop = Popover::new();
     let box_inner = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(6)
@@ -752,7 +738,7 @@ fn build_battery_help_popover() -> Popover {
             .xalign(0.0)
             .build(),
     );
-    pop.set_child(Some(&box_inner));
+    popover::set_content(&pop, &box_inner);
     pop
 }
 
