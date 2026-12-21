@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: los paneles de la bandeja
+
+Los paneles de la bandeja de la barra superior pasan al cristal de `malus-de-ui`, como sus menús ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 4).
+
+### Cambios Clave
+- **Crate:**
+  - El menú de cristal acepta un radio propio; sin él, sigue el concéntrico con la ventana.
+  - `popover::set_panel_content` lo usa con `tokens::radius::PANEL`, 32 px, el radio que el compositor ya daba a estos paneles. La galería lo muestra con los demás radios.
+- **Barra:** Wi-Fi, Bluetooth, Sonido, Punto de acceso, portapapeles y los paneles de `menubar_extras` pasan a `status_tray::set_tray_panel`.
+  - Su relleno se conserva como margen del contenido, porque la hoja del crate manda sobre la de la barra.
+  - Ya no queda ningún popover con fondo CSS en la barra. Se borran esas reglas y la parte de popovers del CSS dinámico de opacidad: el cristal del crate toma la opacidad de la configuración.
+- **Comprobado:** compila sin avisos, y pasan las pruebas de la barra y del crate. Falta verlo en pantalla.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: los puntos de etiqueta
 
 Al probar los menús de la barra, las etiquetas del menú Archivo de Branches no se veían como en su menú contextual: separadas y no alineadas a la izquierda, con otros colores y otro dibujo.

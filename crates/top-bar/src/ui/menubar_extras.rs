@@ -73,7 +73,7 @@ fn make_extra_menu_button(tooltip: &str, width: i32) -> (MenuButton, Popover, Gt
         .margin_end(8)
         .build();
 
-    popover.set_child(Some(&pop_box));
+    crate::ui::status_tray::set_tray_panel(&popover, &pop_box, crate::ui::status_tray::PANEL_PADDING);
     menu_btn.set_popover(Some(&popover));
     (menu_btn, popover, pop_box)
 }

@@ -26,6 +26,27 @@ thread_local! {
     static TRAY_DRAG_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
+
+/// Relleno de los paneles al estilo del de Sonido (arriba, lados, abajo).
+pub(crate) const SOUND_PANEL_PADDING: (i32, i32, i32) = (10, 8, 8);
+/// Relleno de los demás paneles de la bandeja.
+pub(crate) const PANEL_PADDING: (i32, i32, i32) = (12, 12, 12);
+
+/// Pone `content` en `popover` como panel de cristal de la bandeja (malus-de-ui, radio de
+/// panel). `padding` es el relleno del panel: se suma como margen a `content`, porque el cuerpo
+/// del cristal ya trae el suyo (`bubble::BODY_PADDING`).
+pub(crate) fn set_tray_panel(popover: &Popover, content: &impl IsA<gtk4::Widget>, padding: (i32, i32, i32)) {
+    let (top, sides, bottom) = padding;
+    let body = malus_de_ui::bubble::BODY_PADDING as i32;
+    let w = content.as_ref();
+    w.set_margin_top(w.margin_top() + top - body);
+    w.set_margin_bottom(w.margin_bottom() + bottom - body);
+    w.set_margin_start(w.margin_start() + sides - body);
+    w.set_margin_end(w.margin_end() + sides - body);
+    malus_de_ui::popover::set_panel_content(popover, content);
+    popover.set_offset(0, 4);
+}
+
 pub fn set_tray_edit_mode(active: bool) {
     TRAY_EDIT_MODE_ACTIVE.with(|c| c.set(active));
     super::bar_registry::call(super::bar_registry::Hook::TrayDropSlot);
@@ -555,7 +576,7 @@ fn create_wifi_tray_button() -> MenuButton {
     popover_box.append(&sep);
     popover_box.append(&pref_btn);
 
-    popover.set_child(Some(&popover_box));
+    set_tray_panel(&popover, &popover_box, SOUND_PANEL_PADDING);
     menu_btn.set_popover(Some(&popover));
 
     // Conectar Switch
@@ -1061,7 +1082,7 @@ fn create_bluetooth_tray_button() -> MenuButton {
     popover_box.append(&sep);
     popover_box.append(&pref_btn);
 
-    popover.set_child(Some(&popover_box));
+    set_tray_panel(&popover, &popover_box, SOUND_PANEL_PADDING);
     menu_btn.set_popover(Some(&popover));
 
     let is_updating_switch = Rc::new(RefCell::new(false));
@@ -1812,7 +1833,7 @@ fn create_volume_tray_button() -> MenuButton {
     });
     popover_box.append(&pref_btn);
 
-    popover.set_child(Some(&popover_box));
+    set_tray_panel(&popover, &popover_box, SOUND_PANEL_PADDING);
     menu_btn.set_popover(Some(&popover));
 
     // Lógica del Slider de volumen
@@ -2616,7 +2637,7 @@ fn create_link_tray_button() -> MenuButton {
         ref_pop();
     });
 
-    popover.set_child(Some(&popover_box));
+    set_tray_panel(&popover, &popover_box, PANEL_PADDING);
     menu_btn.set_popover(Some(&popover));
 
     menu_btn

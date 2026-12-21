@@ -21,11 +21,14 @@ pub mod radius {
     pub const TILE: f64 = 32.0;
     /// Menús emergentes y globos.
     pub const POPOVER: f64 = 16.0;
+    /// Paneles de la bandeja de la barra superior (Sonido, Wi-Fi, Bluetooth…): menú de cristal
+    /// más redondo que un menú, como en macOS.
+    pub const PANEL: f64 = 32.0;
     /// Radio de ventana si no hay configuración (`window_corner_radius`).
     pub const WINDOW_DEFAULT: f64 = 32.0;
 
     // Los radios crecen con el tamaño de la cosa: se comprueba al compilar.
-    const _: () = assert!(FIELD < BUTTON && BUTTON < ROW && ROW <= CARD && CARD < POPOVER && POPOVER < TILE);
+    const _: () = assert!(FIELD < BUTTON && BUTTON < ROW && ROW <= CARD && CARD < POPOVER && POPOVER < PANEL && PANEL <= TILE);
 }
 
 /// Radio de las ventanas, el configurado en el sistema. Los modales no tienen radio propio:

@@ -203,48 +203,9 @@ popover.light-popover>arrow {
     margin: 0;
 }
 
-/* Los menús (malus-popover-menu) son el menú de cristal de malus-de-ui (popover::set_content):
-   el relleno y el reflejo los dibuja el crate, y el compositor desenfoca y recorta con el radio
-   que le anuncia. Los paneles de la bandeja siguen con su fondo CSS: el compositor les aplica el
-   recorte squircle (n = 4.2) y CSS deja las esquinas a 0. */
-popover.control-center-popover>contents {
-    background-color: rgba(30, 30, 36, 0.72);
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    padding: 12px;
-    color: #f4f4f5;
-    text-shadow: none;
-    -gtk-icon-shadow: none;
-    filter: none;
-}
-
-/* Modo Claro en Popovers (misma transparencia 0.72 que las sidebars) */
-popover.light-popover>contents {
-    background-color: rgba(244, 246, 250, 0.72);
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    padding: 6px;
-    color: #1d1d1f;
-    text-shadow: none;
-    -gtk-icon-shadow: none;
-    filter: none;
-}
-
-popover.light-popover.control-center-popover>contents,
-.light-mode popover.control-center-popover>contents {
-    background-color: rgba(244, 246, 250, 0.72);
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    padding: 12px;
-    color: #1d1d1f;
-    text-shadow: none;
-    -gtk-icon-shadow: none;
-    filter: none;
-}
-
+/* Los menús y los paneles de la bandeja son el menú de cristal de malus-de-ui
+   (popover::set_content y set_panel_content): el relleno y el reflejo los dibuja el crate, y el
+   compositor desenfoca y recorta con el radio que le anuncia. */
 .malus-popover-menu .menu-row-label {
     color: #f4f4f5;
 }
@@ -1368,12 +1329,7 @@ switch image {
 /* ==========================================================================
    Menú emergente de Sonido en Top Bar estilo macOS Tahoe
    ========================================================================== */
-popover.sound-menu-popover > contents,
-popover.light-popover.sound-menu-popover > contents,
-.light-mode popover.sound-menu-popover > contents {
-    padding: 10px 8px 8px 8px;
-}
-
+/* El relleno del panel es margen de su contenido (status_tray::SOUND_PANEL_PADDING). */
 .sound-menu-title {
     font-size: 13px;
     font-weight: 700;

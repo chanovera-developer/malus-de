@@ -67,11 +67,6 @@ fn apply_topbar_accent_color(index: usize) {
 
 fn build_topbar_glass_css(opacity: f64) -> String {
     let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
-    // Misma transparencia Liquid Glass que las barras laterales de Ajustes y Branches (`0.72` base, `0.12..0.96`).
-    let menu_a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.12, 0.96);
-    let side_tint = malus_de_common::config::sidebar_tint_background_image_css(
-        malus_de_common::config::load_tint_windows_with_wallpaper(),
-    );
     // Cada barra decide su fondo con la clase `topbar-has-bg` de su ventana.
     let bar_bg = {
         let bar_a = malus_de_common::config::scaled_liquid_glass_alpha(0.46, scale, 0.16, 0.86);
@@ -136,19 +131,9 @@ fn build_topbar_glass_css(opacity: f64) -> String {
              }} {tinted}"
         )
     };
-    format!(
-        "{bar_bg} \
-         popover.control-center-popover>contents {{ \
-             background-color: rgba(30, 30, 36, {menu_a:.3}); \
-             background-image: {side_tint}; \
-         }} \
-         popover.light-popover>contents, \
-         popover.light-popover.control-center-popover>contents, \
-         .light-mode popover.control-center-popover>contents {{ \
-             background-color: rgba(244, 246, 250, {menu_a:.3}); \
-             background-image: {side_tint}; \
-         }}"
-    )
+    // Los menús y paneles de la barra son de cristal de malus-de-ui, que toma esta misma
+    // opacidad de la configuración.
+    bar_bg
 }
 
 fn apply_topbar_liquid_glass_opacity(opacity: f64) {

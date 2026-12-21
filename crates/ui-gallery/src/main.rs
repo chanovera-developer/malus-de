@@ -495,6 +495,7 @@ fn radius_swatches() -> gtk4::FlowBox {
         ("Fila", radius::ROW),
         ("Tarjeta", radius::CARD),
         ("Menú", radius::POPOVER),
+        ("Panel", radius::PANEL),
         ("Mosaico", radius::TILE),
         ("Ventana", window),
     ];

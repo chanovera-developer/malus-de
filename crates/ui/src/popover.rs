@@ -8,6 +8,11 @@ use gtk4::{Orientation, Popover};
 /// translúcido, reflejo, y desenfoque, sombra y recorte squircle del compositor. Se llama después
 /// de ponerle el contenido. Para un globo con pico, [`bubble::Bubble::with_arrow`].
 pub fn style(pop: &Popover) {
+    style_with(pop, None);
+}
+
+/// [`style`] con el radio del cuerpo `radius` (sin él, el concéntrico con la ventana).
+fn style_with(pop: &Popover, radius: Option<f64>) {
     crate::style::ensure();
     pop.add_css_class("mui-bubble");
     pop.set_has_arrow(false);
@@ -18,16 +23,27 @@ pub fn style(pop: &Popover) {
     body.append(&child);
     let content = gtk4::Box::new(Orientation::Vertical, 0);
     content.append(&body);
-    bubble::attach(pop, &content, false);
+    bubble::attach(pop, &content, false, radius);
 }
 
 /// Pone `content` en `pop` como menú de cristal. La primera vez lo viste con [`style`]; las
 /// siguientes solo cambia el contenido del cuerpo, para los menús que se rehacen al abrirse o al
 /// elegir una opción.
 pub fn set_content(pop: &Popover, content: &impl IsA<gtk4::Widget>) {
+    set_content_with(pop, content, None);
+}
+
+/// Como [`set_content`], pero con el radio de los paneles de la bandeja de la barra
+/// ([`crate::tokens::radius::PANEL`]): Sonido, Wi-Fi, Bluetooth… El relleno del panel lo pone
+/// cada uno como margen de `content` (el cuerpo trae [`bubble::BODY_PADDING`]).
+pub fn set_panel_content(pop: &Popover, content: &impl IsA<gtk4::Widget>) {
+    set_content_with(pop, content, Some(crate::tokens::radius::PANEL));
+}
+
+fn set_content_with(pop: &Popover, content: &impl IsA<gtk4::Widget>, radius: Option<f64>) {
     let Some(body) = find_body(pop.upcast_ref()) else {
         pop.set_child(Some(content));
-        style(pop);
+        style_with(pop, radius);
         return;
     };
     while let Some(child) = body.first_child() {

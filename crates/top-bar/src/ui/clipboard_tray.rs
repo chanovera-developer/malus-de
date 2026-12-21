@@ -58,7 +58,7 @@ pub fn create_clipboard_tray_button() -> MenuButton {
         .width_request(300)
         .spacing(4)
         .build();
-    popover.set_child(Some(&content));
+    crate::ui::status_tray::set_tray_panel(&popover, &content, crate::ui::status_tray::SOUND_PANEL_PADDING);
     menu_btn.set_popover(Some(&popover));
 
     {

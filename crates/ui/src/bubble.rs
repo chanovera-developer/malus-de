@@ -66,7 +66,7 @@ impl Bubble {
             content.append(&gtk4::Box::builder().height_request(ARROW_HEIGHT).build());
         }
         content.append(&body);
-        attach(&popover, &content, arrow);
+        attach(&popover, &content, arrow, None);
         Self { popover, body }
     }
 }
@@ -92,8 +92,9 @@ pub fn heading(text: &str) -> gtk4::Label {
 }
 
 /// Pone `content` en `pop` con el relleno y el reflejo de cristal alrededor, y avisa al
-/// compositor de la forma en cada apertura.
-pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool) {
+/// compositor de la forma en cada apertura. `radius` fija el radio del cuerpo; sin él, el
+/// concéntrico con la ventana ([`body_radius`]).
+pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Option<f64>) {
     let arrow_h = if arrow { ARROW_HEIGHT as f64 } else { 0.0 };
     // Fondo (relleno) debajo del contenido y reflejo de cristal encima, ambos con el contorno
     // completo cuerpo + pico.
@@ -111,7 +112,7 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool) {
     let pop_weak = pop.downgrade();
     let sent = sent_center.clone();
     fill.set_draw_func(move |area, cr, w, h| {
-        if let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h)) {
+        if let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h, radius)) {
             if let Some((cx, _)) = s.arrow {
                 report_arrow_center(&sent, cx - s.bx);
             }
@@ -120,7 +121,7 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool) {
     });
     let pop_weak = pop.downgrade();
     rim.set_draw_func(move |area, cr, w, h| {
-        if let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h)) {
+        if let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h, radius)) {
             paint_rim(cr, &s, w as f64, h as f64, is_dark());
         }
     });
@@ -139,7 +140,7 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool) {
         let _ = malus_de_common::ipc::IpcClient::send_command(malus_de_common::ipc::IpcMessage::PopupArrow {
             pid: std::process::id(),
             arrow_height: arrow_h,
-            radius: body_radius(),
+            radius: radius.unwrap_or_else(body_radius),
         });
     });
     let layout_handler: Rc<RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>> = Rc::new(RefCell::new(None));
@@ -179,12 +180,12 @@ struct Geometry {
     arrow: Option<(f64, f64)>,
 }
 
-fn geometry(pop: &Popover, area: &DrawingArea, w: f64, h: f64, arrow_h: f64) -> Option<Geometry> {
+fn geometry(pop: &Popover, area: &DrawingArea, w: f64, h: f64, arrow_h: f64, radius: Option<f64>) -> Option<Geometry> {
     if w < 8.0 || h <= arrow_h + 8.0 {
         return None;
     }
     let (bw, bh) = (w, h - arrow_h);
-    let r = body_radius().min(bw / 2.0).min(bh / 2.0).max(1.0);
+    let r = radius.unwrap_or_else(body_radius).min(bw / 2.0).min(bh / 2.0).max(1.0);
     let arrow = (arrow_h > 0.0).then(|| {
         let half = ARROW_BASE / 2.0;
         let lo = r + half;
