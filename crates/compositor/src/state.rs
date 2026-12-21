@@ -773,6 +773,10 @@ pub struct MalusState {
     pub input_config_dirty: bool,
     pub show_desktop_hidden_ids: Vec<u64>,
     pub hot_corner_hover: Option<(String, &'static str, Instant, bool)>,
+    /// Última entrada del usuario, mensaje IPC o commit de un cliente. El bucle DRM sigue
+    /// despertando a ritmo de fotograma durante un rato después, por los retardos cortos que
+    /// se resuelven por sondeo (esquina activa, autoocultado del Dock, pegado pendiente).
+    pub loop_last_activity: Instant,
     pub dock_auto_hide_edge_active: bool,
     /// Estado de ocultación automática enviado a cada Dock secundario (por conector).
     pub dock_auto_hide_secondary: HashMap<String, bool>,
@@ -2601,6 +2605,7 @@ impl MalusState {
             input_config_dirty: false,
             show_desktop_hidden_ids: Vec::new(),
             hot_corner_hover: None,
+            loop_last_activity: Instant::now(),
             dock_auto_hide_edge_active: false,
             dock_auto_hide_secondary: HashMap::new(),
             secondary_dock_cache: HashMap::new(),
@@ -3684,6 +3689,7 @@ impl MalusState {
     pub fn process_ipc_messages(&mut self) {
         self.tick_pending_paste();
         while let Some(msg) = self.ipc_broadcaster.try_recv() {
+            self.loop_last_activity = Instant::now();
             if self.is_session_locked() && !Self::ipc_message_allowed_when_locked(&msg) {
                 tracing::warn!(
                     "🔒 [SECURITY] Mensaje IPC bloqueado mientras la sesión está bloqueada: {:?}",

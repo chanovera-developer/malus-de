@@ -396,6 +396,14 @@ fn spawn_emergency_zap_watchdog(session_active: Arc<AtomicBool>, session_locked:
 
 const ENABLE_DAMAGE_TRACKING: bool = false;
 
+/// Espera máxima del bucle principal en reposo. Todo lo que exige respuesta inmediata despierta
+/// el bucle por su propia fuente de calloop; este límite solo cubre el estado que aún se sondea.
+const IDLE_DISPATCH_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// Tiempo tras la última entrada, commit o mensaje IPC durante el que el bucle sigue
+/// despertando a ritmo de fotograma (16 ms) por los retardos cortos que se sondean.
+const ACTIVE_LOOP_GRACE: Duration = Duration::from_millis(500);
+
 fn scan_dev_dri_cards() -> Vec<std::path::PathBuf> {
     let mut cards = Vec::new();
     if let Ok(entries) = std::fs::read_dir("/dev/dri") {
@@ -2567,6 +2575,32 @@ pub fn run_drm() -> Result<()> {
         )
         .map_err(|e| anyhow::anyhow!("Error al registrar Wayland Display en calloop: {e:?}"))?;
 
+    // Despertar cuando un cliente nuevo se conecte: el `accept()` se hace en el bucle principal.
+    let listener_fd = std::os::fd::AsFd::as_fd(&listener)
+        .try_clone_to_owned()
+        .context("No se pudo clonar fd del socket de escucha de Wayland")?;
+    loop_handle
+        .insert_source(
+            smithay::reexports::calloop::generic::Generic::new(
+                listener_fd,
+                smithay::reexports::calloop::Interest::READ,
+                smithay::reexports::calloop::Mode::Level,
+            ),
+            |_readiness, _fd, _state| Ok(smithay::reexports::calloop::PostAction::Continue),
+        )
+        .map_err(|e| anyhow::anyhow!("Error al registrar el socket de escucha en calloop: {e:?}"))?;
+
+    // Despertar cuando llegue un mensaje IPC (Dock, barra superior, Ajustes...). Los mensajes
+    // se siguen leyendo en `process_ipc_messages`; esto solo evita esperar a la siguiente vuelta.
+    let (ipc_ping, ipc_ping_source) = smithay::reexports::calloop::ping::make_ping()
+        .context("No se pudo crear el aviso de IPC para calloop")?;
+    loop_handle
+        .insert_source(ipc_ping_source, |_, _, _state| {})
+        .map_err(|e| anyhow::anyhow!("Error al registrar el aviso de IPC en calloop: {e:?}"))?;
+    state
+        .ipc_broadcaster
+        .set_wake_callback(move || ipc_ping.ping());
+
     // Despacho de eventos de Libinput con soporte para ratón, touchpad y atajos completos
     spawn_emergency_zap_watchdog(session_active, state.session_locked_flag.clone());
     let mut session_vt = session.clone();
@@ -2575,6 +2609,7 @@ pub fn run_drm() -> Result<()> {
     let libinput_devices_ev = libinput_devices.clone();
 
     loop_handle.insert_source(libinput_backend, move |event, _, state: &mut MalusState| {
+        state.loop_last_activity = Instant::now();
         match event {
             InputEvent::DeviceAdded { mut device } => {
                 apply_libinput_device_config(&mut device, &state.input_cfg);
@@ -3492,6 +3527,7 @@ pub fn run_drm() -> Result<()> {
     > = None;
     let mut workspace_transition_init_attempted = false;
     let mut was_session_locked = false;
+    let mut last_seen_commit_counter = state.surface_commit_counter;
 
     while state.is_running {
         if greeter_supervisor
@@ -3533,9 +3569,9 @@ pub fn run_drm() -> Result<()> {
         }
 
         // Si la sesión TTY no está activa (VT switch away), pausar renderizado para no saturar GPU
+        // El notificador de sesión es una fuente de calloop: despierta al volver a la VT.
         if !session.is_active() {
-            std::thread::sleep(Duration::from_millis(30));
-            let _ = event_loop.dispatch(Some(Duration::from_millis(1)), &mut state);
+            let _ = event_loop.dispatch(Some(IDLE_DISPATCH_TIMEOUT), &mut state);
             continue;
         }
 
@@ -3803,10 +3839,31 @@ pub fn run_drm() -> Result<()> {
         } else {
             false
         };
+        if state.surface_commit_counter != last_seen_commit_counter {
+            last_seen_commit_counter = state.surface_commit_counter;
+            state.loop_last_activity = Instant::now();
+        }
+        // En reposo el bucle duerme hasta que llegue entrada, un commit, un VBlank, un cliente
+        // nuevo o un mensaje IPC (todos son fuentes de calloop). La espera máxima de reposo solo
+        // atiende lo que todavía se resuelve por sondeo (resultados de hilos de fondo,
+        // reaparición de la pantalla de bloqueo, recarga de configuración).
+        let loop_busy = compositor_anim_active
+            || state.loop_last_activity.elapsed() < ACTIVE_LOOP_GRACE
+            || state.pending_paste.is_some()
+            || state.hot_corner_hover.is_some()
+            || state.dnd_drop_hold.is_some()
+            || state.ssd.grab_active
+            || state.canopy.is_open()
+            || state.screenshot_ui.is_open()
+            || state.active_screen_recording.is_some()
+            || state.pending_displays_reload
+            || state.pending_brightness_reload;
         let dispatch_timeout = if has_ready_output {
             Duration::ZERO
-        } else {
+        } else if loop_busy {
             Duration::from_millis(16)
+        } else {
+            IDLE_DISPATCH_TIMEOUT
         };
         let _ = event_loop.dispatch(Some(dispatch_timeout), &mut state);
         let _ = display.flush_clients();

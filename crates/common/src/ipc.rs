@@ -625,7 +625,12 @@ pub struct IpcBroadcaster {
     last_recording_status: Arc<Mutex<Option<String>>>,
     incoming_tx: std::sync::mpsc::Sender<IpcMessage>,
     incoming_rx: Arc<Mutex<std::sync::mpsc::Receiver<IpcMessage>>>,
+    /// Aviso opcional que se invoca tras encolar un mensaje entrante, para que el bucle del
+    /// compositor despierte al instante en lugar de esperar a su siguiente vuelta.
+    incoming_wake: IncomingWake,
 }
+
+type IncomingWake = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
 
 impl Default for IpcBroadcaster {
     fn default() -> Self {
@@ -645,6 +650,15 @@ impl IpcBroadcaster {
             last_recording_status: Arc::new(Mutex::new(None)),
             incoming_tx: tx,
             incoming_rx: Arc::new(Mutex::new(rx)),
+            incoming_wake: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Registra la función que despierta al consumidor de `try_recv` cuando llega un mensaje.
+    /// Sustituye a la anterior, si la había.
+    pub fn set_wake_callback(&self, wake: impl Fn() + Send + 'static) {
+        if let Ok(mut slot) = self.incoming_wake.lock() {
+            *slot = Some(Box::new(wake));
         }
     }
 
@@ -678,6 +692,7 @@ impl IpcBroadcaster {
         let last_minimized = self.last_minimized.clone();
         let last_recording_status = self.last_recording_status.clone();
         let incoming_tx = self.incoming_tx.clone();
+        let incoming_wake = self.incoming_wake.clone();
         let active_readers = Arc::new(AtomicUsize::new(0));
 
         thread::spawn(move || {
@@ -733,6 +748,7 @@ impl IpcBroadcaster {
                     // Hilo lector para escuchar peticiones del cliente (ej. ActivateApp, ToggleCanopy)
                     if let Ok(read_stream) = read_stream_res {
                         let tx = incoming_tx.clone();
+                        let wake = incoming_wake.clone();
                         thread::spawn(move || {
                             let _guard = guard;
                             let mut reader = BufReader::new(read_stream);
@@ -740,7 +756,13 @@ impl IpcBroadcaster {
                                 match read_bounded_line(&mut reader, MAX_IPC_LINE_BYTES) {
                                     Ok(Some(line)) => {
                                         if let Ok(msg) = serde_json::from_str::<IpcMessage>(&line) {
-                                            let _ = tx.send(msg);
+                                            if tx.send(msg).is_ok() {
+                                                if let Ok(wake) = wake.lock() {
+                                                    if let Some(wake) = wake.as_ref() {
+                                                        wake();
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     Ok(None) => break,
