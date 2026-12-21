@@ -38,7 +38,6 @@ const IDLE_LOCK: Duration = Duration::from_secs(5 * 60);
 /// Lo que dura en el portapapeles una contraseña o un código copiado.
 const CLIPBOARD_CLEAR: Duration = Duration::from_secs(90);
 /// Lo que se ve el aviso breve («Copiado»).
-const TOAST: Duration = Duration::from_millis(2200);
 
 const CSS: &str = include_str!("style.css");
 
@@ -99,7 +98,6 @@ pub struct Ui {
     tx: mpsc::Sender<Command>,
     idle_timer: RefCell<Option<glib::SourceId>>,
     totp_timer: RefCell<Option<glib::SourceId>>,
-    toast_timer: RefCell<Option<glib::SourceId>>,
     clipboard_timer: RefCell<Option<glib::SourceId>>,
     menu: menu::MenuExport,
 }
@@ -219,7 +217,6 @@ impl Ui {
                 tx,
                 idle_timer: RefCell::new(None),
                 totp_timer: RefCell::new(None),
-                toast_timer: RefCell::new(None),
                 clipboard_timer: RefCell::new(None),
                 menu: menu::MenuExport::new(),
             }
@@ -553,19 +550,7 @@ impl Ui {
 
     /// Aviso breve sobre el contenido.
     pub fn flash(&self, text: &str) {
-        self.shell.toast_label.set_label(text);
-        self.shell.toast.set_reveal_child(true);
-        if let Some(id) = self.toast_timer.borrow_mut().take() {
-            id.remove();
-        }
-        let weak = self.me.clone();
-        let id = glib::timeout_add_local_once(TOAST, move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.toast_timer.borrow_mut().take();
-                ui.shell.toast.set_reveal_child(false);
-            }
-        });
-        *self.toast_timer.borrow_mut() = Some(id);
+        self.shell.toast.show(text);
     }
 
 

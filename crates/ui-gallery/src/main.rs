@@ -132,7 +132,8 @@ fn build(app: &Application) -> (ApplicationWindow, gtk4::Box) {
     page.append(&mode);
 
     let scrim = Scrim::new();
-    page.append(&section("Controles", controls(&scrim)));
+    let toast = malus_de_ui::toast::Toast::new();
+    page.append(&section("Controles", controls(&scrim, &toast)));
 
     let title = Label::new(Some("Valores comunes"));
     title.set_halign(Align::Start);
@@ -147,6 +148,7 @@ fn build(app: &Application) -> (ApplicationWindow, gtk4::Box) {
 
     let scroller = gtk4::ScrolledWindow::builder().child(&page).hscrollbar_policy(gtk4::PolicyType::Never).build();
     let overlay = gtk4::Overlay::builder().child(&scroller).build();
+    overlay.add_overlay(toast.widget());
     overlay.add_overlay(scrim.widget());
     let window = ApplicationWindow::builder()
         .application(app)
@@ -167,7 +169,7 @@ fn row(children: &[&gtk4::Widget]) -> gtk4::Box {
     b
 }
 
-fn controls(scrim: &Scrim) -> gtk4::Box {
+fn controls(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
     let col = gtk4::Box::new(Orientation::Vertical, 16);
 
     // Botones: suave, de icono y de menú con filas.
@@ -209,7 +211,12 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
         let scrim = scrim.clone();
         modal.connect_clicked(move |b| open_modal(b, &scrim));
     }
-    col.append(&row(&[soft.upcast_ref(), disabled.upcast_ref(), copy.upcast_ref(), reveal.upcast_ref(), menu.upcast_ref(), share.upcast_ref(), modal.upcast_ref()]));
+    let notice = button::soft("Mostrar aviso");
+    {
+        let toast = toast.clone();
+        notice.connect_clicked(move |_| toast.show("Copiado"));
+    }
+    col.append(&row(&[soft.upcast_ref(), disabled.upcast_ref(), copy.upcast_ref(), reveal.upcast_ref(), menu.upcast_ref(), share.upcast_ref(), modal.upcast_ref(), notice.upcast_ref()]));
 
     // Interruptores y cápsula de cristal.
     let on = malus_de_ui::switch::MacSwitch::new(true);

@@ -99,6 +99,7 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 
 **Avisos y otros:**
 - Cápsula «Copiado», aviso al pie de la ventana e insignias squircle de color con glifo.
+  - Aviso al pie (`toast::Toast`): cápsula squircle opaca con filo y sombra suave, dibujada con Cairo, que aparece con un fundido sobre el contenido (capa del `Overlay` de la ventana) y se va a los 2,2 s; otro aviso la sustituye y vuelve a contar. Lo usa Contraseñas («Copiado»…), que antes la hacía con CSS sobre `@window_bg_color`, transparente en Malus. El de Texto en vivo (`live_text`) es de `malus-de-common`, que no puede usar el crate.
 
 ### 5. CSS: una hoja por componente, cargada por el crate
 - **Cada componente instala su CSS** al usarse por primera vez, con una prioridad fija del crate. Las apps no tienen que copiar reglas.

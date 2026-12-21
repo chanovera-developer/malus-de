@@ -111,13 +111,7 @@ label.pw-empty-body { font-size: 14px; color: alpha(@view_fg_color, 0.55); }
 button.pw-soft-button { min-height: 24px; }
 
 /* ---- Aviso breve ---- */
-box.pw-toast {
-    padding: 7px 16px;
-    border-radius: 99px;
-    background-color: alpha(@window_bg_color, 0.92);
-    box-shadow: 0 4px 16px alpha(black, 0.18), inset 0 0 0 1px alpha(@view_fg_color, 0.08);
-}
-label.pw-toast-label { font-weight: 600; font-size: 13px; }
+/* El aviso al pie es malus_de_ui::toast::Toast. */
 
 /* ---- Detalle ---- */
 label.pw-detail-title { font-size: 22px; font-weight: 700; }

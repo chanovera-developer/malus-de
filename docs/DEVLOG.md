@@ -4,6 +4,18 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: el aviso al pie
+
+El último componente del [ADR 0022](decisiones/0022-framework-ui-malus.md) que faltaba en el crate.
+
+### Cambios Clave
+- **`toast::Toast`:** aviso breve al pie de la ventana. Es una cápsula squircle opaca con filo y sombra suave, que aparece con un fundido y se va a los 2,2 s; un aviso nuevo sustituye al anterior y vuelve a contar. Se pone como capa del `Overlay` de la ventana y se muestra con `show(texto)`.
+- **Contraseñas:** sus avisos («Copiado»…) pasan al del crate, y se borran su `Revealer`, su temporizador y su CSS. Antes la cápsula tenía de fondo `@window_bg_color`, que en Malus es transparente, y casi no se veía.
+- **Galería:** botón «Mostrar aviso».
+- **Comprobado:** en capturas en claro y en oscuro. Compila sin avisos y pasan las pruebas del crate y de Contraseñas.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: el teclado de los modales
 
 Cada app cerraba sus modales a su manera: unos con `Esc`, otros también con Ctrl+W; el detalle de Wi-Fi de Contraseñas cerraba con `Intro` y el editor no hacía nada con él. Ahora es un componente del crate ([ADR 0022](decisiones/0022-framework-ui-malus.md)).

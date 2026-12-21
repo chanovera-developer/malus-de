@@ -209,3 +209,6 @@ button.mui-dot:focus {
 }
 button.mui-dot:hover,
 button.mui-dot:active { transform: scale(1.18); }
+
+/* Aviso al pie (toast::Toast): la cápsula la dibuja Cairo; aquí, el texto. */
+label.mui-toast-label { font-weight: 600; font-size: 13px; }

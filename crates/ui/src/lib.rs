@@ -38,6 +38,7 @@ pub mod sidebar_window;
 mod style;
 pub mod surface;
 pub mod switch;
+pub mod toast;
 pub mod tokens;
 
 pub use tokens::Rgba;

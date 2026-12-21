@@ -66,8 +66,7 @@ pub struct Shell {
     pub detail_actions: GtkBox,
     pub detail_holder: GtkBox,
     pub detail_empty: Empty,
-    pub toast: Revealer,
-    pub toast_label: Label,
+    pub toast: malus_de_ui::toast::Toast,
 }
 
 /// Botón de mostrar/ocultar la barra lateral, igual que los de la barra de herramientas de
@@ -392,23 +391,11 @@ impl Shell {
         row.append(&content);
 
         // Aviso breve («Copiado») sobre el contenido.
-        let toast_label = Label::builder().css_classes(["pw-toast-label"]).build();
-        let toast = Revealer::builder()
-            .transition_type(RevealerTransitionType::Crossfade)
-            .transition_duration(160)
-            .halign(Align::Center)
-            .valign(Align::End)
-            .margin_bottom(18)
-            .can_target(false)
-            .child(&GtkBox::builder().css_classes(["pw-toast"]).build())
-            .build();
-        if let Some(b) = toast.child().and_downcast::<GtkBox>() {
-            b.append(&toast_label);
-        }
+        let toast = malus_de_ui::toast::Toast::new();
         let scrim = malus_de_ui::modal::Scrim::new();
         let overlay = gtk4::Overlay::new();
         overlay.set_child(Some(&row));
-        overlay.add_overlay(&toast);
+        overlay.add_overlay(toast.widget());
         overlay.add_overlay(scrim.widget());
         window.set_child(Some(&overlay));
 
@@ -438,7 +425,6 @@ impl Shell {
             detail_holder,
             detail_empty,
             toast,
-            toast_label,
         }
     }
 
