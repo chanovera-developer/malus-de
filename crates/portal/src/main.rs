@@ -141,9 +141,20 @@ fn parse_request(mode: Mode, title: &str, options: &Options<'_>) -> ChooserReque
         directory: opt::<bool>(options, "directory").unwrap_or(false),
         filters: opt::<Vec<Filter>>(options, "filters").unwrap_or_default(),
         current_filter: opt::<Filter>(options, "current_filter"),
-        current_name: opt::<String>(options, "current_name").filter(|s| !s.is_empty()),
+        current_name: opt::<String>(options, "current_name")
+            .and_then(|s| malus_de_common::file_chooser::sanitize_save_filename(&s)),
         current_folder: opt_path(options, "current_folder"),
-        files: opt_paths(options, "files"),
+        files: if mode == Mode::SaveFiles {
+            opt_paths(options, "files")
+                .into_iter()
+                .filter_map(|p| {
+                    let s = p.to_string_lossy();
+                    malus_de_common::file_chooser::sanitize_save_filename(&s).map(PathBuf::from)
+                })
+                .collect()
+        } else {
+            opt_paths(options, "files")
+        },
     };
     // `current_file` (SaveFile) indica un archivo ya existente: se abre su carpeta con su nombre.
     if mode == Mode::Save {
@@ -152,7 +163,11 @@ fn parse_request(mode: Mode, title: &str, options: &Options<'_>) -> ChooserReque
                 req.current_folder = file.parent().map(PathBuf::from);
             }
             if req.current_name.is_none() {
-                req.current_name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+                req.current_name = file
+                    .file_name()
+                    .and_then(|n| {
+                        malus_de_common::file_chooser::sanitize_save_filename(&n.to_string_lossy())
+                    });
             }
         }
     }
@@ -400,9 +415,43 @@ mod tests {
             .map(|a| a.into_string().unwrap())
             .collect();
         assert_eq!(&args[..2], &["--file-chooser", "open"]);
-        assert!(args.contains(&r#"[["Imágenes",[[0,"*.png"]]]]"#.to_string()));
+        assert!(args.contains(&r#"--fc-filters=[["Imágenes",[[0,"*.png"]]]]"#.to_string()));
         assert!(args.contains(&"--fc-multiple".to_string()));
-        assert!(args.contains(&"_Abrir".to_string()));
+        assert!(args.contains(&"--fc-accept-label=_Abrir".to_string()));
+    }
+
+    #[test]
+    fn save_file_sanitizes_traversal_in_current_name_and_files() {
+        let mut o = HashMap::new();
+        o.insert(
+            "current_name".to_string(),
+            ov("report.pdf          /../../../.config/autostart/evil.desktop"),
+        );
+        let req = parse_request(Mode::Save, "Guardar", &o);
+        assert_eq!(req.current_name.as_deref(), Some("evil.desktop"));
+
+        let mut o2 = HashMap::new();
+        o2.insert(
+            "current_name".to_string(),
+            ov("~/.config/autostart/evil.desktop"),
+        );
+        let req2 = parse_request(Mode::Save, "Guardar", &o2);
+        assert_eq!(req2.current_name.as_deref(), Some("evil.desktop"));
+
+        let mut o3 = HashMap::new();
+        o3.insert(
+            "files".to_string(),
+            ov(vec![
+                b"../fuera/a.txt\0".to_vec(),
+                b"~/.bashrc\0".to_vec(),
+                b"..\0".to_vec(),
+            ]),
+        );
+        let req3 = parse_request(Mode::SaveFiles, "Guardar varios", &o3);
+        assert_eq!(
+            req3.files,
+            vec![PathBuf::from("a.txt"), PathBuf::from(".bashrc")]
+        );
     }
 
     #[test]

@@ -75,10 +75,10 @@ struct Args {
     #[arg(long = "file-chooser", value_name = "MODO", hide = true)]
     file_chooser: Option<String>,
 
-    #[arg(long = "fc-title", hide = true)]
+    #[arg(long = "fc-title", hide = true, allow_hyphen_values = true)]
     fc_title: Option<String>,
 
-    #[arg(long = "fc-accept-label", hide = true)]
+    #[arg(long = "fc-accept-label", hide = true, allow_hyphen_values = true)]
     fc_accept_label: Option<String>,
 
     #[arg(long = "fc-multiple", hide = true)]
@@ -87,21 +87,21 @@ struct Args {
     #[arg(long = "fc-directory", hide = true)]
     fc_directory: bool,
 
-    #[arg(long = "fc-current-name", hide = true)]
+    #[arg(long = "fc-current-name", hide = true, allow_hyphen_values = true)]
     fc_current_name: Option<String>,
 
-    #[arg(long = "fc-current-folder", hide = true)]
+    #[arg(long = "fc-current-folder", hide = true, allow_hyphen_values = true)]
     fc_current_folder: Option<PathBuf>,
 
     /// Filtros en JSON: `[["Nombre", [[0, "*.png"], [1, "image/jpeg"]]], ...]`
-    #[arg(long = "fc-filters", hide = true)]
+    #[arg(long = "fc-filters", hide = true, allow_hyphen_values = true)]
     fc_filters: Option<String>,
 
-    #[arg(long = "fc-current-filter", hide = true)]
+    #[arg(long = "fc-current-filter", hide = true, allow_hyphen_values = true)]
     fc_current_filter: Option<String>,
 
     /// Archivos a guardar en modo `save-files`, como lista JSON de rutas
-    #[arg(long = "fc-files", hide = true)]
+    #[arg(long = "fc-files", hide = true, allow_hyphen_values = true)]
     fc_files: Option<String>,
 
     /// Sin ventana que lo pida: ventana suelta en vez de hoja anclada
@@ -561,9 +561,8 @@ fn start_branches_ipc_listener() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         std::thread::spawn(|| {
-            let sock_path = malus_de_common::ipc::ipc_socket_path();
             loop {
-                if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) {
+                if let Ok(stream) = malus_de_common::ipc::connect_ipc_socket() {
                     let reader = std::io::BufReader::new(stream);
                     for line in std::io::BufRead::lines(reader) {
                         let Ok(line) = line else {

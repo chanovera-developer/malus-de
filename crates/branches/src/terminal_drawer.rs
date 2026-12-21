@@ -1,6 +1,6 @@
 use crate::terminal_emu::{
-    read_git_branch, resolve_color_rgb, shell_escape_path, CellFlags, PtyReadStatus, PtySession,
-    TermColor, TerminalGrid,
+    paste_payload, read_git_branch, resolve_color_rgb, shell_escape_path_safe, CellFlags,
+    PtyReadStatus, PtySession, TermColor, TerminalGrid,
 };
 use gtk4::gdk;
 use gtk4::glib;
@@ -380,9 +380,17 @@ impl TerminalDrawer {
         }
         let can_send = rt.pty.as_ref().map(|p| p.is_shell_idle()).unwrap_or(false);
         if can_send {
+            let Some(escaped_target) = shell_escape_path_safe(&target) else {
+                tracing::warn!(
+                    "🔒 [SECURITY] Auto-sync de terminal omitido por caracteres de control en ruta: {:?}",
+                    target
+                );
+                rt.pending_sync_cwd = None;
+                return;
+            };
             let cmd = format!(
                 "\x15 cd -- {} 2>/dev/null; printf '\\033]1337;MalusSyncDone\\007'\r",
-                shell_escape_path(&target)
+                escaped_target
             );
             rt.silent_sync_started = Some(std::time::Instant::now());
             rt.silent_sync_buf.clear();
@@ -658,15 +666,8 @@ impl TerminalDrawer {
                 if let Ok(Some(text)) = res {
                     if let Some(drawer) = weak.upgrade() {
                         let bracketed = drawer.runtime.borrow().grid.bracketed_paste;
-                        if bracketed {
-                            let mut payload = Vec::with_capacity(text.len() + 12);
-                            payload.extend_from_slice(b"\x1b[200~");
-                            payload.extend_from_slice(text.as_bytes());
-                            payload.extend_from_slice(b"\x1b[201~");
-                            drawer.write_input(&payload);
-                        } else {
-                            drawer.write_input(text.as_bytes());
-                        }
+                        let payload = paste_payload(&text, bracketed);
+                        drawer.write_input(&payload);
                     }
                 }
             });
@@ -1048,13 +1049,13 @@ impl TerminalDrawer {
                     .files()
                     .into_iter()
                     .filter_map(|f| f.path())
-                    .map(|p| shell_escape_path(&p))
+                    .filter_map(|p| shell_escape_path_safe(&p))
                     .collect();
                 if escaped.is_empty() {
                     return false;
                 }
                 let text = format!("{} ", escaped.join(" "));
-                d.write_input(text.as_bytes());
+                d.write_input(&paste_payload(&text, false));
                 d.canvas.grab_focus();
                 true
             });

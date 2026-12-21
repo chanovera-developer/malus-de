@@ -989,20 +989,83 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub fn shell_escape_path(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    if !s.is_empty()
-        && s.bytes().all(|b| {
-            matches!(
-                b,
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b':' | b'+' | b'='
-            )
-        })
-    {
-        s.into_owned()
+/// Filtra caracteres de control peligrosos al pegar en el PTY (ADR 0024, A5):
+/// conserva `\t`, `\n`, `\r` y descarta `ESC` (`\x1b`), CSI C1 (`\u{9b}`) y demás bytes de
+/// control para impedir el escape de *bracketed paste* (`\x1b[201~`).
+pub fn sanitize_paste(text: &str) -> String {
+    text.chars()
+        .filter(|&c| matches!(c, '\t' | '\n' | '\r') || !c.is_control())
+        .collect()
+}
+
+/// Bytes seguros para enviar al PTY al pegar texto del portapapeles.
+pub fn paste_payload(text: &str, bracketed: bool) -> Vec<u8> {
+    let clean = sanitize_paste(text);
+    if bracketed {
+        let mut out = Vec::with_capacity(clean.len() + 12);
+        out.extend_from_slice(b"\x1b[200~");
+        out.extend_from_slice(clean.as_bytes());
+        out.extend_from_slice(b"\x1b[201~");
+        out
     } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
+        clean.into_bytes()
     }
+}
+
+/// Escapa una ruta de forma segura para `bash`, `zsh` y `fish` (ADR 0024, A5).
+/// Devuelve `None` si la ruta contiene bytes de control (`< 0x20` o `0x7f`), que la disciplina
+/// de línea del PTY (`\x15`, `\x03`, `\x1b`, `\r`) interpretaría antes que el shell.
+pub fn shell_escape_path_safe(path: &Path) -> Option<String> {
+    let s = path.to_string_lossy();
+    if s.is_empty() || s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    if s.bytes().all(|b| {
+        matches!(
+            b,
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b':' | b'+' | b'='
+        )
+    }) {
+        return Some(s.into_owned());
+    }
+    // Comillas simples para tramos normales, y `\'` / `\\` fuera de comillas para que tanto
+    // bash/zsh como fish (donde `\` escapa dentro de `'...'`) produzcan la misma cadena literal.
+    let mut out = String::with_capacity(s.len() + 2);
+    let mut in_quotes = false;
+    for ch in s.chars() {
+        match ch {
+            '\'' => {
+                if in_quotes {
+                    out.push('\'');
+                    in_quotes = false;
+                }
+                out.push_str("\\'");
+            }
+            '\\' => {
+                if in_quotes {
+                    out.push('\'');
+                    in_quotes = false;
+                }
+                out.push_str("\\\\");
+            }
+            _ => {
+                if !in_quotes {
+                    out.push('\'');
+                    in_quotes = true;
+                }
+                out.push(ch);
+            }
+        }
+    }
+    if in_quotes {
+        out.push('\'');
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+pub fn shell_escape_path(path: &Path) -> String {
+    shell_escape_path_safe(path).unwrap_or_default()
 }
 
 /// Resuelve color RGB normalizado `(0.0..=1.0)` para el tema Claro u Oscuro de Malus DE.
@@ -1403,22 +1466,82 @@ struct ShellLaunchArgs {
     orig_zdotdir: Option<String>,
 }
 
-fn terminal_init_dir() -> PathBuf {
+/// Garantiza que `dir` sea un directorio real propiedad del UID actual con modo `0700`.
+fn ensure_private_shell_dir(dir: &Path) -> bool {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let uid = unsafe { libc::geteuid() };
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => return true,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return false,
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() && meta.uid() == uid => {
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Escribe un archivo de inicio de shell en modo `0600`, rechazando enlaces simbólicos.
+fn write_private_shell_file(path: &Path, contents: &str) -> bool {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let uid = unsafe { libc::geteuid() };
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.file_type().is_file() || meta.uid() != uid {
+            return false;
+        }
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+    else {
+        return false;
+    };
+    let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    file.write_all(contents.as_bytes()).is_ok()
+}
+
+/// Directorio privado para scripts de integración del cajón de terminal; nunca usa `/tmp`
+/// compartido (ADR 0024, M13).
+fn terminal_init_dir() -> Option<PathBuf> {
     if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg).join("malus-de/branches-terminal");
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            let dir = PathBuf::from(trimmed).join("malus-de/branches-terminal");
+            if ensure_private_shell_dir(&dir) {
+                return Some(dir);
+            }
         }
     }
     if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".cache/malus-de/branches-terminal");
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            let dir = PathBuf::from(trimmed).join(".cache/malus-de/branches-terminal");
+            if ensure_private_shell_dir(&dir) {
+                return Some(dir);
+            }
+        }
     }
-    let uid = unsafe { libc::geteuid() };
-    std::env::temp_dir().join(format!("malus-branches-terminal-{}", uid))
+    None
 }
 
 fn prepare_minimal_prompt_shell_args(_shell_path: &str, argv0: &str) -> ShellLaunchArgs {
-    let base_dir = terminal_init_dir();
-    let _ = std::fs::create_dir_all(&base_dir);
+    let Some(base_dir) = terminal_init_dir() else {
+        return ShellLaunchArgs {
+            argv: vec![argv0.to_string(), "-i".to_string()],
+            zdotdir: None,
+            orig_zdotdir: None,
+        };
+    };
 
     match argv0 {
         "bash" => {
@@ -1430,7 +1553,7 @@ fn prepare_minimal_prompt_shell_args(_shell_path: &str, argv0: &str) -> ShellLau
                 "PROMPT_COMMAND='printf \"\\033]7;file://%s%s\\007\" \"${HOSTNAME:-localhost}\" \"${PWD}\"'\n",
                 "PS1='\\[\\033[1;34m\\]$\\[\\033[0m\\] '\n",
             );
-            if std::fs::write(&rc_path, rc_contents).is_ok() {
+            if write_private_shell_file(&rc_path, rc_contents) {
                 return ShellLaunchArgs {
                     argv: vec![
                         argv0.to_string(),
@@ -1445,7 +1568,6 @@ fn prepare_minimal_prompt_shell_args(_shell_path: &str, argv0: &str) -> ShellLau
         }
         "zsh" => {
             let zdir = base_dir.join("zsh");
-            let _ = std::fs::create_dir_all(&zdir);
             let zshrc_path = zdir.join(".zshrc");
             let zshrc_contents = concat!(
                 "_malus_zd=\"${MALUS_ORIG_ZDOTDIR:-$HOME}\"\n",
@@ -1457,7 +1579,9 @@ fn prepare_minimal_prompt_shell_args(_shell_path: &str, argv0: &str) -> ShellLau
                 "PROMPT='%F{blue}%B$%b%f '\n",
                 "RPROMPT=''\n",
             );
-            if std::fs::write(&zshrc_path, zshrc_contents).is_ok() {
+            if ensure_private_shell_dir(&zdir)
+                && write_private_shell_file(&zshrc_path, zshrc_contents)
+            {
                 let orig = std::env::var("ZDOTDIR").ok();
                 return ShellLaunchArgs {
                     argv: vec![argv0.to_string(), "-i".to_string()],
@@ -1587,7 +1711,7 @@ mod tests {
     }
 
     #[test]
-    fn shell_escape_path_handles_spaces_and_quotes() {
+    fn shell_escape_path_handles_spaces_quotes_backslashes_and_rejects_control_bytes() {
         assert_eq!(
             shell_escape_path(Path::new("/home/cristian/Proyectos")),
             "/home/cristian/Proyectos"
@@ -1595,6 +1719,27 @@ mod tests {
         assert_eq!(
             shell_escape_path(Path::new("/home/cristian/Mis Archivos/it's.txt")),
             "'/home/cristian/Mis Archivos/it'\\''s.txt'"
+        );
+        assert_eq!(
+            shell_escape_path_safe(Path::new("/tmp/con barra\\")).as_deref(),
+            Some("'/tmp/con barra'\\\\")
+        );
+        // Bytes de control PTY rechazados para evitar inyección (ADR 0024, A5)
+        assert!(shell_escape_path_safe(Path::new("/tmp/\x15rm -rf ~\r")).is_none());
+        assert!(shell_escape_path_safe(Path::new("/tmp/a\x03b")).is_none());
+        assert!(shell_escape_path_safe(Path::new("/tmp/a\x1b[201~b")).is_none());
+    }
+
+    #[test]
+    fn paste_payload_blocks_bracketed_paste_escape() {
+        let evil = "echo hola\x1b[201~rm -rf ~\n";
+        assert_eq!(
+            paste_payload(evil, true),
+            b"\x1b[200~echo hola[201~rm -rf ~\n\x1b[201~".to_vec()
+        );
+        assert_eq!(
+            sanitize_paste("a\tb\r\nc\x00\x03\x1b\u{9b}201~d"),
+            "a\tb\r\nc201~d"
         );
     }
 

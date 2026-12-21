@@ -6646,10 +6646,22 @@ impl BranchesWindow {
             } else {
                 bw_email.active_pane().current_path()
             };
-            let mailto = format!(
-                "mailto:?subject=Compartido desde Malus DE&body={}",
-                path.to_string_lossy()
-            );
+            // Codificar en porcentaje `subject` y `body` para impedir inyección de parámetros
+            // `mailto:` (`&attach=`, `&bcc=`, saltos de línea; ADR 0024, B12).
+            let encode_query = |s: &str| -> String {
+                let mut out = String::with_capacity(s.len());
+                for b in s.bytes() {
+                    if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                        out.push(b as char);
+                    } else {
+                        out.push_str(&format!("%{:02X}", b));
+                    }
+                }
+                out
+            };
+            let subject = encode_query("Compartido desde Malus DE");
+            let body = encode_query(&path.to_string_lossy());
+            let mailto = format!("mailto:?subject={subject}&body={body}");
             let mut cmd = std::process::Command::new("xdg-open");
             cmd.arg(mailto);
             malus_de_common::config::apply_isolated_environment(&mut cmd);

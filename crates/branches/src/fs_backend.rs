@@ -953,22 +953,15 @@ fn launch_desktop_file(path: &Path) -> Result<(), String> {
 }
 
 /// Lanza un `.desktop` ya comprobado por [`launch_desktop_file`].
+/// No recurre a `gio::DesktopAppInfo::from_filename` para evitar discrepancias con claves
+/// `Exec=` duplicadas frente al comando mostrado en el diálogo de confirmación (ADR 0024, M5).
 fn launch_trusted_desktop_file(path: &Path) -> Result<(), String> {
-    if malus_de_common::apps::spawn_desktop_entry_path(path).is_ok() {
-        return Ok(());
-    }
-
-    if let Some(app_info) = gio::DesktopAppInfo::from_filename(path) {
-        app_info.launch(&[], None::<&gio::AppLaunchContext>).map_err(|e| {
-            tf(
-                "branches.dialogs.err_launch_app",
-                &[("error", &e.to_string())],
-            )
-        })?;
-        return Ok(());
-    }
-
-    malus_de_common::apps::spawn_desktop_entry_path(path)
+    malus_de_common::apps::spawn_desktop_entry_path(path).map_err(|e| {
+        tf(
+            "branches.dialogs.err_launch_app",
+            &[("error", &e)],
+        )
+    })
 }
 
 fn resolve_desktop_gicon(icon: &str) -> gio::Icon {

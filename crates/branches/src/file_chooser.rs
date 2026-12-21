@@ -822,10 +822,15 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
             .css_classes(["branches-file-chooser-save-row"])
             .build();
         let lbl = Label::new(Some(if es { "Guardar como:" } else { "Save As:" }));
+        let initial_name = opts
+            .current_name
+            .as_deref()
+            .and_then(malus_de_common::file_chooser::sanitize_save_filename)
+            .unwrap_or_default();
         let entry = Entry::builder()
             .width_chars(1)
             .hexpand(true)
-            .text(opts.current_name.clone().unwrap_or_default())
+            .text(initial_name)
             .activates_default(true)
             .css_classes(["branches-search-entry", "branches-fc-name-entry"])
             .build();
@@ -846,6 +851,43 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         name_slot_expanded = Some(slot);
         name_shell = Some(shell);
         Some(entry)
+    } else if opts.mode == ChooserMode::SaveFiles && !opts.files.is_empty() {
+        let names: Vec<String> = opts
+            .files
+            .iter()
+            .filter_map(|p| {
+                malus_de_common::file_chooser::sanitize_save_filename(&p.to_string_lossy())
+            })
+            .collect();
+        if !names.is_empty() {
+            let preview = if names.len() <= 3 {
+                names.join(", ")
+            } else {
+                format!("{}… (+{})", names[..3].join(", "), names.len() - 3)
+            };
+            let summary = if es {
+                format!("Guardar {} archivos: {preview}", names.len())
+            } else {
+                format!("Save {} files: {preview}", names.len())
+            };
+            let row = GtkBox::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(6)
+                .halign(Align::Center)
+                .margin_start(SIDEBAR_WIDTH)
+                .margin_top(10)
+                .margin_bottom(6)
+                .css_classes(["branches-file-chooser-save-row"])
+                .build();
+            let lbl = Label::builder()
+                .label(&summary)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                .max_width_chars(54)
+                .build();
+            row.append(&lbl);
+            top_chrome.append(&row);
+        }
+        None
     } else {
         None
     };
@@ -1770,22 +1812,36 @@ impl FileChooser {
                     return;
                 }
                 let folder = self.pane.current_path();
-                let target = if name.starts_with('/') {
-                    PathBuf::from(&name)
-                } else if let Some(rest) = name.strip_prefix("~/") {
-                    std::env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .unwrap_or_default()
-                        .join(rest)
-                } else {
-                    folder.join(&name)
+                let target = match malus_de_common::file_chooser::resolve_save_target(&folder, &name)
+                {
+                    Ok(path) => path,
+                    Err(_) => {
+                        let es = malus_de_common::is_spanish_locale();
+                        crate::app_window::show_branches_alert_modal(
+                            Some(self.window.upcast_ref()),
+                            if es { "Nombre no válido" } else { "Invalid file name" },
+                            if es {
+                                "El nombre del archivo no puede contener barras, «..» ni rutas."
+                            } else {
+                                "The file name cannot contain slashes, \"..\", or paths."
+                            },
+                            false,
+                        );
+                        return;
+                    }
                 };
                 if target.is_dir() {
                     self.pane.navigate_to(target);
-                    entry.set_text(self.opts.current_name.as_deref().unwrap_or(""));
+                    let clean = self
+                        .opts
+                        .current_name
+                        .as_deref()
+                        .and_then(malus_de_common::file_chooser::sanitize_save_filename)
+                        .unwrap_or_default();
+                    entry.set_text(&clean);
                     return;
                 }
-                if target.exists() {
+                if target.symlink_metadata().is_ok() {
                     self.confirm_replace(target);
                 } else {
                     self.finish(Some(vec![target]));
@@ -1800,9 +1856,28 @@ impl FileChooser {
                     .opts
                     .files
                     .iter()
-                    .filter_map(|f| f.file_name().map(|n| folder.join(n)))
+                    .filter_map(|f| {
+                        let clean = malus_de_common::file_chooser::sanitize_save_filename(
+                            &f.to_string_lossy(),
+                        )?;
+                        malus_de_common::file_chooser::resolve_save_target(&folder, &clean).ok()
+                    })
                     .collect();
-                self.finish(Some(targets));
+                if targets.is_empty() {
+                    return;
+                }
+                let existing: Vec<PathBuf> = targets
+                    .iter()
+                    .filter(|p| p.symlink_metadata().is_ok())
+                    .cloned()
+                    .collect();
+                if existing.is_empty() {
+                    self.finish(Some(targets));
+                } else if existing.len() == 1 && targets.len() == 1 {
+                    self.confirm_replace(existing[0].clone());
+                } else {
+                    self.confirm_replace_many(targets, existing);
+                }
             }
         }
     }
@@ -1858,6 +1933,47 @@ impl FileChooser {
                 fc.finish(Some(vec![t.clone()]));
             }
         });
+    }
+
+    fn confirm_replace_many(&self, targets: Vec<PathBuf>, existing: Vec<PathBuf>) {
+        let Some(app) = self.window.application() else {
+            return;
+        };
+        let es = malus_de_common::is_spanish_locale();
+        let names: Vec<String> = existing
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        let preview = if names.len() <= 3 {
+            names.join(", ")
+        } else {
+            format!("{}… (+{})", names[..3].join(", "), names.len() - 3)
+        };
+        let title = if es {
+            format!("¿Reemplazar {} archivos existentes?", existing.len())
+        } else {
+            format!("Replace {} existing files?", existing.len())
+        };
+        let body = if es {
+            format!("Ya existen en esta carpeta: {preview}. Si continúas, se sobrescribirán.")
+        } else {
+            format!("These files already exist in this folder: {preview}. Continuing will overwrite them.")
+        };
+        let action = if es { "Reemplazar" } else { "Replace" };
+        let fc_weak = self.self_weak();
+        malus_de_dialogs::show_confirmation(
+            &app,
+            Some(self.window.upcast_ref()),
+            &title,
+            &body,
+            action,
+            move || {
+                if let Some(fc) = fc_weak.upgrade() {
+                    fc.finish(Some(targets.clone()));
+                }
+            },
+            || {},
+        );
     }
 
     fn ask_new_folder(&self) {

@@ -1951,16 +1951,14 @@ fn path_from_user_dir_value(value: &str, home: &Path) -> PathBuf {
 }
 
 /// Lanza un `.desktop` ya comprobado por `malus_de_dialogs::open_desktop_launcher`.
+/// Sin respaldo a `gio::DesktopAppInfo` para evitar discrepancias de `Exec=` duplicado (M5).
 fn launch_trusted_desktop_file(path: &Path) {
-    if malus_de_common::apps::spawn_desktop_entry_path(path).is_ok() {
-        return;
+    if let Err(err) = malus_de_common::apps::spawn_desktop_entry_path(path) {
+        warn!(
+            "No se pudo iniciar la aplicación {:?} en el escritorio: {}",
+            path, err
+        );
     }
-    if let Some(app_info) = gio::DesktopAppInfo::from_filename(path) {
-        if app_info.launch(&[], None::<&gio::AppLaunchContext>).is_ok() {
-            return;
-        }
-    }
-    warn!("No se pudo iniciar la aplicación {:?} en el escritorio", path);
 }
 
 fn launch_file(file: &gio::File) {
@@ -5046,145 +5044,46 @@ fn desktop_is_supported_archive(path: &Path) -> bool {
         || lower.ends_with(".tar")
 }
 
-fn is_safe_desktop_archive_entry(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('\0') {
-        return false;
-    }
-    let normalized = trimmed.replace('\\', "/");
-    let p = Path::new(&normalized);
-    if p.is_absolute() {
-        return false;
-    }
-    !p.components().any(|c| {
-        matches!(
-            c,
-            std::path::Component::RootDir
-                | std::path::Component::ParentDir
-                | std::path::Component::Prefix(_)
-        )
-    })
-}
-
-fn validate_desktop_archive_entries(src: &Path, is_zip: bool) -> bool {
-    let out = if is_zip {
-        std::process::Command::new("unzip")
-            .args(["-Z1", "--"])
-            .arg(src)
-            .output()
-    } else {
-        std::process::Command::new("tar")
-            .args(["--force-local", "-tf"])
-            .arg(src)
-            .output()
-    };
-    let Ok(out) = out else {
-        return false;
-    };
-    if !out.status.success() {
-        return false;
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .all(is_safe_desktop_archive_entry)
-}
-
-fn desktop_extracted_tree_has_escaping_symlink(root: &Path) -> bool {
-    let Ok(canonical_root) = std::fs::canonicalize(root) else {
-        return true;
-    };
-    let mut stack = vec![canonical_root.clone()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            return true;
-        };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&p) else {
-                return true;
-            };
-            if meta.file_type().is_symlink() {
-                let Ok(target) = std::fs::read_link(&p) else {
-                    return true;
-                };
-                if target.is_absolute() {
-                    return true;
-                }
-                let parent = p.parent().unwrap_or(&canonical_root);
-                let resolved = std::fs::canonicalize(parent.join(&target)).unwrap_or_else(|_| {
-                    let mut acc = parent.to_path_buf();
-                    for comp in target.components() {
-                        match comp {
-                            std::path::Component::ParentDir => {
-                                acc.pop();
-                            }
-                            std::path::Component::Normal(seg) => acc.push(seg),
-                            _ => {}
-                        }
-                    }
-                    acc
-                });
-                if !resolved.starts_with(&canonical_root) {
-                    return true;
-                }
-            } else if meta.is_dir() {
-                stack.push(p);
-            }
-        }
-    }
-    false
-}
-
 fn extract_desktop_archive(path: &Path) {
     let Some(parent) = path.parent() else {
         return;
     };
     let src = path.to_path_buf();
     let dest = parent.to_path_buf();
-    let lower = src.to_string_lossy().to_ascii_lowercase();
-    let is_zip = lower.ends_with(".zip");
     std::thread::spawn(move || {
-        if !validate_desktop_archive_entries(&src, is_zip) {
-            warn!(
-                "🔒 [SECURITY] Archivo comprimido rechazado por contener rutas inseguras: {:?}",
-                src
-            );
+        let summary = match malus_de_common::archive::inspect_archive_before_extract(&src, &dest) {
+            Ok(s) => s,
+            Err(err) => {
+                warn!(
+                    "🔒 [SECURITY] Archivo comprimido rechazado ({}): {:?}",
+                    err, src
+                );
+                return;
+            }
+        };
+        let Ok(tmp_dir) =
+            malus_de_common::sandbox::create_staging_dir(&dest, "malus_desktop_extract")
+        else {
             return;
-        }
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let tmp_dir = dest.join(format!(
-            ".malus_desktop_extract_{}_{}",
-            std::process::id(),
-            nanos
-        ));
-        if std::fs::create_dir_all(&tmp_dir).is_err() {
-            return;
-        }
-
-        let ok = if is_zip {
-            std::process::Command::new("unzip")
-                .args(["-q", "-d"])
-                .arg(&tmp_dir)
-                .arg("--")
-                .arg(&src)
-                .status()
-                .is_ok_and(|s| s.success())
-        } else {
-            std::process::Command::new("tar")
-                .args(["--force-local", "-xf"])
-                .arg(&src)
-                .arg("-C")
-                .arg(&tmp_dir)
-                .status()
-                .is_ok_and(|s| s.success())
         };
 
-        if !ok || desktop_extracted_tree_has_escaping_symlink(&tmp_dir) {
+        let ok = malus_de_common::archive::build_extract_command(
+            &src,
+            &tmp_dir,
+            summary.max_allowed_bytes,
+        )
+        .status()
+        .is_ok_and(|s| s.success());
+
+        if !ok
+            || malus_de_common::archive::verify_extracted_tree_safe(
+                &tmp_dir,
+                summary.max_allowed_bytes,
+            )
+            .is_err()
+        {
             warn!(
-                "🔒 [SECURITY] Extracción cancelada (fallo o enlace simbólico fuera de destino): {:?}",
+                "🔒 [SECURITY] Extracción cancelada (fallo, enlace o tamaño inseguro): {:?}",
                 src
             );
             let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -9513,9 +9412,8 @@ fn main() -> Result<()> {
         });
 
         std::thread::spawn(move || {
-            let sock_path = malus_de_common::ipc::ipc_socket_path();
             loop {
-                if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) {
+                if let Ok(stream) = malus_de_common::ipc::connect_ipc_socket() {
                     let reader = std::io::BufReader::new(stream);
                     for line in std::io::BufRead::lines(reader) {
                         if let Ok(line) = line {

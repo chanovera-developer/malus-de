@@ -135,6 +135,27 @@ fn recent_servers_file_path() -> Option<PathBuf> {
     )
 }
 
+/// Elimina cualquier contraseña incrustada en la autoridad (`scheme://user:pass@host/…` ->
+/// `scheme://user@host/…`) para no almacenar credenciales en texto plano (ADR 0024, B8).
+pub fn strip_uri_password(uri: &str) -> String {
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return uri.to_string();
+    };
+    let (authority, suffix) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    let Some((userinfo, host)) = authority.rsplit_once('@') else {
+        return uri.to_string();
+    };
+    let clean_user = userinfo.split(':').next().unwrap_or("");
+    if clean_user.is_empty() {
+        format!("{scheme}://{host}{suffix}")
+    } else {
+        format!("{scheme}://{clean_user}@{host}{suffix}")
+    }
+}
+
 pub fn load_recent_servers_from_file(path: &Path) -> Vec<String> {
     let Ok(content) = std::fs::read_to_string(path) else {
         return Vec::new();
@@ -144,22 +165,41 @@ pub fn load_recent_servers_from_file(path: &Path) -> Vec<String> {
         .map(str::trim)
         .filter(|line| !line.is_empty() && is_network_uri(line))
         .take(MAX_RECENT_SERVERS)
-        .map(ToString::to_string)
+        .map(strip_uri_password)
         .collect()
 }
 
 pub fn save_recent_server_to_file(path: &Path, uri: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
     let Ok(normalized) = normalize_network_uri(uri) else {
         return;
     };
+    let sanitized = strip_uri_password(&normalized);
     let mut items = load_recent_servers_from_file(path);
-    items.retain(|existing| existing != &normalized);
-    items.insert(0, normalized);
+    items.retain(|existing| existing != &sanitized);
+    items.insert(0, sanitized);
     items.truncate(MAX_RECENT_SERVERS);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, items.join("\n"));
+    let uid = unsafe { libc::geteuid() };
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.file_type().is_file() || meta.uid() != uid {
+            return;
+        }
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+    {
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+        let _ = file.write_all(items.join("\n").as_bytes());
+    }
 }
 
 fn resolve_mounted_local_path(target_file: &gio::File, target_uri: &str) -> Option<PathBuf> {
@@ -544,16 +584,21 @@ mod tests {
 
     #[test]
     fn recent_servers_roundtrip_deduplicates_and_orders_latest_first() {
+        use std::os::unix::fs::PermissionsExt;
+
         let base =
             std::env::temp_dir().join(format!("malus_branches_net_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let cfg = base.join("servers.txt");
         save_recent_server_to_file(&cfg, "smb://nas/one");
-        save_recent_server_to_file(&cfg, "ssh://alice@host/two");
+        save_recent_server_to_file(&cfg, "ssh://alice:supersecret@host/two");
         save_recent_server_to_file(&cfg, "SMB://nas/one");
         let loaded = load_recent_servers_from_file(&cfg);
         assert_eq!(loaded, vec!["smb://nas/one", "sftp://alice@host/two"]);
+        let raw = std::fs::read_to_string(&cfg).unwrap();
+        assert!(!raw.contains("supersecret"));
+        assert_eq!(std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -3184,7 +3184,15 @@ fn spawn_video_playback(
 
     if play_audio {
         if let Ok(audio_child) = Command::new("ffplay")
-            .args(["-nodisp", "-autoexit", "-loglevel", "quiet", "-i"])
+            .args([
+                "-protocol_whitelist",
+                "file",
+                "-nodisp",
+                "-autoexit",
+                "-loglevel",
+                "quiet",
+                "-i",
+            ])
             .arg(safe_ffmpeg_input_arg(path))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -3545,7 +3553,15 @@ fn create_audio_preview_from_payload(
             }
             let h = Rc::new(MediaPlaybackHandle::new());
             if let Ok(child) = Command::new("ffplay")
-                .args(["-nodisp", "-autoexit", "-loglevel", "quiet", "-i"])
+                .args([
+                    "-protocol_whitelist",
+                    "file",
+                    "-nodisp",
+                    "-autoexit",
+                    "-loglevel",
+                    "quiet",
+                    "-i",
+                ])
                 .arg(safe_ffmpeg_input_arg(&path))
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -3632,16 +3648,21 @@ fn read_archive_listing_text(path: &Path, ext: &str) -> Option<String> {
 }
 
 fn read_text_preview_string(path: &Path) -> String {
-    match fs::read(path) {
-        Ok(bytes) => {
-            let truncated = if bytes.len() > 150_000 {
-                &bytes[..150_000]
-            } else {
-                &bytes[..]
-            };
-            String::from_utf8_lossy(truncated).to_string()
-        }
-        Err(_) => t("branches.quick_look.unreadable_text").to_string(),
+    const MAX_PREVIEW_BYTES: u64 = 150_000;
+    let Ok(meta) = fs::metadata(path) else {
+        return t("branches.quick_look.unreadable_text").to_string();
+    };
+    if !meta.is_file() {
+        return t("branches.quick_look.unreadable_text").to_string();
+    }
+    let Ok(file) = fs::File::open(path) else {
+        return t("branches.quick_look.unreadable_text").to_string();
+    };
+    let mut buf = Vec::with_capacity((meta.len().min(MAX_PREVIEW_BYTES)) as usize);
+    if file.take(MAX_PREVIEW_BYTES).read_to_end(&mut buf).is_ok() {
+        String::from_utf8_lossy(&buf).to_string()
+    } else {
+        t("branches.quick_look.unreadable_text").to_string()
     }
 }
 
