@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Auditoría de seguridad del proyecto
+
+Revisión de todo el repositorio y plan de corrección por fases ([ADR 0024](decisiones/0024-auditoria-seguridad.md)).
+
+### Hallazgos
+- **Graves:**
+  - Branches y el escritorio ejecutan cualquier lanzador `.desktop` al abrirlo, sin pedir confianza.
+  - El compositor da a cualquier cliente Wayland, también a las apps Flatpak, el portapapeles en segundo plano (`wlr-data-control`), las capas superpuestas y la capa de bloqueo `malus-lock`.
+- **Medios:**
+  - Ajustes deja en `/tmp` archivos que root instala con `pkexec`.
+  - LocalSend en «Todos» recibe sin preguntar ni limitar el tamaño.
+  - Las miniaturas decodifican archivos ajenos sin aislamiento.
+- **Bajos:** validación de `smb.conf`, anuncios de Malus Link con la recepción apagada, respaldos del greeter en `/tmp` y un servicio PAM propio.
+
+### Ya corregido
+- **Pegar en la terminal** filtra los caracteres de control, para que un texto con `ESC[201~` no cierre el pegado entre corchetes y ejecute órdenes (commit `a5aac50d`).
+
+---
+
 ## [2026-12-20] — Framework de interfaz: sombras y texto centrado en los menús
 
 Dos fallos que trajo la migración de los menús al cristal de `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md)).
