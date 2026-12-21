@@ -66,7 +66,7 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 
 ### 4. Componentes
 **Controles:**
-- **Botón**, en los estilos suave, icono, fila de menú, cápsula (redonda del todo) y cristal (`GlassPill`). Fondo squircle dibujado dentro del botón y CSS sin fondo ni radio. Para cambiar el texto, `set_text`, que conserva el fondo. Incluye el botón de menú (`MenuButton`).
+- **Botón**, en los estilos suave, icono, fila de menú, cápsula (redonda del todo; gris, de acento o roja para lo que borra) y cristal (`GlassPill`). Fondo squircle dibujado dentro del botón y CSS sin fondo ni radio. Para cambiar el texto, `set_text`, que conserva el fondo. Incluye el botón de menú (`MenuButton`).
 - **Interruptor** (`MacSwitch`).
 - **Select** (`MacSelect`), con separadores, opciones ocultas y acciones al final.
 - **Rango** (deslizador), sobre `GtkScale`, en dos diseños:
@@ -85,7 +85,8 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 **Superficies:**
 - **Tarjeta**, con relleno y filo opcional.
 - **Lista agrupada:** tarjeta con filas «Etiqueta … valor» y separadores, como el detalle de Wi-Fi y las tarjetas de Ajustes. El valor puede ser texto, botón, interruptor o select, o copiarse con un clic y la cápsula «Copiado».
-- **Lista con selección:** fondo squircle al pasar el ratón y al seleccionar, en acento si la lista tiene el foco.
+- **Lista con selección:** fondo squircle al pasar el ratón y al seleccionar, en acento si la lista tiene el foco. La fila se puede crear sin añadirla (`list::selectable_row`).
+- **Imagen recortada en squircle** (`surface::picture`): la miniatura de una imagen en una lista, recortada al centro.
 - **Menú emergente:** superficie squircle con sombra, filas con marca de verificación, títulos y separadores.
 - **Globo:** menú emergente con pico. Si el compositor lo admite, se coordina con él para el desenfoque y el recorte (IPC `PopupArrow`).
 - **Modal:**
@@ -177,7 +178,21 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
   - Quedan fuera el rango del Centro de Control (`cc-tahoe-slider`, fase 4), que conserva en la barra superior lo que heredaba de las reglas generales, y el del menú del escritorio (`wallpaper`), con su propia copia.
 
 ### Fase 4 — El resto de apps ⬜
-- [ ] `dialogs`, `top-bar`, `clipboard`, `link`, `notifications`: revisión y adopción.
+- [x] `dialogs`:
+  - Confirmación y fallos: sus botones eran de GTK con `border-radius: 12px` circular. Pasan a `button::pill`, más altos (28 px, clase `malus-dialog-btn`): Cancelar, Cerrar y Guardar en gris; Enviar en acento; el que confirma en rojo, con la variante nueva `Pill::Destructive` (`tokens::color::RED`).
+  - El recuadro del informe de fallos pasa a `surface::card`.
+  - Apagar, Reiniciar y Cerrar sesión: conserva su botón de radio concéntrico con la ventana, pero con `shape::squircle` y `tokens::concentric_radius` (sin bajar de 6 px), y el azul fijo pasa a ser el acento del sistema.
+- [x] `clipboard`:
+  - Lista del historial con `list::style` y `list::selectable_row` (antes, fila con `border-radius: 10px`).
+  - Miniaturas squircle: la imagen con `surface::picture` y el icono sobre `surface::backdrop` teñido del color del tipo.
+  - La estrella, sobre `surface::round` (`Subtle`); la tarjeta de ajustes, `list::section` con `list::row`; el menú del clic derecho, de cristal con `button::menu_row`.
+  - «Borrar el historial» confirma con `malus_de_dialogs::show_confirmation`, como Contraseñas, en lugar del `AlertDialog` de GTK.
+- [x] `notifications`:
+  - Su trazado squircle propio pasa a `shape::squircle` y su exponente a `tokens::SQUIRCLE_EXPONENT`.
+  - Los botones de acción (también «Desactivar» de Concentración), con fondo `button::style` suave en lugar de `border-radius: 8px`; la insignia de la app sobre el avatar, sobre `surface::backdrop` en lugar de `5px`.
+  - La miniatura y «Editar» quitan su radio CSS (ya se dibujaban squircle) y la barra de Concentración pasa a cápsula declarada.
+- [x] `link`: no tiene interfaz GTK (es el servicio de AirDrop y LocalSend).
+- [ ] `top-bar`: menús de la barra (sistema, aplicación, bandeja, Branches, portapapeles), editor del Centro de Control y 51 `border-radius` en su hoja.
 - [ ] El rango del Centro de Control como variante del rango del crate. Después, su globo de cristal al activarlo.
 - [x] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas (de 99 px en adelante). Cubre todas las hojas del crate, también `sidebar_window.css` y las que van dentro del código (semáforo y filas de la barra lateral).
   - Encontró el `border-radius: 9px` circular de las filas de la barra lateral. `sidebar_window::nav_button` dibuja ahora su fondo squircle (radio de botón): la elegida en acento al 16 % (22 % con el ratón encima) con filo al 28 %, y las demás al 5,5 % con el ratón encima, como antes. La fila trae su hoja completa a `USER + 4` (texto, elegida, icono y desactivada), así que no depende de la de la app; la copia de Ajustes se borra.

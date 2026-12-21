@@ -1,29 +1,10 @@
 /* Ventana del historial del portapapeles (sobre la plantilla `SidebarWindow`). */
 
-window.malus-clipboard-window list.clip-list {
-    background: transparent;
-}
+/* La lista y sus filas son de malus-de-ui (list::style y list::selectable_row): el fondo
+   squircle de la fila, con el ratón encima o seleccionada, lo dibuja Cairo. */
 
 window.malus-clipboard-window list.clip-list > row {
-    padding: 0;
     margin: 1px 0;
-    border-radius: 10px;
-    background: transparent;
-    outline: none;
-}
-
-window.malus-clipboard-window list.clip-list > row:hover {
-    background-color: alpha(@view_fg_color, 0.05);
-}
-
-window.malus-clipboard-window list.clip-list > row:selected {
-    background-color: alpha(@view_fg_color, 0.10);
-    color: inherit;
-}
-
-window.malus-clipboard-window list.clip-list:focus-within > row:selected {
-    background-color: @accent_bg_color;
-    color: @accent_fg_color;
 }
 
 window.malus-clipboard-window list.clip-list:focus-within > row:selected label.clip-meta,
@@ -35,29 +16,25 @@ box.clip-row {
     padding: 8px 10px;
 }
 
+/* El fondo squircle teñido de la miniatura lo dibuja surface::backdrop (kind_tint); aquí,
+   el color del icono. */
 box.clip-thumb {
-    border-radius: 9px;
-    background-color: alpha(@view_fg_color, 0.07);
     color: alpha(@view_fg_color, 0.70);
 }
 
 box.clip-thumb.clip-kind-link {
-    background-color: alpha(#0a84ff, 0.16);
     color: #0a84ff;
 }
 
 box.clip-thumb.clip-kind-files {
-    background-color: alpha(#5ac8fa, 0.18);
     color: #1d9bd1;
 }
 
 box.clip-thumb.clip-kind-image {
-    background-color: alpha(#bf5af2, 0.14);
     color: #a845d6;
 }
 
 box.clip-thumb.clip-kind-other {
-    background-color: alpha(#ff9f0a, 0.16);
     color: #d97f00;
 }
 
@@ -70,12 +47,13 @@ label.clip-meta {
     color: alpha(currentColor, 0.55);
 }
 
+/* La estrella va sobre surface::round (Subtle), que pone el fondo al pasar el cursor. */
 button.clip-pin {
     min-width: 26px;
     min-height: 26px;
     padding: 0;
-    border-radius: 999px;
-    background: transparent;
+    border-radius: 0;
+    background: none;
     box-shadow: none;
     color: alpha(@view_fg_color, 0.45);
     opacity: 0;
@@ -92,8 +70,9 @@ button.clip-pin.pinned {
     color: #ffb800;
 }
 
-button.clip-pin:hover {
-    background-color: alpha(@view_fg_color, 0.08);
+button.clip-pin:hover,
+button.clip-pin:active {
+    background: none;
 }
 
 box.clip-empty image.clip-empty-icon {
@@ -116,33 +95,10 @@ label.clip-footer-label {
     color: alpha(@view_fg_color, 0.60);
 }
 
-box.clip-settings-card {
-    border-radius: 12px;
-    background-color: alpha(@view_fg_color, 0.045);
-    border: 1px solid alpha(@view_fg_color, 0.06);
-}
-
-box.clip-settings-card > separator {
-    margin: 0 14px;
-    background-color: alpha(@view_fg_color, 0.08);
-    min-height: 1px;
-}
-
-box.clip-settings-row {
-    padding: 11px 14px;
-}
-
-label.clip-settings-title {
-    font-size: 13px;
-}
-
-label.clip-settings-detail,
+/* La tarjeta de ajustes es list::section de malus-de-ui. */
 label.clip-settings-note {
     font-size: 11px;
     color: alpha(@view_fg_color, 0.55);
-}
-
-label.clip-settings-note {
     margin: 2px 6px;
 }
 

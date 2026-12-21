@@ -17,6 +17,7 @@ libadwaita.workspace = true
 libc = "0.2"
 malus-de-common = { workspace = true, features = ["gtk-ui"] }
 malus-de-ui.workspace = true
+malus-de-dialogs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

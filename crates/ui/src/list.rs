@@ -1,4 +1,4 @@
-//! Listas: con selección ([`style`], [`append`]) y agrupadas en tarjeta ([`Grouped`],
+//! Listas: con selección ([`style`], [`append`], [`selectable_row`]) y agrupadas en tarjeta ([`Grouped`],
 //! [`section`]) con sus filas ([`row`], [`value_row`]), y el «copiar al hacer clic» de sus
 //! valores ([`copy_on_click`]).
 
@@ -28,9 +28,17 @@ pub fn style(list: &ListBox) {
     });
 }
 
-/// Añade `content` a una lista de [`style`] con el fondo de la fila: gris tenue con el ratón
-/// encima; seleccionada, gris (o el acento si la lista tiene el foco).
+/// Añade `content` a una lista de [`style`] con el fondo de la fila ([`selectable_row`]).
 pub fn append(list: &ListBox, content: &impl IsA<gtk4::Widget>) -> ListBoxRow {
+    let row = selectable_row(content);
+    list.append(&row);
+    row
+}
+
+/// Fila de una lista de [`style`] con `content` y el fondo de la fila: gris tenue con el ratón
+/// encima; seleccionada, gris (o el acento si la lista tiene el foco). Para añadirla luego uno
+/// mismo; si no, [`append`].
+pub fn selectable_row(content: &impl IsA<gtk4::Widget>) -> ListBoxRow {
     let (root, bg) = surface::backdrop(content, radius::ROW, |area| {
         let none = Rgba::new(0.0, 0.0, 0.0, 0.0);
         let Some(row) = area.ancestor(ListBoxRow::static_type()) else { return none };
@@ -47,7 +55,6 @@ pub fn append(list: &ListBox, content: &impl IsA<gtk4::Widget>) -> ListBoxRow {
     let row = ListBoxRow::builder().child(&root).build();
     // Selección y «ratón encima» cambian en la fila de GTK, no en el contenido.
     row.connect_state_flags_changed(move |_, _| bg.queue_draw());
-    list.append(&row);
     row
 }
 

@@ -22,7 +22,6 @@ use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, GlassRegion, IpcMe
 use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::FRAC_PI_2;
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
@@ -39,8 +38,7 @@ const CLOSE_OVERHANG_PX: i32 = 8;
 const CARD_SQUIRCLE_RADIUS: f64 = 44.0;
 const CENTER_CARD_SQUIRCLE_RADIUS: f64 = CARD_SQUIRCLE_RADIUS;
 const CENTER_EDIT_BTN_SQUIRCLE_RADIUS: f64 = 16.0;
-const CARD_SQUIRCLE_EXPONENT: f64 = 4.2;
-const SQUIRCLE_EXPONENT: f64 = 4.2;
+const SQUIRCLE_EXPONENT: f64 = malus_de_ui::tokens::SQUIRCLE_EXPONENT;
 
 const BANNER_TOP_BASE: i32 = 34;
 const BANNER_RIGHT_MARGIN: i32 = 14;
@@ -156,57 +154,6 @@ enum DbusSignalCmd {
     NotificationClosed { id: u32, reason: u32 },
 }
 
-fn squircle_path(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
-    squircle_path_with_exponent(cr, x, y, w, h, radius, SQUIRCLE_EXPONENT);
-}
-
-fn squircle_path_with_exponent(
-    cr: &gtk4::cairo::Context,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    radius: f64,
-    exponent: f64,
-) {
-    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-    if r <= 0.5 {
-        cr.rectangle(x, y, w, h);
-        return;
-    }
-
-    let steps = 18usize;
-    let inv_n = 2.0 / exponent.max(1.0);
-    let corners = [
-        (x + w - r, y + r, 1.0, -1.0, false),
-        (x + w - r, y + h - r, 1.0, 1.0, true),
-        (x + r, y + h - r, -1.0, 1.0, false),
-        (x + r, y + r, -1.0, -1.0, true),
-    ];
-
-    cr.new_sub_path();
-    let mut first = true;
-    for (cx, cy, sx, sy, reverse) in corners {
-        for i in 0..=steps {
-            let t = if reverse {
-                1.0 - (i as f64 / steps as f64)
-            } else {
-                i as f64 / steps as f64
-            };
-            let theta = t * FRAC_PI_2;
-            let px = cx + sx * r * theta.sin().powf(inv_n);
-            let py = cy + sy * r * theta.cos().powf(inv_n);
-            if first {
-                cr.move_to(px, py);
-                first = false;
-            } else {
-                cr.line_to(px, py);
-            }
-        }
-    }
-    cr.close_path();
-}
-
 fn build_notification_theme_css(dark: bool) -> String {
     if dark {
         r#"
@@ -241,12 +188,13 @@ button.notif-close-btn:active,
 button.notif-center-card-close:active {
     background-color: rgba(40, 42, 50, 0.96);
 }
-button.notif-action-btn,
+button.notif-action-btn {
+    color: rgba(255, 255, 255, 0.95);
+}
 button.notif-stack-pill {
     background-color: rgba(255, 255, 255, 0.14);
     color: rgba(255, 255, 255, 0.95);
 }
-button.notif-action-btn:hover,
 button.notif-stack-pill:hover {
     background-color: rgba(255, 255, 255, 0.22);
 }
@@ -319,12 +267,13 @@ button.notif-close-btn:active,
 button.notif-center-card-close:active {
     background-color: rgba(218, 224, 236, 0.96);
 }
-button.notif-action-btn,
+button.notif-action-btn {
+    color: rgba(14, 16, 22, 0.92);
+}
 button.notif-stack-pill {
     background-color: rgba(14, 18, 28, 0.08);
     color: rgba(14, 16, 22, 0.92);
 }
-button.notif-action-btn:hover,
 button.notif-stack-pill:hover {
     background-color: rgba(14, 18, 28, 0.14);
 }
@@ -1492,7 +1441,7 @@ fn build_thumbnail_widget(image: &NotificationImage) -> Option<DrawingArea> {
         let ox = (wf - draw_w) * 0.5;
         let oy = (hf - draw_h) * 0.5;
 
-        squircle_path(cr, 0.0, 0.0, wf, hf, 10.0);
+        malus_de_ui::shape::squircle(cr, 0.0, 0.0, wf, hf, 10.0);
         cr.clip();
         cr.translate(ox, oy);
         cr.scale(scale, scale);
@@ -1550,6 +1499,12 @@ fn build_center_avatar_widget(
             let badge_ico = resolve_notification_icon(app_icon, app_name, 15);
             badge_ico.remove_css_class("notif-app-icon");
             badge_box.append(&badge_ico);
+            // Fondo blanco squircle de la insignia de la app.
+            let (badge_box, _) = malus_de_ui::surface::backdrop(&badge_box, 5.0, |_| {
+                malus_de_ui::tokens::Rgba::new(1.0, 1.0, 1.0, 0.92)
+            });
+            badge_box.set_halign(Align::End);
+            badge_box.set_valign(Align::End);
 
             let wrap = Overlay::builder()
                 .css_classes(["notif-center-avatar-wrap"])
@@ -1582,7 +1537,6 @@ fn draw_card_glass_rim(
     w: f64,
     h: f64,
     radius: f64,
-    exponent: f64,
     is_dark: bool,
     refraction_enabled: bool,
 ) {
@@ -1597,7 +1551,7 @@ fn draw_card_glass_rim(
     let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
 
     let _ = cr.save();
-    squircle_path_with_exponent(cr, x, y, w, h, effective_r, exponent);
+    malus_de_ui::shape::squircle(cr, x, y, w, h, effective_r);
     let _ = cr.clip();
 
     // 1. Velo interior sutil en los bordes superior e inferior (omitido en modo refracción Liquid Glass)
@@ -1650,15 +1604,7 @@ fn draw_card_glass_rim(
         if iw <= 2.0 || ih <= 2.0 {
             continue;
         }
-        squircle_path_with_exponent(
-            cr,
-            x + inset,
-            y + inset,
-            iw,
-            ih,
-            (effective_r - inset).max(1.0),
-            exponent,
-        );
+        malus_de_ui::shape::squircle(cr, x + inset, y + inset, iw, ih, (effective_r - inset).max(1.0));
         let grad = gtk4::cairo::LinearGradient::new(x, y, x, y + h);
         let tp = (top_peak * mult).min(1.0);
         let bp = (bot_peak * mult).min(1.0);
@@ -1720,15 +1666,7 @@ fn build_squircle_bg(
                 let inset_x = depth as f64 * 8.0;
                 let offset_y = depth as f64 * 5.0;
                 if cw > inset_x * 2.0 + 16.0 {
-                    squircle_path_with_exponent(
-                        cr,
-                        cx + inset_x,
-                        cy + offset_y,
-                        cw - inset_x * 2.0,
-                        ch,
-                        (CARD_SQUIRCLE_RADIUS - depth as f64 * 4.0).max(20.0),
-                        CARD_SQUIRCLE_EXPONENT,
-                    );
+                    malus_de_ui::shape::squircle(cr, cx + inset_x, cy + offset_y, cw - inset_x * 2.0, ch, (CARD_SQUIRCLE_RADIUS - depth as f64 * 4.0).max(20.0));
                     let factor = if depth == 2 { 0.42 } else { 0.64 };
                     let a = (bg_a * factor).clamp(0.0, 0.72);
                     if dark {
@@ -1740,15 +1678,7 @@ fn build_squircle_bg(
                 }
             }
 
-            squircle_path_with_exponent(
-                cr,
-                cx,
-                cy,
-                cw,
-                ch,
-                CARD_SQUIRCLE_RADIUS,
-                CARD_SQUIRCLE_EXPONENT,
-            );
+            malus_de_ui::shape::squircle(cr, cx, cy, cw, ch, CARD_SQUIRCLE_RADIUS);
             if dark {
                 cr.set_source_rgba(34.0 / 255.0, 36.0 / 255.0, 44.0 / 255.0, bg_a);
             } else {
@@ -1762,15 +1692,7 @@ fn build_squircle_bg(
             let fh = footer_height.get().clamp(0.0, ch);
             if fh > 1.0 {
                 let _ = cr.save();
-                squircle_path_with_exponent(
-                    cr,
-                    cx,
-                    cy,
-                    cw,
-                    ch,
-                    CARD_SQUIRCLE_RADIUS,
-                    CARD_SQUIRCLE_EXPONENT,
-                );
+                malus_de_ui::shape::squircle(cr, cx, cy, cw, ch, CARD_SQUIRCLE_RADIUS);
                 let _ = cr.clip();
                 if dark {
                     cr.set_source_rgba(1.0, 1.0, 1.0, 0.05);
@@ -1792,7 +1714,6 @@ fn build_squircle_bg(
             cw,
             ch,
             CARD_SQUIRCLE_RADIUS,
-            CARD_SQUIRCLE_EXPONENT,
             dark,
             refraction_enabled,
         );
@@ -1837,15 +1758,7 @@ fn build_center_card_bg(extra_layers: usize) -> DrawingArea {
                 let sheet_r = (CENTER_CARD_SQUIRCLE_RADIUS - depth as f64 * 3.0).max(16.0);
                 let factor = if depth == 2 { 0.46 } else { 0.68 };
                 let a = (bg_a.max(0.24) * factor).clamp(0.12, 0.72);
-                squircle_path_with_exponent(
-                    cr,
-                    cx + inset_x,
-                    cy + offset_y,
-                    wf - inset_x * 2.0,
-                    hf,
-                    sheet_r,
-                    CARD_SQUIRCLE_EXPONENT,
-                );
+                malus_de_ui::shape::squircle(cr, cx + inset_x, cy + offset_y, wf - inset_x * 2.0, hf, sheet_r);
                 if dark {
                     cr.set_source_rgba(34.0 / 255.0, 38.0 / 255.0, 48.0 / 255.0, a);
                 } else {
@@ -1854,15 +1767,7 @@ fn build_center_card_bg(extra_layers: usize) -> DrawingArea {
                 let _ = cr.fill();
 
                 // Borde inferior sutil para distinguir cada hoja apilada incluso en modo transparente
-                squircle_path_with_exponent(
-                    cr,
-                    cx + inset_x + 0.5,
-                    cy + offset_y + 0.5,
-                    (wf - inset_x * 2.0 - 1.0).max(2.0),
-                    (hf - 1.0).max(2.0),
-                    (sheet_r - 0.5).max(1.0),
-                    CARD_SQUIRCLE_EXPONENT,
-                );
+                malus_de_ui::shape::squircle(cr, cx + inset_x + 0.5, cy + offset_y + 0.5, (wf - inset_x * 2.0 - 1.0).max(2.0), (hf - 1.0).max(2.0), (sheet_r - 0.5).max(1.0));
                 cr.set_line_width(0.8);
                 if dark {
                     cr.set_source_rgba(1.0, 1.0, 1.0, 0.14 * factor);
@@ -1874,15 +1779,7 @@ fn build_center_card_bg(extra_layers: usize) -> DrawingArea {
         }
 
         if bg_a > 0.001 {
-            squircle_path_with_exponent(
-                cr,
-                cx,
-                cy,
-                wf,
-                hf,
-                CENTER_CARD_SQUIRCLE_RADIUS,
-                CARD_SQUIRCLE_EXPONENT,
-            );
+            malus_de_ui::shape::squircle(cr, cx, cy, wf, hf, CENTER_CARD_SQUIRCLE_RADIUS);
             if dark {
                 cr.set_source_rgba(36.0 / 255.0, 40.0 / 255.0, 50.0 / 255.0, bg_a);
             } else {
@@ -1898,7 +1795,6 @@ fn build_center_card_bg(extra_layers: usize) -> DrawingArea {
             wf,
             hf,
             CENTER_CARD_SQUIRCLE_RADIUS,
-            CARD_SQUIRCLE_EXPONENT,
             dark,
             refraction_enabled,
         );
@@ -1976,7 +1872,7 @@ fn wrap_center_squircle_button(btn: &Button, radius: f64) -> Overlay {
             };
 
             if fill_a > 0.001 {
-                squircle_path_with_exponent(cr, 0.0, 0.0, wf, hf, eff_r, SQUIRCLE_EXPONENT);
+                malus_de_ui::shape::squircle(cr, 0.0, 0.0, wf, hf, eff_r);
                 if dark {
                     cr.set_source_rgba(48.0 / 255.0, 52.0 / 255.0, 64.0 / 255.0, fill_a);
                 } else {
@@ -1993,7 +1889,6 @@ fn wrap_center_squircle_button(btn: &Button, radius: f64) -> Overlay {
                 wf,
                 hf,
                 eff_r,
-                SQUIRCLE_EXPONENT,
                 dark,
                 refraction_enabled,
             );
@@ -2309,6 +2204,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
                 .hexpand(true)
                 .valign(Align::Center)
                 .build();
+            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::Soft, 10, 2);
             let action_key = action.key.clone();
             let app_c = app.clone();
             btn.connect_clicked(move |_| {
@@ -2881,6 +2777,7 @@ fn ensure_notification_center_window(app: &Application) {
         .has_frame(false)
         .valign(Align::Center)
         .build();
+    malus_de_ui::button::style(&focus_off_btn, malus_de_ui::button::Look::Soft, 10, 2);
     {
         let app_c = app.clone();
         focus_off_btn.connect_clicked(move |_| {
@@ -3415,6 +3312,7 @@ fn build_center_notification_card(
                 .has_frame(false)
                 .valign(Align::Center)
                 .build();
+            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::Soft, 10, 2);
             let rid = rec.id;
             let key = action.key.clone();
             let app_c = app.clone();
@@ -4095,7 +3993,7 @@ mod tests {
     #[test]
     fn squircle_radius_and_damped_slide_animation_converge_smoothly() {
         assert!((CARD_SQUIRCLE_RADIUS - 44.0).abs() < f64::EPSILON);
-        assert!((CARD_SQUIRCLE_EXPONENT - 4.2).abs() < f64::EPSILON);
+        assert!((SQUIRCLE_EXPONENT - 4.2).abs() < f64::EPSILON);
 
         let mut x = BANNER_OFFSCREEN_START_RIGHT;
         let target = BANNER_RIGHT_MARGIN as f64;

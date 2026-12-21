@@ -6,6 +6,7 @@ use gtk4::{
     ScrolledWindow, TextView, Window, WrapMode,
 };
 use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
+use malus_de_ui::surface::Pill;
 use malus_de_ui::switch::MacSwitch;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -22,65 +23,24 @@ const CONFIRMATION_CSS: &str = include_str!("styles/confirmation.css");
 pub const POWER_DIALOG_COUNTDOWN_SECS: u32 = 60;
 const POWER_CARD_BUTTON_INSET_PX: f64 = 20.0;
 const POWER_BUTTON_HEIGHT_PX: i32 = 28;
-const SQUIRCLE_EXPONENT: f64 = 4.2;
 
 pub fn concentric_power_button_radius(
     window_corner_radius: f64,
     inset: f64,
     button_height: f64,
 ) -> f64 {
-    let max_r = (button_height * 0.5).max(1.0);
-    let raw = (window_corner_radius - inset).max(6.0);
-    raw.min(max_r)
+    // El de malus-de-ui, pero nunca por debajo de 6 px: con ventanas casi rectas el botón no
+    // se queda en un rectángulo.
+    malus_de_ui::tokens::concentric_radius(window_corner_radius.max(inset + 6.0), inset, button_height)
 }
 
-fn squircle_path(
-    cr: &gtk4::cairo::Context,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    radius: f64,
-) {
-    let radius = radius.min(width * 0.5).min(height * 0.5).max(1.0);
-    let power = 2.0 / SQUIRCLE_EXPONENT;
-    let quarter_turn = std::f64::consts::FRAC_PI_2;
-    const SEGMENTS: usize = 20;
-
-    cr.move_to(x + radius, y);
-    cr.line_to(x + width - radius, y);
-    for step in 1..=SEGMENTS {
-        let angle = quarter_turn * step as f64 / SEGMENTS as f64;
-        cr.line_to(
-            x + width - radius + radius * angle.sin().powf(power),
-            y + radius - radius * angle.cos().powf(power),
-        );
-    }
-    cr.line_to(x + width, y + height - radius);
-    for step in 1..=SEGMENTS {
-        let angle = quarter_turn * step as f64 / SEGMENTS as f64;
-        cr.line_to(
-            x + width - radius + radius * angle.cos().powf(power),
-            y + height - radius + radius * angle.sin().powf(power),
-        );
-    }
-    cr.line_to(x + radius, y + height);
-    for step in 1..=SEGMENTS {
-        let angle = quarter_turn * step as f64 / SEGMENTS as f64;
-        cr.line_to(
-            x + radius - radius * angle.sin().powf(power),
-            y + height - radius + radius * angle.cos().powf(power),
-        );
-    }
-    cr.line_to(x, y + radius);
-    for step in 1..=SEGMENTS {
-        let angle = quarter_turn * step as f64 / SEGMENTS as f64;
-        cr.line_to(
-            x + radius - radius * angle.cos().powf(power),
-            y + radius - radius * angle.sin().powf(power),
-        );
-    }
-    cr.close_path();
+/// Botón de pie de los cuadros de confirmación y de fallos: la cápsula de malus-de-ui, a la
+/// medida de un cuadro de diálogo (clase `malus-dialog-btn`). Devuelve la cápsula, que es lo
+/// que se añade, y el botón.
+fn dialog_button(text: &str, look: Pill) -> (gtk4::Overlay, Button) {
+    let (pill, button) = malus_de_ui::button::pill(text, look);
+    button.add_css_class("malus-dialog-btn");
+    (pill, button)
 }
 
 fn create_power_squircle_button(
@@ -144,15 +104,18 @@ fn create_power_squircle_button(
         );
 
         let _ = cr.save();
-        squircle_path(cr, 0.0, 0.0, width, height, r);
+        malus_de_ui::shape::squircle(cr, 0.0, 0.0, width, height, r);
         if is_primary {
-            if active {
-                cr.set_source_rgba(0.0, 0.400, 0.839, 1.0);
+            // El acento del sistema, con los mismos matices que la cápsula de malus-de-ui.
+            let accent = malus_de_ui::tokens::accent();
+            let fill = if active {
+                accent.scaled(0.8)
             } else if hovered {
-                cr.set_source_rgba(0.086, 0.525, 1.0, 1.0);
+                accent.toward_white(0.08)
             } else {
-                cr.set_source_rgba(0.0, 0.478, 1.0, 1.0);
-            }
+                accent
+            };
+            cr.set_source_rgba(fill.r, fill.g, fill.b, 1.0);
         } else if dark {
             if active {
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.25);
@@ -171,10 +134,11 @@ fn create_power_squircle_button(
         let _ = cr.fill();
 
         // Fino bisel interior concéntrico para consistencia con Liquid Glass
-        squircle_path(cr, 0.5, 0.5, width - 1.0, height - 1.0, (r - 0.5).max(1.0));
+        malus_de_ui::shape::squircle(cr, 0.5, 0.5, width - 1.0, height - 1.0, (r - 0.5).max(1.0));
         cr.set_line_width(1.0);
         if focused {
-            cr.set_source_rgba(0.0, 0.478, 1.0, 0.72);
+            let accent = malus_de_ui::tokens::accent();
+            cr.set_source_rgba(accent.r, accent.g, accent.b, 0.72);
         } else if is_primary {
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
         } else if dark {
@@ -186,6 +150,9 @@ fn create_power_squircle_button(
         let _ = cr.restore();
     });
 
+    if is_primary {
+        malus_de_ui::paint::repaint_on_accent_change(&bg);
+    }
     let bg_state = bg.clone();
     btn.connect_state_flags_changed(move |_, _| {
         bg_state.queue_draw();
@@ -463,12 +430,10 @@ pub fn show_confirmation(
         .spacing(8)
         .halign(gtk4::Align::End)
         .build();
-    let cancel_button = Button::with_label(t("common.cancel"));
-    cancel_button.add_css_class("malus-confirmation-cancel");
-    let confirm_button = Button::with_label(confirm_label);
-    confirm_button.add_css_class("destructive-action");
-    buttons.append(&cancel_button);
-    buttons.append(&confirm_button);
+    let (cancel_pill, cancel_button) = dialog_button(t("common.cancel"), Pill::Soft);
+    let (confirm_pill, confirm_button) = dialog_button(confirm_label, Pill::Destructive);
+    buttons.append(&cancel_pill);
+    buttons.append(&confirm_pill);
     card.append(&buttons);
     dialog.set_child(Some(&card));
 
@@ -828,11 +793,12 @@ pub fn show_crash_report_dialog(
         .orientation(Orientation::Vertical)
         .spacing(8)
         .build();
-    let save_btn = Button::with_label(t("crash_reporter.save_txt"));
-    save_btn.add_css_class("malus-confirmation-cancel");
-    save_btn.set_halign(gtk4::Align::Start);
-    details_box.append(&scroll);
-    details_box.append(&save_btn);
+    let (save_pill, save_btn) = dialog_button(t("crash_reporter.save_txt"), Pill::Soft);
+    save_pill.set_halign(gtk4::Align::Start);
+    let scroll_card = malus_de_ui::surface::card(&scroll, malus_de_ui::tokens::radius::FIELD + 2.0, 0.05, 0.14);
+    scroll_card.set_margin_top(8);
+    details_box.append(&scroll_card);
+    details_box.append(&save_pill);
 
     let details_expander = Expander::builder()
         .label(t("crash_reporter.view_details"))
@@ -854,14 +820,11 @@ pub fn show_crash_report_dialog(
         .halign(gtk4::Align::End)
         .build();
 
-    let close_btn = Button::with_label(t("common.close"));
-    close_btn.add_css_class("malus-confirmation-cancel");
+    let (close_pill, close_btn) = dialog_button(t("common.close"), Pill::Soft);
+    let (send_pill, send_btn) = dialog_button(t("crash_reporter.send_report"), Pill::Accent);
 
-    let send_btn = Button::with_label(t("crash_reporter.send_report"));
-    send_btn.add_css_class("malus-crash-primary");
-
-    buttons.append(&close_btn);
-    buttons.append(&send_btn);
+    buttons.append(&close_pill);
+    buttons.append(&send_pill);
 
     card.append(&heading);
     card.append(&body);

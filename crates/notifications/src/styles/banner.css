@@ -35,7 +35,8 @@ window.malus-notification-window {
 }
 
 .notif-thumb-frame {
-    border-radius: 10px;
+    /* La miniatura se recorta en squircle al dibujarla. */
+    border-radius: 0;
     overflow: hidden;
     min-width: 44px;
     min-height: 44px;
@@ -50,16 +51,14 @@ window.malus-notification-window {
     min-height: 1px;
 }
 
+/* Fondo squircle de malus-de-ui (button::style, Soft); aquí solo el texto. */
 button.notif-action-btn {
     border: none;
-    border-radius: 8px;
-    padding: 2px 10px;
     min-width: 0;
     min-height: 0;
     font-size: 12px;
     font-weight: 600;
     line-height: 1.15;
-    transition: background-color 120ms ease;
 }
 
 button.notif-stack-pill {
@@ -133,7 +132,7 @@ button.notif-center-edit-squircle {
     background-color: transparent;
     box-shadow: none;
     outline: none;
-    border-radius: 12px;
+    border-radius: 0;
 }
 
 button.notif-center-edit-squircle:hover,
@@ -146,7 +145,8 @@ button.notif-center-edit-squircle:focus-visible {
 }
 
 .notif-center-focus-bar {
-    border-radius: 18px;
+    /* Cápsula (más alta que 18 px × 2 nunca es). */
+    border-radius: 9999px;
     padding: 9px 14px;
 }
 
@@ -180,10 +180,8 @@ button.notif-center-edit-squircle:focus-visible {
     min-height: 40px;
 }
 
+/* El fondo blanco squircle lo dibuja surface::backdrop. */
 .notif-center-avatar-badge {
-    border-radius: 5px;
-    background-color: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
     padding: 1px;
 }
 

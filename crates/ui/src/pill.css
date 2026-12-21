@@ -29,3 +29,13 @@ button.mui-pill.mui-pill-accent label {
     color: @accent_fg_color;
     font-weight: 600;
 }
+
+button.mui-pill.mui-pill-destructive,
+button.mui-pill.mui-pill-destructive:hover,
+button.mui-pill.mui-pill-destructive:active,
+button.mui-pill.mui-pill-destructive:focus,
+button.mui-pill.mui-pill-destructive:disabled,
+button.mui-pill.mui-pill-destructive label {
+    color: #ffffff;
+    font-weight: 600;
+}

@@ -61,6 +61,36 @@ pub fn backdrop(
     (layer(&bg, content), bg)
 }
 
+/// Imagen `texture` de `size` × `size` recortada en squircle de radio `radius` (la miniatura
+/// de una imagen en una lista). Si no es cuadrada, se recorta al centro para llenar el cuadro.
+pub fn picture(texture: &gtk4::gdk::Texture, size: i32, radius: f64) -> DrawingArea {
+    let (tw, th) = (texture.width(), texture.height());
+    let stride = tw as usize * 4;
+    let mut data = vec![0u8; stride * th as usize];
+    // El formato de memoria por defecto de GDK es el ARGB32 premultiplicado de Cairo.
+    texture.download(&mut data, stride);
+    let image = gtk4::cairo::ImageSurface::create_for_data(data, gtk4::cairo::Format::ARgb32, tw, th, stride as i32).ok();
+    let area = DrawingArea::builder().content_width(size).content_height(size).can_target(false).build();
+    area.set_draw_func(move |_, cr, w, h| {
+        let Some(image) = image.as_ref() else { return };
+        let (w, h) = (w as f64, h as f64);
+        if w <= 2.0 || h <= 2.0 || tw <= 0 || th <= 0 {
+            return;
+        }
+        let scale = (w / tw as f64).max(h / th as f64);
+        let _ = cr.save();
+        shape::squircle(cr, 0.0, 0.0, w, h, radius);
+        cr.clip();
+        cr.translate((w - tw as f64 * scale) / 2.0, (h - th as f64 * scale) / 2.0);
+        cr.scale(scale, scale);
+        let _ = cr.set_source_surface(image, 0.0, 0.0);
+        cr.source().set_filter(gtk4::cairo::Filter::Good);
+        let _ = cr.paint();
+        let _ = cr.restore();
+    });
+    area
+}
+
 /// Tarjeta squircle: relleno del primer plano con opacidad `fill` y, si `border > 0`, filo de
 /// 1 px con esa opacidad. Valores habituales: [`crate::tokens::alpha::CARD`] y [`crate::tokens::alpha::CARD_BORDER`].
 pub fn card(content: &impl IsA<gtk4::Widget>, radius: f64, fill: f64, border: f64) -> Overlay {
@@ -144,6 +174,8 @@ pub enum Pill {
     Soft,
     /// Acento (el botón principal de un pie: Aceptar, Conectar…).
     Accent,
+    /// Rojo del sistema, para la acción que borra o no se puede deshacer (Eliminar, Vaciar).
+    Destructive,
 }
 
 /// Radio mínimo de una cápsula: más bajas, se ven como squircle y no como cápsula.
@@ -151,7 +183,8 @@ const PILL_MIN_RADIUS: f64 = 11.5;
 
 /// Pone detrás de `control` (un botón o un `MenuButton`) una cápsula squircle con el aspecto
 /// `look`, que sigue su estado (cursor, pulsado, desactivado). `control` lleva la clase
-/// `mui-pill` (y `mui-pill-accent` con [`Pill::Accent`]), cuyo aspecto base (pill.css: 22 px
+/// `mui-pill` (y `mui-pill-accent` con [`Pill::Accent`] o `mui-pill-destructive` con
+/// [`Pill::Destructive`]), cuyo aspecto base (pill.css: 22 px
 /// de alto mínimo, 10 px de relleno a los lados y texto de 12 px) cada app puede ajustar. La de
 /// acento se repinta en [`crate::paint::accent_changed`]. Para un botón con texto,
 /// [`crate::button::pill`].
@@ -160,8 +193,10 @@ pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> Overlay {
     crate::style::ensure_pill();
     let control = control.as_ref();
     control.add_css_class("mui-pill");
-    if look == Pill::Accent {
-        control.add_css_class("mui-pill-accent");
+    match look {
+        Pill::Accent => control.add_css_class("mui-pill-accent"),
+        Pill::Destructive => control.add_css_class("mui-pill-destructive"),
+        Pill::Soft => {}
     }
     let bg = DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
     let weak = control.downgrade();
@@ -187,6 +222,18 @@ pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> Overlay {
                     accent
                 };
                 fill_and_stroke(cr, fill.with_alpha(a), accent.scaled(0.75).with_alpha(0.25 * a));
+            }
+            Pill::Destructive => {
+                let a = if flags.contains(StateFlags::INSENSITIVE) { 0.45 } else { 1.0 };
+                let red = crate::tokens::color::RED;
+                let fill = if pressed {
+                    red.scaled(0.8)
+                } else if hover {
+                    red.toward_white(0.08)
+                } else {
+                    red
+                };
+                fill_and_stroke(cr, fill.with_alpha(a), red.scaled(0.75).with_alpha(0.25 * a));
             }
             Pill::Soft => {
                 let fill = match (dark, pressed, hover) {

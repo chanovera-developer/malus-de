@@ -4,6 +4,27 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: Diálogos, Portapapeles y Notificaciones
+
+Empieza la fase 4 del [ADR 0022](decisiones/0022-framework-ui-malus.md): las apps que quedaban dejan sus copias de los componentes y usan las de `malus-de-ui`.
+
+### Cambios Clave
+- **Crate:**
+  - `Pill::Destructive`: cápsula roja (`tokens::color::RED`) para la acción que borra. Se ve en la galería.
+  - `list::selectable_row`: la fila de una lista con selección, sin añadirla todavía.
+  - `surface::picture`: imagen recortada en squircle, para miniaturas.
+- **Diálogos:**
+  - Los botones de la confirmación y del informe de fallos eran de GTK con radio CSS circular. Ahora son cápsulas squircle de 28 px: el que confirma en rojo, Enviar en acento y los demás en gris. El recuadro del informe es una tarjeta squircle.
+  - El de apagar conserva su radio concéntrico con la ventana, pero con la forma y la cuenta del crate, y su botón principal toma el acento del sistema en lugar de un azul fijo.
+- **Portapapeles:** filas, miniaturas, estrella, tarjeta de ajustes y menú del clic derecho, del crate. «Borrar el historial» confirma con el diálogo de Malus, como Contraseñas, y no con el `AlertDialog` de GTK.
+- **Notificaciones:** dibuja con `shape::squircle` y no con su copia, y los botones de acción y la insignia de la app sobre el avatar pasan a fondos squircle. Quita los radios CSS que no eran cápsulas.
+- **Link** no tiene interfaz: no hay nada que cambiar.
+- **Comprobado:** todo el espacio de trabajo compila sin avisos y pasan las pruebas del crate, Diálogos, Portapapeles, Notificaciones y Contraseñas.
+  - Los tres diálogos, en capturas: bien.
+  - Falta ver en pantalla la ventana del Portapapeles y las notificaciones: sus servicios corren en la versión instalada.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: los menús, campos y botones de Branches
 
 Branches deja sus copias de los componentes y usa los de `malus-de-ui`. Con esto se cierra la fase 3 del [ADR 0022](decisiones/0022-framework-ui-malus.md).

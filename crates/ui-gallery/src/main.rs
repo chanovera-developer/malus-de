@@ -230,7 +230,7 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
         traffic_lights(Lights::CloseWithDimmed).upcast_ref(),
     ]));
 
-    // Lo de Ajustes: insignias, cápsulas (gris, de acento, desactivada y con menú) y controles
+    // Lo de Ajustes: insignias, cápsulas (gris, de acento, destructiva, desactivada y con menú) y controles
     // redondos (ayuda, «⋯» y recargar).
     use malus_de_ui::badge;
     use malus_de_ui::surface::{self, Pill, Round};
@@ -238,6 +238,7 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     let vpn = badge::badge(26, "network-vpn-symbolic", 15, 7.5, color::GREEN, color::GREEN.scaled(0.9));
     let (advanced, _) = button::pill("Avanzado…", Pill::Soft);
     let (connect, _) = button::pill("Conectar", Pill::Accent);
+    let (delete, _) = button::pill("Eliminar", Pill::Destructive);
     let (off_pill, off_btn) = button::pill("Desactivado", Pill::Accent);
     off_btn.set_sensitive(false);
     let more_menu = gtk4::MenuButton::builder().icon_name("view-more-symbolic").has_frame(false).height_request(22).build();
@@ -266,6 +267,7 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
         vpn.upcast_ref(),
         advanced.upcast_ref(),
         connect.upcast_ref(),
+        delete.upcast_ref(),
         off_pill.upcast_ref(),
         more.upcast_ref(),
         help.upcast_ref(),

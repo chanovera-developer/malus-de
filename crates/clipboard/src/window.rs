@@ -10,11 +10,13 @@
 use gtk4::prelude::*;
 use gtk4::{
     gdk, gio, glib, Align, Box as GtkBox, Button, EventControllerKey, GestureClick, Image, Label,
-    ListBox, ListBoxRow, Orientation, PopoverMenu, SelectionMode, Stack,
+    ListBox, ListBoxRow, Orientation, Popover, SelectionMode, Stack,
 };
 use malus_de_common::clipboard::ClipKind;
 use malus_de_common::i18n::{t, tf};
+use malus_de_ui::surface::Round;
 use malus_de_ui::switch::MacSwitch;
+use malus_de_ui::tokens::radius;
 use malus_de_ui::sidebar_window::{SidebarWindow, SidebarWindowSpec};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -202,6 +204,7 @@ impl HistoryWindow {
             .selection_mode(SelectionMode::Single)
             .css_classes(["clip-list"])
             .build();
+        malus_de_ui::list::style(&list);
         let (empty, empty_title, empty_detail) = empty_state();
         let list_stack = Stack::builder().vexpand(true).build();
         list_stack.add_named(&list, Some("items"));
@@ -401,11 +404,9 @@ impl HistoryWindow {
             .halign(Align::Start)
             .valign(Align::Center)
             .build();
-        thumb.set_overflow(gtk4::Overflow::Hidden);
         match &entry.image {
             Some(texture) => {
-                let picture = Image::builder().paintable(texture).pixel_size(THUMB_SIZE).build();
-                thumb.append(&picture);
+                thumb.append(&malus_de_ui::surface::picture(texture, THUMB_SIZE, radius::BUTTON));
             }
             None => {
                 let icon = Image::builder()
@@ -418,7 +419,16 @@ impl HistoryWindow {
                 thumb.append(&icon);
             }
         }
-        row_box.append(&thumb);
+        if entry.image.is_some() {
+            row_box.append(&thumb);
+        } else {
+            // Fondo squircle teñido con el color del tipo (el icono toma el suyo del CSS).
+            let kind = entry.kind;
+            let (tinted, _) = malus_de_ui::surface::backdrop(&thumb, radius::BUTTON, move |area| kind_tint(area, kind));
+            tinted.set_halign(Align::Start);
+            tinted.set_valign(Align::Center);
+            row_box.append(&tinted);
+        }
 
         let text = GtkBox::builder()
             .orientation(Orientation::Vertical)
@@ -464,9 +474,9 @@ impl HistoryWindow {
         }
         pin.set_action_name(Some("clip.pin"));
         pin.set_action_target_value(Some(&entry.id.to_variant()));
-        row_box.append(&pin);
+        row_box.append(&malus_de_ui::surface::round(&pin, 26, Round::Subtle));
 
-        let row = ListBoxRow::builder().child(&row_box).build();
+        let row = malus_de_ui::list::selectable_row(&row_box);
         row.set_tooltip_text(Some(&entry.title.chars().take(600).collect::<String>()));
         // Arrastrar la fila la suelta en otra app (texto, imagen o archivos).
         malus_de_common::clipboard::drag::attach(&row, entry.id, None);
@@ -614,26 +624,24 @@ impl HistoryWindow {
     }
 
     fn confirm_clear(&self) {
-        let dialog = gtk4::AlertDialog::builder()
-            .message(t("clipboard.clear_confirm_title"))
-            .detail(t("clipboard.clear_confirm_detail"))
-            .buttons([t("common.cancel"), t("clipboard.clear_confirm_button")])
-            .cancel_button(0)
-            .default_button(0)
-            .modal(true)
-            .build();
+        let window = self.inner.sw.window();
+        let Some(app) = window.application() else { return };
         let this = self.clone();
-        dialog.choose(Some(self.inner.sw.window()), gio::Cancellable::NONE, move |res| {
-            if res == Ok(1) {
-                match this.inner.manager.clear() {
-                    Ok(()) => this.set_status(t("clipboard.status_cleared")),
-                    Err(err) => {
-                        error!("No se pudo persistir el borrado del historial: {err:#}");
-                        this.set_status(&tf("clipboard.error_save_empty", &[("error", &format!("{err:#}"))]));
-                    }
+        malus_de_dialogs::show_confirmation(
+            &app,
+            Some(window.upcast_ref()),
+            t("clipboard.clear_confirm_title"),
+            t("clipboard.clear_confirm_detail"),
+            t("clipboard.clear_confirm_button"),
+            move || match this.inner.manager.clear() {
+                Ok(()) => this.set_status(t("clipboard.status_cleared")),
+                Err(err) => {
+                    error!("No se pudo persistir el borrado del historial: {err:#}");
+                    this.set_status(&tf("clipboard.error_save_empty", &[("error", &format!("{err:#}"))]));
                 }
-            }
-        });
+            },
+            || {},
+        );
     }
 }
 
@@ -647,23 +655,39 @@ fn kind_class(kind: ClipKind) -> &'static str {
     }
 }
 
-fn show_item_menu(row: &ListBoxRow, id: u64, pinned: bool, x: f64, y: f64) {
-    let menu = gio::Menu::new();
-    let item = |label: &str, action: &str| {
-        let it = gio::MenuItem::new(Some(label), None);
-        it.set_action_and_target_value(Some(action), Some(&id.to_variant()));
-        it
-    };
-    let first = gio::Menu::new();
-    first.append_item(&item(t("clipboard.copy_button"), "clip.copy"));
-    first.append_item(&item(if pinned { t("clipboard.unpin") } else { t("clipboard.pin") }, "clip.pin"));
-    menu.append_section(None, &first);
-    let second = gio::Menu::new();
-    second.append_item(&item(t("clipboard.remove"), "clip.remove"));
-    menu.append_section(None, &second);
+/// Fondo de la miniatura sin imagen: gris para el texto y el color del tipo para los demás.
+fn kind_tint(area: &gtk4::DrawingArea, kind: ClipKind) -> malus_de_ui::tokens::Rgba {
+    use malus_de_ui::tokens::Rgba;
+    match kind {
+        ClipKind::Text => malus_de_ui::paint::foreground(area).with_alpha(0.07),
+        ClipKind::Link => Rgba::new(0.039, 0.518, 1.0, 0.16),
+        ClipKind::Files => Rgba::new(0.353, 0.784, 0.980, 0.18),
+        ClipKind::Image => Rgba::new(0.749, 0.353, 0.949, 0.14),
+        ClipKind::Other => Rgba::new(1.0, 0.624, 0.039, 0.16),
+    }
+}
 
-    let popover = PopoverMenu::from_model(Some(&menu));
-    popover.set_has_arrow(false);
+/// Menú de cristal del elemento (clic derecho): Copiar, Fijar o Desfijar y Quitar.
+fn show_item_menu(row: &ListBoxRow, id: u64, pinned: bool, x: f64, y: f64) {
+    let popover = Popover::new();
+    let body = GtkBox::new(Orientation::Vertical, 0);
+    let item = |label: &str, action: &str| {
+        let b = malus_de_ui::button::menu_row(label);
+        b.set_action_name(Some(action));
+        b.set_action_target_value(Some(&id.to_variant()));
+        let pop = popover.downgrade();
+        b.connect_clicked(move |_| {
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+        });
+        b
+    };
+    body.append(&item(t("clipboard.copy_button"), "clip.copy"));
+    body.append(&item(if pinned { t("clipboard.unpin") } else { t("clipboard.pin") }, "clip.pin"));
+    body.append(&malus_de_ui::bubble::separator());
+    body.append(&item(t("clipboard.remove"), "clip.remove"));
+    malus_de_ui::popover::set_content(&popover, &body);
     popover.set_halign(Align::Start);
     popover.set_parent(row);
     popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -709,24 +733,9 @@ fn settings_page(manager: &Manager) -> GtkBox {
         .margin_top(16)
         .margin_bottom(20)
         .build();
-    let card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .css_classes(["clip-settings-card"])
-        .build();
-
     let switch_row = |title: &str, detail: &str, flag: &std::sync::Arc<std::sync::atomic::AtomicBool>| {
-        let row = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(12)
-            .css_classes(["clip-settings-row"])
-            .build();
-        let text = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
-        text.append(&Label::builder().label(title).xalign(0.0).wrap(true).css_classes(["clip-settings-title"]).build());
-        text.append(&Label::builder().label(detail).xalign(0.0).wrap(true).css_classes(["clip-settings-detail"]).build());
-        row.append(&text);
         let switch = MacSwitch::new(flag.load(Ordering::Relaxed));
-        switch.widget().set_valign(Align::Center);
-        row.append(switch.widget());
+        let row = malus_de_ui::list::row(title, Some(detail), switch.widget());
         let flag = flag.clone();
         let manager = manager.clone();
         switch.connect_state_set(move |_, active| {
@@ -738,17 +747,17 @@ fn settings_page(manager: &Manager) -> GtkBox {
         });
         row
     };
-    card.append(&switch_row(
-        t("clipboard.filter_sensitive"),
-        t("clipboard.filter_sensitive_detail"),
-        &manager.filter_sensitive_content,
-    ));
-    card.append(&gtk4::Separator::new(Orientation::Horizontal));
-    card.append(&switch_row(
-        t("clipboard.sync_primary"),
-        t("clipboard.sync_primary_detail"),
-        &manager.sync_primary_selection,
-    ));
+    let card = malus_de_ui::list::section(
+        radius::CARD,
+        &[
+            switch_row(
+                t("clipboard.filter_sensitive"),
+                t("clipboard.filter_sensitive_detail"),
+                &manager.filter_sensitive_content,
+            ),
+            switch_row(t("clipboard.sync_primary"), t("clipboard.sync_primary_detail"), &manager.sync_primary_selection),
+        ],
+    );
     page.append(&card);
     page.append(
         &Label::builder()
