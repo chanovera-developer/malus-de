@@ -209,10 +209,15 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 - [x] Regla de polkit de Wi-Fi por la entrada estándar: `setup-wifi-admin.sh` acepta `-`, y `install-session.sh` sigue pasando la ruta del repositorio.
 - [ ] Prueba: guardar NetBIOS y activar «Solicitar la autorización del administrador» en Wi-Fi > Avanzado.
 
-### Fase 4 — Recepción en LocalSend (M2)
-- [ ] Notificación con «Aceptar» y «Rechazar», 60 s de espera, en «Todos».
-- [ ] Límites de tamaño declarado, espacio libre, sesiones y archivos, con pruebas en `localsend.rs`.
-- [ ] Prueba con la app LocalSend en otro equipo: aceptar, rechazar, dejar caducar y enviar un archivo mayor que el declarado.
+### Fase 4 — Recepción en LocalSend (M2) ✅ (2026-12-21, falta la prueba con otro equipo)
+- [x] En «Todos», `ask_airdrop` muestra una notificación con «Aceptar» y «Rechazar» (`notify-send --action`) y espera 60 s; no contestar o cerrarla rechaza con 403. No pregunta a un contacto que lo demuestra con su certificado. Solo hay una pregunta a la vez: otra oferta mientras tanto recibe 409.
+- [x] Límites, con pruebas en `localsend.rs`:
+  - como mucho 1 000 archivos por oferta y 4 sesiones a la vez;
+  - la suma de tamaños declarados más 1 GiB debe caber en el espacio libre (`filesystem::free` de gio), y una suma que desborda se rechaza;
+  - una subida sin `Content-Length` ni `chunked` recibe 411, y una `Content-Length` distinta de lo declarado, 413;
+  - `LimitedWriter` corta un cuerpo `chunked` mayor que lo declarado, y un archivo incompleto se borra.
+- [x] La pregunta es un campo del estado (`ask_user`), así que las pruebas no muestran notificaciones. Prueba de extremo a extremo del rechazo: el envío falla y no llega nada a Descargas.
+- [ ] Prueba con la app LocalSend en otro equipo: aceptar, rechazar, dejar caducar y enviar a un Malus con poco espacio.
 
 ### Fase 5 — Decodificadores aislados (M3)
 - [ ] `crates/common/src/sandbox.rs` con `bwrap` y `setrlimit`, con pruebas: sin red y sin acceso fuera de las rutas dadas.

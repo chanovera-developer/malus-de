@@ -1034,6 +1034,62 @@ pub fn notify_airdrop(summary: &str, body: &str) {
     });
 }
 
+/// Nombre de la acción «Aceptar» en [`ask_airdrop`].
+const ASK_ACCEPT_ACTION: &str = "accept";
+
+/// `notify-send --action` imprime el nombre de la acción elegida; nada si se cierra.
+fn ask_output_accepted(stdout: &str) -> bool {
+    stdout.lines().any(|line| line.trim() == ASK_ACCEPT_ACTION)
+}
+
+/// Pregunta con una notificación con «Aceptar» y «Rechazar» y espera la respuesta como
+/// mucho `timeout` (ADR 0024, M2). Bloquea: llamar desde el hilo de la conexión.
+/// Solo devuelve `true` si el usuario pulsa «Aceptar»; cerrar, no contestar o que no
+/// haya demonio de notificaciones cuenta como rechazo.
+pub fn ask_airdrop(
+    summary: &str,
+    body: &str,
+    accept_label: &str,
+    reject_label: &str,
+    timeout: Duration,
+) -> bool {
+    use std::io::Read;
+    let child = Command::new("notify-send")
+        .args([
+            "--app-name=Malus Link",
+            "--icon=network-wireless-hotspot-symbolic",
+            "--urgency=critical",
+            &format!("--expire-time={}", timeout.as_millis()),
+            &format!("--action={ASK_ACCEPT_ACTION}={accept_label}"),
+            &format!("--action=reject={reject_label}"),
+            summary,
+            body,
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut out);
+    }
+    ask_output_accepted(&out)
+}
+
 /// Parsea líneas de salida de `owly browse` para extraer receptores AirDrop descubiertos.
 pub fn parse_owly_browse_output(stdout: &str) -> Vec<AirDropPeer> {
     let mut peers = Vec::new();
@@ -1264,6 +1320,15 @@ fn extract_mac_address(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ask_accepts_only_the_accept_action() {
+        assert!(ask_output_accepted("accept\n"));
+        assert!(!ask_output_accepted("reject\n"));
+        // Notificación cerrada o caducada: notify-send no imprime nada.
+        assert!(!ask_output_accepted(""));
+        assert!(!ask_output_accepted("accepted\n"));
+    }
 
     #[test]
     fn parses_owly_doctor_json_for_intel_ax210() {

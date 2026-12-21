@@ -1,4 +1,4 @@
-use crate::airdrop::{notify_airdrop, AirDropMode};
+use crate::airdrop::{ask_airdrop, notify_airdrop, AirDropMode};
 use gio::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,15 @@ pub const LOCALSEND_PROTOCOL_VERSION: &str = "2.1";
 pub const LOCALSEND_PEER_PREFIX: &str = "localsend:";
 const PEER_TTL_SECS: u64 = 55;
 const SESSION_TTL_SECS: u64 = 1800;
+/// Límites de recepción (ADR 0024, M2).
+const MAX_INCOMING_SESSIONS: usize = 4;
+const MAX_FILES_PER_SESSION: usize = 1000;
+/// Espacio que se deja libre en el disco de Descargas.
+const FREE_SPACE_MARGIN_BYTES: u64 = 1 << 30;
+/// Tiempo para aceptar una transferencia en «Todos»; después se rechaza.
+const ACCEPT_PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Nombres de archivo que se enseñan en la pregunta.
+const PROMPT_LISTED_FILES: usize = 3;
 
 fn default_version() -> String {
     LOCALSEND_PROTOCOL_VERSION.to_string()
@@ -123,6 +132,8 @@ impl LocalSendPeer {
 #[derive(Debug, Clone)]
 struct PendingFile {
     file_name: String,
+    /// Tamaño declarado en `prepare-upload`: no se acepta ni un byte más (ADR 0024, M2).
+    size: u64,
     token: String,
     received: bool,
 }
@@ -146,6 +157,11 @@ struct LocalSendShared {
     key_path: Option<PathBuf>,
     peers: HashMap<String, LocalSendPeer>,
     sessions: HashMap<String, IncomingSession>,
+    /// Hay una pregunta «¿Aceptar?» en pantalla: otra oferta espera su turno con 409.
+    prompt_active: bool,
+    /// Pregunta al usuario: [`ask_airdrop`] (notificación con botones); las pruebas ponen
+    /// una que responde sola.
+    ask_user: AskUserFn,
     trusted_fingerprints: HashSet<String>,
     last_received_files: Vec<String>,
     last_error: Option<String>,
@@ -199,6 +215,8 @@ impl LocalSendEngine {
             key_path,
             peers: HashMap::new(),
             sessions: HashMap::new(),
+            prompt_active: false,
+            ask_user: ask_airdrop,
             trusted_fingerprints,
             last_received_files: Vec::new(),
             last_error: None,
@@ -1273,8 +1291,6 @@ fn handle_prepare_upload(
     peer_dto.announce = false;
     handle_discovered_announcement(shared, peer_dto, peer_ip, sender_authenticated);
 
-    let mut st = shared.lock().unwrap();
-
     if req.files.is_empty() {
         let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"No files");
         return;
@@ -1282,6 +1298,44 @@ fn handle_prepare_upload(
 
     if req.files.keys().any(|fid| !is_valid_file_id(fid)) {
         let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"Invalid fileId");
+        return;
+    }
+
+    // Límites antes de preguntar: archivos, espacio libre y sesiones a la vez (ADR 0024, M2).
+    let sizes: Vec<u64> = req.files.values().map(|f| f.size).collect();
+    let (downloads_dir, active_sessions) = {
+        let st = shared.lock().unwrap();
+        (st.downloads_dir.clone(), st.sessions.len())
+    };
+    if let Err((code, reason, body)) =
+        check_incoming_offer(&sizes, free_space_bytes(&downloads_dir), active_sessions)
+    {
+        info!(
+            "🔒 [LocalSend] Oferta de '{}' ({}) rechazada: {}",
+            req.info.alias,
+            peer_ip,
+            String::from_utf8_lossy(body)
+        );
+        let _ = write_http_response(stream, code, reason, "text/plain", body);
+        return;
+    }
+
+    // En «Todos» se pregunta, salvo a un contacto que demostró serlo con su certificado.
+    let needs_prompt = mode == AirDropMode::Everyone && !(is_contact && sender_authenticated);
+    if needs_prompt && !ask_to_accept(shared, &req) {
+        info!(
+            "🔒 [LocalSend] Transferencia de '{}' ({}) rechazada o sin respuesta",
+            req.info.alias, peer_ip
+        );
+        let _ = write_http_response(stream, 403, "Forbidden", "text/plain", b"Rejected");
+        return;
+    }
+
+    let mut st = shared.lock().unwrap();
+    // Mientras se preguntaba pudieron abrirse otras sesiones.
+    if st.sessions.len() >= MAX_INCOMING_SESSIONS {
+        drop(st);
+        let _ = write_http_response(stream, 409, "Conflict", "text/plain", b"Too many sessions");
         return;
     }
 
@@ -1296,6 +1350,7 @@ fn handle_prepare_upload(
             fid.clone(),
             PendingFile {
                 file_name: fdto.file_name.clone(),
+                size: fdto.size,
                 token: tok,
                 received: false,
             },
@@ -1327,6 +1382,113 @@ fn handle_prepare_upload(
     let _ = write_http_response(stream, 200, "OK", "application/json", &out);
 }
 
+/// Firma de [`ask_airdrop`]: título, cuerpo, «Aceptar», «Rechazar» y tiempo máximo.
+type AskUserFn = fn(&str, &str, &str, &str, Duration) -> bool;
+
+/// Respuesta HTTP de rechazo: código, motivo y cuerpo.
+type Refusal = (u16, &'static str, &'static [u8]);
+
+/// Comprueba una oferta entrante: número de archivos, espacio libre (con margen; `None`
+/// si no se pudo medir) y sesiones abiertas (ADR 0024, M2).
+fn check_incoming_offer(
+    sizes: &[u64],
+    free_bytes: Option<u64>,
+    active_sessions: usize,
+) -> Result<(), Refusal> {
+    if sizes.len() > MAX_FILES_PER_SESSION {
+        return Err((400, "Bad Request", b"Too many files"));
+    }
+    if active_sessions >= MAX_INCOMING_SESSIONS {
+        return Err((409, "Conflict", b"Too many sessions"));
+    }
+    // Una suma que desborda es una oferta imposible: se rechaza aunque no se sepa el espacio.
+    let needed = sizes
+        .iter()
+        .try_fold(FREE_SPACE_MARGIN_BYTES, |acc, size| acc.checked_add(*size));
+    match (needed, free_bytes) {
+        (None, _) => Err((413, "Payload Too Large", b"Not enough space")),
+        (Some(needed), Some(free)) if needed > free => {
+            Err((413, "Payload Too Large", b"Not enough space"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Bytes libres en el sistema de archivos de `dir`.
+fn free_space_bytes(dir: &Path) -> Option<u64> {
+    let info = gio::File::for_path(dir)
+        .query_filesystem_info(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE, gio::Cancellable::NONE)
+        .ok()?;
+    info.has_attribute(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE)
+        .then(|| info.attribute_uint64(gio::FILE_ATTRIBUTE_FILESYSTEM_FREE))
+}
+
+/// Pregunta al usuario si acepta la oferta; una sola pregunta a la vez. Bloquea el hilo
+/// de la conexión hasta la respuesta o [`ACCEPT_PROMPT_TIMEOUT`].
+fn ask_to_accept(shared: &Arc<Mutex<LocalSendShared>>, req: &PrepareUploadRequest) -> bool {
+    {
+        let mut st = shared.lock().unwrap();
+        if st.prompt_active {
+            return false;
+        }
+        st.prompt_active = true;
+    }
+    let mut names: Vec<&str> = req.files.values().map(|f| f.file_name.as_str()).collect();
+    names.sort_unstable();
+    let mut listed: Vec<String> = names
+        .iter()
+        .take(PROMPT_LISTED_FILES)
+        .map(|n| n.chars().take(60).collect())
+        .collect();
+    if names.len() > PROMPT_LISTED_FILES {
+        listed.push("…".to_string());
+    }
+    let total = req.files.values().fold(0u64, |acc, f| acc.saturating_add(f.size));
+    let sender: String = req.info.alias.chars().take(60).collect();
+    let ask_user = shared.lock().unwrap().ask_user;
+    let accepted = ask_user(
+        &tf("link.localsend_ask_title", &[("sender", &sender)]),
+        &tf(
+            "link.localsend_ask_body",
+            &[
+                ("count", &req.files.len().to_string()),
+                ("size", &glib::format_size(total)),
+                ("names", &listed.join(", ")),
+            ],
+        ),
+        t("link.localsend_ask_accept"),
+        t("link.localsend_ask_reject"),
+        ACCEPT_PROMPT_TIMEOUT,
+    );
+    shared.lock().unwrap().prompt_active = false;
+    accepted
+}
+
+/// Escritor que falla si se le da más de `remaining` bytes: el emisor no puede mandar
+/// más de lo que declaró, ni siquiera en un cuerpo `chunked` (ADR 0024, M2).
+struct LimitedWriter<'a, W: Write> {
+    inner: &'a mut W,
+    remaining: u64,
+}
+
+impl<W: Write> Write for LimitedWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() as u64 > self.remaining {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "más datos que el tamaño declarado",
+            ));
+        }
+        let n = self.inner.write(buf)?;
+        self.remaining -= n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 fn handle_upload_stream(
     reader: &mut BufReader<LinkStream>,
     shared: &Arc<Mutex<LocalSendShared>>,
@@ -1349,7 +1511,7 @@ fn handle_upload_stream(
         return;
     };
 
-    let (downloads_dir, raw_file_name, sender_alias) = {
+    let (downloads_dir, raw_file_name, sender_alias, declared_size) = {
         let st = shared.lock().unwrap();
         let Some(sess) = st.sessions.get(session_id) else {
             let _ = write_http_response(
@@ -1385,8 +1547,19 @@ fn handle_upload_stream(
             st.downloads_dir.clone(),
             pf.file_name.clone(),
             sess.sender_alias.clone(),
+            pf.size,
         )
     };
+
+    // Sin longitud ni `chunked` no se sabría cuándo parar (ADR 0024, M2).
+    if !is_chunked && content_length.is_none() {
+        let _ = write_http_response(reader.get_mut(), 411, "Length Required", "text/plain", b"Length required");
+        return;
+    }
+    if content_length.is_some_and(|len| len != declared_size) {
+        let _ = write_http_response(reader.get_mut(), 413, "Payload Too Large", "text/plain", b"Size mismatch");
+        return;
+    }
 
     let rel_path = sanitize_relative_filename(&raw_file_name, file_id);
     let final_path = unique_destination_path(&downloads_dir, &rel_path);
@@ -1400,14 +1573,19 @@ fn handle_upload_stream(
             .write(true)
             .create_new(true)
             .open(&tmp_path)?;
+        let mut limited = LimitedWriter { inner: &mut out_file, remaining: declared_size };
         let written = if is_chunked {
-            copy_chunked_body(reader, &mut out_file)?
-        } else if let Some(len) = content_length {
-            copy_exact_body(reader, &mut out_file, len)?
+            copy_chunked_body(reader, &mut limited)?
         } else {
-            io::copy(reader, &mut out_file)?
+            copy_exact_body(reader, &mut limited, declared_size)?
         };
-        out_file.flush()?;
+        limited.flush()?;
+        if written != declared_size {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "el archivo no tiene el tamaño declarado",
+            ));
+        }
         Ok(written)
     })();
 
@@ -2006,6 +2184,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn incoming_offer_limits() {
+        const GIB: u64 = 1 << 30;
+        assert!(check_incoming_offer(&[10, 20], Some(2 * GIB), 0).is_ok());
+        // Sin medida del espacio libre solo cuentan los demás límites.
+        assert!(check_incoming_offer(&[GIB], None, 0).is_ok());
+        // Debe quedar el margen de 1 GiB libre.
+        assert_eq!(check_incoming_offer(&[GIB], Some(2 * GIB - 1), 0).unwrap_err().0, 413);
+        // Tamaños declarados que desbordan al sumar no pasan.
+        assert_eq!(check_incoming_offer(&[u64::MAX, 1], Some(u64::MAX), 0).unwrap_err().0, 413);
+        assert_eq!(
+            check_incoming_offer(&vec![1; MAX_FILES_PER_SESSION + 1], None, 0).unwrap_err().0,
+            400
+        );
+        assert_eq!(check_incoming_offer(&[1], None, MAX_INCOMING_SESSIONS).unwrap_err().0, 409);
+    }
+
+    #[test]
+    fn limited_writer_refuses_more_than_declared() {
+        let mut out = Vec::new();
+        let mut w = LimitedWriter { inner: &mut out, remaining: 5 };
+        assert!(w.write_all(b"hola").is_ok());
+        assert!(w.write_all(b"!").is_ok());
+        assert!(w.write_all(b"x").is_err());
+        assert_eq!(out, b"hola!");
+
+        // Un cuerpo chunked mayor que lo declarado se corta.
+        let body = b"4\r\nabcd\r\n4\r\nefgh\r\n0\r\n\r\n";
+        let mut out = Vec::new();
+        let mut w = LimitedWriter { inner: &mut out, remaining: 6 };
+        assert!(copy_chunked_body(&mut &body[..], &mut w).is_err());
+    }
+
+    #[test]
+    fn free_space_is_measured() {
+        assert!(free_space_bytes(&std::env::temp_dir()).is_some_and(|free| free > 0));
+    }
+
+    #[test]
     fn sanitize_relative_filename_blocks_traversal() {
         assert_eq!(
             sanitize_relative_filename("../../etc/passwd", "f1"),
@@ -2071,6 +2287,8 @@ mod tests {
             key_path: None,
             peers: HashMap::new(),
             sessions: HashMap::new(),
+            prompt_active: false,
+            ask_user: |_, _, _, _, _| true,
             trusted_fingerprints: HashSet::new(),
             last_received_files: Vec::new(),
             last_error: None,
@@ -2108,6 +2326,8 @@ mod tests {
                 },
             )]),
             sessions: HashMap::new(),
+            prompt_active: false,
+            ask_user: |_, _, _, _, _| true,
             trusted_fingerprints: HashSet::new(),
             last_received_files: Vec::new(),
             last_error: None,
@@ -2123,6 +2343,96 @@ mod tests {
         let received_file = dl_dir.join("saludo.txt");
         assert!(received_file.is_file(), "archivo recibido no existe");
         assert_eq!(fs::read(&received_file).unwrap(), payload);
+
+        running.store(false, Ordering::SeqCst);
+        let _ = srv_handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn localsend_rejected_offer_writes_nothing() {
+        let tmp = std::env::temp_dir().join(format!("malus-localsend-reject-{}", random_hex(6)));
+        let dl_dir = tmp.join("downloads");
+        let src_dir = tmp.join("src");
+        fs::create_dir_all(&dl_dir).unwrap();
+        fs::create_dir_all(&src_dir).unwrap();
+
+        let src_file = src_dir.join("saludo.txt");
+        fs::write(&src_file, b"Hola desde LocalSend Malus DE!").unwrap();
+
+        // Arrancar servidor local en puerto efímero en modo HTTP plano para probar el flujo completo
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+
+        let shared = Arc::new(Mutex::new(LocalSendShared {
+            mode: AirDropMode::Everyone,
+            alias: "Receptor Malus".to_string(),
+            device_model: "Malus DE".to_string(),
+            fingerprint: "RECVFP1234567890".to_string(),
+            port,
+            protocol: "http".to_string(),
+            downloads_dir: dl_dir.clone(),
+            cert_path: None,
+            key_path: None,
+            peers: HashMap::new(),
+            sessions: HashMap::new(),
+            prompt_active: false,
+            // El usuario rechaza (o no contesta) la pregunta de «Todos».
+            ask_user: |_, _, _, _, _| false,
+            trusted_fingerprints: HashSet::new(),
+            last_received_files: Vec::new(),
+            last_error: None,
+        }));
+        let running = Arc::new(AtomicBool::new(true));
+        let srv_shared = Arc::clone(&shared);
+        let srv_run = Arc::clone(&running);
+        let srv_handle = std::thread::spawn(move || {
+            run_http_server(listener, srv_shared, srv_run);
+        });
+
+        // Simular emisor con el receptor registrado en `peers`
+        let sender_shared = Arc::new(Mutex::new(LocalSendShared {
+            mode: AirDropMode::Everyone,
+            alias: "Emisor Malus".to_string(),
+            device_model: "Malus DE".to_string(),
+            fingerprint: "SENDFP0987654321".to_string(),
+            port: 53318,
+            protocol: "http".to_string(),
+            downloads_dir: src_dir.clone(),
+            cert_path: None,
+            key_path: None,
+            peers: HashMap::from([(
+                "localsend:RECVFP1234567890".to_string(),
+                LocalSendPeer {
+                    id: "localsend:RECVFP1234567890".to_string(),
+                    fingerprint: "RECVFP1234567890".to_string(),
+                    alias: "Receptor Malus".to_string(),
+                    device_model: "Malus DE".to_string(),
+                    device_type: "desktop".to_string(),
+                    ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    port,
+                    protocol: "http".to_string(),
+                    last_seen: Instant::now(),
+                },
+            )]),
+            sessions: HashMap::new(),
+            prompt_active: false,
+            ask_user: |_, _, _, _, _| true,
+            trusted_fingerprints: HashSet::new(),
+            last_received_files: Vec::new(),
+            last_error: None,
+        }));
+        let sender = LocalSendEngine {
+            shared: sender_shared,
+            running: Arc::clone(&running),
+        };
+
+        let send_res = sender.send_file("localsend:RECVFP1234567890", src_file.to_str().unwrap());
+        assert!(send_res.is_err(), "un envío rechazado no debe tener éxito");
+        assert_eq!(fs::read_dir(&dl_dir).unwrap().count(), 0, "no debe llegar nada a Descargas");
+        assert!(shared.lock().unwrap().sessions.is_empty());
+        assert!(!shared.lock().unwrap().prompt_active);
 
         running.store(false, Ordering::SeqCst);
         let _ = srv_handle.join();
@@ -2163,6 +2473,8 @@ mod tests {
             key_path,
             peers: HashMap::new(),
             sessions: HashMap::new(),
+            prompt_active: false,
+            ask_user: |_, _, _, _, _| true,
             trusted_fingerprints: HashSet::new(),
             last_received_files: Vec::new(),
             last_error: None,
@@ -2200,6 +2512,8 @@ mod tests {
                 },
             )]),
             sessions: HashMap::new(),
+            prompt_active: false,
+            ask_user: |_, _, _, _, _| true,
             trusted_fingerprints: HashSet::new(),
             last_received_files: Vec::new(),
             last_error: None,
@@ -2263,6 +2577,8 @@ mod tests {
             key_path: identity.map(|i| i.key.clone()),
             peers: HashMap::new(),
             sessions: HashMap::new(),
+            prompt_active: false,
+            ask_user: |_, _, _, _, _| true,
             trusted_fingerprints: trusted.iter().map(|s| s.to_string()).collect(),
             last_received_files: Vec::new(),
             last_error: None,
