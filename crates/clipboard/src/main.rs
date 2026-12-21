@@ -322,6 +322,7 @@ fn run_manager(show_on_start: bool) -> Result<()> {
         if let Err(err) = libadwaita::init() {
             warn!("No se pudo iniciar libadwaita: {err}");
         }
+        gtk4::Window::set_default_icon_name(window::APP_ID);
     }
 
     let manager_slot: Arc<Mutex<Option<Manager>>> = Arc::new(Mutex::new(None));

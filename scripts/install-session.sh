@@ -199,6 +199,28 @@ if [ -f "$PROJECT_DIR/data/icons/terminal-logo.svg" ]; then
     fi
     echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Terminal.svg"
 fi
+if [ -f "$PROJECT_DIR/data/icons/clipboard-logo.svg" ]; then
+    mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
+    cp -f "$PROJECT_DIR/data/icons/clipboard-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Clipboard.svg
+    chmod 644 /usr/share/icons/hicolor/scalable/apps/dev.malus.Clipboard.svg
+    cp -f "$PROJECT_DIR/data/icons/clipboard-logo.svg" /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Clipboard.svg
+    chmod 644 /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Clipboard.svg
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Clipboard.svg"
+fi
+if [ -f "$PROJECT_DIR/data/icons/settings-logo.svg" ]; then
+    mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/local/share/icons/hicolor/scalable/apps
+    cp -f "$PROJECT_DIR/data/icons/settings-logo.svg" /usr/share/icons/hicolor/scalable/apps/dev.malus.Settings.svg
+    chmod 644 /usr/share/icons/hicolor/scalable/apps/dev.malus.Settings.svg
+    cp -f "$PROJECT_DIR/data/icons/settings-logo.svg" /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Settings.svg
+    chmod 644 /usr/local/share/icons/hicolor/scalable/apps/dev.malus.Settings.svg
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    echo "   ✔ /usr/share/icons/hicolor/scalable/apps/dev.malus.Settings.svg"
+fi
 # Ajustes > Wi-Fi > Avanzado: regla de polkit fija y carpeta de opciones (1777, como /tmp), para
 # que activar «Solicitar la autorización del administrador» no pida contraseña cada vez.
 if [ -d /etc/polkit-1/rules.d ] && [ -f "$PROJECT_DIR/data/polkit/49-malus-de-wifi.rules" ]; then

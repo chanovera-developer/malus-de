@@ -689,6 +689,9 @@ impl CanopyState {
         self.last_dock_gap_preview = None;
         self.canopy_cfg = malus_de_common::config::CanopyConfig::load();
         self.clipboard_items = load_clipboard_items(&self.canopy_cfg);
+        // No conservar fallos previos (`None`) ni SVGs `dev.malus.*` desactualizados en caché.
+        self.icon_cache
+            .retain(|k, v| v.is_some() && !k.starts_with("dev.malus."));
         self.poll_reactive_updates();
         self.mask_dirty = true;
         self.last_render_signature = 0;
@@ -3257,9 +3260,29 @@ pub(crate) fn load_icon_surface(icon_name: &str, target_size: i32) -> Option<Ima
     if icon_name.is_empty() {
         return None;
     }
-    let path = resolve_icon_path(icon_name)?;
-    let pixbuf =
-        gdk_pixbuf::Pixbuf::from_file_at_scale(&path, target_size, target_size, true).ok()?;
+    let candidates = resolve_icon_candidates(icon_name);
+    if candidates.is_empty() {
+        tracing::debug!("Canopy: no se encontró archivo de icono para '{icon_name}'");
+        return None;
+    }
+    let mut pixbuf = None;
+    for path in candidates {
+        match gdk_pixbuf::Pixbuf::from_file_at_scale(&path, target_size, target_size, true) {
+            Ok(pb) => {
+                pixbuf = Some(pb);
+                break;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "Canopy: error cargando icono '{}' desde {}: {}",
+                    icon_name,
+                    path.display(),
+                    err
+                );
+            }
+        }
+    }
+    let pixbuf = pixbuf?;
     let w = pixbuf.width();
     let h = pixbuf.height();
     let stride = pixbuf.rowstride() as usize;
@@ -3297,10 +3320,12 @@ pub(crate) fn load_icon_surface(icon_name: &str, target_size: i32) -> Option<Ima
     Some(surface)
 }
 
-fn resolve_icon_path(icon_name: &str) -> Option<PathBuf> {
+fn resolve_icon_candidates(icon_name: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
     let direct = Path::new(icon_name);
     if direct.is_absolute() && direct.is_file() {
-        return Some(direct.to_path_buf());
+        found.push(direct.to_path_buf());
+        return found;
     }
 
     let mut bases = vec![
@@ -3328,8 +3353,8 @@ fn resolve_icon_path(icon_name: &str) -> Option<PathBuf> {
         for sub in &subdirs {
             for ext in ["svg", "png"] {
                 let candidate = base.join(sub).join(format!("{icon_name}.{ext}"));
-                if candidate.is_file() {
-                    return Some(candidate);
+                if candidate.is_file() && !found.contains(&candidate) {
+                    found.push(candidate);
                 }
             }
         }
@@ -3337,11 +3362,11 @@ fn resolve_icon_path(icon_name: &str) -> Option<PathBuf> {
 
     for ext in ["svg", "png"] {
         let pixmap = PathBuf::from(format!("/usr/share/pixmaps/{icon_name}.{ext}"));
-        if pixmap.is_file() {
-            return Some(pixmap);
+        if pixmap.is_file() && !found.contains(&pixmap) {
+            found.push(pixmap);
         }
     }
-    None
+    found
 }
 
 fn builtin_actions() -> Vec<(
@@ -4031,12 +4056,21 @@ pub fn index_applications() -> Vec<AppEntry> {
 
 pub(crate) fn index_applications_in_dirs(dirs: &[PathBuf]) -> Vec<AppEntry> {
     let mut apps = Vec::new();
+    let mut seen_desktop_ids = HashSet::new();
     for dir in dirs {
         if dir.exists() {
             if let Ok(entries) = fs::read_dir(dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
+                        let desktop_id = path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_lowercase())
+                            .unwrap_or_default();
+                        if !desktop_id.is_empty() && !seen_desktop_ids.insert(desktop_id) {
+                            continue;
+                        }
                         if let Some(app) = parse_desktop_file(&path) {
                             apps.push(app);
                         }
@@ -4046,8 +4080,27 @@ pub(crate) fn index_applications_in_dirs(dirs: &[PathBuf]) -> Vec<AppEntry> {
         }
     }
 
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    apps.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    apps.sort_by(|a, b| {
+        let desktop_name = |p: &str| {
+            Path::new(p)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(p)
+                .to_lowercase()
+        };
+        let a_file = desktop_name(&a.desktop_file);
+        let b_file = desktop_name(&b.desktop_file);
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| {
+                let a_malus = a_file.starts_with("dev.malus.");
+                let b_malus = b_file.starts_with("dev.malus.");
+                b_malus.cmp(&a_malus)
+            })
+            .then_with(|| a_file.cmp(&b_file))
+    });
+    apps.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name) && a.exec == b.exec);
     apps
 }
 
@@ -4959,5 +5012,53 @@ mod tests {
 
         drop(indexer);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn canopy_keeps_malus_terminal_alongside_other_terminals_with_same_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "malus-canopy-term-dedup-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        fs::write(
+            dir.join("org.gnome.Ptyxis.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Terminal\nExec=ptyxis\nIcon=org.gnome.Ptyxis\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("dev.malus.Terminal.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Terminal\nExec=malus-de-terminal\nIcon=dev.malus.Terminal\n",
+        )
+        .unwrap();
+
+        let apps = index_applications_in_dirs(&[dir.clone()]);
+        assert_eq!(apps.len(), 2);
+        assert!(apps[0].desktop_file.ends_with("dev.malus.Terminal.desktop"));
+        assert_eq!(apps[0].icon, "dev.malus.Terminal");
+        assert!(apps[1].desktop_file.ends_with("org.gnome.Ptyxis.desktop"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn canopy_loads_malus_terminal_and_clipboard_svg_icons() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let icons_dir = manifest_dir.join("../../data/icons");
+        for file in [
+            "terminal-logo.svg",
+            "clipboard-logo.svg",
+            "passwords-logo.svg",
+            "settings-logo.svg",
+        ] {
+            let p = icons_dir.join(file);
+            let surf = load_icon_surface(p.to_str().unwrap(), 34);
+            assert!(surf.is_some(), "load_icon_surface falló para {}", p.display());
+            let surf = surf.unwrap();
+            assert_eq!(surf.width(), 34);
+            assert_eq!(surf.height(), 34);
+        }
     }
 }

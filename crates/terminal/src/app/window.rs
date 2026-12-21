@@ -1271,7 +1271,7 @@ fn send_command_notification(done: &CommandCompletion) {
                 &(
                     "Terminal",
                     0u32,
-                    "utilities-terminal",
+                    "dev.malus.Terminal",
                     summary.as_str(),
                     body.as_str(),
                     actions,

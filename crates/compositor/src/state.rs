@@ -771,7 +771,17 @@ pub fn guess_icon_name(app_id: &str, title: &str) -> String {
     let app = app_id.to_lowercase();
     let tit = title.to_lowercase();
 
-    if app.contains("nautilus")
+    if is_malus_terminal_identifier(&app) {
+        "dev.malus.Terminal".to_string()
+    } else if app == "dev.malus.branches" || app == "malus-de-branches" {
+        "dev.malus.Branches".to_string()
+    } else if app == "dev.malus.clipboard" || app == "malus-de-clipboard" {
+        "dev.malus.Clipboard".to_string()
+    } else if app == "dev.malus.passwords" || app == "malus-de-passwords" {
+        "dev.malus.Passwords".to_string()
+    } else if app == "dev.malus.settings" || app == "malus-de-settings" {
+        "dev.malus.Settings".to_string()
+    } else if app.contains("nautilus")
         || app.contains("archivos")
         || tit.contains("archivos")
         || tit.contains("carpetas")

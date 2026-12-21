@@ -60,6 +60,7 @@ fn main() {
 
     gtk_app.connect_startup(|_| {
         app::install_app_css();
+        gtk4::Window::set_default_icon_name("dev.malus.Terminal");
     });
 
     gtk_app.connect_activate(move |application| {

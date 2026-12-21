@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Portapapeles</title>
+  <defs>
+    <!-- Squircle macOS Tahoe idéntico al de Terminal y Contraseñas (n = 4.2) -->
+    <clipPath id="squircle-clip">
+      <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z"/>
+    </clipPath>
+
+    <clipPath id="front-card-clip">
+      <rect x="122" y="156" width="234" height="284" rx="28" ry="28"/>
+    </clipPath>
+
+    <!-- Fondo negro obsidiana con profundidad sutil -->
+    <linearGradient id="bg-grad" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#272b34"/>
+      <stop offset="35%" stop-color="#171a22"/>
+      <stop offset="72%" stop-color="#0d0f15"/>
+      <stop offset="100%" stop-color="#090b10"/>
+    </linearGradient>
+
+    <!-- Luz ambiental suave en domo -->
+    <radialGradient id="top-sheen" cx="168" cy="92" r="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.105"/>
+      <stop offset="48%" stop-color="#dce8ff" stop-opacity="0.032"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Halo azul ambiental alrededor del clip superior -->
+    <radialGradient id="clip-ambient" cx="256" cy="142" r="175" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38aeff" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#1e88ff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Tarjeta trasera (cristal ahumado esmerilado con presencia clara — historial) -->
+    <linearGradient id="back-card-fill" x1="156" y1="128" x2="390" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#b4c4d8" stop-opacity="0.54"/>
+      <stop offset="48%" stop-color="#7c8da4" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#96a8c0" stop-opacity="0.46"/>
+    </linearGradient>
+    <linearGradient id="back-card-rim" x1="156" y1="128" x2="390" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="45%" stop-color="#b6c8de" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#e4f0ff" stop-opacity="0.62"/>
+    </linearGradient>
+
+    <!-- Tarjeta frontal (cristal esmerilado blanco satinado) -->
+    <linearGradient id="front-card-fill" x1="122" y1="156" x2="356" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#eef4fb" stop-opacity="0.90"/>
+      <stop offset="42%" stop-color="#ccd6e4" stop-opacity="0.72"/>
+      <stop offset="82%" stop-color="#8d9bae" stop-opacity="0.56"/>
+      <stop offset="100%" stop-color="#b4c2d4" stop-opacity="0.74"/>
+    </linearGradient>
+    <radialGradient id="front-card-highlight" cx="176" cy="208" r="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
+      <stop offset="56%" stop-color="#eaf2ff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="front-card-blue-bounce" cx="256" cy="176" r="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#58c2ff" stop-opacity="0.36"/>
+      <stop offset="60%" stop-color="#2b9aff" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#2b9aff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="front-card-rim" x1="122" y1="156" x2="356" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="32%" stop-color="#d8e4f2" stop-opacity="0.54"/>
+      <stop offset="68%" stop-color="#8ea0b6" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#eef6ff" stop-opacity="0.88"/>
+    </linearGradient>
+
+    <!-- Clip superior en cristal azul luminoso Malus -->
+    <linearGradient id="clip-fill" x1="256" y1="84" x2="256" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9beaff"/>
+      <stop offset="32%" stop-color="#45baff"/>
+      <stop offset="76%" stop-color="#1a82f0"/>
+      <stop offset="100%" stop-color="#2ea0ff"/>
+    </linearGradient>
+    <linearGradient id="clip-top-glint" x1="256" y1="88" x2="256" y2="146" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="clip-rim" x1="196" y1="84" x2="316" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e4f9ff" stop-opacity="0.96"/>
+      <stop offset="48%" stop-color="#7cd5ff" stop-opacity="0.70"/>
+      <stop offset="100%" stop-color="#c6f1ff" stop-opacity="0.90"/>
+    </linearGradient>
+
+    <!-- Filo fino de cristal Liquid Glass en el borde squircle -->
+    <linearGradient id="rim-main" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.74"/>
+      <stop offset="22%" stop-color="#e4ecff" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.055"/>
+      <stop offset="78%" stop-color="#dce8ff" stop-opacity="0.19"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.58"/>
+    </linearGradient>
+    <linearGradient id="rim-soft" x1="512" y1="0" x2="0" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.15"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.13"/>
+    </linearGradient>
+
+    <!-- Filtros ópticos -->
+    <filter id="card-shadow" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.58"/>
+    </filter>
+    <filter id="clip-shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#001630" flood-opacity="0.55"/>
+    </filter>
+    <filter id="clip-glow" x="-45%" y="-50%" width="190%" height="200%">
+      <feGaussianBlur stdDeviation="15" result="blur1"/>
+      <feGaussianBlur stdDeviation="5" result="blur2"/>
+      <feMerge>
+        <feMergeNode in="blur1"/>
+        <feMergeNode in="blur2"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#squircle-clip)">
+    <!-- 1. Base obsidiana y luz ambiental -->
+    <rect width="512" height="512" fill="url(#bg-grad)"/>
+    <rect width="512" height="512" fill="url(#top-sheen)"/>
+    <rect width="512" height="512" fill="url(#clip-ambient)"/>
+
+    <!-- 2. Tarjeta trasera de historial (cristal ahumado desplazado atrás/derecha) -->
+    <g filter="url(#card-shadow)">
+      <rect x="156" y="128" width="234" height="284" rx="28" ry="28" fill="url(#back-card-fill)" stroke="url(#back-card-rim)" stroke-width="2.2"/>
+    </g>
+
+    <!-- 3. Tarjeta frontal de historial (cristal esmerilado satinado) -->
+    <g filter="url(#card-shadow)">
+      <rect x="122" y="156" width="234" height="284" rx="28" ry="28" fill="url(#front-card-fill)"/>
+    </g>
+    <g clip-path="url(#front-card-clip)">
+      <rect x="122" y="156" width="234" height="284" fill="url(#front-card-highlight)"/>
+      <rect x="122" y="156" width="234" height="284" fill="url(#front-card-blue-bounce)"/>
+    </g>
+    <!-- Borde luminoso de cristal de la tarjeta frontal -->
+    <rect x="123.3" y="157.3" width="231.4" height="281.4" rx="26.7" ry="26.7" stroke="url(#front-card-rim)" stroke-width="2.6"/>
+
+    <!-- 4. Clip superior en cristal azul luminoso con ojal perforado -->
+    <!-- Silueta única del clip con agujero circular centrado en (256, 112) r=12 -->
+    <path d="M 212 114 C 203 114, 196 121, 196 130 L 196 164 C 196 173, 203 180, 212 180 L 300 180 C 309 180, 316 173, 316 164 L 316 130 C 316 121, 309 114, 300 114 L 284 114 C 283 97, 271 84, 256 84 C 241 84, 229 97, 228 114 Z M 256 100 A 12 12 0 1 0 256 124 A 12 12 0 1 0 256 100 Z" fill-rule="evenodd" fill="#2ea4ff" opacity="0.54" filter="url(#clip-glow)"/>
+    <g filter="url(#clip-shadow)">
+      <path d="M 212 114 C 203 114, 196 121, 196 130 L 196 164 C 196 173, 203 180, 212 180 L 300 180 C 309 180, 316 173, 316 164 L 316 130 C 316 121, 309 114, 300 114 L 284 114 C 283 97, 271 84, 256 84 C 241 84, 229 97, 228 114 Z M 256 100 A 12 12 0 1 0 256 124 A 12 12 0 1 0 256 100 Z" fill-rule="evenodd" fill="url(#clip-fill)" stroke="url(#clip-rim)" stroke-width="2.2" stroke-linejoin="round"/>
+      <!-- Brillo especular superior del clip -->
+      <path d="M 214 118 C 207 118, 202 123, 202 130 L 202 145 L 310 145 L 310 130 C 310 123, 305 118, 298 118 L 280 118 C 279 102, 269 90, 256 90 C 243 90, 233 102, 232 118 Z M 256 99 A 13 13 0 1 0 256 125 A 13 13 0 1 0 256 99 Z" fill-rule="evenodd" fill="url(#clip-top-glint)"/>
+    </g>
+
+    <!-- 5. Filo fino Liquid Glass en el borde squircle -->
+    <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z" stroke="url(#rim-main)" stroke-width="5.5"/>
+    <path d="M 184.00 0 L 328.00 0 C 402.71 0, 424.61 0, 449.21 12.53 A 115.00 115.00 0 0 1 499.47 62.79 C 512.00 87.39, 512.00 109.29, 512.00 184.00 L 512.00 328.00 C 512.00 402.71, 512.00 424.61, 499.47 449.21 A 115.00 115.00 0 0 1 449.21 499.47 C 424.61 512.00, 402.71 512.00, 328.00 512.00 L 184.00 512.00 C 109.29 512.00, 87.39 512.00, 62.79 499.47 A 115.00 115.00 0 0 1 12.53 449.21 C 0 424.61, 0 402.71, 0 328.00 L 0 184.00 C 0 109.29, 0 87.39, 12.53 62.79 A 115.00 115.00 0 0 1 62.79 12.53 C 87.39 0, 109.29 0, 184.00 0 Z" stroke="url(#rim-soft)" stroke-width="3.0"/>
+  </g>
+</svg>

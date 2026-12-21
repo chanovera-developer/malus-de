@@ -4087,7 +4087,7 @@ fn resolve_launchable_desktop_app_config(identifier: &str) -> Option<DockAppConf
     {
         return Some(DockAppConfig {
             name: t("dock.app_system_settings").to_string(),
-            icon: "preferences-system".to_string(),
+            icon: "dev.malus.Settings".to_string(),
             command: "malus-de-settings".to_string(),
             matchers: vec![
                 "malus-de-settings".to_string(),
@@ -4115,6 +4115,60 @@ fn resolve_launchable_desktop_app_config(identifier: &str) -> Option<DockAppConf
                 "malus-de-branches".to_string(),
                 "branches".to_string(),
                 "files".to_string(),
+            ],
+            icon_appearance: DockIconAppearance::Auto,
+        });
+    }
+
+    // 1.2. Mapeo específico para Terminal nativa de Malus DE
+    if lower == "dev.malus.terminal"
+        || lower == "malus-de-terminal"
+        || (lower.contains("malus") && lower.contains("terminal"))
+    {
+        return Some(DockAppConfig {
+            name: "Terminal".to_string(),
+            icon: "dev.malus.Terminal".to_string(),
+            command: "malus-de-terminal".to_string(),
+            matchers: vec![
+                "dev.malus.Terminal".to_string(),
+                "dev.malus.terminal".to_string(),
+                "malus-de-terminal".to_string(),
+            ],
+            icon_appearance: DockIconAppearance::Auto,
+        });
+    }
+
+    // 1.3. Mapeo específico para Portapapeles de Malus DE
+    if lower == "dev.malus.clipboard"
+        || lower == "malus-de-clipboard"
+        || (lower.contains("malus") && lower.contains("clipboard"))
+    {
+        return Some(DockAppConfig {
+            name: "Portapapeles".to_string(),
+            icon: "dev.malus.Clipboard".to_string(),
+            command: "malus-de-clipboard --show".to_string(),
+            matchers: vec![
+                "dev.malus.Clipboard".to_string(),
+                "dev.malus.clipboard".to_string(),
+                "malus-de-clipboard".to_string(),
+            ],
+            icon_appearance: DockIconAppearance::Auto,
+        });
+    }
+
+    // 1.4. Mapeo específico para Contraseñas de Malus DE
+    if lower == "dev.malus.passwords"
+        || lower == "malus-de-passwords"
+        || (lower.contains("malus") && lower.contains("passwords"))
+    {
+        return Some(DockAppConfig {
+            name: "Contraseñas".to_string(),
+            icon: "dev.malus.Passwords".to_string(),
+            command: "malus-de-passwords".to_string(),
+            matchers: vec![
+                "dev.malus.Passwords".to_string(),
+                "dev.malus.passwords".to_string(),
+                "malus-de-passwords".to_string(),
             ],
             icon_appearance: DockIconAppearance::Auto,
         });
@@ -10637,12 +10691,13 @@ fn populate_dock_app_menu_box(
         let close_u = close_all_submenus.clone();
         let cfg_unpin = dock_config.clone();
         let name_unpin = app_cfg.name.clone();
+        let cmd_unpin = app_cfg.command.clone();
         let on_rf_unpin = on_refresh.clone();
         btn_unpin.connect_clicked(move |_| {
             close_u(None);
             p_unpin.popdown();
             let mut cfg = cfg_unpin.borrow_mut();
-            if cfg.unpin_app(&name_unpin) {
+            if cfg.unpin_app_entry(&name_unpin, &cmd_unpin) {
                 let _ = cfg.save();
                 drop(cfg);
                 on_rf_unpin();
@@ -10888,9 +10943,27 @@ fn resolve_dock_app_icon_name(app_cfg: &DockAppConfig) -> &str {
             m.eq_ignore_ascii_case("dev.malus.branches")
                 || m.eq_ignore_ascii_case("malus-de-branches")
         });
+    let is_malus_terminal = app_cfg.command.contains("malus-de-terminal")
+        || app_cfg.matchers.iter().any(|m| {
+            m.eq_ignore_ascii_case("dev.malus.terminal")
+                || m.eq_ignore_ascii_case("malus-de-terminal")
+        });
+    let is_malus_clipboard = app_cfg.command.contains("malus-de-clipboard")
+        || app_cfg.matchers.iter().any(|m| {
+            m.eq_ignore_ascii_case("dev.malus.clipboard")
+                || m.eq_ignore_ascii_case("malus-de-clipboard")
+        });
+    let is_malus_settings = app_cfg.command.contains("malus-de-settings")
+        || app_cfg.matchers.iter().any(|m| {
+            m.eq_ignore_ascii_case("dev.malus.settings")
+                || m.eq_ignore_ascii_case("malus-de-settings")
+        });
     match app_cfg.icon.as_str() {
         "system-file-manager" => "dev.malus.Branches",
         "org.gnome.Nautilus" if is_branches => "dev.malus.Branches",
+        "utilities-terminal" | "org.gnome.Ptyxis" | "" if is_malus_terminal => "dev.malus.Terminal",
+        "edit-paste" | "" if is_malus_clipboard => "dev.malus.Clipboard",
+        "preferences-system" | "" if is_malus_settings => "dev.malus.Settings",
         "utilities-terminal" => "org.gnome.Ptyxis",
         "accessories-text-editor" => "org.gnome.TextEditor",
         "" => "application-x-executable",
@@ -10941,7 +11014,9 @@ fn create_dock_item(
             .css_classes(["dock-primary-icon"])
             .valign(gtk4::Align::End)
             .build();
-        let has_themed = gtk4::IconTheme::for_display(&probe.display()).has_icon(icon_name);
+        let prefer_direct_file = icon_name.starts_with("dev.malus.");
+        let has_themed = !prefer_direct_file
+            && gtk4::IconTheme::for_display(&probe.display()).has_icon(icon_name);
         if has_themed {
             probe
         } else if let Some(path) = resolve_icon_file_path(icon_name, &probe, icon_size) {
@@ -10951,6 +11026,8 @@ fn create_dock_item(
                 .css_classes(["dock-primary-icon"])
                 .valign(gtk4::Align::End)
                 .build()
+        } else if gtk4::IconTheme::for_display(&probe.display()).has_icon(icon_name) {
+            probe
         } else {
             probe.set_icon_name(Some("application-x-executable"));
             probe
@@ -11524,7 +11601,7 @@ mod tests {
         set_language(Language::Es);
         let (name, icon, exec, matchers) = resolve_desktop_app_info("dev.malus.Settings");
         assert_eq!(name, "Ajustes del Sistema");
-        assert_eq!(icon, "preferences-system");
+        assert_eq!(icon, "dev.malus.Settings");
         assert_eq!(exec, "malus-de-settings");
         assert!(matchers.iter().any(|m| m.contains("malus")));
 

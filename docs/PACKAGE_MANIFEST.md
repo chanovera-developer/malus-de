@@ -43,7 +43,6 @@ flowchart TD
     end
 
     subgraph "Nivel 4: Apps Complementarias Opcionales"
-        E1["Ptyxis (Terminal)"]
         E2["Firefox / Navegador Wayland"]
         E3["Nautilus / gnome-control-center (Compatibilidad opcional)"]
         E4["gnome-system-monitor / gnome-text-editor / Loupe"]
@@ -57,7 +56,7 @@ flowchart TD
 Para una imagen limpia construida sobre **Fedora Minimal / Everything**:
 
 ### A. Runtime para Usuario Final (Ejecutar Malus DE)
-> **Nota:** `malus-de-branches` (explorador de archivos) y `malus-de-settings` (configuración del sistema) se compilan e instalan de forma nativa desde el workspace; `nautilus` y `gnome-control-center` ya no son requeridos como base del escritorio (pueden instalarse opcionalmente para compatibilidad).
+> **Nota:** `malus-de-branches` (explorador de archivos), `malus-de-settings` (configuración del sistema) y `malus-de-terminal` (terminal nativa) se compilan e instalan de forma nativa desde el workspace; `nautilus`, `gnome-control-center` y `ptyxis` ya no son requeridos como base del escritorio.
 
 ```bash
 sudo dnf install -y \
@@ -92,7 +91,6 @@ sudo dnf install -y \
     tesseract-langpack-spa \
     gvfs \
     udisks2 \
-    ptyxis \
     gnome-system-monitor \
     gnome-text-editor \
     loupe \
@@ -163,7 +161,6 @@ sudo apt install -y \
     gvfs \
     gvfs-backends \
     udisks2 \
-    ptyxis \
     gnome-system-monitor \
     gnome-text-editor \
     loupe \
@@ -227,7 +224,6 @@ sudo pacman -S --needed \
     tesseract-data-eng \
     gvfs \
     udisks2 \
-    ptyxis \
     gnome-system-monitor \
     gnome-text-editor \
     loupe \

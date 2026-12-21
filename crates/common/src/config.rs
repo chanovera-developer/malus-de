@@ -2418,8 +2418,25 @@ impl DockFolderConfig {
 }
 
 impl DockAppConfig {
+    fn is_malus_terminal_entry(&self) -> bool {
+        self.command.to_lowercase().contains("malus-de-terminal")
+            || self.icon.eq_ignore_ascii_case("dev.malus.terminal")
+            || self.matchers.iter().any(|m| {
+                m.eq_ignore_ascii_case("dev.malus.terminal")
+                    || m.eq_ignore_ascii_case("malus-de-terminal")
+            })
+    }
+
     pub fn matches(&self, identifier: &str) -> bool {
         let id_lower = identifier.to_lowercase();
+        let id_is_malus_terminal =
+            id_lower == "dev.malus.terminal" || id_lower == "malus-de-terminal";
+        if id_is_malus_terminal {
+            return self.is_malus_terminal_entry();
+        }
+        if self.is_malus_terminal_entry() {
+            return false;
+        }
         if self.name.to_lowercase() == id_lower {
             return true;
         }
@@ -2602,12 +2619,12 @@ impl Default for DockConfig {
                 },
                 DockAppConfig {
                     name: "Terminal".to_string(),
-                    icon: "org.gnome.Ptyxis".to_string(),
-                    command: "ptyxis -s".to_string(),
+                    icon: "dev.malus.Terminal".to_string(),
+                    command: "malus-de-terminal".to_string(),
                     matchers: vec![
-                        "ptyxis".into(),
-                        "terminal".into(),
-                        "org.gnome.ptyxis".into(),
+                        "dev.malus.Terminal".into(),
+                        "dev.malus.terminal".into(),
+                        "malus-de-terminal".into(),
                     ],
                     icon_appearance: DockIconAppearance::Auto,
                 },
@@ -2636,7 +2653,7 @@ impl Default for DockConfig {
                 },
                 DockAppConfig {
                     name: "Ajustes del Sistema".to_string(),
-                    icon: "preferences-system".to_string(),
+                    icon: "dev.malus.Settings".to_string(),
                     command: "malus-de-settings".to_string(),
                     matchers: vec![
                         "malus-de-settings".into(),
@@ -2842,8 +2859,11 @@ impl DockConfig {
     /// Ancla una aplicación en una posición específica del dock (o la reubica si ya estaba anclada)
     pub fn pin_app_at(&mut self, app: DockAppConfig, index: Option<usize>) -> bool {
         if let Some(existing_idx) = self.apps.iter().position(|a| {
-            a.name.eq_ignore_ascii_case(&app.name)
-                || (!a.command.is_empty() && a.command == app.command)
+            if !a.command.is_empty() && !app.command.is_empty() {
+                a.command == app.command
+            } else {
+                a.name.eq_ignore_ascii_case(&app.name)
+            }
         }) {
             if let Some(target) = index {
                 let clamped = target.min(self.apps.len().saturating_sub(1));
@@ -2867,6 +2887,19 @@ impl DockConfig {
     pub fn unpin_app(&mut self, name: &str) -> bool {
         let prev_len = self.apps.len();
         self.apps.retain(|a| !a.name.eq_ignore_ascii_case(name));
+        self.apps.len() < prev_len
+    }
+
+    /// Desancla una aplicación específica distinguiendo por comando cuando comparten nombre
+    pub fn unpin_app_entry(&mut self, name: &str, command: &str) -> bool {
+        let prev_len = self.apps.len();
+        if !command.is_empty() {
+            self.apps
+                .retain(|a| !(a.name.eq_ignore_ascii_case(name) && a.command == command));
+        }
+        if self.apps.len() == prev_len {
+            self.apps.retain(|a| !a.name.eq_ignore_ascii_case(name));
+        }
         self.apps.len() < prev_len
     }
 
@@ -8367,6 +8400,28 @@ mod tests {
         assert!(app.matches("ptyxis"));
         assert!(app.matches("org.gnome.ptyxis.something"));
         assert!(!app.matches("firefox"));
+        assert!(!app.matches("dev.malus.Terminal"));
+        assert!(!app.matches("malus-de-terminal"));
+
+        // Anclar Malus Terminal aunque exista otro "Terminal" (Ptyxis) con distinto comando
+        let mut cfg = DockConfig::default();
+        cfg.apps = vec![app.clone()];
+        let malus_term = DockAppConfig {
+            name: "Terminal".to_string(),
+            icon: "dev.malus.Terminal".to_string(),
+            command: "malus-de-terminal".to_string(),
+            matchers: vec![
+                "dev.malus.Terminal".into(),
+                "dev.malus.terminal".into(),
+                "malus-de-terminal".into(),
+            ],
+            icon_appearance: DockIconAppearance::Auto,
+        };
+        assert!(malus_term.matches("dev.malus.Terminal"));
+        assert!(!malus_term.matches("org.gnome.Ptyxis"));
+        assert!(cfg.pin_app(malus_term.clone()));
+        assert_eq!(cfg.apps.len(), 2);
+        assert!(!cfg.pin_app(malus_term));
     }
 
     #[test]

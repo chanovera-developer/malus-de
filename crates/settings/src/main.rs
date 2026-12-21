@@ -235,6 +235,7 @@ fn main() {
         .build();
 
     app.connect_startup(|_| {
+        gtk4::Window::set_default_icon_name(APP_ID);
         load_macos_settings_css();
     });
 
