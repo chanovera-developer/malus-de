@@ -100,7 +100,7 @@ fn main() {
         std::mem::forget(app.hold());
         load_css();
 
-        let (agent_tx, agent_rx) = async_channel::bounded::<AgentEvent>(64);
+        let (agent_tx, agent_rx) = async_channel::bounded::<AgentEvent>(MAX_PENDING_REQUESTS);
         let (helper_tx, helper_rx) = async_channel::unbounded::<(u64, HelperEvent)>();
         with_ctrl(|c| {
             c.app = Some(app.clone());
@@ -122,6 +122,24 @@ fn main() {
     app.run_with_args::<&str>(&[]);
 }
 
+const MAX_PENDING_REQUESTS: usize = 64;
+
+fn enqueue_request(
+    queue: &mut VecDeque<(AuthRequest, async_channel::Sender<bool>)>,
+    request: AuthRequest,
+    reply: async_channel::Sender<bool>,
+) -> bool {
+    if queue.len() >= MAX_PENDING_REQUESTS {
+        tracing::warn!(
+            "🛡️ [Polkit] Cola de peticiones llena (máx. {MAX_PENDING_REQUESTS}), rechazando solicitud"
+        );
+        let _ = reply.try_send(false);
+        return false;
+    }
+    queue.push_back((request, reply));
+    true
+}
+
 fn load_css() {
     let provider = gtk4::CssProvider::new();
     provider.load_from_string(include_str!("style.css"));
@@ -137,8 +155,9 @@ fn load_css() {
 fn on_agent_event(ev: AgentEvent) {
     match ev {
         AgentEvent::Begin { request, reply } => {
-            with_ctrl(|c| c.queue.push_back((request, reply)));
-            show_next();
+            if with_ctrl(|c| enqueue_request(&mut c.queue, request, reply)) {
+                show_next();
+            }
         }
         AgentEvent::Cancel { cookie } => {
             let is_active = with_ctrl(|c| {
@@ -702,4 +721,40 @@ fn monitor_for_output(name: &str) -> Option<gtk4::gdk::Monitor> {
     (0..monitors.n_items())
         .filter_map(|i| monitors.item(i).and_downcast::<gtk4::gdk::Monitor>())
         .find(|m| m.connector().is_some_and(|c| c == name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_request(cookie: &str) -> AuthRequest {
+        AuthRequest {
+            message: "Autorizar".into(),
+            cookie: cookie.into(),
+            identities: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn enqueue_request_caps_pending_queue_and_rejects_overflow() {
+        let mut queue = VecDeque::new();
+        for i in 0..MAX_PENDING_REQUESTS {
+            let (tx, _rx) = async_channel::bounded(1);
+            assert!(enqueue_request(
+                &mut queue,
+                dummy_request(&format!("c-{i}")),
+                tx
+            ));
+        }
+        assert_eq!(queue.len(), MAX_PENDING_REQUESTS);
+
+        let (overflow_tx, overflow_rx) = async_channel::bounded(1);
+        assert!(!enqueue_request(
+            &mut queue,
+            dummy_request("c-overflow"),
+            overflow_tx,
+        ));
+        assert_eq!(queue.len(), MAX_PENDING_REQUESTS);
+        assert_eq!(overflow_rx.try_recv(), Ok(false));
+    }
 }
