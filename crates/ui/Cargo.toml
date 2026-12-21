@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Componentes de interfaz de Malus DE: valores comunes, formas squircle y controles (ADR 0022)"
 
 [lib]

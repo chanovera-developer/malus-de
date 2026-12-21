@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Ajustes del Sistema de Malus DE (inspirado fielmente en macOS System Settings)"
 
 [[bin]]

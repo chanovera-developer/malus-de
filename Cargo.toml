@@ -30,6 +30,8 @@ version = "0.1.0"
 edition = "2021"
 authors = ["MalusDE Team"]
 license = "GPL-3.0-or-later"
+# Las crates se distribuyen con Malus, no en crates.io.
+publish = false
 
 [workspace.dependencies]
 # Dependencias internas del Workspace

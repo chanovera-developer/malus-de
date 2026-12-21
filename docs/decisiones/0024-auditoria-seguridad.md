@@ -1,7 +1,7 @@
 # ADR 0024 — Auditoría de seguridad del proyecto y plan de corrección
 
 **Fecha:** 2026-12-21
-**Estado:** Propuesto. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
+**Estado:** Implementado (2026-12-21). Pendiente: pruebas en pantalla de las fases 1–6, quitar los grupos `video` e `input` del usuario `greeter` y aislar `ffplay` y la extracción de archivos comprimidos.
 **Módulos afectados:**
 - `crates/common` (`apps.rs`, `pam_auth.rs`, nuevo `sandbox.rs`).
 - `crates/branches` y `crates/wallpaper`: apertura de lanzadores `.desktop`, miniaturas y vista rápida.
@@ -234,6 +234,12 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 - [ ] B3: grupos `video` e `input` del usuario `greeter`. `input` lo usa el vigilante de Ctrl+Alt+Retroceso, que lee el teclado directamente, y el greeter termina al abrir la sesión, así que el riesgo se limita a la pantalla de acceso. Quitarlos necesita probar greetd en las tres distribuciones: queda pendiente.
 - [x] B4: `install-session.sh` instala `/etc/pam.d/malus-de` (incluye `system-auth` o `common-auth`; no se sobrescribe si existe). `pam_auth.rs` lo prueba primero y solo usa servicios cuyo archivo existe: con uno que falta, `pam_start` no falla sino que usa `other`.
 
-### Fase 7 — Dependencias y nueva revisión
-- [ ] Instalar `cargo-audit` y `cargo-deny`, añadir `deny.toml` y resolver lo que salga.
-- [ ] Repetir esta revisión sobre los cambios de las fases 1–6.
+### Fase 7 — Dependencias y nueva revisión ✅ (2026-12-21)
+- [x] `cargo-audit` y `cargo-deny` instalados; `deny.toml` en la raíz. `cargo deny check` pasa: avisos, crates prohibidas, licencias y orígenes.
+- [x] Resuelto lo que salió:
+  - 4 vulnerabilidades: `serde_json` 1.0.151 → 1.0.157 (tres avisos, uno de ellos de desbordamiento de pila al leer JSON no fiable, que Malus Link lee de la red) y `libsqlite3-sys` 0.30 → 0.41, subiendo `rusqlite` 0.32 → 0.44 en Branches y el escritorio, sin cambios de código.
+  - Código inseguro con versión compatible corregida: `rustix` 1.1.6 y `tokio` 1.55. Versiones retiradas: `serde` 1.0.230, `async-executor`, `pin-project-lite`.
+  - Quedan 10 avisos ignorados con su motivo en `deny.toml`: crates sin mantenimiento o con código inseguro en funciones que Malus no llama, que llegan a través de smithay, winit, glyphon y zbus 4, sin versión corregida compatible. Revisar al subir esas dependencias.
+  - Licencias: todas compatibles con GPL-3.0-or-later. Las crates del workspace pasan a `publish = false`.
+- [x] Nueva revisión de las fases 1–6 (34 archivos): sin fallos nuevos. Comprobado en concreto que la marca de pregunta en curso de LocalSend se libera en todos los caminos y que el remitente y los nombres de archivo no se interpretan como marcado en la notificación (Malus no anuncia `body-markup`). Queda como riesgo aceptado, propio de LocalSend, que el nombre que se muestra lo elige el remitente.
+

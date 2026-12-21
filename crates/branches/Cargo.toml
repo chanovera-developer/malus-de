@@ -4,6 +4,7 @@ version = "0.2.0-beta.1"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+publish.workspace = true
 description = "Branches - Explorador de archivos nativo de Malus DE (inspirado fielmente en macOS Finder)"
 
 [[bin]]
@@ -24,5 +25,5 @@ clap = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 libc = "0.2"
