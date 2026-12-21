@@ -467,6 +467,62 @@ pub fn show_confirmation(
     cancel_button.grab_focus();
 }
 
+/// Largo máximo de la orden que se enseña al pedir confianza: lo justo para reconocerla.
+const UNTRUSTED_EXEC_PREVIEW_CHARS: usize = 300;
+
+/// Abre un lanzador `.desktop` con `launch` si es de confianza; si no, pregunta antes
+/// (ADR 0024, A1). Con «Confiar y abrir» queda marcado y no se vuelve a preguntar.
+///
+/// Devuelve `true` si se lanzó o se mostró la pregunta, y `false` si no hay aplicación GTK
+/// en la que mostrarla: entonces no se ejecuta nada.
+pub fn open_desktop_launcher(
+    path: &std::path::Path,
+    parent: Option<&Window>,
+    launch: impl FnOnce() + 'static,
+) -> bool {
+    use malus_de_common::apps::{desktop_entry_trust, mark_desktop_entry_trusted, DesktopTrust};
+
+    if desktop_entry_trust(path) != DesktopTrust::Untrusted {
+        launch();
+        return true;
+    }
+    let Some(app) = gtk4::gio::Application::default().and_downcast::<Application>() else {
+        tracing::warn!("Lanzador sin confianza {path:?}: no hay ventana para preguntar; no se abre");
+        return false;
+    };
+    let parent = parent.cloned().or_else(|| app.active_window());
+
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let exec = malus_de_common::apps::parse_desktop_file_any(path)
+        .map(|entry| entry.exec)
+        .unwrap_or_default();
+    let mut exec_preview: String = exec.chars().take(UNTRUSTED_EXEC_PREVIEW_CHARS).collect();
+    if exec.chars().count() > UNTRUSTED_EXEC_PREVIEW_CHARS {
+        exec_preview.push('…');
+    }
+
+    let target = path.to_path_buf();
+    show_confirmation(
+        &app,
+        parent.as_ref(),
+        &tf("dialogs.untrusted_launcher_heading", &[("name", &name)]),
+        &tf("dialogs.untrusted_launcher_body", &[("exec", &exec_preview)]),
+        t("dialogs.untrusted_launcher_confirm"),
+        move || {
+            if let Err(err) = mark_desktop_entry_trusted(&target) {
+                // Se abre igual porque el usuario lo confirmó; la próxima vez volverá a preguntar.
+                tracing::warn!("No se pudo marcar {target:?} como de confianza: {err}");
+            }
+            launch();
+        },
+        || {},
+    );
+    true
+}
+
 /// Presenta el cuadro de diálogo de sistema estilo macOS para Apagar, Reiniciar o Cerrar sesión,
 /// con icono circular vectorial, cuenta regresiva de 60 segundos, casilla para reabrir ventanas
 /// y botones redondeados en píldora.

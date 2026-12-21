@@ -2048,6 +2048,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "malus-de-common",
+ "malus-de-dialogs",
  "malus-de-ui",
  "rusqlite",
  "serde",
@@ -2144,6 +2145,7 @@ dependencies = [
  "libadwaita",
  "malus-de-common",
  "malus-de-ui",
+ "tracing",
 ]
 
 [[package]]
@@ -2400,6 +2402,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "malus-de-common",
+ "malus-de-dialogs",
  "rusqlite",
  "serde_json",
  "tracing",

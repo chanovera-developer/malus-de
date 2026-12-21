@@ -930,7 +930,30 @@ pub fn open_file(path: &Path) -> Result<(), String> {
         .map_err(|e| tf("branches.dialogs.err_open_file", &[("error", &e.to_string())]))
 }
 
+/// Abre un lanzador `.desktop` y, si no es de confianza, pregunta antes (ADR 0024, A1).
 fn launch_desktop_file(path: &Path) -> Result<(), String> {
+    // Si es de confianza se lanza en el acto y el resultado vuelve aquí; si hay que
+    // preguntar, se lanzará al confirmar y los errores solo quedan en el registro.
+    let outcome: std::rc::Rc<std::cell::RefCell<Option<Result<(), String>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let target = path.to_path_buf();
+    let outcome_launch = outcome.clone();
+    let shown = malus_de_dialogs::open_desktop_launcher(path, None, move || {
+        let result = launch_trusted_desktop_file(&target);
+        if let Err(err) = &result {
+            tracing::warn!("No se pudo abrir {target:?}: {err}");
+        }
+        *outcome_launch.borrow_mut() = Some(result);
+    });
+    if !shown {
+        return Err(t("branches.dialogs.err_untrusted_launcher").to_string());
+    }
+    let result = outcome.borrow_mut().take();
+    result.unwrap_or(Ok(()))
+}
+
+/// Lanza un `.desktop` ya comprobado por [`launch_desktop_file`].
+fn launch_trusted_desktop_file(path: &Path) -> Result<(), String> {
     if malus_de_common::apps::spawn_desktop_entry_path(path).is_ok() {
         return Ok(());
     }
@@ -1107,6 +1130,12 @@ fn resolve_kind_and_icon(path: &Path, is_dir: bool, name: &str) -> (String, gio:
     if !is_dir && path.extension().and_then(|e| e.to_str()) == Some("desktop") {
         if let Some(entry) = malus_de_common::apps::parse_desktop_file_any(path) {
             let kind = t("branches.views.kind_application").to_string();
+            // Uno sin confianza no se viste con el icono que declara: «Factura.pdf.desktop»
+            // con el icono de un PDF es justo el engaño (ADR 0024, A1).
+            let trust = malus_de_common::apps::desktop_entry_trust(path);
+            if trust == malus_de_common::apps::DesktopTrust::Untrusted {
+                return (kind, gio::ThemedIcon::new("application-x-executable").upcast());
+            }
             return (kind, resolve_desktop_gicon(&entry.icon));
         }
     }
@@ -1315,7 +1344,7 @@ mod tests {
     }
 
     #[test]
-    fn test_desktop_file_resolves_app_gicon() {
+    fn test_desktop_file_icon_only_when_trusted() {
         let temp_dir = std::env::temp_dir().join("malus_branches_desktop_icon_test");
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(&temp_dir).unwrap();
@@ -1332,12 +1361,21 @@ mod tests {
         )
         .unwrap();
 
-        let item = FileItem::from_path(&desktop_file).expect("desktop item");
-        let file_icon = item
-            .gicon
+        // El icono propio se resuelve como archivo…
+        let own_icon = resolve_desktop_gicon(&icon_file.display().to_string());
+        let file_icon = own_icon
             .downcast_ref::<gio::FileIcon>()
             .expect("debe usar FileIcon para icono propio de .desktop");
         assert_eq!(file_icon.file().path(), Some(icon_file));
+
+        // …pero un lanzador fuera de las carpetas de aplicaciones y sin confianza no lo
+        // usa: sale con el icono genérico de ejecutable (ADR 0024, A1).
+        let item = FileItem::from_path(&desktop_file).expect("desktop item");
+        let themed = item
+            .gicon
+            .downcast_ref::<gio::ThemedIcon>()
+            .expect("un lanzador sin confianza usa un icono del tema");
+        assert!(themed.names().iter().any(|n| n == "application-x-executable"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

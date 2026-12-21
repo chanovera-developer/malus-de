@@ -15,6 +15,10 @@ power_restart_heading = "Are you sure you want to restart your computer now?"
 power_restart_body = "If you do nothing, the computer will restart automatically in {secs} {unit}."
 power_confirm_restart = "Restart"
 
+untrusted_launcher_heading = "Open “{name}”?"
+untrusted_launcher_body = "This is an untrusted application launcher: it can run any program on your computer. Only open it if you know where it came from.\n\nCommand: {exec}"
+untrusted_launcher_confirm = "Trust and Open"
+
 [crash_reporter]
 window_title = "Problem Report — Malus DE"
 heading = "{component} quit unexpectedly"

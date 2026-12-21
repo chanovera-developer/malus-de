@@ -335,6 +335,107 @@ pub fn is_application_desktop_file(path: &Path) -> bool {
         .any(|(_, canon)| canon.as_ref() == Some(&canonical_parent))
 }
 
+/// Si un lanzador `.desktop` se puede ejecutar sin preguntar (ADR 0024, A1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopTrust {
+    /// Su ruta real está en una carpeta de aplicaciones (sistema, usuario o Flatpak).
+    System,
+    /// El usuario confió en él: es suyo, tiene permiso de ejecución y la marca
+    /// `metadata::trusted` de gio (la misma que usa Nautilus).
+    Trusted,
+    /// Cualquier otro: descargado, recibido, en un USB o extraído de un archivo comprimido.
+    Untrusted,
+}
+
+/// Atributo de gio con el que el usuario marca un lanzador como de confianza.
+pub const DESKTOP_TRUSTED_ATTRIBUTE: &str = "metadata::trusted";
+
+/// Clasifica `path` sin efectos: `app_dirs` son las carpetas de aplicaciones, `uid` el
+/// usuario actual y `marked` si el archivo lleva [`DESKTOP_TRUSTED_ATTRIBUTE`].
+pub fn classify_desktop_trust(
+    path: &Path,
+    app_dirs: &[PathBuf],
+    uid: u32,
+    marked: bool,
+) -> DesktopTrust {
+    use std::os::unix::fs::MetadataExt;
+
+    if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
+        return DesktopTrust::Untrusted;
+    }
+    // La ruta real cuenta, no la del enlace: un enlace en el Escritorio hacia una entrada
+    // del sistema es del sistema, y uno en una carpeta de aplicaciones hacia Descargas no.
+    let Ok(real) = fs::canonicalize(path) else {
+        return DesktopTrust::Untrusted;
+    };
+    if let Some(parent) = real.parent() {
+        let in_app_dir = app_dirs
+            .iter()
+            .any(|dir| fs::canonicalize(dir).is_ok_and(|dir| dir == parent));
+        if in_app_dir {
+            return DesktopTrust::System;
+        }
+    }
+    let Ok(meta) = fs::metadata(&real) else {
+        return DesktopTrust::Untrusted;
+    };
+    if marked && meta.is_file() && meta.uid() == uid && meta.mode() & 0o100 != 0 {
+        DesktopTrust::Trusted
+    } else {
+        DesktopTrust::Untrusted
+    }
+}
+
+/// Confianza de un lanzador `.desktop` para el usuario actual.
+pub fn desktop_entry_trust(path: &Path) -> DesktopTrust {
+    let uid = unsafe { libc::geteuid() };
+    classify_desktop_trust(path, &application_dirs(), uid, has_trusted_mark(path))
+}
+
+#[cfg(feature = "gtk-ui")]
+fn has_trusted_mark(path: &Path) -> bool {
+    use gtk4::gio;
+    use gtk4::prelude::FileExt;
+    gio::File::for_path(path)
+        .query_info(
+            DESKTOP_TRUSTED_ATTRIBUTE,
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        )
+        .ok()
+        .and_then(|info| info.attribute_string(DESKTOP_TRUSTED_ATTRIBUTE))
+        .is_some_and(|value| value == "true")
+}
+
+/// Sin gio no se puede leer la marca: ningún lanzador fuera de las carpetas de
+/// aplicaciones es de confianza.
+#[cfg(not(feature = "gtk-ui"))]
+fn has_trusted_mark(_path: &Path) -> bool {
+    false
+}
+
+/// Marca `path` como de confianza tras confirmarlo el usuario: permiso de ejecución
+/// para su dueño y [`DESKTOP_TRUSTED_ATTRIBUTE`] = `true`.
+#[cfg(feature = "gtk-ui")]
+pub fn mark_desktop_entry_trusted(path: &Path) -> Result<(), String> {
+    use gtk4::gio;
+    use gtk4::prelude::FileExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let real = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let mut perms = fs::metadata(&real).map_err(|e| e.to_string())?.permissions();
+    perms.set_mode(perms.mode() | 0o100);
+    fs::set_permissions(&real, perms).map_err(|e| e.to_string())?;
+    gio::File::for_path(path)
+        .set_attribute_string(
+            DESKTOP_TRUSTED_ATTRIBUTE,
+            "true",
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        )
+        .map_err(|e| e.to_string())
+}
+
 pub fn read_desktop_launch_metadata(path: &Path) -> (bool, Option<PathBuf>) {
     let Ok(content) = fs::read_to_string(path) else {
         return (false, None);
@@ -1016,5 +1117,54 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn desktop_trust_follows_real_path_owner_exec_bit_and_mark() {
+        use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+
+        let root = std::env::temp_dir().join(format!("malus_desktop_trust_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let apps = root.join("share/applications");
+        let downloads = root.join("Descargas");
+        fs::create_dir_all(&apps).unwrap();
+        fs::create_dir_all(&downloads).unwrap();
+        let app_dirs = vec![apps.clone()];
+        let entry = "[Desktop Entry]\nType=Application\nName=Factura.pdf\nExec=/bin/true\n";
+        let uid = fs::metadata(&root).unwrap().uid();
+
+        // En una carpeta de aplicaciones, y un enlace del Escritorio hacia ella.
+        let system = apps.join("org.example.App.desktop");
+        fs::write(&system, entry).unwrap();
+        assert_eq!(classify_desktop_trust(&system, &app_dirs, uid, false), DesktopTrust::System);
+        let shortcut = downloads.join("acceso.desktop");
+        symlink(&system, &shortcut).unwrap();
+        assert_eq!(classify_desktop_trust(&shortcut, &app_dirs, uid, false), DesktopTrust::System);
+
+        // Descargado: sin permiso de ejecución ni marca, no basta con uno de los dos.
+        let foreign = downloads.join("Factura.pdf.desktop");
+        fs::write(&foreign, entry).unwrap();
+        assert_eq!(classify_desktop_trust(&foreign, &app_dirs, uid, true), DesktopTrust::Untrusted);
+        fs::set_permissions(&foreign, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(classify_desktop_trust(&foreign, &app_dirs, uid, false), DesktopTrust::Untrusted);
+        assert_eq!(classify_desktop_trust(&foreign, &app_dirs, uid, true), DesktopTrust::Trusted);
+        // De otro usuario, aunque lleve la marca.
+        assert_eq!(classify_desktop_trust(&foreign, &app_dirs, uid + 1, true), DesktopTrust::Untrusted);
+
+        // Un enlace dentro de la carpeta de aplicaciones que apunta a Descargas no es del sistema.
+        let planted = apps.join("planted.desktop");
+        symlink(&foreign, &planted).unwrap();
+        assert_eq!(classify_desktop_trust(&planted, &app_dirs, uid, false), DesktopTrust::Untrusted);
+
+        // Otra extensión o un archivo que no existe.
+        let script = downloads.join("factura.sh");
+        fs::write(&script, "#!/bin/sh\n").unwrap();
+        assert_eq!(classify_desktop_trust(&script, &app_dirs, uid, true), DesktopTrust::Untrusted);
+        assert_eq!(
+            classify_desktop_trust(&downloads.join("no.desktop"), &app_dirs, uid, true),
+            DesktopTrust::Untrusted
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

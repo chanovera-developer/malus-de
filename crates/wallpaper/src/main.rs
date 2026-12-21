@@ -1950,21 +1950,27 @@ fn path_from_user_dir_value(value: &str, home: &Path) -> PathBuf {
     }
 }
 
+/// Lanza un `.desktop` ya comprobado por `malus_de_dialogs::open_desktop_launcher`.
+fn launch_trusted_desktop_file(path: &Path) {
+    if malus_de_common::apps::spawn_desktop_entry_path(path).is_ok() {
+        return;
+    }
+    if let Some(app_info) = gio::DesktopAppInfo::from_filename(path) {
+        if app_info.launch(&[], None::<&gio::AppLaunchContext>).is_ok() {
+            return;
+        }
+    }
+    warn!("No se pudo iniciar la aplicación {:?} en el escritorio", path);
+}
+
 fn launch_file(file: &gio::File) {
     if let Some(path) = file.path() {
         if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
-            if malus_de_common::apps::spawn_desktop_entry_path(&path).is_ok() {
-                return;
-            }
-            if let Some(app_info) = gio::DesktopAppInfo::from_filename(&path) {
-                if app_info.launch(&[], None::<&gio::AppLaunchContext>).is_ok() {
-                    return;
-                }
-            }
-            warn!(
-                "No se pudo iniciar la aplicación {:?} en el escritorio",
-                path
-            );
+            // Un lanzador sin confianza pregunta antes de ejecutarse (ADR 0024, A1).
+            let target = path.clone();
+            malus_de_dialogs::open_desktop_launcher(&path, None, move || {
+                launch_trusted_desktop_file(&target);
+            });
             return;
         }
     }
@@ -3937,10 +3943,24 @@ fn collect_desktop_volume_items() -> Vec<DesktopItemData> {
 fn build_desktop_item_data(path: &Path) -> Option<DesktopItemData> {
     if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
         if let Some(entry) = malus_de_common::apps::parse_desktop_file_any(path) {
+            // Uno sin confianza se enseña con su nombre de archivo real y un icono
+            // genérico, no con el nombre y el icono que declara (ADR 0024, A1).
+            let trusted = malus_de_common::apps::desktop_entry_trust(path)
+                != malus_de_common::apps::DesktopTrust::Untrusted;
+            let (display_name, icon) = if trusted {
+                (entry.name, resolve_desktop_app_gicon(&entry.icon))
+            } else {
+                (
+                    path.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or(entry.name),
+                    gio::ThemedIcon::new("application-x-executable").upcast(),
+                )
+            };
             return Some(DesktopItemData {
                 path: path.to_path_buf(),
-                display_name: entry.name,
-                icon: Some(resolve_desktop_app_gicon(&entry.icon)),
+                display_name,
+                icon: Some(icon),
                 content_type: Some("application/x-desktop".to_string()),
                 category: StackCategory::categorize(path, Some("application/x-desktop")),
             });

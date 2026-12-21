@@ -192,10 +192,11 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 - [x] Revisión de privilegios, límites entre procesos, red, archivos externos, autenticación y secretos.
 - [x] Redactar `docs/decisiones/0024-auditoria-seguridad.md`.
 
-### Fase 1 — Lanzadores de confianza (A1)
-- [ ] `desktop_entry_trust` y `launch_desktop_entry_checked` en `crates/common/src/apps.rs`, con pruebas: rutas de sistema, enlace simbólico hacia fuera, sin permiso de ejecución, sin marca, con marca.
-- [ ] Modal «Confiar y abrir» de `malus-de-ui` en Branches y en el escritorio.
-- [ ] Nombre real e icono genérico para los `.desktop` que no son de confianza en Branches y en el escritorio.
+### Fase 1 — Lanzadores de confianza (A1) ✅ (2026-12-21, falta la prueba en pantalla)
+- [x] `classify_desktop_trust`, `desktop_entry_trust` y `mark_desktop_entry_trusted` en `crates/common/src/apps.rs`, con pruebas: carpeta de aplicaciones, enlace del Escritorio hacia ella, enlace plantado hacia Descargas, sin permiso de ejecución, sin marca, de otro usuario y otra extensión.
+- [x] `malus_de_dialogs::open_desktop_launcher`: modal «¿Abrir…?» con la orden y «Confiar y abrir» (el foco queda en «Cancelar»), en Branches y en el escritorio. Sustituye a `launch_desktop_entry_checked`, que no hizo falta.
+- [x] Icono genérico en Branches, y nombre de archivo real con icono genérico en el escritorio, para los `.desktop` que no son de confianza.
+- [ ] Prueba en pantalla: un `.desktop` descargado pregunta una vez y, tras confiar, se abre sin preguntar; los accesos directos del dock no preguntan.
 
 ### Fase 2 — Clientes con privilegios en el compositor (A2)
 - [ ] `wp_security_context_v1` y datos de cliente con el aislamiento.
