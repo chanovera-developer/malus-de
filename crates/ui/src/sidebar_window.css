@@ -98,7 +98,7 @@ searchentry.sidebar-search-input:focus-within {
     background-color: transparent;
     background-image: none;
     border: none;
-    border-radius: 9px;
+    border-radius: 0;
     padding: 5px 10px;
     margin: 1px 6px;
     min-height: 22px;

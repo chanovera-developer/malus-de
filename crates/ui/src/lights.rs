@@ -23,7 +23,7 @@ pub enum Lights {
 /// Por encima de la hoja del semáforo del sistema (prioridad de usuario), que fija márgenes.
 const PRIORITY: u32 = gtk4::STYLE_PROVIDER_PRIORITY_USER + 4;
 
-const CSS: &str = "
+pub(crate) const CSS: &str = "
 box.mui-lights-dimmed windowcontrols.start { margin-right: 6px; }
 box.mui-light-off {
     min-width: 11.5px; min-height: 11.5px;

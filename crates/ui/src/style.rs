@@ -84,11 +84,29 @@ mod tests {
         assert!(CSS.contains(&rule), "style.css debe llevar {rule}");
     }
 
+    /// ADR 0022, punto 5: todo radio es squircle dibujado; en CSS solo caben 0 y las cápsulas
+    /// (riel y tirador del rango, interruptor, puntos del semáforo, cápsula «Copiado»).
     #[test]
-    fn stylesheet_has_no_rounded_corners_but_capsules() {
-        for line in CSS.lines().chain(super::SWITCH_CSS.lines()).chain(super::PILL_CSS.lines()).chain(super::RANGE_CSS.lines()).filter(|l| l.contains("border-radius:")) {
-            let value = line.split(':').nth(1).unwrap().trim().trim_end_matches(';');
-            assert!(value == "0" || value == "0px" || value == "99px" || value == "999px", "radio no squircle: {line}");
+    fn stylesheets_have_no_rounded_corners_but_capsules() {
+        let sheets = [
+            ("style.css", CSS),
+            ("switch.css", super::SWITCH_CSS),
+            ("pill.css", super::PILL_CSS),
+            ("range.css", super::RANGE_CSS),
+            ("sidebar_window.css", crate::sidebar_window::CSS),
+            ("sidebar_window.rs (filas)", crate::sidebar_window::NAV_ROW_CSS),
+            ("lights.rs", crate::lights::CSS),
+        ];
+        for (name, sheet) in sheets {
+            for decl in sheet.split([';', '{', '}']).filter(|d| d.contains("border-radius")) {
+                let Some((prop, value)) = decl.split_once(':') else { continue };
+                if prop.trim() != "border-radius" {
+                    continue;
+                }
+                let value = value.trim();
+                let ok = matches!(value, "0" | "0px") || value.strip_suffix("px").and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 99);
+                assert!(ok, "{name}: radio que no es squircle ni cápsula: border-radius: {value}");
+            }
         }
     }
 }

@@ -39,7 +39,7 @@ pub const SEARCH_HEIGHT: i32 = crate::glass::SEARCH_FIELD_HEIGHT;
 /// Radio del buscador (cápsula completa).
 pub const SEARCH_RADIUS: f64 = SEARCH_HEIGHT as f64 / 2.0;
 
-const CSS: &str = include_str!("sidebar_window.css");
+pub(crate) const CSS: &str = include_str!("sidebar_window.css");
 
 /// Lo que se llama al elegir una página (con su id).
 type SelectHandler = Rc<dyn Fn(&str)>;
@@ -655,11 +655,13 @@ pub fn nav_button(icon_name: &str, label: &str) -> Button {
         .valign(Align::Start)
         .hexpand(true)
         .build();
+    // Sin el relleno de CSS (`NAV_ROW_CSS`): el margen de 10 px pasa a la fila, para que el
+    // fondo squircle ocupe todo el botón.
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
-        .margin_start(4)
-        .margin_end(4)
+        .margin_start(4 + NAV_ROW_PAD_X)
+        .margin_end(4 + NAV_ROW_PAD_X)
         .halign(Align::Fill)
         .valign(Align::Center)
         .hexpand(true)
@@ -683,8 +685,106 @@ pub fn nav_button(icon_name: &str, label: &str) -> Button {
     malus_de_common::sidebar_style::register_sidebar_icon(&glyph);
     row.append(&glyph);
     row.append(&lbl);
-    btn.set_child(Some(&row));
+    btn.add_css_class("mui-nav-row");
+    install_nav_row_css();
+    let bg = DrawingArea::builder().can_target(false).build();
+    {
+        let btn = btn.downgrade();
+        bg.set_draw_func(move |area, cr, w, h| {
+            let Some(btn) = btn.upgrade() else { return };
+            paint_nav_row(area, &btn, cr, w as f64, h as f64);
+        });
+    }
+    {
+        let bg = bg.clone();
+        btn.connect_state_flags_changed(move |_, _| bg.queue_draw());
+    }
+    {
+        // La fila elegida se marca con la clase `sidebar-btn-active`, no con un estado de GTK.
+        let bg = bg.clone();
+        btn.connect_css_classes_notify(move |_| bg.queue_draw());
+    }
+    crate::paint::repaint_on_accent_change(&bg);
+    btn.set_child(Some(&crate::surface::layer(&bg, row.upcast_ref())));
     btn
+}
+
+/// Relleno horizontal de una fila de la barra lateral (el `padding` que tenía en CSS).
+const NAV_ROW_PAD_X: i32 = 10;
+
+/// Hoja de las filas de [`nav_button`], completa para que no dependa de la de la app ni de la
+/// de [`SidebarWindow`]: sin fondo de CSS en ningún estado (lo dibuja [`paint_nav_row`] en
+/// squircle), texto al 88 % y la elegida en acento y seminegrita, con el icono en acento;
+/// desactivada, al 48 %.
+/// Por encima de las hojas de las apps (Ajustes `USER + 1`) y de los tamaños de la barra
+/// lateral (`USER + 3`), que ponen el tamaño de letra, el alto y su `padding`.
+pub(crate) const NAV_ROW_CSS: &str = "
+button.sidebar-btn.mui-nav-row,
+button.sidebar-btn.mui-nav-row:hover,
+button.sidebar-btn.mui-nav-row:active,
+button.sidebar-btn.mui-nav-row.sidebar-btn-active,
+button.sidebar-btn.mui-nav-row.sidebar-btn-active:hover {
+    padding: 0;
+    margin: 1px 6px;
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    outline: none;
+    color: alpha(currentColor, 0.88);
+    font-weight: 400;
+}
+button.sidebar-btn.mui-nav-row.sidebar-btn-active,
+button.sidebar-btn.mui-nav-row.sidebar-btn-active:hover {
+    color: @accent_bg_color;
+    font-weight: 600;
+}
+button.sidebar-btn.mui-nav-row image.malus-sidebar-icon {
+    color: @accent_bg_color;
+}
+button.sidebar-btn.mui-nav-row:disabled {
+    opacity: 0.48;
+}
+";
+
+fn install_nav_row_css() {
+    thread_local! {
+        static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    }
+    if INSTALLED.with(|i| i.replace(true)) {
+        return;
+    }
+    let Some(display) = gtk4::gdk::Display::default() else { return };
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_string(NAV_ROW_CSS);
+    gtk4::style_context_add_provider_for_display(&display, &provider, gtk4::STYLE_PROVIDER_PRIORITY_USER + 4);
+}
+
+/// Fondo squircle de una fila de la barra lateral: la elegida, en acento al 16 % (22 % con el
+/// ratón encima) con filo de acento al 28 %; las demás, primer plano al 5,5 % con el ratón
+/// encima. Son los valores que tenía en CSS, con radio de botón.
+fn paint_nav_row(area: &DrawingArea, btn: &Button, cr: &gtk4::cairo::Context, w: f64, h: f64) {
+    use crate::shape;
+    use crate::tokens::radius;
+    if w <= 2.0 || h <= 2.0 {
+        return;
+    }
+    let flags = btn.state_flags();
+    let hover = flags.contains(gtk4::StateFlags::PRELIGHT);
+    if btn.has_css_class("sidebar-btn-active") {
+        let accent = crate::paint::theme_accent(area);
+        shape::squircle(cr, 0.0, 0.0, w, h, radius::BUTTON);
+        shape::fill(cr, accent.with_alpha(if hover { 0.22 } else { 0.16 }));
+        shape::hairline(cr, 0.0, 0.0, w, h, radius::BUTTON, accent.with_alpha(0.28));
+    } else if hover {
+        let fg = crate::paint::foreground(area);
+        shape::squircle(cr, 0.0, 0.0, w, h, radius::BUTTON);
+        shape::fill(cr, fg.with_alpha(0.055));
+    }
+    if flags.contains(gtk4::StateFlags::FOCUS_VISIBLE) {
+        shape::focus_ring(cr, 0.0, 0.0, w, h, radius::BUTTON, shape::FOCUS_RING_WIDTH, crate::paint::theme_accent(area));
+    }
 }
 
 /// Fondo squircle del buscador de la barra lateral. Devuelve la cápsula y su área de dibujo

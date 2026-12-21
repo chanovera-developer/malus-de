@@ -1,8 +1,14 @@
 //! Galería de `malus-de-ui` (ADR 0022): cada componente en todos sus estados, en claro y
 //! oscuro, para revisarlos de un vistazo: valores comunes y controles.
+//!
+//! `malus-de-ui-gallery --screenshot <carpeta>` guarda la galería entera en `claro.png` y
+//! `oscuro.png` dentro de `<carpeta>` y sale: sirve para comparar antes y después de migrar.
 
 use gtk4::prelude::*;
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 use gtk4::{glib, Align, Application, ApplicationWindow, DrawingArea, Label, Orientation};
 use malus_de_ui::modal::Scrim;
 use malus_de_ui::shape::{self, Arrow, Side};
@@ -12,17 +18,125 @@ use malus_de_ui::tokens::{self, alpha, color, radius, text, Rgba};
 const APP_ID: &str = "dev.malus.UiGallery";
 
 fn main() -> glib::ExitCode {
-    let app = Application::builder().application_id(APP_ID).build();
-    app.connect_activate(build);
-    app.run()
+    let mut args: Vec<String> = std::env::args().collect();
+    let shots = match args.iter().position(|a| a == "--screenshot") {
+        Some(i) if i + 1 < args.len() => {
+            let dir = PathBuf::from(args.remove(i + 1));
+            args.remove(i);
+            Some(dir)
+        }
+        Some(_) => {
+            eprintln!("uso: malus-de-ui-gallery [--screenshot <carpeta>]");
+            return glib::ExitCode::FAILURE;
+        }
+        None => None,
+    };
+    // En modo captura, sin id: que no se junte con una galería ya abierta.
+    let mut builder = Application::builder();
+    if shots.is_none() {
+        builder = builder.application_id(APP_ID);
+    }
+    let app = builder.build();
+    app.connect_activate(move |app| {
+        let (window, page) = build(app);
+        if let Some(dir) = shots.clone() {
+            screenshots(window, page, dir);
+        }
+    });
+    app.run_with_args(&args)
 }
 
-fn build(app: &Application) {
+/// Pone la galería en claro o en oscuro (Malus usa Adwaita con `prefer-dark`).
+fn set_dark(dark: bool) {
+    let Some(settings) = gtk4::Settings::default() else { return };
+    // GTK 4.20 cambió `prefer-dark` por `gtk-interface-color-scheme`; se usa si existe.
+    let scheme = settings
+        .find_property("gtk-interface-color-scheme")
+        .and_then(|p| glib::EnumClass::with_type(p.value_type()))
+        .and_then(|c| c.to_value_by_nick(if dark { "dark" } else { "light" }));
+    if let Some(value) = scheme {
+        settings.set_property_from_value("gtk-interface-color-scheme", &value);
+    } else {
+        settings.set_gtk_application_prefer_dark_theme(dark);
+    }
+}
+
+/// Si la galería está en oscuro.
+fn is_dark() -> bool {
+    let Some(settings) = gtk4::Settings::default() else { return false };
+    if settings.find_property("gtk-interface-color-scheme").is_some() {
+        let v = settings.property_value("gtk-interface-color-scheme");
+        return glib::EnumValue::from_value(&v).is_some_and(|(_, e)| e.nick() == "dark");
+    }
+    settings.is_gtk_application_prefer_dark_theme()
+}
+
+/// Captura `page` entera (también lo que queda fuera del desplazamiento) en claro y en oscuro,
+/// con el fondo de la ventana, y cierra la galería.
+fn screenshots(window: ApplicationWindow, page: gtk4::Box, dir: PathBuf) {
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("no se pudo crear {}: {e}", dir.display());
+        window.close();
+        return;
+    }
+    let modes = Rc::new(RefCell::new(vec![(false, "claro.png"), (true, "oscuro.png")]));
+    // Tiempo para que el cambio de tema y los `DrawingArea` se asienten antes de cada captura.
+    fn next(window: ApplicationWindow, page: gtk4::Box, dir: PathBuf, modes: Rc<RefCell<Vec<(bool, &'static str)>>>) {
+        let Some((dark, name)) = modes.borrow_mut().first().copied() else {
+            window.close();
+            return;
+        };
+        modes.borrow_mut().remove(0);
+        set_dark(dark);
+        glib::timeout_add_local_once(Duration::from_millis(600), move || {
+            let path = dir.join(name);
+            match capture(&page, &path) {
+                Ok(()) => println!("{}", path.display()),
+                Err(e) => eprintln!("{}: {e}", path.display()),
+            }
+            next(window, page, dir, modes);
+        });
+    }
+    next(window, page, dir, modes);
+}
+
+fn capture(widget: &gtk4::Box, path: &std::path::Path) -> Result<(), String> {
+    let (w, h) = (widget.width(), widget.height());
+    if w <= 0 || h <= 0 {
+        return Err("la galería no tiene tamaño todavía".into());
+    }
+    let renderer = widget.native().and_then(|n| n.renderer()).ok_or("sin renderizador")?;
+    let snapshot = gtk4::Snapshot::new();
+    let bounds = gtk4::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    gtk4::WidgetPaintable::new(Some(widget)).snapshot(&snapshot, w as f64, h as f64);
+    let node = snapshot.to_node().ok_or("captura vacía")?;
+    renderer.render_texture(node, Some(&bounds)).save_to_png(path).map_err(|e| e.to_string())
+}
+
+fn build(app: &Application) -> (ApplicationWindow, gtk4::Box) {
     let page = gtk4::Box::new(Orientation::Vertical, 22);
+    // La página pinta un fondo opaco para que las capturas lo lleven (el `window_bg_color` de
+    // Malus es transparente: el cristal lo pone el compositor).
+    page.add_css_class("gallery-page");
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_string("box.gallery-page { background-color: @theme_bg_color; }");
+    gtk4::style_context_add_provider_for_display(&page.display(), &provider, gtk4::STYLE_PROVIDER_PRIORITY_USER + 20);
     page.set_margin_top(28);
     page.set_margin_bottom(28);
     page.set_margin_start(28);
     page.set_margin_end(28);
+
+    // Conmutador de modo claro u oscuro.
+    let dark = malus_de_ui::switch::MacSwitch::new(is_dark());
+    dark.connect_state_set(|_, on| {
+        set_dark(on);
+        glib::Propagation::Proceed
+    });
+    let mode = gtk4::Box::new(Orientation::Horizontal, 10);
+    mode.set_halign(Align::End);
+    mode.append(&Label::new(Some("Modo oscuro")));
+    mode.append(dark.widget());
+    page.append(&mode);
 
     let scrim = Scrim::new();
     page.append(&section("Controles", controls(&scrim)));
@@ -41,14 +155,15 @@ fn build(app: &Application) {
     let scroller = gtk4::ScrolledWindow::builder().child(&page).hscrollbar_policy(gtk4::PolicyType::Never).build();
     let overlay = gtk4::Overlay::builder().child(&scroller).build();
     overlay.add_overlay(scrim.widget());
-    ApplicationWindow::builder()
+    let window = ApplicationWindow::builder()
         .application(app)
         .title("Malus UI")
         .default_width(820)
         .default_height(860)
         .child(&overlay)
-        .build()
-        .present();
+        .build();
+    window.present();
+    (window, page)
 }
 
 fn row(children: &[&gtk4::Widget]) -> gtk4::Box {
@@ -148,6 +263,22 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
         dots.upcast_ref(),
         reload.upcast_ref(),
     ]));
+
+    // Filas de la barra lateral (las de Ajustes): normal, elegida y desactivada. El fondo
+    // squircle aparece también con el ratón encima.
+    let nav = gtk4::Box::new(Orientation::Vertical, 0);
+    nav.set_width_request(malus_de_ui::sidebar_window::SIDEBAR_WIDTH);
+    nav.set_halign(Align::Start);
+    use malus_de_ui::sidebar_window::nav_button;
+    let nav_wifi = nav_button("network-wireless-symbolic", "Wi-Fi");
+    let nav_bt = nav_button("bluetooth-symbolic", "Bluetooth");
+    nav_bt.add_css_class("sidebar-btn-active");
+    let nav_off = nav_button("network-vpn-symbolic", "VPN");
+    nav_off.set_sensitive(false);
+    for b in [&nav_wifi, &nav_bt, &nav_off] {
+        nav.append(b);
+    }
+    col.append(&nav);
 
     // Tarjeta de sección de Ajustes (con «Teñir el panel de contenido», se tiñe de acento).
     let card_body = gtk4::Box::new(Orientation::Horizontal, 12);

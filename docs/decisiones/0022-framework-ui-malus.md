@@ -167,4 +167,13 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 ### Fase 4 — El resto de apps ⬜
 - [ ] `dialogs`, `top-bar`, `clipboard`, `link`, `notifications`: revisión y adopción.
 - [ ] El rango del Centro de Control como variante del rango del crate. Después, su globo de cristal al activarlo.
-- [ ] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas.
+- [x] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas (de 99 px en adelante). Cubre todas las hojas del crate, también `sidebar_window.css` y las que van dentro del código (semáforo y filas de la barra lateral).
+  - Encontró el `border-radius: 9px` circular de las filas de la barra lateral. `sidebar_window::nav_button` dibuja ahora su fondo squircle (radio de botón): la elegida en acento al 16 % (22 % con el ratón encima) con filo al 28 %, y las demás al 5,5 % con el ratón encima, como antes. La fila trae su hoja completa a `USER + 4` (texto, elegida, icono y desactivada), así que no depende de la de la app; la copia de Ajustes se borra.
+
+### Galería ⬜
+- [x] `--screenshot <carpeta>`: guarda la galería entera, también lo que queda fuera del desplazamiento, en `claro.png` y `oscuro.png`, y sale. La página pinta `@theme_bg_color` opaco, porque el `window_bg_color` de Malus es transparente (el cristal lo pone el compositor).
+- [x] Conmutador de modo claro u oscuro (`gtk-interface-color-scheme` en GTK 4.20, `prefer-dark` antes).
+- [x] Las filas de la barra lateral: normal, elegida y desactivada.
+- [ ] Conmutadores de acento, tamaño de barra lateral y radio de ventana.
+- [ ] Una página por grupo de componentes, con una captura por página.
+- [ ] Prueba de rendimiento con mil filas.
