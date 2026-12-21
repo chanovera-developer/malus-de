@@ -28,6 +28,21 @@ popover.mui-bubble > contents {
     box-shadow: none;
     padding: 0;
 }
+/* Sin sombras de texto ni de iconos: los de la barra superior se heredarían (el popover cuelga
+   del botón de la barra, que sombrea su texto sobre el fondo de escritorio). */
+popover.mui-bubble,
+popover.mui-bubble * {
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+}
+/* Las ayudas emergentes de lo que va en un globo cuelgan de él en el árbol de CSS: sin esto,
+   las reglas de color de las apps para el texto del menú («popover … label») las tiñen y salen
+   con texto oscuro sobre su fondo negro. Blanco y normal, como las demás ayudas. */
+popover.mui-bubble tooltip,
+popover.mui-bubble tooltip * {
+    color: #ffffff;
+    font-weight: normal;
+}
 box.mui-bubble-body {
     color: #1d1d1f;
     padding: 5px;
@@ -43,9 +58,11 @@ label.mui-bubble-heading {
     margin-bottom: 4px;
 }
 
-/* Fila de menú (button::Look::MenuRow): hereda el color del globo; blanco sobre el acento. */
+/* Fila de menú (button::Look::MenuRow): hereda el color del globo; blanco sobre el acento.
+   Grosor medio, el de los menús de la barra (libadwaita pone los botones en negrita). */
 button.mui-menu-row {
     color: inherit;
+    font-weight: 500;
     /* tokens::motion::MENU_ROW_MS y MENU_ROW_CURVE: el fondo se anima igual en button.rs. */
     transition: color 150ms cubic-bezier(0, 0, 0.58, 1);
 }

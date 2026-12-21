@@ -8,6 +8,7 @@ pub mod clock;
 pub mod control_center;
 pub mod control_center_editor;
 pub mod global_menu;
+pub mod link_panel;
 pub mod menubar_extras;
 pub mod power_profile;
 pub mod recording_indicator;

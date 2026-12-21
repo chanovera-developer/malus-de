@@ -42,8 +42,18 @@ pub fn style(button: &Button, look: Look, pad_x: i32, pad_y: i32) {
     content.set_margin_end(pad_x);
     content.set_margin_top(pad_y);
     content.set_margin_bottom(pad_y);
-    content.set_halign(Align::Center);
     content.set_valign(Align::Center);
+    if look == Look::MenuRow {
+        // Una fila de menú ocupa todo el ancho del menú, con el texto a la izquierda; los demás
+        // botones, centrados.
+        content.set_hexpand(true);
+        content.set_halign(Align::Fill);
+        if let Some(label) = content.downcast_ref::<Label>() {
+            label.set_xalign(0.0);
+        }
+    } else {
+        content.set_halign(Align::Center);
+    }
     button.add_css_class("mui-button");
     if look == Look::MenuRow {
         // El texto pasa a blanco sobre el acento (style.css).
@@ -288,17 +298,11 @@ pub fn menu_row(text: &str) -> Button {
     b
 }
 
-/// Da a `button` el aspecto de fila de menú ([`Look::MenuRow`]) con su contenido a todo el
-/// ancho (no centrado como en los demás botones de [`style`]): para filas hechas a mano, con
-/// icono, atajo o flecha de submenú.
+/// Da a `button` el aspecto de fila de menú ([`Look::MenuRow`]): lo mismo que
+/// `style(button, Look::MenuRow, …)`, que ya pone el contenido a todo el ancho con el texto a
+/// la izquierda. Para filas hechas a mano, con icono, atajo o flecha de submenú.
 pub fn style_menu_row(button: &Button, pad_x: i32, pad_y: i32) {
-    if let Some(content) = button.child() {
-        content.set_hexpand(true);
-    }
     style(button, Look::MenuRow, pad_x, pad_y);
-    if let Some(content) = content(button) {
-        content.set_halign(Align::Fill);
-    }
 }
 
 /// Botón de ayuda `?`: círculo gris de 22 px ([`surface::Round::Solid`]) que abre un globo

@@ -4,6 +4,46 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: sombras y texto centrado en los menús
+
+Dos fallos que trajo la migración de los menús al cristal de `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md)).
+
+### Cambios Clave
+- **Sombras en los menús de la barra:**
+  - Causa: los textos de los menús y paneles tenían la sombra que la barra pone a su texto para leerse sobre el escritorio. El popover cuelga del botón de la barra y la sombra de texto se hereda. Antes la cortaba el `text-shadow: none` de los fondos CSS de los popovers, que se borraron con la migración.
+  - Arreglo: el cristal del crate (`popover.mui-bubble`) quita las sombras de texto y de iconos a todo su contenido.
+- **Texto centrado en los menús contextuales:**
+  - Causa: `button::style` centraba el contenido también en las filas de menú (`Look::MenuRow`). Solo `style_menu_row` lo estiraba, y Branches y Contraseñas usan `style` directamente.
+  - Arreglo: una fila de menú ocupa ahora siempre todo el ancho, con el texto a la izquierda. `style_menu_row` queda como atajo.
+- **Negritas en las filas del crate:** libadwaita pone en negrita los botones, y las filas de la barra lo evitaban con su propia clase. Ahora las filas de menú del crate llevan grosor 500, el de los menús de la barra. Se veía en el panel de Malus Link.
+- **Ayudas emergentes con texto negro:** en los paneles de Malus Link y del portapapeles, las ayudas salían con texto oscuro sobre su fondo negro. GTK las cuelga del globo en el árbol de CSS, y les llegaba la regla de la barra para el texto de los menús claros. La hoja del crate las deja en blanco.
+- **Comprobado:** compila sin avisos en todo el espacio de trabajo y pasan las pruebas del crate y de la barra. Falta verlo en pantalla.
+
+---
+
+## [2026-12-20] — Framework de interfaz: el panel de Malus Link
+
+El panel de Malus Link de la barra superior quedó fuera de la migración de los paneles de la bandeja ([ADR 0022](decisiones/0022-framework-ui-malus.md)). Era muy largo y usaba el interruptor de GNOME.
+
+### Cambios Clave
+- **Antes:** era una copia de la subvista del Centro de Control. Tenía título, un párrafo de descripción, el estado en hasta dos líneas, tres opciones con subtítulo, botones con emojis, el interruptor de AWDL con subtítulo y el pie: unas 14 líneas.
+- **Ahora:** es un menú de la bandeja como Wi-Fi, de 260 px de ancho:
+  - Arriba, el título y el estado en una línea; el texto completo sale en la ayuda emergente.
+  - Las opciones de recepción con ✓ (`button::check_row`).
+  - Los dispositivos cercanos: solo aparecen si hay, y a partir de 150 px de alto se desplazan.
+  - «Compatibilidad con AirDrop», con el `MacSwitch` del crate.
+  - Las acciones como filas de menú: «Buscar dispositivos», «Enviar archivo…» y «Abrir Descargas…».
+  - Las explicaciones pasan a ayudas emergentes.
+- **Un solo contenido:** el menú de la bandeja y el widget del Centro de Control eran dos copias del mismo contenido, cada una con sus propias funciones de estado, cercanos, envío y D-Bus. Ahora los dos usan `ui/link_panel.rs`, y cada uno pone alrededor su título y su marco.
+  - El cristal, la tarjeta y la cabecera con «atrás» del Centro de Control no cambian.
+  - Al cambiar de modo, el mosaico de AirDrop del Centro de Control se pone al día, como antes.
+  - Salen unas 1100 líneas de `status_tray.rs` y `control_center.rs`, y el módulo nuevo tiene unas 460.
+- **Lo que no cambia:** las llamadas a D-Bus y el funcionamiento siguen igual.
+- **Textos nuevos** en español e inglés: `tray.link_*`.
+- **Comprobado:** compila sin avisos y pasan las pruebas de la barra y de `malus-de-common`. Falta verlo en pantalla.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: galería por páginas, vista previa y rendimiento
 
 Con esto queda completa la galería del [ADR 0022](decisiones/0022-framework-ui-malus.md).
