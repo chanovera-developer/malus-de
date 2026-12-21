@@ -18,6 +18,5 @@ serde_json.workspace = true
 zbus.workspace = true
 glib.workspace = true
 gio.workspace = true
-libc = "0.2"
 tracing.workspace = true
 anyhow.workspace = true
