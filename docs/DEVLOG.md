@@ -20,7 +20,8 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ### Verificación
 - Plymouth: probado en Fedora 45 con LUKS. Arranca desde el initramfs a los 2,5 s, `plymouth-quit-wait` termina y greetd entra justo después.
-- Compositor: `cargo build --release` sin advertencias y tests en verde en `malus-de-common` (143) y `malus-de-compositor` (170). Falta medir el consumo en reposo con el compositor nuevo y en el Celeron N5100.
+- Compositor: `cargo build --release` sin advertencias y tests en verde en `malus-de-common` (143) y `malus-de-compositor` (170).
+- Consumo en reposo, medido durante 30 s sin tocar nada: los despertares del compositor bajan de 63 a 6,4 por segundo, y su CPU del 1,60% al 0,13% de un núcleo. Falta confirmarlo en el Celeron N5100.
 
 ---
 
