@@ -148,14 +148,14 @@ PKGS_FEDORA=(
     NetworkManager-l2tp go-l2tp libreswan kernel-modules-extra NetworkManager-vpnc NetworkManager-strongswan
     power-profiles-daemon gvfs udisks2 libcanberra-gtk3
     polkit gnome-keyring gnome-keyring-pam libsecret
-    xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam
+    xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam ffmpeg-free
     qt5-qtwayland qt6-qtwayland
-    tesseract tesseract-langpack-spa
+    tesseract tesseract-langpack-spa tesseract-langpack-eng
     dnf5-plugin-automatic
-    rust cargo gcc clang pkgconf-pkg-config git curl
+    rust cargo gcc pkgconf-pkg-config git curl
     gtk4-devel libadwaita-devel gtk4-layer-shell-devel gdk-pixbuf2-devel
     'pkgconfig(gbm)' libdrm-devel wayland-devel libinput-devel libseat-devel
-    systemd-devel dbus-devel libxkbcommon-devel sqlite-devel
+    systemd-devel libxkbcommon-devel
 )
 PKGS_ARCH=(
     mesa vulkan-radeon vulkan-intel libva-mesa-driver xorg-xwayland seatd
@@ -168,23 +168,23 @@ PKGS_ARCH=(
     qt5-wayland qt6-wayland
     tesseract tesseract-data-spa tesseract-data-eng
     pacman-contrib
-    base-devel rust clang git curl pkgconf
-    libdrm wayland libinput libxkbcommon sqlite dbus systemd-libs pam
+    base-devel rust git curl pkgconf
+    libdrm wayland libinput libxkbcommon dbus systemd-libs pam
 )
 PKGS_DEBIAN=(
     mesa-va-drivers mesa-vulkan-drivers xwayland libseat1
     pipewire pipewire-pulse wireplumber network-manager bluez bluez-tools
     network-manager-l2tp xl2tpd strongswan network-manager-vpnc network-manager-strongswan
     power-profiles-daemon policykit-1 gnome-keyring libpam-gnome-keyring
-    libsecret-1-0 libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0
-    xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra-gtk3-module
+    libsecret-1-0 libsecret-tools libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0
+    xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libcanberra-gtk3-module gnome-session-canberra
     libnotify-bin ffmpeg gvfs gvfs-backends udisks2 fonts-inter
     adwaita-icon-theme gsettings-desktop-schemas qtwayland5 qt6-wayland
     tesseract-ocr tesseract-ocr-spa
-    build-essential cargo rustc clang pkg-config git curl ca-certificates
+    build-essential cargo rustc pkg-config git curl ca-certificates
     libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev libgdk-pixbuf-2.0-dev
     libgbm-dev libdrm-dev libwayland-dev libinput-dev libseat-dev libudev-dev
-    libdbus-1-dev libxkbcommon-dev libsqlite3-dev libpam0g-dev
+    libxkbcommon-dev
 )
 
 # Instala paquetes ignorando los que no existan en los repos de esta versión.
