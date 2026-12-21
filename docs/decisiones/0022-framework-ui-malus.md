@@ -192,7 +192,12 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
   - Los botones de acción (también «Desactivar» de Concentración), con fondo `button::style` suave en lugar de `border-radius: 8px`; la insignia de la app sobre el avatar, sobre `surface::backdrop` en lugar de `5px`.
   - La miniatura y «Editar» quitan su radio CSS (ya se dibujaban squircle) y la barra de Concentración pasa a cápsula declarada.
 - [x] `link`: no tiene interfaz GTK (es el servicio de AirDrop y LocalSend).
-- [ ] `top-bar`: menús de la barra (sistema, aplicación, bandeja, Branches, portapapeles), editor del Centro de Control y 51 `border-radius` en su hoja.
+- [ ] `top-bar`:
+  - [x] Su trazado squircle (`system_menu::squircle_path`) pasa a `shape::squircle`. «Más información…» de «Acerca de este equipo» pasa a `button::pill` (antes, `border-radius: 6px`). Se borra la regla muerta `link-btn`.
+  - [ ] Menús de la barra en el globo del crate: el compositor recorta los menús de la barra con un radio fijo (20 px, 32 en los paneles de la bandeja, `topbar_popup_corner_radius`) y no atiende al aviso `PopupArrow`, que solo usa en los menús de ventanas. Antes hay que llevar ese aviso a los menús de la barra en el compositor; si no, el desenfoque y el dibujo del globo no coincidirían. Mientras, la fila de menú conserva su radio de 14 px, concéntrico con el de 20.
+  - [ ] Botones de la barra y reloj: `border-radius: 12px` con 24 px de alto, que es una cápsula; falta decidir si pasan a fondo squircle dibujado y verlo en pantalla.
+  - Quedan fuera las 35 reglas `cc-*` y los dibujos de `cc_dnd` y del editor: son del Centro de Control.
+  - Las reglas `modelbutton` solo alcanzan los menús internos de GTK (el clic derecho de un campo): la barra no tiene menús `gio`.
 - [ ] El rango del Centro de Control como variante del rango del crate. Después, su globo de cristal al activarlo.
 - [x] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas (de 99 px en adelante). Cubre todas las hojas del crate, también `sidebar_window.css` y las que van dentro del código (semáforo y filas de la barra lateral).
   - Encontró el `border-radius: 9px` circular de las filas de la barra lateral. `sidebar_window::nav_button` dibuja ahora su fondo squircle (radio de botón): la elegida en acento al 16 % (22 % con el ratón encima) con filo al 28 %, y las demás al 5,5 % con el ratón encima, como antes. La fila trae su hoja completa a `USER + 4` (texto, elegida, icono y desactivada), así que no depende de la de la app; la copia de Ajustes se borra.

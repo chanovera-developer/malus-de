@@ -7,7 +7,7 @@
 use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, ContentFit, EventControllerKey, Grid, Justification, Label,
+    Align, Box as GtkBox, ContentFit, EventControllerKey, Grid, Justification, Label,
     Orientation, PackType, Picture, Window, WindowControls, WindowHandle,
 };
 use libadwaita as adw;
@@ -450,11 +450,10 @@ pub fn show_about_this_computer() {
 
     content.append(&build_info_grid(&info));
 
-    let more_btn = Button::builder()
-        .label(t("apple_menu.about_more_info"))
-        .halign(Align::Center)
-        .css_classes(["about-computer-more"])
-        .build();
+    let (more_pill, more_btn) =
+        malus_de_ui::button::pill(t("apple_menu.about_more_info"), malus_de_ui::surface::Pill::Soft);
+    more_btn.add_css_class("about-computer-more");
+    more_pill.set_margin_top(26);
     {
         let weak = win.downgrade();
         more_btn.connect_clicked(move |_| {
@@ -464,7 +463,7 @@ pub fn show_about_this_computer() {
             }
         });
     }
-    content.append(&more_btn);
+    content.append(&more_pill);
 
     content.append(
         &Label::builder()

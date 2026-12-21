@@ -70,7 +70,6 @@ pub fn create_recording_indicator_widget() -> Button {
         let sq = 6.0;
         let sx = cx - sq / 2.0;
         let sy = cy - sq / 2.0;
-        crate::ui::system_menu::squircle_path(cr, 0.0, 0.0, 0.0);
         let _ = cr.new_path();
         cr.rectangle(sx, sy, sq, sq);
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.98);

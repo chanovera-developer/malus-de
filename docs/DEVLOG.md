@@ -4,6 +4,19 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: lo sencillo de la barra superior
+
+Sigue la fase 4 del [ADR 0022](decisiones/0022-framework-ui-malus.md) con la barra superior, sin tocar el Centro de Control.
+
+### Cambios Clave
+- **Squircle:** la barra deja su copia del trazado y usa `shape::squircle`. El indicador de grabación hacía una llamada vacía a esa copia: se quita.
+- **«Acerca de este equipo»:** «Más información…» pasa a la cápsula gris del crate (antes, rectángulo con radio CSS de 6 px).
+- **CSS:** se borra la regla `link-btn`, que no usaba nadie.
+- **Pendiente, por el compositor:** los menús de la barra no pueden pasar todavía al globo del crate. El compositor los recorta con un radio fijo (20 px, 32 en la bandeja) y no atiende al aviso `PopupArrow`, con el que el globo le dice su forma en los menús de ventana. El desenfoque y el dibujo no coincidirían.
+- **Comprobado:** compila sin avisos y pasan las 46 pruebas de la barra. Falta verlo en pantalla: la barra que corre es la instalada.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: Diálogos, Portapapeles y Notificaciones
 
 Empieza la fase 4 del [ADR 0022](decisiones/0022-framework-ui-malus.md): las apps que quedaban dejan sus copias de los componentes y usan las de `malus-de-ui`.

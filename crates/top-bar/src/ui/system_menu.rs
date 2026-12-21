@@ -609,53 +609,6 @@ fn create_menu_item(
     (btn, label)
 }
 
-pub(crate) fn squircle_path(
-    context: &gtk4::cairo::Context,
-    width: f64,
-    height: f64,
-    radius: f64,
-) {
-    let radius = radius.min(width / 2.0).min(height / 2.0).max(1.0);
-    let power = 2.0 / 4.2;
-    let quarter_turn = std::f64::consts::FRAC_PI_2;
-    const SEGMENTS: usize = 20;
-
-    context.move_to(radius, 0.0);
-    context.line_to(width - radius, 0.0);
-    for step in 1..=SEGMENTS {
-        let angle = quarter_turn * step as f64 / SEGMENTS as f64;
-        context.line_to(
-            width - radius + radius * angle.sin().powf(power),
-            radius - radius * angle.cos().powf(power),
-        );
-    }
-    context.line_to(width, height - radius);
-    for step in 1..=SEGMENTS {
-        let angle = quarter_turn * step as f64 / SEGMENTS as f64;
-        context.line_to(
-            width - radius + radius * angle.cos().powf(power),
-            height - radius + radius * angle.sin().powf(power),
-        );
-    }
-    context.line_to(radius, height);
-    for step in 1..=SEGMENTS {
-        let angle = quarter_turn * step as f64 / SEGMENTS as f64;
-        context.line_to(
-            radius - radius * angle.sin().powf(power),
-            height - radius + radius * angle.cos().powf(power),
-        );
-    }
-    context.line_to(0.0, radius);
-    for step in 1..=SEGMENTS {
-        let angle = quarter_turn * step as f64 / SEGMENTS as f64;
-        context.line_to(
-            radius - radius * angle.cos().powf(power),
-            radius - radius * angle.sin().powf(power),
-        );
-    }
-    context.close_path();
-}
-
 /// Envuelve el contenido de un botón de menú en un Overlay con un squircle Cairo del color de acento.
 pub fn attach_squircle_menu_hover(btn: &Button) {
     let Some(inner) = btn.child() else {
@@ -693,7 +646,7 @@ pub fn attach_squircle_menu_hover(btn: &Button) {
             return;
         }
         let _ = cr.save();
-        squircle_path(cr, width, height, 14.0);
+        malus_de_ui::shape::squircle(cr, 0.0, 0.0, width, height, 14.0);
         let (red, green, blue) = malus_de_common::config::load_accent_color();
         if active {
             cr.set_source_rgba(red * 0.78, green * 0.78, blue * 0.78, 0.86);
@@ -776,7 +729,7 @@ pub(crate) fn attach_tray_squircle_button(
 
         let _ = cr.save();
         cr.translate(0.5, 0.5);
-        squircle_path(cr, width - 1.0, height - 1.0, TRAY_ROW_SQUIRCLE_RADIUS);
+        malus_de_ui::shape::squircle(cr, 0.0, 0.0, width - 1.0, height - 1.0, TRAY_ROW_SQUIRCLE_RADIUS);
 
         if is_active_row {
             let (r, g, b_col) = malus_de_common::config::load_accent_color();
@@ -890,7 +843,7 @@ pub(crate) fn wrap_tray_squircle_active_card(
         let (r, g, b_col) = malus_de_common::config::load_accent_color();
         let _ = cr.save();
         cr.translate(0.5, 0.5);
-        squircle_path(cr, width - 1.0, height - 1.0, TRAY_ROW_SQUIRCLE_RADIUS);
+        malus_de_ui::shape::squircle(cr, 0.0, 0.0, width - 1.0, height - 1.0, TRAY_ROW_SQUIRCLE_RADIUS);
         cr.set_source_rgba(r, g, b_col, if dark { 0.20 } else { 0.15 });
         let _ = cr.fill_preserve();
         cr.set_source_rgba(r, g, b_col, if dark { 0.40 } else { 0.35 });
