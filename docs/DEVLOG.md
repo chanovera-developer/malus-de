@@ -4,6 +4,26 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Pantalla de arranque con Plymouth y compositor en reposo
+
+### Cambios Clave
+- **Plymouth desde el instalador:** ahora que hay entrada gráfica (greetd + `malus-greeter`), se vuelve a activar la pantalla de arranque.
+  - Nuevo `scripts/install-plymouth.sh`. Instala Plymouth y pone el tema `bgrt`, que muestra el logo del fabricante con un spinner; si no existe, usa `spinner`. En Arch añade el hook `plymouth` a mkinitcpio, antes de `encrypt`/`sd-encrypt`. Añade los parámetros del kernel (`rhgb quiet` con `grubby` en Fedora, `quiet splash` en GRUB) y regenera el initramfs. Se puede ejecutar varias veces: si ya está todo configurado, no regenera nada.
+  - `automate-install.sh` lo llama solo cuando el gestor de login es gráfico (greetd con `malus-greeter`, GDM, SDDM o LightDM), también al volver a ejecutar el instalador en un equipo ya instalado. Con arranque en TTY, tuigreet o Ly no lo instala. Para no instalarlo: `--no-plymouth`.
+  - No hace falta tocar greetd: su unidad ya espera a `plymouth-quit-wait.service`, así que el compositor no compite con Plymouth por el DRM. Con LUKS, la contraseña del disco se pide en la pantalla gráfica.
+- **El compositor deja de despertar 60 veces por segundo en reposo:** en un Celeron N5100 gastaba un 8% de CPU constante con la pantalla quieta; GNOME, casi el 0%.
+  - Causa: el compositor ya no redibujaba si no había cambios, pero el bucle DRM esperaba como máximo 16 ms y volvía a dar la vuelta entera (IPC, esquina activa, Dock, clientes y comprobaciones por monitor). Medido en reposo: 63 despertares por segundo y un 1,6% de un núcleo en un equipo rápido.
+  - Los mensajes IPC (`IpcBroadcaster::set_wake_callback` + un `ping` de calloop) y el socket de escucha de Wayland despiertan ahora el bucle por sí mismos, como ya lo hacían la entrada, los commits y los VBlank.
+  - Sin nada pendiente, el bucle espera hasta 250 ms. Mantiene los 16 ms mientras haya animaciones o esté abierto Canopy, la herramienta de captura o una grabación, y durante 500 ms tras la última entrada, commit o mensaje IPC. Así los retardos cortos que se resuelven por sondeo (esquina activa, pegado pendiente, autoocultado del Dock) no cambian.
+  - No se duerme sin límite porque algunas cosas aún se sondean sin una fuente que despierte el bucle: los resultados de Canopy en segundo plano, el relanzamiento de la pantalla de bloqueo, la salida del greeter y la recarga de la configuración.
+  - Con la sesión en otra TTY, el bucle ya no hace `sleep(30 ms)` en cada vuelta: espera al notificador de sesión.
+
+### Verificación
+- Plymouth: probado en Fedora 45 con LUKS. Arranca desde el initramfs a los 2,5 s, `plymouth-quit-wait` termina y greetd entra justo después.
+- Compositor: `cargo build --release` sin advertencias y tests en verde en `malus-de-common` (143) y `malus-de-compositor` (170). Falta medir el consumo en reposo con el compositor nuevo y en el Celeron N5100.
+
+---
+
 ## [2026-12-21] — Segunda auditoría de seguridad (fases 8–12 del ADR 0024)
 
 Revisión integral de los 22 crates de Rust, las reglas de `polkit`, los scripts de instalación/sesión y `services/crash-worker` tras el commit `64aa6dc9`, con corrección completa de los 25 hallazgos nuevos (`A3–A7`, `M4–M14`, `B6–B14`) registrados en [ADR 0024](decisiones/0024-auditoria-seguridad.md).
