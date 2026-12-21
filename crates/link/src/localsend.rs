@@ -129,13 +129,21 @@ impl LocalSendPeer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UploadState {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+}
+
 #[derive(Debug, Clone)]
 struct PendingFile {
     file_name: String,
     /// Tamaño declarado en `prepare-upload`: no se acepta ni un byte más (ADR 0024, M2).
     size: u64,
     token: String,
-    received: bool,
+    state: UploadState,
 }
 
 #[derive(Debug, Clone)]
@@ -147,6 +155,10 @@ struct IncomingSession {
 
 struct LocalSendShared {
     mode: AirDropMode,
+    /// Expiración automática de 10 minutos del modo «Todos» (ADR 0024, A7).
+    everyone_until: Option<Instant>,
+    /// Ventana breve durante un escaneo iniciado por el usuario para aceptar respuestas `/register`.
+    scan_active_until: Option<Instant>,
     alias: String,
     device_model: String,
     fingerprint: String,
@@ -165,6 +177,78 @@ struct LocalSendShared {
     trusted_fingerprints: HashSet<String>,
     last_received_files: Vec<String>,
     last_error: Option<String>,
+}
+
+impl LocalSendShared {
+    /// Devuelve el modo activo aplicando la caducidad de 10 minutos de `Everyone` (ADR 0024, A7).
+    fn effective_mode(&mut self) -> AirDropMode {
+        if self.mode == AirDropMode::Everyone {
+            if let Some(until) = self.everyone_until {
+                if Instant::now() >= until {
+                    info!("🔒 [LocalSend] Modo 'Todos' expirado automáticamente tras 10 minutos");
+                    self.mode = AirDropMode::Off;
+                    self.everyone_until = None;
+                }
+            }
+        }
+        self.mode
+    }
+
+    fn allows_register(&mut self) -> bool {
+        if self.effective_mode() != AirDropMode::Off {
+            return true;
+        }
+        self.scan_active_until
+            .is_some_and(|until| Instant::now() < until)
+    }
+}
+
+/// Tope de conexiones HTTP simultáneas en el servidor LocalSend (ADR 0024, M7).
+const MAX_CONCURRENT_HTTP: usize = 16;
+/// Tope de respuestas salientes simultáneas a anuncios UDP multicast (ADR 0024, M7).
+const MAX_CONCURRENT_MCAST_REPLIES: usize = 8;
+/// Máximo de pares almacenados en memoria para evitar agotamiento por UDP spoofing (ADR 0024, M7).
+const MAX_PEERS: usize = 256;
+/// Tiempo máximo permitido para recibir las cabeceras HTTP completas (anti-Slowloris).
+const MAX_HEADER_DURATION: Duration = Duration::from_secs(10);
+/// Máximo de líneas vacías seguidas en transfer-encoding chunked.
+const MAX_EMPTY_CHUNK_LINES: usize = 8;
+
+static ACTIVE_HTTP_CONNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ACTIVE_MCAST_REPLIES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+struct SlotGuard {
+    counter: &'static std::sync::atomic::AtomicUsize,
+}
+
+impl SlotGuard {
+    fn try_acquire(
+        counter: &'static std::sync::atomic::AtomicUsize,
+        limit: usize,
+    ) -> Option<Self> {
+        let mut cur = counter.load(Ordering::Relaxed);
+        loop {
+            if cur >= limit {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self { counter }),
+                Err(next) => cur = next,
+            }
+        }
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 pub struct LocalSendEngine {
@@ -204,7 +288,9 @@ impl LocalSendEngine {
         };
 
         let shared = Arc::new(Mutex::new(LocalSendShared {
-            mode: AirDropMode::Everyone,
+            mode: AirDropMode::Off,
+            everyone_until: None,
+            scan_active_until: None,
             alias,
             device_model: "Malus DE".to_string(),
             fingerprint: fingerprint.clone(),
@@ -268,8 +354,8 @@ impl LocalSendEngine {
                     prune_stale_state(&shared_ann);
                     if tick % 6 == 0 {
                         let visible = {
-                            let st = shared_ann.lock().unwrap();
-                            st.mode != AirDropMode::Off
+                            let mut st = shared_ann.lock().unwrap();
+                            st.effective_mode() != AirDropMode::Off
                         };
                         if visible {
                             send_multicast_announcement(&shared_ann, true, false);
@@ -283,13 +369,18 @@ impl LocalSendEngine {
     }
 
     pub fn mode(&self) -> AirDropMode {
-        self.shared.lock().unwrap().mode
+        self.shared.lock().unwrap().effective_mode()
     }
 
     pub fn set_mode(&self, mode: AirDropMode) {
         {
             let mut st = self.shared.lock().unwrap();
             st.mode = mode;
+            st.everyone_until = if mode == AirDropMode::Everyone {
+                Some(Instant::now() + Duration::from_secs(crate::airdrop::EVERYONE_DURATION_SECS))
+            } else {
+                None
+            };
             st.last_error = None;
         }
         if mode != AirDropMode::Off {
@@ -331,8 +422,13 @@ impl LocalSendEngine {
     /// Envía un anuncio multicast de descubrimiento (incluso si estamos en modo Off,
     /// para descubrir otros equipos que sí están visibles) y espera brevemente respuestas.
     pub fn scan_peers(&self, wait_seconds: u32) -> Vec<LocalSendPeer> {
+        let clamped = wait_seconds.clamp(1, 5);
+        {
+            let mut st = self.shared.lock().unwrap();
+            st.scan_active_until = Some(Instant::now() + Duration::from_secs(clamped as u64 + 6));
+        }
         send_multicast_announcement(&self.shared, true, true);
-        let wait_ms = (wait_seconds.clamp(1, 5) as u64) * 450;
+        let wait_ms = (clamped as u64) * 450;
         let step = 150;
         let mut waited = 0;
         while waited < wait_ms && self.running.load(Ordering::SeqCst) {
@@ -357,6 +453,21 @@ impl LocalSendEngine {
         }
 
         let peer = self.resolve_target_peer(target_id)?;
+        // Un contacto ya confiable nunca puede degradarse a HTTP en claro (ADR 0024, M7).
+        if !peer.protocol.eq_ignore_ascii_case("https")
+            && self
+                .shared
+                .lock()
+                .unwrap()
+                .trusted_fingerprints
+                .contains(&peer.fingerprint)
+        {
+            warn!(
+                "🔒 [LocalSend] Envío abortado: el contacto '{}' no anuncia HTTPS",
+                peer.alias
+            );
+            return Err(t("link.localsend_err_identity").to_string());
+        }
         let our_info = build_our_announcement(&self.shared, false);
         let auth = PeerAuth::for_peer(&self.shared, &peer);
 
@@ -494,6 +605,21 @@ impl LocalSendEngine {
             return Err(t("link.err_empty_url").to_string());
         }
         let peer = self.resolve_target_peer(target_id)?;
+        // Un contacto ya confiable nunca puede degradarse a HTTP en claro (ADR 0024, M7).
+        if !peer.protocol.eq_ignore_ascii_case("https")
+            && self
+                .shared
+                .lock()
+                .unwrap()
+                .trusted_fingerprints
+                .contains(&peer.fingerprint)
+        {
+            warn!(
+                "🔒 [LocalSend] Envío abortado: el contacto '{}' no anuncia HTTPS",
+                peer.alias
+            );
+            return Err(t("link.localsend_err_identity").to_string());
+        }
         let our_info = build_our_announcement(&self.shared, false);
         let auth = PeerAuth::for_peer(&self.shared, &peer);
 
@@ -862,6 +988,14 @@ fn handle_discovered_announcement(
         } else {
             "https"
         };
+        // Los contactos confiables requieren HTTPS siempre, incluso tras expirar `PEER_TTL_SECS` (M7).
+        if st.trusted_fingerprints.contains(&dto.fingerprint) && incoming_protocol != "https" {
+            warn!(
+                "🔒 [LocalSend] Ignorando anuncio HTTP para contacto confiable '{}'",
+                dto.alias
+            );
+            return;
+        }
         if let Some(existing) = st.peers.get(&peer_id) {
             if existing.protocol == "https" {
                 if incoming_protocol != "https" {
@@ -881,6 +1015,13 @@ fn handle_discovered_announcement(
             }
         }
         let is_new = !st.peers.contains_key(&peer_id);
+        if is_new && st.peers.len() >= MAX_PEERS {
+            let peer_ttl = Duration::from_secs(PEER_TTL_SECS);
+            st.peers.retain(|_, p| p.last_seen.elapsed() < peer_ttl);
+            if st.peers.len() >= MAX_PEERS {
+                return;
+            }
+        }
         let peer = LocalSendPeer {
             id: peer_id.clone(),
             fingerprint: dto.fingerprint.clone(),
@@ -899,7 +1040,7 @@ fn handle_discovered_announcement(
             );
         }
         st.peers.insert(peer_id, peer);
-        let respond = dto.announce && st.mode != AirDropMode::Off;
+        let respond = dto.announce && st.effective_mode() != AirDropMode::Off;
         let info_dto = AnnouncementDto {
             alias: st.alias.clone(),
             version: LOCALSEND_PROTOCOL_VERSION.to_string(),
@@ -918,12 +1059,17 @@ fn handle_discovered_announcement(
         return;
     }
 
+    let Some(mcast_slot) = SlotGuard::try_acquire(&ACTIVE_MCAST_REPLIES, MAX_CONCURRENT_MCAST_REPLIES) else {
+        return;
+    };
+
     // Responder por HTTP/HTTPS /api/localsend/v2/register + respaldo UDP multicast (spec v2.1 §3.1)
     let peer_port = dto.port;
     let auth = PeerAuth::for_fingerprint(shared, &dto.protocol, &dto.fingerprint);
     let peer_proto = dto.protocol;
     let shared_fallback = Arc::clone(shared);
     std::thread::spawn(move || {
+        let _guard = mcast_slot;
         if let Ok(payload) = serde_json::to_vec(&our_info) {
             let res = http_post_json(
                 src_ip,
@@ -990,6 +1136,7 @@ fn build_our_announcement(shared: &Arc<Mutex<LocalSendShared>>, announce: bool) 
 
 fn prune_stale_state(shared: &Arc<Mutex<LocalSendShared>>) {
     let mut st = shared.lock().unwrap();
+    let _ = st.effective_mode();
     let peer_ttl = Duration::from_secs(PEER_TTL_SECS);
     st.peers.retain(|_, p| p.last_seen.elapsed() < peer_ttl);
     let sess_ttl = Duration::from_secs(SESSION_TTL_SECS);
@@ -1009,8 +1156,17 @@ fn run_http_server(
     while running.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, peer_addr)) => {
+                let Some(slot) = SlotGuard::try_acquire(&ACTIVE_HTTP_CONNS, MAX_CONCURRENT_HTTP)
+                else {
+                    warn!(
+                        "🔒 [LocalSend] Límite de {} conexiones concurrentes alcanzado; descartando {}",
+                        MAX_CONCURRENT_HTTP, peer_addr
+                    );
+                    continue;
+                };
                 let shared_conn = Arc::clone(&shared);
                 std::thread::spawn(move || {
+                    let _guard = slot;
                     let cert_paths = {
                         let st = shared_conn.lock().unwrap();
                         st.cert_path.clone().zip(st.key_path.clone())
@@ -1103,9 +1259,20 @@ fn handle_http_connection(
         None => (target, String::new()),
     };
 
+    let header_deadline = Instant::now() + MAX_HEADER_DURATION;
     let mut headers: HashMap<String, String> = HashMap::new();
     let mut header_count = 0usize;
     loop {
+        if Instant::now() > header_deadline {
+            let _ = write_http_response(
+                reader.get_mut(),
+                408,
+                "Request Timeout",
+                "text/plain",
+                b"Header timeout",
+            );
+            return;
+        }
         let line = match read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES) {
             Ok(Some(line)) => line,
             Ok(None) => break,
@@ -1150,13 +1317,21 @@ fn handle_http_connection(
 
     match (method.as_str(), path.as_str()) {
         // Con la recepción apagada el equipo no se da a conocer (ADR 0024, B2).
-        ("GET", "/api/localsend/v2/info") if shared.lock().unwrap().mode == AirDropMode::Off => {
+        ("GET", "/api/localsend/v2/info")
+            if shared.lock().unwrap().effective_mode() == AirDropMode::Off =>
+        {
             let _ = write_http_response(reader.get_mut(), 403, "Forbidden", "text/plain", b"");
         }
         ("GET", "/api/localsend/v2/info") => {
             let dto = build_info_response(shared);
             let body = serde_json::to_vec(&dto).unwrap_or_default();
             let _ = write_http_response(reader.get_mut(), 200, "OK", "application/json", &body);
+        }
+        // Con recepción apagada fuera de un escaneo activo, /register tampoco revela identidad (B10).
+        ("POST", "/api/localsend/v2/register")
+            if !shared.lock().unwrap().allows_register() =>
+        {
+            let _ = write_http_response(reader.get_mut(), 403, "Forbidden", "text/plain", b"");
         }
         ("POST", "/api/localsend/v2/register") => {
             let body = read_small_body(&mut reader, content_length, is_chunked, 256 * 1024);
@@ -1205,28 +1380,6 @@ fn build_info_response(shared: &Arc<Mutex<LocalSendShared>>) -> InfoResponseDto 
     }
 }
 
-/// Comprueba que quien dice tener la huella `info.fingerprint` la tiene de verdad, cuando no
-/// presentó certificado de cliente (apps LocalSend): se conecta de vuelta a la IP de origen,
-/// en el puerto que anuncia, y exige que su certificado tenga esa huella. Por HTTP no hay
-/// certificado, así que no se puede comprobar.
-fn verify_sender_by_callback(
-    shared: &Arc<Mutex<LocalSendShared>>,
-    peer_ip: IpAddr,
-    info: &AnnouncementDto,
-) -> bool {
-    if !info.protocol.eq_ignore_ascii_case("https") || info.fingerprint.is_empty() {
-        return false;
-    }
-    let auth = PeerAuth::for_fingerprint(shared, "https", &info.fingerprint);
-    match connect_peer_stream(peer_ip, info.port, "https", &auth) {
-        Ok(LinkStream::Tls(tls)) => {
-            let _ = tls.close(gio::Cancellable::NONE);
-            true
-        }
-        _ => false,
-    }
-}
-
 fn handle_prepare_upload(
     stream: &mut LinkStream,
     shared: &Arc<Mutex<LocalSendShared>>,
@@ -1251,8 +1404,9 @@ fn handle_prepare_upload(
     }
 
     let (mode, is_contact) = {
-        let st = shared.lock().unwrap();
-        (st.mode, st.trusted_fingerprints.contains(&req.info.fingerprint))
+        let mut st = shared.lock().unwrap();
+        let m = st.effective_mode();
+        (m, st.trusted_fingerprints.contains(&req.info.fingerprint))
     };
     let reject_contacts_only = |stream: &mut LinkStream, why: &str| {
         info!(
@@ -1267,7 +1421,9 @@ fn handle_prepare_upload(
             b"Trusted contacts only",
         );
     };
-    let mut sender_authenticated = client_fp.is_some();
+    // Solo el certificado de cliente TLS en la conexión entrante prueba posesión real de la
+    // clave privada del contacto; un callback TLS sin reto es eludible por retransmisión TCP (A6).
+    let sender_authenticated = client_fp.is_some();
     match mode {
         AirDropMode::Off => {
             let _ = write_http_response(stream, 403, "Forbidden", "text/plain", b"Receiving off");
@@ -1278,14 +1434,6 @@ fn handle_prepare_upload(
                 reject_contacts_only(stream, "no es un contacto");
                 return;
             }
-            // La huella es de un contacto: falta comprobar que el emisor es su dueño.
-            let verified =
-                sender_authenticated || verify_sender_by_callback(shared, peer_ip, &req.info);
-            if !verified {
-                reject_contacts_only(stream, "identidad sin comprobar");
-                return;
-            }
-            sender_authenticated = true;
         }
         AirDropMode::Everyone => {}
     }
@@ -1324,8 +1472,9 @@ fn handle_prepare_upload(
         return;
     }
 
-    // En «Todos» se pregunta, salvo a un contacto que demostró serlo con su certificado.
-    let needs_prompt = mode == AirDropMode::Everyone && !(is_contact && sender_authenticated);
+    // Solo se acepta sin preguntar a un contacto autenticado con certificado de cliente TLS (A6).
+    // Cualquier otra oferta (incluida app LocalSend sin cert de cliente) pide confirmación explícita.
+    let needs_prompt = !(is_contact && sender_authenticated);
     if needs_prompt && !ask_to_accept(shared, &req) {
         info!(
             "🔒 [LocalSend] Transferencia de '{}' ({}) rechazada o sin respuesta",
@@ -1356,7 +1505,7 @@ fn handle_prepare_upload(
                 file_name: fdto.file_name.clone(),
                 size: fdto.size,
                 token: tok,
-                received: false,
+                state: UploadState::Pending,
             },
         );
     }
@@ -1493,6 +1642,43 @@ impl<W: Write> Write for LimitedWriter<'_, W> {
     }
 }
 
+/// Comprueba que ningún componente intermedio dentro de `downloads_dir` sea un enlace simbólico
+/// y que el directorio padre real permanezca dentro de `downloads_dir` (ADR 0024, M7).
+fn ensure_safe_destination_parent(downloads_dir: &Path, rel_path: &Path) -> io::Result<()> {
+    let canonical_base = fs::canonicalize(downloads_dir)?;
+    let mut cur = downloads_dir.to_path_buf();
+    if let Some(parent) = rel_path.parent() {
+        for comp in parent.components() {
+            let std::path::Component::Normal(seg) = comp else {
+                continue;
+            };
+            cur.push(seg);
+            match fs::symlink_metadata(&cur) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() || !meta.is_dir() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "subcarpeta destino es un enlace simbólico",
+                        ));
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    fs::create_dir(&cur)?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    let canonical_parent = fs::canonicalize(&cur)?;
+    if !canonical_parent.starts_with(&canonical_base) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "destino fuera de la carpeta de Descargas",
+        ));
+    }
+    Ok(())
+}
+
 fn handle_upload_stream(
     reader: &mut BufReader<LinkStream>,
     shared: &Arc<Mutex<LocalSendShared>>,
@@ -1515,9 +1701,12 @@ fn handle_upload_stream(
         return;
     };
 
+    // Transición atómica Pending -> InProgress bajo el mutex para impedir reenvío infinito (M6).
     let (downloads_dir, raw_file_name, sender_alias, declared_size) = {
-        let st = shared.lock().unwrap();
-        let Some(sess) = st.sessions.get(session_id) else {
+        let mut st = shared.lock().unwrap();
+        let downloads_dir = st.downloads_dir.clone();
+        let Some(sess) = st.sessions.get_mut(session_id) else {
+            drop(st);
             let _ = write_http_response(
                 reader.get_mut(),
                 403,
@@ -1527,7 +1716,9 @@ fn handle_upload_stream(
             );
             return;
         };
-        let Some(pf) = sess.files.get(file_id) else {
+        let sender_alias = sess.sender_alias.clone();
+        let Some(pf) = sess.files.get_mut(file_id) else {
+            drop(st);
             let _ = write_http_response(
                 reader.get_mut(),
                 403,
@@ -1538,6 +1729,7 @@ fn handle_upload_stream(
             return;
         };
         if pf.token != *token {
+            drop(st);
             let _ = write_http_response(
                 reader.get_mut(),
                 403,
@@ -1547,29 +1739,91 @@ fn handle_upload_stream(
             );
             return;
         }
-        (
-            st.downloads_dir.clone(),
-            pf.file_name.clone(),
-            sess.sender_alias.clone(),
-            pf.size,
-        )
+        if pf.state != UploadState::Pending {
+            drop(st);
+            let _ = write_http_response(
+                reader.get_mut(),
+                409,
+                "Conflict",
+                "text/plain",
+                b"File already uploaded or in progress",
+            );
+            return;
+        }
+        pf.state = UploadState::InProgress;
+        (downloads_dir, pf.file_name.clone(), sender_alias, pf.size)
+    };
+
+    let mark_file_state = |shared: &Arc<Mutex<LocalSendShared>>, new_state: UploadState| {
+        let mut st = shared.lock().unwrap();
+        if let Some(sess) = st.sessions.get_mut(session_id) {
+            if let Some(pf) = sess.files.get_mut(file_id) {
+                pf.state = new_state;
+            }
+            if sess
+                .files
+                .values()
+                .all(|f| matches!(f.state, UploadState::Completed | UploadState::Failed))
+            {
+                st.sessions.remove(session_id);
+            }
+        }
     };
 
     // Sin longitud ni `chunked` no se sabría cuándo parar (ADR 0024, M2).
     if !is_chunked && content_length.is_none() {
-        let _ = write_http_response(reader.get_mut(), 411, "Length Required", "text/plain", b"Length required");
+        mark_file_state(shared, UploadState::Failed);
+        let _ = write_http_response(
+            reader.get_mut(),
+            411,
+            "Length Required",
+            "text/plain",
+            b"Length required",
+        );
         return;
     }
     if content_length.is_some_and(|len| len != declared_size) {
-        let _ = write_http_response(reader.get_mut(), 413, "Payload Too Large", "text/plain", b"Size mismatch");
+        mark_file_state(shared, UploadState::Failed);
+        let _ = write_http_response(
+            reader.get_mut(),
+            413,
+            "Payload Too Large",
+            "text/plain",
+            b"Size mismatch",
+        );
         return;
+    }
+    if let (Some(needed), Some(free)) = (
+        declared_size.checked_add(FREE_SPACE_MARGIN_BYTES),
+        free_space_bytes(&downloads_dir),
+    ) {
+        if needed > free {
+            mark_file_state(shared, UploadState::Failed);
+            let _ = write_http_response(
+                reader.get_mut(),
+                413,
+                "Payload Too Large",
+                "text/plain",
+                b"Not enough space",
+            );
+            return;
+        }
     }
 
     let rel_path = sanitize_relative_filename(&raw_file_name, file_id);
-    let final_path = unique_destination_path(&downloads_dir, &rel_path);
-    if let Some(parent) = final_path.parent() {
-        let _ = fs::create_dir_all(parent);
+    if let Err(err) = ensure_safe_destination_parent(&downloads_dir, &rel_path) {
+        mark_file_state(shared, UploadState::Failed);
+        warn!("🔒 [LocalSend] Ruta destino rechazada ({}): {}", raw_file_name, err);
+        let _ = write_http_response(
+            reader.get_mut(),
+            403,
+            "Forbidden",
+            "text/plain",
+            b"Unsafe destination path",
+        );
+        return;
     }
+    let final_path = unique_destination_path(&downloads_dir, &rel_path);
     let tmp_path = downloads_dir.join(format!(".localsend-{}.part", random_hex(16)));
 
     let write_res = (|| -> io::Result<u64> {
@@ -1577,7 +1831,10 @@ fn handle_upload_stream(
             .write(true)
             .create_new(true)
             .open(&tmp_path)?;
-        let mut limited = LimitedWriter { inner: &mut out_file, remaining: declared_size };
+        let mut limited = LimitedWriter {
+            inner: &mut out_file,
+            remaining: declared_size,
+        };
         let written = if is_chunked {
             copy_chunked_body(reader, &mut limited)?
         } else {
@@ -1597,6 +1854,7 @@ fn handle_upload_stream(
         Ok(bytes) => {
             if let Err(err) = fs::rename(&tmp_path, &final_path) {
                 let _ = fs::remove_file(&tmp_path);
+                mark_file_state(shared, UploadState::Failed);
                 warn!("⚠️ [LocalSend] Error guardando archivo final: {}", err);
                 let _ = write_http_response(
                     reader.get_mut(),
@@ -1613,16 +1871,9 @@ fn handle_upload_stream(
                 .unwrap_or(&raw_file_name)
                 .to_string();
 
+            mark_file_state(shared, UploadState::Completed);
             {
                 let mut st = shared.lock().unwrap();
-                if let Some(sess) = st.sessions.get_mut(session_id) {
-                    if let Some(pf) = sess.files.get_mut(file_id) {
-                        pf.received = true;
-                    }
-                    if sess.files.values().all(|f| f.received) {
-                        st.sessions.remove(session_id);
-                    }
-                }
                 st.last_received_files.insert(0, display_name.clone());
                 st.last_received_files.truncate(12);
             }
@@ -1645,6 +1896,7 @@ fn handle_upload_stream(
         }
         Err(err) => {
             let _ = fs::remove_file(&tmp_path);
+            mark_file_state(shared, UploadState::Failed);
             warn!("⚠️ [LocalSend] Fallo recibiendo archivo: {}", err);
             let _ = write_http_response(
                 reader.get_mut(),
@@ -1811,10 +2063,24 @@ fn read_small_body<R: BufRead>(
             out.clear();
         }
     } else if let Some(len) = content_length {
-        let to_read = (len as usize).min(max_bytes);
-        out.resize(to_read, 0);
-        if reader.read_exact(&mut out).is_err() {
-            out.clear();
+        if len > max_bytes as u64 {
+            return out;
+        }
+        // Lectura incremental por bloques de 8 KiB sin preasignar `content_length` (ADR 0024, M7).
+        let mut remaining = len as usize;
+        let mut buf = [0u8; 8 * 1024];
+        while remaining > 0 {
+            let want = remaining.min(buf.len());
+            match reader.read(&mut buf[..want]) {
+                Ok(0) | Err(_) => {
+                    out.clear();
+                    return out;
+                }
+                Ok(n) => {
+                    out.extend_from_slice(&buf[..n]);
+                    remaining -= n;
+                }
+            }
         }
     } else {
         let mut limited = reader.take(max_bytes as u64);
@@ -1846,11 +2112,20 @@ fn copy_exact_body<R: Read, W: Write>(reader: &mut R, writer: &mut W, len: u64) 
 fn copy_chunked_body<R: BufRead, W: Write>(reader: &mut R, writer: &mut W) -> io::Result<u64> {
     let mut total = 0u64;
     let mut buf = vec![0u8; 64 * 1024];
+    let mut empty_lines = 0usize;
     while let Some(size_line) = read_line_limited(reader, MAX_HTTP_LINE_BYTES)? {
         let hex = size_line.trim().split(';').next().unwrap_or("").trim();
         if hex.is_empty() {
+            empty_lines += 1;
+            if empty_lines > MAX_EMPTY_CHUNK_LINES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Demasiadas líneas vacías en cuerpo chunked",
+                ));
+            }
             continue;
         }
+        empty_lines = 0;
         let chunk_len = usize::from_str_radix(hex, 16)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Tamaño de chunk inválido"))?;
         if chunk_len == 0 {
@@ -1884,11 +2159,20 @@ fn copy_chunked_body_limited<R: BufRead>(
 ) -> io::Result<()> {
     let mut written = 0usize;
     let mut buf = [0u8; 8 * 1024];
+    let mut empty_lines = 0usize;
     while let Some(size_line) = read_line_limited(reader, MAX_HTTP_LINE_BYTES)? {
         let hex = size_line.trim().split(';').next().unwrap_or("").trim();
         if hex.is_empty() {
+            empty_lines += 1;
+            if empty_lines > MAX_EMPTY_CHUNK_LINES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Demasiadas líneas vacías en cuerpo chunked",
+                ));
+            }
             continue;
         }
+        empty_lines = 0;
         let chunk_len = usize::from_str_radix(hex, 16)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Tamaño de chunk inválido"))?;
         if chunk_len == 0 {
@@ -1932,8 +2216,19 @@ fn resolve_link_data_dir() -> PathBuf {
             return PathBuf::from(xdg).join("malus-de/link");
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".local/share/malus-de/link")
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home).join(".local/share/malus-de/link");
+        }
+    }
+    // Nunca exponer identidad TLS (`key.pem`) en `/tmp` compartido (ADR 0024, B9).
+    static PRIVATE_LINK_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PRIVATE_LINK_DIR
+        .get_or_init(|| {
+            malus_de_common::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_link_data")
+                .unwrap_or_else(|_| PathBuf::from("/nonexistent-malus-link"))
+        })
+        .clone()
 }
 
 fn ensure_tls_identity(data_dir: &Path) -> (String, Option<PathBuf>, Option<PathBuf>, String) {
@@ -2281,6 +2576,8 @@ mod tests {
 
         let shared = Arc::new(Mutex::new(LocalSendShared {
             mode: AirDropMode::Everyone,
+            everyone_until: None,
+            scan_active_until: None,
             alias: "Receptor Malus".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "RECVFP1234567890".to_string(),
@@ -2307,6 +2604,8 @@ mod tests {
         // Simular emisor con el receptor registrado en `peers`
         let sender_shared = Arc::new(Mutex::new(LocalSendShared {
             mode: AirDropMode::Everyone,
+            everyone_until: None,
+            scan_active_until: None,
             alias: "Emisor Malus".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "SENDFP0987654321".to_string(),
@@ -2371,6 +2670,8 @@ mod tests {
 
         let shared = Arc::new(Mutex::new(LocalSendShared {
             mode: AirDropMode::Everyone,
+            everyone_until: None,
+            scan_active_until: None,
             alias: "Receptor Malus".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "RECVFP1234567890".to_string(),
@@ -2398,6 +2699,8 @@ mod tests {
         // Simular emisor con el receptor registrado en `peers`
         let sender_shared = Arc::new(Mutex::new(LocalSendShared {
             mode: AirDropMode::Everyone,
+            everyone_until: None,
+            scan_active_until: None,
             alias: "Emisor Malus".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "SENDFP0987654321".to_string(),
@@ -2467,6 +2770,8 @@ mod tests {
 
         let shared = Arc::new(Mutex::new(LocalSendShared {
             mode: AirDropMode::Everyone,
+            everyone_until: None,
+            scan_active_until: None,
             alias: "Receptor TLS".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: fp.clone(),
@@ -2493,6 +2798,8 @@ mod tests {
         let peer_id = format!("{}{}", LOCALSEND_PEER_PREFIX, fp);
         let sender_shared = Arc::new(Mutex::new(LocalSendShared {
             mode: AirDropMode::Everyone,
+            everyone_until: None,
+            scan_active_until: None,
             alias: "Emisor TLS".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "SENDTLSFP1234567890".to_string(),
@@ -2571,6 +2878,8 @@ mod tests {
     ) -> Arc<Mutex<LocalSendShared>> {
         Arc::new(Mutex::new(LocalSendShared {
             mode,
+            everyone_until: None,
+            scan_active_until: None,
             alias: alias.to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: fingerprint.to_string(),
@@ -2738,18 +3047,16 @@ mod tests {
             &tmp.join("dl"),
             &[contact_id.fp.as_str()],
         );
+        // Si se pregunta al usuario, en esta prueba se rechaza: solo el cert de cliente entra solo.
+        recv.lock().unwrap().ask_user = |_, _, _, _, _| false;
         let (port, handle) = spawn_receiver(&recv, &running);
 
-        // El contacto, con su propio certificado de cliente: aceptado.
+        // El contacto, con su propio certificado de cliente: aceptado sin preguntar.
         assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, 1, Some(&contact_id)), 200);
         // Otro equipo con su certificado anuncia la huella del contacto: rechazado.
         assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, 1, Some(&stranger_id)), 403);
-        // Sin certificado de cliente (como una app LocalSend) y sin nada que responda en el
-        // puerto anunciado con el certificado del contacto: rechazado.
-        let closed = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let closed_port = closed.local_addr().unwrap().port();
-        drop(closed);
-        assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, closed_port, None), 403);
+        // Sin certificado de cliente: no puede entrar sin confirmación explícita (A6).
+        assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, 1, None), 403);
         // Un desconocido con su propio certificado: no es un contacto.
         assert_eq!(prepare_upload_status(port, &recv_id.fp, &stranger_id.fp, 1, Some(&stranger_id)), 403);
 
@@ -2759,8 +3066,8 @@ mod tests {
     }
 
     #[test]
-    fn contacts_only_verifies_localsend_sender_by_calling_back() {
-        let tmp = scratch("callback");
+    fn contacts_only_blocks_tcp_relay_without_client_cert_and_prompts_user() {
+        let tmp = scratch("relay-blocked");
         let recv_id = make_identity(&tmp.join("recv"));
         let contact_id = make_identity(&tmp.join("contact"));
         let running = Arc::new(AtomicBool::new(true));
@@ -2773,11 +3080,16 @@ mod tests {
             &tmp.join("dl"),
             &[contact_id.fp.as_str()],
         );
+        recv.lock().unwrap().ask_user = |_, _, _, _, _| false;
         let (port, recv_handle) = spawn_receiver(&recv, &running);
-        // El contacto tiene su servidor en marcha: la vuelta encuentra su certificado.
+        // Aunque el contacto tenga su servidor HTTPS real en marcha (simulando retransmisión TCP),
+        // sin certificado de cliente en la conexión entrante debe pedir confirmación al usuario (A6).
         let contact = engine_state(AirDropMode::Everyone, "Contacto", &contact_id.fp, 0, Some(&contact_id), &tmp, &[]);
         let (contact_port, contact_handle) = spawn_receiver(&contact, &running);
 
+        assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, contact_port, None), 403);
+        // Si el usuario acepta explícitamente en el aviso, sí se permite.
+        recv.lock().unwrap().ask_user = |_, _, _, _, _| true;
         assert_eq!(prepare_upload_status(port, &recv_id.fp, &contact_id.fp, contact_port, None), 200);
 
         running.store(false, Ordering::SeqCst);
@@ -3041,11 +3353,148 @@ mod tests {
         too_many_hdrs.push_str("\r\n");
         assert_eq!(send_raw(&too_many_hdrs), 431);
 
-        // Con la recepción apagada, /info no responde con el nombre del equipo (ADR 0024, B2).
+        // Con la recepción apagada, /info y /register no responden con el nombre del equipo (B2, B10).
         let info = "GET /api/localsend/v2/info HTTP/1.1\r\n\r\n";
+        let reg = "POST /api/localsend/v2/register HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}";
         assert_eq!(send_raw(info), 200);
+        assert_eq!(send_raw(reg), 200);
         recv.lock().unwrap().mode = AirDropMode::Off;
         assert_eq!(send_raw(info), 403);
+        assert_eq!(send_raw(reg), 403);
+
+        // Con una ventana de escaneo iniciada por el usuario, /register sí responde.
+        recv.lock().unwrap().scan_active_until = Some(Instant::now() + Duration::from_secs(5));
+        assert_eq!(send_raw(reg), 200);
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn phase9_upload_reuse_symlinks_chunked_and_expiry_are_enforced() {
+        let tmp = scratch("phase9");
+        let dl = tmp.join("dl");
+        let outside = tmp.join("outside");
+        fs::create_dir_all(&dl).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        // Enlace simbólico dentro de Descargas apuntando fuera (M7)
+        std::os::unix::fs::symlink(&outside, dl.join("escape")).unwrap();
+        assert!(ensure_safe_destination_parent(&dl, Path::new("escape/evil.txt")).is_err());
+        assert!(ensure_safe_destination_parent(&dl, Path::new("sub/ok.txt")).is_ok());
+
+        // Bucle infinito de líneas vacías en chunked rechazado (M7)
+        let empty_spam = b"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n";
+        let mut cursor = BufReader::new(&empty_spam[..]);
+        let mut out = Vec::new();
+        assert!(copy_chunked_body_limited(&mut cursor, &mut out, 1024).is_err());
+
+        // Modo Everyone caducado vuelve automáticamente a Off (A7)
+        let recv = engine_state(
+            AirDropMode::Everyone,
+            "Receptor",
+            "RECVFP_P9",
+            0,
+            None,
+            &dl,
+            &["TRUSTED_FP"],
+        );
+        recv.lock().unwrap().everyone_until = Some(Instant::now() - Duration::from_secs(1));
+        assert_eq!(recv.lock().unwrap().effective_mode(), AirDropMode::Off);
+
+        // Degradación HTTP de contacto confiable ignorada aunque no esté en peers (M7)
+        let http_downgrade = AnnouncementDto {
+            alias: "Contacto".to_string(),
+            version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+            device_model: None,
+            device_type: None,
+            fingerprint: "TRUSTED_FP".to_string(),
+            port: 53317,
+            protocol: "http".to_string(),
+            download: false,
+            announce: false,
+        };
+        handle_discovered_announcement(
+            &recv,
+            http_downgrade,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            false,
+        );
+        assert!(recv.lock().unwrap().peers.is_empty());
+
+        // Reenvío del mismo fileId/token en una sesión de 2 archivos recibe 409 Conflict (M6)
+        recv.lock().unwrap().mode = AirDropMode::Everyone;
+        recv.lock().unwrap().everyone_until = None;
+        let running = Arc::new(AtomicBool::new(true));
+        let (port, handle) = spawn_receiver(&recv, &running);
+        let mut files = HashMap::new();
+        files.insert(
+            "f1".to_string(),
+            FileDto {
+                id: "f1".to_string(),
+                file_name: "uno.txt".to_string(),
+                size: 4,
+                file_type: "text/plain".to_string(),
+                sha256: None,
+                preview: None,
+            },
+        );
+        files.insert(
+            "f2".to_string(),
+            FileDto {
+                id: "f2".to_string(),
+                file_name: "dos.txt".to_string(),
+                size: 4,
+                file_type: "text/plain".to_string(),
+                sha256: None,
+                preview: None,
+            },
+        );
+        let prep = PrepareUploadRequest {
+            info: AnnouncementDto {
+                alias: "Emisor".to_string(),
+                version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+                device_model: None,
+                device_type: None,
+                fingerprint: "SENDER_P9".to_string(),
+                port: 53317,
+                protocol: "http".to_string(),
+                download: false,
+                announce: false,
+            },
+            files,
+        };
+        let (st_prep, body_prep) = http_post_json(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port,
+            "http",
+            &PeerAuth {
+                expected_fingerprint: None,
+                client_identity: None,
+            },
+            "/api/localsend/v2/prepare-upload",
+            &serde_json::to_vec(&prep).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(st_prep, 200);
+        let parsed: PrepareUploadResponse = serde_json::from_slice(&body_prep).unwrap();
+        let tok1 = parsed.files.get("f1").unwrap();
+        let upload_path = format!(
+            "/api/localsend/v2/upload?sessionId={}&fileId=f1&token={}",
+            parsed.session_id, tok1
+        );
+
+        let do_upload = || -> u16 {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let req = format!(
+                "POST {upload_path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\n\r\nhola"
+            );
+            s.write_all(req.as_bytes()).unwrap();
+            s.flush().unwrap();
+            read_http_response(LinkStream::Plain(s)).unwrap().0
+        };
+        assert_eq!(do_upload(), 200);
+        assert_eq!(do_upload(), 409);
 
         running.store(false, Ordering::SeqCst);
         let _ = handle.join();

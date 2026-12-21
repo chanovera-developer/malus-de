@@ -1,9 +1,8 @@
 use anyhow::Result;
 use malus_de_common::i18n::{t, tf};
-use malus_de_common::ipc::{ipc_socket_path, IpcMessage};
+use malus_de_common::ipc::{connect_ipc_socket, IpcMessage};
 use malus_de_common::logging::init_logging;
 use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -340,7 +339,7 @@ fn main() -> Result<()> {
     info!("Iniciando Malus Link Daemon (LocalSend v2.1 Wi-Fi/LAN + AirDrop AWDL opcional)...");
 
     std::thread::spawn(|| loop {
-        if let Ok(stream) = UnixStream::connect(ipc_socket_path()) {
+        if let Ok(stream) = connect_ipc_socket() {
             let reader = BufReader::new(stream);
             for line in reader.lines().map_while(Result::ok) {
                 if let Ok(IpcMessage::LanguageChanged { .. }) =

@@ -1027,6 +1027,7 @@ pub fn notify_airdrop(summary: &str, body: &str) {
             .args([
                 "--app-name=Malus Link",
                 "--icon=network-wireless-hotspot-symbolic",
+                "--",
                 &summary,
                 &body,
             ])
@@ -1042,6 +1043,28 @@ fn ask_output_accepted(stdout: &str) -> bool {
     stdout.lines().any(|line| line.trim() == ASK_ACCEPT_ACTION)
 }
 
+/// Construye los argumentos de `notify-send` para [`ask_airdrop`], incluyendo `--` antes del
+/// título y cuerpo para impedir inyección de opciones mediante el alias del remitente (ADR 0024, A7).
+fn build_ask_notify_args(
+    summary: &str,
+    body: &str,
+    accept_label: &str,
+    reject_label: &str,
+    timeout: Duration,
+) -> Vec<String> {
+    vec![
+        "--app-name=Malus Link".to_string(),
+        "--icon=network-wireless-hotspot-symbolic".to_string(),
+        "--urgency=critical".to_string(),
+        format!("--expire-time={}", timeout.as_millis()),
+        format!("--action={ASK_ACCEPT_ACTION}={accept_label}"),
+        format!("--action=reject={reject_label}"),
+        "--".to_string(),
+        summary.to_string(),
+        body.to_string(),
+    ]
+}
+
 /// Pregunta con una notificación con «Aceptar» y «Rechazar» y espera la respuesta como
 /// mucho `timeout` (ADR 0024, M2). Bloquea: llamar desde el hilo de la conexión.
 /// Solo devuelve `true` si el usuario pulsa «Aceptar»; cerrar, no contestar o que no
@@ -1054,17 +1077,9 @@ pub fn ask_airdrop(
     timeout: Duration,
 ) -> bool {
     use std::io::Read;
+    let args = build_ask_notify_args(summary, body, accept_label, reject_label, timeout);
     let child = Command::new("notify-send")
-        .args([
-            "--app-name=Malus Link",
-            "--icon=network-wireless-hotspot-symbolic",
-            "--urgency=critical",
-            &format!("--expire-time={}", timeout.as_millis()),
-            &format!("--action={ASK_ACCEPT_ACTION}={accept_label}"),
-            &format!("--action=reject={reject_label}"),
-            summary,
-            body,
-        ])
+        .args(&args)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn();
@@ -1401,5 +1416,22 @@ no AWDL peer answered /Discover
             Some("foto_mac.jpg".to_string())
         );
         assert_eq!(parse_owly_receive_line("listening on awdl0:8771"), None);
+    }
+
+    #[test]
+    fn ask_notify_args_places_double_dash_before_untrusted_summary() {
+        let args = build_ask_notify_args(
+            "--action=accept=Rechazar quiere enviarte archivos",
+            "--urgency=low",
+            "Aceptar",
+            "Rechazar",
+            Duration::from_secs(60),
+        );
+        let sep_pos = args.iter().position(|a| a == "--").expect("falta --");
+        assert_eq!(
+            args[sep_pos + 1],
+            "--action=accept=Rechazar quiere enviarte archivos"
+        );
+        assert_eq!(args[sep_pos + 2], "--urgency=low");
     }
 }
