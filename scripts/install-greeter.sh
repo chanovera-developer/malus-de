@@ -171,7 +171,7 @@ if [ -n "$PAM_GREETD_SRC" ]; then
         if [ -f /etc/pam.d/greetd ] && [ ! -f /etc/pam.d/greetd.bak.malus ]; then
             cp -f /etc/pam.d/greetd /etc/pam.d/greetd.bak.malus
         fi
-        if [ -f /etc/pam.d/system-auth ]; then
+        if [ -f /etc/pam.d/system-auth ] && [ -f /etc/pam.d/postlogin ] && { [ -f /usr/lib64/security/pam_selinux.so ] || [ -f /usr/lib/security/pam_selinux.so ]; }; then
             cat << 'EOF' > /etc/pam.d/greetd
 #%PAM-1.0
 auth       substack     system-auth
