@@ -817,7 +817,7 @@ fn run_multicast_listener(shared: Arc<Mutex<LocalSendShared>>, running: Arc<Atom
                     continue;
                 };
                 if let Ok(dto) = serde_json::from_slice::<AnnouncementDto>(&buf[..len]) {
-                    handle_discovered_announcement(&shared, dto, src_ip);
+                    handle_discovered_announcement(&shared, dto, src_ip, false);
                 }
             }
             Err(_) => {
@@ -831,6 +831,7 @@ fn handle_discovered_announcement(
     shared: &Arc<Mutex<LocalSendShared>>,
     dto: AnnouncementDto,
     src_ip: IpAddr,
+    authenticated: bool,
 ) {
     let (is_self, should_respond, our_info) = {
         let mut st = shared.lock().unwrap();
@@ -838,6 +839,29 @@ fn handle_discovered_announcement(
             return;
         }
         let peer_id = format!("{}{}", LOCALSEND_PEER_PREFIX, dto.fingerprint);
+        let incoming_protocol = if dto.protocol.eq_ignore_ascii_case("http") {
+            "http"
+        } else {
+            "https"
+        };
+        if let Some(existing) = st.peers.get(&peer_id) {
+            if existing.protocol == "https" {
+                if incoming_protocol != "https" {
+                    warn!(
+                        "🔒 [LocalSend] Ignorando intento de degradación https->http para '{}'",
+                        existing.alias
+                    );
+                    return;
+                }
+                if !authenticated && (existing.ip != src_ip || existing.port != dto.port) {
+                    warn!(
+                        "🔒 [LocalSend] Ignorando cambio no autenticado de dirección para '{}' ({}:{} -> {}:{})",
+                        existing.alias, existing.ip, existing.port, src_ip, dto.port
+                    );
+                    return;
+                }
+            }
+        }
         let is_new = !st.peers.contains_key(&peer_id);
         let peer = LocalSendPeer {
             id: peer_id.clone(),
@@ -847,11 +871,7 @@ fn handle_discovered_announcement(
             device_type: dto.device_type.clone().unwrap_or_default(),
             ip: src_ip,
             port: dto.port,
-            protocol: if dto.protocol.eq_ignore_ascii_case("http") {
-                "http".to_string()
-            } else {
-                "https".to_string()
-            },
+            protocol: incoming_protocol.to_string(),
             last_seen: Instant::now(),
         };
         if is_new {
@@ -1003,6 +1023,36 @@ fn run_http_server(
     }
 }
 
+const MAX_HTTP_LINE_BYTES: usize = 8 * 1024;
+const MAX_HTTP_HEADERS: usize = 64;
+
+fn read_line_limited<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    let n = reader
+        .by_ref()
+        .take((max_bytes as u64).saturating_add(1))
+        .read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Línea HTTP excede el límite permitido",
+        ));
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
+fn is_valid_file_id(file_id: &str) -> bool {
+    !file_id.is_empty()
+        && file_id.len() <= 128
+        && !file_id.contains('/')
+        && !file_id.contains('\\')
+        && !file_id.contains("..")
+        && !file_id.chars().any(|c| c.is_control())
+}
+
 fn handle_http_connection(
     stream: LinkStream,
     peer_ip: IpAddr,
@@ -1010,10 +1060,20 @@ fn handle_http_connection(
     shared: &Arc<Mutex<LocalSendShared>>,
 ) {
     let mut reader = BufReader::new(stream);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
-        return;
-    }
+    let request_line = match read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES) {
+        Ok(Some(line)) => line,
+        Ok(None) => return,
+        Err(_) => {
+            let _ = write_http_response(
+                reader.get_mut(),
+                431,
+                "Request Header Fields Too Large",
+                "text/plain",
+                b"Header line too large",
+            );
+            return;
+        }
+    };
     let parts: Vec<&str> = request_line.trim().split_whitespace().collect();
     if parts.len() < 2 {
         return;
@@ -1026,19 +1086,39 @@ fn handle_http_connection(
     };
 
     let mut headers: HashMap<String, String> = HashMap::new();
+    let mut header_count = 0usize;
     loop {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    break;
-                }
-                if let Some((k, v)) = trimmed.split_once(':') {
-                    headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-                }
+        let line = match read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES) {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(_) => {
+                let _ = write_http_response(
+                    reader.get_mut(),
+                    431,
+                    "Request Header Fields Too Large",
+                    "text/plain",
+                    b"Header line too large",
+                );
+                return;
             }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        header_count += 1;
+        if header_count > MAX_HTTP_HEADERS {
+            let _ = write_http_response(
+                reader.get_mut(),
+                431,
+                "Request Header Fields Too Large",
+                "text/plain",
+                b"Too many headers",
+            );
+            return;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
     }
 
@@ -1063,7 +1143,7 @@ fn handle_http_connection(
                 // suplantación: no se registra.
                 if client_fp.is_none_or(|fp| fingerprints_match(fp, &dto.fingerprint)) {
                     dto.announce = false;
-                    handle_discovered_announcement(shared, dto, peer_ip);
+                    handle_discovered_announcement(shared, dto, peer_ip, client_fp.is_some());
                 }
             }
             let resp = build_info_response(shared);
@@ -1148,11 +1228,6 @@ fn handle_prepare_upload(
         return;
     }
 
-    // Actualizar el par en nuestra lista de descubiertos también
-    let mut peer_dto = req.info.clone();
-    peer_dto.announce = false;
-    handle_discovered_announcement(shared, peer_dto, peer_ip);
-
     let (mode, is_contact) = {
         let st = shared.lock().unwrap();
         (st.mode, st.trusted_fingerprints.contains(&req.info.fingerprint))
@@ -1170,6 +1245,7 @@ fn handle_prepare_upload(
             b"Trusted contacts only",
         );
     };
+    let mut sender_authenticated = client_fp.is_some();
     match mode {
         AirDropMode::Off => {
             let _ = write_http_response(stream, 403, "Forbidden", "text/plain", b"Receiving off");
@@ -1181,20 +1257,31 @@ fn handle_prepare_upload(
                 return;
             }
             // La huella es de un contacto: falta comprobar que el emisor es su dueño.
-            let verified = client_fp.is_some()
-                || verify_sender_by_callback(shared, peer_ip, &req.info);
+            let verified =
+                sender_authenticated || verify_sender_by_callback(shared, peer_ip, &req.info);
             if !verified {
                 reject_contacts_only(stream, "identidad sin comprobar");
                 return;
             }
+            sender_authenticated = true;
         }
         AirDropMode::Everyone => {}
     }
+
+    // Actualizar el par en nuestra lista de descubiertos solo tras validar modo/contactos.
+    let mut peer_dto = req.info.clone();
+    peer_dto.announce = false;
+    handle_discovered_announcement(shared, peer_dto, peer_ip, sender_authenticated);
 
     let mut st = shared.lock().unwrap();
 
     if req.files.is_empty() {
         let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"No files");
+        return;
+    }
+
+    if req.files.keys().any(|fid| !is_valid_file_id(fid)) {
+        let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"Invalid fileId");
         return;
     }
 
@@ -1306,10 +1393,13 @@ fn handle_upload_stream(
     if let Some(parent) = final_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let tmp_path = downloads_dir.join(format!(".localsend-{}-{}.part", session_id, file_id));
+    let tmp_path = downloads_dir.join(format!(".localsend-{}.part", random_hex(16)));
 
     let write_res = (|| -> io::Result<u64> {
-        let mut out_file = File::create(&tmp_path)?;
+        let mut out_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
         let written = if is_chunked {
             copy_chunked_body(reader, &mut out_file)?
         } else if let Some(len) = content_length {
@@ -1463,10 +1553,9 @@ fn http_post_file_stream(
 
 fn read_http_response(stream: LinkStream) -> Result<(u16, Vec<u8>), String> {
     let mut reader = BufReader::new(stream);
-    let mut status_line = String::new();
-    reader
-        .read_line(&mut status_line)
-        .map_err(|e| format!("Error leyendo respuesta HTTP: {}", e))?;
+    let status_line = read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES)
+        .map_err(|e| format!("Error leyendo respuesta HTTP: {}", e))?
+        .ok_or_else(|| "Respuesta HTTP vacía".to_string())?;
     let status = status_line
         .split_whitespace()
         .nth(1)
@@ -1474,14 +1563,17 @@ fn read_http_response(stream: LinkStream) -> Result<(u16, Vec<u8>), String> {
         .ok_or_else(|| format!("Respuesta HTTP inválida: '{}'", status_line.trim()))?;
 
     let mut headers: HashMap<String, String> = HashMap::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 {
-            break;
-        }
+    let mut header_count = 0usize;
+    while let Some(line) = read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES)
+        .map_err(|e| format!("Error leyendo cabeceras HTTP: {}", e))?
+    {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
+        }
+        header_count += 1;
+        if header_count > MAX_HTTP_HEADERS {
+            return Err("Demasiadas cabeceras HTTP en la respuesta".to_string());
         }
         if let Some((k, v)) = trimmed.split_once(':') {
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
@@ -1533,7 +1625,9 @@ fn read_small_body<R: BufRead>(
 ) -> Vec<u8> {
     let mut out = Vec::new();
     if is_chunked {
-        let _ = copy_chunked_body_limited(reader, &mut out, max_bytes);
+        if copy_chunked_body_limited(reader, &mut out, max_bytes).is_err() {
+            out.clear();
+        }
     } else if let Some(len) = content_length {
         let to_read = (len as usize).min(max_bytes);
         out.resize(to_read, 0);
@@ -1570,25 +1664,15 @@ fn copy_exact_body<R: Read, W: Write>(reader: &mut R, writer: &mut W, len: u64) 
 fn copy_chunked_body<R: BufRead, W: Write>(reader: &mut R, writer: &mut W) -> io::Result<u64> {
     let mut total = 0u64;
     let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let mut size_line = String::new();
-        if reader.read_line(&mut size_line)? == 0 {
-            break;
-        }
-        let hex = size_line
-            .trim()
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim();
+    while let Some(size_line) = read_line_limited(reader, MAX_HTTP_LINE_BYTES)? {
+        let hex = size_line.trim().split(';').next().unwrap_or("").trim();
         if hex.is_empty() {
             continue;
         }
         let chunk_len = usize::from_str_radix(hex, 16)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Tamaño de chunk inválido"))?;
         if chunk_len == 0 {
-            let mut crlf = String::new();
-            let _ = reader.read_line(&mut crlf);
+            let _ = read_line_limited(reader, MAX_HTTP_LINE_BYTES);
             break;
         }
         let mut rem = chunk_len;
@@ -1616,12 +1700,43 @@ fn copy_chunked_body_limited<R: BufRead>(
     out: &mut Vec<u8>,
     max_bytes: usize,
 ) -> io::Result<()> {
-    let mut tmp = Vec::new();
-    let _ = copy_chunked_body(reader, &mut tmp)?;
-    if tmp.len() > max_bytes {
-        tmp.truncate(max_bytes);
+    let mut written = 0usize;
+    let mut buf = [0u8; 8 * 1024];
+    while let Some(size_line) = read_line_limited(reader, MAX_HTTP_LINE_BYTES)? {
+        let hex = size_line.trim().split(';').next().unwrap_or("").trim();
+        if hex.is_empty() {
+            continue;
+        }
+        let chunk_len = usize::from_str_radix(hex, 16)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Tamaño de chunk inválido"))?;
+        if chunk_len == 0 {
+            let _ = read_line_limited(reader, MAX_HTTP_LINE_BYTES);
+            break;
+        }
+        let mut rem = chunk_len;
+        while rem > 0 {
+            let remaining_budget = max_bytes.saturating_sub(written);
+            if remaining_budget == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Cuerpo chunked excede el límite máximo",
+                ));
+            }
+            let want = rem.min(buf.len()).min(remaining_budget);
+            let n = reader.read(&mut buf[..want])?;
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "EOF en chunk HTTP",
+                ));
+            }
+            out.extend_from_slice(&buf[..n]);
+            written += n;
+            rem -= n;
+        }
+        let mut crlf = [0u8; 2];
+        let _ = reader.read_exact(&mut crlf);
     }
-    out.extend_from_slice(&tmp);
     Ok(())
 }
 
@@ -1756,7 +1871,17 @@ pub(crate) fn sanitize_relative_filename(raw: &str, fallback_id: &str) -> PathBu
         }
     }
     if clean.as_os_str().is_empty() {
-        PathBuf::from(format!("localsend-{}", fallback_id))
+        let safe_id: String = fallback_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(64)
+            .collect();
+        let suffix = if safe_id.is_empty() {
+            "file"
+        } else {
+            &safe_id
+        };
+        PathBuf::from(format!("localsend-{}", suffix))
     } else {
         clean
     }
@@ -2338,6 +2463,266 @@ mod tests {
         running.store(false, Ordering::SeqCst);
         let _ = recv_handle.join();
         let _ = contact_handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn file_id_validation_and_fallback_sanitization_block_traversal() {
+        assert!(is_valid_file_id("file_01-abc"));
+        assert!(!is_valid_file_id(""));
+        assert!(!is_valid_file_id(&"a".repeat(129)));
+        assert!(!is_valid_file_id("x/../../.bashrc"));
+        assert!(!is_valid_file_id("dir\\file"));
+        assert!(!is_valid_file_id(".."));
+        assert!(!is_valid_file_id("a..b"));
+        assert!(!is_valid_file_id("bad\nid"));
+        assert!(!is_valid_file_id("bad\0id"));
+
+        assert_eq!(
+            sanitize_relative_filename("", "x/../../.bashrc"),
+            PathBuf::from("localsend-xbashrc")
+        );
+        assert_eq!(
+            sanitize_relative_filename("", "../../.."),
+            PathBuf::from("localsend-file")
+        );
+
+        let tmp = scratch("file-id-reject");
+        let running = Arc::new(AtomicBool::new(true));
+        let recv = engine_state(
+            AirDropMode::Everyone,
+            "Receptor",
+            "RECVFP_FID",
+            0,
+            None,
+            &tmp.join("dl"),
+            &[],
+        );
+        let (port, handle) = spawn_receiver(&recv, &running);
+
+        let req = PrepareUploadRequest {
+            info: AnnouncementDto {
+                alias: "Attacker".to_string(),
+                version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+                device_model: None,
+                device_type: None,
+                fingerprint: "ATTACKFP".to_string(),
+                port: 53317,
+                protocol: "http".to_string(),
+                download: false,
+                announce: false,
+            },
+            files: HashMap::from([(
+                "x/../../.bashrc".to_string(),
+                FileDto {
+                    id: "x/../../.bashrc".to_string(),
+                    file_name: "".to_string(),
+                    size: 5,
+                    file_type: "text/plain".to_string(),
+                    sha256: None,
+                    preview: None,
+                },
+            )]),
+        };
+        let body = serde_json::to_vec(&req).unwrap();
+        let (status, _) = http_post_json(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port,
+            "http",
+            &PeerAuth::default(),
+            "/api/localsend/v2/prepare-upload",
+            &body,
+        )
+        .expect("el receptor responde");
+        assert_eq!(status, 400);
+        assert!(recv.lock().unwrap().sessions.is_empty());
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn discovered_announcement_blocks_https_downgrade_and_unauthenticated_overwrite() {
+        let tmp = scratch("peer-downgrade");
+        let shared = engine_state(
+            AirDropMode::Everyone,
+            "Receptor",
+            "LOCALFP",
+            53317,
+            None,
+            &tmp,
+            &[],
+        );
+        let orig_ip: IpAddr = "192.168.1.10".parse().unwrap();
+        let spoof_ip: IpAddr = "192.168.1.99".parse().unwrap();
+        let new_ip: IpAddr = "192.168.1.20".parse().unwrap();
+        let make_dto = |protocol: &str, port: u16| AnnouncementDto {
+            alias: "Peer".to_string(),
+            version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+            device_model: None,
+            device_type: None,
+            fingerprint: "PEERFP123".to_string(),
+            port,
+            protocol: protocol.to_string(),
+            download: false,
+            announce: false,
+        };
+
+        // Registro inicial por HTTPS
+        handle_discovered_announcement(&shared, make_dto("https", 53317), orig_ip, false);
+
+        // Intento de degradación https -> http (incluso autenticado): rechazado
+        handle_discovered_announcement(&shared, make_dto("http", 53317), orig_ip, true);
+        // Sobrescritura de IP o puerto no autenticada sobre peer https: rechazada
+        handle_discovered_announcement(&shared, make_dto("https", 53317), spoof_ip, false);
+        handle_discovered_announcement(&shared, make_dto("https", 59999), orig_ip, false);
+        {
+            let st = shared.lock().unwrap();
+            let peer = st.peers.get("localsend:PEERFP123").expect("peer presente");
+            assert_eq!(peer.protocol, "https");
+            assert_eq!(peer.ip, orig_ip);
+            assert_eq!(peer.port, 53317);
+        }
+
+        // Actualización autenticada por HTTPS sí puede cambiar IP y puerto
+        handle_discovered_announcement(&shared, make_dto("https", 53318), new_ip, true);
+        {
+            let st = shared.lock().unwrap();
+            let peer = st.peers.get("localsend:PEERFP123").expect("peer presente");
+            assert_eq!(peer.protocol, "https");
+            assert_eq!(peer.ip, new_ip);
+            assert_eq!(peer.port, 53318);
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn prepare_upload_rejected_by_mode_does_not_register_peer() {
+        let tmp = scratch("mode-off-no-reg");
+        let running = Arc::new(AtomicBool::new(true));
+        let recv = engine_state(
+            AirDropMode::Off,
+            "Receptor",
+            "RECVFP_OFF",
+            0,
+            None,
+            &tmp.join("dl"),
+            &[],
+        );
+        let (port, handle) = spawn_receiver(&recv, &running);
+
+        let req = PrepareUploadRequest {
+            info: AnnouncementDto {
+                alias: "Stranger".to_string(),
+                version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+                device_model: None,
+                device_type: None,
+                fingerprint: "STRANGERFP".to_string(),
+                port: 53317,
+                protocol: "http".to_string(),
+                download: false,
+                announce: false,
+            },
+            files: HashMap::from([(
+                "f1".to_string(),
+                FileDto {
+                    id: "f1".to_string(),
+                    file_name: "a.txt".to_string(),
+                    size: 1,
+                    file_type: "text/plain".to_string(),
+                    sha256: None,
+                    preview: None,
+                },
+            )]),
+        };
+        let body = serde_json::to_vec(&req).unwrap();
+        let (status, _) = http_post_json(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port,
+            "http",
+            &PeerAuth::default(),
+            "/api/localsend/v2/prepare-upload",
+            &body,
+        )
+        .expect("el receptor responde");
+        assert_eq!(status, 403);
+        assert!(recv.lock().unwrap().peers.is_empty());
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn http_line_limit_and_chunked_limit_prevent_unbounded_reads() {
+        // read_line_limited: respeta el límite exacto y falla sin consumir de más
+        let ok_data = b"GET / HTTP/1.1\r\n";
+        let mut ok_reader = io::Cursor::new(&ok_data[..]);
+        assert_eq!(
+            read_line_limited(&mut ok_reader, ok_data.len()).unwrap(),
+            Some("GET / HTTP/1.1\r\n".to_string())
+        );
+        assert_eq!(read_line_limited(&mut ok_reader, 16).unwrap(), None);
+
+        let huge_line = [b'A'; 200];
+        let mut huge_reader = io::Cursor::new(&huge_line[..]);
+        let err = read_line_limited(&mut huge_reader, 32).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(huge_reader.position(), 33);
+
+        // copy_chunked_body_limited: aplica max_bytes en streaming sin leer el resto
+        let ok_chunked = b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+        let mut out = Vec::new();
+        copy_chunked_body_limited(&mut io::Cursor::new(&ok_chunked[..]), &mut out, 32).unwrap();
+        assert_eq!(out, b"hello world");
+
+        let big_chunk = format!("{:x}\r\n{}\r\n0\r\n\r\n", 1024, "x".repeat(1024));
+        let mut big_cursor = io::Cursor::new(big_chunk.as_bytes());
+        let mut limited_out = Vec::new();
+        let err = copy_chunked_body_limited(&mut big_cursor, &mut limited_out, 16).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(limited_out.len(), 16);
+        assert!(big_cursor.position() < 64);
+
+        // Servidor HTTP rechaza con 431 tanto líneas de cabecera enormes como exceso de cabeceras
+        let tmp = scratch("http-limits");
+        let running = Arc::new(AtomicBool::new(true));
+        let recv = engine_state(
+            AirDropMode::Everyone,
+            "Receptor",
+            "RECVFP_LIM",
+            0,
+            None,
+            &tmp.join("dl"),
+            &[],
+        );
+        let (port, handle) = spawn_receiver(&recv, &running);
+
+        let send_raw = |raw: &str| -> u16 {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream.write_all(raw.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            let (status, _) = read_http_response(LinkStream::Plain(stream)).unwrap();
+            status
+        };
+
+        let oversized_hdr = format!(
+            "GET /api/localsend/v2/info HTTP/1.1\r\nX-Big: {}\r\n\r\n",
+            "a".repeat(MAX_HTTP_LINE_BYTES + 128)
+        );
+        assert_eq!(send_raw(&oversized_hdr), 431);
+
+        let mut too_many_hdrs = String::from("GET /api/localsend/v2/info HTTP/1.1\r\n");
+        for i in 0..=MAX_HTTP_HEADERS {
+            too_many_hdrs.push_str(&format!("X-H-{}: v\r\n", i));
+        }
+        too_many_hdrs.push_str("\r\n");
+        assert_eq!(send_raw(&too_many_hdrs), 431);
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle.join();
         let _ = fs::remove_dir_all(&tmp);
     }
 }
