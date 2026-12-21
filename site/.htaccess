@@ -1,0 +1,10 @@
+# Redirección corta del instalador de Malus DE hacia el script oficial en GitHub.
+# Se usa 302 (temporal) para evitar caché permanente si cambia la rama o ruta.
+RewriteEngine On
+RewriteRule ^install(\.sh)?/?$ https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh [R=302,L]
+
+<IfModule mod_headers.c>
+  <If "%{REQUEST_URI} =~ m#^/install(\.sh)?/?$#">
+    Header always set Cache-Control "no-store"
+  </If>
+</IfModule>

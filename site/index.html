@@ -990,7 +990,7 @@
             class="term-title">Terminal</span></div>
         <div class="term-body">
           <code
-            id="cmd"><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash</code>
+            id="cmd"><span class="prompt">$</span> curl -fsSL https://malus-de.site/install | bash</code>
           <button id="copy" class="term-copy" type="button" data-i18n="in.copy" aria-describedby="copyStatus">Copiar</button>
           <span id="copyStatus" class="sr-only" aria-live="polite"></span>
         </div>
@@ -1008,7 +1008,7 @@ bash -s -- --dir ~/src/malus-de --branch main</pre>
         <details class="opts">
           <summary data-i18n="in.uninstall.title">Actualizar o desinstalar limpiamente</summary>
           <pre data-i18n="in.uninstall.code"># Actualizar: vuelve a ejecutar el instalador (reutiliza tu carpeta y compila cambios)
-curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash
+curl -fsSL https://malus-de.site/install | bash
 
 # Desinstalar sin tocar GNOME, KDE ni Hyprland:
 sudo rm -f /usr/share/wayland-sessions/malus.desktop /usr/local/bin/malus-*

@@ -974,7 +974,7 @@
             class="term-title">Terminal</span></div>
         <div class="term-body">
           <code
-            id="cmd"><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash</code>
+            id="cmd"><span class="prompt">$</span> curl -fsSL https://malus-de.site/install | bash</code>
           <button id="copy" class="term-copy" type="button" data-i18n="in.copy" aria-describedby="copyStatus">Copy</button>
           <span id="copyStatus" class="sr-only" aria-live="polite"></span>
         </div>
@@ -991,7 +991,7 @@ bash -s -- --dir ~/src/malus-de --branch main</pre>
         <details class="opts">
           <summary data-i18n="in.uninstall.title">Update or uninstall cleanly</summary>
           <pre data-i18n="in.uninstall.code"># Update: re-run the installer (reuses your checkout and rebuilds changes)
-curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash
+curl -fsSL https://malus-de.site/install | bash
 
 # Uninstall without touching GNOME, KDE or Hyprland:
 sudo rm -f /usr/share/wayland-sessions/malus.desktop /usr/local/bin/malus-*

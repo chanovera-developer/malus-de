@@ -13,8 +13,10 @@ Malus DE es una reimplementación libre del entorno de escritorio de macOS para 
 Instala dependencias, compila en perfil Release y registra la sesión **Malus DE** automáticamente en **Fedora, Arch Linux, Debian, Ubuntu y derivadas** (incluyendo ediciones Minimal sin gestor de inicio gráfico):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash
+curl -fsSL https://malus-de.site/install | bash
 ```
+
+*(Redirige directamente a [`automate-install.sh`](./automate-install.sh) en este repositorio.)*
 
 Al finalizar, cierra sesión y selecciona **Malus DE** en tu gestor de arranque (`GDM`, `SDDM`, `LightDM`, `greetd`, etc.) o ejecuta `/usr/local/bin/malus-session` desde una TTY.
 
@@ -23,16 +25,16 @@ Al finalizar, cierra sesión y selecciona **Malus DE** en tu gestor de arranque 
 
 ```bash
 # Instalar también un gestor de inicio gráfico (gdm | sddm | lightdm | greetd)
-curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --dm sddm
+curl -fsSL https://malus-de.site/install | bash -s -- --dm sddm
 
 # Configurar autoinicio directo en TTY1 (sin gestor de login)
-curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --tty-autostart
+curl -fsSL https://malus-de.site/install | bash -s -- --tty-autostart
 
 # Usar otra carpeta de compilación o rama de Git
-curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --dir ~/src/malus-de --branch main
+curl -fsSL https://malus-de.site/install | bash -s -- --dir ~/src/malus-de --branch main
 
 # Modo desarrollo: instala además clippy y rustfmt
-curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --dev
+curl -fsSL https://malus-de.site/install | bash -s -- --dev
 ```
 
 </details>
