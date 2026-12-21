@@ -448,13 +448,29 @@ fn unwrap<'a>(mut v: &'a Value<'a>) -> &'a Value<'a> {
     v
 }
 
-/// Elige el mapa de bits más pequeño que llegue a [`PREFERRED_PIXMAP`] (o el mayor si no).
+/// Dimensión máxima aceptada para un `IconPixmap` de StatusNotifierItem (ADR 0024, M12).
+pub(crate) const MAX_SNI_PIXMAP_DIM: i32 = 512;
+const MAX_SNI_PIXMAP_CANDIDATES: usize = 32;
+
+/// Calcula el tamaño en bytes de un pixmap ARGB32 acotado a `1..=512` sin desbordamiento.
+pub(crate) fn validated_pixmap_byte_len(width: i32, height: i32) -> Option<usize> {
+    if !(1..=MAX_SNI_PIXMAP_DIM).contains(&width) || !(1..=MAX_SNI_PIXMAP_DIM).contains(&height) {
+        return None;
+    }
+    usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)
+}
+
+/// Elige el mapa de bits más pequeño que llegue a [`PREFERRED_PIXMAP`] (o el mayor si no),
+/// validando dimensiones y longitud con aritmética segura (ADR 0024, M12).
 fn best_pixmap(value: &OwnedValue) -> Option<SniPixmap> {
     let Value::Array(arr) = unwrap(value) else {
         return None;
     };
     let mut candidates: Vec<(i32, i32, &Value)> = Vec::new();
-    for entry in arr.iter() {
+    for entry in arr.iter().take(MAX_SNI_PIXMAP_CANDIDATES) {
         let Value::Structure(s) = unwrap(entry) else {
             continue;
         };
@@ -465,7 +481,7 @@ fn best_pixmap(value: &OwnedValue) -> Option<SniPixmap> {
         let (Value::I32(w), Value::I32(h)) = (unwrap(&f[0]), unwrap(&f[1])) else {
             continue;
         };
-        if *w > 0 && *h > 0 {
+        if validated_pixmap_byte_len(*w, *h).is_some() {
             candidates.push((*w, *h, &f[2]));
         }
     }
@@ -475,21 +491,48 @@ fn best_pixmap(value: &OwnedValue) -> Option<SniPixmap> {
         .min_by_key(|(w, _, _)| *w)
         .or_else(|| candidates.iter().max_by_key(|(w, _, _)| *w))?;
     let (w, h, data) = *chosen;
-    let bytes: Vec<u8> = match unwrap(data) {
-        Value::Array(bytes) => bytes
-            .iter()
-            .filter_map(|b| match unwrap(b) {
-                Value::U8(b) => Some(*b),
-                _ => None,
-            })
-            .collect(),
+    let required_len = validated_pixmap_byte_len(w, h)?;
+    let mut bytes: Vec<u8> = match unwrap(data) {
+        Value::Array(bytes) => {
+            if bytes.len() < required_len {
+                return None;
+            }
+            bytes
+                .iter()
+                .take(required_len)
+                .filter_map(|b| match unwrap(b) {
+                    Value::U8(b) => Some(*b),
+                    _ => None,
+                })
+                .collect()
+        }
         _ => return None,
     };
-    (bytes.len() >= (w * h * 4) as usize).then_some(SniPixmap {
+    if bytes.len() < required_len {
+        return None;
+    }
+    bytes.truncate(required_len);
+    Some(SniPixmap {
         width: w,
         height: h,
         data: bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validated_pixmap_byte_len;
+
+    #[test]
+    fn pixmap_dimensions_reject_overflow_and_oversized_values() {
+        assert_eq!(validated_pixmap_byte_len(0, 16), None);
+        assert_eq!(validated_pixmap_byte_len(-4, 16), None);
+        assert_eq!(validated_pixmap_byte_len(65536, 65536), None);
+        assert_eq!(validated_pixmap_byte_len(i32::MAX, 2), None);
+        assert_eq!(validated_pixmap_byte_len(513, 32), None);
+        assert_eq!(validated_pixmap_byte_len(32, 32), Some(32 * 32 * 4));
+        assert_eq!(validated_pixmap_byte_len(512, 512), Some(512 * 512 * 4));
+    }
 }
 
 /// Llama a un método del icono (`Activate`, `SecondaryActivate`, `ContextMenu`, `Scroll`).

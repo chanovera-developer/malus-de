@@ -10,7 +10,7 @@ use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
 use malus_de_common::config::{DockAppConfig, DockConfig, DockIconAppearance, DockPosition};
 use malus_de_common::i18n::t;
-use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, IpcMessage, MinimizedWindowInfo};
+use malus_de_common::ipc::{connect_ipc_socket, send_ipc_message, IpcMessage, MinimizedWindowInfo};
 use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -6130,9 +6130,8 @@ fn build_dock_ui(app: &Application) {
 
     // Hilo lector del socket IPC del compositor
     std::thread::spawn(move || {
-        let sock_path = ipc_socket_path();
         loop {
-            if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) {
+            if let Ok(stream) = connect_ipc_socket() {
                 let reader = std::io::BufReader::new(stream);
                 for line in std::io::BufRead::lines(reader) {
                     if let Ok(line) = line {
@@ -6370,10 +6369,10 @@ fn drop_has_desktop_file(target: &gtk4::DropTarget) -> Option<bool> {
     let file_list = value.get::<gdk::FileList>().ok()?;
     let has_desktop = file_list.files().into_iter().any(|f| {
         f.path()
-            .and_then(|p| {
-                p.extension()
-                    .and_then(|e| e.to_str())
-                    .map(|s| s == "desktop")
+            .map(|p| {
+                p.extension().and_then(|e| e.to_str()) == Some("desktop")
+                    && malus_de_common::apps::desktop_entry_trust(&p)
+                        != malus_de_common::apps::DesktopTrust::Untrusted
             })
             .unwrap_or(false)
     });

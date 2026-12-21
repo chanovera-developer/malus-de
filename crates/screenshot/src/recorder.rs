@@ -3,11 +3,10 @@ use gtk4::prelude::*;
 use gtk4::{Align, ApplicationWindow, Box as GtkBox, Label, Orientation};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::i18n::t;
-use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, IpcMessage};
+use malus_de_common::ipc::{connect_ipc_socket, send_ipc_message, IpcMessage};
 use std::cell::Cell;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -136,8 +135,7 @@ pub fn start_screen_recording(
 /// Espera de forma pasiva sobre el socket IPC del compositor hasta que la grabación finalice
 /// (detenida desde el botón de la top-bar, mediante ⌃⌘⎋ / ⇧⌘R o `malus-de-ctl recording stop`).
 fn wait_for_recording_finish(expected_dest: &Path) {
-    let sock_path = ipc_socket_path();
-    let Ok(stream) = UnixStream::connect(&sock_path) else {
+    let Ok(stream) = connect_ipc_socket() else {
         warn!("No se pudo suscribir al socket IPC para esperar fin de grabación");
         return;
     };

@@ -217,7 +217,7 @@ fn apply_icon(image: &Image, item: &SniItem) {
         (&item.icon_name, &item.icon_pixmap)
     };
 
-    if !item.icon_theme_path.is_empty() {
+    if !item.icon_theme_path.is_empty() && is_safe_icon_theme_path(&item.icon_theme_path) {
         add_search_path(&item.icon_theme_path);
     }
     if !name.is_empty() {
@@ -232,16 +232,28 @@ fn apply_icon(image: &Image, item: &SniItem) {
             image.set_icon_name(Some(name));
             return;
         }
-        if let Some(file) = find_icon_file(&item.icon_theme_path, name) {
-            image.set_from_file(Some(file));
-            return;
-        }
     }
-    if let Some(texture) = pixmap.as_ref().map(pixmap_texture) {
+    // Mostrar pixmap o respaldo de inmediato sin bloquear el hilo principal; si la app indicó
+    // un IconThemePath seguro, buscar el icono en segundo plano con límites estrictos (ADR 0024, M12).
+    if let Some(texture) = pixmap.as_ref().and_then(pixmap_texture) {
         image.set_paintable(Some(&texture));
-        return;
+    } else {
+        image.set_icon_name(Some(FALLBACK_ICON));
     }
-    image.set_icon_name(Some(FALLBACK_ICON));
+    if !name.is_empty() && is_safe_icon_theme_path(&item.icon_theme_path) {
+        let dir = item.icon_theme_path.clone();
+        let icon_name = name.clone();
+        let weak_img = image.downgrade();
+        glib::spawn_future_local(async move {
+            let found = gtk4::gio::spawn_blocking(move || find_icon_file(&dir, &icon_name))
+                .await
+                .ok()
+                .flatten();
+            if let (Some(file), Some(img)) = (found, weak_img.upgrade()) {
+                img.set_from_file(Some(file));
+            }
+        });
+    }
 }
 
 fn add_search_path(path: &str) {
@@ -254,16 +266,63 @@ fn add_search_path(path: &str) {
     }
 }
 
+/// Descarta rutas amplias o virtuales (`/`, `/home`, `/tmp`, `/proc`, `/sys`, `/dev`, `$HOME`)
+/// para que un `StatusNotifierItem` no provoque recorridos masivos de disco (ADR 0024, M12).
+fn is_safe_icon_theme_path(dir: &str) -> bool {
+    let trimmed = dir.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return false;
+    }
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    if !real.is_dir() {
+        return false;
+    }
+    for forbidden in ["/proc", "/sys", "/dev"] {
+        if real.starts_with(forbidden) {
+            return false;
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        if let Ok(real_home) = std::fs::canonicalize(home) {
+            if real == real_home {
+                return false;
+            }
+        }
+    }
+    // Exigir al menos dos segmentos bajo `/` (p. ej. `/usr/share/icons` o `/opt/app/icons`).
+    real.components().count() >= 3
+}
+
 /// Apps que traen sus iconos sueltos en `IconThemePath` (sin estructura de tema).
+/// Acota profundidad y total de entradas visitadas, y no sigue enlaces simbólicos de carpetas.
 fn find_icon_file(dir: &str, name: &str) -> Option<PathBuf> {
-    fn walk(dir: &Path, name: &str, depth: u8) -> Option<PathBuf> {
+    const MAX_ICON_WALK_ENTRIES: usize = 256;
+
+    fn walk(dir: &Path, name: &str, depth: u8, budget: &mut usize) -> Option<PathBuf> {
+        if *budget == 0 {
+            return None;
+        }
         let entries = std::fs::read_dir(dir).ok()?;
         let mut subdirs = Vec::new();
         for entry in entries.flatten() {
+            if *budget == 0 {
+                break;
+            }
+            *budget -= 1;
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
             let path = entry.path();
-            if path.is_dir() {
+            if ft.is_dir() {
                 subdirs.push(path);
-            } else if path.file_stem().is_some_and(|s| s == name)
+            } else if ft.is_file()
+                && path.file_stem().is_some_and(|s| s == name)
                 && path
                     .extension()
                     .is_some_and(|e| e == "png" || e == "svg" || e == "xpm")
@@ -274,24 +333,31 @@ fn find_icon_file(dir: &str, name: &str) -> Option<PathBuf> {
         if depth == 0 {
             return None;
         }
-        subdirs.into_iter().find_map(|d| walk(&d, name, depth - 1))
+        subdirs
+            .into_iter()
+            .find_map(|d| walk(&d, name, depth - 1, budget))
     }
-    if dir.is_empty() {
+    if !is_safe_icon_theme_path(dir) {
         return None;
     }
-    walk(Path::new(dir), name, 3)
+    let mut budget = MAX_ICON_WALK_ENTRIES;
+    walk(Path::new(dir), name, 3, &mut budget)
 }
 
-fn pixmap_texture(pixmap: &SniPixmap) -> gdk::MemoryTexture {
-    let len = (pixmap.width * pixmap.height * 4) as usize;
+fn pixmap_texture(pixmap: &SniPixmap) -> Option<gdk::MemoryTexture> {
+    let len = sni::validated_pixmap_byte_len(pixmap.width, pixmap.height)?;
+    if pixmap.data.len() < len {
+        return None;
+    }
+    let stride = usize::try_from(pixmap.width).ok()?.checked_mul(4)?;
     let bytes = glib::Bytes::from(&pixmap.data[..len]);
-    gdk::MemoryTexture::new(
+    Some(gdk::MemoryTexture::new(
         pixmap.width,
         pixmap.height,
         gdk::MemoryFormat::A8r8g8b8,
         &bytes,
-        (pixmap.width * 4) as usize,
-    )
+        stride,
+    ))
 }
 
 fn call<B>(item: SniItem, method: &'static str, body: B)

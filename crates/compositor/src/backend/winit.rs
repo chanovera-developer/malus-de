@@ -36,7 +36,7 @@ use smithay::{
 use std::{sync::Arc, time::Instant};
 use tracing::{info, warn};
 
-use crate::state::{ClientState, MalusState};
+use crate::state::MalusState;
 
 pub fn send_frames_surface_tree(surface: &WlSurface, time: u32) {
     with_surface_tree_downward(
@@ -3762,10 +3762,8 @@ pub fn run_winit() -> Result<()> {
 
         // Aceptar nuevos clientes de forma no bloqueante
         while let Ok(Some(stream)) = listener.accept() {
-            match display
-                .handle()
-                .insert_client(stream, Arc::new(ClientState::default()))
-            {
+            let client_state = Arc::new(crate::client_trust::client_state_for_stream(&stream));
+            match display.handle().insert_client(stream, client_state) {
                 Ok(_client) => {
                     info!("🎉 Nuevo cliente Wayland conectado exitosamente al compositor!");
                 }

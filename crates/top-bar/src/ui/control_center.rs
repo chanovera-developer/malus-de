@@ -3826,11 +3826,13 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
             };
             let (pic, icon, gen) = (pic.clone(), icon.clone(), gen.clone());
             glib::MainContext::default().spawn_local(async move {
-                let file = gtk4::gio::File::for_uri(&url);
-                let texture = match file.load_contents_future().await {
-                    Ok((bytes, _)) => square_cover_texture(&bytes, 80),
-                    Err(_) => None,
-                };
+                let bytes = gtk4::gio::spawn_blocking(move || load_safe_mpris_art_bytes(&url))
+                    .await
+                    .ok()
+                    .flatten();
+                let texture = bytes
+                    .as_deref()
+                    .and_then(|data| square_cover_texture(data, 80));
                 if gen.get() != my_gen {
                     return;
                 }
@@ -3915,24 +3917,211 @@ fn create_tahoe_now_playing_card() -> (GtkBox, Rc<dyn Fn()>) {
     (card, refresh)
 }
 
+/// Límite máximo de bytes para portadas MPRIS (`mpris:artUrl`, ADR 0024 M10).
+const MAX_MPRIS_ART_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MPRIS_URL_LEN: usize = 2048;
+
+#[derive(Debug, PartialEq, Eq)]
+enum SafeArtSource {
+    LocalFile(std::path::PathBuf),
+    Https(String),
+}
+
+/// Comprueba si un host literal apunta a direcciones privadas, loopback o enlace local (SSRF).
+fn is_blocked_art_host(host: &str) -> bool {
+    let trimmed = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if trimmed.is_empty()
+        || trimmed == "localhost"
+        || trimmed.ends_with(".localhost")
+        || trimmed.ends_with(".local")
+        || trimmed.ends_with(".internal")
+    {
+        return true;
+    }
+    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || v4.is_multicast()
+                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || ((v6.segments()[0] & 0xfe00) == 0xfc00)
+                    || ((v6.segments()[0] & 0xffc0) == 0xfe80)
+                    || v6
+                        .to_ipv4_mapped()
+                        .is_some_and(|v4| is_blocked_art_host(&v4.to_string()))
+            }
+        };
+    }
+    false
+}
+
+/// Clasifica y valida `mpris:artUrl`: solo permite archivos locales regulares (excluyendo
+/// `/dev`, `/proc`, `/sys`) o URLs `https://` públicas sin esquemas GVFS (`smb://`, `sftp://`,
+/// `http://`, etc.) (ADR 0024, M10).
+fn classify_mpris_art_url(url: &str) -> Option<SafeArtSource> {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_MPRIS_URL_LEN
+        || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return None;
+    }
+    if trimmed.starts_with("file:///") || trimmed.starts_with("file://localhost/") {
+        let path = gtk4::gio::File::for_uri(trimmed).path()?;
+        let real = std::fs::canonicalize(&path).ok()?;
+        if real.starts_with("/dev") || real.starts_with("/proc") || real.starts_with("/sys") {
+            return None;
+        }
+        return Some(SafeArtSource::LocalFile(real));
+    }
+    if let Some(rest) = trimmed.strip_prefix("https://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.is_empty() || authority.contains('@') || authority.contains(char::is_whitespace)
+        {
+            return None;
+        }
+        let host = if authority.starts_with('[') {
+            authority
+                .split_once(']')
+                .map(|(h, _)| &h[1..])
+                .unwrap_or("")
+        } else {
+            authority.split(':').next().unwrap_or("")
+        };
+        if is_blocked_art_host(host) {
+            return None;
+        }
+        return Some(SafeArtSource::Https(trimmed.to_string()));
+    }
+    None
+}
+
+fn load_safe_mpris_art_bytes(url: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    match classify_mpris_art_url(url)? {
+        SafeArtSource::LocalFile(path) => {
+            let meta = std::fs::metadata(&path).ok()?;
+            if !meta.is_file() || meta.len() > MAX_MPRIS_ART_BYTES as u64 {
+                return None;
+            }
+            let file = std::fs::File::open(&path).ok()?;
+            let mut bytes = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
+            file.take((MAX_MPRIS_ART_BYTES as u64) + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            (bytes.len() <= MAX_MPRIS_ART_BYTES).then_some(bytes)
+        }
+        SafeArtSource::Https(https_url) => {
+            let mut child = Command::new("curl")
+                .args([
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--max-time",
+                    "5",
+                    "--connect-timeout",
+                    "3",
+                    "--max-filesize",
+                    "8388608",
+                    "--location",
+                    "--max-redirs",
+                    "3",
+                    "--silent",
+                    "--fail",
+                    "--",
+                ])
+                .arg(&https_url)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()?;
+            let stdout = child.stdout.take()?;
+            let mut bytes = Vec::new();
+            let read_ok = stdout
+                .take((MAX_MPRIS_ART_BYTES as u64) + 1)
+                .read_to_end(&mut bytes)
+                .is_ok();
+            if !read_ok || bytes.len() > MAX_MPRIS_ART_BYTES {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            let status = child.wait().ok()?;
+            status.success().then_some(bytes)
+        }
+    }
+}
+
 /// Recorta la imagen al cuadrado central y la escala a `side`×`side` píxeles (el doble del
-/// cuadro de la portada, para que se vea nítida con escala 2×).
+/// cuadro de la portada, para que se vea nítida con escala 2×). Solo decodifica formatos
+/// rasterizados seguros y acotados (nunca SVG/XML; ADR 0024, M8 y M10).
 fn square_cover_texture(bytes: &[u8], side: i32) -> Option<gdk::Texture> {
-    use gtk4::gdk_pixbuf::{InterpType, PixbufLoader};
-    let loader = PixbufLoader::new();
-    loader.write(bytes).ok()?;
-    loader.close().ok()?;
-    let pixbuf = loader.pixbuf()?;
+    use gtk4::gdk_pixbuf::InterpType;
+    use malus_de_common::sandbox::{decode_untrusted_image_bytes, ThumbnailFit};
+
+    let (pixbuf, _, _) =
+        decode_untrusted_image_bytes(bytes, side, ThumbnailFit::CoverShortSide)?;
     let (w, h) = (pixbuf.width(), pixbuf.height());
     let crop = w.min(h);
     if crop <= 0 {
         return None;
     }
     let square = pixbuf.new_subpixbuf((w - crop) / 2, (h - crop) / 2, crop, crop);
-    let scaled = square.scale_simple(side, side, InterpType::Bilinear)?;
+    let scaled = if crop > side {
+        square.scale_simple(side, side, InterpType::Bilinear)?
+    } else {
+        square
+    };
     #[allow(deprecated)]
     let texture = gdk::Texture::for_pixbuf(&scaled);
     Some(texture)
+}
+
+#[cfg(test)]
+mod mpris_art_security_tests {
+    use super::{classify_mpris_art_url, SafeArtSource};
+
+    #[test]
+    fn mpris_art_url_blocks_gvfs_http_devices_and_private_hosts() {
+        assert_eq!(classify_mpris_art_url("smb://server/share/cover.jpg"), None);
+        assert_eq!(classify_mpris_art_url("sftp://host/cover.png"), None);
+        assert_eq!(classify_mpris_art_url("http://example.com/cover.jpg"), None);
+        assert_eq!(classify_mpris_art_url("file:///dev/zero"), None);
+        assert_eq!(classify_mpris_art_url("file:///proc/self/environ"), None);
+        assert_eq!(classify_mpris_art_url("https://127.0.0.1/secret.png"), None);
+        assert_eq!(
+            classify_mpris_art_url("https://169.254.169.254/latest/meta-data/"),
+            None
+        );
+        assert_eq!(classify_mpris_art_url("https://localhost/cover.jpg"), None);
+        assert_eq!(
+            classify_mpris_art_url("https://[::1]/cover.jpg"),
+            None
+        );
+        assert_eq!(
+            classify_mpris_art_url("https://i.scdn.co/image/ab67616d0000b273"),
+            Some(SafeArtSource::Https(
+                "https://i.scdn.co/image/ab67616d0000b273".to_string()
+            ))
+        );
+    }
 }
 
 /// Píldora 4×1 de Pantalla (brillo) estilo macOS Tahoe.

@@ -18,7 +18,7 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 const THUMBNAIL_CSS: &str = include_str!("styles/thumbnail.css");
@@ -230,14 +230,18 @@ fn rotate_rgba_frame_ccw(frame: &DecodedRgbaFrame) -> DecodedRgbaFrame {
 
 fn decode_png_to_rgba(path: &Path) -> Option<DecodedRgbaFrame> {
     let file = fs::File::open(path).ok()?;
-    let mut decoder = png::Decoder::new(file);
+    decode_png_reader(file)
+}
+
+fn decode_png_reader<R: Read>(reader_src: R) -> Option<DecodedRgbaFrame> {
+    let mut decoder = png::Decoder::new(reader_src);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0u8; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).ok()?;
     let w = info.width as usize;
     let h = info.height as usize;
-    if w == 0 || h == 0 {
+    if w == 0 || h == 0 || w > 16_384 || h > 16_384 {
         return None;
     }
     let src = &buf[..info.buffer_size()];
@@ -288,20 +292,6 @@ fn safe_ffmpeg_input_arg(path: &Path) -> std::ffi::OsString {
     let mut s = std::ffi::OsString::from("file:");
     s.push(abs.as_os_str());
     s
-}
-
-fn unique_temp_path(tag: &str, ext: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    std::env::temp_dir().join(format!(
-        "malus_shot_ql_{}_{}_{}.{}",
-        tag,
-        std::process::id(),
-        nanos,
-        ext
-    ))
 }
 
 fn probe_media_metadata(path: &Path) -> MediaMetadata {
@@ -369,27 +359,63 @@ fn extract_video_poster_rgba(
     path: &Path,
     duration_secs: Option<f64>,
 ) -> Option<DecodedRgbaFrame> {
+    const MAX_POSTER_PNG_BYTES: u64 = 16 * 1024 * 1024;
     let seek_arg = match duration_secs {
         Some(d) if d > 2.0 => "0.5",
         _ => "0",
     };
-    let tmp_png = unique_temp_path("vposter", "png");
-    let ok = Command::new("ffmpeg")
-        .args(["-y", "-loglevel", "error", "-ss", seek_arg, "-i"])
-        .arg(safe_ffmpeg_input_arg(path))
-        .args(["-frames:v", "1", "-vf", "scale='min(760,iw)':-1"])
-        .arg(&tmp_png)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    let frame = if ok && tmp_png.exists() {
-        decode_png_to_rgba(&tmp_png)
-    } else {
-        None
-    };
-    let _ = fs::remove_file(&tmp_png);
-    frame
+    // Emitir el fotograma PNG directamente por stdout (`pipe:1`) dentro de `bwrap`,
+    // eliminando archivos temporales en `/tmp` y `ffmpeg -y` (ADR 0024, B9).
+    let mut child = malus_de_common::sandbox::decoder_command(
+        "ffmpeg",
+        path,
+        None,
+        malus_de_common::sandbox::DecoderLimits::ONE_SHOT,
+    )
+    .args([
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "file,pipe",
+        "-ss",
+        seek_arg,
+        "-i",
+    ])
+    .arg(safe_ffmpeg_input_arg(path))
+    .args([
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale='min(760,iw)':-1",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "png",
+        "pipe:1",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .ok()?;
+
+    let stdout = child.stdout.take()?;
+    let mut bytes = Vec::new();
+    let read_ok = stdout
+        .take(MAX_POSTER_PNG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_ok();
+    if !read_ok || (bytes.len() as u64) > MAX_POSTER_PNG_BYTES {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    let ok = child.wait().is_ok_and(|s| s.success());
+    if !ok || bytes.is_empty() {
+        return None;
+    }
+    decode_png_reader(std::io::Cursor::new(&bytes))
 }
 
 fn spawn_video_playback(
@@ -424,7 +450,15 @@ fn spawn_video_playback(
 
     if play_audio {
         if let Ok(audio_child) = Command::new("ffplay")
-            .args(["-nodisp", "-autoexit", "-loglevel", "quiet", "-i"])
+            .args([
+                "-protocol_whitelist",
+                "file",
+                "-nodisp",
+                "-autoexit",
+                "-loglevel",
+                "quiet",
+                "-i",
+            ])
             .arg(safe_ffmpeg_input_arg(path))
             .stdout(Stdio::null())
             .stderr(Stdio::null())

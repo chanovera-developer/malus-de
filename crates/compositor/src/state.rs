@@ -71,6 +71,14 @@ pub struct ClientState {
     /// Contexto de seguridad si el cliente entró por el socket de un aislamiento (Flatpak):
     /// ver `client_trust` (ADR 0024, A2).
     pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
+    /// Cliente aislado detectado por sus credenciales al aceptar la conexión (Flatpak < 1.15.6,
+    /// Snap o `bwrap` sin `wp_security_context_v1`, ADR 0024, M4).
+    pub peer_sandboxed: bool,
+    /// Binario `malus-de-*` fotografiado en el instante de `insert_client` para evitar carreras
+    /// por reutilización de PID (ADR 0024, M4).
+    pub peer_malus_component: Option<String>,
+    /// Indica si la fotografía inicial de identidad ya se ejecutó sobre el socket del cliente.
+    pub peer_inspected: bool,
 }
 
 /// Marcador en `SurfaceData::data_map` para evitar un error de protocolo falso (`InvalidSize`)

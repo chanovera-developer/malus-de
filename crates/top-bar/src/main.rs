@@ -642,9 +642,8 @@ fn build_ui(app: &Application) {
     }
 
     std::thread::spawn(move || {
-        let sock_path = malus_de_common::ipc::ipc_socket_path();
         loop {
-            if let Ok(stream) = std::os::unix::net::UnixStream::connect(&sock_path) {
+            if let Ok(stream) = malus_de_common::ipc::connect_ipc_socket() {
                 let reader = std::io::BufReader::new(stream);
                 for line in std::io::BufRead::lines(reader) {
                     if let Ok(line) = line {

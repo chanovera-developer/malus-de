@@ -18,12 +18,12 @@ use history::{
 };
 use libadwaita as adw;
 use malus_de_common::i18n::{t, tf};
-use malus_de_common::ipc::{ipc_socket_path, send_ipc_message, GlassRegion, IpcMessage};
+use malus_de_common::ipc::{connect_ipc_socket, send_ipc_message, GlassRegion, IpcMessage};
 use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -976,9 +976,11 @@ impl NotificationServer {
         };
         let rule = notif_cfg.rule_for_app(rule_key);
 
+        // No registrar `summary` ni `body` en INFO para evitar filtrar códigos 2FA o mensajes
+        // privados a `session.log` e informes de fallo (ADR 0024, B8).
         info!(
-            "Notificación recibida [id={}] de '{}' (desktop_entry='{}'): '{}' - '{}'",
-            id, app_name, desktop_entry, summary, body
+            "Notificación recibida [id={}] de '{}' (desktop_entry='{}', urgency={:?})",
+            id, app_name, desktop_entry, urgency
         );
 
         if !rule.enabled {
@@ -1167,7 +1169,7 @@ fn main() -> Result<()> {
     // Escuchar eventos IPC del compositor (tema, opacidad, apps abiertas, bloqueo y Centro de Notificaciones)
     let ipc_tx = sender.clone();
     std::thread::spawn(move || loop {
-        if let Ok(stream) = UnixStream::connect(ipc_socket_path()) {
+        if let Ok(stream) = connect_ipc_socket() {
             let reader = BufReader::new(stream);
             for line in reader.lines().map_while(Result::ok) {
                 if let Ok(msg) = serde_json::from_str::<IpcMessage>(&line) {
@@ -1383,13 +1385,34 @@ fn resolve_notification_icon(app_icon: &str, app_name: &str, pixel_size: i32) ->
     img
 }
 
+fn is_trusted_system_icon_path(path: &Path) -> bool {
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    real.starts_with("/usr/share/icons")
+        || real.starts_with("/usr/share/pixmaps")
+        || real.starts_with("/usr/local/share/icons")
+        || real.starts_with("/usr/local/share/pixmaps")
+}
+
 fn load_notification_image_pixbuf(image: &NotificationImage) -> Option<gtk4::gdk_pixbuf::Pixbuf> {
     match image {
         NotificationImage::Path(path) => {
             if !path.is_file() {
                 return None;
             }
-            gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 96, 96, true).ok()
+            if is_trusted_system_icon_path(path) {
+                return gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 96, 96, true).ok();
+            }
+            // Cualquier ruta proporcionada por un emisor D-Bus se decodifica solo como raster
+            // acotado (máx. 16 MiB y dimensiones acotadas, sin SVG/librsvg; ADR 0024, M8).
+            malus_de_common::sandbox::decode_untrusted_image_file(
+                path,
+                96,
+                16 * 1024 * 1024,
+                malus_de_common::sandbox::ThumbnailFit::FitInside,
+            )
+            .map(|(pb, _, _)| pb)
         }
         NotificationImage::RawRgba {
             width,

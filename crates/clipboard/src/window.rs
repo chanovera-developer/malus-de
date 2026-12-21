@@ -69,33 +69,25 @@ struct Entry {
 /// Lado de la miniatura en píxeles lógicos (se decodifica al doble para pantallas HiDPI).
 const THUMB_SIZE: i32 = 40;
 
-/// Miniatura de una imagen copiada y su tamaño original. Se decodifica ya reducida
-/// (`PixbufLoader` con `set_size`), no la imagen entera.
+/// Miniatura de una imagen copiada y su tamaño original. Solo decodifica formatos rasterizados
+/// seguros (nunca SVG/XML) acotando dimensiones antes de asignar el búfer (ADR 0024, M8).
 fn thumbnail(data: &[u8]) -> Option<(gdk::Texture, i32, i32)> {
-    use gtk4::gdk_pixbuf::{InterpType, PixbufLoader};
+    use gtk4::gdk_pixbuf::InterpType;
+    use malus_de_common::sandbox::{decode_untrusted_image_bytes, ThumbnailFit};
+
     let side = THUMB_SIZE * 2;
-    let loader = PixbufLoader::new();
-    let original = Rc::new(Cell::new((0, 0)));
-    {
-        let original = original.clone();
-        loader.connect_size_prepared(move |l, w, h| {
-            original.set((w, h));
-            // Lado corto a 2× la miniatura, para recortarla luego en cuadrado.
-            let scale = (side as f64 / w.min(h).max(1) as f64).min(1.0);
-            l.set_size(((w as f64 * scale).round() as i32).max(1), ((h as f64 * scale).round() as i32).max(1));
-        });
-    }
-    let fed = loader.write(data).is_ok();
-    let closed = loader.close().is_ok();
-    if !(fed && closed) {
-        return None;
-    }
-    let pixbuf = loader.pixbuf()?;
+    let (pixbuf, ow, oh) = decode_untrusted_image_bytes(data, side, ThumbnailFit::CoverShortSide)?;
     let (w, h) = (pixbuf.width(), pixbuf.height());
     let s = w.min(h);
+    if s <= 0 {
+        return None;
+    }
     let square = pixbuf.new_subpixbuf((w - s) / 2, (h - s) / 2, s, s);
-    let square = if s > side { square.scale_simple(side, side, InterpType::Bilinear)? } else { square };
-    let (ow, oh) = original.get();
+    let square = if s > side {
+        square.scale_simple(side, side, InterpType::Bilinear)?
+    } else {
+        square
+    };
     #[allow(deprecated)]
     Some((gdk::Texture::for_pixbuf(&square), ow, oh))
 }

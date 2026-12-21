@@ -56,7 +56,7 @@ use std::{
 use tracing::{error, info, warn};
 
 use crate::backend::winit::send_frames_surface_tree;
-use crate::state::{ClientState, MalusState};
+use crate::state::MalusState;
 use malus_de_common::config::{DisplayModeConfig, DisplayOutputConfig, DisplaysConfig};
 use malus_de_common::ipc::IpcMessage;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -3749,10 +3749,8 @@ pub fn run_drm() -> Result<()> {
 
         // Aceptar nuevos clientes de forma no bloqueante
         while let Ok(Some(stream)) = listener.accept() {
-            match display
-                .handle()
-                .insert_client(stream, Arc::new(ClientState::default()))
-            {
+            let client_state = Arc::new(crate::client_trust::client_state_for_stream(&stream));
+            match display.handle().insert_client(stream, client_state) {
                 Ok(_client) => {
                     info!("🎉 Nuevo cliente Wayland conectado al compositor DRM!");
                 }

@@ -340,8 +340,14 @@ impl DecodedThumbBytes {
 }
 
 fn decode_thumb_bytes(path: &Path, target_px: i32) -> Option<DecodedThumbBytes> {
-    let pb =
-        gdk_pixbuf::Pixbuf::from_file_at_scale(path, target_px * 2, target_px * 2, true).ok()?;
+    // Decodificación rasterizada acotada en tamaño y dimensiones; excluye SVG/XML no confiable
+    // y dispositivos especiales (ADR 0024, M8).
+    let (pb, _, _) = malus_de_common::sandbox::decode_untrusted_image_file(
+        path,
+        target_px * 2,
+        malus_de_common::sandbox::MAX_UNTRUSTED_IMAGE_BYTES,
+        malus_de_common::sandbox::ThumbnailFit::FitInside,
+    )?;
     if pb.colorspace() != gdk_pixbuf::Colorspace::Rgb {
         return None;
     }

@@ -168,17 +168,116 @@ impl NetworkService {
         (true, networks)
     }
 
-    /// Conecta a una red Wi-Fi
+    /// Conecta a una red Wi-Fi vía D-Bus de NetworkManager (sin invocar `nmcli`, inmune a
+    /// inyección de opciones `-` en SSIDs; ADR 0024, B7).
     pub async fn connect_to_ssid(ssid: &str) -> bool {
-        let (sender, receiver) = async_channel::bounded::<bool>(1);
-        let ssid_owned = ssid.to_string();
-        std::thread::spawn(move || {
-            let status = std::process::Command::new("nmcli")
-                .args(["dev", "wifi", "connect", &ssid_owned])
-                .status();
-            let _ = sender.send_blocking(status.map(|s| s.success()).unwrap_or(false));
-        });
-        receiver.recv().await.unwrap_or(false)
+        use std::collections::HashMap;
+        use zbus::zvariant::ObjectPath;
+
+        if ssid.is_empty() {
+            return false;
+        }
+        let Ok(conn) = Connection::system().await else {
+            return false;
+        };
+        let Some(dev_str) = Self::find_wifi_device(&conn).await else {
+            return false;
+        };
+        let Ok(dev_path) = ObjectPath::try_from(dev_str.as_str()) else {
+            return false;
+        };
+        let Ok(root_obj) = ObjectPath::try_from("/") else {
+            return false;
+        };
+
+        // 1. Si ya existe un perfil guardado para este SSID, activarlo directamente.
+        if let Ok(list_reply) = conn
+            .call_method(
+                Some("org.freedesktop.NetworkManager"),
+                "/org/freedesktop/NetworkManager/Settings",
+                Some("org.freedesktop.NetworkManager.Settings"),
+                "ListConnections",
+                &(),
+            )
+            .await
+        {
+            if let Ok(conns) = list_reply.body().deserialize::<Vec<OwnedObjectPath>>() {
+                let target_bytes = ssid.as_bytes();
+                for conn_path in conns {
+                    let Ok(settings_reply) = conn
+                        .call_method(
+                            Some("org.freedesktop.NetworkManager"),
+                            conn_path.as_str(),
+                            Some("org.freedesktop.NetworkManager.Settings.Connection"),
+                            "GetSettings",
+                            &(),
+                        )
+                        .await
+                    else {
+                        continue;
+                    };
+                    let Ok(map) = settings_reply
+                        .body()
+                        .deserialize::<HashMap<String, HashMap<String, OwnedValue>>>()
+                    else {
+                        continue;
+                    };
+                    let matches_ssid = map
+                        .get("802-11-wireless")
+                        .and_then(|w| w.get("ssid"))
+                        .and_then(|v| match &**v {
+                            Value::Array(arr) => {
+                                let bytes: Option<Vec<u8>> = arr
+                                    .iter()
+                                    .map(|item| match item {
+                                        Value::U8(b) => Some(*b),
+                                        _ => None,
+                                    })
+                                    .collect();
+                                bytes.map(|b| b.as_slice() == target_bytes)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(false);
+                    if matches_ssid {
+                        return conn
+                            .call_method(
+                                Some("org.freedesktop.NetworkManager"),
+                                "/org/freedesktop/NetworkManager",
+                                Some("org.freedesktop.NetworkManager"),
+                                "ActivateConnection",
+                                &(conn_path.as_ref(), dev_path.as_ref(), root_obj.as_ref()),
+                            )
+                            .await
+                            .is_ok();
+                    }
+                }
+            }
+        }
+
+        // 2. Red abierta nueva: crear y activar conexión directamente vía D-Bus.
+        let mut connection_section: HashMap<&str, Value<'_>> = HashMap::new();
+        connection_section.insert("id", Value::from(ssid));
+        connection_section.insert("type", Value::from("802-11-wireless"));
+        connection_section.insert("autoconnect", Value::from(true));
+
+        let mut wireless_section: HashMap<&str, Value<'_>> = HashMap::new();
+        wireless_section.insert("ssid", Value::from(ssid.as_bytes().to_vec()));
+        wireless_section.insert("mode", Value::from("infrastructure"));
+
+        let mut settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
+        settings.insert("connection", connection_section);
+        settings.insert("802-11-wireless", wireless_section);
+
+        conn.call_method(
+            Some("org.freedesktop.NetworkManager"),
+            "/org/freedesktop/NetworkManager",
+            Some("org.freedesktop.NetworkManager"),
+            "AddAndActivateConnection",
+            &(settings, dev_path.as_ref(), root_obj.as_ref()),
+        )
+        .await
+        .is_ok()
     }
 
     // Auxiliares privados

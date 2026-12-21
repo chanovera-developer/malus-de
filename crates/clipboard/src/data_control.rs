@@ -226,12 +226,8 @@ impl DataControlState {
             return;
         };
 
-        // If sensitive content is being filtered and primary sync is off, avoid even reading the
-        // secret payload over the Wayland pipe.
-        if sensitive_hint
-            && self.filter_sensitive_content.load(Ordering::Relaxed)
-            && !sync_primary
-        {
+        // Nunca leer ni replicar a PRIMARY una selección marcada como sensible (ADR 0024, M11).
+        if sensitive_hint && self.filter_sensitive_content.load(Ordering::Relaxed) {
             let on_capture = self.on_capture.clone();
             let handle = self.handle.clone();
             on_capture(

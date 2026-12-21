@@ -10,24 +10,26 @@ use gtk4::Application;
 use malus_de_common::clipboard::ClipboardCommand;
 use malus_de_common::{
     i18n::{t, tf},
-    ipc::{ipc_socket_path, IpcMessage},
+    ipc::{
+        connect_ipc_socket, connect_verified_unix_socket, peer_matches_current_uid, IpcMessage,
+    },
     logging::init_logging,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     collections::VecDeque,
-    rc::Rc,
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
-        fs::FileTypeExt,
+        fs::{FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    rc::Rc,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread,
@@ -39,6 +41,10 @@ const MAX_HISTORY_ITEMS: usize = 50;
 pub(crate) const MAX_CLIPBOARD_BYTES: usize = 10 * 1024 * 1024;
 const MAX_HISTORY_STORAGE_BYTES: usize = 50 * 1024 * 1024;
 const MAX_SENSITIVE_SCAN_BYTES: usize = 256 * 1024;
+/// Límite de encabezado JSON y conexiones concurrentes en el socket Unix (ADR 0024, B14).
+const MAX_CLIPBOARD_HEADER_BYTES: usize = 8 * 1024;
+const MAX_CLIPBOARD_IPC_CLIENTS: usize = 16;
+const CLIPBOARD_IPC_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 struct ClipboardItem {
@@ -295,7 +301,7 @@ fn main() -> Result<()> {
 }
 
 fn manager_is_running() -> bool {
-    clipboard_socket_path().is_ok_and(|path| UnixStream::connect(path).is_ok())
+    clipboard_socket_path().is_ok_and(|path| connect_verified_unix_socket(&path).is_ok())
 }
 
 fn send_to_manager(command: ClipboardCommand) -> Result<()> {
@@ -594,6 +600,12 @@ fn start_clipboard_service(
     }
     let listener = UnixListener::bind(&socket_path)
         .with_context(|| format!("No se pudo abrir el socket {}", socket_path.display()))?;
+    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600)).with_context(|| {
+        format!(
+            "No se pudieron ajustar los permisos 0600 de {}",
+            socket_path.display()
+        )
+    })?;
     info!("Socket local del historial: {}", socket_path.display());
 
     // Prefer native in-process Wayland zwlr_data_control_manager_v1 (zero wl-paste/wl-copy
@@ -630,12 +642,24 @@ fn start_clipboard_service(
     let sync_primary_for_listener = sync_primary_selection.clone();
     let filter_sensitive_for_listener = filter_sensitive_content.clone();
     let data_control_for_listener = data_control.clone();
+    let active_clients = Arc::new(AtomicUsize::new(0));
     thread::Builder::new()
         .name("clipboard-history-ipc".to_string())
         .spawn(move || {
             for incoming in listener.incoming() {
                 match incoming {
                     Ok(stream) => {
+                        if !peer_matches_current_uid(&stream) {
+                            warn!("🔒 Conexión rechazada en socket del portapapeles: UID de par distinto");
+                            continue;
+                        }
+                        if active_clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIPBOARD_IPC_CLIENTS
+                        {
+                            active_clients.fetch_sub(1, Ordering::SeqCst);
+                            warn!("Límite de conexiones concurrentes en socket del portapapeles alcanzado");
+                            continue;
+                        }
+                        let active_guard_counter = active_clients.clone();
                         let history = history_for_listener.clone();
                         let history_path = history_path_for_listener.clone();
                         let event_tx = event_tx.clone();
@@ -644,6 +668,13 @@ fn start_clipboard_service(
                         let data_control = data_control_for_listener.clone();
                         let manager = manager.lock().ok().and_then(|m| m.clone());
                         thread::spawn(move || {
+                            struct ClientSlot(Arc<AtomicUsize>);
+                            impl Drop for ClientSlot {
+                                fn drop(&mut self) {
+                                    self.0.fetch_sub(1, Ordering::SeqCst);
+                                }
+                            }
+                            let _slot = ClientSlot(active_guard_counter);
                             if let Err(error) = handle_capture(
                                 stream,
                                 manager,
@@ -834,7 +865,6 @@ pub(crate) fn select_mime_type_from_slice(offered: &[&str]) -> Option<String> {
         "image/avif",
         "image/heic",
         "image/heif",
-        "image/svg+xml",
         "text/uri-list",
         "text/plain;charset=utf-8",
         "text/plain;charset=UTF-8",
@@ -1048,7 +1078,7 @@ fn send_capture(
     primary_selection: bool,
     sensitive_hint: bool,
 ) -> Result<()> {
-    let mut stream = UnixStream::connect(clipboard_socket_path()?)
+    let mut stream = connect_verified_unix_socket(&clipboard_socket_path()?)
         .context("El gestor de portapapeles no está disponible")?;
     serde_json::to_writer(
         &mut stream,
@@ -1069,6 +1099,21 @@ fn send_capture(
     Ok(())
 }
 
+fn read_bounded_header_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> Result<String> {
+    let mut buf = Vec::with_capacity(256);
+    let n = reader
+        .take((max_bytes + 1) as u64)
+        .read_until(b'\n', &mut buf)
+        .context("No se pudo leer el encabezado del portapapeles")?;
+    if n == 0 {
+        bail!("Conexión IPC cerrada sin encabezado");
+    }
+    if buf.len() > max_bytes || !buf.ends_with(b"\n") {
+        bail!("El encabezado del portapapeles excede el límite de {max_bytes} bytes");
+    }
+    String::from_utf8(buf).context("El encabezado del portapapeles no es UTF-8 válido")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_capture(
     stream: UnixStream,
@@ -1080,11 +1125,9 @@ fn handle_capture(
     filter_sensitive_content: Arc<AtomicBool>,
     data_control: Option<DataControlHandle>,
 ) -> Result<()> {
+    let _ = stream.set_read_timeout(Some(CLIPBOARD_IPC_READ_TIMEOUT));
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .context("No se pudo leer el encabezado del portapapeles")?;
+    let line = read_bounded_header_line(&mut reader, MAX_CLIPBOARD_HEADER_BYTES)?;
     // Comandos de la barra de menús, el Centro de Control o `--show`.
     if let Ok(command) = serde_json::from_str::<ClipboardCommand>(&line) {
         let manager = manager.context("El gestor aún no está listo")?;
@@ -1142,20 +1185,10 @@ fn process_captured_payload(
     if filter_sensitive_content.load(Ordering::Relaxed)
         && (sensitive_hint || is_sensitive_content(&mime_type, &data))
     {
+        // Nunca replicar secretos hacia PRIMARY ni guardarlos en el historial (ADR 0024, M11).
         event_tx
             .send_blocking(UiEvent::SensitiveSkipped)
             .map_err(|_| anyhow::anyhow!("La interfaz del historial ya no está disponible"))?;
-        if sync_primary {
-            let target_primary = !primary_selection;
-            let mut state = history
-                .lock()
-                .map_err(|_| anyhow::anyhow!("El historial del portapapeles está bloqueado"))?;
-            mark_manager_payload(&mut state, &mime_type, &data);
-            drop(state);
-            if let Err(error) = copy_to_selection(data_control, &mime_type, &data, target_primary) {
-                error!("No se pudo sincronizar la selección sensible: {error:#}");
-            }
-        }
         return Ok(());
     }
 
@@ -1268,7 +1301,7 @@ fn start_compositor_listener(event_tx: Sender<UiEvent>) -> Result<()> {
             let mut backoff_secs: u64 = 1;
             let mut warned_disconnected = false;
             loop {
-                match UnixStream::connect(ipc_socket_path()) {
+                match connect_ipc_socket() {
                     Ok(stream) => {
                         backoff_secs = 1;
                         warned_disconnected = false;
@@ -1560,5 +1593,73 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn sensitive_payload_is_never_stored_or_synced_to_primary() {
+        use super::{process_captured_payload, UiEvent};
+        use std::sync::atomic::AtomicBool;
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "malus-de-clipboard-sens-{}-{unique}",
+            std::process::id()
+        ));
+        let path = dir.join("history.dat");
+        let history = Arc::new(Mutex::new(ClipboardHistory::default()));
+        let (tx, rx) = async_channel::unbounded();
+        let sync_primary = Arc::new(AtomicBool::new(true));
+        let filter_sensitive = Arc::new(AtomicBool::new(true));
+
+        // Incluso con sync_primary=true y data_control=None (donde intentar copiar lanzaría
+        // wl-copy), un secreto marcado o detectado por heurística debe omitirse sin replicar.
+        process_captured_payload(
+            "text/plain".to_string(),
+            b"password = \"super-secret-value\"".to_vec(),
+            false,
+            true,
+            &history,
+            &path,
+            &tx,
+            &sync_primary,
+            &filter_sensitive,
+            None,
+        )
+        .unwrap();
+
+        assert!(matches!(rx.try_recv(), Ok(UiEvent::SensitiveSkipped)));
+        let guard = history.lock().unwrap();
+        assert!(guard.items.is_empty());
+        assert!(guard.manager_copy.is_none());
+        drop(guard);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn svg_is_not_auto_selected_over_text_and_oversized_ipc_header_is_rejected() {
+        use super::{read_bounded_header_line, MAX_CLIPBOARD_HEADER_BYTES};
+        use std::io::Cursor;
+
+        // image/svg+xml ya no se captura como imagen automática (ADR 0024, M8).
+        assert_eq!(
+            select_mime_type("image/svg+xml\ntext/plain\n").as_deref(),
+            Some("text/plain")
+        );
+
+        let mut ok_reader = Cursor::new(b"{\"command\":\"show\"}\n".to_vec());
+        assert_eq!(
+            read_bounded_header_line(&mut ok_reader, MAX_CLIPBOARD_HEADER_BYTES).unwrap(),
+            "{\"command\":\"show\"}\n"
+        );
+
+        let mut huge = vec![b'a'; MAX_CLIPBOARD_HEADER_BYTES + 32];
+        huge.push(b'\n');
+        let mut huge_reader = Cursor::new(huge);
+        assert!(read_bounded_header_line(&mut huge_reader, MAX_CLIPBOARD_HEADER_BYTES).is_err());
     }
 }
