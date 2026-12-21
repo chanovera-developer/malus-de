@@ -162,3 +162,32 @@ menubutton.mui-menu-pill > button > box {
     padding: 0;
     margin: 0;
 }
+
+/* Campo de cristal (glass::input_shell): el campo, transparente; la cápsula la dibuja Cairo.
+   El relleno y el tamaño de letra los pone cada app. Vale también para una caja con el campo
+   dentro (icono + campo). */
+.mui-glass-input,
+.mui-glass-input:focus,
+.mui-glass-input:focus-within,
+.mui-glass-input entry,
+.mui-glass-input searchentry,
+.mui-glass-input > text,
+.mui-glass-input entry > text {
+    background: none;
+    border: none;
+    box-shadow: none;
+    outline: none;
+}
+.mui-glass-input > text,
+.mui-glass-input entry > text {
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+}
+searchentry.mui-glass-input > image {
+    color: alpha(currentColor, 0.6);
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+}

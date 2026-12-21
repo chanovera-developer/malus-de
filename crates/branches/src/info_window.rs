@@ -820,7 +820,6 @@ fn show_get_info_impl(
 
     // Popover rápido de etiquetas de color al pulsar el botón de etiqueta
     let tags_popover = Popover::builder()
-        .has_arrow(false)
         .css_classes(["malus-popover-menu"])
         .build();
     tags_popover.set_parent(&tag_picker_btn);
@@ -878,7 +877,7 @@ fn show_get_info_impl(
         });
     }
     tags_pop_box.append(&clear_tags_btn);
-    tags_popover.set_child(Some(&tags_pop_box));
+    malus_de_ui::popover::set_content(&tags_popover, &tags_pop_box);
 
     {
         let pop_open = tags_popover.clone();

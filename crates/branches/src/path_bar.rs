@@ -140,7 +140,6 @@ impl PathBar {
                     };
                     g.set_state(gtk4::EventSequenceState::Claimed);
                     let pop = gtk4::Popover::builder()
-                        .has_arrow(false)
                         .autohide(true)
                         .css_classes(["malus-popover-menu"])
                         .build();
@@ -245,7 +244,7 @@ impl PathBar {
                     }
                     menu_box.append(&b_info);
 
-                    pop.set_child(Some(&menu_box));
+                    malus_de_ui::popover::set_content(&pop, &menu_box);
                     pop.popup();
                 });
                 btn.add_controller(rc);

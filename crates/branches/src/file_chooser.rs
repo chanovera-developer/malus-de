@@ -760,7 +760,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         .css_classes(["branches-search-entry"])
         .build();
     let search_shell =
-        crate::app_window::create_squircle_input_shell(&search, SEARCH_HEIGHT, None);
+        malus_de_ui::glass::input_shell(&search, SEARCH_HEIGHT, None);
     search_shell.set_width_request(180);
 
     let header_toolbar = GtkBox::builder()
@@ -830,7 +830,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
             .css_classes(["branches-search-entry", "branches-fc-name-entry"])
             .build();
         // Campo squircle con anillo de foco de acento, como el buscador.
-        let shell = crate::app_window::create_squircle_input_shell(
+        let shell = malus_de_ui::glass::input_shell(
             &entry,
             NAME_FIELD_HEIGHT,
             Some(NAME_FIELD_RADIUS),

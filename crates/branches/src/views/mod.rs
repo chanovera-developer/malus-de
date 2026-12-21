@@ -321,7 +321,7 @@ pub(super) fn make_context_menu_button(label: &str) -> gtk4::Button {
             lbl.set_xalign(0.0);
         }
     }
-    crate::app_window::attach_squircle_menu_hover(&btn);
+    malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
     btn
 }
 
@@ -357,7 +357,7 @@ fn make_context_menu_icon_button(
         .has_frame(false)
         .css_classes(["popover-menu-item"])
         .build();
-    crate::app_window::attach_squircle_menu_hover(&btn);
+    malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
     btn
 }
 
@@ -427,15 +427,15 @@ fn attach_cascading_submenu(
     submenu_content.set_valign(gtk4::Align::Start);
 
     let sub_pop = gtk4::Popover::builder()
-        .has_arrow(false)
         .autohide(false)
         .position(gtk4::PositionType::Right)
         .css_classes(["malus-popover-menu"])
         .build();
     sub_pop.set_vexpand(false);
     sub_pop.set_valign(gtk4::Align::Start);
+    malus_de_ui::popover::set_content(&sub_pop, submenu_content);
+    // Después del cristal, que fija su propio desplazamiento.
     sub_pop.set_offset(-5, -6);
-    sub_pop.set_child(Some(submenu_content));
     sub_pop.set_parent(trigger_btn);
 
     all_submenus.borrow_mut().push(sub_pop.downgrade());
@@ -774,7 +774,7 @@ fn make_check_menu_button(label: &str, checked: bool, right_arrow: bool) -> gtk4
         .has_frame(false)
         .css_classes(["popover-menu-item"])
         .build();
-    crate::app_window::attach_squircle_menu_hover(&btn);
+    malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
     btn
 }
 
@@ -796,7 +796,6 @@ pub(super) fn show_background_context_menu(
     };
 
     let popover = gtk4::Popover::builder()
-        .has_arrow(false)
         .autohide(true)
         .css_classes(["malus-popover-menu"])
         .build();
@@ -1017,7 +1016,7 @@ pub(super) fn show_background_context_menu(
     }
     main_box.append(&btn_options);
 
-    popover.set_child(Some(&main_box));
+    malus_de_ui::popover::set_content(&popover, &main_box);
     popover.popup();
 }
 
@@ -1389,7 +1388,6 @@ pub(super) fn show_item_context_menu(
 
     let es = malus_de_common::is_spanish_locale();
     let popover = gtk4::Popover::builder()
-        .has_arrow(false)
         .css_classes(["malus-popover-menu"])
         .build();
     popover.set_parent(anchor);
@@ -1439,7 +1437,7 @@ pub(super) fn show_item_context_menu(
             "win.delete_permanent_item",
             &target_str,
         ));
-        popover.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&popover, &vbox);
         popover.popup();
         return;
     }
@@ -1800,7 +1798,7 @@ pub(super) fn show_item_context_menu(
                     .has_frame(false)
                     .css_classes(["popover-menu-item"])
                     .build();
-                crate::app_window::attach_squircle_menu_hover(&item_btn);
+                malus_de_ui::button::style(&item_btn, malus_de_ui::button::Look::MenuRow, 8, 3);
                 let pop_main = popover.downgrade();
                 let aw = anchor_widget.downgrade();
                 let t_str = target_str.clone();
@@ -1834,7 +1832,7 @@ pub(super) fn show_item_context_menu(
                     .has_frame(false)
                     .css_classes(["popover-menu-item"])
                     .build();
-                crate::app_window::attach_squircle_menu_hover(&item_btn);
+                malus_de_ui::button::style(&item_btn, malus_de_ui::button::Look::MenuRow, 8, 3);
                 let pop_main = popover.downgrade();
                 let aw = anchor_widget.downgrade();
                 let t_str = target_str.clone();
@@ -2015,7 +2013,7 @@ pub(super) fn show_item_context_menu(
         vbox.append(&wp_btn);
     }
 
-    popover.set_child(Some(&vbox));
+    malus_de_ui::popover::set_content(&popover, &vbox);
     popover.popup();
 }
 

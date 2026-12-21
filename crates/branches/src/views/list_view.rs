@@ -2194,7 +2194,6 @@ fn create_list_header(
             };
             g.set_state(gtk4::EventSequenceState::Claimed);
             let pop = gtk4::Popover::builder()
-                .has_arrow(false)
                 .autohide(true)
                 .css_classes(["malus-popover-menu"])
                 .build();
@@ -2253,7 +2252,7 @@ fn create_list_header(
                 });
                 menu_box.append(&btn);
             }
-            pop.set_child(Some(&menu_box));
+            malus_de_ui::popover::set_content(&pop, &menu_box);
             pop.popup();
         });
         hbox.add_controller(right_click);

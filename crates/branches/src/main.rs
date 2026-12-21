@@ -952,14 +952,13 @@ mod tests {
         assert!(search_btn_block.contains("background: transparent;"));
         assert!(search_btn_block.contains("border: none;"));
 
-        assert!(css.contains(".branches-search-shell"));
+        // El fondo del buscador lo quita malus-de-ui (`mui-glass-input`); aquí solo su tamaño.
         let search_entry_block = css
             .split(".branches-search-entry {")
             .nth(1)
             .and_then(|s| s.split('}').next())
             .expect("Debe existir .branches-search-entry");
-        assert!(search_entry_block.contains("background: transparent;"));
-        assert!(search_entry_block.contains("border: none;"));
+        assert!(search_entry_block.contains("padding: 0 10px;"));
 
         assert!(css.contains("border-radius: 5px;"));
         assert!(css.contains("menubutton.branches-tool-btn"));

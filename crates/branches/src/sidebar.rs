@@ -1731,7 +1731,6 @@ impl SidebarInner {
                 let Some(r) = row_rc.upgrade() else { return };
                 g.set_state(gtk4::EventSequenceState::Claimed);
                 let pop = Popover::builder()
-                    .has_arrow(false)
                     .css_classes(["malus-popover-menu"])
                     .build();
                 pop.set_parent(&r);
@@ -1752,7 +1751,7 @@ impl SidebarInner {
                     refresh_all_sidebars();
                 });
                 vbox.append(&del_btn);
-                pop.set_child(Some(&vbox));
+                malus_de_ui::popover::set_content(&pop, &vbox);
                 pop.popup();
             });
             row.add_controller(rc);
@@ -2026,7 +2025,6 @@ fn show_add_bookmark_popover(
 ) {
     let current = get_current_folder();
     let pop = Popover::builder()
-        .has_arrow(false)
         .css_classes(["malus-popover-menu"])
         .build();
     pop.set_parent(anchor);
@@ -2115,7 +2113,7 @@ fn show_add_bookmark_popover(
         vbox.append(&btn_restore);
     }
 
-    pop.set_child(Some(&vbox));
+    malus_de_ui::popover::set_content(&pop, &vbox);
     pop.popup();
 }
 
@@ -2128,7 +2126,7 @@ fn make_sidebar_menu_item(label: &str) -> Button {
     if let Some(lbl) = btn.child().and_then(|c| c.downcast::<Label>().ok()) {
         lbl.set_xalign(0.0);
     }
-    crate::app_window::attach_squircle_menu_hover(&btn);
+    malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
     btn
 }
 
@@ -2335,7 +2333,6 @@ fn attach_folder_context_menu(
             return;
         };
         let pop = Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         pop.set_parent(&row_widget);
@@ -2446,7 +2443,7 @@ fn attach_folder_context_menu(
         }
         vbox.append(&dock_btn);
 
-        pop.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&pop, &vbox);
         pop.popup();
     });
     row.add_controller(right_click);
@@ -3380,7 +3377,6 @@ fn attach_bookmark_context_menu(
             return;
         };
         let pop = Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         pop.set_parent(&row_widget);
@@ -3455,7 +3451,7 @@ fn attach_bookmark_context_menu(
         }
         vbox.append(&info_btn);
 
-        pop.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&pop, &vbox);
         pop.popup();
     });
     row.add_controller(right_click);
@@ -3487,7 +3483,6 @@ fn attach_applications_row_handlers(
             return;
         };
         let pop = Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         pop.set_parent(&row_widget);
@@ -3591,7 +3586,7 @@ fn attach_applications_row_handlers(
         }
         vbox.append(&dock_btn);
 
-        pop.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&pop, &vbox);
         pop.popup();
     });
     row.add_controller(right_click);
@@ -3619,7 +3614,6 @@ fn attach_virtual_row_handlers(row: &ListBoxRow, cb: Rc<dyn Fn()>, new_tab_targe
     right_click.connect_pressed(move |g, _n, x, y| {
         g.set_state(gtk4::EventSequenceState::Claimed);
         let pop = Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         pop.set_parent(&row_ref);
@@ -3651,7 +3645,7 @@ fn attach_virtual_row_handlers(row: &ListBoxRow, cb: Rc<dyn Fn()>, new_tab_targe
         }
         vbox.append(&new_tab_btn);
 
-        pop.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&pop, &vbox);
         pop.popup();
     });
     row.add_controller(right_click);
@@ -3751,7 +3745,6 @@ fn attach_network_context_menu(row: &ListBoxRow, on_navigate: &Rc<dyn Fn(PathBuf
     click.connect_pressed(move |g, _n, x, y| {
         g.set_state(gtk4::EventSequenceState::Claimed);
         let popover = gtk4::Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         popover.set_parent(&row_ref);
@@ -3781,7 +3774,7 @@ fn attach_network_context_menu(row: &ListBoxRow, on_navigate: &Rc<dyn Fn(PathBuf
             vbox.append(&gvfs_btn);
         }
 
-        popover.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&popover, &vbox);
         popover.popup();
     });
     row.add_controller(click);
@@ -3794,7 +3787,6 @@ fn attach_trash_context_menu(row: &ListBoxRow) {
     click.connect_pressed(move |g, _n, x, y| {
         g.set_state(gtk4::EventSequenceState::Claimed);
         let popover = gtk4::Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         popover.set_parent(&row_ref);
@@ -3811,7 +3803,7 @@ fn attach_trash_context_menu(row: &ListBoxRow) {
             let _ = anchor.activate_action("win.empty_trash", None);
         });
         vbox.append(&empty_btn);
-        popover.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&popover, &vbox);
         popover.popup();
     });
     row.add_controller(click);
@@ -4045,7 +4037,6 @@ fn attach_tag_context_menu(
             return;
         };
         let pop = Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         pop.set_parent(&row_widget);
@@ -4181,7 +4172,7 @@ fn attach_tag_context_menu(
             vbox.append(&color_btn);
         }
 
-        pop.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&pop, &vbox);
         pop.popup();
     });
 

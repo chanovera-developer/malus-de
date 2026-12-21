@@ -354,7 +354,11 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     // Campos.
     let entry = gtk4::Entry::builder().placeholder_text("Campo").width_chars(18).build();
     let search = gtk4::SearchEntry::builder().placeholder_text("Buscar").width_chars(18).build();
-    col.append(&row(&[field::wrap(&entry, Some(radius::FIELD)).upcast_ref(), field::wrap(&search, None).upcast_ref()]));
+    // Campo de cristal (el buscador de Branches); el relleno del texto lo pone cada app.
+    let glass_search = gtk4::SearchEntry::builder().placeholder_text("Buscar en Branches").width_chars(18).build();
+    glass_search.set_margin_start(8);
+    let glass = malus_de_ui::glass::input_shell(&glass_search, 30, None);
+    col.append(&row(&[field::wrap(&entry, Some(radius::FIELD)).upcast_ref(), field::wrap(&search, None).upcast_ref(), glass.upcast_ref()]));
 
     // Lista con selección y lista agrupada.
     let lists = gtk4::Box::new(Orientation::Horizontal, 20);

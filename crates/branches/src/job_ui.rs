@@ -6,7 +6,7 @@ use crate::jobs::{
 use gtk4::prelude::*;
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, CheckButton, Label, MenuButton, Orientation,
-    Popover, ProgressBar, Separator, Window,
+    ProgressBar, Separator, Window,
 };
 use malus_de_common::i18n::{t, tf};
 use std::cell::{Cell, RefCell};
@@ -61,11 +61,12 @@ impl JobUiController {
         jobs_list_box.set_margin_end(12);
         jobs_list_box.set_size_request(310, -1);
 
-        let popover = Popover::builder()
-            .has_arrow(true)
-            .css_classes(["malus-popover-menu", "branches-jobs-popover"])
-            .child(&jobs_list_box)
-            .build();
+        // Globo de cristal con pico hacia la cápsula, como los demás menús de la barra.
+        let bubble = malus_de_ui::bubble::Bubble::with_arrow();
+        bubble.popover.add_css_class("malus-popover-menu");
+        bubble.popover.add_css_class("branches-jobs-popover");
+        bubble.body.append(&jobs_list_box);
+        let popover = bubble.popover;
 
         let pill_btn = MenuButton::builder()
             .child(&pill_content)

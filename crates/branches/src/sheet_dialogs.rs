@@ -122,7 +122,7 @@ fn alert_button(label: &str, kind: CapsuleKind) -> (gtk4::Overlay, Button) {
 /// Campo de texto squircle con anillo de foco de acento (como «Guardar como»).
 fn squircle_entry(entry: &Entry, height: i32, radius: f64) -> gtk4::Overlay {
     entry.add_css_class("branches-search-entry");
-    let shell = crate::app_window::create_squircle_input_shell(entry, height, Some(radius));
+    let shell = malus_de_ui::glass::input_shell(entry, height, Some(radius));
     shell.set_hexpand(true);
     shell
 }
@@ -563,7 +563,7 @@ pub(crate) fn go_to_folder(parent: &Window, base: &Path, on_go: impl Fn(PathBuf)
                     .height_request(GOTO_ROW_HEIGHT)
                     .css_classes(["popover-menu-item", "malus-goto-row"])
                     .build();
-                crate::app_window::attach_squircle_menu_hover(&btn);
+                malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
                 let go = go.clone();
                 let p = path.clone();
                 btn.connect_clicked(move |_| go(p.clone()));
@@ -677,7 +677,7 @@ fn display_path(path: &Path) -> String {
 /// Campo grande de «Ir a la carpeta»: icono + entrada dentro de la cápsula squircle de cristal.
 fn squircle_entry_box(field: &GtkBox, entry: &Entry) -> gtk4::Overlay {
     entry.add_css_class("branches-search-entry");
-    let shell = crate::app_window::create_squircle_input_shell(field, 38, Some(10.0));
+    let shell = malus_de_ui::glass::input_shell(field, 38, Some(10.0));
     shell.set_hexpand(true);
     // El anillo de foco sigue al campo de texto, no a la caja.
     let _ = entry;

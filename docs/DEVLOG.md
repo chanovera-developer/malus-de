@@ -4,6 +4,23 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: los menús, campos y botones de Branches
+
+Branches deja sus copias de los componentes y usa los de `malus-de-ui`. Con esto se cierra la fase 3 del [ADR 0022](decisiones/0022-framework-ui-malus.md).
+
+### Cambios Clave
+- **Filas de menú:** `attach_squircle_menu_hover` (22 llamadas) pasa a `button::style(…, Look::MenuRow, 8, 3)`, el mismo resaltado que en Ajustes. «Ir a la carpeta» lo sigue mostrando con las flechas, porque marca la fila con `PRELIGHT`.
+- **Menús:** los 31 popovers `malus-popover-menu` pasan al cristal del crate con `popover::set_content`.
+  - Conservan la clase: la hoja del sistema da a sus botones el fondo transparente y el relleno de fila, y de ella cuelgan reglas de Branches como los puntos de color de las etiquetas.
+  - Los submenús y los desplegables de Ajustes de Branches ponen su desplazamiento después del cristal, que fija el suyo.
+  - El de las operaciones en curso pasa a globo con pico, como los demás menús de la barra.
+- **Campos:** `create_squircle_input_shell` pasa al crate como `malus_de_ui::glass::input_shell`. La hoja del crate deja el campo transparente (`mui-glass-input`) y Branches conserva solo su relleno y su tamaño de letra.
+- **Botones de los modales:** el OK de los avisos, Cancelar y Renombrar del renombrado por lotes y «Listo» al personalizar la barra eran tres copias del mismo dibujo. Pasan a `button::pill`. Cambia su forma: de rectángulo redondeado a cápsula, como en Ajustes.
+- **Galería:** un campo de cristal junto a los demás.
+- **Comprobado:** compila sin avisos y arranca sin avisos de GTK. Pasan 124 de las 125 pruebas de Branches: `multi_selection_helpers_and_views_work_across_list_columns_and_gallery` ya fallaba antes de este cambio al correr con las demás, y sola pasa. Falta abrir los menús en pantalla.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: el `?` y el `••• ⌄`
 
 Los dos últimos controles propios de Ajustes pasan a `malus_de_ui::button` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 3).

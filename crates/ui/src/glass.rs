@@ -410,3 +410,40 @@ mod tests {
 }
 
 
+
+/// Campo de texto de cristal: cápsula squircle con relleno de cristal, brillo y borde, que pasa
+/// a anillo de acento con el foco ([`paint_glass_input_outline`]). `field` es el campo (o una
+/// caja con un icono y el campo); queda transparente con la clase `mui-glass-input`, y su
+/// relleno y tamaño de letra los pone cada app. Sin `radius`, el radio concéntrico de las
+/// cápsulas de la barra ([`toolbar_pill_radius`]).
+pub fn input_shell(field: &impl IsA<gtk4::Widget>, height: i32, radius: Option<f64>) -> gtk4::Overlay {
+    crate::style::ensure();
+    let field = field.as_ref();
+    field.add_css_class("mui-glass-input");
+    let shell = gtk4::Overlay::builder().height_request(height).valign(gtk4::Align::Center).vexpand(false).build();
+    let bg = gtk4::DrawingArea::builder().hexpand(true).vexpand(true).can_target(false).build();
+    let focus = gtk4::EventControllerFocus::new();
+    focus.connect_enter(glib::clone!(#[weak] bg, move |_| bg.queue_draw()));
+    focus.connect_leave(glib::clone!(#[weak] bg, move |_| bg.queue_draw()));
+    field.add_controller(focus.clone());
+    bg.set_draw_func(move |area, cr, w, h| {
+        let (w, h) = (w as f64, h as f64);
+        if w <= 2.0 || h <= 2.0 {
+            return;
+        }
+        let dark = widget_is_dark(area);
+        let radius = radius.map(|r| r.min(h / 2.0)).unwrap_or_else(|| toolbar_pill_radius(h));
+        if cr.save().is_ok() {
+            squircle_path(cr, w, h, radius);
+            cr.set_source_rgba(1.0, 1.0, 1.0, if dark { 0.10 } else { 0.94 });
+            let _ = cr.fill();
+            let _ = cr.restore();
+        }
+        paint_glass_input_outline(cr, w, h, radius, dark, focus.contains_focus());
+    });
+    shell.set_overflow(gtk4::Overflow::Hidden);
+    shell.set_child(Some(&bg));
+    shell.add_overlay(field);
+    shell.set_measure_overlay(field, false);
+    shell
+}

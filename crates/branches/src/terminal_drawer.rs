@@ -1064,7 +1064,6 @@ impl TerminalDrawer {
 
     fn show_context_menu(self: &Rc<Self>, x: f64, y: f64) {
         let pop = Popover::builder()
-            .has_arrow(false)
             .autohide(true)
             .pointing_to(&gdk::Rectangle::new(x as i32, y as i32, 1, 1))
             .css_classes(["malus-popover-menu"])
@@ -1139,7 +1138,7 @@ impl TerminalDrawer {
             }),
         );
 
-        pop.set_child(Some(&menu));
+        malus_de_ui::popover::set_content(&pop, &menu);
         pop.popup();
     }
 }

@@ -585,54 +585,15 @@ button.branches-search-btn.has-query {
     color: @accent_bg_color;
 }
 
-.branches-search-shell {
-    background: transparent;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-}
-
 window.branches-window searchentry.branches-search-entry,
 searchentry.branches-search-entry,
 .branches-search-entry {
-    background: transparent;
-    background-color: transparent;
-    border: none;
-    box-shadow: none;
-    outline: none;
     min-height: 0;
     min-width: 0;
     padding: 0 10px;
     margin: 0;
     font-size: 12.5px;
     color: @window_fg_color;
-}
-
-window.branches-window searchentry.branches-search-entry > text,
-searchentry.branches-search-entry > text,
-.branches-search-entry > text {
-    min-height: 0;
-    padding: 0;
-    margin: 0;
-    background: transparent;
-    color: @window_fg_color;
-}
-
-window.branches-window searchentry.branches-search-entry > image,
-searchentry.branches-search-entry > image,
-.branches-search-entry > image {
-    color: alpha(currentColor, 0.60);
-    min-height: 0;
-    min-width: 0;
-    padding: 0;
-    margin: 0;
-}
-
-searchentry.branches-search-entry:focus,
-.branches-search-entry:focus-within {
-    outline: none;
-    box-shadow: none;
-    border: none;
 }
 
 .branches-icon-canvas,
@@ -2717,49 +2678,6 @@ window.branches-alert-fallback-window {
     color: alpha(@view_fg_color, 0.72);
 }
 
-button.branches-alert-ok-btn {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    border-radius: 0px;
-    padding: 0px 14px;
-    margin: 0px;
-    min-width: 0px;
-    min-height: 22px;
-    font-size: 12px;
-    font-weight: 600;
-    color: @accent_fg_color;
-}
-
-button.branches-alert-ok-btn label {
-    color: @accent_fg_color;
-    font-weight: 600;
-}
-
-button.branches-alert-ok-btn:disabled,
-button.branches-alert-ok-btn:disabled label {
-    color: alpha(@window_fg_color, 0.36);
-}
-
-button.branches-modal-secondary-btn {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    border-radius: 0px;
-    padding: 0px 14px;
-    margin: 0px;
-    min-width: 0px;
-    min-height: 22px;
-    font-size: 12px;
-    font-weight: 500;
-    color: @window_fg_color;
-}
-
-button.branches-modal-secondary-btn label {
-    color: @window_fg_color;
-    font-weight: 500;
-}
-
 /* ========================================================= */
 /* MODAL DE RENOMBRADO POR LOTES (BATCH RENAME TAHOE)        */
 /* ========================================================= */
@@ -3050,21 +2968,12 @@ dropdown.branches-customizer-dropdown > button {
     font-size: 12px;
 }
 
-button.branches-customizer-ok-btn,
-button.branches-customizer-ok-btn:hover,
-button.branches-customizer-ok-btn:active {
+/* «Listo» del personalizador: la cápsula de acento de malus-de-ui, más grande. */
+button.mui-pill.branches-modal-btn.branches-customizer-ok-btn {
     min-height: 26px;
     min-width: 64px;
     padding: 0px 18px;
-    border-radius: 0px;
-    background: transparent;
-    background-color: transparent;
-    background-image: none;
-    border: none;
-    box-shadow: none;
     font-size: 12.5px;
-    font-weight: 600;
-    color: @accent_fg_color;
 }
 
 .branches-customizer-drag-ghost {
@@ -3880,6 +3789,11 @@ button.mui-pill-accent label {
     font-weight: 600;
 }
 
+/* Botones de los modales (avisos, renombrado por lotes, personalizar la barra): más anchos. */
+button.mui-pill.branches-modal-btn {
+    padding: 0px 14px;
+}
+
 /* La hoja no tiene semáforo: la barra lateral no reserva sus 56 px. */
 .branches-file-chooser .branches-sidebar {
     padding-top: 6px;
@@ -3944,7 +3858,7 @@ button.branches-fc-disclosure:hover {
     background-color: alpha(@window_fg_color, 0.10);
 }
 
-/* Campo «Guardar como» dentro de su cápsula squircle (create_squircle_input_shell). */
+/* Campo «Guardar como» dentro de su cápsula squircle (malus_de_ui::glass::input_shell). */
 entry.branches-search-entry.branches-fc-name-entry {
     font-size: 13px;
     padding: 0px 8px;
@@ -4054,7 +3968,7 @@ button.malus-goto-row label {
     color: alpha(@window_fg_color, 0.5);
 }
 
-/* Fila elegida (ratón o ↑/↓): fondo de acento (attach_squircle_menu_hover) y texto blanco. */
+/* Fila elegida (ratón o ↑/↓): fondo de acento (malus_de_ui::button, fila de menú) y texto blanco. */
 button.malus-goto-row:hover label,
 button.malus-goto-row.selected label,
 button.malus-goto-row:hover image,

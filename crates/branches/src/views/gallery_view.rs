@@ -2302,7 +2302,6 @@ fn build_single_more_action_button(item: &FileItem) -> Button {
         t("branches.views.preview_more_btn"),
     );
     let more_pop = Popover::builder()
-        .has_arrow(false)
         .css_classes(["malus-popover-menu"])
         .build();
     more_pop.set_parent(&more_btn);
@@ -2322,7 +2321,7 @@ fn build_single_more_action_button(item: &FileItem) -> Button {
         if let Some(l) = b.child().and_then(|c| c.downcast::<Label>().ok()) {
             l.set_xalign(0.0);
         }
-        crate::app_window::attach_squircle_menu_hover(&b);
+        malus_de_ui::button::style(&b, malus_de_ui::button::Look::MenuRow, 8, 3);
         menu.append(&b);
         b
     };
@@ -2340,7 +2339,7 @@ fn build_single_more_action_button(item: &FileItem) -> Button {
     let pop_info = add_pop_item(&more_menu, t("branches.menu.get_info"));
     let pop_term = add_pop_item(&more_menu, t("branches.menu.open_in_terminal"));
     let pop_copy = add_pop_item(&more_menu, t("branches.menu.copy_path"));
-    more_pop.set_child(Some(&more_menu));
+    malus_de_ui::popover::set_content(&more_pop, &more_menu);
 
     if let Some(pop_pdf) = pop_pdf {
         let p_str = item.path.to_string_lossy().to_string();

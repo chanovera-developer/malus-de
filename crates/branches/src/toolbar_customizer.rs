@@ -2,7 +2,7 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, DragIcon, DragSource, DrawingArea, DropDown, DropTarget,
+    Align, Box as GtkBox, DragIcon, DragSource, DrawingArea, DropDown, DropTarget,
     FlowBox, GestureClick, Image, Justification, Label, Orientation, Overlay, PolicyType, Popover,
     PositionType, ScrolledWindow, SelectionMode, StringList,
 };
@@ -985,77 +985,14 @@ impl ToolbarCustomizerSheet {
         let footer_spacer = GtkBox::new(Orientation::Horizontal, 0);
         footer_spacer.set_hexpand(true);
 
-        let ok_btn = Button::builder()
-            .label(t("branches.toolbar_customizer.done_btn"))
-            .has_frame(false)
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .hexpand(false)
-            .vexpand(false)
-            .css_classes(["branches-alert-ok-btn", "branches-customizer-ok-btn"])
-            .build();
+        let (ok_wrap, ok_btn) =
+            malus_de_ui::button::pill(t("branches.toolbar_customizer.done_btn"), malus_de_ui::surface::Pill::Accent);
+        ok_btn.add_css_class("branches-modal-btn");
+        ok_btn.add_css_class("branches-customizer-ok-btn");
         {
             let on_done_c = on_done.clone();
             ok_btn.connect_clicked(move |_| on_done_c());
         }
-
-        let ok_bg = DrawingArea::new();
-        ok_bg.set_can_target(false);
-        ok_bg.set_hexpand(true);
-        ok_bg.set_vexpand(true);
-        let ok_weak = ok_btn.downgrade();
-        ok_bg.set_draw_func(move |_, cr, w, h| {
-            let width = w as f64;
-            let height = h as f64;
-            if width <= 2.0 || height <= 2.0 {
-                return;
-            }
-            let flags = ok_weak
-                .upgrade()
-                .map(|b| b.state_flags())
-                .unwrap_or(gtk4::StateFlags::empty());
-            let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
-            let active = flags.contains(gtk4::StateFlags::ACTIVE);
-            let (r, g, b) = malus_de_common::config::load_accent_color();
-
-            let _ = cr.save();
-            cr.translate(0.5, 0.5);
-            let btn_r = 9.0_f64.min((height - 1.0) * 0.45).max(4.0);
-            crate::app_window::squircle_path(cr, width - 1.0, height - 1.0, btn_r);
-            if active {
-                cr.set_source_rgba(r * 0.80, g * 0.80, b * 0.80, 1.0);
-            } else if hovered {
-                cr.set_source_rgba(
-                    r + (1.0 - r) * 0.08,
-                    g + (1.0 - g) * 0.08,
-                    b + (1.0 - b) * 0.08,
-                    1.0,
-                );
-            } else {
-                cr.set_source_rgba(r, g, b, 1.0);
-            }
-            let _ = cr.fill_preserve();
-            cr.set_source_rgba(r * 0.72, g * 0.72, b * 0.72, 0.28);
-            cr.set_line_width(1.0);
-            let _ = cr.stroke();
-            let _ = cr.restore();
-        });
-        {
-            let bg_state = ok_bg.clone();
-            ok_btn.connect_state_flags_changed(move |_, _| {
-                bg_state.queue_draw();
-            });
-        }
-
-        let ok_wrap = Overlay::builder()
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .hexpand(false)
-            .vexpand(false)
-            .build();
-        ok_wrap.set_child(Some(&ok_bg));
-        ok_wrap.add_overlay(&ok_btn);
-        ok_wrap.set_measure_overlay(&ok_btn, true);
 
         footer.append(&show_lbl);
         footer.append(&display_dropdown);

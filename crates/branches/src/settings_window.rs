@@ -658,12 +658,10 @@ fn build_general_tab(parent_window: &Window) -> GtkBox {
     dropdown_btn.set_child(Some(&dropdown_row));
 
     let dropdown_popover = Popover::builder()
-        .has_arrow(false)
         .position(gtk4::PositionType::Bottom)
         .halign(Align::Start)
         .css_classes(["malus-popover-menu", "branches-settings-dropdown-popover"])
         .build();
-    dropdown_popover.set_offset(0, 4);
     dropdown_popover.set_parent(&dropdown_btn);
 
     let menu_box = GtkBox::builder()
@@ -675,7 +673,9 @@ fn build_general_tab(parent_window: &Window) -> GtkBox {
         .margin_start(4)
         .margin_end(4)
         .build();
-    dropdown_popover.set_child(Some(&menu_box));
+    malus_de_ui::popover::set_content(&dropdown_popover, &menu_box);
+    // Después del cristal, que fija su propio desplazamiento.
+    dropdown_popover.set_offset(0, 4);
 
     let apply_target_selection: Rc<dyn Fn(String)> = {
         let current_target = current_target.clone();
@@ -1157,7 +1157,6 @@ fn build_tags_tab() -> GtkBox {
 
                 // Clic derecho para quitar de favoritas
                 let pop = Popover::builder()
-                    .has_arrow(false)
                     .css_classes(["malus-popover-menu", "branches-settings-dropdown-popover"])
                     .build();
                 let rm_btn = Button::builder()
@@ -1186,7 +1185,7 @@ fn build_tags_tab() -> GtkBox {
                 pop_box.set_margin_start(4);
                 pop_box.set_margin_end(4);
                 pop_box.append(&rm_btn);
-                pop.set_child(Some(&pop_box));
+                malus_de_ui::popover::set_content(&pop, &pop_box);
                 pop.set_parent(&dot_btn);
                 let pop_unparent = pop.clone();
                 dot_btn.connect_unrealize(move |_| {
@@ -1288,7 +1287,6 @@ fn build_tags_tab() -> GtkBox {
                 dot_btn.set_child(Some(&create_settings_tag_dot(&meta.color_id, 13)));
 
                 let color_pop = Popover::builder()
-                    .has_arrow(false)
                     .position(gtk4::PositionType::Right)
                     .css_classes(["malus-popover-menu", "branches-settings-dropdown-popover"])
                     .build();
@@ -1341,7 +1339,7 @@ fn build_tags_tab() -> GtkBox {
                 for def in crate::db::TAG_CATALOG.iter() {
                     add_color_choice(def.id, def.label());
                 }
-                color_pop.set_child(Some(&color_box));
+                malus_de_ui::popover::set_content(&color_pop, &color_box);
                 color_pop.set_parent(&dot_btn);
                 let pop_unp = color_pop.clone();
                 dot_btn.connect_unrealize(move |_| {
@@ -2163,12 +2161,10 @@ fn build_advanced_tab() -> GtkBox {
     dropdown_btn.set_child(Some(&dropdown_row));
 
     let dropdown_popover = Popover::builder()
-        .has_arrow(false)
         .position(gtk4::PositionType::Bottom)
         .halign(Align::Start)
         .css_classes(["malus-popover-menu", "branches-settings-dropdown-popover"])
         .build();
-    dropdown_popover.set_offset(0, 4);
     dropdown_popover.set_parent(&dropdown_btn);
 
     let menu_box = GtkBox::builder()
@@ -2180,7 +2176,9 @@ fn build_advanced_tab() -> GtkBox {
         .margin_start(4)
         .margin_end(4)
         .build();
-    dropdown_popover.set_child(Some(&menu_box));
+    malus_de_ui::popover::set_content(&dropdown_popover, &menu_box);
+    // Después del cristal, que fija su propio desplazamiento.
+    dropdown_popover.set_offset(0, 4);
 
     let populate_scope_menu: Rc<dyn Fn()> = {
         let menu_box_c = menu_box.clone();

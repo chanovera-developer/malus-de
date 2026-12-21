@@ -16,7 +16,7 @@ use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, DragIcon, DragSource,
-    DrawingArea, DropTarget, EventControllerFocus, EventControllerKey, GestureClick, Image, Label,
+    DrawingArea, DropTarget, EventControllerKey, GestureClick, Image, Label,
     MenuButton, Orientation, Overlay, PackType, Paned, Popover, SearchEntry, Separator, Stack,
     StackTransitionType, ToggleButton, WindowControls, WindowHandle,
 };
@@ -240,74 +240,10 @@ pub(crate) fn show_branches_alert_modal(
         content.append(&detail_lbl);
     }
 
-    let ok_btn = Button::builder()
-        .label(malus_de_common::i18n::t("common.ok"))
-        .has_frame(false)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .hexpand(false)
-        .vexpand(false)
-        .css_classes(["branches-alert-ok-btn"])
-        .build();
-
-    let ok_bg = DrawingArea::new();
-    ok_bg.set_can_target(false);
-    ok_bg.set_hexpand(true);
-    ok_bg.set_vexpand(true);
-    let ok_weak = ok_btn.downgrade();
-    ok_bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let flags = ok_weak
-            .upgrade()
-            .map(|b| b.state_flags())
-            .unwrap_or(gtk4::StateFlags::empty());
-        let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
-        let active = flags.contains(gtk4::StateFlags::ACTIVE);
-        let (r, g, b) = malus_de_common::config::load_accent_color();
-
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        let btn_r = 8.5_f64.min((height - 1.0) * 0.45).max(4.0);
-        squircle_path(cr, width - 1.0, height - 1.0, btn_r);
-        if active {
-            cr.set_source_rgba(r * 0.80, g * 0.80, b * 0.80, 1.0);
-        } else if hovered {
-            cr.set_source_rgba(
-                r + (1.0 - r) * 0.08,
-                g + (1.0 - g) * 0.08,
-                b + (1.0 - b) * 0.08,
-                1.0,
-            );
-        } else {
-            cr.set_source_rgba(r, g, b, 1.0);
-        }
-        let _ = cr.fill_preserve();
-        cr.set_source_rgba(r * 0.72, g * 0.72, b * 0.72, 0.28);
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-        let _ = cr.restore();
-    });
-    {
-        let bg_state = ok_bg.clone();
-        ok_btn.connect_state_flags_changed(move |_, _| {
-            bg_state.queue_draw();
-        });
-    }
-
-    let ok_wrap = Overlay::builder()
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .hexpand(false)
-        .vexpand(false)
-        .margin_top(6)
-        .build();
-    ok_wrap.set_child(Some(&ok_bg));
-    ok_wrap.add_overlay(&ok_btn);
-    ok_wrap.set_measure_overlay(&ok_btn, true);
+    let (ok_wrap, ok_btn) =
+        malus_de_ui::button::pill(malus_de_common::i18n::t("common.ok"), malus_de_ui::surface::Pill::Accent);
+    ok_btn.add_css_class("branches-modal-btn");
+    ok_wrap.set_margin_top(6);
     content.append(&ok_wrap);
 
     card_overlay.add_overlay(&content);
@@ -418,145 +354,10 @@ pub(crate) fn show_branches_alert_modal(
     ok_btn.grab_focus();
 }
 
-/// Envuelve el contenido de un botón de menú en un Overlay con DrawingArea Cairo Squircle azul semitransparente.
-pub(crate) fn attach_squircle_menu_hover(btn: &Button) {
-    let Some(inner) = btn.child() else {
-        return;
-    };
-    btn.add_css_class("malus-squircle-menu-item");
-    btn.set_child(gtk4::Widget::NONE);
-    inner.set_margin_top(3);
-    inner.set_margin_bottom(3);
-    inner.set_margin_start(8);
-    inner.set_margin_end(8);
-
-    let bg = gtk4::DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(false);
-
-    let btn_weak = btn.downgrade();
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let Some(b) = btn_weak.upgrade() else {
-            return;
-        };
-        let flags = b.state_flags();
-        if flags.contains(gtk4::StateFlags::INSENSITIVE) {
-            return;
-        }
-        let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
-        let active = flags.contains(gtk4::StateFlags::ACTIVE);
-        if !hovered && !active {
-            return;
-        }
-        let _ = cr.save();
-        squircle_path(cr, width, height, 14.0);
-        let (red, green, blue) = malus_de_common::config::load_accent_color();
-        if active {
-            cr.set_source_rgba(red * 0.78, green * 0.78, blue * 0.78, 0.86);
-        } else {
-            cr.set_source_rgba(red, green, blue, 0.74);
-        }
-        let _ = cr.fill();
-        let _ = cr.restore();
-    });
-
-    let bg_state = bg.clone();
-    btn.connect_state_flags_changed(move |_, _| {
-        bg_state.queue_draw();
-    });
-
-    let overlay = Overlay::builder()
-        .hexpand(true)
-        .vexpand(false)
-        .valign(Align::Center)
-        .build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(&inner);
-    overlay.set_measure_overlay(&inner, true);
-    btn.set_vexpand(false);
-    btn.set_valign(Align::Start);
-    btn.set_child(Some(&overlay));
-}
-
 /// Envuelve un `SearchEntry` en la misma cápsula squircle en Cairo que el filtro de Ajustes.
 fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
-    let shell = create_squircle_input_shell(entry, BRANCHES_SEARCH_HEIGHT, None);
+    let shell = malus_de_ui::glass::input_shell(entry, BRANCHES_SEARCH_HEIGHT, None);
     shell.set_halign(Align::End);
-    shell
-}
-
-/// Cápsula squircle en Cairo para un campo de texto (buscador o entrada): fondo de cristal,
-/// borde y anillo de foco en el color de acento. Sin `radius`, el radio concéntrico de las
-/// cápsulas de la barra. El campo necesita la clase `branches-search-entry` (sin fondo propio).
-pub(crate) fn create_squircle_input_shell(
-    entry: &impl IsA<gtk4::Widget>,
-    height: i32,
-    radius: Option<f64>,
-) -> Overlay {
-    let entry = entry.as_ref();
-    let shell = Overlay::builder()
-        .height_request(height)
-        .valign(Align::Center)
-        .vexpand(false)
-        .css_classes(["branches-search-shell"])
-        .build();
-
-    let bg = DrawingArea::builder()
-        .hexpand(true)
-        .vexpand(true)
-        .can_target(false)
-        .build();
-
-    let focus_ctrl = EventControllerFocus::new();
-    let focus_state = focus_ctrl.clone();
-    let bg_draw = bg.clone();
-    focus_ctrl.connect_enter(move |_| bg_draw.queue_draw());
-    let bg_draw_leave = bg.clone();
-    focus_ctrl.connect_leave(move |_| bg_draw_leave.queue_draw());
-    entry.add_controller(focus_ctrl);
-
-    let bg_weak = bg.downgrade();
-    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(area) = bg_weak.upgrade() {
-            area.queue_draw();
-        }
-    });
-
-    bg.set_draw_func(move |_, cr, w, h| {
-        let w = w as f64;
-        let h = h as f64;
-        if w <= 2.0 || h <= 2.0 {
-            return;
-        }
-        let is_dark = libadwaita::StyleManager::default().is_dark();
-        let focused = focus_state.contains_focus();
-        // Mismo cristal y radio concéntrico que las cápsulas de la barra de herramientas.
-        let radius = radius
-            .map(|r| r.min(h / 2.0))
-            .unwrap_or_else(|| crate::glass_pill::toolbar_pill_radius(h));
-        if cr.save().is_ok() {
-            squircle_path(cr, w, h, radius);
-            if is_dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-            } else {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.94);
-            }
-            let _ = cr.fill();
-            let _ = cr.restore();
-        }
-        crate::glass_pill::paint_glass_input_outline(cr, w, h, radius, is_dark, focused);
-    });
-
-    shell.set_overflow(gtk4::Overflow::Hidden);
-    shell.set_child(Some(&bg));
-    shell.add_overlay(entry);
-    shell.set_measure_overlay(entry, false);
     shell
 }
 
@@ -1224,7 +1025,6 @@ impl BranchesWindow {
         );
 
         let view_popover = Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         let view_pop_box = GtkBox::new(Orientation::Vertical, 1);
@@ -1288,7 +1088,7 @@ impl BranchesWindow {
                 .has_frame(false)
                 .css_classes(["popover-menu-item"])
                 .build();
-            attach_squircle_menu_hover(&btn);
+            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
             let bw_vm = win_weak_holder.clone();
             let pop_c = view_popover.clone();
             btn.connect_clicked(move |_| {
@@ -1300,7 +1100,7 @@ impl BranchesWindow {
             view_pop_box.append(&btn);
             view_mode_checks_vec.push((mode_id, check));
         }
-        view_popover.set_child(Some(&view_pop_box));
+        malus_de_ui::popover::set_content(&view_popover, &view_pop_box);
         let view_mode_checks = Rc::new(view_mode_checks_vec);
 
         let view_menu_btn = MenuButton::builder()
@@ -1317,7 +1117,6 @@ impl BranchesWindow {
         sort_pill_box.add_css_class("branches-toolbar-solo-pill");
 
         let group_popover = Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         let group_pop_box = GtkBox::builder()
@@ -1386,7 +1185,7 @@ impl BranchesWindow {
                 .has_frame(false)
                 .css_classes(["popover-menu-item"])
                 .build();
-            attach_squircle_menu_hover(&btn);
+            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
             let bw_grp = win_weak_holder.clone();
             let pop_c = group_popover.clone();
             let target_id = group_variant.as_str();
@@ -1399,7 +1198,7 @@ impl BranchesWindow {
             group_pop_box.append(&btn);
             group_checks_vec.push((group_variant, check));
         }
-        group_popover.set_child(Some(&group_pop_box));
+        malus_de_ui::popover::set_content(&group_popover, &group_pop_box);
         {
             let bw_grp_show = win_weak_holder.clone();
             let checks = Rc::new(group_checks_vec);
@@ -1503,7 +1302,6 @@ impl BranchesWindow {
             .build();
 
         let action_popover = gtk4::Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu", "branches-action-popover"])
             .build();
         let action_box = GtkBox::builder()
@@ -1511,7 +1309,7 @@ impl BranchesWindow {
             .spacing(1)
             .width_request(256)
             .build();
-        action_popover.set_child(Some(&action_box));
+        malus_de_ui::popover::set_content(&action_popover, &action_box);
         let action_submenus: Rc<RefCell<Vec<Popover>>> = Rc::new(RefCell::new(Vec::new()));
         {
             let subs_close = action_submenus.clone();
@@ -1594,11 +1392,10 @@ impl BranchesWindow {
         // Ruta (desplegable jerárquico de carpetas contenedoras estilo Finder)
         let path_pill_box = make_solo_pill();
         let path_popover = Popover::builder()
-            .has_arrow(false)
             .css_classes(["malus-popover-menu"])
             .build();
         let path_pop_box = GtkBox::new(Orientation::Vertical, 1);
-        path_popover.set_child(Some(&path_pop_box));
+        malus_de_ui::popover::set_content(&path_popover, &path_pop_box);
         let path_menu_btn = MenuButton::builder()
             .child(&make_dual_content(
                 "folder-symbolic",
@@ -1659,7 +1456,7 @@ impl BranchesWindow {
                         .has_frame(false)
                         .css_classes(["popover-menu-item"])
                         .build();
-                    attach_squircle_menu_hover(&btn);
+                    malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
                     let bw_nav = bw_path_pop.clone();
                     let pop_close = pop_ref.clone();
                     let target = ancestor.clone();
@@ -3412,7 +3209,6 @@ impl BranchesWindow {
                 return;
             }
             let pop = Popover::builder()
-                .has_arrow(false)
                 .css_classes(["malus-popover-menu"])
                 .build();
             pop.set_parent(&bw.header_toolbar);
@@ -3454,7 +3250,7 @@ impl BranchesWindow {
                     .has_frame(false)
                     .css_classes(["popover-menu-item"])
                     .build();
-                attach_squircle_menu_hover(&btn);
+                malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
                 let pop_c = pop.clone();
                 let bw_m = Rc::downgrade(&bw);
                 btn.connect_clicked(move |_| {
@@ -3486,7 +3282,7 @@ impl BranchesWindow {
                 .has_frame(false)
                 .css_classes(["popover-menu-item"])
                 .build();
-            attach_squircle_menu_hover(&cust_btn);
+            malus_de_ui::button::style(&cust_btn, malus_de_ui::button::Look::MenuRow, 8, 3);
             {
                 let pop_c = pop.clone();
                 let bw_c = Rc::downgrade(&bw);
@@ -3499,7 +3295,7 @@ impl BranchesWindow {
             }
             vbox.append(&cust_btn);
 
-            pop.set_child(Some(&vbox));
+            malus_de_ui::popover::set_content(&pop, &vbox);
             pop.connect_closed(|p| {
                 p.unparent();
             });
@@ -3791,7 +3587,7 @@ impl BranchesWindow {
                 .css_classes(["popover-menu-item"])
                 .build();
             btn.set_action_name(Some(action));
-            attach_squircle_menu_hover(&btn);
+            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
             let pop_c = popover.clone();
             btn.connect_clicked(move |_| pop_c.popdown());
             btn
@@ -3963,7 +3759,7 @@ impl BranchesWindow {
                         .has_frame(false)
                         .css_classes(["popover-menu-item"])
                         .build();
-                    attach_squircle_menu_hover(&btn);
+                    malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
                     Self::compact_tag_row(&row);
                     let bw_t = bw_w.clone();
                     let tid = meta.tag_id.clone();
@@ -3997,7 +3793,7 @@ impl BranchesWindow {
                         .has_frame(false)
                         .css_classes(["popover-menu-item"])
                         .build();
-                    attach_squircle_menu_hover(&more_btn);
+                    malus_de_ui::button::style(&more_btn, malus_de_ui::button::Look::MenuRow, 8, 3);
                     Self::compact_tag_row(&more_row);
                     let flag_c = show_all_c.clone();
                     let rb_s = rb_slot.clone();
@@ -4024,7 +3820,7 @@ impl BranchesWindow {
                     if let Some(l) = clear_btn.child().and_then(|c| c.downcast::<Label>().ok()) {
                         l.set_xalign(0.0);
                     }
-                    attach_squircle_menu_hover(&clear_btn);
+                    malus_de_ui::button::style(&clear_btn, malus_de_ui::button::Look::MenuRow, 8, 3);
                     let bw_cl = bw_w.clone();
                     let p_vec = paths.clone();
                     let pop_cl = pop_c.clone();
@@ -4167,7 +3963,7 @@ impl BranchesWindow {
                 .has_frame(false)
                 .css_classes(["popover-menu-item"])
                 .build();
-            attach_squircle_menu_hover(&btn);
+            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
             btn
         };
 
@@ -4188,15 +3984,15 @@ impl BranchesWindow {
             sub_box.set_vexpand(false);
             sub_box.set_valign(Align::Start);
             let sub = Popover::builder()
-                .has_arrow(false)
                 .autohide(false)
                 .position(gtk4::PositionType::Right)
                 .css_classes(["malus-popover-menu"])
                 .build();
             sub.set_vexpand(false);
             sub.set_valign(Align::Start);
+            malus_de_ui::popover::set_content(&sub, sub_box);
+            // Después del cristal, que fija su propio desplazamiento.
             sub.set_offset(-5, -6);
-            sub.set_child(Some(sub_box));
             sub.set_parent(trigger);
             submenus.borrow_mut().push(sub.clone());
 
@@ -4622,7 +4418,7 @@ impl BranchesWindow {
                 .has_frame(false)
                 .css_classes(["popover-menu-item"])
                 .build();
-            attach_squircle_menu_hover(&btn);
+            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
             btn
         };
         use_groups_btn.set_action_name(Some("win.toggle_use_groups"));
@@ -5693,7 +5489,6 @@ impl BranchesWindow {
             return;
         }
         let popover = gtk4::Popover::builder()
-            .has_arrow(true)
             .css_classes(["malus-popover-menu"])
             .build();
         popover.set_parent(anchor);
@@ -5717,7 +5512,7 @@ impl BranchesWindow {
                     lbl.set_xalign(0.0);
                 }
             }
-            attach_squircle_menu_hover(&item_btn);
+            malus_de_ui::button::style(&item_btn, malus_de_ui::button::Look::MenuRow, 8, 3);
             let bw = self.clone_ref();
             let pop = popover.clone();
             let steps = idx + 1;
@@ -5732,7 +5527,7 @@ impl BranchesWindow {
             vbox.append(&item_btn);
         }
 
-        popover.set_child(Some(&vbox));
+        malus_de_ui::popover::set_content(&popover, &vbox);
         popover.popup();
     }
 
@@ -7884,7 +7679,6 @@ impl BranchesWindow {
             return;
         }
         let pop = Popover::builder()
-            .has_arrow(false)
             .autohide(true)
             .css_classes(["malus-popover-menu"])
             .build();
@@ -7932,7 +7726,7 @@ impl BranchesWindow {
             });
             menu_box.append(&btn);
         }
-        pop.set_child(Some(&menu_box));
+        malus_de_ui::popover::set_content(&pop, &menu_box);
         pop.popup();
     }
 
