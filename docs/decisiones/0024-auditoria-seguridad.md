@@ -198,11 +198,11 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 - [x] Icono genérico en Branches, y nombre de archivo real con icono genérico en el escritorio, para los `.desktop` que no son de confianza.
 - [ ] Prueba en pantalla: un `.desktop` descargado pregunta una vez y, tras confiar, se abre sin preguntar; los accesos directos del dock no preguntan.
 
-### Fase 2 — Clientes con privilegios en el compositor (A2)
-- [ ] `wp_security_context_v1` y datos de cliente con el aislamiento.
-- [ ] Filtros de los globals `wlr-data-control`, `wlr-layer-shell` y `ext-session-lock` para clientes aislados.
-- [ ] Comprobación del binario por `/proc/<pid>/exe` para `malus-lock`, la barra, el dock y `ext-session-lock`, con pruebas de la función que decide.
-- [ ] Prueba en pantalla: una app Flatpak no ve el portapapeles en segundo plano ni puede crear capas; el bloqueo, la barra y el dock siguen funcionando.
+### Fase 2 — Clientes con privilegios en el compositor (A2) ✅ (2026-12-21, falta la prueba en pantalla)
+- [x] `wp_security_context_v1`: `ClientState::security_context` y `enable_security_context`, que llaman los backends DRM y winit con su bucle de eventos. En winit solo fuera del greeter, porque allí no hay bucle.
+- [x] Filtros de los globals `wlr-data-control`, `wlr-layer-shell`, `ext-session-lock` y `wp_security_context_manager_v1` para clientes aislados.
+- [x] Nuevo `crates/compositor/src/client_trust.rs`. Las capas `malus-…` exigen un binario `malus-de-…` de una carpeta de confianza; `malus-lock` y `ext-session-lock`, el de `malus-de-session-lock`. Además, el proceso debe estar en el mismo espacio de montaje que el compositor, porque dentro de un aislamiento `/usr/bin` es otro sistema de archivos. Pruebas de la decisión sobre la ruta y del espacio de montaje.
+- [ ] Prueba en pantalla: una app Flatpak no ve el portapapeles en segundo plano ni puede crear capas; el bloqueo, la barra, el dock, las notificaciones y el agente de polkit siguen funcionando.
 
 ### Fase 3 — Escritura privilegiada sin `/tmp` (M1) ✅ (2026-12-21, falta la prueba en pantalla)
 - [x] `install_file_privileged` con un script fijo de root (`PRIVILEGED_INSTALL_SCRIPT`) que lee la entrada estándar, escribe `<ruta>.malus-new` y lo renombra. Se usó `sh -c` en lugar de `tee` para poder renombrar al final. Probado fuera de root con `chown` simulado.

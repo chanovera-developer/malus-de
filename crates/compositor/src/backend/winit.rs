@@ -236,6 +236,11 @@ pub fn run_winit() -> Result<()> {
                 }
             }
         };
+    // Contextos de seguridad de Flatpak con el bucle que ya se despacha en cada vuelta
+    // (ADR 0024, A2). En el greeter no hay bucle ni apps aisladas.
+    if let Some(ref el) = xwayland_loop {
+        state.enable_security_context(el.handle());
+    }
 
     info!("============================================================");
     info!("✨ MALUS DE: Compositor Wayland Smithay (Modo Anidado Activo)");

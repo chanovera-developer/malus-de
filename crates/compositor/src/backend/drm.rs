@@ -2451,6 +2451,8 @@ pub fn run_drm() -> Result<()> {
 
     // 8. Registrar fuentes de eventos en el EventLoop de Calloop
     let loop_handle = event_loop.handle();
+    // Contextos de seguridad de Flatpak (ADR 0024, A2).
+    state.enable_security_context(loop_handle.clone());
 
     if !state.greeter_mode {
         if let Err(err) = crate::backend::xwayland::start(loop_handle.clone(), &state.display_handle)

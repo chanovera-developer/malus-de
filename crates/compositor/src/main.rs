@@ -17,6 +17,7 @@ pub mod shadow;
 pub mod shortcuts;
 pub mod snap_layouts;
 pub mod canopy_visual;
+pub mod client_trust;
 pub mod ssd;
 pub mod state;
 pub mod theme_transition;

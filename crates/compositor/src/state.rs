@@ -68,6 +68,9 @@ use malus_de_common::ipc::{AppSwitcherItem, IpcBroadcaster, IpcMessage};
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    /// Contexto de seguridad si el cliente entró por el socket de un aislamiento (Flatpak):
+    /// ver `client_trust` (ADR 0024, A2).
+    pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
 }
 
 /// Marcador en `SurfaceData::data_map` para evitar un error de protocolo falso (`InvalidSize`)
@@ -610,6 +613,10 @@ pub struct MalusState {
     pub data_device_state: DataDeviceState,
     pub primary_selection_state: PrimarySelectionState,
     pub data_control_state: DataControlState,
+    /// `wp_security_context_v1`: se anuncia cuando el backend da el bucle de eventos
+    /// (`enable_security_context`), que es donde se atienden los sockets de cada aislamiento.
+    pub security_context_state: Option<smithay::wayland::security_context::SecurityContextState>,
+    pub loop_handle: Option<smithay::reexports::calloop::LoopHandle<'static, MalusState>>,
     pub output_manager_state: OutputManagerState,
     pub seat: Seat<MalusState>,
     pub focus_cpu_priority: FocusCpuPriority,
@@ -2410,8 +2417,14 @@ impl MalusState {
             smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<Self>(&dh);
         let xwayland_shell_state =
             smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
-        let layer_shell_state = WlrLayerShellState::new::<Self>(&dh);
-        let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, |_| true);
+        // Los clientes aislados no ven las capas, el bloqueo ni el portapapeles en segundo
+        // plano (ADR 0024, A2).
+        let layer_shell_state = WlrLayerShellState::new_with_filter::<Self, _>(&dh, |client| {
+            !crate::client_trust::is_sandboxed(client)
+        });
+        let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, |client| {
+            !crate::client_trust::is_sandboxed(client)
+        });
         let fractional_scale_manager_state = FractionalScaleManagerState::new::<Self>(&dh);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
         let xdg_foreign_state =
@@ -2424,7 +2437,9 @@ impl MalusState {
         let seat = seat_state.new_wl_seat(&dh, "malus-seat-0");
         let data_device_state = DataDeviceState::new::<Self>(&dh);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
-        let data_control_state = DataControlState::new::<Self, _>(&dh, None, |_| true);
+        let data_control_state = DataControlState::new::<Self, _>(&dh, None, |client| {
+            !crate::client_trust::is_sandboxed(client)
+        });
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
 
         let ipc_broadcaster = IpcBroadcaster::new();
@@ -2472,6 +2487,8 @@ impl MalusState {
             data_device_state,
             primary_selection_state,
             data_control_state,
+            security_context_state: None,
+            loop_handle: None,
             output_manager_state,
             seat,
             focus_cpu_priority: FocusCpuPriority::default(),
@@ -12237,6 +12254,25 @@ impl WlrLayerShellHandler for MalusState {
                     .insert_if_missing_threadsafe(|| LayerRoleDestroyedMarker(AtomicBool::new(false)));
             }
         });
+        // Las capas `malus-…` reciben trato especial (barra, dock, bloqueo…): solo se aceptan de
+        // un binario de Malus, y `malus-lock` solo del de bloqueo (ADR 0024, A2).
+        let layer_client = self
+            .display_handle
+            .get_client(smithay::reexports::wayland_server::Resource::id(
+                surface.wl_surface(),
+            ))
+            .ok();
+        let layer_allowed = layer_client.as_ref().is_some_and(|client| {
+            crate::client_trust::may_create_layer(&self.display_handle, client, &namespace)
+        });
+        if !layer_allowed {
+            tracing::warn!(
+                "🚨 [SECURITY] Rechazada capa '{}' de un cliente que no es un componente de Malus",
+                namespace
+            );
+            surface.send_close();
+            return;
+        }
         if namespace == "malus-lock" {
             let layer_client_pid = self
                 .display_handle
@@ -12573,6 +12609,19 @@ impl SessionLockHandler for MalusState {
         }
 
         let lock_res = confirmation.ext_session_lock().clone();
+        // Solo `malus-de-session-lock` bloquea: otro cliente que bloquease podría desbloquear
+        // luego, p. ej. si gana la carrera al relanzamiento tras caerse el bloqueo (ADR 0024, A2).
+        let lock_client = self.display_handle.get_client(lock_res.id()).ok();
+        let lock_allowed = lock_client.as_ref().is_some_and(|client| {
+            crate::client_trust::may_lock_session(&self.display_handle, client)
+        });
+        if !lock_allowed {
+            tracing::warn!(
+                "🚨 [SECURITY] Solicitud ext-session-lock-v1 rechazada: el cliente no es malus-de-session-lock"
+            );
+            drop(confirmation);
+            return;
+        }
         let client_pid = self
             .display_handle
             .get_client(lock_res.id())
@@ -12650,6 +12699,62 @@ impl SessionLockHandler for MalusState {
 }
 
 delegate_session_lock!(MalusState);
+
+impl MalusState {
+    /// Anuncia `wp_security_context_v1` con el bucle de eventos del backend, que atiende los
+    /// sockets que crea cada aislamiento (ADR 0024, A2). Sin él no se anuncia: un aislamiento
+    /// que lo usara y no fuera atendido se quedaría sin poder conectarse.
+    pub fn enable_security_context(
+        &mut self,
+        handle: smithay::reexports::calloop::LoopHandle<'static, MalusState>,
+    ) {
+        if self.security_context_state.is_some() {
+            return;
+        }
+        self.loop_handle = Some(handle);
+        // Un cliente aislado no puede crear contextos anidados (lo exige el protocolo).
+        self.security_context_state = Some(
+            smithay::wayland::security_context::SecurityContextState::new::<Self, _>(
+                &self.display_handle,
+                |client| !crate::client_trust::is_sandboxed(client),
+            ),
+        );
+    }
+}
+
+impl smithay::wayland::security_context::SecurityContextHandler for MalusState {
+    fn context_created(
+        &mut self,
+        source: smithay::wayland::security_context::SecurityContextListenerSource,
+        context: smithay::wayland::security_context::SecurityContext,
+    ) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        tracing::info!(
+            "🔒 Contexto de seguridad: {:?} {:?}",
+            context.sandbox_engine,
+            context.app_id
+        );
+        let result = handle.insert_source(source, move |stream, _, state: &mut MalusState| {
+            let client_state = ClientState {
+                security_context: Some(context.clone()),
+                ..ClientState::default()
+            };
+            if let Err(err) = state
+                .display_handle
+                .insert_client(stream, Arc::new(client_state))
+            {
+                tracing::warn!("No se pudo registrar un cliente aislado: {err:?}");
+            }
+        });
+        if let Err(err) = result {
+            tracing::warn!("No se pudo atender el socket del contexto de seguridad: {err}");
+        }
+    }
+}
+
+smithay::delegate_security_context!(MalusState);
 
 /// Determina si una `LayerSurface` que acaba de hacer `commit` debe recibir foco de teclado
 /// automáticamente:
