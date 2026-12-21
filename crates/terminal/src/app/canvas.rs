@@ -7,11 +7,13 @@ use gtk4::glib;
 use gtk4::pango;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Button, DrawingArea, DropTarget, EventControllerFocus, EventControllerKey,
-    EventControllerMotion, EventControllerScroll, EventControllerScrollFlags, GestureClick,
-    GestureDrag, Image, Overlay,
+    Align, Box as GtkBox, Button, DrawingArea, DropTarget, EventControllerFocus,
+    EventControllerKey, EventControllerMotion, EventControllerScroll, EventControllerScrollFlags,
+    GestureClick, GestureDrag, Image, Label, Orientation, Overlay, Popover, PositionType,
+    Separator,
 };
 use malus_de_ui::button::{self, Look};
+use malus_de_ui::popover;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -265,6 +267,48 @@ impl TerminalPane {
         self.canvas.queue_draw();
     }
 
+    pub fn has_selection(&self) -> bool {
+        let st = self.state.borrow();
+        let Some((a, b)) = st.selection else {
+            return false;
+        };
+        !st.emu.extract_selection_text(a, b).is_empty()
+    }
+
+    pub fn select_all(&self) {
+        let mut st = self.state.borrow_mut();
+        let rows = st.emu.rows();
+        let cols = st.emu.cols();
+        if rows == 0 || cols == 0 {
+            return;
+        }
+        let mut last_non_empty = 0usize;
+        for r in 0..rows {
+            if !st.emu.viewport_row_text(r).trim_end().is_empty() {
+                last_non_empty = r;
+            }
+        }
+        st.selection = Some(((0, 0), (last_non_empty, cols.saturating_sub(1))));
+        drop(st);
+        self.sync_primary_selection();
+        self.canvas.queue_draw();
+    }
+
+    fn sync_primary_selection(&self) {
+        let text = {
+            let st = self.state.borrow();
+            let Some((a, b)) = st.selection else {
+                return;
+            };
+            st.emu.extract_selection_text(a, b)
+        };
+        if !text.is_empty() {
+            if let Some(display) = gdk::Display::default() {
+                display.primary_clipboard().set_text(&text);
+            }
+        }
+    }
+
     pub fn copy_selection(&self) -> bool {
         let text = {
             let st = self.state.borrow();
@@ -283,27 +327,34 @@ impl TerminalPane {
         false
     }
 
-    pub fn paste_clipboard(&self) {
+    fn paste_from_clipboard(&self, primary: bool) {
         let Some(display) = gdk::Display::default() else {
             return;
         };
         let state = self.state.clone();
-        display
-            .clipboard()
-            .read_text_async(gio::Cancellable::NONE, move |res| {
-                if let Ok(Some(text)) = res {
-                    let st = state.borrow();
-                    if let Some(ref pty) = st.pty {
-                        if st.emu.bracketed_paste_enabled() {
-                            pty.write_all(b"\x1b[200~");
-                            pty.write_all(text.as_bytes());
-                            pty.write_all(b"\x1b[201~");
-                        } else {
-                            pty.write_all(text.as_bytes());
-                        }
+        let cb = if primary {
+            display.primary_clipboard()
+        } else {
+            display.clipboard()
+        };
+        cb.read_text_async(gio::Cancellable::NONE, move |res| {
+            if let Ok(Some(text)) = res {
+                let st = state.borrow();
+                if let Some(ref pty) = st.pty {
+                    if st.emu.bracketed_paste_enabled() {
+                        pty.write_all(b"\x1b[200~");
+                        pty.write_all(text.as_bytes());
+                        pty.write_all(b"\x1b[201~");
+                    } else {
+                        pty.write_all(text.as_bytes());
                     }
                 }
-            });
+            }
+        });
+    }
+
+    pub fn paste_clipboard(&self) {
+        self.paste_from_clipboard(false);
     }
 
     pub fn set_search_query(&self, query: &str) -> (usize, usize) {
@@ -577,6 +628,16 @@ impl TerminalPane {
     }
 
     fn setup_draw(self: &Rc<Self>) {
+        // Sincronizar columnas/filas del PTY inmediatamente al redimensionar la ventana o panel
+        {
+            let pane_w = Rc::downgrade(self);
+            self.canvas.connect_resize(move |_, _, _| {
+                if let Some(pane) = pane_w.upgrade() {
+                    pane.sync_grid_size();
+                    pane.canvas.queue_draw();
+                }
+            });
+        }
         let pane_weak = Rc::downgrade(self);
         self.canvas.set_draw_func(move |area, cr, _w, _h| {
             let Some(pane) = pane_weak.upgrade() else {
@@ -850,18 +911,31 @@ impl TerminalPane {
         }
         self.canvas.add_controller(scroll_ctrl);
 
-        // Clic y ⌘+clic en enlaces
+        // Estado compartido entre GestureClick y GestureDrag para que el clic simple no
+        // borre el ancla de arrastre (en GTK4 los controladores se invocan en orden inverso).
+        let press_anchor = Rc::new(Cell::new(None::<(f64, f64)>));
+        let press_cell = Rc::new(Cell::new((0usize, 0usize)));
+        let press_count = Rc::new(Cell::new(1i32));
+        let link_clicked = Rc::new(Cell::new(false));
+
+        // Clic, doble/triple clic y ⌘+clic en enlaces
         let click = GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         {
             let pane_w = Rc::downgrade(self);
+            let p_cell = press_cell.clone();
+            let p_count = press_count.clone();
+            let l_clicked = link_clicked.clone();
             click.connect_pressed(move |gesture, n_press, x, y| {
                 let Some(pane) = pane_w.upgrade() else {
                     return;
                 };
                 pane.focus();
+                p_count.set(n_press);
+                l_clicked.set(false);
                 let mods = gesture.current_event_state();
                 let (row, col) = pane.coords_to_cell(x, y);
+                p_cell.set((row, col));
                 if mods.intersects(ModifierType::SUPER_MASK | ModifierType::CONTROL_MASK) {
                     let link_opt = {
                         let st = pane.state.borrow();
@@ -869,18 +943,25 @@ impl TerminalPane {
                         detect_link_at(&row_str, col, &st.cwd)
                     };
                     if let Some(link) = link_opt {
+                        l_clicked.set(true);
                         open_detected_link(&link.target);
                         return;
                     }
                 }
                 if n_press == 2 {
                     pane.select_word_at(row, col);
+                    pane.sync_primary_selection();
                 } else if n_press == 3 {
                     let cols = pane.state.borrow().emu.cols();
-                    pane.state.borrow_mut().selection = Some(((row, 0), (row, cols.saturating_sub(1))));
+                    pane.state.borrow_mut().selection =
+                        Some(((row, 0), (row, cols.saturating_sub(1))));
+                    pane.sync_primary_selection();
                     pane.canvas.queue_draw();
                 } else {
-                    pane.state.borrow_mut().selection = None;
+                    let mut st = pane.state.borrow_mut();
+                    st.selection = None;
+                    st.selecting = false;
+                    drop(st);
                     pane.canvas.queue_draw();
                 }
             });
@@ -889,45 +970,91 @@ impl TerminalPane {
 
         // Selección por arrastre
         let drag = GestureDrag::new();
-        let drag_origin = Rc::new(Cell::new((0.0_f64, 0.0_f64)));
+        drag.set_button(gdk::BUTTON_PRIMARY);
         {
             let pane_w = Rc::downgrade(self);
-            let orig = drag_origin.clone();
+            let anchor = press_anchor.clone();
+            let p_cell = press_cell.clone();
             drag.connect_drag_begin(move |_, sx, sy| {
-                orig.set((sx, sy));
+                anchor.set(Some((sx, sy)));
                 if let Some(pane) = pane_w.upgrade() {
-                    let cell = pane.coords_to_cell(sx, sy);
-                    let mut st = pane.state.borrow_mut();
-                    st.selecting = true;
-                    st.selection = Some((cell, cell));
+                    p_cell.set(pane.coords_to_cell(sx, sy));
                 }
             });
         }
         {
             let pane_w = Rc::downgrade(self);
-            let orig = drag_origin;
+            let anchor = press_anchor.clone();
+            let p_cell = press_cell;
+            let p_count = press_count;
+            let l_clicked = link_clicked;
             drag.connect_drag_update(move |_, dx, dy| {
+                if l_clicked.get() || p_count.get() != 1 {
+                    return;
+                }
+                let Some((sx, sy)) = anchor.get() else {
+                    return;
+                };
                 if let Some(pane) = pane_w.upgrade() {
-                    let (sx, sy) = orig.get();
+                    let start = p_cell.get();
                     let end = pane.coords_to_cell(sx + dx, sy + dy);
                     let mut st = pane.state.borrow_mut();
-                    if let Some((start, _)) = st.selection {
+                    if st.selecting || dx.abs() >= 3.0 || dy.abs() >= 3.0 || end != start {
+                        st.selecting = true;
                         st.selection = Some((start, end));
+                        drop(st);
+                        pane.canvas.queue_draw();
                     }
-                    drop(st);
-                    pane.canvas.queue_draw();
                 }
             });
         }
         {
             let pane_w = Rc::downgrade(self);
+            let anchor = press_anchor;
             drag.connect_drag_end(move |_, _, _| {
+                anchor.set(None);
                 if let Some(pane) = pane_w.upgrade() {
-                    pane.state.borrow_mut().selecting = false;
+                    let finished_sel = {
+                        let mut st = pane.state.borrow_mut();
+                        let was = st.selecting;
+                        st.selecting = false;
+                        was
+                    };
+                    if finished_sel {
+                        pane.sync_primary_selection();
+                    }
                 }
             });
         }
         self.canvas.add_controller(drag);
+
+        // Pegar selección primaria con clic central (estándar en terminales Linux)
+        let middle_click = GestureClick::new();
+        middle_click.set_button(gdk::BUTTON_MIDDLE);
+        {
+            let pane_w = Rc::downgrade(self);
+            middle_click.connect_pressed(move |_, _, _, _| {
+                if let Some(pane) = pane_w.upgrade() {
+                    pane.focus();
+                    pane.paste_from_clipboard(true);
+                }
+            });
+        }
+        self.canvas.add_controller(middle_click);
+
+        // Menú contextual Liquid Glass con clic derecho (Copiar, Pegar, Seleccionar todo, Limpiar)
+        let right_click = GestureClick::new();
+        right_click.set_button(gdk::BUTTON_SECONDARY);
+        {
+            let pane_w = Rc::downgrade(self);
+            right_click.connect_pressed(move |_, _, x, y| {
+                if let Some(pane) = pane_w.upgrade() {
+                    pane.focus();
+                    pane.show_context_menu(x, y);
+                }
+            });
+        }
+        self.canvas.add_controller(right_click);
 
         // Hover con ⌘/Ctrl para subrayar enlaces
         let motion = EventControllerMotion::new();
@@ -980,6 +1107,107 @@ impl TerminalPane {
             false
         });
         self.canvas.add_controller(drop_target);
+    }
+
+    fn show_context_menu(self: &Rc<Self>, x: f64, y: f64) {
+        let pop = Popover::builder()
+            .autohide(true)
+            .position(PositionType::Bottom)
+            .build();
+        pop.set_parent(&self.root);
+        pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+
+        let list = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(2)
+            .css_classes(["malus-terminal-ctx-menu"])
+            .build();
+
+        let make_row = |title: &str, shortcut: &str, enabled: bool| -> Button {
+            let row = GtkBox::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(12)
+                .hexpand(true)
+                .build();
+            let lbl = Label::builder()
+                .label(title)
+                .xalign(0.0)
+                .hexpand(true)
+                .build();
+            let key = Label::builder()
+                .label(shortcut)
+                .xalign(1.0)
+                .css_classes(["malus-terminal-ctx-shortcut"])
+                .build();
+            row.append(&lbl);
+            row.append(&key);
+            let btn = Button::builder()
+                .child(&row)
+                .has_frame(false)
+                .sensitive(enabled)
+                .build();
+            button::style(&btn, Look::MenuRow, 10, 4);
+            btn
+        };
+
+        let copy_btn = make_row("Copiar", "⌘C", self.has_selection());
+        {
+            let pane_c = self.clone();
+            let pop_c = pop.clone();
+            copy_btn.connect_clicked(move |_| {
+                pane_c.copy_selection();
+                pop_c.popdown();
+            });
+        }
+        list.append(&copy_btn);
+
+        let paste_btn = make_row("Pegar", "⌘V", true);
+        {
+            let pane_c = self.clone();
+            let pop_c = pop.clone();
+            paste_btn.connect_clicked(move |_| {
+                pane_c.paste_clipboard();
+                pop_c.popdown();
+            });
+        }
+        list.append(&paste_btn);
+
+        let select_all_btn = make_row("Seleccionar todo", "⌘A", true);
+        {
+            let pane_c = self.clone();
+            let pop_c = pop.clone();
+            select_all_btn.connect_clicked(move |_| {
+                pane_c.select_all();
+                pop_c.popdown();
+            });
+        }
+        list.append(&select_all_btn);
+
+        list.append(&Separator::new(Orientation::Horizontal));
+
+        let clear_btn = make_row("Limpiar pantalla", "⌘K", true);
+        {
+            let pane_c = self.clone();
+            let pop_c = pop.clone();
+            clear_btn.connect_clicked(move |_| {
+                pane_c.clear_screen();
+                pop_c.popdown();
+            });
+        }
+        list.append(&clear_btn);
+
+        pop.set_child(Some(&list));
+        popover::style(&pop);
+        pop.set_offset(0, 2);
+
+        let pop_cleanup = pop.clone();
+        pop.connect_closed(move |_| {
+            let p = pop_cleanup.clone();
+            glib::idle_add_local_once(move || {
+                p.unparent();
+            });
+        });
+        pop.popup();
     }
 
     fn coords_to_cell(&self, x: f64, y: f64) -> (usize, usize) {
@@ -1035,6 +1263,12 @@ impl TerminalPane {
             || (super_mod && !ctrl && matches!(key, Key::v | Key::V))
         {
             self.paste_clipboard();
+            return glib::Propagation::Stop;
+        }
+        if (ctrl && shift && matches!(key, Key::a | Key::A))
+            || (super_mod && !ctrl && matches!(key, Key::a | Key::A))
+        {
+            self.select_all();
             return glib::Propagation::Stop;
         }
         if super_mod && !ctrl && matches!(key, Key::k | Key::K) {

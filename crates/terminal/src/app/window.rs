@@ -81,9 +81,15 @@ impl TerminalWindow {
             .title("Terminal")
             .default_width(900)
             .default_height(580)
-            .decorated(false)
+            .width_request(420)
+            .height_request(260)
+            .decorated(true)
+            .resizable(true)
             .css_classes(["malus-terminal-window"])
             .build();
+        // Ocultar la barra CSD tradicional preservando los bordes interactivos de redimensión
+        let dummy_titlebar = GtkBox::builder().visible(false).build();
+        window.set_titlebar(Some(&dummy_titlebar));
 
         let root = GtkBox::builder()
             .orientation(Orientation::Vertical)
@@ -372,6 +378,34 @@ impl TerminalWindow {
             if key == Key::Escape && tw.search_revealer.reveals_child() {
                 tw.close_search();
                 return glib::Propagation::Stop;
+            }
+            let search_focused = tw.search_entry.has_focus();
+            if !search_focused {
+                if (ctrl && shift && matches!(key, Key::c | Key::C))
+                    || (super_mod && !ctrl && matches!(key, Key::c | Key::C))
+                {
+                    if let Some(pane) = tw.active_pane() {
+                        if pane.copy_selection() {
+                            return glib::Propagation::Stop;
+                        }
+                    }
+                }
+                if (ctrl && shift && matches!(key, Key::v | Key::V))
+                    || (super_mod && !ctrl && matches!(key, Key::v | Key::V))
+                {
+                    if let Some(pane) = tw.active_pane() {
+                        pane.paste_clipboard();
+                        return glib::Propagation::Stop;
+                    }
+                }
+                if (ctrl && shift && matches!(key, Key::a | Key::A))
+                    || (super_mod && !ctrl && matches!(key, Key::a | Key::A))
+                {
+                    if let Some(pane) = tw.active_pane() {
+                        pane.select_all();
+                        return glib::Propagation::Stop;
+                    }
+                }
             }
             if (super_mod && !ctrl && matches!(key, Key::t | Key::T))
                 || (ctrl && shift && matches!(key, Key::t | Key::T))
