@@ -121,17 +121,14 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     // redondos (ayuda, «⋯» y recargar).
     use malus_de_ui::badge;
     use malus_de_ui::surface::{self, Pill, Round};
-    let (blue_top, blue_bottom) = badge::BLUE;
-    let wifi = badge::badge(26, "network-wireless-symbolic", 15, 7.5, blue_top, blue_bottom);
+    let wifi = badge::blue(26, "network-wireless-symbolic", 15, 7.5);
     let vpn = badge::badge(26, "network-vpn-symbolic", 15, 7.5, color::GREEN, color::GREEN.scaled(0.9));
-    let pill_btn = |text: &str| gtk4::Button::builder().label(text).has_frame(false).valign(Align::Center).build();
-    let (advanced, _) = surface::pill(&pill_btn("Avanzado…"), Pill::Soft);
-    let (connect, _) = surface::pill(&pill_btn("Conectar"), Pill::Accent);
-    let off_btn = pill_btn("Desactivado");
+    let (advanced, _) = button::pill("Avanzado…", Pill::Soft);
+    let (connect, _) = button::pill("Conectar", Pill::Accent);
+    let (off_pill, off_btn) = button::pill("Desactivado", Pill::Accent);
     off_btn.set_sensitive(false);
-    let (off_pill, _) = surface::pill(&off_btn, Pill::Accent);
     let more_menu = gtk4::MenuButton::builder().icon_name("view-more-symbolic").has_frame(false).height_request(22).build();
-    let (more, _) = surface::pill(&more_menu, Pill::Soft);
+    let more = surface::pill(&more_menu, Pill::Soft);
     let help = surface::round(&gtk4::Button::builder().label("?").has_frame(false).build(), 22, Round::Solid);
     let dots = surface::round(&gtk4::Button::builder().icon_name("view-more-horizontal-symbolic").has_frame(false).build(), 22, Round::Outline);
     let reload = surface::round(&gtk4::Button::builder().icon_name("view-refresh-symbolic").has_frame(false).build(), 26, Round::Subtle);
@@ -153,10 +150,10 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     card_body.set_margin_end(12);
     card_body.set_margin_top(10);
     card_body.set_margin_bottom(10);
-    card_body.append(&badge::badge(26, "network-wireless-symbolic", 15, 7.5, blue_top, blue_bottom));
+    card_body.append(&badge::blue(26, "network-wireless-symbolic", 15, 7.5));
     card_body.append(&Label::builder().label("Wi-Fi").xalign(0.0).hexpand(true).valign(Align::Center).build());
     card_body.append(malus_de_ui::switch::MacSwitch::new(true).widget());
-    let (card, _) = surface::section_card(&card_body, 19.0);
+    let card = surface::section_card(&card_body, 19.0);
     col.append(&card);
 
     // Selectores: normal, con separador, opción oculta y acción al final, con un punto delante

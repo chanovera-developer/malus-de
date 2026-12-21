@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -12,10 +13,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, make_squircle_colored_badge, wrap_squircle_card,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const ACCOUNTS_PANEL_ID: &str = "accounts";
 
@@ -208,7 +206,7 @@ fn make_provider_badge(provider: &str) -> gtk4::Widget {
         "fedora" => ("system-users-symbolic", BLUE_TOP, BLUE_BOT),
         _ => ("goa-panel-symbolic", GRAY_TOP, GRAY_BOT),
     };
-    make_squircle_colored_badge(32, sym, 17, 8.5, top, bot).upcast()
+    badge::badge(32, sym, 17, 8.5, top, bot).upcast()
 }
 
 fn show_add_account_modal(
@@ -304,7 +302,7 @@ fn show_add_account_modal(
 
     let has_goa_ui = std::path::Path::new("/usr/bin/gnome-control-center").is_file();
     if has_goa_ui {
-        let (goa_wrap, goa_btn) = make_squircle_button(t("settings_accounts.goa_assistant_btn"), false, None);
+        let (goa_wrap, goa_btn) = button::pill(t("settings_accounts.goa_assistant_btn"), surface::Pill::Soft);
         let dlg_goa = dialog.clone();
         goa_btn.connect_clicked(move |_| {
             let _ = Command::new("gnome-control-center")
@@ -316,8 +314,8 @@ fn show_add_account_modal(
     }
 
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (add_wrap, add_btn) = make_squircle_button(t("settings_accounts.add_btn_short"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (add_wrap, add_btn) = button::pill(t("settings_accounts.add_btn_short"), surface::Pill::Accent);
     actions.append(&spacer);
     actions.append(&cancel_wrap);
     actions.append(&add_wrap);
@@ -502,7 +500,7 @@ fn show_account_detail_modal(
         }
         card.append(&r);
     }
-    root.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     macro_rules! bind_field {
         ($sw:expr, $field:ident) => {{
@@ -531,9 +529,9 @@ fn show_account_detail_modal(
         .spacing(8)
         .margin_top(4)
         .build();
-    let (del_wrap, del_btn) = make_squircle_button(t("settings_accounts.delete_account_btn"), false, None);
+    let (del_wrap, del_btn) = button::pill(t("settings_accounts.delete_account_btn"), surface::Pill::Soft);
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = button::pill("OK", surface::Pill::Accent);
     actions.append(&del_wrap);
     actions.append(&spacer);
     actions.append(&ok_wrap);
@@ -586,7 +584,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &accounts_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -598,7 +596,7 @@ pub fn create_accounts_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .halign(Align::End)
         .build();
 
-    let (add_wrap, add_btn) = make_squircle_button(t("settings_accounts.add_account_btn"), false, None);
+    let (add_wrap, add_btn) = button::pill(t("settings_accounts.add_account_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_accounts.help_tooltip"));
 
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();

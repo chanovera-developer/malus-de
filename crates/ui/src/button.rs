@@ -204,6 +204,20 @@ pub fn icon(icon_name: &str, tooltip: &str) -> Button {
     b
 }
 
+/// Botón de texto en cápsula squircle ([`surface::pill`]): gris o de acento (el principal de un
+/// pie). Devuelve la cápsula, que es lo que se añade, y el botón.
+pub fn pill(text: &str, look: surface::Pill) -> (Overlay, Button) {
+    let b = Button::builder()
+        .label(text)
+        .has_frame(false)
+        .hexpand(false)
+        .vexpand(false)
+        .halign(Align::Center)
+        .valign(Align::Center)
+        .build();
+    (surface::pill(&b, look), b)
+}
+
 /// Fila de menú con texto, alineado a la izquierda, que llena el ancho del menú.
 pub fn menu_row(text: &str) -> Button {
     let label = Label::builder().label(text).xalign(0.0).hexpand(true).build();

@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -10,9 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const WALLET_PANEL_ID: &str = "wallet";
 
@@ -104,8 +103,8 @@ fn show_add_detail_value_modal(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (save_wrap, save_btn) = make_squircle_button(t("common.save"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (save_wrap, save_btn) = button::pill(t("common.save"), surface::Pill::Accent);
     actions.append(&cancel_wrap);
     actions.append(&save_wrap);
     root.append(&actions);
@@ -207,7 +206,7 @@ fn show_autofill_cards_modal(
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    root.append(&wrap_squircle_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Formulario compacto para añadir tarjeta
     let form_card = GtkBox::builder()
@@ -253,7 +252,7 @@ fn show_autofill_cards_modal(
         .visible(false)
         .build();
 
-    let (add_card_wrap, add_card_btn) = make_squircle_button(t("settings_wallet.add_card_btn"), false, None);
+    let (add_card_wrap, add_card_btn) = button::pill(t("settings_wallet.add_card_btn"), surface::Pill::Soft);
     let add_btn_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
@@ -265,14 +264,14 @@ fn show_autofill_cards_modal(
     form_card.append(&row_meta);
     form_card.append(&fb_lbl);
     form_card.append(&add_btn_row);
-    root.append(&wrap_squircle_card(&form_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&form_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = button::pill("OK", surface::Pill::Accent);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -348,7 +347,7 @@ fn show_autofill_cards_modal(
                             .build(),
                     );
                 }
-                let (del_wrap, del_btn) = make_squircle_button(t("common.delete"), false, None);
+                let (del_wrap, del_btn) = button::pill(t("common.delete"), surface::Pill::Soft);
                 let cfg_d = cfg_c.clone();
                 let id_d = card.id.clone();
                 let ch_d = on_ch.clone();
@@ -472,7 +471,7 @@ fn show_wallet_privacy_modal(parent: &ApplicationWindow) {
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = button::pill("OK", surface::Pill::Accent);
     actions.append(&ok_wrap);
     root.append(&actions);
     dialog.set_child(Some(&root));
@@ -537,12 +536,12 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
             .build(),
     );
     pay_left.append(&make_pending_badge());
-    let (add_pay_wrap, add_pay_btn) = make_squircle_button(t("settings_wallet.add_card_ellipsis_btn"), false, None);
+    let (add_pay_wrap, add_pay_btn) = button::pill(t("settings_wallet.add_card_ellipsis_btn"), surface::Pill::Soft);
     add_pay_btn.set_sensitive(false);
     pay_row.append(&pay_left);
     pay_row.append(&add_pay_wrap);
     pay_card.append(&pay_row);
-    pane.append(&wrap_squircle_card(&pay_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&pay_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tarjeta 2: Tarjetas en Autorrelleno (con contador vivo + modal CRUD)
     let autofill_card = GtkBox::builder()
@@ -583,7 +582,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     );
     autofill_btn.set_child(Some(&autofill_row));
     autofill_card.append(&autofill_btn);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &autofill_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -677,7 +676,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     tx_card.append(&email_row);
     tx_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     tx_card.append(&phone_row);
-    pane.append(&wrap_squircle_card(&tx_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&tx_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tarjeta 4: Agregar pedidos a Wallet (por implementar, persistido)
     let orders_card = GtkBox::builder()
@@ -723,7 +722,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
     orders_row.append(&orders_col);
     orders_row.append(&*orders_sw);
     orders_card.append(&orders_row);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &orders_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -738,7 +737,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
         .margin_top(2)
         .build();
     let (privacy_wrap, privacy_btn) =
-        make_squircle_button(t("settings_wallet.privacy_link_btn"), false, None);
+        button::pill(t("settings_wallet.privacy_link_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_wallet.help_tooltip"));
 
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();

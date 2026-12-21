@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::system_proxy::{
@@ -16,84 +17,9 @@ pub(crate) const WIFI_CARD_SQUIRCLE_RADIUS: f64 = 19.0;
 pub(crate) const WIFI_BADGE_SQUIRCLE_RADIUS: f64 = 15.0;
 const WIFI_MENU_ITEM_SQUIRCLE_RADIUS: f64 = 14.0;
 
-// Los helpers squircle de Ajustes dibujan con `malus-de-ui` (ADR 0022, fase 3). Conservan su
-// firma para no tocar los cientos de llamadas; cada panel los irá cambiando por el crate.
-
-/// Insignia squircle azul estilo macOS con el glifo centrado (`malus_de_ui::badge`).
-pub(crate) fn make_squircle_badge(size: i32, icon_name: &str, icon_px: i32, radius: f64) -> Overlay {
-    let (top, bottom) = malus_de_ui::badge::BLUE;
-    malus_de_ui::badge::badge(size, icon_name, icon_px, radius, top, bottom)
-}
-
-/// Insignia squircle estilo macOS con degradado vertical de `top_rgb` a `bot_rgb`.
-pub(crate) fn make_squircle_colored_badge(
-    size: i32,
-    icon_name: &str,
-    icon_px: i32,
-    radius: f64,
-    top_rgb: (f64, f64, f64),
-    bot_rgb: (f64, f64, f64),
-) -> Overlay {
-    let rgba = |(r, g, b): (f64, f64, f64)| malus_de_ui::Rgba::new(r, g, b, 1.0);
-    malus_de_ui::badge::badge(size, icon_name, icon_px, radius, rgba(top_rgb), rgba(bot_rgb))
-}
-
 /// Insignia squircle azul de Wi-Fi.
 fn make_squircle_wifi_badge(size: i32, icon_px: i32, radius: f64) -> Overlay {
-    make_squircle_badge(size, "network-wireless-symbolic", icon_px, radius)
-}
-
-/// Tarjeta de sección (`malus_de_ui::surface::section_card`), que se repinta al cambiar el acento.
-pub(crate) fn wrap_squircle_card(inner: &GtkBox, radius: f64) -> Overlay {
-    let (card, bg) = malus_de_ui::surface::section_card(inner, radius);
-    crate::register_accent_draw_area(&bg);
-    card
-}
-
-/// Botón cápsula estilo macOS ajustado al texto; con `primary`, de acento
-/// (`malus_de_ui::surface::pill`).
-pub(crate) fn make_squircle_button(label: &str, primary: bool, tooltip: Option<&str>) -> (Overlay, Button) {
-    let btn = Button::builder()
-        .label(label)
-        .has_frame(false)
-        .hexpand(false)
-        .vexpand(false)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .css_classes([if primary { "wifi-squircle-btn-primary" } else { "wifi-squircle-btn" }])
-        .build();
-    if let Some(tip) = tooltip {
-        btn.set_tooltip_text(Some(tip));
-    }
-    let look = if primary { malus_de_ui::surface::Pill::Accent } else { malus_de_ui::surface::Pill::Soft };
-    let (overlay, bg) = malus_de_ui::surface::pill(&btn, look);
-    crate::register_accent_draw_area(&bg);
-    (overlay, btn)
-}
-
-#[derive(Copy, Clone, PartialEq, Eq)]
-pub(crate) enum RoundControlStyle {
-    /// Botón redondo sólido estilo macOS (el `?`).
-    SolidButton,
-    /// Círculo con contorno (el `⋯` de una fila).
-    CircleOutline,
-    /// Transparente en reposo, resaltado al pasar el cursor (recargar).
-    SubtleHover,
-}
-
-/// Fondo redondo de un botón compacto (`⋯`, `?`, recargar): `malus_de_ui::surface::round`.
-pub(crate) fn wrap_squircle_round_control<W: gtk4::prelude::IsA<gtk4::Widget>>(
-    widget: &W,
-    size: i32,
-    style: RoundControlStyle,
-) -> Overlay {
-    use malus_de_ui::surface::Round;
-    let look = match style {
-        RoundControlStyle::SolidButton => Round::Solid,
-        RoundControlStyle::CircleOutline => Round::Outline,
-        RoundControlStyle::SubtleHover => Round::Subtle,
-    };
-    malus_de_ui::surface::round(widget, size, look)
+    badge::blue(size, "network-wireless-symbolic", icon_px, radius)
 }
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -382,7 +308,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .visible(false)
         .build();
     let (active_details_wrap, active_details_btn) =
-        make_squircle_button(t("settings_wifi.details_button"), false, None);
+        button::pill(t("settings_wifi.details_button"), surface::Pill::Soft);
 
     active_right_box.append(&active_lock_icon);
     active_right_box.append(&active_signal_icon);
@@ -392,7 +318,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
     active_row.append(&active_right_box);
     top_card.append(&active_row);
 
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&status_banner);
 
     // =========================================================================
@@ -419,7 +345,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .vexpand(false)
         .build();
     known_section_box.append(&known_title);
-    known_section_box.append(&wrap_squircle_card(&known_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    known_section_box.append(&surface::section_card(&known_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&known_section_box);
 
     // =========================================================================
@@ -455,7 +381,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .valign(Align::Center)
         .tooltip_text(t("settings_wifi.rescan_tooltip"))
         .build();
-    let rescan_wrap = wrap_squircle_round_control(&rescan_btn, 24, RoundControlStyle::SubtleHover);
+    let rescan_wrap = surface::round(&rescan_btn, 24, surface::Round::Subtle);
     others_hdr.append(&others_title);
     others_hdr.append(&scan_spinner);
     others_hdr.append(&rescan_wrap);
@@ -474,15 +400,12 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .vexpand(false)
         .margin_top(2)
         .build();
-    let (other_network_wrap, other_network_btn) = make_squircle_button(
-        t("settings_wifi.other_button"),
-        false,
-        Some(t("settings_wifi.other_button_tooltip")),
-    );
+    let (other_network_wrap, other_network_btn) = button::pill(t("settings_wifi.other_button"), surface::Pill::Soft);
+    other_network_btn.set_tooltip_text(Some(t("settings_wifi.other_button_tooltip")));
     other_join_row.append(&other_network_wrap);
 
     others_section_box.append(&others_hdr);
-    others_section_box.append(&wrap_squircle_card(&others_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    others_section_box.append(&surface::section_card(&others_card, WIFI_CARD_SQUIRCLE_RADIUS));
     others_section_box.append(&other_join_row);
     pane.append(&others_section_box);
 
@@ -533,7 +456,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
     prefs_card.append(&ask_join_row.0);
     prefs_card.append(&prefs_sep);
     prefs_card.append(&ask_hotspot_row.0);
-    pane.append(&wrap_squircle_card(&prefs_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&prefs_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer_actions = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -543,7 +466,7 @@ pub fn create_wifi_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, R
         .vexpand(false)
         .build();
 
-    let (advanced_wrap, advanced_btn) = make_squircle_button(t("settings_wifi.advanced_button"), false, None);
+    let (advanced_wrap, advanced_btn) = button::pill(t("settings_wifi.advanced_button"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_wifi.help_tooltip"));
 
     footer_actions.append(&advanced_wrap);
@@ -1174,7 +1097,7 @@ fn populate_wifi_list_card(
 
         // Botón "Conectar" que aparece al pasar el cursor sobre redes desconectadas (estilo macOS)
         let hover_conn_btn = if !net.connected {
-            let (wrap, btn) = make_squircle_button(t("settings_wifi.connect_button"), false, None);
+            let (wrap, btn) = button::pill(t("settings_wifi.connect_button"), surface::Pill::Soft);
             wrap.set_visible(false);
             right_icons.append(&wrap);
 
@@ -1220,7 +1143,7 @@ fn populate_wifi_list_card(
                 .tooltip_text(t("settings_wifi.network_options_tooltip"))
                 .build();
             let more_wrap =
-                wrap_squircle_round_control(&more_btn, 20, RoundControlStyle::CircleOutline);
+                surface::round(&more_btn, 20, surface::Round::Outline);
             right_icons.append(&more_wrap);
 
             let popover = Popover::builder()
@@ -1298,7 +1221,7 @@ fn populate_wifi_list_card(
                 .tooltip_text(t("settings_wifi.private_address_title"))
                 .build();
             let more_wrap =
-                wrap_squircle_round_control(&more_btn, 20, RoundControlStyle::CircleOutline);
+                surface::round(&more_btn, 20, surface::Round::Outline);
             right_icons.append(&more_wrap);
 
             let win_c = parent_window.clone();
@@ -1368,7 +1291,7 @@ pub(crate) fn make_help_circle_button(tooltip: &str) -> (Overlay, MenuButton) {
         .valign(Align::Center)
         .tooltip_text(tooltip)
         .build();
-    let help_wrap = wrap_squircle_round_control(&help_btn, 22, RoundControlStyle::SolidButton);
+    let help_wrap = surface::round(&help_btn, 22, surface::Round::Solid);
     (help_wrap, help_btn)
 }
 
@@ -1400,13 +1323,11 @@ pub(crate) fn build_squircle_chevron_menu_button(
         .halign(Align::Center)
         .valign(Align::Center)
         .height_request(22)
-        .css_classes(["wifi-squircle-btn", "net-more-pill-btn"])
+        .css_classes(["net-more-pill-btn"])
         .tooltip_text(tooltip)
         .build();
 
-    let (overlay, bg) = malus_de_ui::surface::pill(&btn, malus_de_ui::surface::Pill::Soft);
-    crate::register_accent_draw_area(&bg);
-    (overlay, btn)
+    (surface::pill(&btn, surface::Pill::Soft), btn)
 }
 
 pub(crate) fn make_popover_action_row(
@@ -1635,15 +1556,15 @@ fn show_private_wifi_address_dialog(
     card.append(&mode_row);
     card.append(&sep);
     card.append(&addr_row);
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let actions = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.ok_short"), surface::Pill::Accent);
     actions.append(&cancel_wrap);
     actions.append(&ok_wrap);
     vbox.append(&actions);
@@ -1934,8 +1855,8 @@ fn show_password_prompt_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.connect_button"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.connect_button"), surface::Pill::Accent);
     actions.append(&cancel_wrap);
     actions.append(&ok_wrap);
 
@@ -2064,8 +1985,8 @@ fn show_hidden_network_dialog(
         .halign(Align::End)
         .css_classes(["wifi-details-footer"])
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.ok_short"), surface::Pill::Accent);
     cancel_wrap.set_width_request(78);
     ok_wrap.set_width_request(78);
     footer.append(&cancel_wrap);
@@ -2227,9 +2148,9 @@ fn show_adapter_info_dialog(parent: &ApplicationWindow, snap: &WifiSnapshot) {
     for (k, v) in rows {
         rows_card.append(&detail_kv_row(k, &v));
     }
-    vbox.append(&wrap_squircle_card(&rows_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&rows_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     ok_wrap.set_halign(Align::End);
     ok_wrap.set_margin_top(6);
     let d_c = dialog.clone();
@@ -2431,7 +2352,7 @@ pub(crate) fn details_card(rows: &[GtkBox]) -> Overlay {
         }
         card.append(row);
     }
-    wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)
+    surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)
 }
 
 /// Mensaje centrado para las secciones sin ajustes en esta red.
@@ -2561,7 +2482,7 @@ impl DetailsEditableList {
         card.append(&list);
         card.append(&toolbar);
         let this = Rc::new(Self {
-            card: wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS),
+            card: surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS),
             list,
             minus,
             auto_values,
@@ -3449,7 +3370,7 @@ fn build_dot1x_page() -> (GtkBox, GtkBox) {
         .css_classes(["wifi-details-dot1x-list"])
         .build();
     card.append(&list);
-    page.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    page.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     (page, list)
 }
 
@@ -3713,7 +3634,7 @@ fn details_ipv6_table(addrs: &[(String, String)]) -> Overlay {
         card.append(&row);
     }
     card.append(&GtkBox::builder().height_request(22).build());
-    wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)
+    surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)
 }
 
 fn build_tcpip_page(
@@ -3761,7 +3682,7 @@ fn build_tcpip_page(
 
     // Concesión DHCP
     let (renew_wrap, renew_btn) =
-        make_squircle_button(t("settings_wifi.renew_dhcp_lease"), false, None);
+        button::pill(t("settings_wifi.renew_dhcp_lease"), surface::Pill::Soft);
     renew_btn.set_sensitive(connected);
     let client_id = Entry::builder()
         .placeholder_text(t("settings_wifi.dhcp_client_id_placeholder"))
@@ -4434,7 +4355,7 @@ fn show_network_details_dialog(
         .build();
     if is_known {
         let (forget_wrap, forget_btn) =
-            make_squircle_button(t("settings_wifi.forget_network_ellipsis"), false, None);
+            button::pill(t("settings_wifi.forget_network_ellipsis"), surface::Pill::Soft);
         let d_f = dialog.clone();
         let ssid_f = title_ssid.clone();
         let ban_f = banner.clone();
@@ -4447,8 +4368,8 @@ fn show_network_details_dialog(
     }
     // Todo a la derecha: el espaciador va primero.
     footer.prepend(&GtkBox::builder().hexpand(true).build());
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.ok_short"), surface::Pill::Accent);
     cancel_wrap.set_width_request(78);
     ok_wrap.set_width_request(78);
     footer.append(&cancel_wrap);
@@ -4910,7 +4831,7 @@ fn show_advanced_dialog(
     table.append(&GtkBox::builder().css_classes(["wifi-details-table-sep"]).build());
     let rows_box = GtkBox::builder().orientation(Orientation::Vertical).build();
     table.append(&rows_box);
-    known_section.append(&wrap_squircle_card(&table, WIFI_CARD_SQUIRCLE_RADIUS));
+    known_section.append(&surface::section_card(&table, WIFI_CARD_SQUIRCLE_RADIUS));
     content.append(&known_section);
 
     // Filas alternas: se recalculan al eliminar una red de la lista.
@@ -4993,7 +4914,7 @@ fn show_advanced_dialog(
             .valign(Align::Center)
             .tooltip_text(t("settings_wifi.network_options_tooltip"))
             .build();
-        row.append(&wrap_squircle_round_control(&more_btn, 18, RoundControlStyle::CircleOutline));
+        row.append(&surface::round(&more_btn, 18, surface::Round::Outline));
         let popover = Popover::builder()
             .has_arrow(false)
             .css_classes(["wifi-macos-popover", "mac-menu"])
@@ -5094,7 +5015,7 @@ fn show_advanced_dialog(
         .halign(Align::End)
         .css_classes(["wifi-details-footer"])
         .build();
-    let (done_wrap, done_btn) = make_squircle_button(t("settings_wifi.adv_done"), true, None);
+    let (done_wrap, done_btn) = button::pill(t("settings_wifi.adv_done"), surface::Pill::Accent);
     done_wrap.set_width_request(64);
     footer.append(&done_wrap);
 

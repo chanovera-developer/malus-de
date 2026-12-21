@@ -433,6 +433,8 @@ pub(crate) fn accent_color() -> (f64, f64, f64) {
 }
 
 fn redraw_accent_draw_areas() {
+    // Los componentes de malus-de-ui (tarjetas, cápsulas de acento) llevan su propia lista.
+    malus_de_ui::paint::accent_changed();
     SETTINGS_ACCENT_DRAW_AREAS.with(|areas| {
         areas.borrow_mut().retain(|area| {
             if let Some(area) = area.upgrade() {
@@ -2445,6 +2447,7 @@ pub(crate) fn set_cursor_theme_and_size(theme: &str, size: u32) {
 
 #[cfg(test)]
 mod tests {
+    use malus_de_ui::{badge, button, surface};
     use super::*;
 
     #[test]
@@ -2527,7 +2530,7 @@ mod tests {
             );
 
             // 4. Smoke checks de widgets squircle compartidos entre Wi-Fi y Bluetooth
-            let bt_badge = wifi_pane::make_squircle_badge(
+            let bt_badge = badge::blue(
                 34,
                 "bluetooth-active-symbolic",
                 18,
@@ -2538,14 +2541,14 @@ mod tests {
 
             let card_inner = GtkBox::new(Orientation::Vertical, 0);
             let card_wrap =
-                wifi_pane::wrap_squircle_card(&card_inner, wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS);
+                surface::section_card(&card_inner, wifi_pane::WIFI_CARD_SQUIRCLE_RADIUS);
             assert!(card_wrap.child().is_some());
 
-            let (btn_wrap, btn) = wifi_pane::make_squircle_button("Conectar", false, None);
+            let (btn_wrap, btn) = button::pill("Conectar", surface::Pill::Soft);
             assert!(btn_wrap.child().is_some());
             assert_eq!(btn.label().as_deref(), Some("Conectar"));
 
-            let fw_badge = wifi_pane::make_squircle_colored_badge(
+            let fw_badge = badge::badge(
                 34,
                 "security-high-symbolic",
                 18,

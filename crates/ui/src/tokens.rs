@@ -158,6 +158,13 @@ impl Rgba {
 }
 
 /// Colores fijos del sistema.
+/// Un `(r, g, b)` (`0..=1`), opaco.
+impl From<(f64, f64, f64)> for Rgba {
+    fn from((r, g, b): (f64, f64, f64)) -> Self {
+        Self::new(r, g, b, 1.0)
+    }
+}
+
 pub mod color {
     use super::Rgba;
     /// Rojo de aviso (contraseña débil o vulnerada, errores).

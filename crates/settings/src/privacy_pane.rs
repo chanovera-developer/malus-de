@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -11,10 +12,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, make_squircle_colored_badge, wrap_squircle_card,
-    WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const PRIVACY_PANEL_ID: &str = "privacy";
 pub const PRIVACY_LOCATION_SUBPANEL_ID: &str = "privacy-location";
@@ -426,7 +424,7 @@ fn make_banner_card(
         .spacing(12)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    card.append(&make_squircle_colored_badge(
+    card.append(&badge::badge(
         34,
         icon_name,
         18,
@@ -482,7 +480,7 @@ fn make_nav_row(
         .valign(Align::Center)
         .build();
 
-    row.append(&make_squircle_colored_badge(
+    row.append(&badge::badge(
         24,
         icon_name,
         13,
@@ -670,16 +668,16 @@ fn show_advanced_modal(
     card.append(&clean_row);
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&admin_row);
-    root.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let actions = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .margin_top(6)
         .build();
-    let (fw_wrap, fw_btn) = make_squircle_button(t("settings_privacy.advanced_open_firewall"), false, None);
+    let (fw_wrap, fw_btn) = button::pill(t("settings_privacy.advanced_open_firewall"), surface::Pill::Soft);
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = button::pill("OK", surface::Pill::Accent);
     actions.append(&fw_wrap);
     actions.append(&spacer);
     actions.append(&ok_wrap);
@@ -934,7 +932,7 @@ fn build_privacy_main_pane(
         t("settings_privacy.banner_title"),
         t("settings_privacy.banner_subtitle"),
     );
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Tarjeta 1: Localización (real via GSettings)
@@ -955,7 +953,7 @@ fn build_privacy_main_pane(
         Some(Rc::new(move || nav_loc(PRIVACY_LOCATION_SUBPANEL_ID))),
     );
     loc_card.append(&loc_row);
-    pane.append(&wrap_squircle_card(&loc_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&loc_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Tarjeta 2: Permisos de datos personales (9 filas)
@@ -1075,7 +1073,7 @@ fn build_privacy_main_pane(
         }
         data_card.append(&row);
     }
-    pane.append(&wrap_squircle_card(&data_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&data_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Tarjeta 3: Permisos de hardware y sistema (14 filas)
@@ -1252,7 +1250,7 @@ fn build_privacy_main_pane(
         }
         hw_card.append(&row);
     }
-    pane.append(&wrap_squircle_card(&hw_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&hw_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Tarjeta 4: Advertencia de contenido íntimo (por implementar)
@@ -1276,7 +1274,7 @@ fn build_privacy_main_pane(
         None,
     );
     sensitive_card.append(&sens_row);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &sensitive_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1299,7 +1297,7 @@ fn build_privacy_main_pane(
         None,
     );
     blocked_card.append(&blocked_row);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &blocked_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1335,7 +1333,7 @@ fn build_privacy_main_pane(
     analytics_card.append(&ana_row);
     analytics_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     analytics_card.append(&ads_row);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &analytics_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1362,7 +1360,7 @@ fn build_privacy_main_pane(
         None,
     );
     ai_card.append(&ai_row);
-    pane.append(&wrap_squircle_card(&ai_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&ai_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Sección: Seguridad
@@ -1414,7 +1412,7 @@ fn build_privacy_main_pane(
     allow_row.append(&allow_left);
     allow_row.append(&allow_dd);
     allow_card.append(&allow_row);
-    pane.append(&wrap_squircle_card(&allow_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&allow_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tarjeta 9: FileVault (REAL via lsblk / LUKS)
     let fv_card = GtkBox::builder()
@@ -1433,7 +1431,7 @@ fn build_privacy_main_pane(
         Some(Rc::new(move || nav_fv(PRIVACY_FILEVAULT_SUBPANEL_ID))),
     );
     fv_card.append(&fv_row);
-    pane.append(&wrap_squircle_card(&fv_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&fv_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tarjeta 10: Accesorios (REAL via GSettings usb-protection)
     let acc_card = GtkBox::builder()
@@ -1445,7 +1443,7 @@ fn build_privacy_main_pane(
         .spacing(10)
         .css_classes(["wifi-pref-row"])
         .build();
-    acc_row.append(&make_squircle_colored_badge(
+    acc_row.append(&badge::badge(
         24,
         "drive-removable-media-symbolic",
         13,
@@ -1470,7 +1468,7 @@ fn build_privacy_main_pane(
         .build();
     acc_row.append(&acc_dd);
     acc_card.append(&acc_row);
-    pane.append(&wrap_squircle_card(&acc_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&acc_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tarjeta 11: Mejoras de seguridad en segundo plano (por implementar)
     let bg_sec_card = GtkBox::builder()
@@ -1488,7 +1486,7 @@ fn build_privacy_main_pane(
         None,
     );
     bg_sec_card.append(&bg_sec_row);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &bg_sec_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1513,7 +1511,7 @@ fn build_privacy_main_pane(
         None,
     );
     lockdown_card.append(&lockdown_row);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &lockdown_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1539,7 +1537,7 @@ fn build_privacy_main_pane(
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (adv_wrap, adv_btn) = make_squircle_button(t("settings_privacy.advanced_btn"), false, None);
+    let (adv_wrap, adv_btn) = button::pill(t("settings_privacy.advanced_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_privacy.help_tooltip"));
 
     let help_popover = Popover::builder().has_arrow(true).autohide(true).build();
@@ -1678,7 +1676,7 @@ fn build_location_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         t("settings_privacy.location"),
         t("settings_privacy.location_desc"),
     );
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -1730,7 +1728,7 @@ fn build_location_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     card.append(&enable_row);
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&acc_row);
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     {
         let sync_c = syncing.clone();
@@ -1787,7 +1785,7 @@ fn build_flatpak_perm_pane(
     let syncing = Rc::new(Cell::new(false));
 
     let banner = make_banner_card(icon_name, top, bot, title, subtitle);
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let global_sw_slot: Option<(Switch, &'static str, &'static str)> =
         global_toggle.map(|(label, schema, key)| {
@@ -1822,7 +1820,7 @@ fn build_flatpak_perm_pane(
             });
             row.append(&*sw);
             gcard.append(&row);
-            pane.append(&wrap_squircle_card(&gcard, WIFI_CARD_SQUIRCLE_RADIUS));
+            pane.append(&surface::section_card(&gcard, WIFI_CARD_SQUIRCLE_RADIUS));
             (sw, schema, key)
         });
 
@@ -1839,7 +1837,7 @@ fn build_flatpak_perm_pane(
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    pane.append(&wrap_squircle_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let fp_c = flatpaks.clone();
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
@@ -1931,7 +1929,7 @@ fn build_analytics_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         t("settings_privacy.analytics"),
         t("settings_privacy.analytics_desc"),
     );
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -2020,7 +2018,7 @@ fn build_analytics_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         switches.push((sw, key));
     }
 
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
         syncing.set(true);
@@ -2045,13 +2043,13 @@ fn build_filevault_pane(
         t("settings_privacy.filevault_banner_title"),
         t("settings_privacy.filevault_banner_desc"),
     );
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let status_card = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    pane.append(&wrap_squircle_card(&status_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&status_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let luks_c = luks_vols.clone();
     let refresh: Rc<dyn Fn()> = Rc::new(move || {

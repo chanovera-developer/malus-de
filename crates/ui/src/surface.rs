@@ -102,9 +102,9 @@ fn ink(dark: bool, a: f64) -> Rgba {
 }
 
 /// Tarjeta de sección de Ajustes: gris translúcido con filo y radio squircle `radius`. Con
-/// «Teñir el panel de contenido» (Apariencia) se tiñe con el acento. El `DrawingArea` devuelto
-/// es el fondo, para repintarlo cuando cambie el acento.
-pub fn section_card(content: &impl IsA<gtk4::Widget>, radius: f64) -> (Overlay, DrawingArea) {
+/// «Teñir el panel de contenido» (Apariencia) se tiñe con el acento, y se repinta en
+/// [`crate::paint::accent_changed`].
+pub fn section_card(content: &impl IsA<gtk4::Widget>, radius: f64) -> Overlay {
     crate::style::ensure();
     let content = content.as_ref();
     let overlay = Overlay::builder().hexpand(true).vexpand(false).valign(gtk4::Align::Start).build();
@@ -128,12 +128,13 @@ pub fn section_card(content: &impl IsA<gtk4::Widget>, radius: f64) -> (Overlay, 
             fill_and_stroke(cr, ink(dark, if dark { 0.055 } else { 0.036 }), ink(dark, if dark { 0.095 } else { 0.075 }));
         }
     });
+    paint::repaint_on_accent_change(&bg);
     content.set_vexpand(false);
     content.set_valign(gtk4::Align::Start);
     overlay.set_child(Some(&bg));
     overlay.add_overlay(content);
     overlay.set_measure_overlay(content, true);
-    (overlay, bg)
+    overlay
 }
 
 /// Aspecto de una cápsula ([`pill`]).
@@ -151,9 +152,10 @@ const PILL_MIN_RADIUS: f64 = 11.5;
 /// Pone detrás de `control` (un botón o un `MenuButton`) una cápsula squircle con el aspecto
 /// `look`, que sigue su estado (cursor, pulsado, desactivado). `control` lleva la clase
 /// `mui-pill` (y `mui-pill-accent` con [`Pill::Accent`]), cuyo aspecto base (pill.css: 22 px
-/// de alto mínimo, 10 px de relleno a los lados y texto de 12 px) cada app puede ajustar. El `DrawingArea` devuelto es el fondo, para
-/// repintarlo cuando cambie el acento.
-pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> (Overlay, DrawingArea) {
+/// de alto mínimo, 10 px de relleno a los lados y texto de 12 px) cada app puede ajustar. La de
+/// acento se repinta en [`crate::paint::accent_changed`]. Para un botón con texto,
+/// [`crate::button::pill`].
+pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> Overlay {
     crate::style::ensure();
     crate::style::ensure_pill();
     let control = control.as_ref();
@@ -209,11 +211,14 @@ pub fn pill(control: &impl IsA<gtk4::Widget>, look: Pill) -> (Overlay, DrawingAr
         let bg = bg.clone();
         control.connect_state_flags_changed(move |_, _| bg.queue_draw());
     }
+    if look == Pill::Accent {
+        paint::repaint_on_accent_change(&bg);
+    }
     let overlay = Overlay::builder().hexpand(false).vexpand(false).halign(gtk4::Align::Center).valign(gtk4::Align::Center).build();
     overlay.set_child(Some(&bg));
     overlay.add_overlay(control);
     overlay.set_measure_overlay(control, true);
-    (overlay, bg)
+    overlay
 }
 
 /// Aspecto de un control redondo ([`round`]).

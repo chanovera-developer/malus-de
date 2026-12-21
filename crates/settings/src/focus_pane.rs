@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -11,11 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_button,
-    make_squircle_colored_badge, wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const FOCUS_PANEL_ID: &str = "focus";
 pub const FOCUS_DETAIL_SUBPANEL_ID: &str = "focus-detail";
@@ -165,14 +162,14 @@ fn build_focus_main_pane(
 
     // 1. Tarjeta superior: lista de modos de Enfoque (No molestar, Menos interrupciones + personalizados)
     let modes_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    pane.append(&wrap_squircle_card(&modes_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&modes_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 2. Botón derecho "Agregar enfoque..." (idéntico a la captura de macOS Tahoe)
     let add_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (add_wrap, add_btn) = make_squircle_button(t("settings_focus.add_focus_btn"), false, None);
+    let (add_wrap, add_btn) = button::pill(t("settings_focus.add_focus_btn"), surface::Pill::Soft);
     let add_popover = Popover::builder()
         .has_arrow(false)
         .autohide(true)
@@ -234,7 +231,7 @@ fn build_focus_main_pane(
     }
     share_row.append(&*share_sw);
     share_card.append(&share_row);
-    pane.append(&wrap_squircle_card(&share_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&share_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 4. Tarjeta "Estado de enfoque" (Por implementar, con navegación a subvista)
     let status_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -301,7 +298,7 @@ fn build_focus_main_pane(
         });
     }
     status_card.append(&status_btn);
-    pane.append(&wrap_squircle_card(&status_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&status_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 5. Botón de ayuda (?) en la esquina inferior derecha
     let footer = GtkBox::builder()
@@ -345,7 +342,7 @@ fn build_focus_main_pane(
                     .build();
 
                 let (top, bot) = palette_for_color(&mode.color);
-                row.append(&make_squircle_colored_badge(
+                row.append(&badge::badge(
                     28,
                     &mode.icon,
                     15,
@@ -444,7 +441,7 @@ fn build_focus_main_pane(
             .build();
         pop_box.append(&name_entry);
 
-        let (create_wrap, create_btn) = make_squircle_button(t("settings_focus.create_focus_btn"), true, None);
+        let (create_wrap, create_btn) = button::pill(t("settings_focus.create_focus_btn"), surface::Pill::Accent);
         create_wrap.set_halign(Align::End);
         create_wrap.set_margin_end(4);
         create_wrap.set_margin_top(2);
@@ -567,7 +564,7 @@ fn build_focus_detail_pane(
             .css_classes(["wifi-card-compact", "wifi-header-section"])
             .build();
         let (top, bot) = palette_for_color(&mode.color);
-        hdr_card.append(&make_squircle_colored_badge(
+        hdr_card.append(&badge::badge(
             34,
             &mode.icon,
             18,
@@ -621,7 +618,7 @@ fn build_focus_detail_pane(
             });
         }
         hdr_card.append(&*active_sw);
-        pane_c.append(&wrap_squircle_card(&hdr_card, WIFI_CARD_SQUIRCLE_RADIUS));
+        pane_c.append(&surface::section_card(&hdr_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
         // 2. Sección "Permitir notificaciones"
         pane_c.append(
@@ -766,7 +763,7 @@ fn build_focus_detail_pane(
             })
         };
 
-        let (add_app_wrap, add_app_btn) = make_squircle_button(t("settings_focus.add_app_btn"), false, None);
+        let (add_app_wrap, add_app_btn) = button::pill(t("settings_focus.add_app_btn"), surface::Pill::Soft);
         let apps_pop = Popover::builder()
             .has_arrow(false)
             .autohide(true)
@@ -855,7 +852,7 @@ fn build_focus_detail_pane(
         allow_card.append(&apps_hdr_row);
         allow_card.append(&allowed_list_box);
         refresh_allowed_apps();
-        pane_c.append(&wrap_squircle_card(&allow_card, WIFI_CARD_SQUIRCLE_RADIUS));
+        pane_c.append(&surface::section_card(&allow_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
         // 3. Sección "Opciones"
         pane_c.append(
@@ -926,7 +923,7 @@ fn build_focus_detail_pane(
                 }
             },
         ));
-        pane_c.append(&wrap_squircle_card(&opts_card, WIFI_CARD_SQUIRCLE_RADIUS));
+        pane_c.append(&surface::section_card(&opts_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
         // 4. Sección "Establecer horario" (REAL)
         pane_c.append(
@@ -1032,7 +1029,7 @@ fn build_focus_detail_pane(
             }
         }));
         sched_card.append(&times_row);
-        pane_c.append(&wrap_squircle_card(&sched_card, WIFI_CARD_SQUIRCLE_RADIUS));
+        pane_c.append(&surface::section_card(&sched_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
         // 5. Filtros de enfoque (Por implementar)
         let filter_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1069,7 +1066,7 @@ fn build_focus_detail_pane(
         );
         filter_row.append(&filter_col);
         filter_card.append(&filter_row);
-        pane_c.append(&wrap_squircle_card(&filter_card, WIFI_CARD_SQUIRCLE_RADIUS));
+        pane_c.append(&surface::section_card(&filter_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
         // 6. Eliminar enfoque (solo para enfoques personalizados)
         if !mode.builtin {
@@ -1078,7 +1075,7 @@ fn build_focus_detail_pane(
                 .halign(Align::End)
                 .margin_top(4)
                 .build();
-            let (del_wrap, del_btn) = make_squircle_button(t("settings_focus.delete_focus_btn"), false, None);
+            let (del_wrap, del_btn) = button::pill(t("settings_focus.delete_focus_btn"), surface::Pill::Soft);
             let c_del = cfg_c.clone();
             let id_del = mode.id.clone();
             let nav_del = nav_c.clone();
@@ -1161,7 +1158,7 @@ fn build_focus_status_pane(cfg: &Rc<RefCell<FocusConfig>>) -> (ScrolledWindow, R
     }
     row.append(&*sw);
     card.append(&row);
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let refresh: Rc<dyn Fn()> = {
         let c = cfg.clone();

@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Image, Label,
@@ -13,10 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{
-    detail_kv_row, make_help_circle_button, make_popover_action_row, make_squircle_button,
-    wrap_squircle_card, wrap_squircle_round_control, RoundControlStyle, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{detail_kv_row, make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LowPowerSchedule {
@@ -263,7 +261,7 @@ pub fn create_battery_pane(
     });
     low_power_row.append(&lp_btn);
     low_power_card.append(&low_power_row);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &low_power_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -320,7 +318,7 @@ pub fn create_battery_pane(
     charge_row.append(&charge_info_wrap);
     info_card.append(&charge_row);
 
-    pane.append(&wrap_squircle_card(&info_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&info_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // =========================================================================
     // Selector segmentado [Últimas 24 horas | Últimos 10 días] + Tarjeta de Gráficas
@@ -396,7 +394,7 @@ pub fn create_battery_pane(
     screen_canvas.set_hexpand(true);
     chart_card.append(&screen_canvas);
 
-    pane.append(&wrap_squircle_card(&chart_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&chart_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // =========================================================================
     // Pie inferior: [Opciones...] [?] (Bateria00 / Bateria05)
@@ -408,7 +406,7 @@ pub fn create_battery_pane(
         .margin_top(2)
         .build();
 
-    let (options_wrap, options_btn) = make_squircle_button(t("settings_battery.options_btn"), false, None);
+    let (options_wrap, options_btn) = button::pill(t("settings_battery.options_btn"), surface::Pill::Soft);
     footer.append(&options_wrap);
 
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_battery.help_tooltip"));
@@ -616,7 +614,7 @@ fn make_circle_info_button(tooltip: &str) -> (Overlay, Button) {
         .valign(Align::Center)
         .tooltip_text(tooltip)
         .build();
-    let wrap = wrap_squircle_round_control(&info_btn, 20, RoundControlStyle::CircleOutline);
+    let wrap = surface::round(&info_btn, 20, surface::Round::Outline);
     (wrap, info_btn)
 }
 
@@ -898,13 +896,13 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
     }
     card.append(&extra_box);
 
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .build();
-    let (det_wrap, det_btn) = make_squircle_button(t("settings_battery.get_details_btn"), false, None);
+    let (det_wrap, det_btn) = button::pill(t("settings_battery.get_details_btn"), surface::Pill::Soft);
     let extra_c = extra_box.clone();
     det_btn.connect_clicked(move |_| {
         extra_c.set_visible(!extra_c.is_visible());
@@ -913,7 +911,7 @@ fn show_battery_condition_dialog(parent: &ApplicationWindow, snap: &BatteryHardw
     // Todo a la derecha: el espaciador va primero.
     footer.prepend(&GtkBox::builder().hexpand(true).build());
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_battery.done_btn"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_battery.done_btn"), surface::Pill::Accent);
     let d_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
     footer.append(&ok_wrap);
@@ -1077,20 +1075,20 @@ fn show_battery_charging_dialog(
         .build();
     card.append(&hw_note);
 
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .build();
-    let (det_wrap, det_btn) = make_squircle_button(t("settings_battery.get_details_btn"), false, None);
+    let (det_wrap, det_btn) = button::pill(t("settings_battery.get_details_btn"), surface::Pill::Soft);
     let note_c = hw_note.clone();
     det_btn.connect_clicked(move |_| note_c.set_visible(!note_c.is_visible()));
     footer.append(&det_wrap);
     // Todo a la derecha: el espaciador va primero.
     footer.prepend(&GtkBox::builder().hexpand(true).build());
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_battery.done_btn"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_battery.done_btn"), surface::Pill::Accent);
     let d_ok = dialog.clone();
     let cfg_ok = cfg.clone();
     let sysfs_path = snap.sysfs_path.clone();
@@ -1232,13 +1230,13 @@ fn show_battery_options_dialog(
     );
     card.append(&hdr_row);
 
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_battery.done_btn"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_battery.done_btn"), surface::Pill::Accent);
     let d_ok = dialog.clone();
     let cfg_ok = cfg.clone();
     ok_btn.connect_clicked(move |_| {

@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -19,10 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::general_pane::make_pending_badge;
 use crate::squircle_path;
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_button, wrap_squircle_card,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
 
 fn color_profile_options() -> [&'static str; 4] {
     [
@@ -803,14 +801,11 @@ fn show_arrange_modal(
                 );
                 for (idx, out) in cfg.outputs.iter().enumerate() {
                     let pill_lbl = format!("{} (y={} px)", friendly_display_name(out), out.y);
-                    let (wrap, btn) = make_squircle_button(
-                        &pill_lbl,
-                        idx == sel_idx,
-                        Some(&tf(
+                    let (wrap, btn) = button::pill(&pill_lbl, if idx == sel_idx { surface::Pill::Accent } else { surface::Pill::Soft });
+                    btn.set_tooltip_text(Some(&tf(
                             "settings_displays.arrange_select_tooltip",
                             &[("connector", &out.connector)],
-                        )),
-                    );
+                        )));
                     let st_btn = st_sync.clone();
                     let slot_btn = sync_slot_c.clone();
                     btn.connect_clicked(move |_| {
@@ -1029,7 +1024,8 @@ fn show_arrange_modal(
 
     let append_step_buttons = |steps: &[(&str, i32, &str)]| {
         for &(label, delta, tip) in steps {
-            let (w_btn, b) = make_squircle_button(label, false, Some(tip));
+            let (w_btn, b) = button::pill(label, surface::Pill::Soft);
+            b.set_tooltip_text(Some(tip));
             let st_c = state.clone();
             let sync_c = sync_coords.clone();
             let on_ch = on_changed.clone();
@@ -1070,7 +1066,8 @@ fn show_arrange_modal(
         .halign(Align::Start)
         .build();
 
-    let (swap_wrap, swap_btn) = make_squircle_button(t("settings_displays.arrange_swap"), false, Some(t("settings_displays.arrange_swap_tip")));
+    let (swap_wrap, swap_btn) = button::pill(t("settings_displays.arrange_swap"), surface::Pill::Soft);
+    swap_btn.set_tooltip_text(Some(t("settings_displays.arrange_swap_tip")));
     {
         let sync_c = sync_coords.clone();
         let on_ch = on_changed.clone();
@@ -1090,7 +1087,7 @@ fn show_arrange_modal(
         (t("settings_displays.arrange_align_bottom"), "bottom"),
         (t("settings_displays.arrange_align_desk"), "desk"),
     ] {
-        let (w_btn, b) = make_squircle_button(label, false, None);
+        let (w_btn, b) = button::pill(label, surface::Pill::Soft);
         let sync_c = sync_coords.clone();
         let on_ch = on_changed.clone();
         let mode_s = mode.to_string();
@@ -1110,7 +1107,7 @@ fn show_arrange_modal(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (done_wrap, done_btn) = make_squircle_button(t("settings_displays.done_btn"), true, None);
+    let (done_wrap, done_btn) = button::pill(t("settings_displays.done_btn"), surface::Pill::Accent);
     let dlg_close = dialog.clone();
     done_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_close));
     footer.append(&done_wrap);
@@ -1157,7 +1154,7 @@ fn show_advanced_modal(
             on_list_mode_changed();
         },
     );
-    root.append(&wrap_squircle_card(&list_row, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&list_row, WIFI_CARD_SQUIRCLE_RADIUS));
 
     root.append(
         &Label::builder()
@@ -1195,14 +1192,14 @@ fn show_advanced_modal(
     link_card.append(&r2);
     link_card.append(&make_card_separator());
     link_card.append(&r3);
-    root.append(&wrap_squircle_card(&link_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&link_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (done_wrap, done_btn) = make_squircle_button(t("settings_displays.done_btn"), true, None);
+    let (done_wrap, done_btn) = button::pill(t("settings_displays.done_btn"), surface::Pill::Accent);
     let dlg_close = dialog.clone();
     done_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_close));
     footer.append(&done_wrap);
@@ -1340,14 +1337,14 @@ fn show_night_shift_modal(parent_window: &ApplicationWindow) {
     temp_row.append(&slider_col);
     card.append(&temp_row);
 
-    root.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (done_wrap, done_btn) = make_squircle_button(t("settings_displays.done_btn"), true, None);
+    let (done_wrap, done_btn) = button::pill(t("settings_displays.done_btn"), surface::Pill::Accent);
     let dlg_close = dialog.clone();
     done_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_close));
     footer.append(&done_wrap);
@@ -1496,7 +1493,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         });
     }
 
-    let (arrange_wrap, arrange_btn) = make_squircle_button(t("settings_displays.arrange_btn"), false, None);
+    let (arrange_wrap, arrange_btn) = button::pill(t("settings_displays.arrange_btn"), surface::Pill::Soft);
     arrange_wrap.set_halign(Align::Start);
     arrange_wrap.set_valign(Align::End);
     arrange_wrap.set_margin_bottom(2);
@@ -1636,7 +1633,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     stepper_box.append(&scale_entry);
     stepper_box.append(&step_up_btn);
 
-    let (apply_scale_wrap, apply_scale_btn) = make_squircle_button(t("settings_displays.apply_btn"), false, None);
+    let (apply_scale_wrap, apply_scale_btn) = button::pill(t("settings_displays.apply_btn"), surface::Pill::Soft);
     apply_scale_wrap.set_height_request(24);
     apply_scale_btn.set_height_request(24);
     continuous_row.append(&scale_slider);
@@ -1819,14 +1816,11 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .build();
     let mut bright_preset_buttons: Vec<(f64, Button)> = Vec::new();
     for pct in [25.0_f64, 50.0, 75.0, 100.0] {
-        let (pw, pb) = make_squircle_button(
-            &format!("{}%", pct as i32),
-            false,
-            Some(&tf(
+        let (pw, pb) = button::pill(&format!("{}%", pct as i32), surface::Pill::Soft);
+        pb.set_tooltip_text(Some(&tf(
                 "settings_displays.set_brightness_tip",
                 &[("pct", &(pct as i32).to_string())],
-            )),
-        );
+            )));
         pb.add_css_class("disp-bright-preset-btn");
         pw.set_height_request(24);
         pb.set_height_request(24);
@@ -1941,7 +1935,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         |_| {},
     );
     brightness_card.append(&true_tone_row);
-    cards_col.append(&wrap_squircle_card(
+    cards_col.append(&surface::section_card(
         &brightness_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1992,9 +1986,9 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .spacing(8)
         .build();
     let (ts_p1_wrap, ts_p1_btn) =
-        make_squircle_button(t("settings_displays.truesize_preset_1"), false, None);
+        button::pill(t("settings_displays.truesize_preset_1"), surface::Pill::Soft);
     let (ts_p2_wrap, ts_p2_btn) =
-        make_squircle_button(t("settings_displays.truesize_preset_2"), false, None);
+        button::pill(t("settings_displays.truesize_preset_2"), surface::Pill::Soft);
     ts_btns_row.append(&ts_p1_wrap);
     ts_btns_row.append(&ts_p2_wrap);
     let ts_math_lbl = Label::builder()
@@ -2006,7 +2000,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     ts_presets_box.append(&ts_btns_row);
     ts_presets_box.append(&ts_math_lbl);
     truesize_inner.append(&ts_presets_box);
-    let truesize_card_wrap = wrap_squircle_card(&truesize_inner, WIFI_CARD_SQUIRCLE_RADIUS);
+    let truesize_card_wrap = surface::section_card(&truesize_inner, WIFI_CARD_SQUIRCLE_RADIUS);
     cards_col.append(&truesize_card_wrap);
 
     // ========================================================================
@@ -2020,7 +2014,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         true,
         |_| {},
     );
-    cards_col.append(&wrap_squircle_card(&color_row, WIFI_CARD_SQUIRCLE_RADIUS));
+    cards_col.append(&surface::section_card(&color_row, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================================
     // 6. Tarjeta 5: Frecuencia de actualización + Alto rango dinámico + Rotación
@@ -2093,7 +2087,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         |_| {},
     );
     display_tech_card.append(&rot_row);
-    cards_col.append(&wrap_squircle_card(
+    cards_col.append(&surface::section_card(
         &display_tech_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -2109,7 +2103,7 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         true,
         |_| {},
     );
-    cards_col.append(&wrap_squircle_card(&tv_row, WIFI_CARD_SQUIRCLE_RADIUS));
+    cards_col.append(&surface::section_card(&tv_row, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================================
     // 8. Barra inferior derecha: Avanzado... | Night Shift... | ?
@@ -2121,8 +2115,8 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .margin_top(4)
         .build();
 
-    let (adv_wrap, adv_btn) = make_squircle_button(t("settings_displays.advanced_btn"), false, None);
-    let (ns_wrap, ns_btn) = make_squircle_button(t("settings_displays.night_shift_btn"), false, None);
+    let (adv_wrap, adv_btn) = button::pill(t("settings_displays.advanced_btn"), surface::Pill::Soft);
+    let (ns_wrap, ns_btn) = button::pill(t("settings_displays.night_shift_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_displays.help_tooltip"));
     let help_pop = Popover::builder()
         .css_classes(["wifi-macos-popover"])

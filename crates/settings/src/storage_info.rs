@@ -3,6 +3,7 @@
 //! sistema. La recopilación corre en un hilo aparte; borrar algo siempre pide confirmación y
 //! solo toca rutas dentro de la carpeta personal (o desinstala un Flatpak).
 
+use malus_de_ui::{badge, button, surface};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -21,11 +22,7 @@ use malus_de_common::i18n::{t, tf};
 
 use crate::general_pane::{format_bytes_human, make_pending_badge};
 use crate::mac_dialogs::{show_mac_alert, show_mac_confirm};
-use crate::wifi_pane::{
-    make_squircle_button, make_squircle_colored_badge, wrap_squircle_card,
-    wrap_squircle_round_control, RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 type Rgb = (f64, f64, f64);
 const GRAY: (Rgb, Rgb) = ((0.612, 0.620, 0.647), (0.486, 0.494, 0.522));
@@ -1767,7 +1764,7 @@ pub(crate) fn info_button(
         .valign(Align::Center)
         .tooltip_text(cat.title())
         .build();
-    let wrap = wrap_squircle_round_control(&btn, 20, RoundControlStyle::CircleOutline);
+    let wrap = surface::round(&btn, 20, surface::Round::Outline);
     let parent = parent.clone();
     btn.connect_clicked(move |_| show(cat, &parent, on_changed.clone()));
     wrap
@@ -1817,7 +1814,7 @@ fn titled(cat: Category, size: Option<u64>) -> String {
 fn header(cat: Category, title: &Label, extra: Option<&gtk4::Widget>) -> GtkBox {
     let row = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).build();
     let (top, bot) = cat.colors();
-    row.append(&make_squircle_colored_badge(36, cat.icon(), 20, WIFI_BADGE_SQUIRCLE_RADIUS, top, bot));
+    row.append(&badge::badge(36, cat.icon(), 20, WIFI_BADGE_SQUIRCLE_RADIUS, top, bot));
     title.set_hexpand(true);
     title.set_xalign(0.0);
     title.add_css_class("storage-info-title");
@@ -1857,7 +1854,7 @@ fn footer(dlg: &gtk4::Window, left: &[&gtk4::Overlay]) -> GtkBox {
     for w in left {
         row.append(*w);
     }
-    let (done_w, done_b) = make_squircle_button(t("settings_general.done_btn"), true, None);
+    let (done_w, done_b) = button::pill(t("settings_general.done_btn"), surface::Pill::Accent);
     let d = dlg.clone();
     done_b.connect_clicked(move |_| crate::close_attached_modal(&d));
     row.append(&done_w);
@@ -1905,8 +1902,8 @@ fn item_buttons(
     on_removed: Rc<dyn Fn(&Item)>,
 ) -> (gtk4::Overlay, gtk4::Overlay, Rc<dyn Fn(Option<&Item>)>) {
     let (reveal_w, reveal_b) =
-        make_squircle_button(t("settings_general.storage_info_show_in_branches"), false, None);
-    let (delete_w, delete_b) = make_squircle_button(t("settings_general.storage_info_delete_ellipsis"), false, None);
+        button::pill(t("settings_general.storage_info_show_in_branches"), surface::Pill::Soft);
+    let (delete_w, delete_b) = button::pill(t("settings_general.storage_info_delete_ellipsis"), surface::Pill::Soft);
     let s = selected.clone();
     reveal_b.connect_clicked(move |_| {
         if let Some(it) = s() {
@@ -1988,7 +1985,7 @@ fn show_list(cat: Category, parent: &ApplicationWindow, on_changed: Rc<dyn Fn()>
     // Botón de la cabecera: «Vaciar basurero…» o «Abrir el centro de software».
     let extra: Option<gtk4::Overlay> = match cat {
         Category::Trash => {
-            let (w, b) = make_squircle_button(t("settings_general.storage_info_empty_trash"), false, None);
+            let (w, b) = button::pill(t("settings_general.storage_info_empty_trash"), surface::Pill::Soft);
             let (parent_c, table_c, title_c, changed) =
                 (parent.clone(), table.clone(), title.clone(), on_changed.clone());
             b.connect_clicked(move |_| {
@@ -2031,7 +2028,7 @@ fn show_list(cat: Category, parent: &ApplicationWindow, on_changed: Rc<dyn Fn()>
             Some(w)
         }
         Category::Apps => software_center().map(|id| {
-            let (w, b) = make_squircle_button(t("settings_general.storage_info_open_software"), false, None);
+            let (w, b) = button::pill(t("settings_general.storage_info_open_software"), surface::Pill::Soft);
             b.connect_clicked(move |_| launch_desktop(&id));
             w
         }),
@@ -2296,17 +2293,13 @@ fn show_mail(parent: &ApplicationWindow) {
                     .build(),
             );
             if let Some(id) = c.desktop_id.clone() {
-                let (w, b) = make_squircle_button(
-                    &tf("settings_general.storage_info_open_app_fmt", &[("app", c.name)]),
-                    false,
-                    None,
-                );
+                let (w, b) = button::pill(&tf("settings_general.storage_info_open_app_fmt", &[("app", c.name)]), surface::Pill::Soft);
                 b.connect_clicked(move |_| launch_desktop(&id));
                 row.append(&w);
             }
             card.append(&row);
         }
-        body.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+        body.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     });
     present(&dlg, &vbox, parent);
 }
@@ -2319,7 +2312,7 @@ fn show_photos(parent: &ApplicationWindow) {
     let text = description(t("settings_general.storage_calculating"));
     vbox.append(&text);
     let [pictures, _] = photos_dirs();
-    let (open_w, open_b) = make_squircle_button(t("settings_general.storage_info_open_pictures"), false, None);
+    let (open_w, open_b) = button::pill(t("settings_general.storage_info_open_pictures"), surface::Pill::Soft);
     open_b.connect_clicked(move |_| open_folder(&pictures));
     vbox.append(&footer(&dlg, &[&open_w]));
 
@@ -2352,7 +2345,7 @@ fn show_cloud(parent: &ApplicationWindow) {
     vbox.append(&header(cat, &title, None));
     vbox.append(&description(t("settings_general.storage_info_cloud_desc")));
     let row = GtkBox::builder().orientation(Orientation::Horizontal).spacing(10).build();
-    let (w, b) = make_squircle_button(t("settings_general.storage_info_cloud_enable"), false, None);
+    let (w, b) = button::pill(t("settings_general.storage_info_cloud_enable"), surface::Pill::Soft);
     b.set_sensitive(false);
     w.set_sensitive(false);
     row.append(&w);
@@ -2379,7 +2372,7 @@ fn show_system(parent: &ApplicationWindow) {
             .xalign(0.0)
             .build(),
     );
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     vbox.append(&footer(&dlg, &[]));
 
     let (tx, rx) = async_channel::bounded::<SystemComponents>(1);
@@ -2902,7 +2895,7 @@ fn show_uninstall_dialog(parent: &ApplicationWindow, item: Item, on_done: impl F
         .build();
     let list_frame = GtkBox::builder().orientation(Orientation::Vertical).build();
     list_frame.append(&list_scroll);
-    let list_card = wrap_squircle_card(&list_frame, WIFI_CARD_SQUIRCLE_RADIUS);
+    let list_card = surface::section_card(&list_frame, WIFI_CARD_SQUIRCLE_RADIUS);
     list_card.set_visible(false);
     vbox.append(&list_card);
     let error = Label::builder()
@@ -2920,8 +2913,8 @@ fn show_uninstall_dialog(parent: &ApplicationWindow, item: Item, on_done: impl F
         .homogeneous(true)
         .halign(Align::End)
         .build();
-    let (cancel_w, cancel_b) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_w, ok_b) = make_squircle_button(t("settings_general.storage_info_delete_btn"), true, None);
+    let (cancel_w, cancel_b) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_w, ok_b) = button::pill(t("settings_general.storage_info_delete_btn"), surface::Pill::Accent);
     ok_b.set_sensitive(false);
     ok_w.set_sensitive(false);
     cancel_w.set_width_request(88);

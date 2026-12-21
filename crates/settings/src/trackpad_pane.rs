@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -12,9 +13,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const TRACKPAD_PANEL_ID: &str = "trackpad";
 
@@ -581,7 +580,7 @@ fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
         .build();
     list_card_inner.append(&status_lbl);
 
-    let list_card = wrap_squircle_card(&list_card_inner, WIFI_CARD_SQUIRCLE_RADIUS);
+    let list_card = surface::section_card(&list_card_inner, WIFI_CARD_SQUIRCLE_RADIUS);
     root.append(&list_card);
 
     let btn_row = GtkBox::builder()
@@ -591,7 +590,7 @@ fn open_bluetooth_trackpad_modal(parent: &ApplicationWindow) {
         .margin_top(4)
         .build();
 
-    let (close_wrap, close_btn) = make_squircle_button(t("settings_trackpad.cancel_btn"), false, None);
+    let (close_wrap, close_btn) = button::pill(t("settings_trackpad.cancel_btn"), surface::Pill::Soft);
     let open_bt_btn = Button::builder()
         .label(t("settings_trackpad.open_bluetooth_btn"))
         .css_classes(["suggested-action"])
@@ -886,7 +885,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     );
     point_card_box.append(&dwt_row);
 
-    let point_card = wrap_squircle_card(&point_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
+    let point_card = surface::section_card(&point_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
     tab_stack.add_named(&point_card, Some("point"));
 
     // =========================================================================
@@ -937,7 +936,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     );
     scroll_card_box.append(&rotate_row);
 
-    let scroll_card = wrap_squircle_card(&scroll_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
+    let scroll_card = surface::section_card(&scroll_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
     tab_stack.add_named(&scroll_card, Some("scroll"));
 
     // =========================================================================
@@ -1022,7 +1021,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     );
     gestures_card_box.append(&desktop_row);
 
-    let gestures_card = wrap_squircle_card(&gestures_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
+    let gestures_card = surface::section_card(&gestures_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
     tab_stack.add_named(&gestures_card, Some("gestures"));
 
     tab_stack.set_visible_child_name("point");
@@ -1037,7 +1036,7 @@ pub fn create_trackpad_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
 
     let (bt_wrap, bt_btn) =
-        make_squircle_button(t("settings_trackpad.setup_bt_btn"), false, None);
+        button::pill(t("settings_trackpad.setup_bt_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_trackpad.help_tooltip"));
     let help_pop = Popover::builder().has_arrow(true).build();
     let help_lbl = Label::builder()

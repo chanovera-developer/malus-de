@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, Box as GtkBox, Button, CheckButton, ColorDialog, DrawingArea,
@@ -16,10 +17,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_badge, make_squircle_button,
-    wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const ACCENT_COLORS: [(&str, (f64, f64, f64)); 9] = [
     ("Multicolor", (0.04, 0.52, 1.0)),
@@ -506,7 +504,7 @@ fn build_appearance_main_pane(
             },
         ));
     }
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ------------------------------------------------------------------------
     // Sección "Tema": Color, Resaltado, Estilo de íconos y widgets, Carpetas y Subsección Temas
@@ -626,7 +624,7 @@ fn build_appearance_main_pane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&color_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&color_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tarjeta: Estilo de íconos y widgets + Color de carpetas
     let icon_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -837,7 +835,7 @@ fn build_appearance_main_pane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&icon_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&icon_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Subsección "Temas" -> navega a "appearance-themes" (Tema de aplicaciones, Puntero y Superficie de escritorio)
     let themes_nav_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -845,7 +843,7 @@ fn build_appearance_main_pane(
         .orientation(Orientation::Horizontal)
         .spacing(12)
         .build();
-    let themes_badge = make_squircle_badge(
+    let themes_badge = badge::blue(
         30,
         "preferences-desktop-appearance-symbolic",
         16,
@@ -892,7 +890,7 @@ fn build_appearance_main_pane(
     let nav_themes = navigate.clone();
     themes_nav_btn.connect_clicked(move |_| nav_themes("appearance-themes"));
     themes_nav_card.append(&themes_nav_btn);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &themes_nav_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1029,7 +1027,7 @@ fn build_appearance_main_pane(
     }
     right_btns_row.append(&*right_btns_sw);
     win_card1.append(&right_btns_row);
-    pane.append(&wrap_squircle_card(&win_card1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&win_card1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Curvatura de esquinas del escritorio y de las ventanas
     let win_corners_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1054,7 +1052,7 @@ fn build_appearance_main_pane(
     win_corners_card.append(&screen_radius_row);
     win_corners_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     win_corners_card.append(&window_radius_row);
-    pane.append(&wrap_squircle_card(&win_corners_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&win_corners_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Mostrar barras de desplazamiento + Hacer clic en la barra de desplazamiento
     let win_card2 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1132,7 +1130,7 @@ fn build_appearance_main_pane(
     sc_box.append(&rb_sc0);
     sc_box.append(&rb_sc1);
     win_card2.append(&sc_box);
-    pane.append(&wrap_squircle_card(&win_card2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&win_card2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Pie inferior: [Más en la configuración de Accesibilidad...] [?]
     let footer = GtkBox::builder()
@@ -1142,7 +1140,7 @@ fn build_appearance_main_pane(
         .margin_top(2)
         .build();
     let (a11y_wrap, a11y_btn) =
-        make_squircle_button(t("settings_appearance.more_accessibility_btn"), false, None);
+        button::pill(t("settings_appearance.more_accessibility_btn"), surface::Pill::Soft);
     let nav_a11y = navigate.clone();
     a11y_btn.connect_clicked(move |_| nav_a11y("a11y-display"));
     let (help_wrap, _) = make_help_circle_button(t("settings_appearance.help_tooltip"));
@@ -1367,7 +1365,7 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
             .push((theme_id.clone(), check_lbl, thumb));
         gtk_card.append(&row_btn);
     }
-    pane.append(&wrap_squircle_card(&gtk_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&gtk_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ------------------------------------------------------------------------
     // B. Tema y estilo del puntero
@@ -1496,7 +1494,7 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
     }
     size_row.append(&size_seg);
     cursor_card.append(&size_row);
-    pane.append(&wrap_squircle_card(&cursor_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&cursor_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ------------------------------------------------------------------------
     // C. Superficie de escritorio (Archivos, Pilas, Cuadrícula y Fondo)
@@ -1643,14 +1641,14 @@ fn build_appearance_themes_subpane(navigate: &Rc<dyn Fn(&str)>) -> (ScrolledWind
             .build(),
     );
     let (wp_btn_wrap, wp_btn) =
-        make_squircle_button(t("settings_appearance.wallpaper_btn"), false, None);
+        button::pill(t("settings_appearance.wallpaper_btn"), surface::Pill::Soft);
     let nav_wp = navigate.clone();
     wp_btn.connect_clicked(move |_| nav_wp("wallpaper"));
     wp_row.append(&wp_col);
     wp_row.append(&wp_btn_wrap);
     desk_card.append(&wp_row);
 
-    pane.append(&wrap_squircle_card(&desk_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&desk_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Sincronización reactiva de selección de temas GTK y cursores
     let refresh_themes: Rc<dyn Fn()> = {

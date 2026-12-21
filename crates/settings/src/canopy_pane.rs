@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, Label, MenuButton, Orientation, PolicyType, Popover,
@@ -10,11 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_button,
-    make_squircle_colored_badge, wrap_squircle_card, wrap_squircle_round_control,
-    RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const CANOPY_PANEL_ID: &str = "canopy";
 pub const CANOPY_PANEL_TITLE: &str = "Canopy";
@@ -61,7 +58,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .spacing(12)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    banner_card.append(&make_squircle_colored_badge(
+    banner_card.append(&badge::badge(
         34,
         "system-search-symbolic",
         18,
@@ -91,7 +88,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
             .build(),
     );
     banner_card.append(&banner_col);
-    pane.append(&wrap_squircle_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 2. Tarjeta "Mostrar contenido relacionado" (por implementar)
     let related_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -99,7 +96,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         t("settings_canopy.related_content_title"),
         t("settings_canopy.related_content_desc"),
     ));
-    pane.append(&wrap_squircle_card(&related_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&related_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 3. Tarjeta "Restablecer teclas rápidas" + "Historial de búsqueda de Canopy" (por implementar)
     let shortcuts_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -114,7 +111,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         None,
         t("settings_canopy.search_history_btn"),
     ));
-    pane.append(&wrap_squircle_card(&shortcuts_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&shortcuts_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 4. Tarjeta "Ayudar a mejorar Buscar" (por implementar)
     let improve_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -122,7 +119,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         t("settings_canopy.improve_search_title"),
         t("settings_canopy.improve_search_desc"),
     ));
-    pane.append(&wrap_squircle_card(&improve_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&improve_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 5. Tarjeta "Resultados del sistema"
     let sys_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -207,7 +204,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
 
     // 5.4 Elementos de menú (por implementar)
     sys_card.append(&make_pending_switch_row(t("settings_canopy.item_menu_items")));
-    pane.append(&wrap_squircle_card(&sys_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&sys_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 6. Tarjeta "Resultados del portapapeles" (real)
     let clip_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -333,7 +330,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .visible(false)
         .build();
     let (clear_wrap, clear_btn) =
-        make_squircle_button(t("settings_canopy.clear_clipboard_btn"), false, None);
+        button::pill(t("settings_canopy.clear_clipboard_btn"), surface::Pill::Soft);
     clear_btn.set_sensitive(cfg.borrow().show_clipboard);
     {
         let fb = clear_feedback.clone();
@@ -361,7 +358,7 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         });
     }
 
-    pane.append(&wrap_squircle_card(&clip_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&clip_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 7. Pie inferior ("Buscar y la privacidad..." + "?")
     let footer = GtkBox::builder()
@@ -371,11 +368,8 @@ pub fn create_canopy_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .margin_top(2)
         .build();
     footer.append(&make_pending_badge());
-    let (priv_wrap, priv_btn) = make_squircle_button(
-        t("settings_canopy.search_privacy_btn"),
-        false,
-        Some(t("settings_canopy.pending_tooltip")),
-    );
+    let (priv_wrap, priv_btn) = button::pill(t("settings_canopy.search_privacy_btn"), surface::Pill::Soft);
+    priv_btn.set_tooltip_text(Some(t("settings_canopy.pending_tooltip")));
     priv_btn.set_sensitive(false);
     let (help_wrap, _) = make_help_circle_button(t("settings_canopy.help_tooltip"));
     footer.append(&priv_wrap);
@@ -538,8 +532,8 @@ fn make_pending_button_row(title: &str, subtitle: Option<&str>, button_label: &s
     }
     row.append(&text_col);
     row.append(&make_pending_badge());
-    let (btn_wrap, btn) =
-        make_squircle_button(button_label, false, Some(t("settings_canopy.pending_tooltip")));
+    let (btn_wrap, btn) = button::pill(button_label, surface::Pill::Soft);
+    btn.set_tooltip_text(Some(t("settings_canopy.pending_tooltip")));
     btn.set_sensitive(false);
     row.append(&btn_wrap);
     row
@@ -591,7 +585,7 @@ fn make_files_info_button() -> gtk4::Overlay {
     let pop_c = popover.clone();
     btn.connect_clicked(move |_| pop_c.popup());
 
-    wrap_squircle_round_control(&btn, 20, RoundControlStyle::CircleOutline)
+    surface::round(&btn, 20, surface::Round::Outline)
 }
 
 #[cfg(test)]

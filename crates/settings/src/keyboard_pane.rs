@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -13,9 +14,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 /// Velocidades de repetición (caracteres/segundo) mapeadas al deslizador 0..=7 (0 = Desactivada).
 const REPEAT_RATES: [i32; 8] = [0, 10, 15, 20, 25, 33, 45, 60];
@@ -387,7 +386,7 @@ fn show_input_sources_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>
         child = w.next_sibling();
     }
 
-    root.append(&wrap_squircle_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Campo de prueba en vivo (conservado del panel original)
     let test_entry = Entry::builder()
@@ -401,7 +400,7 @@ fn show_input_sources_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn()>
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_keyboard.ok_btn"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_keyboard.ok_btn"), surface::Pill::Accent);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -480,7 +479,7 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
         );
         card.append(&row);
     }
-    let card_wrap = wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS);
+    let card_wrap = surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS);
     let scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)
         .vscrollbar_policy(PolicyType::Automatic)
@@ -494,7 +493,7 @@ fn show_shortcuts_modal(parent: &ApplicationWindow) {
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_keyboard.ok_btn"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_keyboard.ok_btn"), surface::Pill::Accent);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -554,7 +553,7 @@ fn show_text_replacements_modal(
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    root.append(&wrap_squircle_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let add_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -570,7 +569,7 @@ fn show_text_replacements_modal(
         .css_classes(["sidebar-search"])
         .hexpand(true)
         .build();
-    let (add_wrap, add_btn) = make_squircle_button(t("settings_keyboard.add_btn"), false, None);
+    let (add_wrap, add_btn) = button::pill(t("settings_keyboard.add_btn"), surface::Pill::Soft);
     add_row.append(&trig_ent);
     add_row.append(&repl_ent);
     add_row.append(&add_wrap);
@@ -580,7 +579,7 @@ fn show_text_replacements_modal(
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_keyboard.ok_btn"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_keyboard.ok_btn"), surface::Pill::Accent);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -637,7 +636,7 @@ fn show_text_replacements_modal(
                         .ellipsize(gtk4::pango::EllipsizeMode::End)
                         .build(),
                 );
-                let (del_wrap, del_btn) = make_squircle_button(t("settings_keyboard.remove_btn"), false, None);
+                let (del_wrap, del_btn) = button::pill(t("settings_keyboard.remove_btn"), surface::Pill::Soft);
                 let p_d = prefs_c.clone();
                 let sl_d = slot_c.clone();
                 del_btn.connect_clicked(move |_| {
@@ -734,7 +733,7 @@ fn show_dictation_privacy_modal(parent: &ApplicationWindow) {
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_keyboard.ok_btn"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_keyboard.ok_btn"), surface::Pill::Accent);
     footer.append(&ok_wrap);
     root.append(&footer);
 
@@ -884,7 +883,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
 
     repeat_card.append(&rate_col);
     repeat_card.append(&delay_col);
-    pane.append(&wrap_squircle_card(&repeat_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&repeat_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Tarjeta 2: Iluminación, Tecla Globo, Navegación y Atajos
@@ -1120,7 +1119,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["wifi-pref-row"])
         .build();
     let (shortcuts_wrap, shortcuts_btn) =
-        make_squircle_button(t("settings_keyboard.shortcuts_btn"), false, None);
+        button::pill(t("settings_keyboard.shortcuts_btn"), surface::Pill::Soft);
     shortcuts_row.append(&shortcuts_wrap);
 
     let c2_rows = [
@@ -1138,7 +1137,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         }
         card2.append(&r);
     }
-    pane.append(&wrap_squircle_card(&card2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Sección 3: Entrada de texto (Fuentes de entrada XKB REAL + Sustituciones)
@@ -1175,7 +1174,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["card-section-sub"])
         .valign(Align::Center)
         .build();
-    let (edit_sources_wrap, edit_sources_btn) = make_squircle_button(t("settings_keyboard.edit_btn"), false, None);
+    let (edit_sources_wrap, edit_sources_btn) = button::pill(t("settings_keyboard.edit_btn"), surface::Pill::Soft);
     sources_row.append(&active_layout_lbl);
     sources_row.append(&edit_sources_wrap);
 
@@ -1184,13 +1183,13 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .halign(Align::End)
         .css_classes(["wifi-pref-row"])
         .build();
-    let (repl_wrap, repl_btn) = make_squircle_button(t("settings_keyboard.text_repl_btn"), false, None);
+    let (repl_wrap, repl_btn) = button::pill(t("settings_keyboard.text_repl_btn"), surface::Pill::Soft);
     repl_row.append(&repl_wrap);
 
     text_card.append(&sources_row);
     text_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     text_card.append(&repl_row);
-    pane.append(&wrap_squircle_card(&text_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&text_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Sección 4: Dictado (por implementar + fuente real de micrófono)
@@ -1273,7 +1272,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["card-section-sub"])
         .valign(Align::Center)
         .build();
-    let (edit_lang_wrap, edit_lang_btn) = make_squircle_button(t("settings_keyboard.edit_btn"), false, None);
+    let (edit_lang_wrap, edit_lang_btn) = button::pill(t("settings_keyboard.edit_btn"), surface::Pill::Soft);
     edit_lang_btn.set_sensitive(false);
     lang_row.append(&lang_left);
     lang_row.append(&lang_val);
@@ -1342,7 +1341,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .css_classes(["wifi-pref-row"])
         .build();
     let (dict_priv_wrap, dict_priv_btn) =
-        make_squircle_button(t("settings_keyboard.dictation_privacy_btn"), false, None);
+        button::pill(t("settings_keyboard.dictation_privacy_btn"), surface::Pill::Soft);
     dict_priv_row.append(&dict_priv_wrap);
 
     let d_rows = [dict_hdr_row, lang_row, mic_row, dshort_row, dict_priv_row];
@@ -1352,7 +1351,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         }
         dict_card.append(&r);
     }
-    pane.append(&wrap_squircle_card(&dict_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&dict_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Pie inferior: Configurar teclado... y ?
@@ -1363,7 +1362,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (setup_wrap, setup_btn) = make_squircle_button(t("settings_keyboard.setup_keyboard_btn"), false, None);
+    let (setup_wrap, setup_btn) = button::pill(t("settings_keyboard.setup_keyboard_btn"), surface::Pill::Soft);
     setup_btn.set_sensitive(false);
     setup_btn.set_tooltip_text(Some(t("settings_keyboard.setup_keyboard_tooltip")));
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_keyboard.help_tooltip"));

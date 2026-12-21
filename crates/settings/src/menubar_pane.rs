@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, CheckButton, DrawingArea, Image, Label,
@@ -10,10 +11,7 @@ use malus_de_ui::switch::MacSwitch as Switch;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_button,
-    make_squircle_colored_badge, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const RECENT_OPTIONS: [(u32, Option<&str>); 7] = [
     (0, Some("settings_menubar.recent_none")),
@@ -507,7 +505,7 @@ pub fn create_menubar_pane(
     }));
     top_card.append(&recent_row);
 
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&secondary_box);
 
     // ------------------------------------------------------------------------
@@ -534,7 +532,7 @@ pub fn create_menubar_pane(
         gallery_sw.set_active(c.show_gallery_suggestions);
     }));
     gallery_card.append(&gallery_row);
-    pane.append(&wrap_squircle_card(&gallery_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&gallery_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ------------------------------------------------------------------------
     // Sección: Controles de la barra de menús
@@ -569,7 +567,7 @@ pub fn create_menubar_pane(
             .build(),
     );
     let (add_btn_wrap, add_btn) =
-        make_squircle_button(t("settings_menubar.btn_add_controls"), false, None);
+        button::pill(t("settings_menubar.btn_add_controls"), surface::Pill::Soft);
     add_btn_wrap.set_halign(Align::Start);
     banner_left.append(&add_btn_wrap);
 
@@ -584,7 +582,7 @@ pub fn create_menubar_pane(
 
     banner_card.append(&banner_left);
     banner_card.append(&preview_area);
-    pane.append(&wrap_squircle_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ------------------------------------------------------------------------
     // Tarjeta: Apariencia aislada del Centro de Control (Transparencia + Blur XOR Refracción)
@@ -840,7 +838,7 @@ pub fn create_menubar_pane(
     cc_card.append(&cc_refract_row);
     cc_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     cc_card.append(&cc_lens_row);
-    pane.append(&wrap_squircle_card(&cc_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&cc_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Lista principal de controles de la barra de menús
     let controls_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -859,7 +857,7 @@ pub fn create_menubar_pane(
             &mut sync_hooks.borrow_mut(),
         );
     }
-    pane.append(&wrap_squircle_card(&controls_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&controls_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Pie inferior: [Restablecer el centro de control...] [?]
     let footer = GtkBox::builder()
@@ -869,7 +867,7 @@ pub fn create_menubar_pane(
         .margin_top(2)
         .build();
     let (reset_wrap, reset_btn) =
-        make_squircle_button(t("settings_menubar.btn_reset_cc"), false, None);
+        button::pill(t("settings_menubar.btn_reset_cc"), surface::Pill::Soft);
     let (help_wrap, _) = make_help_circle_button(t("settings_menubar.help_tooltip"));
     footer.append(&reset_wrap);
     footer.append(&help_wrap);
@@ -1132,7 +1130,7 @@ fn build_secondary_bar_sections(
             card.append(&auto_hide_row);
             card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
             card.append(&bg_row);
-            container.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+            container.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
         }
     });
     rebuild(&initial);
@@ -1381,7 +1379,7 @@ fn build_control_row(
         let sync_c = syncing.clone();
         row.append(&chk);
 
-        let badge = make_squircle_colored_badge(
+        let badge = badge::badge(
             26,
             spec.icon_name,
             14,
@@ -1407,7 +1405,7 @@ fn build_control_row(
             ControlRowExtra::None => {}
             ControlRowExtra::BatteryOptions => {
                 let (opt_wrap, opt_btn) =
-                    make_squircle_button(t("settings_menubar.btn_battery_options"), false, None);
+                    button::pill(t("settings_menubar.btn_battery_options"), surface::Pill::Soft);
                 let pw = parent_window.clone();
                 let cc = cfg.clone();
                 let nav_c = navigate.clone();
@@ -1479,7 +1477,7 @@ fn build_control_row(
             .build();
         row.append(&spacer);
 
-        let badge = make_squircle_colored_badge(
+        let badge = badge::badge(
             26,
             spec.icon_name,
             14,
@@ -1502,7 +1500,7 @@ fn build_control_row(
         );
 
         let (opt_wrap, opt_btn) =
-            make_squircle_button(t("settings_menubar.btn_clock_options"), false, None);
+            button::pill(t("settings_menubar.btn_clock_options"), surface::Pill::Soft);
         let pw = parent_window.clone();
         let cc = cfg.clone();
         opt_btn.connect_clicked(move |_| {
@@ -1683,9 +1681,9 @@ fn open_clock_options_dialog(parent: &ApplicationWindow, cfg: &Rc<RefCell<MenuBa
         card.append(&row);
     }
 
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     ok_wrap.set_halign(Align::End);
     let dlg_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_c));
@@ -1747,21 +1745,21 @@ fn open_battery_options_dialog(
         },
     );
     card.append(&cc_row);
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let btn_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (go_wrap, go_btn) = make_squircle_button(t("settings_menubar.btn_go_battery"), false, None);
+    let (go_wrap, go_btn) = button::pill(t("settings_menubar.btn_go_battery"), surface::Pill::Soft);
     let dlg_nav = dialog.clone();
     let nav_c = navigate.clone();
     go_btn.connect_clicked(move |_| {
         crate::close_attached_modal(&dlg_nav);
         nav_c("battery");
     });
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     let dlg_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));
     btn_row.append(&go_wrap);
@@ -1824,7 +1822,7 @@ fn open_add_controls_dialog(
             .spacing(10)
             .css_classes(["wifi-pref-row"])
             .build();
-        let badge = make_squircle_colored_badge(
+        let badge = badge::badge(
             24,
             spec.icon_name,
             13,
@@ -1862,10 +1860,10 @@ fn open_add_controls_dialog(
         card.append(&row);
     }
 
-    scroll.set_child(Some(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)));
+    scroll.set_child(Some(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)));
     vbox.append(&scroll);
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_menubar.btn_done"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_menubar.btn_done"), surface::Pill::Accent);
     ok_wrap.set_halign(Align::End);
     let dlg_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));

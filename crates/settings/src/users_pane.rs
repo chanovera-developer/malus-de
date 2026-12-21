@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -14,9 +15,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const USERS_PANEL_ID: &str = "users";
 
@@ -551,13 +550,13 @@ fn show_user_detail_modal(
         .show_peek_icon(true)
         .hexpand(true)
         .build();
-    let (set_pwd_wrap, set_pwd_btn) = make_squircle_button(t("settings_users.change_btn"), false, None);
+    let (set_pwd_wrap, set_pwd_btn) = button::pill(t("settings_users.change_btn"), surface::Pill::Soft);
     pwd_row.append(&new_pwd);
     pwd_row.append(&set_pwd_wrap);
     pwd_box.append(&pwd_row);
     card.append(&pwd_box);
 
-    root.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let feedback_lbl = Label::builder()
         .css_classes(["card-section-sub"])
@@ -574,7 +573,7 @@ fn show_user_detail_modal(
         .build();
 
     if !is_self {
-        let (del_wrap, del_btn) = make_squircle_button(t("settings_users.delete_user_btn"), false, None);
+        let (del_wrap, del_btn) = button::pill(t("settings_users.delete_user_btn"), surface::Pill::Soft);
         let uname_del = user.username.clone();
         let fb_del = feedback_lbl.clone();
         let dlg_del = dialog.clone();
@@ -625,7 +624,7 @@ fn show_user_detail_modal(
     }
 
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = button::pill("OK", surface::Pill::Accent);
     actions.append(&spacer);
     actions.append(&ok_wrap);
     root.append(&actions);
@@ -870,8 +869,8 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
         .halign(Align::End)
         .margin_top(6)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (create_wrap, create_btn) = make_squircle_button(t("settings_users.create_user_btn"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (create_wrap, create_btn) = button::pill(t("settings_users.create_user_btn"), surface::Pill::Accent);
     actions.append(&spinner);
     actions.append(&cancel_wrap);
     actions.append(&create_wrap);
@@ -1079,8 +1078,8 @@ fn show_add_group_modal(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (create_wrap, create_btn) = make_squircle_button(t("settings_users.create_group_btn"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (create_wrap, create_btn) = button::pill(t("settings_users.create_group_btn"), surface::Pill::Accent);
     actions.append(&cancel_wrap);
     actions.append(&create_wrap);
     root.append(&actions);
@@ -1220,9 +1219,9 @@ fn show_group_detail_modal(
         .spacing(8)
         .margin_top(4)
         .build();
-    let (del_wrap, del_btn) = make_squircle_button(t("settings_users.delete_group_btn"), false, None);
+    let (del_wrap, del_btn) = button::pill(t("settings_users.delete_group_btn"), surface::Pill::Soft);
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = button::pill("OK", surface::Pill::Accent);
     actions.append(&del_wrap);
     actions.append(&spacer);
     actions.append(&ok_wrap);
@@ -1316,7 +1315,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    pane.append(&wrap_squircle_card(&users_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&users_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Botones "Agregar grupo..." y "Agregar usuario..."
     let add_bar = GtkBox::builder()
@@ -1324,8 +1323,8 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (add_grp_wrap, add_grp_btn) = make_squircle_button(t("settings_users.add_group_btn"), false, None);
-    let (add_usr_wrap, add_usr_btn) = make_squircle_button(t("settings_users.add_user_btn"), false, None);
+    let (add_grp_wrap, add_grp_btn) = button::pill(t("settings_users.add_group_btn"), surface::Pill::Soft);
+    let (add_usr_wrap, add_usr_btn) = button::pill(t("settings_users.add_user_btn"), surface::Pill::Soft);
     add_bar.append(&add_grp_wrap);
     add_bar.append(&add_usr_wrap);
     pane.append(&add_bar);
@@ -1394,7 +1393,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
             .build(),
     );
     net_left.append(&make_pending_badge());
-    let (edit_net_wrap, edit_net_btn) = make_squircle_button(t("settings_users.edit_btn"), false, None);
+    let (edit_net_wrap, edit_net_btn) = button::pill(t("settings_users.edit_btn"), surface::Pill::Soft);
     edit_net_btn.set_sensitive(false);
     net_row.append(&net_left);
     net_row.append(&edit_net_wrap);
@@ -1402,7 +1401,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
     login_card.append(&auto_row);
     login_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     login_card.append(&net_row);
-    pane.append(&wrap_squircle_card(&login_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&login_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Pie inferior: botón de ayuda ?

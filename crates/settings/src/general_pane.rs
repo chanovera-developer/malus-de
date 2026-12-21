@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
@@ -13,12 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_badge,
-    make_squircle_button, make_squircle_colored_badge, wrap_squircle_card,
-    wrap_squircle_round_control, RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const GRAY_TOP: (f64, f64, f64) = (0.612, 0.620, 0.647);
 const GRAY_BOT: (f64, f64, f64) = (0.486, 0.494, 0.522);
@@ -411,7 +407,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
         .css_classes(["gen-hero-card"])
         .build();
     let hero_badge =
-        make_squircle_colored_badge(52, "emblem-system-symbolic", 28, 18.0, GRAY_TOP, GRAY_BOT);
+        badge::badge(52, "emblem-system-symbolic", 28, 18.0, GRAY_TOP, GRAY_BOT);
     hero_badge.set_halign(Align::Center);
     hero_box.append(&hero_badge);
     hero_box.append(
@@ -433,7 +429,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     );
     let hero_wrap_box = GtkBox::builder().orientation(Orientation::Vertical).build();
     hero_wrap_box.append(&hero_box);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &hero_wrap_box,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -441,7 +437,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     // Grupo 1: Información / Actualización de software / Almacenamiento
     let g1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g1.append(&build_hub_nav_row(
-        make_squircle_colored_badge(
+        badge::badge(
             28,
             "computer-symbolic",
             15,
@@ -456,7 +452,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     ));
     g1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     g1.append(&build_hub_nav_row(
-        make_squircle_colored_badge(
+        badge::badge(
             28,
             "emblem-system-symbolic",
             15,
@@ -471,7 +467,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     ));
     g1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     g1.append(&build_hub_nav_row(
-        make_squircle_colored_badge(
+        badge::badge(
             28,
             "drive-harddisk-symbolic",
             15,
@@ -484,12 +480,12 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
         "general-storage",
         navigate,
     ));
-    pane.append(&wrap_squircle_card(&g1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&g1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Grupo 2: AirDrop y continuidad
     let g3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g3.append(&build_hub_nav_row(
-        make_squircle_badge(
+        badge::blue(
             28,
             "network-wireless-hotspot-symbolic",
             15,
@@ -500,7 +496,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
         "general-airdrop",
         navigate,
     ));
-    pane.append(&wrap_squircle_card(&g3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&g3, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Grupo 4: Autorrelleno, Compartir, Disco de arranque, Elementos de inicio, Fecha y hora, Idioma y región, Time Machine
     let g4 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -574,19 +570,19 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             g4.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
         }
         g4.append(&build_hub_nav_row(
-            make_squircle_colored_badge(28, ico, 15, WIFI_BADGE_SQUIRCLE_RADIUS, top, bot),
+            badge::badge(28, ico, 15, WIFI_BADGE_SQUIRCLE_RADIUS, top, bot),
             title,
             pending,
             target,
             navigate,
         ));
     }
-    pane.append(&wrap_squircle_card(&g4, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&g4, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Grupo 5: Admón. de dispositivos
     let g5 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g5.append(&build_hub_nav_row(
-        make_squircle_colored_badge(
+        badge::badge(
             28,
             "security-high-symbolic",
             15,
@@ -599,12 +595,12 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
         "general-mdm",
         navigate,
     ));
-    pane.append(&wrap_squircle_card(&g5, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&g5, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Grupo 6: Transferir o restablecer
     let g6 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g6.append(&build_hub_nav_row(
-        make_squircle_colored_badge(
+        badge::badge(
             28,
             "view-refresh-symbolic",
             15,
@@ -617,7 +613,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
         "general-reset",
         navigate,
     ));
-    pane.append(&wrap_squircle_card(&g6, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&g6, WIFI_CARD_SQUIRCLE_RADIUS));
 
     scrolled
 }
@@ -674,7 +670,7 @@ fn build_info_subpane(
     hw_card.append(&r_mem);
     hw_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     hw_card.append(&r_ser);
-    pane.append(&wrap_squircle_card(&hw_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&hw_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Sección Sistema Operativo
     pane.append(
@@ -692,7 +688,7 @@ fn build_info_subpane(
         .css_classes(["wifi-pref-row"])
         .build();
     let os_badge =
-        make_squircle_badge(30, "emblem-system-symbolic", 16, WIFI_BADGE_SQUIRCLE_RADIUS);
+        badge::blue(30, "emblem-system-symbolic", 16, WIFI_BADGE_SQUIRCLE_RADIUS);
     let os_name_lbl = Label::builder()
         .label(t("settings_general.info_os_fallback"))
         .css_classes(["wifi-row-title"])
@@ -736,7 +732,7 @@ fn build_info_subpane(
     );
     os_row2.append(&os_r2_text);
     os_card.append(&os_row2);
-    pane.append(&wrap_squircle_card(&os_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&os_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Sección Pantallas
     pane.append(
@@ -756,12 +752,12 @@ fn build_info_subpane(
         .css_classes(["wifi-pref-row"])
         .build();
     let (disp_btn_wrap, disp_btn) =
-        make_squircle_button(t("settings_general.info_display_settings_btn"), false, None);
+        button::pill(t("settings_general.info_display_settings_btn"), surface::Pill::Soft);
     let nav_disp = navigate.clone();
     disp_btn.connect_clicked(move |_| nav_disp("displays"));
     disp_footer.append(&disp_btn_wrap);
     disp_card.append(&disp_footer);
-    pane.append(&wrap_squircle_card(&disp_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&disp_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Sección Almacenamiento
     pane.append(
@@ -804,12 +800,12 @@ fn build_info_subpane(
         .css_classes(["wifi-pref-row"])
         .build();
     let (stor_btn_wrap, stor_btn) =
-        make_squircle_button(t("settings_general.info_storage_settings_btn"), false, None);
+        button::pill(t("settings_general.info_storage_settings_btn"), surface::Pill::Soft);
     let nav_stor = navigate.clone();
     stor_btn.connect_clicked(move |_| nav_stor("general-storage"));
     stor_footer.append(&stor_btn_wrap);
     stor_card.append(&stor_footer);
-    pane.append(&wrap_squircle_card(&stor_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&stor_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Pie centrado: Reporte del sistema...
     let bottom_box = GtkBox::builder()
@@ -819,7 +815,7 @@ fn build_info_subpane(
         .margin_top(8)
         .margin_bottom(8)
         .build();
-    let (rep_wrap, rep_btn) = make_squircle_button(t("settings_general.info_system_report_btn"), false, None);
+    let (rep_wrap, rep_btn) = button::pill(t("settings_general.info_system_report_btn"), surface::Pill::Soft);
     rep_wrap.set_halign(Align::Center);
     let win_rep = parent_window.clone();
     rep_btn.connect_clicked(move |_| {
@@ -1040,7 +1036,7 @@ fn build_software_update_subpane(
         .spacing(12)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    let badge = make_squircle_colored_badge(
+    let badge = badge::badge(
         34,
         "emblem-ok-symbolic",
         18,
@@ -1074,12 +1070,12 @@ fn build_software_update_subpane(
     text_col.append(&status_lbl);
     text_col.append(&ver_lbl);
 
-    let (check_wrap, check_btn) = make_squircle_button(t("settings_general.update_check_btn"), false, None);
+    let (check_wrap, check_btn) = button::pill(t("settings_general.update_check_btn"), surface::Pill::Soft);
     top_row.append(&badge);
     top_row.append(&text_col);
     top_row.append(&check_wrap);
     top_card.append(&top_row);
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tarjeta 2: Actualizaciones automáticas
     let auto_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1115,12 +1111,12 @@ fn build_software_update_subpane(
         .has_frame(false)
         .valign(Align::Center)
         .build();
-    let info_wrap = wrap_squircle_round_control(&info_btn, 20, RoundControlStyle::CircleOutline);
+    let info_wrap = surface::round(&info_btn, 20, surface::Round::Outline);
     info_btn.set_sensitive(auto_state_now != AutoUpdatesState::Unsupported);
     auto_row.append(&auto_state_lbl);
     auto_row.append(&info_wrap);
     auto_card.append(&auto_row);
-    pane.append(&wrap_squircle_card(&auto_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&auto_card, WIFI_CARD_SQUIRCLE_RADIUS));
     // Error o cancelación al activar/desactivar (oculto si todo fue bien).
     let auto_error_lbl = Label::builder()
         .css_classes(["card-section-sub"])
@@ -1232,7 +1228,7 @@ fn build_software_update_subpane(
                 .build();
             row.append(&*sw);
             card.append(&row);
-            vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+            vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
             vbox.append(
                 &Label::builder()
                     .label(t("settings_general.update_auto_dialog_note"))
@@ -1243,7 +1239,7 @@ fn build_software_update_subpane(
                     .build(),
             );
 
-            let (ok_w, ok_b) = make_squircle_button(t("settings_general.done_btn"), true, None);
+            let (ok_w, ok_b) = button::pill(t("settings_general.done_btn"), surface::Pill::Accent);
             ok_w.set_halign(Align::End);
             let d_ok = dlg.clone();
             let p_ok = prefs_c.clone();
@@ -1374,7 +1370,7 @@ fn build_storage_subpane(
         legend.append(&item);
     }
     bar_card.append(&legend);
-    pane.append(&wrap_squircle_card(&bar_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&bar_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Recomendaciones
     pane.append(
@@ -1392,7 +1388,7 @@ fn build_storage_subpane(
         .spacing(12)
         .css_classes(["wifi-pref-row"])
         .build();
-    trash_rec.append(&make_squircle_colored_badge(
+    trash_rec.append(&badge::badge(
         28,
         "user-trash-symbolic",
         15,
@@ -1420,15 +1416,11 @@ fn build_storage_subpane(
             .xalign(0.0)
             .build(),
     );
-    let (tr_btn_wrap, tr_btn) = make_squircle_button(
-        if prefs.borrow().auto_empty_trash_30d {
+    let (tr_btn_wrap, tr_btn) = button::pill(if prefs.borrow().auto_empty_trash_30d {
             t("settings_general.storage_activated")
         } else {
             t("settings_general.storage_activate_btn")
-        },
-        false,
-        None,
-    );
+        }, surface::Pill::Soft);
     {
         let p_c = prefs.clone();
         tr_btn.connect_clicked(move |b| {
@@ -1451,22 +1443,18 @@ fn build_storage_subpane(
     // tope del registro del sistema (configuración de journald, con contraseña).
     {
         let r = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).css_classes(["wifi-pref-row"]).build();
-        r.append(&make_squircle_colored_badge(28, "video-x-generic-symbolic", 15, WIFI_BADGE_SQUIRCLE_RADIUS, GRAY_TOP, GRAY_BOT));
+        r.append(&badge::badge(28, "video-x-generic-symbolic", 15, WIFI_BADGE_SQUIRCLE_RADIUS, GRAY_TOP, GRAY_BOT));
         let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
         col.append(&Label::builder().label(t("settings_general.storage_optimize_title")).css_classes(["wifi-row-title"]).xalign(0.0).build());
         col.append(&Label::builder().label(t("settings_general.storage_optimize_desc")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
         let err_lbl = Label::builder().css_classes(["card-section-sub"]).wrap(true).xalign(0.0).visible(false).build();
         col.append(&err_lbl);
         r.append(&col);
-        let (opt_wrap, opt_btn) = make_squircle_button(
-            if prefs.borrow().optimize_storage {
+        let (opt_wrap, opt_btn) = button::pill(if prefs.borrow().optimize_storage {
                 t("settings_general.storage_activated")
             } else {
                 t("settings_general.storage_activate_btn")
-            },
-            false,
-            None,
-        );
+            }, surface::Pill::Soft);
         let p_c = prefs.clone();
         opt_btn.connect_clicked(move |b| {
             let next = !p_c.borrow().optimize_storage;
@@ -1505,7 +1493,7 @@ fn build_storage_subpane(
     }
     {
         let r = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).css_classes(["wifi-pref-row"]).build();
-        r.append(&make_squircle_colored_badge(28, "weather-overcast-symbolic", 15, WIFI_BADGE_SQUIRCLE_RADIUS, GRAY_TOP, GRAY_BOT));
+        r.append(&badge::badge(28, "weather-overcast-symbolic", 15, WIFI_BADGE_SQUIRCLE_RADIUS, GRAY_TOP, GRAY_BOT));
         let col = GtkBox::builder().orientation(Orientation::Vertical).spacing(2).hexpand(true).build();
         col.append(&Label::builder().label(t("settings_general.storage_cloud_title")).css_classes(["wifi-row-title"]).xalign(0.0).build());
         col.append(&Label::builder().label(t("settings_general.storage_cloud_desc")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
@@ -1513,7 +1501,7 @@ fn build_storage_subpane(
         r.append(&make_pending_badge());
         rec_card.append(&r);
     }
-    pane.append(&wrap_squircle_card(&rec_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&rec_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Categorías de usuario, cada una con su ⓘ (modales en `storage_info`). Tras borrar algo
     // desde un modal se recalcula el panel: `refresh_slot` se llena al final.
@@ -1552,7 +1540,7 @@ fn build_storage_subpane(
         }
         cat_card.append(&r);
     }
-    pane.append(&wrap_squircle_card(&cat_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&cat_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Categorías del sistema (como en macOS, solo el sistema tiene ⓘ).
     let sys_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1574,7 +1562,7 @@ fn build_storage_subpane(
     sys_card.append(&r_os);
     sys_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     sys_card.append(&r_dat);
-    pane.append(&wrap_squircle_card(&sys_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&sys_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let refresh: Rc<dyn Fn()> = {
         let snap_ref = sys_snap.clone();
@@ -1641,7 +1629,7 @@ fn storage_cat_row(
         .spacing(12)
         .css_classes(["wifi-pref-row"])
         .build();
-    r.append(&make_squircle_colored_badge(
+    r.append(&badge::badge(
         28,
         icon,
         15,
@@ -1888,7 +1876,7 @@ fn build_airdrop_subpane(
         .css_classes(["wifi-pref-row"])
         .build();
     let (privacy_wrap, privacy_btn) =
-        make_squircle_button(t("settings_general.link_privacy_btn"), false, None);
+        button::pill(t("settings_general.link_privacy_btn"), surface::Pill::Soft);
     privacy_wrap.set_halign(Align::End);
     privacy_wrap.set_hexpand(true);
     {
@@ -1897,7 +1885,7 @@ fn build_airdrop_subpane(
     }
     r_privacy.append(&privacy_wrap);
     c1.append(&r_privacy);
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Continuidad
     let hdr2 = GtkBox::builder()
@@ -1927,7 +1915,7 @@ fn build_airdrop_subpane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Widgets y duplicación
     let hdr3 = GtkBox::builder()
@@ -1957,7 +1945,7 @@ fn build_airdrop_subpane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
 
 
     scrolled
@@ -1982,7 +1970,7 @@ fn build_autofill_subpane(
         .orientation(Orientation::Horizontal)
         .spacing(12)
         .build();
-    b_top.append(&make_squircle_colored_badge(
+    b_top.append(&badge::badge(
         32,
         "dialog-password-symbolic",
         17,
@@ -2012,7 +2000,7 @@ fn build_autofill_subpane(
     );
     b_top.append(&b_txt);
     banner.append(&b_top);
-    let (open_pw_wrap, open_pw_btn) = make_squircle_button(t("settings_general.autofill_open_pw_btn"), false, None);
+    let (open_pw_wrap, open_pw_btn) = button::pill(t("settings_general.autofill_open_pw_btn"), surface::Pill::Soft);
     open_pw_wrap.set_halign(Align::End);
     open_pw_btn.connect_clicked(|_| {
         // La app Contraseñas (ADR 0020): la del PATH o la que está junto a Ajustes.
@@ -2026,7 +2014,7 @@ fn build_autofill_subpane(
         }
     });
     banner.append(&open_pw_wrap);
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c1 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c1.append(&pref_switch_row(
@@ -2041,7 +2029,7 @@ fn build_autofill_subpane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2064,7 +2052,7 @@ fn build_autofill_subpane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2087,7 +2075,7 @@ fn build_autofill_subpane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
 
     scrolled
 }
@@ -2149,7 +2137,7 @@ fn build_sharing_subpane(
         true,
         None,
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2189,7 +2177,7 @@ fn build_sharing_subpane(
         true,
         None,
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2229,7 +2217,7 @@ fn build_sharing_subpane(
         true,
         None,
     ));
-    pane.append(&wrap_squircle_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Nombre del host local
     let host_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -2268,10 +2256,10 @@ fn build_sharing_subpane(
             .hexpand(true)
             .build(),
     );
-    let (edit_host_wrap, edit_host_btn) = make_squircle_button(t("settings_general.sharing_edit_btn"), false, None);
+    let (edit_host_wrap, edit_host_btn) = button::pill(t("settings_general.sharing_edit_btn"), surface::Pill::Soft);
     r_host2.append(&edit_host_wrap);
     host_card.append(&r_host2);
-    pane.append(&wrap_squircle_card(&host_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&host_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     {
         let win_c = parent_window.clone();
@@ -2309,8 +2297,8 @@ fn build_sharing_subpane(
                 .spacing(8)
                 .halign(Align::End)
                 .build();
-            let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
-            let (ow, ob) = make_squircle_button(t("settings_general.ok_btn"), true, None);
+            let (cw, cb) = button::pill(t("settings_general.cancel_btn"), surface::Pill::Soft);
+            let (ow, ob) = button::pill(t("settings_general.ok_btn"), surface::Pill::Accent);
             actions.append(&cw);
             actions.append(&ow);
             let d1 = dlg.clone();
@@ -2366,7 +2354,7 @@ fn sharing_service_row(
         .spacing(12)
         .css_classes(["wifi-pref-row"])
         .build();
-    row.append(&make_squircle_colored_badge(
+    row.append(&badge::badge(
         28,
         icon,
         15,
@@ -2507,7 +2495,7 @@ fn build_startup_disk_subpane(
         .xalign(0.0)
         .hexpand(true)
         .build();
-    let (reb_wrap, reb_btn) = make_squircle_button(t("settings_general.startup_restart_btn"), false, None);
+    let (reb_wrap, reb_btn) = button::pill(t("settings_general.startup_restart_btn"), surface::Pill::Soft);
     let win_c = parent_window.clone();
     reb_btn.connect_clicked(move |_| {
         let dlg = gtk4::Window::builder()
@@ -2539,8 +2527,8 @@ fn build_startup_disk_subpane(
             .spacing(8)
             .halign(Align::End)
             .build();
-        let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
-        let (rw, rb) = make_squircle_button(t("settings_general.startup_dialog_confirm"), true, None);
+        let (cw, cb) = button::pill(t("settings_general.cancel_btn"), surface::Pill::Soft);
+        let (rw, rb) = button::pill(t("settings_general.startup_dialog_confirm"), surface::Pill::Accent);
         act.append(&cw);
         act.append(&rw);
         let d1 = dlg.clone();
@@ -2558,7 +2546,7 @@ fn build_startup_disk_subpane(
     footer.append(&reb_wrap);
     card.append(&footer);
 
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let refresh: Rc<dyn Fn()> = {
         let snap_c = sys_snap.clone();
@@ -2650,7 +2638,7 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
     );
     toolbar.append(&rem_btn);
     table_card.append(&toolbar);
-    pane.append(&wrap_squircle_card(&table_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&table_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Extensiones con selector [Por app | Por categoría] (General09 & General10)
     let ext_hdr = GtkBox::builder()
@@ -2698,7 +2686,7 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
 
     let ext_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     populate_extensions_list(&ext_card, false);
-    pane.append(&wrap_squircle_card(&ext_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&ext_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     {
         let t_app = tab_by_app.clone();
@@ -2847,8 +2835,8 @@ fn build_login_items_subpane(parent_window: &ApplicationWindow) -> (ScrolledWind
                 .spacing(8)
                 .halign(Align::End)
                 .build();
-            let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
-            let (aw, ab) = make_squircle_button(t("settings_general.add_btn"), true, None);
+            let (cw, cb) = button::pill(t("settings_general.cancel_btn"), surface::Pill::Soft);
+            let (aw, ab) = button::pill(t("settings_general.add_btn"), surface::Pill::Accent);
             act.append(&cw);
             act.append(&aw);
             let d1 = dlg.clone();
@@ -2977,7 +2965,7 @@ fn populate_extensions_list(card: &GtkBox, by_category: bool) {
             .spacing(12)
             .css_classes(["wifi-pref-row"])
             .build();
-        r.append(&make_squircle_colored_badge(
+        r.append(&badge::badge(
             28,
             ico,
             15,
@@ -3055,10 +3043,10 @@ fn build_datetime_subpane(
             .css_classes(["card-section-sub"])
             .build(),
     );
-    let (set_ntp_w, _) = make_squircle_button(t("settings_general.datetime_set_btn"), false, None);
+    let (set_ntp_w, _) = button::pill(t("settings_general.datetime_set_btn"), surface::Pill::Soft);
     r_src.append(&set_ntp_w);
     c1.append(&r_src);
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let (r_now, now_val_lbl) = info_kv_row(
@@ -3083,7 +3071,7 @@ fn build_datetime_subpane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c3.append(&pref_switch_row(
@@ -3107,7 +3095,7 @@ fn build_datetime_subpane(
     c3.append(&r_tz);
     c3.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     c3.append(&r_city);
-    pane.append(&wrap_squircle_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let refresh: Rc<dyn Fn()> = {
         let p_c = prefs.clone();
@@ -3208,7 +3196,7 @@ fn build_locale_subpane(
     ));
     malus_lang_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     malus_lang_card.append(&notice_box);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &malus_lang_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -3249,7 +3237,7 @@ fn build_locale_subpane(
     );
     lang_tools.append(&rem_lang_btn);
     lang_card.append(&lang_tools);
-    pane.append(&wrap_squircle_card(&lang_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&lang_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tarjeta principal de formatos regionales + vista previa superior
     let reg_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -3439,7 +3427,7 @@ fn build_locale_subpane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&reg_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&reg_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Tratamiento y Texto en vivo
     let term_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -3470,7 +3458,7 @@ fn build_locale_subpane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&term_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&term_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let ocr_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     let ocr_row = pref_switch_row(
@@ -3487,7 +3475,7 @@ fn build_locale_subpane(
     );
     ocr_row.append(&make_pending_badge());
     ocr_card.append(&ocr_row);
-    pane.append(&wrap_squircle_card(&ocr_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&ocr_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let render_langs: Rc<dyn Fn()> = {
         let lbox = lang_list;
@@ -3550,8 +3538,8 @@ fn build_locale_subpane(
                 .spacing(8)
                 .halign(Align::End)
                 .build();
-            let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
-            let (aw, ab) = make_squircle_button(t("settings_general.add_btn"), true, None);
+            let (cw, cb) = button::pill(t("settings_general.cancel_btn"), surface::Pill::Soft);
+            let (aw, ab) = button::pill(t("settings_general.add_btn"), surface::Pill::Accent);
             act.append(&cw);
             act.append(&aw);
             let d1 = dlg.clone();
@@ -3612,7 +3600,7 @@ fn build_pending_feature_subpane(
         .orientation(Orientation::Horizontal)
         .spacing(12)
         .build();
-    hdr.append(&make_squircle_colored_badge(
+    hdr.append(&badge::badge(
         34,
         icon,
         18,
@@ -3652,7 +3640,7 @@ fn build_pending_feature_subpane(
             .xalign(0.0)
             .build(),
     );
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -3667,7 +3655,7 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
         .orientation(Orientation::Horizontal)
         .spacing(12)
         .build();
-    r1.append(&make_squircle_colored_badge(
+    r1.append(&badge::badge(
         32,
         "view-refresh-symbolic",
         17,
@@ -3695,7 +3683,7 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
             .xalign(0.0)
             .build(),
     );
-    let (rst_wrap, rst_btn) = make_squircle_button(t("settings_general.reset_card_btn"), false, None);
+    let (rst_wrap, rst_btn) = button::pill(t("settings_general.reset_card_btn"), surface::Pill::Soft);
     let win_c = parent_window.clone();
     rst_btn.connect_clicked(move |_| {
         let dlg = gtk4::Window::builder()
@@ -3728,8 +3716,8 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
             .spacing(8)
             .halign(Align::End)
             .build();
-        let (cw, cb) = make_squircle_button(t("settings_general.cancel_btn"), false, None);
-        let (ow, ob) = make_squircle_button(t("settings_general.reset_btn"), true, None);
+        let (cw, cb) = button::pill(t("settings_general.cancel_btn"), surface::Pill::Soft);
+        let (ow, ob) = button::pill(t("settings_general.reset_btn"), surface::Pill::Accent);
         act.append(&cw);
         act.append(&ow);
         let d1 = dlg.clone();
@@ -3776,7 +3764,7 @@ fn build_reset_subpane(parent_window: &ApplicationWindow) -> ScrolledWindow {
     r2.append(&make_pending_badge());
     card.append(&r2);
 
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 

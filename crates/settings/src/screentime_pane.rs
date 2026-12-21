@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -11,11 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_button,
-    make_squircle_colored_badge, wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const SCREENTIME_PANEL_ID: &str = "screentime";
 pub const SCREENTIME_APPS_SUBPANEL_ID: &str = "screentime-apps";
@@ -214,7 +211,7 @@ fn make_banner_card(
         .spacing(12)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    card.append(&make_squircle_colored_badge(
+    card.append(&badge::badge(
         34,
         icon_name,
         18,
@@ -260,7 +257,7 @@ fn make_nav_row(
         .orientation(Orientation::Horizontal)
         .spacing(12)
         .build();
-    row.append(&make_squircle_colored_badge(
+    row.append(&badge::badge(
         28,
         icon_name,
         15,
@@ -347,7 +344,7 @@ fn build_screentime_main_pane(
         SCREENTIME_PANEL_TITLE,
         t("settings_screentime.banner_subtitle"),
     );
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 2. Tarjeta «Promedio diario» con gráfica semanal real (Cairo)
     let chart_card = GtkBox::builder()
@@ -399,7 +396,7 @@ fn build_screentime_main_pane(
     }
     crate::register_accent_draw_area(&chart_area);
     chart_card.append(&chart_area);
-    pane.append(&wrap_squircle_card(&chart_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&chart_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 3. Grupo 1: Apps y sitios, Contactos permitidos, Permitir siempre
     let group1 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -443,7 +440,7 @@ fn build_screentime_main_pane(
         }),
     );
     group1.append(&always_btn);
-    pane.append(&wrap_squircle_card(&group1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&group1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 4. Grupo 2: Horario de Tiempo en pantalla, Límites de tiempo
     let group2 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -475,7 +472,7 @@ fn build_screentime_main_pane(
         }),
     );
     group2.append(&limits_btn);
-    pane.append(&wrap_squircle_card(&group2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&group2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 5. Grupo 3: Contenido y privacidad, Seguridad en la comunicación
     let group3 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -507,7 +504,7 @@ fn build_screentime_main_pane(
         }),
     );
     group3.append(&safety_btn);
-    pane.append(&wrap_squircle_card(&group3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&group3, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 6. Grupo 4: Código y administración
     let group4 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -525,7 +522,7 @@ fn build_screentime_main_pane(
     );
     let _ = pass_sub;
     group4.append(&pass_btn);
-    pane.append(&wrap_squircle_card(&group4, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&group4, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(&make_help_footer(t("settings_screentime.help_tooltip")));
 
@@ -737,7 +734,7 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
             .build(),
     );
     top_card.append(&restr_row);
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 2. Selector segmentado "Permitido" | "Bloqueado" (REAL)
     let show_blocked = Rc::new(Cell::new(false));
@@ -746,8 +743,8 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         .spacing(4)
         .homogeneous(true)
         .build();
-    let (allowed_wrap, allowed_btn) = make_squircle_button(t("settings_screentime.tab_allowed"), true, None);
-    let (blocked_wrap, blocked_btn) = make_squircle_button(t("settings_screentime.tab_blocked"), false, None);
+    let (allowed_wrap, allowed_btn) = button::pill(t("settings_screentime.tab_allowed"), surface::Pill::Accent);
+    let (blocked_wrap, blocked_btn) = button::pill(t("settings_screentime.tab_blocked"), surface::Pill::Soft);
     allowed_wrap.set_hexpand(true);
     blocked_wrap.set_hexpand(true);
     seg_box.append(&allowed_wrap);
@@ -769,7 +766,7 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
 
     // 4. Lista real de apps instaladas con botón Permitir / Bloquear
     let list_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    pane.append(&wrap_squircle_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let installed = Rc::new(load_sorted_unique_apps());
     let query_text: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
@@ -841,7 +838,7 @@ fn build_apps_and_sites_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
                         .build(),
                 );
                 let action_lbl = if blocked_only { t("settings_screentime.action_allow") } else { t("settings_screentime.action_block") };
-                let (act_wrap, act_btn) = make_squircle_button(action_lbl, false, None);
+                let (act_wrap, act_btn) = button::pill(action_lbl, surface::Pill::Soft);
                 let c_act = cfg_r.clone();
                 let name_act = app.name.clone();
                 let card_act = card.clone();
@@ -913,7 +910,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
         t("settings_screentime.always_title"),
         t("settings_screentime.always_banner_subtitle"),
     );
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let count_lbl = Label::builder()
         .label("0 apps")
@@ -924,13 +921,13 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
     pane.append(&count_lbl);
 
     let apps_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    pane.append(&wrap_squircle_card(&apps_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&apps_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let add_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .halign(Align::End)
         .build();
-    let (add_wrap, add_btn) = make_squircle_button(t("settings_screentime.add_apps_btn"), false, None);
+    let (add_wrap, add_btn) = button::pill(t("settings_screentime.add_apps_btn"), surface::Pill::Soft);
     let pop = Popover::builder()
         .has_arrow(false)
         .autohide(true)
@@ -979,7 +976,7 @@ fn build_always_allowed_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWi
             .build(),
     );
     people_card.append(&people_row);
-    pane.append(&wrap_squircle_card(&people_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&people_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&make_help_footer(t("settings_screentime.always_help_tooltip")));
 
     let refresh: Rc<dyn Fn()> = {
@@ -1174,7 +1171,7 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
     sched_sw.set_valign(Align::Center);
     toggle_row.append(&*sched_sw);
     top_card.append(&toggle_row);
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -1259,7 +1256,7 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
     }));
     range_col.append(&times_inline);
     range_row.append(&range_col);
-    range_row.append(&make_squircle_colored_badge(
+    range_row.append(&badge::badge(
         26,
         "view-app-grid-symbolic",
         14,
@@ -1276,15 +1273,15 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
         .css_classes(["wifi-pref-row"])
         .build();
     actions_row.append(&make_pending_badge());
-    let (edit_days_wrap, edit_days_btn) = make_squircle_button(t("settings_screentime.edit_days_btn"), false, None);
-    let (add_int_wrap, add_int_btn) = make_squircle_button(t("settings_screentime.add_interval_btn"), false, None);
+    let (edit_days_wrap, edit_days_btn) = button::pill(t("settings_screentime.edit_days_btn"), surface::Pill::Soft);
+    let (add_int_wrap, add_int_btn) = button::pill(t("settings_screentime.add_interval_btn"), surface::Pill::Soft);
     edit_days_btn.set_sensitive(false);
     add_int_btn.set_sensitive(false);
     actions_row.append(&edit_days_wrap);
     actions_row.append(&add_int_wrap);
     sched_card.append(&actions_row);
     sched_card.set_sensitive(cfg.borrow().schedule_enabled);
-    pane.append(&wrap_squircle_card(&sched_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&sched_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -1292,7 +1289,7 @@ fn build_schedule_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, 
         .halign(Align::End)
         .margin_top(2)
         .build();
-    let (new_sched_wrap, new_sched_btn) = make_squircle_button(t("settings_screentime.add_schedule_btn"), false, None);
+    let (new_sched_wrap, new_sched_btn) = button::pill(t("settings_screentime.add_schedule_btn"), surface::Pill::Soft);
     new_sched_btn.set_sensitive(false);
     let (help_wrap, _) = make_help_circle_button(t("settings_screentime.schedule_help_tooltip"));
     footer.append(&new_sched_wrap);
@@ -1352,7 +1349,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
             .build(),
     );
     cat_row.append(&make_pending_badge());
-    cat_row.append(&make_squircle_colored_badge(
+    cat_row.append(&badge::badge(
         26,
         "view-app-grid-symbolic",
         14,
@@ -1369,7 +1366,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
             .build(),
     );
     top_card.append(&cat_row);
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 2. Sección "Límites de tiempo" con fila expandible "Todo" + botones -/+ + deslizador (capturas #1 y #4)
     pane.append(
@@ -1401,7 +1398,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
         .build();
     header_row.append(&expand_btn);
 
-    header_row.append(&make_squircle_colored_badge(
+    header_row.append(&badge::badge(
         28,
         "view-app-grid-symbolic",
         15,
@@ -1443,8 +1440,8 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
         .spacing(2)
         .valign(Align::Center)
         .build();
-    let (minus_wrap, minus_btn) = make_squircle_button("−", false, None);
-    let (plus_wrap, plus_btn) = make_squircle_button("+", false, None);
+    let (minus_wrap, minus_btn) = button::pill("−", surface::Pill::Soft);
+    let (plus_wrap, plus_btn) = button::pill("+", surface::Pill::Soft);
     stepper.append(&minus_wrap);
     stepper.append(&plus_wrap);
     header_row.append(&stepper);
@@ -1465,7 +1462,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
     }
     slider_box.append(&slider);
     limit_card.append(&slider_box);
-    pane.append(&wrap_squircle_card(&limit_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&limit_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -1507,7 +1504,7 @@ fn build_limits_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> (ScrolledWindow, Rc
     }
     adj_row.append(&*adj_sw);
     adj_card.append(&adj_row);
-    pane.append(&wrap_squircle_card(&adj_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&adj_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -1636,7 +1633,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
     all_sw.set_valign(Align::Center);
     all_row.append(&*all_sw);
     top_card.append(&all_row);
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let sections_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -1667,7 +1664,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
         }
         func_card.append(&make_static_restriction_row(icon, top, bot, title, value));
     }
-    sections_box.append(&wrap_squircle_card(&func_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    sections_box.append(&surface::section_card(&func_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Restricciones de contenido
     sections_box.append(
@@ -1695,7 +1692,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
         }
         content_card.append(&make_static_restriction_row(icon, top, bot, title, value));
     }
-    sections_box.append(&wrap_squircle_card(&content_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    sections_box.append(&surface::section_card(&content_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Restricciones de privacidad
     sections_box.append(
@@ -1722,7 +1719,7 @@ fn build_content_privacy_pane(cfg: &Rc<RefCell<ScreenTimeConfig>>) -> ScrolledWi
     );
     priv_row.append(&make_pending_badge());
     priv_card.append(&priv_row);
-    sections_box.append(&wrap_squircle_card(&priv_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    sections_box.append(&surface::section_card(&priv_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(&sections_box);
     pane.append(&make_help_footer(t("settings_screentime.content_help_tooltip")));
@@ -1753,7 +1750,7 @@ fn make_static_restriction_row(
         .spacing(12)
         .css_classes(["wifi-pref-row"])
         .build();
-    row.append(&make_squircle_colored_badge(
+    row.append(&badge::badge(
         26,
         icon,
         14,
@@ -1832,7 +1829,7 @@ fn build_comm_safety_pane(
     }
     sw_row.append(&*safety_sw);
     top_card.append(&sw_row);
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -1861,7 +1858,7 @@ fn build_comm_safety_pane(
     );
     res_row.append(&make_pending_badge());
     res_card.append(&res_row);
-    pane.append(&wrap_squircle_card(&res_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&res_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Análisis y mejoras
     pane.append(
@@ -1900,7 +1897,7 @@ fn build_comm_safety_pane(
     }
     imp_row.append(&*imp_sw);
     imp_card.append(&imp_row);
-    pane.append(&wrap_squircle_card(&imp_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&imp_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(&make_help_footer(t("settings_screentime.safety_help_tooltip")));
     scrolled
@@ -1930,7 +1927,7 @@ fn show_comm_safety_modal(
         .margin_end(24)
         .build();
 
-    let badge = make_squircle_colored_badge(
+    let badge = badge::badge(
         48,
         "user-available-symbolic",
         26,
@@ -1963,8 +1960,8 @@ fn show_comm_safety_modal(
         .halign(Align::End)
         .margin_top(10)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("settings_screentime.btn_not_now"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_screentime.btn_continue"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("settings_screentime.btn_not_now"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_screentime.btn_continue"), surface::Pill::Accent);
     {
         let dlg = dialog.clone();
         let sw_c = sw.clone();
@@ -2004,7 +2001,7 @@ fn build_passcode_pane(
         t("settings_screentime.passcode_title"),
         t("settings_screentime.passcode_banner_subtitle"),
     );
-    pane.append(&wrap_squircle_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Compartir entre dispositivos (Por implementar)
     let share_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -2035,7 +2032,7 @@ fn build_passcode_pane(
     }
     share_row.append(&*share_sw);
     share_card.append(&share_row);
-    pane.append(&wrap_squircle_card(&share_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&share_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2081,7 +2078,7 @@ fn build_passcode_pane(
     }
     act_row.append(&*act_sw);
     act_card.append(&act_row);
-    pane.append(&wrap_squircle_card(&act_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&act_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2141,7 +2138,7 @@ fn build_passcode_pane(
         });
     }
     lock_card.append(&lock_btn);
-    pane.append(&wrap_squircle_card(&lock_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&lock_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2236,12 +2233,8 @@ fn show_passcode_modal(
         .halign(Align::End)
         .margin_top(6)
         .build();
-    let (cancel_w, cancel_b) = make_squircle_button(t("common.cancel"), false, None);
-    let (save_w, save_b) = make_squircle_button(
-        if has_pin { t("settings_screentime.passcode_btn_disable") } else { t("common.save") },
-        true,
-        None,
-    );
+    let (cancel_w, cancel_b) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (save_w, save_b) = button::pill(if has_pin { t("settings_screentime.passcode_btn_disable") } else { t("common.save") }, surface::Pill::Accent);
     {
         let dlg = dialog.clone();
         cancel_b.connect_clicked(move |_| crate::close_attached_modal(&dlg));

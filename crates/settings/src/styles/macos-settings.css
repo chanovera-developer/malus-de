@@ -1052,8 +1052,10 @@ button.wifi-link-btn:hover {
     background: transparent;
 }
 
-button.wifi-squircle-btn,
-button.wifi-squircle-btn-primary {
+/* Botones en cápsula (malus_de_ui::button::pill): el aspecto base es el de pill.css; aquí se
+   repite a la prioridad de Ajustes para que las reglas generales de botón de esta hoja no le
+   devuelvan fondo ni relleno. */
+button.mui-pill {
     background: transparent;
     border: none;
     box-shadow: none;
@@ -1067,12 +1069,12 @@ button.wifi-squircle-btn-primary {
     color: @window_fg_color;
 }
 
-button.wifi-squircle-btn label {
+button.mui-pill:not(.mui-pill-accent) label {
     color: @window_fg_color;
 }
 
-button.wifi-squircle-btn-primary,
-button.wifi-squircle-btn-primary label {
+button.mui-pill-accent,
+button.mui-pill-accent label {
     color: @accent_fg_color;
     font-weight: 600;
 }

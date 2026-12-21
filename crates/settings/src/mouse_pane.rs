@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -12,9 +13,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const MOUSE_PANEL_ID: &str = "mouse";
 
@@ -568,7 +567,7 @@ fn open_advanced_mouse_modal(
     );
     card_inner.append(&accel_row);
 
-    let card = wrap_squircle_card(&card_inner, WIFI_CARD_SQUIRCLE_RADIUS);
+    let card = surface::section_card(&card_inner, WIFI_CARD_SQUIRCLE_RADIUS);
     root.append(&card);
 
     let btn_row = GtkBox::builder()
@@ -766,7 +765,7 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
     );
     point_card_box.append(&smart_zoom_row);
 
-    let point_card = wrap_squircle_card(&point_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
+    let point_card = surface::section_card(&point_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
     tab_stack.add_named(&point_card, Some("point"));
 
     // =========================================================================
@@ -808,7 +807,7 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
     );
     gestures_card_box.append(&mc_row);
 
-    let gestures_card = wrap_squircle_card(&gestures_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
+    let gestures_card = surface::section_card(&gestures_card_box, WIFI_CARD_SQUIRCLE_RADIUS);
     tab_stack.add_named(&gestures_card, Some("gestures"));
 
     tab_stack.set_visible_child_name("point");
@@ -822,8 +821,8 @@ pub fn create_mouse_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>) {
         .margin_top(2)
         .build();
 
-    let (adv_wrap, adv_btn) = make_squircle_button(t("settings_mouse.advanced_btn"), false, None);
-    let (bt_wrap, bt_btn) = make_squircle_button(t("settings_mouse.setup_bt_btn"), false, None);
+    let (adv_wrap, adv_btn) = button::pill(t("settings_mouse.advanced_btn"), surface::Pill::Soft);
+    let (bt_wrap, bt_btn) = button::pill(t("settings_mouse.setup_bt_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_mouse.help_tooltip"));
     let help_pop = Popover::builder().has_arrow(true).build();
     let help_lbl = Label::builder()

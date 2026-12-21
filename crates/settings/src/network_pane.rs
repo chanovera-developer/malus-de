@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
@@ -13,11 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{
-    build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button,
-    details_card, details_control_row, make_popover_menu_row, make_squircle_badge, make_squircle_button, make_squircle_colored_badge,
-    wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, details_card, details_control_row, make_popover_menu_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const FIREWALL_BADGE_TOP: (f64, f64, f64) = (0.988, 0.584, 0.129);
 const FIREWALL_BADGE_BOT: (f64, f64, f64) = (0.945, 0.459, 0.039);
@@ -396,7 +393,7 @@ pub fn create_network_panes(
 
     // Tarjeta 1: Wi-Fi -> navega a panel Wi-Fi
     let (wifi_row_btn, wifi_dot_lbl, wifi_sub_lbl) = build_nav_service_card_row(
-        make_squircle_badge(
+        badge::blue(
             32,
             "network-wireless-symbolic",
             17,
@@ -410,14 +407,14 @@ pub fn create_network_panes(
     wifi_row_btn.connect_clicked(move |_| open_wifi_c());
     let wifi_card_box = GtkBox::builder().orientation(Orientation::Vertical).build();
     wifi_card_box.append(&wifi_row_btn);
-    net_pane.append(&wrap_squircle_card(
+    net_pane.append(&surface::section_card(
         &wifi_card_box,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
 
     // Tarjeta 2: Firewall -> navega a subvista Firewall
     let (fw_row_btn, fw_dot_lbl, fw_sub_lbl) = build_nav_service_card_row(
-        make_squircle_colored_badge(
+        badge::badge(
             32,
             "security-high-symbolic",
             17,
@@ -433,7 +430,7 @@ pub fn create_network_panes(
     fw_row_btn.connect_clicked(move |_| open_fw_c());
     let fw_card_box = GtkBox::builder().orientation(Orientation::Vertical).build();
     fw_card_box.append(&fw_row_btn);
-    net_pane.append(&wrap_squircle_card(&fw_card_box, WIFI_CARD_SQUIRCLE_RADIUS));
+    net_pane.append(&surface::section_card(&fw_card_box, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Sección "Otros servicios"
     let other_title = Label::builder()
@@ -448,7 +445,7 @@ pub fn create_network_panes(
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    net_pane.append(&wrap_squircle_card(
+    net_pane.append(&surface::section_card(
         &other_list_box,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -512,7 +509,7 @@ pub fn create_network_panes(
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
 
-    let fw_hero_badge = make_squircle_colored_badge(
+    let fw_hero_badge = badge::badge(
         34,
         "security-high-symbolic",
         18,
@@ -575,7 +572,7 @@ pub fn create_network_panes(
     fw_warn_row.append(&fw_warn_lbl);
     fw_hero_card.append(&fw_warn_row);
 
-    fw_pane.append(&wrap_squircle_card(
+    fw_pane.append(&surface::section_card(
         &fw_hero_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -588,7 +585,7 @@ pub fn create_network_panes(
         .margin_top(2)
         .build();
 
-    let (fw_opt_wrap, fw_opt_btn) = make_squircle_button(t("settings_network.fw_options_button"), false, None);
+    let (fw_opt_wrap, fw_opt_btn) = button::pill(t("settings_network.fw_options_button"), surface::Pill::Soft);
     fw_actions.append(&fw_opt_wrap);
 
     let (fw_help_wrap, fw_help_btn) = make_help_circle_button(t("settings_network.fw_help_tooltip"));
@@ -964,7 +961,7 @@ fn populate_other_services_card(
             .spacing(12)
             .css_classes(["wifi-pref-row"])
             .build();
-        let badge = make_squircle_colored_badge(
+        let badge = badge::badge(
             32,
             "thunderbolt-symbolic",
             17,
@@ -1008,7 +1005,7 @@ fn populate_other_services_card(
             ServiceDotState::Connected => ((0.259, 0.565, 0.976), (0.235, 0.518, 0.949)),
             _ => (GRAY_BADGE_TOP, GRAY_BADGE_BOT),
         };
-        let badge = make_squircle_colored_badge(
+        let badge = badge::badge(
             32,
             &svc.icon_name,
             17,
@@ -1190,7 +1187,7 @@ fn show_service_details_dialog(
     if let Some(metric) = svc.route_metric {
         card.append(&detail_kv_row(t("settings_network.field_route_metric"), &metric.to_string()));
     }
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -1199,15 +1196,11 @@ fn show_service_details_dialog(
 
     if !svc.connection_name.is_empty() {
         let is_connected = svc.dot == ServiceDotState::Connected;
-        let (toggle_wrap, toggle_btn) = make_squircle_button(
-            if is_connected {
+        let (toggle_wrap, toggle_btn) = button::pill(if is_connected {
                 t("settings_network.deactivate_button")
             } else {
                 t("settings_network.connect_button")
-            },
-            false,
-            None,
-        );
+            }, surface::Pill::Soft);
         let d_c = dialog.clone();
         let conn = svc.connection_name.clone();
         let ban_c = banner.clone();
@@ -1240,7 +1233,7 @@ fn show_service_details_dialog(
 
     // Todo a la derecha: el espaciador va primero.
     footer.prepend(&GtkBox::builder().hexpand(true).build());
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     let d_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_ok));
     footer.append(&ok_wrap);
@@ -1308,15 +1301,15 @@ fn show_add_service_dialog(
             .build(),
     );
 
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.create_button"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_network.create_button"), surface::Pill::Accent);
     footer.append(&cancel_wrap);
     footer.append(&ok_wrap);
 
@@ -1482,15 +1475,15 @@ fn show_service_order_dialog(
     *render_order.borrow_mut() = Some(render_fn.clone());
     render_fn();
 
-    vbox.append(&wrap_squircle_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&list_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.ok_short"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_network.ok_short"), surface::Pill::Accent);
     footer.append(&cancel_wrap);
     footer.append(&ok_wrap);
 
@@ -1602,15 +1595,15 @@ fn show_locations_dialog(parent: &ApplicationWindow) {
             .xalign(0.0)
             .build(),
     );
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.ok_short"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_network.ok_short"), surface::Pill::Accent);
     footer.append(&cancel_wrap);
     footer.append(&ok_wrap);
 
@@ -1729,7 +1722,7 @@ fn show_firewall_options_dialog(
     );
     toolbar.append(&remove_rule_btn);
     rules_card.append(&toolbar);
-    content.append(&wrap_squircle_card(&rules_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    content.append(&surface::section_card(&rules_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let render_rules: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let render_rules_fn: Rc<dyn Fn()> = {
@@ -1919,8 +1912,8 @@ fn show_firewall_options_dialog(
         .halign(Align::End)
         .css_classes(["wifi-details-footer"])
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_network.ok_short"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_network.ok_short"), surface::Pill::Accent);
     cancel_wrap.set_width_request(78);
     ok_wrap.set_width_request(78);
     footer.append(&cancel_wrap);
@@ -2210,8 +2203,8 @@ fn show_add_firewall_rule_dialog(
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (c_wrap, c_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (a_wrap, a_btn) = make_squircle_button(t("common.add"), true, None);
+    let (c_wrap, c_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (a_wrap, a_btn) = button::pill(t("common.add"), surface::Pill::Accent);
     footer.append(&c_wrap);
     footer.append(&a_wrap);
 

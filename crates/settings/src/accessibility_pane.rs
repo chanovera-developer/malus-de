@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -13,11 +14,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_badge, make_squircle_button,
-    make_squircle_colored_badge, wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const DARK_TOP: (f64, f64, f64) = (0.20, 0.20, 0.22);
 const DARK_BOT: (f64, f64, f64) = (0.10, 0.10, 0.12);
@@ -410,7 +407,7 @@ fn build_a11y_hub_pane(
         .spacing(12)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    hero_row.append(&make_squircle_badge(
+    hero_row.append(&badge::blue(
         34,
         "preferences-desktop-accessibility-symbolic",
         18,
@@ -448,7 +445,7 @@ fn build_a11y_hub_pane(
         crate::attach_modal_scrim(&dlg, &win_c);
         let vb = GtkBox::builder().orientation(Orientation::Vertical).spacing(12).margin_top(18).margin_bottom(18).margin_start(20).margin_end(20).build();
         vb.append(&Label::builder().label(t("settings_accessibility.hub_details_dialog_body")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
-        let (ow, ob) = make_squircle_button(t("settings_accessibility.done_btn"), true, None);
+        let (ow, ob) = button::pill(t("settings_accessibility.done_btn"), surface::Pill::Accent);
         ow.set_halign(Align::End);
         let dc = dlg.clone();
         ob.connect_clicked(move |_| crate::close_attached_modal(&dc));
@@ -460,7 +457,7 @@ fn build_a11y_hub_pane(
     hero_text.append(&desc_lbl);
     hero_row.append(&hero_text);
     hero_card.append(&hero_row);
-    pane.append(&wrap_squircle_card(&hero_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&hero_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Visión
     pane.append(
@@ -538,7 +535,7 @@ fn build_a11y_hub_pane(
         ),
     ];
     append_hub_group(&vision_card, &vision_items, navigate);
-    pane.append(&wrap_squircle_card(&vision_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&vision_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Físico y motriz
     pane.append(
@@ -592,7 +589,7 @@ fn build_a11y_hub_pane(
         ),
     ];
     append_hub_group(&motor_card, &motor_items, navigate);
-    pane.append(&wrap_squircle_card(&motor_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&motor_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Audición
     pane.append(
@@ -646,7 +643,7 @@ fn build_a11y_hub_pane(
         ),
     ];
     append_hub_group(&hearing_card, &hearing_items, navigate);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &hearing_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -695,7 +692,7 @@ fn build_a11y_hub_pane(
         ),
     ];
     append_hub_group(&speech_card, &speech_items, navigate);
-    pane.append(&wrap_squircle_card(&speech_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&speech_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // General
     pane.append(
@@ -733,7 +730,7 @@ fn build_a11y_hub_pane(
         ),
     ];
     append_hub_group(&gen_card, &gen_items, navigate);
-    pane.append(&wrap_squircle_card(&gen_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&gen_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -763,7 +760,7 @@ fn append_hub_group(
             card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
         }
         card.append(&hub_row(
-            make_squircle_colored_badge(28, ico, 15, WIFI_BADGE_SQUIRCLE_RADIUS, *top, *bot),
+            badge::badge(28, ico, 15, WIFI_BADGE_SQUIRCLE_RADIUS, *top, *bot),
             title,
             *pending,
             target,
@@ -784,7 +781,7 @@ fn build_voiceover_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
         .spacing(12)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    row.append(&make_squircle_colored_badge(
+    row.append(&badge::badge(
         34,
         "preferences-desktop-accessibility-symbolic",
         18,
@@ -846,15 +843,15 @@ fn build_voiceover_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
     row.append(&col);
     row.append(&*sw);
     card.append(&row);
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let actions = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (tut_w, _) = make_squircle_button(t("settings_accessibility.voiceover_tutorial_btn"), false, None);
-    let (util_w, util_btn) = make_squircle_button(t("settings_accessibility.voiceover_utility_btn"), false, None);
+    let (tut_w, _) = button::pill(t("settings_accessibility.voiceover_tutorial_btn"), surface::Pill::Soft);
+    let (util_w, util_btn) = button::pill(t("settings_accessibility.voiceover_utility_btn"), surface::Pill::Soft);
     util_btn.connect_clicked(|_| {
         let _ = Command::new("orca").arg("-s").spawn();
     });
@@ -956,11 +953,11 @@ fn build_zoom_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
         .halign(Align::End)
         .css_classes(["wifi-pref-row"])
         .build();
-    let (adv_w, _) = make_squircle_button(t("settings_accessibility.advanced_btn"), false, None);
+    let (adv_w, _) = button::pill(t("settings_accessibility.advanced_btn"), surface::Pill::Soft);
     adv_row.append(&adv_w);
     card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card.append(&adv_row);
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -985,7 +982,7 @@ fn build_hover_text_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWind
             }
             c_ref.borrow().save();
         }));
-        pane.append(&wrap_squircle_card(&c, WIFI_CARD_SQUIRCLE_RADIUS));
+        pane.append(&surface::section_card(&c, WIFI_CARD_SQUIRCLE_RADIUS));
     }
     scrolled
 }
@@ -1123,7 +1120,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Texto
     pane.append(
@@ -1170,7 +1167,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Puntero
     pane.append(
@@ -1223,7 +1220,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Filtros de colores con ilustración Cairo de 12 lápices de colores (Accesibilidad5.png)
     pane.append(
@@ -1292,7 +1289,7 @@ fn build_display_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow 
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c4, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c4, WIFI_CARD_SQUIRCLE_RADIUS));
 
     scrolled
 }
@@ -1402,7 +1399,7 @@ fn build_motion_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow {
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -1422,7 +1419,7 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
     ] {
         let c = GtkBox::builder().orientation(Orientation::Vertical).build();
         c.append(&a11y_switch_row(title, Some(sub), val, pending, |_| {}));
-        pane.append(&wrap_squircle_card(&c, WIFI_CARD_SQUIRCLE_RADIUS));
+        pane.append(&surface::section_card(&c, WIFI_CARD_SQUIRCLE_RADIUS));
     }
 
     let voice_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1479,7 +1476,7 @@ fn build_spoken_content_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolled
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&voice_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&voice_card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -1503,7 +1500,7 @@ fn build_audio_descriptions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scro
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -1557,7 +1554,7 @@ fn build_voice_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
         false,
         |_| {},
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_selector_row(
@@ -1579,7 +1576,7 @@ fn build_voice_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
         false,
         |_| {},
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -1622,12 +1619,12 @@ fn build_keyboard_a11y_pane(
             .hexpand(true)
             .build(),
     );
-    let (kb_w, kb_btn) = make_squircle_button(t("settings_accessibility.kb_settings_btn"), false, None);
+    let (kb_w, kb_btn) = button::pill(t("settings_accessibility.kb_settings_btn"), surface::Pill::Soft);
     let nav_kb = navigate.clone();
     kb_btn.connect_clicked(move |_| nav_kb("keyboard"));
     kb_link_row.append(&kb_w);
     c1.append(&kb_link_row);
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_switch_row(
@@ -1659,7 +1656,7 @@ fn build_keyboard_a11y_pane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c3.append(&a11y_switch_row(
@@ -1680,7 +1677,7 @@ fn build_keyboard_a11y_pane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -1757,7 +1754,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -1810,7 +1807,7 @@ fn build_pointer_control_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> Scrolle
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -1845,7 +1842,7 @@ fn build_switch_control_pane(
         false,
         |_| {},
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     let r_kb = GtkBox::builder()
@@ -1862,12 +1859,12 @@ fn build_switch_control_pane(
             .hexpand(true)
             .build(),
     );
-    let (kb_w, kb_b) = make_squircle_button(t("settings_accessibility.kb_settings_btn"), false, None);
+    let (kb_w, kb_b) = button::pill(t("settings_accessibility.kb_settings_btn"), surface::Pill::Soft);
     let nav = navigate.clone();
     kb_b.connect_clicked(move |_| nav("keyboard"));
     r_kb.append(&kb_w);
     c2.append(&r_kb);
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -1909,7 +1906,7 @@ fn build_audio_a11y_pane(
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -1983,12 +1980,12 @@ fn build_audio_a11y_pane(
             .hexpand(true)
             .build(),
     );
-    let (sw, sb) = make_squircle_button(t("settings_accessibility.audio_sound_btn"), false, None);
+    let (sw, sb) = button::pill(t("settings_accessibility.audio_sound_btn"), surface::Pill::Soft);
     let nav = navigate.clone();
     sb.connect_clicked(move |_| nav("sound"));
     snd_row.append(&sw);
     c2.append(&snd_row);
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2019,7 +2016,7 @@ fn build_audio_a11y_pane(
         cfg.borrow().headphone_tune_idx,
         |_| {},
     ));
-    pane.append(&wrap_squircle_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -2101,7 +2098,7 @@ fn build_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow
     *rebuild_styles.borrow_mut() = Some(reb_fn.clone());
     reb_fn();
     style_card.append(&styles_box);
-    pane.append(&wrap_squircle_card(&style_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&style_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let opts_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     opts_card.append(&a11y_switch_row(
@@ -2143,7 +2140,7 @@ fn build_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindow
         false,
         |_| {},
     ));
-    pane.append(&wrap_squircle_card(&opts_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&opts_card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -2227,7 +2224,7 @@ fn build_live_captions_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
         0,
         |_| {},
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -2239,7 +2236,7 @@ fn build_name_recognition_pane() -> ScrolledWindow {
         .spacing(12)
         .css_classes(["wifi-pref-row"])
         .build();
-    r.append(&make_squircle_badge(
+    r.append(&badge::blue(
         30,
         "avatar-default-symbolic",
         16,
@@ -2266,10 +2263,10 @@ fn build_name_recognition_pane() -> ScrolledWindow {
     );
     r.append(&col);
     r.append(&make_pending_badge());
-    let (cw, _) = make_squircle_button(t("settings_accessibility.setup_btn"), false, None);
+    let (cw, _) = button::pill(t("settings_accessibility.setup_btn"), surface::Pill::Soft);
     r.append(&cw);
     card.append(&r);
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -2313,7 +2310,7 @@ fn build_live_speech_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWin
         0,
         |_| {},
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     pane.append(
         &Label::builder()
@@ -2350,7 +2347,7 @@ fn build_live_speech_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWin
         );
         c2.append(&r);
     }
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -2384,10 +2381,10 @@ fn build_personal_voice_pane() -> ScrolledWindow {
         .halign(Align::End)
         .css_classes(["wifi-pref-row"])
         .build();
-    let (bw, _) = make_squircle_button(t("settings_accessibility.pvoice_create_btn"), false, None);
+    let (bw, _) = button::pill(t("settings_accessibility.pvoice_create_btn"), surface::Pill::Soft);
     r.append(&bw);
     c1.append(&r);
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -2399,7 +2396,7 @@ fn build_vocal_shortcuts_pane() -> ScrolledWindow {
         .spacing(12)
         .css_classes(["wifi-pref-row"])
         .build();
-    r.append(&make_squircle_colored_badge(
+    r.append(&badge::badge(
         30,
         "audio-input-microphone-symbolic",
         16,
@@ -2422,10 +2419,10 @@ fn build_vocal_shortcuts_pane() -> ScrolledWindow {
     col.append(&Label::builder().label(t("settings_accessibility.vshort_desc")).css_classes(["card-section-sub"]).wrap(true).xalign(0.0).build());
     r.append(&col);
     r.append(&make_pending_badge());
-    let (cw, _) = make_squircle_button(t("settings_accessibility.setup_btn"), false, None);
+    let (cw, _) = button::pill(t("settings_accessibility.setup_btn"), surface::Pill::Soft);
     r.append(&cw);
     card.append(&r);
-    pane.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -2445,7 +2442,7 @@ fn build_siri_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledWindo
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 
@@ -2515,7 +2512,7 @@ fn build_shortcut_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
         row.append(&chk);
         c1.append(&row);
     }
-    pane.append(&wrap_squircle_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&a11y_switch_row(
@@ -2531,7 +2528,7 @@ fn build_shortcut_a11y_pane(cfg: &Rc<RefCell<AccessibilityConfig>>) -> ScrolledW
             }
         },
     ));
-    pane.append(&wrap_squircle_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
     scrolled
 }
 

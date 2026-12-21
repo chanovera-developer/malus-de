@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -11,12 +12,7 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{
-    build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button,
-    make_popover_action_row, make_squircle_badge, make_squircle_button, wrap_squircle_card,
-    wrap_squircle_round_control, RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VpnProtocolKind {
@@ -113,7 +109,7 @@ pub fn create_vpn_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, Rc
         .orientation(Orientation::Vertical)
         .spacing(0)
         .build();
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &profiles_card_box,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -127,11 +123,8 @@ pub fn create_vpn_pane(parent_window: &ApplicationWindow) -> (ScrolledWindow, Rc
         .margin_top(2)
         .build();
 
-    let (privacy_wrap, privacy_btn) = make_squircle_button(
-        t("settings_vpn.about_privacy_button"),
-        false,
-        Some(t("settings_vpn.about_privacy_tooltip")),
-    );
+    let (privacy_wrap, privacy_btn) = button::pill(t("settings_vpn.about_privacy_button"), surface::Pill::Soft);
+    privacy_btn.set_tooltip_text(Some(t("settings_vpn.about_privacy_tooltip")));
     footer.append(&privacy_wrap);
     // Todo a la derecha: el espaciador va primero.
     footer.prepend(&GtkBox::builder().hexpand(true).build());
@@ -257,7 +250,7 @@ fn populate_vpn_profiles_card(
             .css_classes(["bt-device-row"])
             .build();
 
-        let badge = make_squircle_badge(30, "network-vpn-symbolic", 16, WIFI_BADGE_SQUIRCLE_RADIUS);
+        let badge = badge::blue(30, "network-vpn-symbolic", 16, WIFI_BADGE_SQUIRCLE_RADIUS);
         badge.set_valign(Align::Center);
 
         let text_col = GtkBox::builder()
@@ -351,7 +344,7 @@ fn populate_vpn_profiles_card(
             .tooltip_text(t("settings_vpn.details_tooltip"))
             .build();
         let info_wrap =
-            wrap_squircle_round_control(&info_btn, 20, RoundControlStyle::CircleOutline);
+            surface::round(&info_btn, 20, surface::Round::Outline);
 
         let win_i = parent_window.clone();
         let prof_i = profile.clone();
@@ -575,9 +568,9 @@ fn show_vpn_privacy_dialog(parent: &ApplicationWindow) {
             .xalign(0.0)
             .build(),
     );
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     ok_wrap.set_halign(Align::End);
     let d_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
@@ -675,13 +668,13 @@ fn show_vpn_details_dialog(
     });
     auto_row.append(&*auto_sw);
     card.append(&auto_row);
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let footer = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .build();
-    let (del_wrap, del_btn) = make_squircle_button(t("settings_vpn.delete_config_button"), false, None);
+    let (del_wrap, del_btn) = button::pill(t("settings_vpn.delete_config_button"), surface::Pill::Soft);
     let d_del = dialog.clone();
     let u_del = profile.uuid.clone();
     let b_del = banner.clone();
@@ -710,7 +703,7 @@ fn show_vpn_details_dialog(
     footer.append(&del_wrap);
     // Todo a la derecha: el espaciador va primero.
     footer.prepend(&GtkBox::builder().hexpand(true).build());
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     let d_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_ok));
     footer.append(&ok_wrap);

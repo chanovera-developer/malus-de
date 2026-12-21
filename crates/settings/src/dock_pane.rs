@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Adjustment, Align, ApplicationWindow, Box as GtkBox, CheckButton, Image, Label, MenuButton,
@@ -17,10 +18,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_button, wrap_squircle_card,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const POSITION_OPTION_KEYS: [&str; 3] = [
     "settings_dock.pos_bottom",
@@ -1026,7 +1024,7 @@ pub fn create_dock_pane(
     }));
     dock_card1.append(&min_icon_row);
 
-    pane.append(&wrap_squircle_card(&dock_card1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&dock_card1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Dock Card 2: 5 toggles
     let dock_card2 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1083,7 +1081,7 @@ pub fn create_dock_pane(
         }));
         dock_card2.append(&row);
     }
-    pane.append(&wrap_squircle_card(&dock_card2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&dock_card2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Docks de las pantallas secundarias: cada uno con su ocultación, ampliación y posición.
     let secondary_box = GtkBox::builder()
@@ -1190,7 +1188,7 @@ pub fn create_dock_pane(
         set_click_wp(c.click_wallpaper_shows_desktop as usize);
     }));
     desk_card1.append(&click_wp_row);
-    pane.append(&wrap_squircle_card(&desk_card1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&desk_card1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Organizador visual Card 2
     let desk_card2 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1264,7 +1262,7 @@ pub fn create_dock_pane(
         set_sm_win(c.stage_manager_app_windows as usize);
     }));
     desk_card2.append(&sm_win_row);
-    pane.append(&wrap_squircle_card(&desk_card2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&desk_card2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================================
     // Sección 3: Widgets & Navegador predeterminado
@@ -1346,7 +1344,7 @@ pub fn create_dock_pane(
         set_dim(c.dim_widgets_on_desktop as usize);
     }));
     widgets_card.append(&dim_row);
-    pane.append(&wrap_squircle_card(&widgets_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&widgets_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Navegador predeterminado
     let browser_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1374,7 +1372,7 @@ pub fn create_dock_pane(
         },
     );
     browser_card.append(&browser_row);
-    pane.append(&wrap_squircle_card(&browser_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&browser_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================================
     // Sección 4: Ventanas
@@ -1461,7 +1459,7 @@ pub fn create_dock_pane(
     }));
     close_q_row.insert_child_after(&make_pending_badge(), close_q_row.first_child().as_ref());
     win_card1.append(&close_q_row);
-    pane.append(&wrap_squircle_card(&win_card1, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&win_card1, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Ventanas Card 2: Mosaico / Snap Layouts
     let win_card2 = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -1516,7 +1514,7 @@ pub fn create_dock_pane(
         }
         win_card2.append(&row);
     }
-    pane.append(&wrap_squircle_card(&win_card2, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&win_card2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================================
     // Sección 5: Mission Control
@@ -1600,7 +1598,7 @@ pub fn create_dock_pane(
         }
         mc_card.append(&row);
     }
-    pane.append(&wrap_squircle_card(&mc_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&mc_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================================
     // Pie inferior: [Atajos...] [Esquinas activas...] [?]
@@ -1612,9 +1610,9 @@ pub fn create_dock_pane(
         .margin_top(2)
         .build();
     let (shortcuts_wrap, shortcuts_btn) =
-        make_squircle_button(t("settings_dock.btn_shortcuts"), false, None);
+        button::pill(t("settings_dock.btn_shortcuts"), surface::Pill::Soft);
     let (hot_corners_wrap, hot_corners_btn) =
-        make_squircle_button(t("settings_dock.btn_hot_corners"), false, None);
+        button::pill(t("settings_dock.btn_hot_corners"), surface::Pill::Soft);
     let (help_wrap, _) = make_help_circle_button(t("settings_dock.help_tooltip"));
     footer.append(&shortcuts_wrap);
     footer.append(&hot_corners_wrap);
@@ -1786,7 +1784,7 @@ fn build_secondary_dock_sections(
             card.append(&mag_row);
             card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
             card.append(&hide_row);
-            container.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+            container.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
         }
     })
 }
@@ -2152,21 +2150,21 @@ fn open_shortcuts_dialog(parent: &ApplicationWindow, navigate: &Rc<dyn Fn(&str)>
         );
         card.append(&r);
     }
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let btn_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
         .halign(Align::End)
         .build();
-    let (kb_wrap, kb_btn) = make_squircle_button(t("settings_dock.btn_go_keyboard"), false, None);
+    let (kb_wrap, kb_btn) = button::pill(t("settings_dock.btn_go_keyboard"), surface::Pill::Soft);
     let dlg_nav = dialog.clone();
     let nav_c = navigate.clone();
     kb_btn.connect_clicked(move |_| {
         crate::close_attached_modal(&dlg_nav);
         nav_c("keyboard");
     });
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     let dlg_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));
     btn_row.append(&kb_wrap);
@@ -2267,9 +2265,9 @@ fn open_hot_corners_dialog(parent: &ApplicationWindow) {
         card.append(&row);
     }
 
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     ok_wrap.set_halign(Align::End);
     let dlg_ok = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&dlg_ok));

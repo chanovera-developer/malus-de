@@ -1,7 +1,40 @@
 //! Colores vistos desde un widget: primer plano, colores con nombre del tema y acento.
 
 use crate::tokens::{self, Rgba};
+use gtk4::glib;
 use gtk4::prelude::*;
+use gtk4::DrawingArea;
+use std::cell::RefCell;
+
+thread_local! {
+    /// Fondos que se pintan con el acento de Ajustes (`tokens::accent`), para repintarlos cuando
+    /// cambia.
+    static ACCENT_AREAS: RefCell<Vec<glib::WeakRef<DrawingArea>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Apunta `area` para repintarla en [`accent_changed`]. Los componentes del crate que pintan con
+/// el acento se apuntan solos.
+pub fn repaint_on_accent_change(area: &DrawingArea) {
+    ACCENT_AREAS.with(|areas| {
+        let mut areas = areas.borrow_mut();
+        areas.retain(|a| a.upgrade().is_some());
+        areas.push(area.downgrade());
+    });
+}
+
+/// Repinta todo lo apuntado con [`repaint_on_accent_change`]. La llama quien cambia el acento
+/// (Apariencia, en Ajustes).
+pub fn accent_changed() {
+    ACCENT_AREAS.with(|areas| {
+        areas.borrow_mut().retain(|a| match a.upgrade() {
+            Some(area) => {
+                area.queue_draw();
+                true
+            }
+            None => false,
+        });
+    });
+}
 
 /// Color de primer plano (el del texto) de `widget`, opaco. Se combina con
 /// [`Rgba::with_alpha`] y las opacidades de [`tokens::alpha`].

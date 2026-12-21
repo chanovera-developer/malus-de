@@ -2,6 +2,7 @@
 //! si lo hay): el aviso con título, texto y «OK» a todo lo ancho, la confirmación con dos
 //! botones y la petición de un nombre («Crear configuración nueva con el siguiente nombre:»).
 
+use malus_de_ui::{button, surface};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -9,7 +10,7 @@ use gtk4::{ApplicationWindow, Box as GtkBox, Entry, Label, Orientation};
 use malus_de_common::i18n::t;
 
 use crate::vpn_pane::attach_scrim;
-use crate::wifi_pane::{details_card, make_squircle_button};
+use crate::wifi_pane::{details_card};
 
 fn alert_window(parent: &ApplicationWindow, title: &str, width: i32) -> gtk4::Window {
     let dialog = gtk4::Window::builder()
@@ -71,7 +72,7 @@ pub(crate) fn show_mac_alert(parent: &ApplicationWindow, title: &str, body: &str
     let dialog = alert_window(parent, title, 320);
     let vbox = alert_body_box();
     vbox.append(&alert_texts(title, body));
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.ok_short"), surface::Pill::Accent);
     ok_wrap.set_halign(gtk4::Align::End);
     ok_wrap.set_width_request(88);
     vbox.append(&ok_wrap);
@@ -98,8 +99,8 @@ pub(crate) fn show_mac_confirm(
         .homogeneous(true)
         .halign(gtk4::Align::End)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(confirm_label, true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(confirm_label, surface::Pill::Accent);
     cancel_wrap.set_width_request(88);
     ok_wrap.set_width_request(88);
     buttons.append(&cancel_wrap);
@@ -158,8 +159,8 @@ pub(crate) fn show_name_prompt(
         .css_classes(["wifi-details-footer"])
         .build();
     footer.append(&GtkBox::builder().hexpand(true).build());
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.ok_short"), surface::Pill::Accent);
     cancel_wrap.set_width_request(78);
     ok_wrap.set_width_request(78);
     footer.append(&cancel_wrap);

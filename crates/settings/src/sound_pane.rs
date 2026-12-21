@@ -1,3 +1,4 @@
+use malus_de_ui::surface;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, Image, Label, MenuButton, Orientation, PolicyType,
@@ -15,10 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, wrap_squircle_card,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const SOUND_PANEL_ID: &str = "sound";
 
@@ -1268,7 +1266,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         },
     ));
 
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &effects_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1342,7 +1340,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .css_classes(["sound-devices-list"])
         .build();
     devices_card.append(&devices_list_box);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &devices_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1501,7 +1499,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     output_controls_card.append(&profile_row);
 
     let output_controls_wrap =
-        wrap_squircle_card(&output_controls_card, WIFI_CARD_SQUIRCLE_RADIUS);
+        surface::section_card(&output_controls_card, WIFI_CARD_SQUIRCLE_RADIUS);
     pane.append(&output_controls_wrap);
 
     // Tarjeta de controles de Entrada (Volumen de entrada + Silencio + Nivel de entrada)
@@ -1595,7 +1593,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     level_row.append(&level_meter);
     input_controls_card.append(&level_row);
 
-    let input_controls_wrap = wrap_squircle_card(&input_controls_card, WIFI_CARD_SQUIRCLE_RADIUS);
+    let input_controls_wrap = surface::section_card(&input_controls_card, WIFI_CARD_SQUIRCLE_RADIUS);
     input_controls_wrap.set_visible(false);
     pane.append(&input_controls_wrap);
 
@@ -1631,7 +1629,7 @@ pub fn create_sound_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
     pane.append(&mixer_header_row);
 
     let mixer_card = GtkBox::builder().orientation(Orientation::Vertical).build();
-    pane.append(&wrap_squircle_card(&mixer_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&mixer_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Botón de ayuda `?` inferior derecho
     let help_row = GtkBox::builder()

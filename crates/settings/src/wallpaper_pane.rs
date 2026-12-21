@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use gtk4::{
     Align, ApplicationWindow, Box as GtkBox, Button, ColorDialog, DrawingArea, DropDown,
@@ -20,7 +21,7 @@ use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
 use crate::squircle_path;
-use crate::wifi_pane::{make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 const FIT_MODE_KEYS: [&str; 4] = [
     "settings_wallpaper.fit_fill",
@@ -1427,7 +1428,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     spaces_switch.set_sensitive(false);
     spaces_switch.set_valign(Align::Center);
     spaces_row.append(spaces_switch.widget());
-    hero_right.append(&wrap_squircle_card(
+    hero_right.append(&surface::section_card(
         &spaces_row,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1448,11 +1449,8 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
             .spacing(6)
             .valign(Align::Center)
             .build();
-        let (wrapped, btn) = make_squircle_button(
-            btn_title,
-            false,
-            Some(t("settings_wallpaper.pending_tooltip")),
-        );
+        let (wrapped, btn) = button::pill(btn_title, surface::Pill::Soft);
+        btn.set_tooltip_text(Some(t("settings_wallpaper.pending_tooltip")));
         btn.set_sensitive(false);
         holder.append(&wrapped);
         holder.append(&make_pending_badge());
@@ -1461,7 +1459,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
     hero_right.append(&hero_actions);
 
     hero_row.append(&hero_right);
-    pane.append(&align_content_block(wrap_squircle_card(
+    pane.append(&align_content_block(surface::section_card(
         &hero_row,
         WIFI_CARD_SQUIRCLE_RADIUS,
     )));
@@ -1640,7 +1638,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
                 .valign(Align::Center)
                 .build(),
         );
-        pane.append(&align_content_block(wrap_squircle_card(
+        pane.append(&align_content_block(surface::section_card(
             &pending_box,
             WIFI_CARD_SQUIRCLE_RADIUS,
         )));

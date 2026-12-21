@@ -7,6 +7,7 @@
 //!   los proxies) va a `malus_de_common::vpn_prefs`; la barra superior aplica los proxies
 //!   mientras la VPN está conectada y `malus-de-ctl vpn session-end` la desconecta al salir.
 
+use malus_de_ui::{badge, button, surface};
 use malus_de_ui::select::{Select, SelectAction};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,13 +25,7 @@ use malus_de_common::vpn_prefs::{
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::vpn_pane::{attach_scrim, run_nmcli, validate_vpn_field, VpnProtocolKind};
-use crate::wifi_pane::{
-    details_card, details_control_row, details_modal_layout, details_page_box,
-    details_section_header, details_value_row, ipv4_mask_to_prefix, ipv4_prefix_to_mask,
-    is_ip_address, is_search_domain, make_squircle_badge, make_squircle_button,
-    DetailsEditableList, WifiProxyPage, WIFI_BADGE_SQUIRCLE_RADIUS,
-    WIFI_DETAILS_WIDTH,
-};
+use crate::wifi_pane::{details_card, details_control_row, details_modal_layout, details_page_box, details_section_header, details_value_row, ipv4_mask_to_prefix, ipv4_prefix_to_mask, is_ip_address, is_search_domain, DetailsEditableList, WifiProxyPage, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_DETAILS_WIDTH};
 
 const NM_DEST: &str = "org.freedesktop.NetworkManager";
 
@@ -649,7 +644,7 @@ pub(crate) fn certificate_row(
         .xalign(1.0)
         .hexpand(true)
         .build();
-    let (btn_wrap, btn) = make_squircle_button(t("settings_vpn.choose_certificate"), false, None);
+    let (btn_wrap, btn) = button::pill(t("settings_vpn.choose_certificate"), surface::Pill::Soft);
     btn_wrap.set_valign(Align::Center);
     let controls = GtkBox::builder().orientation(Orientation::Horizontal).spacing(10).build();
     controls.append(&count);
@@ -720,7 +715,7 @@ fn show_certificate_picker(
     let page = details_page_box();
     page.append(&details_section_header(t("settings_vpn.certificate_picker_prompt"), None));
     let checks: Rc<RefCell<Vec<(String, Label)>>> = Rc::new(RefCell::new(Vec::new()));
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.ok_short"), surface::Pill::Accent);
     let mut rows = Vec::new();
     for cert in &certs {
         let row = GtkBox::builder()
@@ -782,7 +777,7 @@ fn show_certificate_picker(
         .css_classes(["wifi-details-footer"])
         .build();
     footer.append(&GtkBox::builder().hexpand(true).build());
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
     cancel_wrap.set_width_request(78);
     ok_wrap.set_width_request(78);
     footer.append(&cancel_wrap);
@@ -1542,7 +1537,7 @@ pub(crate) fn vpn_nav_items(
         .spacing(10)
         .css_classes(["wifi-details-nav-header"])
         .build();
-    let badge = make_squircle_badge(26, "network-vpn-symbolic", 15, WIFI_BADGE_SQUIRCLE_RADIUS * 0.85);
+    let badge = badge::blue(26, "network-vpn-symbolic", 15, WIFI_BADGE_SQUIRCLE_RADIUS * 0.85);
     badge.set_valign(Align::Center);
     header_row.append(&badge);
     header_row.append(
@@ -1571,11 +1566,7 @@ type OkUpdater = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
 /// Botón «Crear»/«OK» y el refresco de su estado (se rellena cuando existen los campos).
 pub(crate) fn vpn_ok_button(is_new: bool) -> (gtk4::Widget, Button, OkUpdater, Rc<dyn Fn()>) {
-    let (ok_wrap, ok_btn) = make_squircle_button(
-        if is_new { t("settings_vpn.create_button") } else { t("settings_wifi.ok_short") },
-        true,
-        None,
-    );
+    let (ok_wrap, ok_btn) = button::pill(if is_new { t("settings_vpn.create_button") } else { t("settings_wifi.ok_short") }, surface::Pill::Accent);
     let update_ok: OkUpdater = Rc::new(RefCell::new(None));
     let refresh_ok: Rc<dyn Fn()> = {
         let u = update_ok.clone();
@@ -1672,7 +1663,7 @@ pub(crate) fn vpn_modal_footer(
         .css_classes(["wifi-details-footer"])
         .build();
     if let Some(uuid) = uuid {
-        let (del_wrap, del_btn) = make_squircle_button(t("settings_vpn.delete_config_button"), false, None);
+        let (del_wrap, del_btn) = button::pill(t("settings_vpn.delete_config_button"), surface::Pill::Soft);
         let (d, b, r) = (dialog.clone(), banner.clone(), trigger_reload.clone());
         del_btn.connect_clicked(move |_| {
             crate::close_attached_modal(&d);
@@ -1682,7 +1673,7 @@ pub(crate) fn vpn_modal_footer(
     }
     // Todo a la derecha: el espaciador va primero.
     footer.prepend(&GtkBox::builder().hexpand(true).build());
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
     cancel_wrap.set_width_request(78);
     ok_wrap.set_width_request(78);
     footer.append(&cancel_wrap);

@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -10,9 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const LOCKSCREEN_PANEL_ID: &str = "lockscreen";
 
@@ -177,8 +176,8 @@ fn show_lock_message_modal(
         .margin_top(6)
         .build();
 
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (ok_wrap, ok_btn) = button::pill("OK", surface::Pill::Accent);
     actions.append(&cancel_wrap);
     actions.append(&ok_wrap);
 
@@ -323,7 +322,7 @@ fn show_accessibility_options_modal(
     card_inner.append(&hc_row);
     card_inner.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card_inner.append(&rm_row);
-    let card_wrap = wrap_squircle_card(&card_inner, WIFI_CARD_SQUIRCLE_RADIUS);
+    let card_wrap = surface::section_card(&card_inner, WIFI_CARD_SQUIRCLE_RADIUS);
 
     let actions = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -331,9 +330,9 @@ fn show_accessibility_options_modal(
         .margin_top(6)
         .build();
 
-    let (open_wrap, open_btn) = make_squircle_button(t("settings_lockscreen.a11y_open_btn"), false, None);
+    let (open_wrap, open_btn) = button::pill(t("settings_lockscreen.a11y_open_btn"), surface::Pill::Soft);
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (ok_wrap, ok_btn) = make_squircle_button("OK", true, None);
+    let (ok_wrap, ok_btn) = button::pill("OK", surface::Pill::Accent);
     actions.append(&open_wrap);
     actions.append(&spacer);
     actions.append(&ok_wrap);
@@ -416,7 +415,7 @@ pub fn create_lockscreen_pane(
     card1_inner.append(&ac_row);
     card1_inner.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card1_inner.append(&req_pwd_row);
-    pane.append(&wrap_squircle_card(&card1_inner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card1_inner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Tarjeta 2: Pistas de contraseña y mensaje en pantalla bloqueada
@@ -483,7 +482,7 @@ pub fn create_lockscreen_pane(
         .valign(Align::Center)
         .active(cfg.borrow().show_lock_message)
         .build();
-    let (set_msg_wrap, set_msg_btn) = make_squircle_button(t("settings_lockscreen.set_btn"), false, None);
+    let (set_msg_wrap, set_msg_btn) = button::pill(t("settings_lockscreen.set_btn"), surface::Pill::Soft);
     set_msg_btn.set_sensitive(cfg.borrow().show_lock_message);
 
     msg_row.append(&msg_col);
@@ -493,7 +492,7 @@ pub fn create_lockscreen_pane(
     card2_inner.append(&hints_row);
     card2_inner.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card2_inner.append(&msg_row);
-    pane.append(&wrap_squircle_card(&card2_inner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card2_inner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Tarjeta 3: Actividades en vivo
@@ -529,7 +528,7 @@ pub fn create_lockscreen_pane(
     live_row.append(&live_left);
     live_row.append(&*live_sw);
     card3_inner.append(&live_row);
-    pane.append(&wrap_squircle_card(&card3_inner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card3_inner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Sección: Al cambiar de usuario
@@ -601,7 +600,7 @@ pub fn create_lockscreen_pane(
     card4_inner.append(&login_mode_box);
     card4_inner.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     card4_inner.append(&power_row);
-    pane.append(&wrap_squircle_card(&card4_inner, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&card4_inner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Pie inferior: Opciones de Accesibilidad... y ?
@@ -614,7 +613,7 @@ pub fn create_lockscreen_pane(
         .build();
 
     let (a11y_wrap, a11y_btn) =
-        make_squircle_button(t("settings_lockscreen.a11y_options_btn"), false, None);
+        button::pill(t("settings_lockscreen.a11y_options_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_lockscreen.help_tooltip"));
 
     let help_popover = gtk4::Popover::builder()

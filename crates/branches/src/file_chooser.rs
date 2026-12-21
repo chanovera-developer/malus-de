@@ -452,84 +452,14 @@ fn path_uri(path: &Path) -> String {
     gio::File::for_path(path).uri().to_string()
 }
 
-/// Botón de pie como los de Ajustes (`make_squircle_button`): cápsula squircle de 22 px en
+/// Botón de pie (`malus_de_ui::button::pill`): cápsula squircle de 22 px en
 /// gris translúcido o, el principal, en el color de acento.
 pub(crate) fn footer_button(label: &str, primary: bool) -> (gtk4::Overlay, Button) {
-    let btn = Button::builder()
-        .label(label)
-        .has_frame(false)
-        .halign(Align::Fill)
-        .valign(Align::Center)
-        .css_classes([if primary {
-            "branches-fc-btn-primary"
-        } else {
-            "branches-fc-btn"
-        }])
-        .build();
-    let bg = gtk4::DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(true);
-    let btn_weak = btn.downgrade();
-    bg.set_draw_func(move |_, cr, w, h| {
-        let (width, height) = (w as f64, h as f64);
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let flags = btn_weak
-            .upgrade()
-            .map(|b| b.state_flags())
-            .unwrap_or(gtk4::StateFlags::empty());
-        let hovered = flags.contains(gtk4::StateFlags::PRELIGHT);
-        let active = flags.contains(gtk4::StateFlags::ACTIVE);
-        let insensitive = flags.contains(gtk4::StateFlags::INSENSITIVE);
-        let dark = libadwaita::StyleManager::default().is_dark();
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        let radius = ((height - 1.0) * 0.48).max(11.5);
-        crate::app_window::squircle_path(cr, width - 1.0, height - 1.0, radius);
-        if primary {
-            let alpha = if insensitive { 0.45 } else { 1.0 };
-            let (r, g, b) = malus_de_common::config::load_accent_color();
-            let k = if active { 0.8 } else { 1.0 };
-            let lift = if hovered && !active { 0.08 } else { 0.0 };
-            cr.set_source_rgba(
-                (r + (1.0 - r) * lift) * k,
-                (g + (1.0 - g) * lift) * k,
-                (b + (1.0 - b) * lift) * k,
-                alpha,
-            );
-            let _ = cr.fill_preserve();
-            cr.set_source_rgba(r * 0.75, g * 0.75, b * 0.75, 0.25 * alpha);
-        } else {
-            let (base, fill) = if dark {
-                (1.0, if active { 0.22 } else if hovered { 0.16 } else { 0.10 })
-            } else {
-                (0.0, if active { 0.16 } else if hovered { 0.11 } else { 0.075 })
-            };
-            cr.set_source_rgba(base, base, base, fill);
-            let _ = cr.fill_preserve();
-            let line = if dark { 0.14 } else if active || hovered { 0.09 } else { 0.065 };
-            cr.set_source_rgba(base, base, base, line);
-        }
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-        let _ = cr.restore();
-    });
-    let bg_state = bg.clone();
-    btn.connect_state_flags_changed(move |_, _| bg_state.queue_draw());
-    // Sin `hexpand(false)` el área de dibujo propaga su expansión y cada botón se reparte el
-    // espacio sobrante del pie con el espaciador (Cancelar acababa a media barra).
-    let overlay = gtk4::Overlay::builder()
-        .hexpand(false)
-        .vexpand(false)
-        .halign(Align::Center)
-        .valign(Align::Center)
-        .build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(&btn);
-    overlay.set_measure_overlay(&btn, true);
-    (overlay, btn)
+    use malus_de_ui::surface::Pill;
+    let (pill, btn) = malus_de_ui::button::pill(label, if primary { Pill::Accent } else { Pill::Soft });
+    // A todo el ancho de la cápsula, que el pie ensancha (Cancelar y Abrir miden 78 px).
+    btn.set_halign(Align::Fill);
+    (pill, btn)
 }
 
 /// Huecos entre los que se mueven los widgets compartidos al contraer o expandir.

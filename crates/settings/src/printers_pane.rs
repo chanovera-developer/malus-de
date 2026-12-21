@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -11,9 +12,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const PRINTERS_PANEL_ID: &str = "printers";
 
@@ -417,7 +416,7 @@ fn open_printer_detail_modal(
     queue_row.append(&queue_lbl);
     info_inner.append(&queue_row);
 
-    root.append(&wrap_squircle_card(&info_inner, WIFI_CARD_SQUIRCLE_RADIUS));
+    root.append(&surface::section_card(&info_inner, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Acciones rápidas
     let actions_row = GtkBox::builder()
@@ -426,10 +425,10 @@ fn open_printer_detail_modal(
         .halign(Align::Start)
         .build();
 
-    let (test_wrap, test_btn) = make_squircle_button(t("settings_printers.test_page_btn"), false, None);
+    let (test_wrap, test_btn) = button::pill(t("settings_printers.test_page_btn"), surface::Pill::Soft);
     let pause_title = if printer.paused { t("settings_printers.resume_btn") } else { t("settings_printers.pause_btn") };
-    let (pause_wrap, pause_btn) = make_squircle_button(pause_title, false, None);
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("settings_printers.clear_queue_btn"), false, None);
+    let (pause_wrap, pause_btn) = button::pill(pause_title, surface::Pill::Soft);
+    let (cancel_wrap, cancel_btn) = button::pill(t("settings_printers.clear_queue_btn"), surface::Pill::Soft);
     actions_row.append(&test_wrap);
     actions_row.append(&pause_wrap);
     actions_row.append(&cancel_wrap);
@@ -730,7 +729,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .css_classes(["wifi-card-compact"])
         .build();
     discovered_card_box.append(&discovered_scroll);
-    def_page.append(&wrap_squircle_card(
+    def_page.append(&surface::section_card(
         &discovered_card_box,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -856,7 +855,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
     ip_name_row.append(&ip_name_entry);
     ip_page.append(&ip_name_row);
 
-    let ip_card = wrap_squircle_card(&ip_page, WIFI_CARD_SQUIRCLE_RADIUS);
+    let ip_card = surface::section_card(&ip_page, WIFI_CARD_SQUIRCLE_RADIUS);
     modal_stack.add_named(&ip_card, Some("ip"));
 
     // --- Pestaña 3: Fax (por implementar) ---
@@ -890,7 +889,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
             .build(),
     );
     modal_stack.add_named(
-        &wrap_squircle_card(&fax_inner, WIFI_CARD_SQUIRCLE_RADIUS),
+        &surface::section_card(&fax_inner, WIFI_CARD_SQUIRCLE_RADIUS),
         Some("fax"),
     );
 
@@ -912,9 +911,9 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .spacing(8)
         .margin_top(2)
         .build();
-    let (rescan_wrap, rescan_btn) = make_squircle_button(t("settings_printers.refresh_btn"), false, None);
+    let (rescan_wrap, rescan_btn) = button::pill(t("settings_printers.refresh_btn"), surface::Pill::Soft);
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("settings_printers.cancel_btn"), false, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("settings_printers.cancel_btn"), surface::Pill::Soft);
     let add_btn = Button::builder()
         .label(t("settings_printers.add_btn"))
         .css_classes(["suggested-action"])
@@ -1265,7 +1264,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
     paper_row.append(&paper_dd);
     prefs_card_box.append(&paper_row);
 
-    container.append(&wrap_squircle_card(
+    container.append(&surface::section_card(
         &prefs_card_box,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1287,7 +1286,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
             .css_classes(["card-section-sub"])
             .build(),
     );
-    container.append(&wrap_squircle_card(
+    container.append(&surface::section_card(
         &list_card_box,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -1303,7 +1302,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .build();
 
     let (add_wrap, add_btn) =
-        make_squircle_button(t("settings_printers.add_printer_btn"), false, None);
+        button::pill(t("settings_printers.add_printer_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = make_help_circle_button(t("settings_printers.help_tooltip"));
     let help_pop = Popover::builder().has_arrow(true).build();
     let help_lbl = Label::builder()
@@ -1561,7 +1560,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
                             .build(),
                     );
                     row.append(&col);
-                    let (scan_wrap, scan_btn) = make_squircle_button(t("settings_printers.open_scanner_btn"), false, None);
+                    let (scan_wrap, scan_btn) = button::pill(t("settings_printers.open_scanner_btn"), surface::Pill::Soft);
                     scan_btn.connect_clicked(|_| {
                         let _ = Command::new("simple-scan").spawn();
                     });

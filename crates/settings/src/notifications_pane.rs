@@ -1,3 +1,4 @@
+use malus_de_ui::{badge, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::t;
 use gtk4::{
@@ -14,10 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_popover_action_row, make_squircle_colored_badge,
-    wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, make_popover_action_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const NOTIFICATIONS_PANEL_ID: &str = "notifications";
 pub const NOTIFICATIONS_APP_SUBPANEL_ID: &str = "notifications-app";
@@ -238,7 +236,7 @@ fn build_notifications_main_pane(
         .spacing(12)
         .css_classes(["wifi-card-compact", "wifi-header-section"])
         .build();
-    banner_card.append(&make_squircle_colored_badge(
+    banner_card.append(&badge::badge(
         34,
         "preferences-system-notifications-symbolic",
         18,
@@ -268,7 +266,7 @@ fn build_notifications_main_pane(
             .build(),
     );
     banner_card.append(&banner_col);
-    pane.append(&wrap_squircle_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&banner_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 2. Cabecera "Centro de notificaciones"
     let center_hdr = GtkBox::builder()
@@ -412,7 +410,7 @@ fn build_notifications_main_pane(
             .build(),
     );
     center_card.append(&sum_row);
-    pane.append(&wrap_squircle_card(&center_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&center_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 3b. Tarjeta: Apariencia aislada de Notificaciones y globos de volumen (Transparencia + Blur XOR Refracción)
     let syncing_appearance = Rc::new(Cell::new(false));
@@ -638,7 +636,7 @@ fn build_notifications_main_pane(
     appearance_card.append(&refract_row);
     appearance_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     appearance_card.append(&lens_row);
-    pane.append(&wrap_squircle_card(
+    pane.append(&surface::section_card(
         &appearance_card,
         WIFI_CARD_SQUIRCLE_RADIUS,
     ));
@@ -738,7 +736,7 @@ fn build_notifications_main_pane(
             apps_card.append(&btn);
         }
     }
-    pane.append(&wrap_squircle_card(&apps_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&apps_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 5. Pie inferior ("?")
     let footer = GtkBox::builder()
@@ -851,7 +849,7 @@ fn build_app_detail_pane(
                     .build(),
             );
             hdr_card.append(&hdr_col);
-            pane_c.append(&wrap_squircle_card(&hdr_card, WIFI_CARD_SQUIRCLE_RADIUS));
+            pane_c.append(&surface::section_card(&hdr_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
             // Tarjeta "Permitir notificaciones"
             let allow_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -876,7 +874,7 @@ fn build_app_detail_pane(
                 .build();
             allow_row.append(&*allow_sw);
             allow_card.append(&allow_row);
-            pane_c.append(&wrap_squircle_card(&allow_card, WIFI_CARD_SQUIRCLE_RADIUS));
+            pane_c.append(&surface::section_card(&allow_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
             // Tarjeta de opciones activas de la app
             let opts_card = GtkBox::builder()
@@ -1048,7 +1046,7 @@ fn build_app_detail_pane(
                 });
             }
 
-            pane_c.append(&wrap_squircle_card(&opts_card, WIFI_CARD_SQUIRCLE_RADIUS));
+            pane_c.append(&surface::section_card(&opts_card, WIFI_CARD_SQUIRCLE_RADIUS));
         })
     };
 

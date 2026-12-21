@@ -1,3 +1,4 @@
+use malus_de_ui::surface;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, DrawingArea, Image, Label, Orientation, PolicyType,
@@ -9,7 +10,7 @@ use std::f64::consts::TAU;
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{wrap_squircle_card, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const SIRI_PANEL_ID: &str = "siri";
 pub const SIRI_PANEL_TITLE: &str = "Pip";
@@ -66,7 +67,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
     );
     header_card.append(&header_col);
     header_card.append(&make_pending_badge());
-    pane.append(&wrap_squircle_card(&header_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&header_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 2. Tarjeta de activación ("Activar Pip")
     let activate_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -86,7 +87,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
     );
     activate_row.append(&make_pending_badge());
     activate_card.append(&activate_row);
-    pane.append(&wrap_squircle_card(&activate_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&activate_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 3. Tarjeta Idioma / Voz / Respuestas
     let voice_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -101,7 +102,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
     ));
     voice_card.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     voice_card.append(&make_pending_detail_row(t("settings_siri.responses_label"), None));
-    pane.append(&wrap_squircle_card(&voice_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&voice_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&make_footnote(t("settings_siri.voice_footnote")));
 
     // 4. Sección "Extensión"
@@ -119,7 +120,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
         t("settings_siri.chatgpt_label"),
         Some(t("settings_siri.configure_value")),
     ));
-    pane.append(&wrap_squircle_card(&ext_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&ext_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&make_footnote(t("settings_siri.extension_footnote")));
 
     // 5. Tarjeta "Consulta visual automática"
@@ -147,19 +148,19 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
         .build();
     visual_row.append(&*visual_sw);
     visual_card.append(&visual_row);
-    pane.append(&wrap_squircle_card(&visual_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&visual_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&make_footnote(t("settings_siri.visual_lookup_footnote")));
 
     // 6. Tarjeta "Apps excluidas"
     let excluded_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     excluded_card.append(&make_pending_detail_row(t("settings_siri.excluded_apps_label"), None));
-    pane.append(&wrap_squircle_card(&excluded_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&excluded_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&make_footnote(t("settings_siri.excluded_apps_footnote")));
 
     // 7. Tarjeta "Sugerencias"
     let suggestions_card = GtkBox::builder().orientation(Orientation::Vertical).build();
     suggestions_card.append(&make_pending_detail_row(t("settings_siri.suggestions_label"), None));
-    pane.append(&wrap_squircle_card(&suggestions_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&suggestions_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // 8. Tarjeta "Configuración de accesibilidad" (navega a Accesibilidad > Siri)
     let a11y_card = GtkBox::builder().orientation(Orientation::Vertical).build();
@@ -184,7 +185,7 @@ pub fn create_siri_pane(navigate: Rc<dyn Fn(&str)>) -> ScrolledWindow {
         .build();
     a11y_btn.connect_clicked(move |_| navigate("a11y-siri"));
     a11y_card.append(&a11y_btn);
-    pane.append(&wrap_squircle_card(&a11y_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&a11y_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     scrolled
 }

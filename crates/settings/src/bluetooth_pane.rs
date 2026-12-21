@@ -1,8 +1,5 @@
-use crate::wifi_pane::{
-    details_card, details_control_row, details_value_row, detail_kv_row, make_help_circle_button, make_squircle_badge, make_squircle_button,
-    wrap_squircle_card, wrap_squircle_round_control, RoundControlStyle, WIFI_BADGE_SQUIRCLE_RADIUS,
-    WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use malus_de_ui::{badge, button, surface};
+use crate::wifi_pane::{details_card, details_control_row, details_value_row, detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 use malus_de_common::i18n::{t, tf};
 use gtk4::prelude::*;
 use gtk4::{
@@ -93,7 +90,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .css_classes(["wifi-header-section"])
         .build();
 
-    let icon_badge = make_squircle_badge(
+    let icon_badge = badge::blue(
         34,
         "bluetooth-active-symbolic",
         18,
@@ -152,7 +149,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
     visibility_row.append(&visibility_lbl);
     top_card.append(&visibility_row);
 
-    pane.append(&wrap_squircle_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&top_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&status_banner);
 
     // =========================================================================
@@ -179,7 +176,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .vexpand(false)
         .build();
     my_section_box.append(&my_title);
-    my_section_box.append(&wrap_squircle_card(&my_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    my_section_box.append(&surface::section_card(&my_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     let help_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -227,7 +224,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .valign(Align::Center)
         .tooltip_text(t("settings_bluetooth.rescan_tooltip"))
         .build();
-    let rescan_wrap = wrap_squircle_round_control(&rescan_btn, 22, RoundControlStyle::SubtleHover);
+    let rescan_wrap = surface::round(&rescan_btn, 22, surface::Round::Subtle);
     nearby_hdr.append(&nearby_title);
     nearby_hdr.append(&scan_spinner);
     nearby_hdr.append(&rescan_wrap);
@@ -241,7 +238,7 @@ pub fn create_bluetooth_pane(parent_window: &ApplicationWindow) -> (ScrolledWind
         .build();
 
     nearby_section_box.append(&nearby_hdr);
-    nearby_section_box.append(&wrap_squircle_card(&nearby_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    nearby_section_box.append(&surface::section_card(&nearby_card, WIFI_CARD_SQUIRCLE_RADIUS));
     pane.append(&nearby_section_box);
 
     scrolled.set_child(Some(&pane));
@@ -792,7 +789,7 @@ fn populate_bluetooth_devices_card(
             t("settings_bluetooth.connect_button")
         };
         let (action_wrap, action_btn) =
-            make_squircle_button(action_label, dev.has_audio_profile_issue, None);
+            button::pill(action_label, if dev.has_audio_profile_issue { surface::Pill::Accent } else { surface::Pill::Soft });
         action_btn.set_sensitive(!in_progress);
         let always_show_action = dev.has_audio_profile_issue || in_progress;
         action_wrap.set_visible(always_show_action);
@@ -874,7 +871,7 @@ fn populate_bluetooth_devices_card(
                 .tooltip_text(t("settings_bluetooth.device_info_tooltip"))
                 .build();
             let info_wrap =
-                wrap_squircle_round_control(&info_btn, 20, RoundControlStyle::CircleOutline);
+                surface::round(&info_btn, 20, surface::Round::Outline);
             right_controls.append(&info_wrap);
 
             let win_d = parent_window.clone();
@@ -945,9 +942,9 @@ fn show_bluetooth_adapter_details_dialog(parent: &ApplicationWindow, snap: &Blue
         card.append(&detail_kv_row(t("settings_bluetooth.field_adapter"), t("settings_bluetooth.adapter_not_detected")));
     }
 
-    vbox.append(&wrap_squircle_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    vbox.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    let (ok_wrap, ok_btn) = make_squircle_button(t("common.ok"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("common.ok"), surface::Pill::Accent);
     ok_wrap.set_halign(Align::End);
     let d_c = dialog.clone();
     ok_btn.connect_clicked(move |_| crate::close_attached_modal(&d_c));
@@ -1061,7 +1058,7 @@ fn show_bt_device_details_dialog(
         .build();
 
     let (forget_wrap, forget_btn) =
-        make_squircle_button(t("settings_bluetooth.forget_device_button"), false, None);
+        button::pill(t("settings_bluetooth.forget_device_button"), surface::Pill::Soft);
     let d_f = dialog.clone();
     let dev_path_f = dev.path.clone();
     let dev_name_f = dev.name.clone();
@@ -1103,7 +1100,7 @@ fn show_bt_device_details_dialog(
         }
     };
     let (toggle_wrap, toggle_btn) =
-        make_squircle_button(link_label(link_state.get()), false, None);
+        button::pill(link_label(link_state.get()), surface::Pill::Soft);
     let dev_t = dev.clone();
     let ban_t = banner.clone();
     let rel_t = trigger_reload.clone();
@@ -1150,7 +1147,7 @@ fn show_bt_device_details_dialog(
     footer.prepend(&GtkBox::builder().hexpand(true).build());
 
     let (done_wrap, done_btn) =
-        make_squircle_button(t("settings_bluetooth.done_button"), true, None);
+        button::pill(t("settings_bluetooth.done_button"), surface::Pill::Accent);
     done_wrap.set_width_request(64);
     let d_ok = dialog.clone();
     let entry_ok = name_entry.clone();

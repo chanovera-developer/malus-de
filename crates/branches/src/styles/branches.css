@@ -3852,9 +3852,11 @@ button.branches-terminal-header-btn:hover {
     background: transparent;
 }
 
-/* Panel Abrir/Guardar (ADR 0016): botones de pie como los de Ajustes (wifi-squircle-btn). */
-button.branches-fc-btn,
-button.branches-fc-btn-primary {
+/* Panel Abrir/Guardar (ADR 0016): botones de pie, los de malus-de-ui (button::pill). */
+/* Botones en cápsula (malus_de_ui::button::pill, los del pie): la base es la de pill.css; aquí
+   se repite a la prioridad de Branches para que sus reglas generales de botón no le devuelvan
+   fondo ni relleno. */
+button.mui-pill {
     background: transparent;
     border: none;
     box-shadow: none;
@@ -3868,12 +3870,12 @@ button.branches-fc-btn-primary {
     color: @window_fg_color;
 }
 
-button.branches-fc-btn label {
+button.mui-pill:not(.mui-pill-accent) label {
     color: @window_fg_color;
 }
 
-button.branches-fc-btn-primary,
-button.branches-fc-btn-primary label {
+button.mui-pill-accent,
+button.mui-pill-accent label {
     color: @accent_fg_color;
     font-weight: 600;
 }

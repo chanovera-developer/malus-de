@@ -1,3 +1,4 @@
+use malus_de_ui::{button, surface};
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
 use gtk4::{
@@ -12,9 +13,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use crate::general_pane::make_pending_badge;
-use crate::wifi_pane::{
-    make_help_circle_button, make_squircle_button, wrap_squircle_card, WIFI_CARD_SQUIRCLE_RADIUS,
-};
+use crate::wifi_pane::{make_help_circle_button, WIFI_CARD_SQUIRCLE_RADIUS};
 
 pub const BIOMETRICS_PANEL_ID: &str = "biometrics";
 
@@ -200,8 +199,8 @@ fn show_change_password_modal(parent: &ApplicationWindow, on_updated: Rc<dyn Fn(
         .halign(Align::End)
         .margin_top(6)
         .build();
-    let (cancel_wrap, cancel_btn) = make_squircle_button(t("common.cancel"), false, None);
-    let (save_wrap, save_btn) = make_squircle_button(t("settings_biometrics.change_pwd_title"), true, None);
+    let (cancel_wrap, cancel_btn) = button::pill(t("common.cancel"), surface::Pill::Soft);
+    let (save_wrap, save_btn) = button::pill(t("settings_biometrics.change_pwd_title"), surface::Pill::Accent);
     actions.append(&spinner);
     actions.append(&cancel_wrap);
     actions.append(&save_wrap);
@@ -389,8 +388,8 @@ fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn(
         .halign(Align::End)
         .margin_top(4)
         .build();
-    let (close_wrap, close_btn) = make_squircle_button(t("common.close"), false, None);
-    let (start_wrap, start_btn) = make_squircle_button(t("settings_biometrics.enroll_start_btn"), true, None);
+    let (close_wrap, close_btn) = button::pill(t("common.close"), surface::Pill::Soft);
+    let (start_wrap, start_btn) = button::pill(t("settings_biometrics.enroll_start_btn"), surface::Pill::Accent);
     actions.append(&close_wrap);
     actions.append(&start_wrap);
     root.append(&actions);
@@ -541,11 +540,11 @@ pub fn create_biometrics_pane(
         .visible(false)
         .build();
     pwd_col.append(&hint_sub);
-    let (change_wrap, change_btn) = make_squircle_button(t("settings_biometrics.change_btn"), false, None);
+    let (change_wrap, change_btn) = button::pill(t("settings_biometrics.change_btn"), surface::Pill::Soft);
     pwd_row.append(&pwd_col);
     pwd_row.append(&change_wrap);
     pwd_card.append(&pwd_row);
-    pane.append(&wrap_squircle_card(&pwd_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&pwd_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Sección 2: Biometría (huellas registradas + Agregar huella)
@@ -666,7 +665,7 @@ pub fn create_biometrics_pane(
         }
         toggles_card.append(&r);
     }
-    pane.append(&wrap_squircle_card(&toggles_card, WIFI_CARD_SQUIRCLE_RADIUS));
+    pane.append(&surface::section_card(&toggles_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================
     // Pie inferior: botón de ayuda ?
@@ -802,7 +801,7 @@ pub fn create_biometrics_pane(
                             .css_classes(["card-section-title"])
                             .build(),
                     );
-                    let (del_wrap, del_btn) = make_squircle_button(t("settings_biometrics.fp_delete_btn"), false, None);
+                    let (del_wrap, del_btn) = button::pill(t("settings_biometrics.fp_delete_btn"), surface::Pill::Soft);
                     pbox.append(&del_wrap);
                     pop.set_child(Some(&pbox));
                     pop.set_parent(&fp_btn);

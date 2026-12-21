@@ -9,11 +9,17 @@ use gtk4::{Align, DrawingArea, Image, Overlay};
 /// Degradado azul de las insignias de macOS, muestreado: (66, 144, 249) → (60, 132, 242).
 pub const BLUE: (Rgba, Rgba) = (Rgba::new(0.259, 0.565, 0.976, 1.0), Rgba::new(0.235, 0.518, 0.949, 1.0));
 
-/// Insignia de `size` px con radio squircle `radius`, degradado vertical de `top` a `bottom`,
+/// Insignia azul ([`BLUE`]), la de Wi-Fi, Bluetooth, Red…
+pub fn blue(size: i32, icon_name: &str, icon_px: i32, radius: f64) -> Overlay {
+    badge(size, icon_name, icon_px, radius, BLUE.0, BLUE.1)
+}
+
+/// Insignia de `size` px con radio squircle `radius`, degradado vertical de `top` a `bottom` (un [`Rgba`] o un `(r, g, b)` opaco),
 /// filo blanco tenue y el icono `icon_name` a `icon_px` en el centro. El glifo lleva la clase
 /// `mui-badge-glyph` (blanco, en style.css).
-pub fn badge(size: i32, icon_name: &str, icon_px: i32, radius: f64, top: Rgba, bottom: Rgba) -> Overlay {
+pub fn badge(size: i32, icon_name: &str, icon_px: i32, radius: f64, top: impl Into<Rgba>, bottom: impl Into<Rgba>) -> Overlay {
     crate::style::ensure();
+    let (top, bottom) = (top.into(), bottom.into());
     let overlay = Overlay::builder().width_request(size).height_request(size).halign(Align::Center).valign(Align::Start).build();
     let bg = DrawingArea::builder().content_width(size).content_height(size).can_target(false).build();
     bg.set_draw_func(move |_, cr, w, h| {

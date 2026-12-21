@@ -3,6 +3,7 @@
 //! cómo se utiliza tu información…», «Datos y la privacidad», con una lista desplegable por
 //! función. Sólo se desplaza el texto; el pie queda fijo y el texto se desvanece bajo él.
 
+use malus_de_ui::{button, surface};
 use std::f64::consts::PI;
 
 use gtk4::prelude::*;
@@ -13,7 +14,6 @@ use gtk4::{
 };
 use malus_de_common::i18n::t;
 
-use crate::wifi_pane::make_squircle_button;
 
 const BODY_HEIGHT: i32 = 400;
 const BLUE: (f64, f64, f64) = (0.04, 0.52, 1.0);
@@ -255,10 +255,10 @@ pub(crate) fn show_link_privacy(parent: &ApplicationWindow) {
         .margin_end(16)
         .build();
     let (more_wrap, more_btn) =
-        make_squircle_button(t("settings_general.link_privacy_more"), false, None);
+        button::pill(t("settings_general.link_privacy_more"), surface::Pill::Soft);
     more_wrap.set_halign(Align::Start);
     let spacer = GtkBox::builder().hexpand(true).build();
-    let (ok_wrap, ok_btn) = make_squircle_button(t("settings_wifi.ok_short"), true, None);
+    let (ok_wrap, ok_btn) = button::pill(t("settings_wifi.ok_short"), surface::Pill::Accent);
     ok_wrap.set_width_request(88);
     footer.append(&more_wrap);
     footer.append(&spacer);
