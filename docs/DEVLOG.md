@@ -4,6 +4,27 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Dock: la distorsión del cristal, medida sobre macOS Tahoe
+
+La lente del Dock se rehace a partir de 13 capturas de macOS con una ventana bajando por detrás. Antes se había ajustado a ojo; ahora las constantes salen de un ajuste por mínimos cuadrados.
+
+### Cambios Clave
+- **Rama del Dock en el shader de refracción ([`blur.rs`](../crates/compositor/src/blur.rs))**, en px lógicos:
+  - **Lente:** a una distancia `d` del filo se ve lo que hay en `d + 18·(1 − d/12,5)²`. El desplazamiento máximo pasa de 10,4 a 18.
+  - **Error corregido:** en vertical se muestreaba hacia fuera del Dock, así que el filo superior estiraba la ventana de encima en vez de reflejar el interior. La entrada del 18 de diciembre daba por arreglado ese eje, pero la inversión de `off.y` era justo lo que lo rompía. El paso de textura sale ahora del propio mapeo 1:1 y vale igual en DRM y en Winit.
+  - **Extremos:** la dirección es la normal de una cápsula, así que el borde de una ventana se curva al llegar a los lados.
+  - **Esmerilado:** gaussiana de σ = 1,8 en lugar de 9 px con ruido. El texto de detrás se adivina y no hay grano.
+  - **Tinte:** 25 % de gris neutro 0,594 (blanco 255→229, negro 0→38), sin el tono lavanda.
+- La intensidad de Ajustes escala el desplazamiento; 0,65 equivale a macOS.
+- El Centro de Control y las notificaciones no cambian.
+
+### Verificación
+- El shader real, ejecutado fuera de pantalla (EGL) sobre las mismas escenas: la diferencia media con macOS en la zona de la ventana baja de 12,4 a 2,1 sobre 255. DRM y Winit dan el mismo resultado.
+- La foto de fondo de las capturas es otra toma de la misma sesión, así que el fondo solo se ha comparado en color, no píxel a píxel.
+- Confirmado en la sesión real tras reiniciarla.
+
+---
+
 ## [2026-12-21] — Pantalla de arranque con Plymouth y compositor en reposo
 
 ### Cambios Clave

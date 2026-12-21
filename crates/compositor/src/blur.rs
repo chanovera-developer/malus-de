@@ -388,6 +388,20 @@ vec3 sample_frosted_glass(vec2 uv, vec2 texel, float radius_px) {
     return acc / wsum;
 }
 
+// Esmerilado del Dock: espiral de Vogel de 48 muestras repartidas según una gaussiana, todas con el
+// mismo peso. Sin giro por píxel (dejaría grano) ni rejilla (dejaría escalones en bordes rectos).
+vec3 sample_dock_glass(vec2 uv, vec2 texel, float sigma_px) {
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 48; i++) {
+        float fi = float(i) + 0.5;
+        float r = min(sqrt(-2.0 * log(1.0 - fi / 48.0)), 2.6) * sigma_px;
+        float th = fi * 2.39996323;
+        vec2 o = vec2(cos(th), sin(th)) * r * texel;
+        acc += texture(u_source_texture, clamp(uv + o, u_source_bounds.xy, u_source_bounds.zw)).rgb;
+    }
+    return acc / 48.0;
+}
+
 vec3 sample_glass(vec2 uv, vec2 texel, float radius_px) {
     return (radius_px > 3.0)
         ? sample_frosted_glass(uv, texel, radius_px)
@@ -467,36 +481,35 @@ void main() {
 
     vec3 glass_rgb;
     if (u_dock_mirror > 0.5) {
-        // Cristal del Dock de macOS Tahoe (calibrado con capturas reales):
-        // - Placa central a escala 1:1 con esmerilado (~4,5 px lógicos) y bruma fría leve: el
-        //   brillo medio casi no cambia, pero el contraste del fondo baja ~un tercio.
-        // - Banda del borde (~13 px lógicos) que muestrea HACIA DENTRO con un pliegue: cerca del
-        //   filo se ve, invertido, lo que hay bajo el propio borde. Nunca muestrea fuera de la
-        //   forma, así que lo que queda por encima del Dock (una ventana maximizada) no aparece.
-        //   Distancia de muestreo hacia dentro: sd = d + K·band·(1 - d/band)^2; con K > 0,5 la
-        //   pendiente se invierte junto al filo (espejo) y vuelve a la posición real al final.
-        float band = min(13.0 * scale, min_half * 0.45);
-        float d = min(d_in, band);
-        float tt = 1.0 - d / band;
-        float fold_k = clamp(0.8 * strength / 0.65, 0.2, 1.6);
-        float disp = fold_k * band * tt * tt;
-        // En la textura capturada el eje vertical va al revés que la forma: sin invertir off.y,
-        // los bordes superior e inferior muestreaban FUERA del Dock (la ventana de encima en
-        // el filo superior y la última fila de la pantalla estirada en el inferior).
-        vec2 off = -grad * disp;
-        off.y = -off.y;
-        // Esmerilado fuerte (~9 px lógicos): en macOS el fondo bajo el Dock pierde casi todo el
-        // detalle fino; algo menos en el filo para que el pliegue se lea.
-        float mirror_blur = 9.0 * scale * (1.0 - 0.45 * tt);
-        glass_rgb = sample_glass(base_src_uv + off * inv_src, src_texel, mirror_blur);
-        // Bruma lechosa lavanda medida en macOS: los oscuros suben mucho (16→56, 41→84), los
-        // claros apenas, con el azul algo por encima.
-        glass_rgb = mix(glass_rgb, vec3(0.82, 0.82, 0.88), 0.17);
-        // Brillos del filo con el mismo perfil: banda y normal de la cúpula del borde.
-        u = tt;
-        rim_mask = tt * tt * (3.0 - 2.0 * tt);
-        float dome = tt / sqrt(max(1.0 - tt * tt, 0.05));
-        N = normalize(vec3(grad * dome * 0.6 * strength, 1.0));
+        // Cristal del Dock de macOS Tahoe. Constantes ajustadas por mínimos cuadrados sobre 11
+        // capturas de una ventana bajando por detrás del Dock (error medio ~1,6/255), en px lógicos:
+        // - Lente: s(d) = d + 18·(1 - d/12,5)². Junto al filo se ve, invertido, lo que hay a 18 px
+        //   hacia dentro; en d ≈ 8 el fondo se pliega y a partir de 12,5 queda a escala 1:1.
+        //   Nunca muestrea fuera de la forma.
+        // - Dirección: la normal de una cápsula, no la de la esquina real. Por eso el borde de una
+        //   ventana que cruza el Dock se curva al llegar a los extremos.
+        // - Esmerilado ligero (σ ≈ 1,8): el texto de detrás aún se adivina.
+        // - Tinte neutro: 25 % de gris 0,594 (blanco 255→229, negro 0→38).
+        float band = min(12.5 * scale, min_half * 0.45);
+        float tt = clamp(1.0 - d_in / band, 0.0, 1.0);
+        float disp = 1.44 * band * clamp(strength / 0.65, 0.0, 2.0) * tt * tt;
+        disp = min(disp, min_half);
+        vec2 cap_d = max(abs(p) - half_size + vec2(min_half), vec2(0.0));
+        float cap_len = length(cap_d);
+        vec2 lens_n = (cap_len > 1e-4)
+            ? vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0) * cap_d / cap_len
+            : grad;
+        // Paso de textura por píxel de pantalla, derivado del propio mapeo 1:1: así «hacia dentro»
+        // lo es también en vertical, tanto en DRM como en Winit.
+        vec2 uv_per_px = u_source_rect.zw / max(u_blit_rect.zw, vec2(1.0)) * vec2(1.0, y_sign);
+        vec3 dock_rgb = sample_dock_glass(base_src_uv - lens_n * disp * uv_per_px, src_texel, 1.8 * scale);
+        dock_rgb = mix(dock_rgb, vec3(0.594), 0.251);
+        // Halo del filo y línea de luz en los bordes superior e inferior.
+        float long_edge = grad.y * grad.y;
+        dock_rgb += vec3(0.06 * exp(-d_in / (1.6 * scale)));
+        dock_rgb += vec3(0.22 * long_edge * (1.0 - smoothstep(0.35 * scale, 0.9 * scale, d_in)));
+        frag_color = vec4(clamp(dock_rgb, vec3(0.0), vec3(1.0)), alpha * u_opacity);
+        return;
     } else if (frosted > 0.5) {
         // El desenfoque amplio ya difumina la dispersión cromática: una sola lectura basta.
         glass_rgb = sample_glass(base_src_uv + off_g * inv_src, src_texel, glass_blur_px);
@@ -522,8 +535,7 @@ void main() {
 
     float bright_w = smoothstep(0.55, 0.96, luma);
     float body_tint = 1.0 - 0.10 * bright_w;
-    // El Dock ya aclara los oscuros con su bruma fría: sin aclarado extra.
-    float dark_lift = (1.0 - bright_w) * 0.032 * (1.0 - step(0.5, u_dock_mirror));
+    float dark_lift = (1.0 - bright_w) * 0.032;
     glass_rgb = clamp(glass_rgb * body_tint + vec3(dark_lift), vec3(0.0), vec3(1.0));
 
     // Sombreado volumétrico muy sutil del bisel sobre superficies blancas para acusar el relieve 3D
