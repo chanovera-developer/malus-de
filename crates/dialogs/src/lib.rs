@@ -1,8 +1,7 @@
-use gtk4::gdk::Key;
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DrawingArea,
-    EventControllerKey, Expander, GestureClick, Label, Orientation, PolicyType,
+    Expander, GestureClick, Label, Orientation, PolicyType,
     ScrolledWindow, TextView, Window, WrapMode,
 };
 use malus_de_common::i18n::{t, t_for, tf, tf_for, Language};
@@ -462,17 +461,8 @@ pub fn show_confirmation(
         dialog_on_confirm.close();
     });
 
-    let key_controller = EventControllerKey::new();
-    let dialog_on_escape = dialog.clone();
-    key_controller.connect_key_pressed(move |_, keyval, _, _| {
-        if keyval == Key::Escape {
-            dialog_on_escape.close();
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
-        }
-    });
-    dialog.add_controller(key_controller);
+    // Esc cierra; Intro pulsa el botón con el foco.
+    malus_de_ui::modal::keys(&dialog, None);
     dialog.present();
     cancel_button.grab_focus();
 }
@@ -677,29 +667,8 @@ pub fn show_power_dialog(
         confirm_button.connect_clicked(move |_| trigger());
     }
 
-    let key_controller = EventControllerKey::new();
-    key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    {
-        let dialog_on_key = dialog.clone();
-        let cancel_btn_key = cancel_button.clone();
-        let trigger = trigger_confirm.clone();
-        key_controller.connect_key_pressed(move |_, keyval, _, _| match keyval {
-            Key::Escape => {
-                dialog_on_key.close();
-                glib::Propagation::Stop
-            }
-            Key::Return | Key::KP_Enter => {
-                if cancel_btn_key.has_focus() {
-                    dialog_on_key.close();
-                } else {
-                    trigger();
-                }
-                glib::Propagation::Stop
-            }
-            _ => glib::Propagation::Proceed,
-        });
-    }
-    dialog.add_controller(key_controller);
+    // Esc cancela; Intro confirma, salvo con el foco en «Cancelar».
+    malus_de_ui::modal::keys(&dialog, Some(&confirm_button));
 
     // Cuenta regresiva automática de 60 segundos (idéntica a macOS)
     let remaining = Cell::new(POWER_DIALOG_COUNTDOWN_SECS);
@@ -934,17 +903,8 @@ pub fn show_crash_report_dialog(
         });
     });
 
-    let key_controller = EventControllerKey::new();
-    let dialog_on_escape = dialog.clone();
-    key_controller.connect_key_pressed(move |_, keyval, _, _| {
-        if keyval == Key::Escape {
-            dialog_on_escape.close();
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
-        }
-    });
-    dialog.add_controller(key_controller);
+    // Esc cierra; Intro pulsa el botón con el foco.
+    malus_de_ui::modal::keys(&dialog, None);
     dialog.present();
     send_btn.grab_focus();
 }

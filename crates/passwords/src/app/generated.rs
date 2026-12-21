@@ -23,7 +23,7 @@ use super::detail::icon_button;
 use super::widgets::format_date;
 use super::{Command, UiRc};
 use gtk4::prelude::*;
-use gtk4::{gdk, glib, Align, Box as GtkBox, Image, Label, Orientation, PackType, PolicyType, ScrolledWindow};
+use gtk4::{glib, Align, Box as GtkBox, Image, Label, Orientation, PackType, PolicyType, ScrolledWindow};
 use gtk4::{WindowControls, WindowHandle};
 use malus_de_common::i18n::{t, tf};
 use std::cell::RefCell;
@@ -77,22 +77,8 @@ pub fn show(ui: &UiRc) {
     content.append(&scroller);
     win.set_child(Some(&content));
 
-    let keys = gtk4::EventControllerKey::new();
-    {
-        let w = win.downgrade();
-        keys.connect_key_pressed(move |_, key, _, mods| {
-            let close_combo = mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SUPER_MASK)
-                && matches!(key, gdk::Key::w | gdk::Key::W);
-            if key == gdk::Key::Escape || close_combo {
-                if let Some(w) = w.upgrade() {
-                    w.close();
-                }
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    win.add_controller(keys);
+    // Esc, Ctrl+W o Super+W cierran.
+    malus_de_ui::modal::keys(&win, None);
     win.connect_close_request(|_| {
         OPEN.with(|c| *c.borrow_mut() = None);
         glib::Propagation::Proceed

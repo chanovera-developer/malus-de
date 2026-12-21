@@ -214,24 +214,13 @@ pub fn open(ui: &UiRc, existing: Option<Item>) {
     // Las esquinas las pone el compositor, con el mismo radio squircle que la ventana padre
     // (`window_corner_radius`): la ventana es opaca y sin radio propio.
     dialog.set_child(Some(&handle));
-    dialog.set_default_widget(Some(&save));
 
     {
         let dialog = dialog.clone();
         cancel.connect_clicked(move |_| dialog.close());
     }
-    let key = gtk4::EventControllerKey::new();
-    {
-        let dialog = dialog.clone();
-        key.connect_key_pressed(move |_, keyval, _, _| {
-            if keyval == gtk4::gdk::Key::Escape {
-                dialog.close();
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    dialog.add_controller(key);
+    // Esc cierra; Intro guarda (en las notas, salto de línea).
+    malus_de_ui::modal::keys(&dialog, Some(&save));
 
     let weak = Rc::downgrade(ui);
     let d = dialog.clone();

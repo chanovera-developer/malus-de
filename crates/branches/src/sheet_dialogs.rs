@@ -32,23 +32,6 @@ fn dialog_window(parent: &Window, class: &str, title: &str) -> Window {
     window
 }
 
-/// Esc cierra el diálogo.
-fn close_on_escape(window: &Window) {
-    let keys = gtk4::EventControllerKey::new();
-    let w = window.downgrade();
-    keys.connect_key_pressed(move |_, key, _, _| {
-        if key == gdk::Key::Escape {
-            if let Some(w) = w.upgrade() {
-                w.close();
-            }
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
-        }
-    });
-    window.add_controller(keys);
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CapsuleKind {
     Secondary,
@@ -222,7 +205,8 @@ pub(crate) fn new_folder(parent: &Window, folder: &Path, on_create: impl Fn(Stri
         let create = create.clone();
         entry.connect_changed(move |e| create.set_sensitive(!e.text().trim().is_empty()));
     }
-    close_on_escape(&window);
+    // Esc cierra; Intro crea.
+    malus_de_ui::modal::keys(&window, Some(&create));
     window.present();
     entry.grab_focus();
     entry.select_region(0, -1);
@@ -305,7 +289,6 @@ pub(crate) fn confirm_replace(parent: &Window, target: &Path, on_replace: impl F
     buttons.append(&replace_wrap);
     content.append(&buttons);
     window.set_child(Some(&content));
-    window.set_default_widget(Some(&cancel));
 
     let w = window.downgrade();
     cancel.connect_clicked(move |_| {
@@ -320,7 +303,8 @@ pub(crate) fn confirm_replace(parent: &Window, target: &Path, on_replace: impl F
         }
         on_replace();
     });
-    close_on_escape(&window);
+    // Esc cierra; Intro cancela (lo seguro, como en macOS al reemplazar).
+    malus_de_ui::modal::keys(&window, Some(&cancel));
     window.present();
     cancel.grab_focus();
 }

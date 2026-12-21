@@ -94,7 +94,8 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
   - Ventana con padre y sin decoración.
   - Sin radio propio: el compositor la recorta con el radio de la ventana, el mismo que la padre, y la anima (ADR 0021).
   - Velo oscuro sobre la ventana padre mientras está abierto.
-  - Cierre con `Esc`, y con `Intro` en el botón por defecto.
+  - Teclado (`modal::keys`): `Esc`, Ctrl+W y Super+W cierran; `Intro` pulsa el botón por defecto, también desde un campo de texto. Con el foco en otro botón, `Intro` pulsa ese (sobre «Cancelar», cancela), y en un texto de varias líneas es un salto de línea. `Esc` llega después que a los controles: un buscador con texto lo usa antes para borrarlo.
+    - Lo usan los modales de Contraseñas (editor, detalle de Wi-Fi, contraseñas generadas, «Acerca de»), «Nueva carpeta» y «¿Reemplazar?» de Branches, y los tres cuadros de Diálogos. Quedan con su teclado propio los modales anclados de Ajustes (su `Esc` cierra con animación) y las ventanas con otros atajos (informe del sistema de Ajustes, ajustes de Branches).
 
 **Avisos y otros:**
 - Cápsula «Copiado», aviso al pie de la ventana e insignias squircle de color con glifo.

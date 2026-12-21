@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: el teclado de los modales
+
+Cada app cerraba sus modales a su manera: unos con `Esc`, otros también con Ctrl+W; el detalle de Wi-Fi de Contraseñas cerraba con `Intro` y el editor no hacía nada con él. Ahora es un componente del crate ([ADR 0022](decisiones/0022-framework-ui-malus.md)).
+
+### Cambios Clave
+- **`modal::keys(ventana, botón por defecto)`:**
+  - `Esc`, Ctrl+W y Super+W cierran. `Esc` llega después que a los controles, para que un buscador con texto lo use antes para borrarse.
+  - `Intro` pulsa el botón por defecto, también desde un campo de texto.
+  - Con el foco en otro botón, `Intro` pulsa ese: es la regla que ya tenía el cuadro de apagar, para que `Intro` sobre «Cancelar» no apague el equipo.
+  - En un texto de varias líneas (las notas del editor), `Intro` sigue siendo salto de línea.
+- **Adopción:**
+  - Contraseñas: el editor (`Intro` guarda), el detalle de Wi-Fi (`Intro` pulsa «Listo»), las contraseñas generadas y «Acerca de».
+  - Branches: «Nueva carpeta» (`Intro` crea) y «¿Reemplazar?» (`Intro` cancela, lo seguro). Se borra `close_on_escape`.
+  - Diálogos: confirmación, informe de fallos y apagar.
+  - Galería: el modal de ejemplo.
+- **Comprobado:** compila sin avisos y pasan las pruebas del crate (una nueva, de las teclas), Diálogos y Contraseñas. Falta probar las teclas a mano.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: los paneles de la bandeja
 
 Los paneles de la bandeja de la barra superior pasan al cristal de `malus-de-ui`, como sus menús ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 4).

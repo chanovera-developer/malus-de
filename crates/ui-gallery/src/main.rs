@@ -427,7 +427,7 @@ fn open_modal(from: &gtk4::Button, scrim: &Scrim) {
     body.set_margin_bottom(20);
     body.set_margin_start(28);
     body.set_margin_end(28);
-    body.append(&Label::builder().label("Modal con velo").css_classes(["title-3"]).build());
+    body.append(&Label::builder().label("Modal con velo · Esc cierra, Intro pulsa Listo").css_classes(["title-3"]).build());
     let done = button::soft("Listo");
     done.set_halign(Align::End);
     body.append(&done);
@@ -441,6 +441,8 @@ fn open_modal(from: &gtk4::Button, scrim: &Scrim) {
             }
         });
     }
+    // Esc cierra; Intro pulsa «Listo».
+    malus_de_ui::modal::keys(&dialog, Some(&done));
     scrim.present(&dialog);
 }
 

@@ -19,7 +19,7 @@ use super::widgets::{monogram, wifi_security_label};
 use super::worker::Command;
 use super::UiRc;
 use gtk4::prelude::*;
-use gtk4::{gdk, glib, Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Popover, Window};
+use gtk4::{glib, Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Popover, Window};
 use malus_de_common::i18n::{t, tf};
 use passwords_core::model::{Item, WifiSecurity};
 use passwords_core::wifi::share_payload;
@@ -375,20 +375,8 @@ fn show_qr(ui: &UiRc, ssid: &str, payload: &str) {
     // Las esquinas las pone el compositor, con el mismo radio squircle que la ventana padre.
     dialog.set_child(Some(&root));
 
-    let keys = gtk4::EventControllerKey::new();
-    {
-        let d = dialog.downgrade();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if matches!(key, gdk::Key::Escape | gdk::Key::Return | gdk::Key::KP_Enter) {
-                if let Some(d) = d.upgrade() {
-                    d.close();
-                }
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    dialog.add_controller(keys);
+    // Esc cierra; Intro pulsa «Listo».
+    malus_de_ui::modal::keys(&dialog, Some(&done));
     ui.present_modal(&dialog);
     done.grab_focus();
 }

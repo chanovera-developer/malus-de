@@ -94,22 +94,7 @@ pub fn show(parent: &gtk4::Window) {
     win.set_child(Some(&WindowHandle::builder().child(&content).build()));
 
     // Esc, Ctrl+W o Super+W cierran.
-    let keys = gtk4::EventControllerKey::new();
-    {
-        let w = win.downgrade();
-        keys.connect_key_pressed(move |_, key, _, mods| {
-            let close_combo = mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SUPER_MASK)
-                && matches!(key, gdk::Key::w | gdk::Key::W);
-            if key == gdk::Key::Escape || close_combo {
-                if let Some(w) = w.upgrade() {
-                    w.close();
-                }
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-    }
-    win.add_controller(keys);
+    malus_de_ui::modal::keys(&win, None);
     win.connect_close_request(|_| {
         OPEN.with(|c| *c.borrow_mut() = None);
         glib::Propagation::Proceed
