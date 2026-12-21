@@ -4,6 +4,42 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: prueba de bordes y capturas de la galería
+
+Dos herramientas para migrar Ajustes y Branches sin cambios visuales por sorpresa ([ADR 0022](decisiones/0022-framework-ui-malus.md)).
+
+### Cambios Clave
+- **Prueba de bordes:** ninguna hoja del crate puede tener un `border-radius` mayor que 0, salvo las cápsulas (desde 99 px). Ahora mira las siete hojas, también `sidebar_window.css` y las que van en el código (semáforo y filas de la barra lateral).
+- **Barra lateral en squircle:** la prueba encontró el `border-radius: 9px` circular de sus filas.
+  - `sidebar_window::nav_button` dibuja el fondo en squircle con radio de botón y los colores de antes: la fila elegida en acento al 16 % (22 % con el ratón encima) con filo al 28 %, y las demás al 5,5 % con el ratón encima.
+  - La fila trae su hoja completa a `USER + 4` (texto, elegida, icono y desactivada), así que no depende de la de la app. La copia de Ajustes se borra.
+- **Galería:**
+  - `malus-de-ui-gallery --screenshot <carpeta>` guarda la galería entera, también lo que queda fuera del desplazamiento, en `claro.png` y `oscuro.png`, y sale.
+  - Conmutador de modo oscuro (`gtk-interface-color-scheme` en GTK 4.20) y las filas de la barra lateral.
+  - La página pinta `@theme_bg_color`: el `window_bg_color` de Malus es transparente, porque el cristal lo pone el compositor, y sin él las capturas salían vacías.
+- **Comprobado** en las capturas de la galería, en claro y en oscuro. Falta verlo en Ajustes con el tema de Malus.
+
+---
+
+## [2026-12-20] — Iconos propios y la Terminal de Malus por defecto
+
+Ajustes, Portapapeles y Terminal tienen icono propio, y la Terminal de Malus sustituye a Ptyxis en el Dock, en Canopy y en el instalador.
+
+### Cambios Clave
+- **Iconos:** `dev.malus.Settings` y `dev.malus.Clipboard` nuevos, y el de la Terminal rehecho.
+  - Los `.desktop` y las ventanas los usan (`set_default_icon_name`), y también los avisos de comando terminado de la Terminal.
+  - `install-session.sh` los copia a `hicolor`.
+  - El Dock y Canopy cargan del archivo los iconos `dev.malus.*`, antes que los del tema. Canopy prueba todos los candidatos si uno falla y vacía su caché de iconos al recargar.
+- **Terminal por defecto:**
+  - El Dock ancla `malus-de-terminal` en lugar de `ptyxis -s`.
+  - Las dos «Terminal» ya no se confunden: anclar y desanclar distinguen por comando, y la de Malus solo empareja con sus propios identificadores.
+  - Canopy muestra las dos apps aunque se llamen igual, con la de Malus primero.
+  - El compositor da su icono a las ventanas de las apps de Malus (`guess_icon_name`).
+- **Ptyxis fuera** de las dependencias de `automate-install.sh` y de la documentación de instalación.
+- **Compositor:** los menús de la barra superior ya no muestran barra de desplazamiento. Caían 1 px dentro de la barra, y ese píxel se recortaba de su alto.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: el selector emergente (`Select`)
 
 El selector emergente de macOS (pop-up button) llega a `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 3). La Terminal es la primera en usarlo.
