@@ -405,7 +405,24 @@ pub fn load_custom_accent_hex() -> String {
     format_rgb_hex(load_custom_accent_color())
 }
 
+/// Acento impuesto en este proceso, por encima de `appearance-settings.toml` (la galería de
+/// `malus-de-ui` lo usa para previsualizar acentos sin tocar la configuración del sistema).
+static ACCENT_OVERRIDE: Mutex<Option<(f64, f64, f64)>> = Mutex::new(None);
+
+/// Impone (`Some`) o retira (`None`) el acento de este proceso; no escribe nada en disco.
+pub fn set_accent_override(rgb: Option<(f64, f64, f64)>) {
+    *ACCENT_OVERRIDE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = rgb;
+}
+
 pub fn load_accent_color() -> (f64, f64, f64) {
+    if let Some(rgb) = *ACCENT_OVERRIDE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        return rgb;
+    }
     let settings = load_cached_appearance_settings();
     if settings.accent_color_idx == CUSTOM_ACCENT_COLOR_IDX {
         settings.custom_accent_rgb
@@ -5759,6 +5776,10 @@ impl Default for DisplaysConfig {
     }
 }
 
+/// Radio de ventana impuesto en este proceso, por encima de `monitors.toml` (ver
+/// [`DisplaysConfig::set_window_corner_radius_override`]).
+static WINDOW_CORNER_RADIUS_OVERRIDE: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
+
 static WINDOW_CORNER_RADIUS_CACHE: std::sync::OnceLock<
     std::sync::Mutex<(std::time::Instant, f64)>,
 > = std::sync::OnceLock::new();
@@ -5774,6 +5795,13 @@ impl DisplaysConfig {
     pub fn current_window_corner_radius() -> f64 {
         use std::sync::Mutex;
         use std::time::{Duration, Instant};
+
+        if let Some(radius) = *WINDOW_CORNER_RADIUS_OVERRIDE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            return radius;
+        }
 
         let ttl = Duration::from_millis(150);
         if let Some(mutex) = WINDOW_CORNER_RADIUS_CACHE.get() {
@@ -5793,6 +5821,15 @@ impl DisplaysConfig {
             *guard = (now, radius);
         }
         radius
+    }
+
+    /// Impone (`Some`) o retira (`None`) el radio de ventana de este proceso, sin escribir en
+    /// disco: la galería de `malus-de-ui` lo usa para previsualizar radios.
+    pub fn set_window_corner_radius_override(radius: Option<f64>) {
+        *WINDOW_CORNER_RADIUS_OVERRIDE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = radius
+            .map(|r| r.clamp(Self::MIN_WINDOW_CORNER_RADIUS, Self::MAX_WINDOW_CORNER_RADIUS));
     }
 
     /// Actualiza inmediatamente el radio squircle en caché (usado al guardar desde Ajustes).

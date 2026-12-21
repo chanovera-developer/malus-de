@@ -210,12 +210,17 @@ Un único sitio para lo que hoy está repartido entre constantes y CSS:
 - [x] Prueba de las hojas CSS: ningún `border-radius` mayor que 0 salvo en las cápsulas (de 99 px en adelante). Cubre todas las hojas del crate, también `sidebar_window.css` y las que van dentro del código (semáforo y filas de la barra lateral).
   - Encontró el `border-radius: 9px` circular de las filas de la barra lateral. `sidebar_window::nav_button` dibuja ahora su fondo squircle (radio de botón): la elegida en acento al 16 % (22 % con el ratón encima) con filo al 28 %, y las demás al 5,5 % con el ratón encima, como antes. La fila trae su hoja completa a `USER + 4` (texto, elegida, icono y desactivada), así que no depende de la de la app; la copia de Ajustes se borra.
 
-### Galería ⬜
-- [x] `--screenshot <carpeta>`: guarda la galería entera, también lo que queda fuera del desplazamiento, en `claro.png` y `oscuro.png`, y sale. La página pinta `@theme_bg_color` opaco, porque el `window_bg_color` de Malus es transparente (el cristal lo pone el compositor).
+### Galería ✅
+- [x] `--screenshot <carpeta>`: guarda cada página entera, también lo que queda fuera del desplazamiento, en `<página>-claro.png` y `<página>-oscuro.png`, y al final la ventana entera en `ventana.png`, y sale. La página pinta `@theme_bg_color` opaco, porque el `window_bg_color` de Malus es transparente (el cristal lo pone el compositor).
 - [x] Conmutador de modo claro u oscuro (`gtk-interface-color-scheme` en GTK 4.20, `prefer-dark` antes).
 - [x] Las filas de la barra lateral: normal, elegida y desactivada.
 - [x] Inicia libadwaita, como las apps: sin él, colores del tema como `window_fg_color` no son los de las apps (la cápsula salía con el texto casi blanco en claro). El modo oscuro pasa por `adw::StyleManager`.
 - [x] Los `MenuButton` de muestra llevan popover: sin él, GTK los desactiva y salen atenuados.
-- [ ] Conmutadores de acento, tamaño de barra lateral y radio de ventana.
-- [ ] Una página por grupo de componentes, con una captura por página.
-- [ ] Prueba de rendimiento con mil filas.
+- [x] Vista previa de acento, tamaño de barra lateral y radio de ventana, arriba en la galería. Solo en el proceso de la galería: no escribe la configuración del sistema.
+  - `malus-de-common` gana `config::set_accent_override` y `DisplaysConfig::set_window_corner_radius_override`. Se imponen por encima de lo leído de disco, y con `None` se vuelve a ello. Ninguna app los usa.
+  - También gana `sidebar_style::install_sidebar_size_css`, que instala la hoja del tamaño de la barra lateral sin vigilar el archivo. El tamaño se aplica con `apply_sidebar_size_index`, que ya existía.
+  - La galería carga el acento de Ajustes en `@accent_bg_color`, como las apps, y al cambiarlo llama a `paint::accent_changed`. Al cambiar el acento o el radio vuelve a pintar todo lo dibujado con Cairo. Las muestras «Acento» y «Ventana» leen el valor al pintar.
+- [x] Una página por grupo, elegida desde una barra lateral hecha con `sidebar_window::nav_button`. Las páginas son Botones, Campos, Listas (con la barra lateral y las tarjetas de Ajustes), Valores comunes, Globos y Rendimiento.
+- [x] Prueba de rendimiento con mil filas: lista del crate (`list::append`) con título, detalle y botón de copiar por fila, como en Contraseñas o el portapapeles. Se crea al abrir la página o con «Crear 1000 filas». «Desplazar de arriba abajo» la recorre en 2 s, contando fotogramas y el peor intervalo. Los resultados salen en la página y en la salida.
+  - Medido en release, a 60 Hz: crear las filas cuesta 94 ms y el primer fotograma llega a unos 355 ms. El desplazamiento va a 58 fotogramas por segundo, con un peor intervalo de 37 a 48 ms.
+  - El desplazamiento va bien, pero mostrar la lista la primera vez cuesta un tercio de segundo, porque `GtkListBox` crea y mide todas las filas. Una lista que pueda llegar a cientos de filas debería pasar a `GtkListView`, que solo crea las visibles, antes que dibujar la fila en un solo `DrawingArea`.

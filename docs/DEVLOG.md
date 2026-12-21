@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: galería por páginas, vista previa y rendimiento
+
+Con esto queda completa la galería del [ADR 0022](decisiones/0022-framework-ui-malus.md).
+
+### Cambios Clave
+- **Páginas:** la galería pasa de una sola página larga a seis: Botones, Campos, Listas, Valores comunes, Globos y Rendimiento. Se eligen en una barra lateral hecha con las filas del crate. `--screenshot` guarda cada página en claro y en oscuro, y la ventana entera al final.
+- **Vista previa:** arriba se pueden cambiar el acento, el tamaño de la barra lateral y el radio de ventana. Los cambios solo valen dentro de la galería y no se guardan en la configuración del sistema.
+  - Para eso, `malus-de-common` gana `config::set_accent_override`, `DisplaysConfig::set_window_corner_radius_override` y `sidebar_style::install_sidebar_size_css`.
+- **Rendimiento:** una lista del crate con 1000 filas (título, detalle y botón de copiar). Mide cuánto tarda en crearse, cuánto tarda el primer fotograma y la fluidez al desplazarla.
+  - Medido en release: 94 ms en crearla, unos 355 ms hasta el primer fotograma, y desplazamiento a 58 fotogramas por segundo, con un peor salto de 37 a 48 ms.
+  - Conclusión: las listas que pueden crecer mucho, como el portapapeles o Contraseñas, deberían usar `GtkListView`.
+- **Comprobado:** en capturas de las seis páginas en claro y en oscuro. Además, con un ajuste temporal ya quitado, se aplicaron Rojo, radio 8 y barra lateral grande; el acento, el radio y el tamaño de las filas cambiaron. Compila sin avisos en todo el espacio de trabajo, y pasan las pruebas del crate y de `malus-de-common`.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: el aviso al pie
 
 El último componente del [ADR 0022](decisiones/0022-framework-ui-malus.md) que faltaba en el crate.

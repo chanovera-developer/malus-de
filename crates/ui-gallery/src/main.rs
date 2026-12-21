@@ -1,8 +1,10 @@
 //! Galería de `malus-de-ui` (ADR 0022): cada componente en todos sus estados, en claro y
-//! oscuro, para revisarlos de un vistazo: valores comunes y controles.
+//! oscuro, una página por grupo. Arriba, una vista previa del acento, el tamaño de la barra
+//! lateral y el radio de ventana, solo en este proceso: no toca la configuración del sistema.
 //!
-//! `malus-de-ui-gallery --screenshot <carpeta>` guarda la galería entera en `claro.png` y
-//! `oscuro.png` dentro de `<carpeta>` y sale: sirve para comparar antes y después de migrar.
+//! `malus-de-ui-gallery --screenshot <carpeta>` guarda cada página en `<página>-claro.png` y
+//! `<página>-oscuro.png` dentro de `<carpeta>` y sale: sirve para comparar antes y después de
+//! migrar. La página «Rendimiento» escribe además sus tiempos en la salida.
 
 use gtk4::prelude::*;
 use std::cell::RefCell;
@@ -14,6 +16,7 @@ use malus_de_ui::modal::Scrim;
 use malus_de_ui::shape::{self, Arrow, Side};
 use malus_de_ui::{button, field, list, popover};
 use malus_de_ui::tokens::{self, alpha, color, radius, text, Rgba};
+use malus_de_common::{config, sidebar_style};
 
 const APP_ID: &str = "dev.malus.UiGallery";
 
@@ -45,9 +48,9 @@ fn main() -> glib::ExitCode {
         }
     });
     app.connect_activate(move |app| {
-        let (window, page) = build(app);
+        let (window, stack, pages) = build(app);
         if let Some(dir) = shots.clone() {
-            screenshots(window, page, dir);
+            screenshots(window, stack, pages, dir);
         }
     });
     app.run_with_args(&args)
@@ -64,36 +67,62 @@ fn is_dark() -> bool {
     libadwaita::StyleManager::default().is_dark()
 }
 
-/// Captura `page` entera (también lo que queda fuera del desplazamiento) en claro y en oscuro,
-/// con el fondo de la ventana, y cierra la galería.
-fn screenshots(window: ApplicationWindow, page: gtk4::Box, dir: PathBuf) {
+/// Una página de la galería: nombre del archivo de captura, título, icono y contenido.
+struct Page {
+    slug: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    body: gtk4::Box,
+}
+
+/// Captura cada página entera (también lo que queda fuera del desplazamiento) en claro y en
+/// oscuro, con el fondo de la ventana, y cierra la galería.
+fn screenshots(window: ApplicationWindow, stack: gtk4::Stack, pages: Rc<Vec<Page>>, dir: PathBuf) {
     if let Err(e) = std::fs::create_dir_all(&dir) {
         eprintln!("no se pudo crear {}: {e}", dir.display());
         window.close();
         return;
     }
-    let modes = Rc::new(RefCell::new(vec![(false, "claro.png"), (true, "oscuro.png")]));
-    // Tiempo para que el cambio de tema y los `DrawingArea` se asienten antes de cada captura.
-    fn next(window: ApplicationWindow, page: gtk4::Box, dir: PathBuf, modes: Rc<RefCell<Vec<(bool, &'static str)>>>) {
-        let Some((dark, name)) = modes.borrow_mut().first().copied() else {
-            window.close();
+    let mut shots = Vec::new();
+    for i in 0..pages.len() {
+        for dark in [false, true] {
+            shots.push((i, dark));
+        }
+    }
+    // Tiempo para que el cambio de página y de tema y los `DrawingArea` se asienten antes de
+    // cada captura.
+    fn next(window: ApplicationWindow, stack: gtk4::Stack, pages: Rc<Vec<Page>>, dir: PathBuf, mut shots: std::vec::IntoIter<(usize, bool)>) {
+        let Some((i, dark)) = shots.next() else {
+            // Al final, la ventana entera (barra lateral y vista previa) en la primera página.
+            stack.set_visible_child_name(pages[0].slug);
+            set_dark(false);
+            glib::timeout_add_local_once(Duration::from_millis(600), move || {
+                let path = dir.join("ventana.png");
+                match window.child().ok_or("ventana vacía").and_then(|c| capture(&c, &path).map_err(|_| "no se pudo capturar")) {
+                    Ok(()) => println!("{}", path.display()),
+                    Err(e) => eprintln!("{}: {e}", path.display()),
+                }
+                window.close();
+            });
             return;
         };
-        modes.borrow_mut().remove(0);
+        let page = &pages[i];
+        stack.set_visible_child_name(page.slug);
         set_dark(dark);
         glib::timeout_add_local_once(Duration::from_millis(600), move || {
-            let path = dir.join(name);
-            match capture(&page, &path) {
+            let page = &pages[i];
+            let path = dir.join(format!("{}-{}.png", page.slug, if dark { "oscuro" } else { "claro" }));
+            match capture(&page.body, &path) {
                 Ok(()) => println!("{}", path.display()),
                 Err(e) => eprintln!("{}: {e}", path.display()),
             }
-            next(window, page, dir, modes);
+            next(window, stack, pages, dir, shots);
         });
     }
-    next(window, page, dir, modes);
+    next(window, stack, pages, dir, shots.into_iter());
 }
 
-fn capture(widget: &gtk4::Box, path: &std::path::Path) -> Result<(), String> {
+fn capture(widget: &impl IsA<gtk4::Widget>, path: &std::path::Path) -> Result<(), String> {
     let (w, h) = (widget.width(), widget.height());
     if w <= 0 || h <= 0 {
         return Err("la galería no tiene tamaño todavía".into());
@@ -106,59 +135,332 @@ fn capture(widget: &gtk4::Box, path: &std::path::Path) -> Result<(), String> {
     renderer.render_texture(node, Some(&bounds)).save_to_png(path).map_err(|e| e.to_string())
 }
 
-fn build(app: &Application) -> (ApplicationWindow, gtk4::Box) {
-    let page = gtk4::Box::new(Orientation::Vertical, 22);
-    // La página pinta un fondo opaco para que las capturas lo lleven (el `window_bg_color` de
-    // Malus es transparente: el cristal lo pone el compositor).
-    page.add_css_class("gallery-page");
+fn build(app: &Application) -> (ApplicationWindow, gtk4::Stack, Rc<Vec<Page>>) {
+    // Las páginas pintan un fondo opaco para que las capturas lo lleven (el `window_bg_color`
+    // de Malus es transparente: el cristal lo pone el compositor).
+    let display = gtk4::gdk::Display::default().expect("sin pantalla");
     let provider = gtk4::CssProvider::new();
-    provider.load_from_string("box.gallery-page { background-color: @theme_bg_color; }");
-    gtk4::style_context_add_provider_for_display(&page.display(), &provider, gtk4::STYLE_PROVIDER_PRIORITY_USER + 20);
-    page.set_margin_top(28);
-    page.set_margin_bottom(28);
-    page.set_margin_start(28);
-    page.set_margin_end(28);
-
-    // Conmutador de modo claro u oscuro.
-    let dark = malus_de_ui::switch::MacSwitch::new(is_dark());
-    dark.connect_state_set(|_, on| {
-        set_dark(on);
-        glib::Propagation::Proceed
-    });
-    let mode = gtk4::Box::new(Orientation::Horizontal, 10);
-    mode.set_halign(Align::End);
-    mode.append(&Label::new(Some("Modo oscuro")));
-    mode.append(dark.widget());
-    page.append(&mode);
+    provider.load_from_string("box.gallery-page, box.gallery-chrome { background-color: @theme_bg_color; }");
+    gtk4::style_context_add_provider_for_display(&display, &provider, gtk4::STYLE_PROVIDER_PRIORITY_USER + 20);
+    // Como las apps de Malus: el acento de Ajustes en `@accent_bg_color` y el tamaño de la
+    // barra lateral; la vista previa de arriba los cambia sin escribir en disco.
+    let accent_css = gtk4::CssProvider::new();
+    accent_css.load_from_string(&config::accent_color_css_from_rgb(config::load_accent_color()));
+    gtk4::style_context_add_provider_for_display(&display, &accent_css, gtk4::STYLE_PROVIDER_PRIORITY_USER + 3);
+    sidebar_style::install_sidebar_size_css(&display);
+    sidebar_style::apply_sidebar_size_index(config::load_sidebar_icon_size_index());
 
     let scrim = Scrim::new();
     let toast = malus_de_ui::toast::Toast::new();
-    page.append(&section("Controles", controls(&scrim, &toast)));
+    let pages = Rc::new(vec![
+        Page { slug: "botones", title: "Botones", icon: "input-mouse-symbolic", body: buttons(&scrim, &toast) },
+        Page { slug: "campos", title: "Campos", icon: "document-edit-symbolic", body: fields() },
+        Page { slug: "listas", title: "Listas", icon: "view-list-symbolic", body: lists() },
+        Page { slug: "valores", title: "Valores comunes", icon: "preferences-color-symbolic", body: values() },
+        Page { slug: "globos", title: "Globos", icon: "dialog-information-symbolic", body: page_of(&[("Globos", bubbles().upcast())]) },
+        Page { slug: "rendimiento", title: "Rendimiento", icon: "utilities-system-monitor-symbolic", body: performance() },
+    ]);
 
-    let title = Label::new(Some("Valores comunes"));
-    title.set_halign(Align::Start);
-    title.set_markup(&format!("<span size='{}pt' weight='bold'>Valores comunes</span>", text::TITLE_LARGE * 0.75));
-    page.append(&title);
+    // Barra lateral con una fila por página, la de Ajustes.
+    let stack = gtk4::Stack::builder().transition_type(gtk4::StackTransitionType::Crossfade).vexpand(true).hexpand(true).build();
+    let nav = gtk4::Box::new(Orientation::Vertical, 0);
+    nav.add_css_class("gallery-chrome");
+    nav.set_width_request(malus_de_ui::sidebar_window::SIDEBAR_WIDTH);
+    nav.set_margin_top(12);
+    nav.set_margin_start(8);
+    nav.set_margin_end(8);
+    let buttons: Rc<RefCell<Vec<gtk4::Button>>> = Rc::default();
+    for page in pages.iter() {
+        let scroller = gtk4::ScrolledWindow::builder().child(&page.body).hscrollbar_policy(gtk4::PolicyType::Never).build();
+        stack.add_named(&scroller, Some(page.slug));
+        let b = malus_de_ui::sidebar_window::nav_button(page.icon, page.title);
+        let (stack, slug) = (stack.clone(), page.slug);
+        b.connect_clicked(move |_| stack.set_visible_child_name(slug));
+        buttons.borrow_mut().push(b.clone());
+        nav.append(&b);
+    }
+    // La fila elegida sigue a la página visible (también al cambiarla las capturas).
+    {
+        let (pages, buttons) = (pages.clone(), buttons.clone());
+        let mark = move |stack: &gtk4::Stack| {
+            let name = stack.visible_child_name();
+            for (page, b) in pages.iter().zip(buttons.borrow().iter()) {
+                if name.as_deref() == Some(page.slug) {
+                    b.add_css_class("sidebar-btn-active");
+                } else {
+                    b.remove_css_class("sidebar-btn-active");
+                }
+            }
+        };
+        mark(&stack);
+        stack.connect_visible_child_name_notify(mark);
+    }
 
-    page.append(&section("Radios squircle (n = 4.2)", radius_swatches()));
-    page.append(&section("Texto", text_scale()));
-    page.append(&section("Opacidades sobre el primer plano", alpha_swatches()));
-    page.append(&section("Colores", color_swatches()));
-    page.append(&section("Globos", bubbles()));
+    let content = gtk4::Box::new(Orientation::Vertical, 0);
+    content.append(&preview_bar(&accent_css));
+    content.append(&gtk4::Separator::new(Orientation::Horizontal));
+    content.append(&stack);
+    let root = gtk4::Box::new(Orientation::Horizontal, 0);
+    root.append(&nav);
+    root.append(&gtk4::Separator::new(Orientation::Vertical));
+    root.append(&content);
 
-    let scroller = gtk4::ScrolledWindow::builder().child(&page).hscrollbar_policy(gtk4::PolicyType::Never).build();
-    let overlay = gtk4::Overlay::builder().child(&scroller).build();
+    let overlay = gtk4::Overlay::builder().child(&root).build();
     overlay.add_overlay(toast.widget());
     overlay.add_overlay(scrim.widget());
     let window = ApplicationWindow::builder()
         .application(app)
         .title("Malus UI")
-        .default_width(820)
+        .default_width(1000)
         .default_height(860)
         .child(&overlay)
         .build();
     window.present();
-    (window, page)
+    (window, stack, pages)
+}
+
+/// Vista previa de los ajustes que cambian el aspecto: acento, tamaño de la barra lateral,
+/// radio de ventana y modo oscuro. Solo en este proceso: no escribe la configuración.
+fn preview_bar(accent_css: &gtk4::CssProvider) -> gtk4::Box {
+    let bar = gtk4::Box::new(Orientation::Horizontal, 18);
+    bar.add_css_class("gallery-chrome");
+    bar.set_margin_top(10);
+    bar.set_margin_bottom(10);
+    bar.set_margin_start(18);
+    bar.set_margin_end(18);
+
+    // Acento: los de Ajustes > Apariencia.
+    let accents = gtk4::Box::new(Orientation::Horizontal, 6);
+    accents.set_valign(Align::Center);
+    for (name, rgb) in config::ACCENT_COLORS {
+        let dot = button::dot(Some(Rgba::new(rgb.0, rgb.1, rgb.2, 1.0)), 16, Some(name));
+        let css = accent_css.clone();
+        dot.connect_clicked(move |b| {
+            config::set_accent_override(Some(rgb));
+            css.load_from_string(&config::accent_color_css_from_rgb(rgb));
+            malus_de_ui::paint::accent_changed();
+            if let Some(root) = b.root() {
+                redraw_all(root.upcast_ref());
+            }
+        });
+        accents.append(&dot);
+    }
+    bar.append(&labeled("Acento", &accents));
+
+    // Tamaño de la barra lateral.
+    let sizes = malus_de_ui::select::Select::new(&["Pequeño", "Mediano", "Grande"], config::load_sidebar_icon_size_index().min(2) as u32);
+    sizes.connect_changed(|i| sidebar_style::apply_sidebar_size_index(i as usize));
+    bar.append(&labeled("Barra lateral", sizes.widget()));
+
+    // Radio de ventana (0…48, como en Ajustes > Pantallas).
+    let radius_value = Label::new(Some(&format!("{:.0}", tokens::window_radius())));
+    radius_value.set_width_chars(2);
+    let radius_range = malus_de_ui::range::new(0.0, 48.0, 1.0);
+    radius_range.set_value(tokens::window_radius());
+    radius_range.set_width_request(140);
+    {
+        let value = radius_value.clone();
+        radius_range.connect_value_changed(move |r| {
+            let v = r.value().round();
+            config::DisplaysConfig::set_window_corner_radius_override(Some(v));
+            value.set_text(&format!("{v:.0}"));
+            if let Some(root) = r.root() {
+                redraw_all(root.upcast_ref());
+            }
+        });
+    }
+    let radius_box = gtk4::Box::new(Orientation::Horizontal, 6);
+    radius_box.append(&radius_range);
+    radius_box.append(&radius_value);
+    bar.append(&labeled("Radio de ventana", &radius_box));
+
+    // Modo claro u oscuro.
+    let spacer = gtk4::Box::new(Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    bar.append(&spacer);
+    let dark = malus_de_ui::switch::MacSwitch::new(is_dark());
+    dark.connect_state_set(|_, on| {
+        set_dark(on);
+        glib::Propagation::Proceed
+    });
+    bar.append(&labeled("Modo oscuro", dark.widget()));
+    bar
+}
+
+/// `widget` con su rótulo delante.
+fn labeled(text: &str, widget: &impl IsA<gtk4::Widget>) -> gtk4::Box {
+    let b = gtk4::Box::new(Orientation::Horizontal, 8);
+    let label = Label::new(Some(text));
+    label.add_css_class("dim-label");
+    b.append(&label);
+    widget.as_ref().set_valign(Align::Center);
+    b.append(widget);
+    b
+}
+
+/// Vuelve a pintar `widget` y todo lo que lleva dentro: lo que se dibuja con Cairo lee el
+/// acento y el radio al pintar.
+fn redraw_all(widget: &gtk4::Widget) {
+    widget.queue_draw();
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        redraw_all(&c);
+        child = c.next_sibling();
+    }
+}
+
+/// Página con márgenes y una sección por cada `(título, contenido)`.
+/// Los márgenes van en una caja interior: así entran en la captura.
+fn page_of(sections: &[(&str, gtk4::Widget)]) -> gtk4::Box {
+    let page = gtk4::Box::new(Orientation::Vertical, 0);
+    page.add_css_class("gallery-page");
+    let inner = gtk4::Box::new(Orientation::Vertical, 22);
+    inner.set_margin_top(24);
+    inner.set_margin_bottom(28);
+    inner.set_margin_start(28);
+    inner.set_margin_end(28);
+    for (name, content) in sections {
+        inner.append(&section(name, content.clone()));
+    }
+    page.append(&inner);
+    page
+}
+
+fn values() -> gtk4::Box {
+    page_of(&[
+        ("Radios squircle (n = 4.2)", radius_swatches().upcast()),
+        ("Texto", text_scale().upcast()),
+        ("Opacidades sobre el primer plano", alpha_swatches().upcast()),
+        ("Colores", color_swatches().upcast()),
+    ])
+}
+
+/// Número de filas de la prueba de rendimiento.
+const PERF_ROWS: usize = 1000;
+
+/// Prueba de rendimiento: una lista del crate con mil filas (título, detalle y botón de
+/// copiar, como en Contraseñas o el portapapeles). Mide cuánto cuesta crearla y su primer
+/// fotograma, y el ritmo al desplazarla de arriba abajo.
+fn performance() -> gtk4::Box {
+    let listbox = gtk4::ListBox::builder().selection_mode(gtk4::SelectionMode::Single).build();
+    list::style(&listbox);
+    let scroller = gtk4::ScrolledWindow::builder()
+        .child(&listbox)
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .height_request(420)
+        .build();
+    let card = malus_de_ui::surface::card(&scroller, radius::CARD, alpha::CARD, alpha::CARD_BORDER);
+    let result = Label::builder().label("Sin medir todavía.").xalign(0.0).wrap(true).build();
+    let rebuild = button::soft(&format!("Crear {PERF_ROWS} filas"));
+    let scroll = button::soft("Desplazar de arriba abajo");
+    let actions = row(&[rebuild.upcast_ref(), scroll.upcast_ref()]);
+
+    let fill = {
+        let (listbox, result) = (listbox.clone(), result.clone());
+        move || {
+            while let Some(child) = listbox.first_child() {
+                listbox.remove(&child);
+            }
+            let started = std::time::Instant::now();
+            for i in 0..PERF_ROWS {
+                let content = gtk4::Box::new(Orientation::Horizontal, 10);
+                content.set_margin_start(10);
+                content.set_margin_end(6);
+                content.set_margin_top(6);
+                content.set_margin_bottom(6);
+                let texts = gtk4::Box::new(Orientation::Vertical, 2);
+                texts.set_hexpand(true);
+                texts.append(&Label::builder().label(format!("sitio-{i:04}.example")).xalign(0.0).build());
+                texts.append(&Label::builder().label(format!("usuario{i}")).xalign(0.0).css_classes(["dim-label"]).build());
+                content.append(&texts);
+                content.append(&button::icon("edit-copy-symbolic", "Copiar"));
+                list::append(&listbox, &content);
+            }
+            let built = started.elapsed();
+            // El primer fotograma tras crearla: lo que espera quien abre la lista.
+            let Some(clock) = listbox.frame_clock() else {
+                result.set_text(&format!("{PERF_ROWS} filas: crear {:.0} ms.", built.as_secs_f64() * 1e3));
+                return;
+            };
+            let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+            let (result, h) = (result.clone(), handler.clone());
+            let id = clock.connect_after_paint(move |clock| {
+                let text = format!(
+                    "{PERF_ROWS} filas: crear {:.0} ms · primer fotograma {:.0} ms.",
+                    built.as_secs_f64() * 1e3,
+                    started.elapsed().as_secs_f64() * 1e3
+                );
+                println!("rendimiento: {text}");
+                result.set_text(&text);
+                if let Some(id) = h.borrow_mut().take() {
+                    clock.disconnect(id);
+                }
+            });
+            *handler.borrow_mut() = Some(id);
+            listbox.queue_draw();
+        }
+    };
+    let fill = Rc::new(fill);
+    {
+        let fill = fill.clone();
+        rebuild.connect_clicked(move |_| fill());
+    }
+    // Se crea al abrir la página la primera vez.
+    {
+        let fill = fill.clone();
+        let done = std::cell::Cell::new(false);
+        listbox.connect_map(move |_| {
+            if !done.replace(true) {
+                fill();
+            }
+        });
+    }
+    // Desplazamiento: unos 2 s de arriba abajo, un paso por fotograma; cuenta los fotogramas
+    // y el peor intervalo entre dos.
+    {
+        let (scroller, result) = (scroller.clone(), result.clone());
+        scroll.connect_clicked(move |_| {
+            let adj = scroller.vadjustment();
+            adj.set_value(0.0);
+            let end = adj.upper() - adj.page_size();
+            if end <= 0.0 {
+                return;
+            }
+            let state = Rc::new(RefCell::new((None::<i64>, 0u32, 0i64, 0i64)));
+            let result = result.clone();
+            scroller.add_tick_callback(move |_, clock| {
+                let now = clock.frame_time();
+                let mut s = state.borrow_mut();
+                let (first, frames, last, worst) = &mut *s;
+                let start = *first.get_or_insert(now);
+                if *frames > 0 {
+                    *worst = (*worst).max(now - *last);
+                }
+                *last = now;
+                *frames += 1;
+                let t = ((now - start) as f64 / 2_000_000.0).min(1.0);
+                adj.set_value(end * t);
+                if t < 1.0 {
+                    return glib::ControlFlow::Continue;
+                }
+                let secs = (now - start) as f64 / 1e6;
+                let text = format!(
+                    "Desplazamiento: {frames} fotogramas en {secs:.2} s ({:.0} por segundo) · peor intervalo {:.1} ms.",
+                    *frames as f64 / secs.max(1e-6),
+                    *worst as f64 / 1e3
+                );
+                println!("rendimiento: {text}");
+                result.set_text(&text);
+                glib::ControlFlow::Break
+            });
+        });
+    }
+
+    let body = gtk4::Box::new(Orientation::Vertical, 12);
+    body.append(&actions);
+    body.append(&result);
+    body.append(&card);
+    page_of(&[(&format!("Lista de {PERF_ROWS} filas"), body.upcast())])
 }
 
 fn row(children: &[&gtk4::Widget]) -> gtk4::Box {
@@ -169,7 +471,7 @@ fn row(children: &[&gtk4::Widget]) -> gtk4::Box {
     b
 }
 
-fn controls(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
+fn buttons(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
     let col = gtk4::Box::new(Orientation::Vertical, 16);
 
     // Botones: suave, de icono y de menú con filas.
@@ -289,34 +591,11 @@ fn controls(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
         reload.upcast_ref(),
     ]));
 
-    // Filas de la barra lateral (las de Ajustes): normal, elegida y desactivada. El fondo
-    // squircle aparece también con el ratón encima.
-    let nav = gtk4::Box::new(Orientation::Vertical, 0);
-    nav.set_width_request(malus_de_ui::sidebar_window::SIDEBAR_WIDTH);
-    nav.set_halign(Align::Start);
-    use malus_de_ui::sidebar_window::nav_button;
-    let nav_wifi = nav_button("network-wireless-symbolic", "Wi-Fi");
-    let nav_bt = nav_button("bluetooth-symbolic", "Bluetooth");
-    nav_bt.add_css_class("sidebar-btn-active");
-    let nav_off = nav_button("network-vpn-symbolic", "VPN");
-    nav_off.set_sensitive(false);
-    for b in [&nav_wifi, &nav_bt, &nav_off] {
-        nav.append(b);
-    }
-    col.append(&nav);
+    page_of(&[("Botones, interruptores e insignias", col.upcast())])
+}
 
-    // Tarjeta de sección de Ajustes (con «Teñir el panel de contenido», se tiñe de acento).
-    let card_body = gtk4::Box::new(Orientation::Horizontal, 12);
-    card_body.set_margin_start(12);
-    card_body.set_margin_end(12);
-    card_body.set_margin_top(10);
-    card_body.set_margin_bottom(10);
-    card_body.append(&badge::blue(26, "network-wireless-symbolic", 15, 7.5));
-    card_body.append(&Label::builder().label("Wi-Fi").xalign(0.0).hexpand(true).valign(Align::Center).build());
-    card_body.append(malus_de_ui::switch::MacSwitch::new(true).widget());
-    let card = surface::section_card(&card_body, 19.0);
-    col.append(&card);
-
+fn fields() -> gtk4::Box {
+    let col = gtk4::Box::new(Orientation::Vertical, 16);
     // Selectores: normal, con separador, opción oculta y acción al final, con un punto delante
     // del valor, y desactivado.
     use malus_de_ui::select::{Select, SelectAction};
@@ -374,6 +653,41 @@ fn controls(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
     let glass = malus_de_ui::glass::input_shell(&glass_search, 30, None);
     col.append(&row(&[field::wrap(&entry, Some(radius::FIELD)).upcast_ref(), field::wrap(&search, None).upcast_ref(), glass.upcast_ref()]));
 
+    page_of(&[("Selectores, rangos y campos", col.upcast())])
+}
+
+fn lists() -> gtk4::Box {
+    let col = gtk4::Box::new(Orientation::Vertical, 16);
+    use malus_de_ui::badge;
+    use malus_de_ui::surface;
+    // Filas de la barra lateral (las de Ajustes): normal, elegida y desactivada. El fondo
+    // squircle aparece también con el ratón encima.
+    let nav = gtk4::Box::new(Orientation::Vertical, 0);
+    nav.set_width_request(malus_de_ui::sidebar_window::SIDEBAR_WIDTH);
+    nav.set_halign(Align::Start);
+    use malus_de_ui::sidebar_window::nav_button;
+    let nav_wifi = nav_button("network-wireless-symbolic", "Wi-Fi");
+    let nav_bt = nav_button("bluetooth-symbolic", "Bluetooth");
+    nav_bt.add_css_class("sidebar-btn-active");
+    let nav_off = nav_button("network-vpn-symbolic", "VPN");
+    nav_off.set_sensitive(false);
+    for b in [&nav_wifi, &nav_bt, &nav_off] {
+        nav.append(b);
+    }
+    col.append(&nav);
+
+    // Tarjeta de sección de Ajustes (con «Teñir el panel de contenido», se tiñe de acento).
+    let card_body = gtk4::Box::new(Orientation::Horizontal, 12);
+    card_body.set_margin_start(12);
+    card_body.set_margin_end(12);
+    card_body.set_margin_top(10);
+    card_body.set_margin_bottom(10);
+    card_body.append(&badge::blue(26, "network-wireless-symbolic", 15, 7.5));
+    card_body.append(&Label::builder().label("Wi-Fi").xalign(0.0).hexpand(true).valign(Align::Center).build());
+    card_body.append(malus_de_ui::switch::MacSwitch::new(true).widget());
+    let card = surface::section_card(&card_body, 19.0);
+    col.append(&card);
+
     // Lista con selección y lista agrupada.
     let lists = gtk4::Box::new(Orientation::Horizontal, 20);
     lists.set_homogeneous(true);
@@ -422,7 +736,7 @@ fn controls(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
     let (hidden, _) = list::value_row("Oculta", "no se ve");
     hidden.set_visible(false);
     col.append(&list::section(19.0, &[auto, limited, ip, router, mask, hidden]));
-    col
+    page_of(&[("Barra lateral, listas y tarjetas", col.upcast())])
 }
 
 /// Modal de ejemplo: el velo oscurece la galería mientras está abierto. Sin radio propio: lo
@@ -497,20 +811,25 @@ fn flow() -> gtk4::FlowBox {
 
 fn radius_swatches() -> gtk4::FlowBox {
     let f = flow();
-    let window = tokens::window_radius();
+    // `None`: el de la ventana, leído al pintar (la vista previa lo cambia).
     let items = [
-        ("Campo", radius::FIELD),
-        ("Botón", radius::BUTTON),
-        ("Fila", radius::ROW),
-        ("Tarjeta", radius::CARD),
-        ("Menú", radius::POPOVER),
-        ("Panel", radius::PANEL),
-        ("Mosaico", radius::TILE),
-        ("Ventana", window),
+        ("Campo", Some(radius::FIELD)),
+        ("Botón", Some(radius::BUTTON)),
+        ("Fila", Some(radius::ROW)),
+        ("Tarjeta", Some(radius::CARD)),
+        ("Menú", Some(radius::POPOVER)),
+        ("Panel", Some(radius::PANEL)),
+        ("Mosaico", Some(radius::TILE)),
+        ("Ventana", None),
     ];
     for (name, r) in items {
+        let caption = match r {
+            Some(r) => format!("{name} · {r:.0}"),
+            None => name.to_string(),
+        };
         f.insert(
-            &swatch(&format!("{name} · {r:.0}"), 88, 88, move |cr, w, h, fg| {
+            &swatch(&caption, 88, 88, move |cr, w, h, fg| {
+                let r = r.unwrap_or_else(tokens::window_radius);
                 shape::squircle(cr, 1.0, 1.0, w - 2.0, h - 2.0, r);
                 shape::fill(cr, fg.with_alpha(alpha::CARD * 2.0));
                 shape::hairline(cr, 1.0, 1.0, w - 2.0, h - 2.0, r, fg.with_alpha(alpha::SURFACE_BORDER));
@@ -577,20 +896,21 @@ fn alpha_swatches() -> gtk4::FlowBox {
 fn color_swatches() -> gtk4::FlowBox {
     let f = flow();
     let items = [
-        ("Acento", tokens::accent()),
-        ("Rojo", color::RED),
-        ("Naranja", color::ORANGE),
-        ("Amarillo", color::YELLOW),
-        ("Verde", color::GREEN),
-        ("Turquesa", color::TEAL),
-        ("Azul", color::BLUE),
-        ("Tinta", color::INK),
+        ("Acento", None),
+        ("Rojo", Some(color::RED)),
+        ("Naranja", Some(color::ORANGE)),
+        ("Amarillo", Some(color::YELLOW)),
+        ("Verde", Some(color::GREEN)),
+        ("Turquesa", Some(color::TEAL)),
+        ("Azul", Some(color::BLUE)),
+        ("Tinta", Some(color::INK)),
     ];
+    // `None`: el acento, leído al pintar (la vista previa lo cambia).
     for (name, c) in items {
         f.insert(
             &swatch(name, 64, 64, move |cr, w, h, _| {
                 shape::squircle(cr, 0.0, 0.0, w, h, radius::CARD);
-                shape::fill(cr, c);
+                shape::fill(cr, c.unwrap_or_else(tokens::accent));
             }),
             -1,
         );

@@ -48,15 +48,7 @@ pub fn apply_window_buttons_layout_now() {
 pub fn install_sidebar_size_sync(display: &Display) {
     let already_installed = SIDEBAR_CSS_PROVIDER.with(|c| c.borrow().is_some());
     if !already_installed {
-        let provider = CssProvider::new();
-        gtk4::style_context_add_provider_for_display(
-            display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_USER + 3,
-        );
-        SIDEBAR_CSS_PROVIDER.with(|c| {
-            *c.borrow_mut() = Some(provider);
-        });
+        install_sidebar_size_css(display);
 
         let cfg_file = gio::File::for_path(appearance_settings_path());
         if let Ok(monitor) =
@@ -86,6 +78,24 @@ pub fn install_sidebar_size_sync(display: &Display) {
     }
     apply_sidebar_size_now();
     apply_gtk_window_buttons_layout_for_display(Some(display), load_window_buttons_right());
+}
+
+/// Instala solo el proveedor CSS del tamaño de la barra lateral, sin vigilar
+/// `appearance-settings.toml`: para quien aplica el tamaño a mano con
+/// [`apply_sidebar_size_index`] (la galería de `malus-de-ui`).
+pub fn install_sidebar_size_css(display: &Display) {
+    if SIDEBAR_CSS_PROVIDER.with(|c| c.borrow().is_some()) {
+        return;
+    }
+    let provider = CssProvider::new();
+    gtk4::style_context_add_provider_for_display(
+        display,
+        &provider,
+        gtk4::STYLE_PROVIDER_PRIORITY_USER + 3,
+    );
+    SIDEBAR_CSS_PROVIDER.with(|c| {
+        *c.borrow_mut() = Some(provider);
+    });
 }
 
 fn current_sidebar_size_index() -> usize {
