@@ -7,7 +7,7 @@
 //!   los proxies) va a `malus_de_common::vpn_prefs`; la barra superior aplica los proxies
 //!   mientras la VPN está conectada y `malus-de-ctl vpn session-end` la desconecta al salir.
 
-use malus_de_ui::{badge, button, surface};
+use malus_de_ui::{badge, button, list, surface};
 use malus_de_ui::select::{Select, SelectAction};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -25,7 +25,7 @@ use malus_de_common::vpn_prefs::{
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::vpn_pane::{attach_scrim, run_nmcli, validate_vpn_field, VpnProtocolKind};
-use crate::wifi_pane::{details_card, details_control_row, details_modal_layout, details_page_box, details_section_header, details_value_row, ipv4_mask_to_prefix, ipv4_prefix_to_mask, is_ip_address, is_search_domain, DetailsEditableList, WifiProxyPage, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_DETAILS_WIDTH};
+use crate::wifi_pane::{details_modal_layout, details_page_box, details_section_header, ipv4_mask_to_prefix, ipv4_prefix_to_mask, is_ip_address, is_search_domain, DetailsEditableList, WifiProxyPage, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_DETAILS_WIDTH, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const NM_DEST: &str = "org.freedesktop.NetworkManager";
 
@@ -564,12 +564,12 @@ pub(crate) fn field_row(title: &str, placeholder: &str, text: &str, secret: bool
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(16)
-        .css_classes(["wifi-pref-row", "wifi-details-row"])
+        .css_classes(["mui-row"])
         .build();
     row.append(
         &Label::builder()
             .label(title)
-            .css_classes(["wifi-details-title"])
+            .css_classes(["mui-row-title"])
             .xalign(0.0)
             .build(),
     );
@@ -640,7 +640,7 @@ pub(crate) fn certificate_row(
     on_change: Rc<dyn Fn()>,
 ) -> (GtkBox, Rc<dyn Fn()>) {
     let count = Label::builder()
-        .css_classes(["wifi-details-sub", "vpn-cert-count"])
+        .css_classes(["mui-row-subtitle", "vpn-cert-count"])
         .xalign(1.0)
         .hexpand(true)
         .build();
@@ -690,7 +690,7 @@ pub(crate) fn certificate_row(
             on_change();
         });
     });
-    (details_control_row(t("settings_vpn.field_certificate"), None, controls.upcast_ref()), refresh)
+    (list::row(t("settings_vpn.field_certificate"), None, controls.upcast_ref::<gtk4::Widget>()), refresh)
 }
 
 /// Lista de certificados para elegir uno, con «Cancelar» / «OK».
@@ -721,7 +721,7 @@ fn show_certificate_picker(
         let row = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(8)
-            .css_classes(["wifi-pref-row", "wifi-details-row"])
+            .css_classes(["mui-row"])
             .build();
         let check = Label::builder()
             .label(if cert == current { "✓" } else { "" })
@@ -731,7 +731,7 @@ fn show_certificate_picker(
         texts.append(
             &Label::builder()
                 .label(file_name(cert))
-                .css_classes(["wifi-details-title"])
+                .css_classes(["mui-row-title"])
                 .xalign(0.0)
                 .ellipsize(gtk4::pango::EllipsizeMode::Middle)
                 .build(),
@@ -744,7 +744,7 @@ fn show_certificate_picker(
                         .map(|d| d.to_string_lossy().to_string())
                         .unwrap_or_default(),
                 )
-                .css_classes(["wifi-details-sub"])
+                .css_classes(["mui-row-subtitle"])
                 .xalign(0.0)
                 .ellipsize(gtk4::pango::EllipsizeMode::Middle)
                 .build(),
@@ -766,7 +766,7 @@ fn show_certificate_picker(
         row.add_controller(click);
         rows.push(row);
     }
-    page.append(&details_card(&rows));
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &rows));
 
     let vbox = GtkBox::builder().orientation(Orientation::Vertical).build();
     vbox.append(&page);
@@ -938,7 +938,7 @@ pub(crate) fn show_l2tp_dialog(
     let plugin_installed = append_plugin_warning(&page, kind, installed_plugins);
     let required = t("settings_vpn.placeholder_required");
     let (name_row, name_entry) = field_row(t("settings_vpn.field_shown_name"), "", &cfg.name, false);
-    page.append(&details_card(&[name_row]));
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[name_row]));
 
     // Configuraciones: la activa sale de NetworkManager; las demás, de las preferencias.
     let mut sets = sets;
@@ -960,8 +960,8 @@ pub(crate) fn show_l2tp_dialog(
         field_row(t("settings_vpn.field_server_address"), required, &current_set.conf.gateway, false);
     let (account_row, account_entry) =
         field_row(t("settings_vpn.field_account_name"), required, &current_set.conf.user, false);
-    page.append(&details_card(&[
-        details_control_row(t("settings_vpn.field_configuration"), None, config_sel.widget().upcast_ref()),
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_vpn.field_configuration"), None, config_sel.widget().upcast_ref::<gtk4::Widget>()),
         server_row,
         account_row,
     ]));
@@ -973,11 +973,11 @@ pub(crate) fn show_l2tp_dialog(
         field_row(t("settings_vpn.auth_password"), "", &current_set.password, true);
     let user_cert = Rc::new(RefCell::new(current_set.conf.user_cert.clone()));
     let (user_cert_row, refresh_user_cert) = certificate_row(parent, &user_cert, refresh_ok.clone());
-    page.append(&details_card(&[
-        details_control_row(
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(
             t("settings_vpn.field_user_authentication"),
             None,
-            user_auth.widget().upcast_ref(),
+            user_auth.widget().upcast_ref::<gtk4::Widget>(),
         ),
         password_row.clone(),
         user_cert_row.clone(),
@@ -992,11 +992,11 @@ pub(crate) fn show_l2tp_dialog(
     let machine_cert = Rc::new(RefCell::new(current_set.conf.machine_cert.clone()));
     let (machine_cert_row, refresh_machine_cert) =
         certificate_row(parent, &machine_cert, refresh_ok.clone());
-    page.append(&details_card(&[
-        details_control_row(
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(
             t("settings_vpn.field_machine_authentication"),
             None,
-            machine_auth.widget().upcast_ref(),
+            machine_auth.widget().upcast_ref::<gtk4::Widget>(),
         ),
         psk_row.clone(),
         machine_cert_row.clone(),
@@ -1008,7 +1008,7 @@ pub(crate) fn show_l2tp_dialog(
         &current_set.conf.group_name,
         false,
     );
-    page.append(&details_card(&[group_row]));
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[group_row]));
     stack.add_named(&page, Some("vpn"));
 
     let sync_auth_rows = {
@@ -1271,15 +1271,15 @@ pub(crate) fn show_l2tp_dialog(
     let logout_sw = switch(prefs.disconnect_on_logout);
     let all_traffic_sw = switch(cfg.send_all_traffic);
     let debug_sw = switch(cfg.debug);
-    options_page.append(&details_card(&[
-        details_control_row(t("settings_vpn.disconnect_on_user_switch"), None, switch_user_sw.upcast_ref()),
-        details_control_row(t("settings_vpn.disconnect_on_logout"), None, logout_sw.upcast_ref()),
-        details_control_row(t("settings_vpn.send_all_traffic"), None, all_traffic_sw.upcast_ref()),
+    options_page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_vpn.disconnect_on_user_switch"), None, switch_user_sw.upcast_ref::<gtk4::Widget>()),
+        list::row(t("settings_vpn.disconnect_on_logout"), None, logout_sw.upcast_ref::<gtk4::Widget>()),
+        list::row(t("settings_vpn.send_all_traffic"), None, all_traffic_sw.upcast_ref::<gtk4::Widget>()),
     ]));
-    options_page.append(&details_card(&[details_control_row(
+    options_page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[list::row(
         t("settings_vpn.verbose_logging"),
         None,
-        debug_sw.upcast_ref(),
+        debug_sw.upcast_ref::<gtk4::Widget>(),
     )]));
     stack.add_named(&options_page, Some("options"));
 
@@ -1302,8 +1302,8 @@ pub(crate) fn show_l2tp_dialog(
         false,
     );
     let (router4_row, router4_entry) = field_row(t("settings_wifi.field_router"), "", &v4_router, false);
-    tcp_page.append(&details_card(&[
-        details_control_row(t("settings_wifi.configure_ipv4"), None, ipv4_sel.widget().upcast_ref()),
+    tcp_page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_wifi.configure_ipv4"), None, ipv4_sel.widget().upcast_ref::<gtk4::Widget>()),
         ip4_row,
         mask_row,
         router4_row,
@@ -1331,15 +1331,15 @@ pub(crate) fn show_l2tp_dialog(
         ],
         ipv6_methods.iter().position(|m| *m == cfg.ipv6_method).unwrap_or(0) as u32,
     );
-    tcp_page.append(&details_card(&[
-        details_control_row(t("settings_wifi.configure_ipv6"), None, ipv6_sel.widget().upcast_ref()),
-        details_value_row(t("settings_wifi.field_ipv6_address"), &active_ip.ipv6_address).0,
-        details_value_row(
+    tcp_page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_wifi.configure_ipv6"), None, ipv6_sel.widget().upcast_ref::<gtk4::Widget>()),
+        list::value_row(t("settings_wifi.field_ipv6_address"), &active_ip.ipv6_address).0,
+        list::value_row(
             t("settings_wifi.field_prefix_length"),
             &active_ip.ipv6_prefix.map(|p| p.to_string()).unwrap_or_default(),
         )
         .0,
-        details_value_row(t("settings_wifi.field_router"), &active_ip.ipv6_router).0,
+        list::value_row(t("settings_wifi.field_router"), &active_ip.ipv6_router).0,
     ]));
     stack.add_named(&tcp_page, Some("tcpip"));
 
@@ -1588,7 +1588,7 @@ pub(crate) fn append_plugin_warning(
     let installed = kind.nm_vpn_type().is_none_or(|p| installed_plugins.contains(p));
     if !installed {
         let warn_row = GtkBox::builder()
-            .css_classes(["wifi-pref-row", "wifi-details-row"])
+            .css_classes(["mui-row"])
             .build();
         warn_row.append(
             &Label::builder()
@@ -1596,13 +1596,13 @@ pub(crate) fn append_plugin_warning(
                     "settings_vpn.plugin_missing_warning",
                     &[("proto", kind.title()), ("pkg", kind.required_fedora_package())],
                 ))
-                .css_classes(["wifi-details-sub"])
+                .css_classes(["mui-row-subtitle"])
                 .xalign(0.0)
                 .hexpand(true)
                 .wrap(true)
                 .build(),
         );
-        page.append(&details_card(&[warn_row]));
+        page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[warn_row]));
     }
     installed
 }

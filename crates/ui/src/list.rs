@@ -1,5 +1,6 @@
-//! Listas: con selección ([`style`], [`append`]) y agrupadas en tarjeta ([`Grouped`]), y el
-//! «copiar al hacer clic» de sus valores ([`copy_on_click`]).
+//! Listas: con selección ([`style`], [`append`]) y agrupadas en tarjeta ([`Grouped`],
+//! [`section`]) con sus filas ([`row`], [`value_row`]), y el «copiar al hacer clic» de sus
+//! valores ([`copy_on_click`]).
 
 use crate::paint;
 use crate::surface;
@@ -58,6 +59,11 @@ pub struct Grouped {
     inset: i32,
 }
 
+/// Sangría de una fila de [`indent`], y del separador entre dos filas sangradas.
+pub const INDENT: i32 = 40;
+/// Margen derecho del separador entre dos filas sangradas (el relleno de la fila).
+const INDENTED_SEPARATOR_END: i32 = 10;
+
 impl Grouped {
     /// Tarjeta de radio `radius` (normalmente [`radius::CARD`]); `border` pone el filo de
     /// 1 px. Los separadores quedan a `inset` píxeles de los lados.
@@ -68,12 +74,26 @@ impl Grouped {
         Self { root, body, inset }
     }
 
-    /// Añade una fila (con su separador si no es la primera).
+    /// Lista agrupada sobre la tarjeta de sección de Ajustes ([`surface::section_card`], que
+    /// se tiñe de acento con «Teñir el panel de contenido»), con separadores a 12 px.
+    pub fn section(radius: f64) -> Self {
+        crate::style::ensure();
+        let body = GtkBox::new(Orientation::Vertical, 0);
+        let root = surface::section_card(&body, radius);
+        Self { root, body, inset: 12 }
+    }
+
+    /// Añade una fila, con un separador delante si no es la primera. El separador se oculta
+    /// con la fila (filas que dependen de una opción) y, entre dos filas sangradas
+    /// ([`indent`]), empieza en la sangría.
     pub fn append(&self, row: &impl IsA<gtk4::Widget>) {
-        if self.body.first_child().is_some() {
+        let row = row.as_ref();
+        if let Some(prev) = self.body.last_child() {
             let sep = Separator::builder().css_classes(["mui-separator"]).build();
-            sep.set_margin_start(self.inset);
-            sep.set_margin_end(self.inset);
+            let indented = row.has_css_class(INDENTED) && prev.has_css_class(INDENTED);
+            sep.set_margin_start(if indented { INDENT } else { self.inset });
+            sep.set_margin_end(if indented { INDENTED_SEPARATOR_END } else { self.inset });
+            row.bind_property("visible", &sep, "visible").sync_create().build();
             self.body.append(&sep);
         }
         self.body.append(row);
@@ -83,6 +103,63 @@ impl Grouped {
     pub fn body(&self) -> &GtkBox {
         &self.body
     }
+}
+
+/// Tarjeta de sección de Ajustes con `rows` separadas ([`Grouped::section`]), de una vez.
+pub fn section(radius: f64, rows: &[impl IsA<gtk4::Widget>]) -> Overlay {
+    let group = Grouped::section(radius);
+    for row in rows {
+        group.append(row);
+    }
+    group.root
+}
+
+/// Clase de una fila sangrada.
+const INDENTED: &str = "mui-row-indented";
+
+/// Fila vacía de lista agrupada (`box.mui-row`: 36 px de alto con texto de 13 px), para
+/// llenarla a mano.
+pub fn empty_row() -> GtkBox {
+    crate::style::ensure();
+    GtkBox::builder().orientation(Orientation::Horizontal).spacing(16).css_classes(["mui-row"]).build()
+}
+
+/// Fila «título … control»: título, subtítulo opcional debajo (gris, 11 px) y `control` a la
+/// derecha, arriba si hay subtítulo y centrado si no.
+pub fn row(title: &str, subtitle: Option<&str>, control: &impl IsA<gtk4::Widget>) -> GtkBox {
+    let row = empty_row();
+    let text = GtkBox::builder().orientation(Orientation::Vertical).spacing(3).hexpand(true).valign(gtk4::Align::Center).build();
+    text.append(&Label::builder().label(title).css_classes(["mui-row-title"]).xalign(0.0).wrap(true).build());
+    if let Some(sub) = subtitle {
+        text.append(&Label::builder().label(sub).css_classes(["mui-row-subtitle"]).xalign(0.0).wrap(true).max_width_chars(60).build());
+    }
+    let control = control.as_ref();
+    control.set_valign(if subtitle.is_some() { gtk4::Align::Start } else { gtk4::Align::Center });
+    row.append(&text);
+    row.append(control);
+    row
+}
+
+/// Fila «clave … valor» con el valor gris, a la derecha y seleccionable. Devuelve también la
+/// etiqueta del valor, para cambiarlo.
+pub fn value_row(title: &str, value: &str) -> (GtkBox, Label) {
+    let row = empty_row();
+    row.append(&Label::builder().label(title).css_classes(["mui-row-title"]).xalign(0.0).hexpand(true).build());
+    let val = Label::builder()
+        .label(value)
+        .css_classes(["mui-row-value"])
+        .xalign(1.0)
+        .selectable(true)
+        .wrap(true)
+        .justify(gtk4::Justification::Right)
+        .build();
+    row.append(&val);
+    (row, val)
+}
+
+/// Sangra `row` como subopción de la de encima.
+pub fn indent(row: &impl IsA<gtk4::Widget>) {
+    row.as_ref().add_css_class(INDENTED);
 }
 
 /// Cuánto se ve la cápsula «Copiado».

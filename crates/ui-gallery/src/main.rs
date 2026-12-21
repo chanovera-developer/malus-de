@@ -376,6 +376,23 @@ fn controls(scrim: &Scrim) -> gtk4::Box {
     grouped.root.set_valign(Align::Start);
     lists.append(&grouped.root);
     col.append(&lists);
+
+    // Tarjeta de sección de Ajustes con filas «título … control», «clave … valor», una fila
+    // sangrada y una oculta (su separador se oculta con ella).
+    let auto = list::row("Conectarse automáticamente", None, malus_de_ui::switch::MacSwitch::new(true).widget());
+    let limited = list::row(
+        "Modo de datos reducidos",
+        Some("Ayuda a reducir el uso de datos en redes de pago."),
+        malus_de_ui::switch::MacSwitch::new(false).widget(),
+    );
+    let (ip, _) = list::value_row("Dirección IP", "192.168.1.34");
+    let (router, _) = list::value_row("Router", "192.168.1.1");
+    list::indent(&router);
+    let (mask, _) = list::value_row("Máscara de subred", "255.255.255.0");
+    list::indent(&mask);
+    let (hidden, _) = list::value_row("Oculta", "no se ve");
+    hidden.set_visible(false);
+    col.append(&list::section(19.0, &[auto, limited, ip, router, mask, hidden]));
     col
 }
 

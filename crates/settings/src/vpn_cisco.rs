@@ -8,6 +8,7 @@
 //!   autentica con certificado (se elige la CA) y el usuario con su cuenta.
 //! - Las preferencias de sesión y los proxies van a `malus_de_common::vpn_prefs`, como en L2TP.
 
+use malus_de_ui::list;
 use malus_de_ui::select::Select;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,10 +25,7 @@ use crate::vpn_l2tp::{
     vpn_modal_stack, vpn_modal_window, vpn_nav_items, vpn_ok_button, vpn_proxy_page, NmSettings,
 };
 use crate::vpn_pane::{run_nmcli, validate_vpn_field, VpnProtocolKind};
-use crate::wifi_pane::{
-    details_card, details_control_row, details_modal_layout, details_page_box,
-    details_section_header,
-};
+use crate::wifi_pane::{details_modal_layout, details_page_box, details_section_header, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const KEY_GATEWAY: &str = "IPSec gateway";
 const KEY_GROUP: &str = "IPSec ID";
@@ -291,7 +289,7 @@ pub(crate) fn show_cisco_dialog(
     let required = t("settings_vpn.placeholder_required");
 
     let (name_row, name_entry) = field_row(t("settings_vpn.field_shown_name"), "", &cfg.name, false);
-    page.append(&details_card(&[name_row]));
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[name_row]));
 
     let (server_row, server_entry) =
         field_row(t("settings_vpn.field_server_address"), required, &cfg.gateway, false);
@@ -299,7 +297,7 @@ pub(crate) fn show_cisco_dialog(
         field_row(t("settings_vpn.field_account_name"), required, &cfg.user, false);
     let (password_row, password_entry) =
         field_row(t("settings_vpn.auth_password"), "", &cfg.password, true);
-    page.append(&details_card(&[server_row, account_row, password_row]));
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[server_row, account_row, password_row]));
 
     let auth_sel = Select::new(
         &[t("settings_vpn.auth_shared_secret"), t("settings_vpn.auth_certificate")],
@@ -312,8 +310,8 @@ pub(crate) fn show_cisco_dialog(
     let (group_row, group_entry) = field_row(t("settings_vpn.field_group_name"), "", &cfg.group_name, false);
     let auth_section = GtkBox::builder().orientation(Orientation::Vertical).spacing(10).build();
     auth_section.append(&details_section_header(t("settings_vpn.section_authentication"), None));
-    auth_section.append(&details_card(&[
-        details_control_row(t("settings_vpn.field_type"), None, auth_sel.widget().upcast_ref()),
+    auth_section.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_vpn.field_type"), None, auth_sel.widget().upcast_ref::<gtk4::Widget>()),
         secret_row.clone(),
         cert_row.clone(),
         group_row,

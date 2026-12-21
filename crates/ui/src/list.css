@@ -1,0 +1,27 @@
+/* Filas de lista agrupada (list::row, list::value_row). Aspecto base, por debajo de las hojas
+   de las apps: cada app puede ajustar el relleno de una fila concreta. */
+
+/* min-height no incluye el relleno: 18 + 9 + 9 = 36 px, como en macOS. */
+box.mui-row {
+    min-height: 18px;
+    padding: 9px 10px;
+}
+
+/* Fila sangrada (subopción de la de encima). */
+box.mui-row.mui-row-indented {
+    padding-left: 40px;
+}
+
+label.mui-row-title {
+    font-size: 13px;
+}
+
+label.mui-row-subtitle {
+    font-size: 11px;
+    color: alpha(currentColor, 0.55);
+}
+
+label.mui-row-value {
+    font-size: 13px;
+    color: alpha(currentColor, 0.55);
+}

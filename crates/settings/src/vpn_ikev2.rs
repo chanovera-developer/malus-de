@@ -11,6 +11,7 @@
 //!   identifica con su certificado: el elegido en «Autenticación del equipo» (su CA) o, sin
 //!   ninguno, los del sistema. Con secreto compartido no es posible.
 
+use malus_de_ui::list;
 use malus_de_ui::select::Select;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -27,10 +28,7 @@ use crate::vpn_l2tp::{
     vpn_modal_stack, vpn_modal_window, vpn_nav_items, vpn_ok_button, vpn_proxy_page, NmSettings,
 };
 use crate::vpn_pane::{run_nmcli, validate_vpn_field, VpnProtocolKind};
-use crate::wifi_pane::{
-    details_card, details_control_row, details_modal_layout, details_page_box,
-    details_section_header,
-};
+use crate::wifi_pane::{details_modal_layout, details_page_box, details_section_header, WIFI_CARD_SQUIRCLE_RADIUS};
 
 /// Longitud mínima del secreto compartido que acepta strongSwan.
 pub(crate) const MIN_PSK_LEN: usize = 20;
@@ -387,14 +385,14 @@ pub(crate) fn show_ike_dialog(
     let required = t("settings_vpn.placeholder_required");
 
     let (name_row, name_entry) = field_row(t("settings_vpn.field_shown_name"), "", &cfg.name, false);
-    page.append(&details_card(&[name_row]));
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[name_row]));
 
     let (server_row, server_entry) =
         field_row(t("settings_vpn.field_server_address"), required, &cfg.gateway, false);
     let (remote_row, remote_entry) =
         field_row(t("settings_vpn.field_remote_id"), required, &cfg.remote_id, false);
     let (local_row, local_entry) = field_row(t("settings_vpn.field_local_id"), "", &cfg.local_id, false);
-    page.append(&details_card(&[server_row, remote_row, local_row]));
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[server_row, remote_row, local_row]));
 
     let user_labels: Vec<&str> = IkeUserAuth::ALL.iter().map(|a| a.label()).collect();
     let user_auth = Select::new(&user_labels, cfg.user_auth.index());
@@ -414,12 +412,12 @@ pub(crate) fn show_ike_dialog(
     let (machine_cert_row, _) = certificate_row(parent, &machine_cert, refresh_ok.clone());
 
     let unsupported_row = GtkBox::builder()
-        .css_classes(["wifi-pref-row", "wifi-details-row"])
+        .css_classes(["mui-row"])
         .build();
     unsupported_row.append(
         &Label::builder()
             .label(t("settings_vpn.ikev2_psk_with_user_unsupported"))
-            .css_classes(["wifi-details-sub"])
+            .css_classes(["mui-row-subtitle"])
             .xalign(0.0)
             .hexpand(true)
             .wrap(true)
@@ -428,19 +426,19 @@ pub(crate) fn show_ike_dialog(
 
     let auth_section = GtkBox::builder().orientation(Orientation::Vertical).spacing(10).build();
     auth_section.append(&details_section_header(t("settings_vpn.section_authentication"), None));
-    auth_section.append(&details_card(&[
-        details_control_row(
+    auth_section.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(
             t("settings_vpn.field_user_authentication"),
             None,
-            user_auth.widget().upcast_ref(),
+            user_auth.widget().upcast_ref::<gtk4::Widget>(),
         ),
         username_row.clone(),
         password_row.clone(),
         user_cert_row.clone(),
-        details_control_row(
+        list::row(
             t("settings_vpn.field_machine_authentication"),
             None,
-            machine_auth.widget().upcast_ref(),
+            machine_auth.widget().upcast_ref::<gtk4::Widget>(),
         ),
         psk_row.clone(),
         machine_cert_row.clone(),

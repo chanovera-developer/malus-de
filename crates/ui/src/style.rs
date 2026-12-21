@@ -8,6 +8,7 @@ const CSS: &str = include_str!("style.css");
 const SWITCH_CSS: &str = include_str!("switch.css");
 const PILL_CSS: &str = include_str!("pill.css");
 const RANGE_CSS: &str = include_str!("range.css");
+const LIST_CSS: &str = include_str!("list.css");
 
 /// Por encima de las hojas de las apps (hasta `USER + 3`) y de la del sistema (`gtk.css`, de
 /// prioridad de usuario, que da fondo y relleno a todo `popover > contents`): ninguna regla
@@ -23,6 +24,7 @@ thread_local! {
     static SWITCH_INSTALLED: Cell<bool> = const { Cell::new(false) };
     static PILL_INSTALLED: Cell<bool> = const { Cell::new(false) };
     static RANGE_INSTALLED: Cell<bool> = const { Cell::new(false) };
+    static LIST_INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Instala la hoja en la pantalla por defecto, una sola vez. Los componentes la llaman al
@@ -36,6 +38,8 @@ pub fn ensure() {
     provider.load_from_string(CSS);
     gtk4::style_context_add_provider_for_display(&display, &provider, PRIORITY);
     INSTALLED.set(true);
+    // Las filas de lista (`mui-row`) también las usan las apps en filas hechas a mano.
+    ensure_list();
 }
 
 /// Instala el aspecto base del interruptor, una sola vez.
@@ -51,6 +55,11 @@ pub(crate) fn ensure_pill() {
 /// Instala el aspecto base del rango, una sola vez.
 pub(crate) fn ensure_range() {
     ensure_base(&RANGE_INSTALLED, RANGE_CSS);
+}
+
+/// Instala el aspecto base de las filas de lista, una sola vez.
+pub(crate) fn ensure_list() {
+    ensure_base(&LIST_INSTALLED, LIST_CSS);
 }
 
 /// Instala `css` por debajo de las hojas de las apps, si `installed` no dice que ya está.
@@ -93,6 +102,7 @@ mod tests {
             ("switch.css", super::SWITCH_CSS),
             ("pill.css", super::PILL_CSS),
             ("range.css", super::RANGE_CSS),
+            ("list.css", super::LIST_CSS),
             ("sidebar_window.css", crate::sidebar_window::CSS),
             ("sidebar_window.rs (filas)", crate::sidebar_window::NAV_ROW_CSS),
             ("lights.rs", crate::lights::CSS),

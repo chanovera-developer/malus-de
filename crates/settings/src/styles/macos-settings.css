@@ -1780,7 +1780,7 @@ button.sound-mixer-refresh-btn:hover {
 
 /* El tema pone en negrita las etiquetas de los botones; en macOS son normales. */
 .wifi-details-nav-btn label,
-.wifi-details-row .wifi-compact-dropdown button label {
+.mui-row .wifi-compact-dropdown button label {
     font-weight: 400;
 }
 
@@ -1806,29 +1806,8 @@ button.sound-mixer-refresh-btn:hover {
     color: #ffffff;
 }
 
-.wifi-details-row {
-    /* GTK4: min-height no incluye el padding (18 + 9 + 9 = 36 px, como en macOS). */
-    min-height: 18px;
-    padding: 9px 10px;
-}
-
-.wifi-details-row .wifi-compact-dropdown button {
+.mui-row .wifi-compact-dropdown button {
     font-size: 13px;
-}
-
-.wifi-details-title {
-    font-size: 13px;
-    color: @window_fg_color;
-}
-
-.wifi-details-sub {
-    font-size: 11px;
-    color: alpha(@window_fg_color, 0.55);
-}
-
-.wifi-details-value {
-    font-size: 13px;
-    color: alpha(@window_fg_color, 0.55);
 }
 
 .wifi-details-footer-sep {
@@ -1978,15 +1957,6 @@ entry.wifi-details-entry.wifi-details-entry-strong {
 }
 
 /* Proxies: filas sangradas bajo un interruptor y lista de exclusiones. */
-.wifi-details-row.wifi-details-subrow {
-    padding-left: 40px;
-}
-
-.wifi-row-separator.wifi-details-subsep {
-    margin-left: 40px;
-    margin-right: 10px;
-}
-
 textview.wifi-details-textview,
 textview.wifi-details-textview > text {
     background: transparent;
@@ -1995,7 +1965,7 @@ textview.wifi-details-textview > text {
 }
 
 /* 802.1X: aviso, línea de borde a borde y lista de perfiles (vacía en redes personales). */
-.wifi-details-row.wifi-details-dot1x-hint {
+.mui-row.wifi-details-dot1x-hint {
     padding: 12px 10px;
 }
 
@@ -2009,7 +1979,7 @@ textview.wifi-details-textview > text {
 
 /* Divisiones del menú «⋯» de Redes conocidas: empiezan donde el texto, no bajo la ✓. */
 /* Diálogo «Otra…» (Agregar un perfil de red Wi-Fi). */
-.wifi-details-row.wifi-hidden-header {
+.mui-row.wifi-hidden-header {
     padding: 12px 10px;
 }
 

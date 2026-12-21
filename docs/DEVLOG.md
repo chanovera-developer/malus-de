@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-20] — Framework de interfaz: las tablas del modal de Detalles
+
+Las tarjetas con filas «título … control» y «clave … valor» de Ajustes pasan a `malus_de_ui::list` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 3).
+
+### Cambios Clave
+- **`list::Grouped::section` y `list::section(radio, filas)`:** lista agrupada sobre la tarjeta de sección de Ajustes, con su tinte de acento.
+  - El separador se oculta con su fila (filas que dependen de una opción).
+  - Entre dos filas sangradas (`list::indent`), el separador empieza en la sangría.
+- **Filas:** `list::row` (título, subtítulo opcional y control) y `list::value_row` (valor gris, seleccionable).
+  - Su hoja base (`list.css`) va por debajo de las de las apps, para que cada una pueda ajustar una fila concreta. Entra en la prueba de bordes.
+- **Ajustes:** Wi-Fi, Red, Bluetooth y las VPN (L2TP, Cisco, IKEv2) las usan en todas sus tarjetas de detalles. Sus filas hechas a mano pasan a las clases del crate (`mui-row`, `mui-row-title`…).
+  - Se borran `details_card`, `details_control_row`, `details_value_row` y seis reglas CSS.
+  - Los separadores cambian un poco: primer plano al 8 %, el del crate, en lugar de `alpha(@borders, 0.45)`.
+- **Galería:** una tarjeta de sección con filas de control, de valor, sangradas y una oculta.
+- **Comprobado** en las capturas de la galería, en claro y en oscuro: pasan las 101 pruebas de Ajustes y Ajustes arranca sin avisos. Falta abrir el modal de Detalles en pantalla.
+
+---
+
 ## [2026-12-20] — Framework de interfaz: los menús de Ajustes, de cristal
 
 Todos los menús y globos de ayuda de Ajustes usan ya el cristal de `malus-de-ui` ([ADR 0022](decisiones/0022-framework-ui-malus.md), fase 3), no solo los de Wi-Fi.

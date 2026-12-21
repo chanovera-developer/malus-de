@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, button, popover, surface};
+use malus_de_ui::{badge, button, list, popover, surface};
 use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::i18n::{t, tf};
@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
-use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, details_card, details_control_row, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use crate::wifi_pane::{build_squircle_chevron_menu_button, detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 
 const FIREWALL_BADGE_TOP: (f64, f64, f64) = (0.988, 0.584, 0.129);
 const FIREWALL_BADGE_BOT: (f64, f64, f64) = (0.945, 0.459, 0.039);
@@ -1656,10 +1656,10 @@ fn show_firewall_options_dialog(
         .active(snap.block_all_incoming)
         .css_classes(["macos-switch"])
         .build();
-    content.append(&details_card(&[details_control_row(
+    content.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[list::row(
         t("settings_network.fw_block_all_title"),
         Some(t("settings_network.fw_block_all_sub")),
-        block_sw.upcast_ref(),
+        block_sw.upcast_ref::<gtk4::Widget>(),
     )]));
 
     // 2. Lista de servicios/aplicaciones con la barra [+ | −] al pie, dentro de la tarjeta.
@@ -1741,7 +1741,7 @@ fn show_firewall_options_dialog(
                 list_c.append(
                     &Label::builder()
                         .label(t("settings_network.fw_rules_empty"))
-                        .css_classes(["wifi-details-sub"])
+                        .css_classes(["mui-row-subtitle"])
                         .halign(Align::Center)
                         .valign(Align::Center)
                         .vexpand(true)
@@ -1775,7 +1775,7 @@ fn show_firewall_options_dialog(
 
                 let name_lbl = Label::builder()
                     .label(firewall_rule_label(rule))
-                    .css_classes(["wifi-details-title"])
+                    .css_classes(["mui-row-title"])
                     .xalign(0.0)
                     .hexpand(true)
                     .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -1853,10 +1853,10 @@ fn show_firewall_options_dialog(
         .active(builtin_on.get())
         .css_classes(["macos-switch"])
         .build();
-    let builtin_row = details_control_row(
+    let builtin_row = list::row(
         t("settings_network.fw_allow_builtin_title"),
         None,
-        builtin_sw.upcast_ref(),
+        builtin_sw.upcast_ref::<gtk4::Widget>(),
     );
     builtin_row.set_tooltip_text(Some(&tf(
         "settings_network.fw_allow_builtin_tooltip",
@@ -1877,12 +1877,12 @@ fn show_firewall_options_dialog(
         .active(snap.stealth_mode)
         .css_classes(["macos-switch"])
         .build();
-    let stealth_row = details_control_row(
+    let stealth_row = list::row(
         t("settings_network.fw_stealth_title"),
         Some(t("settings_network.fw_stealth_sub")),
-        stealth_sw.upcast_ref(),
+        stealth_sw.upcast_ref::<gtk4::Widget>(),
     );
-    content.append(&details_card(&[builtin_row, stealth_row]));
+    content.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[builtin_row, stealth_row]));
 
     let scroll = ScrolledWindow::builder()
         .hscrollbar_policy(PolicyType::Never)

@@ -1,4 +1,4 @@
-use malus_de_ui::{badge, bubble, button, surface};
+use malus_de_ui::{badge, bubble, button, list, surface};
 use malus_de_ui::select::Select;
 use gtk4::prelude::*;
 use malus_de_common::system_proxy::{
@@ -1805,7 +1805,7 @@ fn show_hidden_network_dialog(
     let header = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(10)
-        .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-hidden-header"])
+        .css_classes(["mui-row", "wifi-hidden-header"])
         .build();
     let badge = make_squircle_wifi_badge(26, 15, WIFI_BADGE_SQUIRCLE_RADIUS * 0.85);
     badge.set_valign(Align::Start);
@@ -1818,14 +1818,14 @@ fn show_hidden_network_dialog(
     header_text.append(
         &Label::builder()
             .label(t("settings_wifi.hidden_dialog_title"))
-            .css_classes(["wifi-details-title"])
+            .css_classes(["mui-row-title"])
             .xalign(0.0)
             .build(),
     );
     header_text.append(
         &Label::builder()
             .label(t("settings_wifi.hidden_dialog_prompt"))
-            .css_classes(["wifi-details-sub", "wifi-hidden-prompt"])
+            .css_classes(["mui-row-subtitle", "wifi-hidden-prompt"])
             .xalign(0.0)
             .wrap(true)
             .max_width_chars(40)
@@ -1837,12 +1837,12 @@ fn show_hidden_network_dialog(
         let row = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(16)
-            .css_classes(["wifi-pref-row", "wifi-details-row"])
+            .css_classes(["mui-row"])
             .build();
         row.append(
             &Label::builder()
                 .label(title)
-                .css_classes(["wifi-details-title"])
+                .css_classes(["mui-row-title"])
                 .xalign(0.0)
                 .build(),
         );
@@ -1865,13 +1865,13 @@ fn show_hidden_network_dialog(
     )
     .with_separator_before(1);
     let sec_row =
-        details_control_row(t("settings_wifi.hidden_security"), None, sec_dd.widget().upcast_ref());
+        list::row(t("settings_wifi.hidden_security"), None, sec_dd.widget().upcast_ref::<gtk4::Widget>());
     let (pw_row, pw_entry) = field_row(t("settings_wifi.password_label"), true);
     let show_sw = Switch::builder().active(false).css_classes(["macos-switch"]).build();
     let show_row =
-        details_control_row(t("settings_wifi.show_password"), None, show_sw.upcast_ref());
+        list::row(t("settings_wifi.show_password"), None, show_sw.upcast_ref::<gtk4::Widget>());
 
-    let card = details_card(&[header, ssid_row, sec_row, pw_row.clone(), show_row.clone()]);
+    let card = list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[header, ssid_row, sec_row, pw_row.clone(), show_row.clone()]);
     card.set_margin_top(20);
     card.set_margin_start(20);
     card.set_margin_end(20);
@@ -2164,107 +2164,18 @@ pub fn ipv4_prefix_to_mask(prefix: u8) -> String {
     format!("{}.{}.{}.{}", o[0], o[1], o[2], o[3])
 }
 
-/// Fila de ajuste estilo macOS: título, subtítulo opcional y un control a la derecha.
-pub(crate) fn details_control_row(title: &str, subtitle: Option<&str>, control: &gtk4::Widget) -> GtkBox {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(16)
-        .css_classes(["wifi-pref-row", "wifi-details-row"])
-        .build();
-    let text_col = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(3)
-        .hexpand(true)
-        .valign(Align::Center)
-        .build();
-    text_col.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-details-title"])
-            .xalign(0.0)
-            .wrap(true)
-            .build(),
-    );
-    if let Some(sub) = subtitle {
-        text_col.append(
-            &Label::builder()
-                .label(sub)
-                .css_classes(["wifi-details-sub"])
-                .xalign(0.0)
-                .wrap(true)
-                .max_width_chars(60)
-                .build(),
-        );
-    }
-    control.set_valign(if subtitle.is_some() { Align::Start } else { Align::Center });
-    row.append(&text_col);
-    row.append(control);
-    row
-}
-
-/// Fila clave–valor del modal de Detalles (valor gris alineado a la derecha y seleccionable).
-pub(crate) fn details_value_row(title: &str, value: &str) -> (GtkBox, Label) {
-    let row = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(16)
-        .css_classes(["wifi-pref-row", "wifi-details-row"])
-        .build();
-    row.append(
-        &Label::builder()
-            .label(title)
-            .css_classes(["wifi-details-title"])
-            .xalign(0.0)
-            .hexpand(true)
-            .build(),
-    );
-    let val = Label::builder()
-        .label(value)
-        .css_classes(["wifi-details-value"])
-        .xalign(1.0)
-        .selectable(true)
-        .wrap(true)
-        .justify(gtk4::Justification::Right)
-        .build();
-    row.append(&val);
-    (row, val)
-}
-
-/// Tarjeta squircle con filas separadas por una línea fina, como en Ajustes de macOS.
-pub(crate) fn details_card(rows: &[GtkBox]) -> Overlay {
-    let card = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(0)
-        .css_classes(["wifi-card-compact"])
-        .build();
-    for (i, row) in rows.iter().enumerate() {
-        if i > 0 {
-            let sep = GtkBox::builder().css_classes(["wifi-row-separator"]).build();
-            // Entre dos filas sangradas la línea empieza en la sangría, como en macOS.
-            let sub = "wifi-details-subrow";
-            if row.has_css_class(sub) && rows[i - 1].has_css_class(sub) {
-                sep.add_css_class("wifi-details-subsep");
-            }
-            // El separador desaparece con su fila (filas que dependen del modo elegido).
-            row.bind_property("visible", &sep, "visible").sync_create().build();
-            card.append(&sep);
-        }
-        card.append(row);
-    }
-    surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS)
-}
-
 /// Mensaje centrado para las secciones sin ajustes en esta red.
 fn details_empty_page(text: &str) -> GtkBox {
     let page = details_page_box();
-    page.append(&details_card(&[{
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[{
         let row = GtkBox::builder()
             .orientation(Orientation::Horizontal)
-            .css_classes(["wifi-pref-row", "wifi-details-row"])
+            .css_classes(["mui-row"])
             .build();
         row.append(
             &Label::builder()
                 .label(text)
-                .css_classes(["wifi-details-sub"])
+                .css_classes(["mui-row-subtitle"])
                 .xalign(0.0)
                 .hexpand(true)
                 .wrap(true)
@@ -2449,7 +2360,7 @@ impl DetailsEditableList {
                 row.append(
                     &Label::builder()
                         .label(&self.placeholder)
-                        .css_classes(["wifi-details-value"])
+                        .css_classes(["mui-row-value"])
                         .hexpand(true)
                         .xalign(0.5)
                         .build(),
@@ -2461,7 +2372,7 @@ impl DetailsEditableList {
                     row.append(
                         &Label::builder()
                             .label(v)
-                            .css_classes(["wifi-details-value"])
+                            .css_classes(["mui-row-value"])
                             .xalign(0.0)
                             .selectable(true)
                             .build(),
@@ -2473,7 +2384,7 @@ impl DetailsEditableList {
             for (i, v) in values.iter().enumerate() {
                 let lbl = Label::builder()
                     .label(v)
-                    .css_classes(["wifi-details-title"])
+                    .css_classes(["mui-row-title"])
                     .xalign(0.0)
                     .hexpand(true)
                     .build();
@@ -2577,7 +2488,7 @@ pub(crate) fn details_section_header(title: &str, subtitle: Option<&str>) -> Gtk
         b.append(
             &Label::builder()
                 .label(sub)
-                .css_classes(["wifi-details-sub"])
+                .css_classes(["mui-row-subtitle"])
                 .xalign(0.0)
                 .wrap(true)
                 .build(),
@@ -2826,12 +2737,12 @@ fn details_entry_row(title: &str, placeholder: &str, secret: bool) -> (GtkBox, E
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(16)
-        .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-details-subrow"])
+        .css_classes(["mui-row", "mui-row-indented"])
         .build();
     row.append(
         &Label::builder()
             .label(title)
-            .css_classes(["wifi-details-title"])
+            .css_classes(["mui-row-title"])
             .xalign(0.0)
             .build(),
     );
@@ -2865,7 +2776,7 @@ struct ProxyServerUi {
 impl ProxyServerUi {
     fn new(title: &str, s: &ProxyServer) -> Self {
         let enabled = Switch::builder().active(s.enabled).css_classes(["macos-switch"]).build();
-        let header = details_control_row(title, None, enabled.upcast_ref());
+        let header = list::row(title, None, enabled.upcast_ref::<gtk4::Widget>());
         let (host_row, host) =
             details_entry_row(t("settings_wifi.proxy_server"), t("settings_wifi.proxy_server"), false);
         host.set_text(&s.host);
@@ -2877,19 +2788,19 @@ impl ProxyServerUi {
             port.set_text(&s.port.to_string());
         }
         let auth = Switch::builder().active(s.auth).css_classes(["macos-switch"]).build();
-        let auth_row = details_control_row(
+        let auth_row = list::row(
             t("settings_wifi.proxy_requires_password"),
             Some(t("settings_wifi.proxy_password_warning")),
-            auth.upcast_ref(),
+            auth.upcast_ref::<gtk4::Widget>(),
         );
-        auth_row.add_css_class("wifi-details-subrow");
+        auth_row.add_css_class("mui-row-indented");
         let (user_row, user) =
             details_entry_row(t("settings_wifi.proxy_username"), t("settings_wifi.proxy_username"), false);
         user.set_text(&s.user);
         let (pass_row, password) =
             details_entry_row(t("settings_wifi.proxy_password"), t("settings_wifi.proxy_password"), true);
         password.set_text(&s.password);
-        let card = details_card(&[
+        let card = list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
             header,
             host_row.clone(),
             port_row.clone(),
@@ -2998,21 +2909,21 @@ impl WifiProxyPage {
         let switch = |on: bool| Switch::builder().active(on).css_classes(["macos-switch"]).build();
 
         let discovery = switch(s.auto_discovery);
-        page.append(&details_card(&[details_control_row(
+        page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[list::row(
             t("settings_wifi.proxy_auto_discovery"),
             None,
-            discovery.upcast_ref(),
+            discovery.upcast_ref::<gtk4::Widget>(),
         )]));
 
         // Configuración automática: URL del archivo .pac.
         let auto_config = switch(s.auto_config);
         let file_row = GtkBox::builder()
-            .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-details-subrow"])
+            .css_classes(["mui-row", "mui-row-indented"])
             .build();
         file_row.append(
             &Label::builder()
                 .label(t("settings_wifi.proxy_config_file"))
-                .css_classes(["wifi-details-title"])
+                .css_classes(["mui-row-title"])
                 .xalign(0.0)
                 .build(),
         );
@@ -3021,19 +2932,19 @@ impl WifiProxyPage {
         pac_url.set_input_purpose(gtk4::InputPurpose::Url);
         pac_url.set_text(&s.pac_url);
         let note_row = GtkBox::builder()
-            .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-details-subrow"])
+            .css_classes(["mui-row", "mui-row-indented"])
             .build();
         note_row.append(
             &Label::builder()
                 .label(t("settings_wifi.proxy_pac_note"))
-                .css_classes(["wifi-details-sub"])
+                .css_classes(["mui-row-subtitle"])
                 .xalign(0.0)
                 .hexpand(true)
                 .wrap(true)
                 .build(),
         );
-        page.append(&details_card(&[
-            details_control_row(t("settings_wifi.proxy_auto_config"), None, auto_config.upcast_ref()),
+        page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+            list::row(t("settings_wifi.proxy_auto_config"), None, auto_config.upcast_ref::<gtk4::Widget>()),
             file_row.clone(),
             url_row.clone(),
             note_row.clone(),
@@ -3061,21 +2972,21 @@ impl WifiProxyPage {
         }
 
         let exclude_simple = switch(s.exclude_simple);
-        page.append(&details_card(&[details_control_row(
+        page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[list::row(
             t("settings_wifi.proxy_exclude_simple"),
             None,
-            exclude_simple.upcast_ref(),
+            exclude_simple.upcast_ref::<gtk4::Widget>(),
         )]));
 
         let bypass_row = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .spacing(8)
-            .css_classes(["wifi-pref-row", "wifi-details-row"])
+            .css_classes(["mui-row"])
             .build();
         bypass_row.append(
             &Label::builder()
                 .label(t("settings_wifi.proxy_bypass"))
-                .css_classes(["wifi-details-title"])
+                .css_classes(["mui-row-title"])
                 .xalign(0.0)
                 .wrap(true)
                 .build(),
@@ -3087,7 +2998,7 @@ impl WifiProxyPage {
             .build();
         bypass.buffer().set_text(&s.bypass.join(","));
         bypass_row.append(&bypass);
-        page.append(&details_card(&[bypass_row]));
+        page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[bypass_row]));
 
         let this = Rc::new(Self {
             page,
@@ -3245,12 +3156,12 @@ fn build_dot1x_page() -> (GtkBox, GtkBox) {
         .css_classes(["wifi-card-compact"])
         .build();
     let hint_row = GtkBox::builder()
-        .css_classes(["wifi-pref-row", "wifi-details-row", "wifi-details-dot1x-hint"])
+        .css_classes(["mui-row", "wifi-details-dot1x-hint"])
         .build();
     hint_row.append(
         &Label::builder()
             .label(t("settings_wifi.dot1x_profile_hint"))
-            .css_classes(["wifi-details-title"])
+            .css_classes(["mui-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .wrap(true)
@@ -3281,9 +3192,9 @@ fn fill_dot1x_list(list: &GtkBox, ssid: &str, profile: &Dot1xProfile) {
     let sub = (!profile.identity.is_empty()).then_some(profile.identity.as_str());
     let methods = Label::builder()
         .label(profile.methods.join(", "))
-        .css_classes(["wifi-details-value"])
+        .css_classes(["mui-row-value"])
         .build();
-    list.append(&details_control_row(ssid, sub, methods.upcast_ref()));
+    list.append(&list::row(ssid, sub, methods.upcast_ref::<gtk4::Widget>()));
 }
 
 // ---------- Hardware ----------
@@ -3355,10 +3266,10 @@ impl WifiHardwarePage {
             details_entry_row(t("settings_wifi.mtu_custom_value"), &range, false);
         custom.set_input_purpose(gtk4::InputPurpose::Digits);
         custom.set_max_length(4);
-        page.append(&details_card(&[
-            details_value_row(t("settings_wifi.hw_mac_address"), mac).0,
-            details_control_row(t("settings_wifi.hw_configure"), None, configure.widget().upcast_ref()),
-            details_control_row(t("settings_wifi.field_mtu"), None, mtu.widget().upcast_ref()),
+        page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+            list::value_row(t("settings_wifi.hw_mac_address"), mac).0,
+            list::row(t("settings_wifi.hw_configure"), None, configure.widget().upcast_ref::<gtk4::Widget>()),
+            list::row(t("settings_wifi.field_mtu"), None, mtu.widget().upcast_ref::<gtk4::Widget>()),
             custom_row.clone(),
         ]));
         let this = Rc::new(Self { page, configure, mtu, custom });
@@ -3432,7 +3343,7 @@ struct DetailsEditableRow {
 
 impl DetailsEditableRow {
     fn new(title: &str, value: &str) -> Self {
-        let (row, label) = details_value_row(title, value);
+        let (row, label) = list::value_row(title, value);
         let entry = Entry::builder()
             .xalign(1.0)
             .width_chars(22)
@@ -3515,7 +3426,7 @@ fn details_ipv6_table(addrs: &[(String, String)]) -> Overlay {
         row.append(
             &Label::builder()
                 .label(addr)
-                .css_classes(["wifi-details-title"])
+                .css_classes(["mui-row-title"])
                 .xalign(0.0)
                 .hexpand(true)
                 .selectable(true)
@@ -3524,7 +3435,7 @@ fn details_ipv6_table(addrs: &[(String, String)]) -> Overlay {
         row.append(
             &Label::builder()
                 .label(prefix)
-                .css_classes(["wifi-details-title"])
+                .css_classes(["mui-row-title"])
                 .xalign(0.0)
                 .width_request(PREFIX_COL_WIDTH)
                 .build(),
@@ -3571,8 +3482,8 @@ fn build_tcpip_page(
         t("settings_wifi.field_router"),
         if connected { &d.ip4_gateway } else { "" },
     );
-    page.append(&details_card(&[
-        details_control_row(t("settings_wifi.configure_ipv4"), None, v4_mode.widget().upcast_ref()),
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_wifi.configure_ipv4"), None, v4_mode.widget().upcast_ref::<gtk4::Widget>()),
         v4_ip.row.clone(),
         v4_mask.row.clone(),
         v4_router.row.clone(),
@@ -3589,9 +3500,9 @@ fn build_tcpip_page(
         .sensitive(editable)
         .css_classes(["wifi-details-entry"])
         .build();
-    let dhcp_card = details_card(&[
-        details_control_row(t("settings_wifi.dhcp_lease_title"), None, renew_wrap.upcast_ref()),
-        details_control_row(t("settings_wifi.dhcp_client_id_title"), None, client_id.upcast_ref()),
+    let dhcp_card = list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_wifi.dhcp_lease_title"), None, renew_wrap.upcast_ref::<gtk4::Widget>()),
+        list::row(t("settings_wifi.dhcp_client_id_title"), None, client_id.upcast_ref::<gtk4::Widget>()),
     ]);
     page.append(&dhcp_card);
     {
@@ -3635,8 +3546,8 @@ fn build_tcpip_page(
     );
     let v6_addr = DetailsEditableRow::new(t("settings_wifi.field_ipv6_address"), "");
     let v6_prefix = DetailsEditableRow::new(t("settings_wifi.field_prefix_length"), "");
-    page.append(&details_card(&[
-        details_control_row(t("settings_wifi.configure_ipv6"), None, v6_mode.widget().upcast_ref()),
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_wifi.configure_ipv6"), None, v6_mode.widget().upcast_ref::<gtk4::Widget>()),
         v6_router.row.clone(),
         v6_addr.row.clone(),
         v6_prefix.row.clone(),
@@ -4044,10 +3955,10 @@ fn show_network_details_dialog(
         .css_classes(["macos-switch"])
         .build();
     if is_known {
-        net_cards.push(details_card(&[details_control_row(
+        net_cards.push(list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[list::row(
             t("settings_wifi.auto_join_network_toggle"),
             None,
-            auto_sw.upcast_ref(),
+            auto_sw.upcast_ref::<gtk4::Widget>(),
         )]));
     }
 
@@ -4064,13 +3975,13 @@ fn show_network_details_dialog(
     } else {
         snap.details.hwaddr.to_lowercase()
     };
-    let (mac_row, mac_val) = details_value_row(t("settings_wifi.wifi_address"), &hw_mac);
+    let (mac_row, mac_val) = list::value_row(t("settings_wifi.wifi_address"), &hw_mac);
     if is_known {
-        net_cards.push(details_card(&[
-            details_control_row(
+        net_cards.push(list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+            list::row(
                 t("settings_wifi.private_address_title"),
                 Some(t("settings_wifi.private_address_sub")),
-                mode_dd.widget().upcast_ref(),
+                mode_dd.widget().upcast_ref::<gtk4::Widget>(),
             ),
             mac_row,
         ]));
@@ -4083,16 +3994,16 @@ fn show_network_details_dialog(
         .css_classes(["macos-switch"])
         .build();
     if is_known {
-        net_cards.push(details_card(&[
-            details_control_row(
+        net_cards.push(list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+            list::row(
                 t("settings_wifi.low_data_mode_title"),
                 Some(t("settings_wifi.low_data_mode_sub")),
-                metered_sw.upcast_ref(),
+                metered_sw.upcast_ref::<gtk4::Widget>(),
             ),
-            details_control_row(
+            list::row(
                 t("settings_wifi.limit_ip_tracking_title"),
                 Some(t("settings_wifi.limit_ip_tracking_sub")),
-                limit_ip_sw.upcast_ref(),
+                limit_ip_sw.upcast_ref::<gtk4::Widget>(),
             ),
         ]));
     }
@@ -4100,11 +4011,11 @@ fn show_network_details_dialog(
     let ip4_with_prefix = snap.details.ip4_addresses.first().cloned().unwrap_or_default();
     let ip4_addr = ip4_with_prefix.split('/').next().unwrap_or_default().to_string();
     if is_connected && !ip4_addr.is_empty() {
-        let mut rows = vec![details_value_row(t("settings_wifi.field_ip_address"), &ip4_addr).0];
+        let mut rows = vec![list::value_row(t("settings_wifi.field_ip_address"), &ip4_addr).0];
         if !snap.details.ip4_gateway.is_empty() {
-            rows.push(details_value_row(t("settings_wifi.field_router"), &snap.details.ip4_gateway).0);
+            rows.push(list::value_row(t("settings_wifi.field_router"), &snap.details.ip4_gateway).0);
         }
-        net_cards.push(details_card(&rows));
+        net_cards.push(list::section(WIFI_CARD_SQUIRCLE_RADIUS, &rows));
     }
     let net_page = details_page_box();
     for c in &net_cards {
@@ -4194,13 +4105,13 @@ fn show_network_details_dialog(
         e.connect_changed(|e| e.remove_css_class("error"));
     }
     let in_use_sub = tf("settings_wifi.netbios_in_use", &[("name", &netbios_in_use)]);
-    wins_page.append(&details_card(&[
-        details_control_row(
+    wins_page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(
             t("settings_wifi.field_netbios_name"),
             Some(&in_use_sub),
-            netbios_entry.upcast_ref(),
+            netbios_entry.upcast_ref::<gtk4::Widget>(),
         ),
-        details_control_row(t("settings_wifi.field_workgroup"), None, workgroup_entry.upcast_ref()),
+        list::row(t("settings_wifi.field_workgroup"), None, workgroup_entry.upcast_ref::<gtk4::Widget>()),
     ]));
     let wins_list =
         DetailsEditableList::new(Vec::new(), t("settings_wifi.no_wins_servers"), 0, true, is_ip_address);
@@ -4672,17 +4583,17 @@ fn show_advanced_dialog(
         .spacing(10)
         .build();
     admin_section.append(&details_section_header(t("settings_wifi.admin_auth_heading"), None));
-    admin_section.append(&details_card(&[
-        details_control_row(t("settings_wifi.admin_change_networks"), None, change_sw.upcast_ref()),
-        details_control_row(t("settings_wifi.admin_toggle_wifi"), None, toggle_sw.upcast_ref()),
+    admin_section.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::row(t("settings_wifi.admin_change_networks"), None, change_sw.upcast_ref::<gtk4::Widget>()),
+        list::row(t("settings_wifi.admin_toggle_wifi"), None, toggle_sw.upcast_ref::<gtk4::Widget>()),
     ]));
     content.append(&admin_section);
 
     let legacy_sw = switch(prefs.show_legacy_networks);
-    content.append(&details_card(&[details_control_row(
+    content.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[list::row(
         t("settings_wifi.show_legacy_networks"),
         None,
-        legacy_sw.upcast_ref(),
+        legacy_sw.upcast_ref::<gtk4::Widget>(),
     )]));
 
     let mac = if snap.details.hwaddr.is_empty() {
@@ -4690,7 +4601,7 @@ fn show_advanced_dialog(
     } else {
         snap.details.hwaddr.to_lowercase()
     };
-    content.append(&details_card(&[details_value_row(t("settings_wifi.adv_wifi_mac"), &mac).0]));
+    content.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[list::value_row(t("settings_wifi.adv_wifi_mac"), &mac).0]));
 
     // Redes conocidas: tabla con nombre, tipo de seguridad y menú «⋯».
     let known_section = GtkBox::builder()
@@ -4760,7 +4671,7 @@ fn show_advanced_dialog(
         row.append(
             &Label::builder()
                 .label(t("settings_wifi.empty_known"))
-                .css_classes(["wifi-details-sub"])
+                .css_classes(["mui-row-subtitle"])
                 .xalign(0.0)
                 .hexpand(true)
                 .build(),
@@ -4787,7 +4698,7 @@ fn show_advanced_dialog(
         name_col.append(
             &Label::builder()
                 .label(&net.ssid)
-                .css_classes(["wifi-details-title"])
+                .css_classes(["mui-row-title"])
                 .xalign(0.0)
                 .ellipsize(gtk4::pango::EllipsizeMode::End)
                 .max_width_chars(1)
@@ -4797,7 +4708,7 @@ fn show_advanced_dialog(
         row.append(&name_col);
         let sec_lbl = Label::builder()
             .label("")
-            .css_classes(["wifi-details-title"])
+            .css_classes(["mui-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .build();

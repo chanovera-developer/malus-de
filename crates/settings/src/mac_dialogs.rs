@@ -2,7 +2,7 @@
 //! si lo hay): el aviso con título, texto y «OK» a todo lo ancho, la confirmación con dos
 //! botones y la petición de un nombre («Crear configuración nueva con el siguiente nombre:»).
 
-use malus_de_ui::{button, surface};
+use malus_de_ui::{button, list, surface};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -10,7 +10,7 @@ use gtk4::{ApplicationWindow, Box as GtkBox, Entry, Label, Orientation};
 use malus_de_common::i18n::t;
 
 use crate::vpn_pane::attach_scrim;
-use crate::wifi_pane::{details_card};
+use crate::wifi_pane::{WIFI_CARD_SQUIRCLE_RADIUS};
 
 fn alert_window(parent: &ApplicationWindow, title: &str, width: i32) -> gtk4::Window {
     let dialog = gtk4::Window::builder()
@@ -136,12 +136,12 @@ pub(crate) fn show_name_prompt(
         .margin_end(20)
         .build();
     let prompt_row = GtkBox::builder()
-        .css_classes(["wifi-pref-row", "wifi-details-row"])
+        .css_classes(["mui-row"])
         .build();
     prompt_row.append(
         &Label::builder()
             .label(prompt)
-            .css_classes(["wifi-details-title"])
+            .css_classes(["mui-row-title"])
             .xalign(0.0)
             .hexpand(true)
             .wrap(true)
@@ -149,7 +149,7 @@ pub(crate) fn show_name_prompt(
     );
     let (name_row, entry) =
         crate::vpn_l2tp::field_row(t("settings_vpn.field_name"), "", initial, false);
-    page.append(&details_card(&[prompt_row, name_row]));
+    page.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[prompt_row, name_row]));
     vbox.append(&page);
     vbox.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 

@@ -1,5 +1,5 @@
-use malus_de_ui::{badge, button, popover, surface};
-use crate::wifi_pane::{details_card, details_control_row, details_value_row, detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
+use malus_de_ui::{badge, button, list, popover, surface};
+use crate::wifi_pane::{detail_kv_row, make_help_circle_button, WIFI_BADGE_SQUIRCLE_RADIUS, WIFI_CARD_SQUIRCLE_RADIUS};
 use malus_de_common::i18n::{t, tf};
 use gtk4::prelude::*;
 use gtk4::{
@@ -987,21 +987,21 @@ fn show_bt_device_details_dialog(
     let name_row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(16)
-        .css_classes(["wifi-pref-row", "wifi-details-row"])
+        .css_classes(["mui-row"])
         .build();
     name_row.append(
         &Label::builder()
             .label(t("settings_bluetooth.field_name"))
-            .css_classes(["wifi-details-title"])
+            .css_classes(["mui-row-title"])
             .xalign(0.0)
             .build(),
     );
     name_row.append(&name_entry);
-    content.append(&details_card(&[name_row]));
+    content.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[name_row]));
 
     // Tipo, dirección MAC, versión (si BlueZ la conoce) y reconexión automática (`Trusted`).
     let (version_row, version_lbl) =
-        details_value_row(t("settings_bluetooth.field_version"), "");
+        list::value_row(t("settings_bluetooth.field_version"), "");
     version_row.set_visible(false);
     let trust_sw = Switch::builder()
         .active(dev.trusted)
@@ -1019,11 +1019,11 @@ fn show_bt_device_details_dialog(
         });
         glib::Propagation::Proceed
     });
-    content.append(&details_card(&[
-        details_value_row(t("settings_bluetooth.field_device_type"), &dev.device_type_label).0,
-        details_value_row(t("settings_bluetooth.field_mac_address"), &dev.address).0,
+    content.append(&list::section(WIFI_CARD_SQUIRCLE_RADIUS, &[
+        list::value_row(t("settings_bluetooth.field_device_type"), &dev.device_type_label).0,
+        list::value_row(t("settings_bluetooth.field_mac_address"), &dev.address).0,
         version_row.clone(),
-        details_control_row(t("settings_bluetooth.auto_reconnect"), None, trust_sw.upcast_ref()),
+        list::row(t("settings_bluetooth.auto_reconnect"), None, trust_sw.upcast_ref::<gtk4::Widget>()),
     ]));
 
     // Alias y versión se leen aparte: la instantánea de la lista no los trae.
