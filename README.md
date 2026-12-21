@@ -35,7 +35,12 @@ curl -fsSL https://malus-de.site/install | bash -s -- --dir ~/src/malus-de --bra
 
 # Modo desarrollo: instala además clippy y rustfmt
 curl -fsSL https://malus-de.site/install | bash -s -- --dev
+
+# Sin pantalla de arranque gráfica (Plymouth); por defecto se activa con un gestor de login gráfico
+curl -fsSL https://malus-de.site/install | bash -s -- --no-plymouth
 ```
+
+La pantalla de arranque también se puede activar por separado con `sudo scripts/install-plymouth.sh`.
 
 </details>
 

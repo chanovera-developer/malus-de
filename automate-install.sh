@@ -12,6 +12,7 @@
 #   4. Detecta el gestor de inicio de sesión (GDM, SDDM, LightDM, LXDM, greetd, Ly...).
 #      Si no hay ninguno (distro solo-terminal) instala por defecto el gestor gráfico
 #      nativo de Malus DE (greetd + malus-greeter), u ofrece TTY / otros gestores.
+#   5. Con un gestor de login gráfico, activa la pantalla de arranque (Plymouth).
 # ==============================================================================
 set -euo pipefail
 
@@ -23,6 +24,7 @@ DEV_MODE=false
 ASSUME_YES=false
 FORCE_TTY_AUTOSTART=false
 FORCE_DM=""
+NO_PLYMOUTH=false
 
 usage() {
     cat <<'EOF'
@@ -34,6 +36,7 @@ Uso: automate-install.sh [opciones]
   --dev             Modo desarrollo: instala además clippy y rustfmt
   --tty-autostart   Sin gestor de login: iniciar Malus DE automáticamente en TTY1
   --dm NOMBRE       Instalar gestor de login: malus (nativo) | greetd | sddm | lightdm | gdm | tuigreet
+  --no-plymouth     No instalar la pantalla de arranque gráfica (Plymouth)
   -y, --yes         No preguntar (en modo CLI instala Malus DE Greeter por defecto)
   -h, --help        Mostrar esta ayuda
 
@@ -50,6 +53,7 @@ while [ $# -gt 0 ]; do
         --dev) DEV_MODE=true; shift ;;
         --tty-autostart) FORCE_TTY_AUTOSTART=true; shift ;;
         --dm) FORCE_DM="${2:-}"; shift 2 ;;
+        --no-plymouth) NO_PLYMOUTH=true; shift ;;
         -y|--yes) ASSUME_YES=true; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "❌ Opción desconocida: $1" >&2; usage >&2; exit 1 ;;
@@ -479,6 +483,25 @@ else
             ;;
         *) LAUNCH_NOW=false ;;
     esac
+fi
+
+# ------------------------------------------------------------------------------
+# Pantalla de arranque (Plymouth)
+# ------------------------------------------------------------------------------
+# Solo con una entrada gráfica: arrancando en TTY, Plymouth taparía la consola. El
+# greeter de texto (tuigreet/agreety) y Ly tampoco la aprovechan.
+has_graphical_login() {
+    case "$ACTIVE_DM" in
+        gdm|sddm|lightdm|lxdm|cosmic-greeter) return 0 ;;
+        greetd) grep -q 'malus-greeter' /etc/greetd/config.toml 2>/dev/null ;;
+        *) return 1 ;;
+    esac
+}
+
+if [ "$NO_PLYMOUTH" = false ] && has_graphical_login; then
+    echo ""
+    $SUDO bash "$INSTALL_DIR/scripts/install-plymouth.sh" \
+        || echo "   ⚠ No se pudo configurar Plymouth; el sistema arrancará sin pantalla de arranque gráfica."
 fi
 
 # ------------------------------------------------------------------------------
