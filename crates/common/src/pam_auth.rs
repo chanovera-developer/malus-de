@@ -236,7 +236,7 @@ pub fn verify_user_password(username: &str, password: &str) -> Result<bool, Stri
     };
 
     let mut last_err = None;
-    for service in ["system-auth", "login", "passwd"] {
+    for service in pam_services(&["/etc/pam.d", "/usr/lib/pam.d"]) {
         let Ok(c_service) = CString::new(service) else {
             continue;
         };
@@ -292,9 +292,50 @@ pub fn verify_user_password(username: &str, password: &str) -> Result<bool, Stri
     Err(last_err.unwrap_or_else(|| "No se pudo iniciar ningún servicio PAM".to_string()))
 }
 
+/// Servicio PAM propio de Malus, instalado por `install-session.sh` (ADR 0024, B4): el
+/// administrador puede ajustar el bloqueo sin tocar `login`.
+pub const MALUS_PAM_SERVICE: &str = "malus-de";
+
+/// Servicios PAM que se prueban, en orden: el propio y, de respaldo, los genéricos. Solo los que
+/// tienen archivo: con uno que falta, `pam_start` no falla, sino que usa `other`, y el resultado
+/// dependería de la distribución.
+fn pam_services(dirs: &[&str]) -> Vec<&'static str> {
+    let candidates = [MALUS_PAM_SERVICE, "system-auth", "login", "passwd"];
+    let present: Vec<&'static str> = candidates
+        .into_iter()
+        .filter(|svc| {
+            dirs.iter()
+                .any(|d| std::path::Path::new(d).join(svc).is_file())
+        })
+        .collect();
+    if present.is_empty() {
+        candidates[1..].to_vec()
+    } else {
+        present
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pam_services_prefer_malus_and_skip_missing_files() {
+        let dir = std::env::temp_dir().join(format!("malus-pam-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+        // Sin archivos: la lista genérica de siempre.
+        assert_eq!(pam_services(&[d]), ["system-auth", "login", "passwd"]);
+        std::fs::write(dir.join("login"), "").unwrap();
+        assert_eq!(pam_services(&[d]), ["login"]);
+        std::fs::write(dir.join(MALUS_PAM_SERVICE), "").unwrap();
+        assert_eq!(
+            pam_services(&["/no/existe", d]),
+            [MALUS_PAM_SERVICE, "login"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn current_username_returns_non_empty() {

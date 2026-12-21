@@ -30,12 +30,34 @@ pub fn cooldown_seconds_for_attempts(failed_attempts: u32) -> u64 {
     }
 }
 
+/// Dónde se guardan los intentos fallidos. El usuario `greeter` no suele tener `HOME`: entonces
+/// va a `XDG_RUNTIME_DIR`, que es solo suyo. Nunca a `/tmp`, donde otro usuario podría crear la
+/// carpeta antes y reiniciar el contador (ADR 0024, B3); sin ninguna de las tres, la ruta de
+/// `/run` no se puede crear y el estado solo vive en memoria.
 pub fn intrusion_state_path() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
-    base.join("malus-de").join("lock-intrusion.json")
+    state_base(
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+    )
+    .join("malus-de")
+    .join("lock-intrusion.json")
+}
+
+fn state_base(
+    data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    runtime: Option<PathBuf>,
+) -> PathBuf {
+    let absolute = |p: &PathBuf| p.is_absolute();
+    data_home
+        .filter(absolute)
+        .or_else(|| {
+            home.filter(|h| absolute(h) && h.is_dir())
+                .map(|h| h.join(".local").join("share"))
+        })
+        .or_else(|| runtime.filter(|r| absolute(r) && r.is_dir()))
+        .unwrap_or_else(|| PathBuf::from("/run/malus-de-sin-estado"))
 }
 
 pub fn load_state_from(path: &Path) -> IntrusionState {
@@ -131,6 +153,22 @@ pub fn dispatch_intrusion_alert(attempts: u32, last_failed: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_never_falls_back_to_tmp() {
+        let tmp = std::env::temp_dir();
+        let none = state_base(None, Some(PathBuf::from("/no/existe")), None);
+        assert!(!none.starts_with(&tmp) && none.starts_with("/run"));
+        assert_eq!(state_base(None, None, Some(tmp.clone())), tmp);
+        assert_eq!(
+            state_base(Some(PathBuf::from("/datos")), None, None),
+            PathBuf::from("/datos")
+        );
+        assert_eq!(
+            state_base(Some(PathBuf::from("relativa")), None, None),
+            PathBuf::from("/run/malus-de-sin-estado")
+        );
+    }
 
     #[test]
     fn progressive_cooldown_escalates_on_repeated_failures() {

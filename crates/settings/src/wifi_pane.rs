@@ -2600,6 +2600,22 @@ fn is_netbios_name(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Última comprobación antes de escribir `smb.conf` como root (ADR 0024, B1): ningún valor puede
+/// romper la línea ni empezar una sección, y los servidores WINS son IP o nombres de host. La
+/// interfaz ya filtra lo que se escribe; esto cubre cualquier otra ruta.
+fn smb_settings_are_safe(new: &SmbGlobalSettings) -> bool {
+    let line_safe = |v: &str| {
+        let v = v.trim();
+        !v.is_empty() && !v.starts_with('[') && !v.chars().any(|c| c.is_control())
+    };
+    new.netbios_name.as_deref().is_none_or(line_safe)
+        && new.workgroup.as_deref().is_none_or(line_safe)
+        && new
+            .wins_servers
+            .iter()
+            .all(|w| is_ip_address(w) || is_search_domain(w))
+}
+
 /// Escribe `smb.conf` con privilegios (pkexec pide la contraseña). Bloqueante: llamar en un hilo.
 fn write_smb_conf_privileged(content: &str) -> Result<(), String> {
     install_file_privileged(SMB_CONF_PATH, content)
@@ -4274,6 +4290,12 @@ fn show_network_details_dialog(
             workgroup: if workgroup == workgroup_in_use { smb_loaded.workgroup.clone() } else { Some(workgroup) },
             wins_servers: wins_list.values(),
         };
+        if new_smb != smb_loaded && !smb_settings_are_safe(&new_smb) {
+            if let Some((_, b)) = nav_ok.borrow().get(3) {
+                b.emit_clicked();
+            }
+            return;
+        }
         if new_smb != smb_loaded {
             let content = update_smb_global(&smb_raw, &new_smb);
             let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
@@ -5257,6 +5279,23 @@ no:Red\\:ConDosPuntos:11\\:22\\:33\\:44\\:55\\:66:Infra:6:2437 MHz:130 Mbit/s:45
         // Samba ignora mayúsculas y espacios en las claves.
         assert_eq!(parse_smb_global("[Global]\nNetBIOSName = MI-PC\n").netbios_name.as_deref(), Some("MI-PC"));
         assert!(is_netbios_name("MACBOOKAIR-BFD5") && !is_netbios_name("NOMBRE-DEMASIADO-LARGO") && !is_netbios_name("con espacio"));
+        // Nada que llegue a smb.conf puede romper la línea (ADR 0024, B1).
+        assert!(!is_netbios_name("X\ninclude=/a"));
+        let ok = SmbGlobalSettings {
+            netbios_name: Some("MI-PC".into()),
+            workgroup: Some("MI GRUPO".into()),
+            wins_servers: vec!["10.0.0.2".into(), "wins.lan".into()],
+        };
+        assert!(smb_settings_are_safe(&ok));
+        for bad in [
+            SmbGlobalSettings { netbios_name: Some("X\ninclude=/a/b".into()), ..ok.clone() },
+            SmbGlobalSettings { workgroup: Some("G\r\n[homes]".into()), ..ok.clone() },
+            SmbGlobalSettings { workgroup: Some("[homes]".into()), ..ok.clone() },
+            SmbGlobalSettings { wins_servers: vec!["1.2.3.4\ninclude=/x".into()], ..ok.clone() },
+            SmbGlobalSettings { wins_servers: vec!["a b".into()], ..ok.clone() },
+        ] {
+            assert!(!smb_settings_are_safe(&bad), "{bad:?}");
+        }
     }
 
     #[test]

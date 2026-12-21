@@ -392,6 +392,28 @@ if [ ! -f "/usr/libexec/xdg-desktop-portal-gtk" ] && [ ! -f "/usr/lib/xdg-deskto
     fi
 fi
 
+# Servicio PAM propio para la pantalla de bloqueo y las contraseñas de Malus (ADR 0024, B4).
+# Hereda la pila de la distribución; el administrador puede editarlo (huella, faillock) sin
+# tocar `login`. No se sobrescribe si ya existe.
+if [ ! -e /etc/pam.d/malus-de ]; then
+    if [ -f /etc/pam.d/system-auth ] || [ -f /usr/lib/pam.d/system-auth ]; then
+        PAM_MALUS_BODY="auth     include  system-auth
+account  include  system-auth"
+    elif [ -f /etc/pam.d/common-auth ]; then
+        PAM_MALUS_BODY="@include common-auth
+@include common-account"
+    else
+        PAM_MALUS_BODY=""
+    fi
+    if [ -n "$PAM_MALUS_BODY" ]; then
+        printf '#%%PAM-1.0\n# Malus DE: pantalla de bloqueo y app Contraseñas.\n%s\n' "$PAM_MALUS_BODY" > /etc/pam.d/malus-de
+        chmod 644 /etc/pam.d/malus-de
+        echo "🔐 Servicio PAM /etc/pam.d/malus-de instalado."
+    else
+        echo "⚠️  Ni system-auth ni common-auth: Malus usará los servicios PAM genéricos."
+    fi
+fi
+
 # Asegurar que el servicio de llavero (org.freedesktop.secrets) esté instalado
 if ! command -v gnome-keyring-daemon >/dev/null 2>&1; then
     echo "🔐 Instalando servicio de llavero del sistema (gnome-keyring)..."

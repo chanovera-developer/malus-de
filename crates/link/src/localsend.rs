@@ -1149,6 +1149,10 @@ fn handle_http_connection(
         .unwrap_or(false);
 
     match (method.as_str(), path.as_str()) {
+        // Con la recepción apagada el equipo no se da a conocer (ADR 0024, B2).
+        ("GET", "/api/localsend/v2/info") if shared.lock().unwrap().mode == AirDropMode::Off => {
+            let _ = write_http_response(reader.get_mut(), 403, "Forbidden", "text/plain", b"");
+        }
         ("GET", "/api/localsend/v2/info") => {
             let dto = build_info_response(shared);
             let body = serde_json::to_vec(&dto).unwrap_or_default();
@@ -3036,6 +3040,12 @@ mod tests {
         }
         too_many_hdrs.push_str("\r\n");
         assert_eq!(send_raw(&too_many_hdrs), 431);
+
+        // Con la recepción apagada, /info no responde con el nombre del equipo (ADR 0024, B2).
+        let info = "GET /api/localsend/v2/info HTTP/1.1\r\n\r\n";
+        assert_eq!(send_raw(info), 200);
+        recv.lock().unwrap().mode = AirDropMode::Off;
+        assert_eq!(send_raw(info), 403);
 
         running.store(false, Ordering::SeqCst);
         let _ = handle.join();

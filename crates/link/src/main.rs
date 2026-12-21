@@ -3,7 +3,6 @@ use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{ipc_socket_path, IpcMessage};
 use malus_de_common::logging::init_logging;
 use std::io::{BufRead, BufReader};
-use std::net::UdpSocket;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,6 +12,8 @@ use zbus::interface;
 
 mod airdrop;
 mod localsend;
+// Paquetes de KDE Connect (ADR 0019), para cuando se implemente.
+#[allow(dead_code)]
 mod protocol;
 
 use airdrop::{
@@ -20,9 +21,6 @@ use airdrop::{
     AirDropMode, AirDropPeer,
 };
 use localsend::{LocalSendEngine, LOCALSEND_PEER_PREFIX};
-use protocol::NetworkPacket;
-
-const KDE_CONNECT_PORT: u16 = 1716;
 
 #[derive(Clone)]
 pub struct LinkServer {
@@ -366,35 +364,8 @@ fn main() -> Result<()> {
     let localsend_engine =
         LocalSendEngine::start(device_name.clone(), downloads_dir.clone(), is_running.clone());
 
-    // Descubrimiento UDP en puerto 1716 (KDE Connect)
-    let run_udp = is_running.clone();
-    std::thread::spawn(
-        move || match UdpSocket::bind(("0.0.0.0", KDE_CONNECT_PORT)) {
-            Ok(socket) => {
-                info!(
-                    "Socket UDP KDE Connect escuchando en 0.0.0.0:{}",
-                    KDE_CONNECT_PORT
-                );
-                let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
-                let mut buf = [0u8; 4096];
-                while run_udp.load(Ordering::SeqCst) {
-                    if let Ok((len, src)) = socket.recv_from(&mut buf) {
-                        if let Ok(text) = std::str::from_utf8(&buf[..len]) {
-                            if let Ok(packet) = serde_json::from_str::<NetworkPacket>(text) {
-                                info!("Paquete recibido de {}: {}", src, packet.packet_type);
-                            }
-                        }
-                    }
-                }
-            }
-            Err(err) => {
-                warn!(
-                    "Puerto UDP {} no disponible ({:?}). Modo pasivo activado.",
-                    KDE_CONNECT_PORT, err
-                );
-            }
-        },
-    );
+    // KDE Connect (ADR 0019) aún no está implementado: no se abre el puerto UDP 1716 hasta
+    // que lo esté (ADR 0024, B2).
 
     // Publicar servicio D-Bus org.malus_de.Link
     let s_server = LinkServer {

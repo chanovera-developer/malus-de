@@ -227,11 +227,12 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 - [ ] Sin aislar todavía: el audio con `ffplay` (necesita el socket de PipeWire/Pulse), la extracción de archivos comprimidos de `jobs.rs` y el fondo de escritorio (escriben muchos archivos en una carpeta elegida) y las vistas previas de capturas propias. Quedan para una revisión posterior.
 - [ ] Prueba en pantalla: miniaturas de vídeo en Branches y el escritorio, y la vista rápida de una imagen HEIC, un vídeo, un PDF y un zip.
 
-### Fase 6 — Correcciones menores (B1–B4)
-- [ ] B1: validación de NetBIOS, grupo de trabajo y WINS, con pruebas.
-- [ ] B2: Malus Link sin anuncio ni `/info` con la recepción apagada; fuera el socket UDP 1716.
-- [ ] B3: greeter sin respaldos en `/tmp`; revisar los grupos `video` e `input` en las tres distribuciones.
-- [ ] B4: `/etc/pam.d/malus-de` instalado por `install-session.sh` y usado primero por `pam_auth.rs`.
+### Fase 6 — Correcciones menores (B1–B4) ✅ (2026-12-21, falta la prueba en pantalla)
+- [x] B1: la interfaz ya validaba NetBIOS y grupo de trabajo (`[A-Z0-9_-]`, 15 caracteres) y los WINS nuevos (solo IP); la auditoría no lo vio. Se añade `smb_settings_are_safe` justo antes de escribir como root: ningún valor puede tener caracteres de control ni empezar por `[`, y los WINS son IP o nombre de host. Con pruebas de inyección.
+- [x] B2: el anuncio inicial ya respetaba «Desactivado». Ahora `/info` responde 403 con la recepción apagada (con prueba). Fuera el socket UDP 1716: KDE Connect (ADR 0019) no está implementado. `/register` sigue respondiendo, porque es como contestan los otros equipos a una búsqueda que hace el propio usuario.
+- [x] B3: `malus-greeter` ya no usa nombres fijos en `/tmp`. Sin un `XDG_RUNTIME_DIR` propio, avisa y crea uno con `mktemp -d` en lugar de no arrancar, para no dejar el equipo sin pantalla de acceso; el log va a `/var/cache/malus-de/greeter` o a `XDG_RUNTIME_DIR`. También `intrusion.rs` (contador de intentos fallidos del bloqueo), que recurría a `/tmp/malus-de/` sin `HOME`, el caso del usuario `greeter`: ahora usa `XDG_RUNTIME_DIR` y, si no hay, solo memoria.
+- [ ] B3: grupos `video` e `input` del usuario `greeter`. `input` lo usa el vigilante de Ctrl+Alt+Retroceso, que lee el teclado directamente, y el greeter termina al abrir la sesión, así que el riesgo se limita a la pantalla de acceso. Quitarlos necesita probar greetd en las tres distribuciones: queda pendiente.
+- [x] B4: `install-session.sh` instala `/etc/pam.d/malus-de` (incluye `system-auth` o `common-auth`; no se sobrescribe si existe). `pam_auth.rs` lo prueba primero y solo usa servicios cuyo archivo existe: con uno que falta, `pam_start` no falla sino que usa `other`.
 
 ### Fase 7 — Dependencias y nueva revisión
 - [ ] Instalar `cargo-audit` y `cargo-deny`, añadir `deny.toml` y resolver lo que salga.
