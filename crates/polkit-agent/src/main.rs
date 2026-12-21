@@ -57,12 +57,23 @@ struct Active {
     claim: Option<fprint::FprintClaim>,
 }
 
+impl Drop for Active {
+    fn drop(&mut self) {
+        if let Some(ref mut pw) = self.queued_password {
+            malus_de_common::pam_auth::zeroize_string(pw);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Controller {
     app: Option<gtk4::Application>,
     queue: VecDeque<(AuthRequest, async_channel::Sender<bool>)>,
     active: Option<Active>,
     preparing: bool,
+    /// Cookie actualmente en preparación asíncrona y marca de cancelación (ADR 0024, B13).
+    preparing_cookie: Option<String>,
+    preparing_cancelled: bool,
     generation: u64,
     helper_tx: Option<async_channel::Sender<(u64, HelperEvent)>>,
 }
@@ -138,6 +149,9 @@ fn on_agent_event(ev: AgentEvent) {
                     }
                     keep
                 });
+                if c.preparing && c.preparing_cookie.as_deref() == Some(cookie.as_str()) {
+                    c.preparing_cancelled = true;
+                }
                 c.active.as_ref().is_some_and(|a| a.request.cookie == cookie)
             });
             if is_active {
@@ -154,7 +168,11 @@ fn show_next() {
             return None;
         }
         let next = c.queue.pop_front();
-        c.preparing = next.is_some();
+        if let Some((ref req, _)) = next {
+            c.preparing = true;
+            c.preparing_cookie = Some(req.cookie.clone());
+            c.preparing_cancelled = false;
+        }
         next
     });
     let Some((request, reply)) = next else { return };
@@ -171,8 +189,30 @@ fn show_next() {
         .await
         .ok()
         .flatten();
+        let was_cancelled = with_ctrl(|c| {
+            let cancelled = c.preparing_cancelled;
+            if cancelled {
+                c.preparing = false;
+                c.preparing_cookie = None;
+                c.preparing_cancelled = false;
+            }
+            cancelled
+        });
+        if was_cancelled {
+            let _ = reply.try_send(false);
+            show_next();
+            return;
+        }
         let mode = if has_fingerprint { Mode::Biometric } else { Mode::Password };
-        let Some(app) = with_ctrl(|c| c.app.clone()) else { return };
+        let Some(app) = with_ctrl(|c| c.app.clone()) else {
+            with_ctrl(|c| {
+                c.preparing = false;
+                c.preparing_cookie = None;
+                c.preparing_cancelled = false;
+            });
+            let _ = reply.try_send(false);
+            return;
+        };
         let ui = build_ui(&app, &request, &identity, mode, parent.as_ref());
         ui.window.present();
         if mode == Mode::Password {
@@ -180,6 +220,8 @@ fn show_next() {
         }
         with_ctrl(|c| {
             c.preparing = false;
+            c.preparing_cookie = None;
+            c.preparing_cancelled = false;
             c.active = Some(Active {
                 request,
                 reply,
@@ -291,11 +333,12 @@ fn on_helper_event(generation: u64, ev: HelperEvent) {
                 let switched = active.mode == Mode::Biometric;
                 active.mode = Mode::Password;
                 active.awaiting_answer = true;
-                if let Some(pw) = active.queued_password.take() {
+                if let Some(mut pw) = active.queued_password.take() {
                     active.awaiting_answer = false;
                     if let Some(h) = active.helper.as_mut() {
                         h.respond(&pw);
                     }
+                    malus_de_common::pam_auth::zeroize_string(&mut pw);
                 }
                 Some(switched)
             });
@@ -316,7 +359,9 @@ fn on_helper_event(generation: u64, ev: HelperEvent) {
             with_ctrl(|c| {
                 if let Some(active) = c.active.as_mut() {
                     active.mode = Mode::Password;
-                    active.queued_password = None;
+                    if let Some(mut pw) = active.queued_password.take() {
+                        malus_de_common::pam_auth::zeroize_string(&mut pw);
+                    }
                     set_inputs_sensitive(&active.ui, true);
                     active.ui.pw_entry.set_text("");
                     active.ui.pw_entry.grab_focus();
@@ -337,17 +382,20 @@ fn submit() {
     }
     let next = with_ctrl(|c| {
         let Some(active) = c.active.as_mut() else { return Next::Nothing };
-        let password = active.ui.pw_entry.text().to_string();
+        let mut password = active.ui.pw_entry.text().to_string();
         let typed_user = active.ui.user_entry.text().to_string();
         let Some(identity) = agent::find_identity(&active.request.identities, &typed_user).cloned()
         else {
+            malus_de_common::pam_auth::zeroize_string(&mut password);
             return Next::Shake;
         };
         set_inputs_sensitive(&active.ui, false);
         if identity.uid != active.identity.uid {
             // Otra cuenta administradora: nueva conversación para ella.
             active.identity = identity;
-            active.queued_password = Some(password);
+            if let Some(mut old) = active.queued_password.replace(password) {
+                malus_de_common::pam_auth::zeroize_string(&mut old);
+            }
             return Next::Restart;
         }
         if active.awaiting_answer {
@@ -355,8 +403,9 @@ fn submit() {
             if let Some(h) = active.helper.as_mut() {
                 h.respond(&password);
             }
-        } else {
-            active.queued_password = Some(password);
+            malus_de_common::pam_auth::zeroize_string(&mut password);
+        } else if let Some(mut old) = active.queued_password.replace(password) {
+            malus_de_common::pam_auth::zeroize_string(&mut old);
         }
         Next::Nothing
     });

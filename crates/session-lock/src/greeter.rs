@@ -53,19 +53,31 @@ pub fn greetd_socket_path() -> Option<PathBuf> {
 }
 
 fn write_frame<W: Write>(stream: &mut W, req: &GreetdRequest) -> Result<(), String> {
-    let payload = serde_json::to_vec(req).map_err(|e| format!("Error serializando JSON: {e}"))?;
-    let len = u32::try_from(payload.len())
-        .map_err(|_| "Mensaje IPC demasiado grande".to_string())?;
-    stream
+    let mut payload =
+        serde_json::to_vec(req).map_err(|e| format!("Error serializando JSON: {e}"))?;
+    let len = match u32::try_from(payload.len()) {
+        Ok(n) => n,
+        Err(_) => {
+            malus_de_common::pam_auth::zeroize_bytes(&mut payload);
+            return Err("Mensaje IPC demasiado grande".to_string());
+        }
+    };
+    let write_res = stream
         .write_all(&len.to_le_bytes())
-        .map_err(|e| format!("Error escribiendo longitud IPC: {e}"))?;
-    stream
-        .write_all(&payload)
-        .map_err(|e| format!("Error escribiendo payload IPC: {e}"))?;
-    stream
-        .flush()
-        .map_err(|e| format!("Error vaciando stream IPC: {e}"))?;
-    Ok(())
+        .map_err(|e| format!("Error escribiendo longitud IPC: {e}"))
+        .and_then(|()| {
+            stream
+                .write_all(&payload)
+                .map_err(|e| format!("Error escribiendo payload IPC: {e}"))
+        })
+        .and_then(|()| {
+            stream
+                .flush()
+                .map_err(|e| format!("Error vaciando stream IPC: {e}"))
+        });
+    // Sobrescribir el búfer JSON (puede contener la contraseña) antes de liberarlo (ADR 0024, B13).
+    malus_de_common::pam_auth::zeroize_bytes(&mut payload);
+    write_res
 }
 
 fn read_frame<R: Read>(stream: &mut R) -> Result<GreetdResponse, String> {
@@ -177,10 +189,15 @@ pub fn authenticate_and_start_session(
                     "info" | "error" => None,
                     _ => None,
                 };
-                response = match exchange(
-                    &mut stream,
-                    &GreetdRequest::PostAuthMessageResponse { response: reply },
-                ) {
+                let mut req = GreetdRequest::PostAuthMessageResponse { response: reply };
+                let exchange_res = exchange(&mut stream, &req);
+                if let GreetdRequest::PostAuthMessageResponse {
+                    response: Some(ref mut secret),
+                } = req
+                {
+                    malus_de_common::pam_auth::zeroize_string(secret);
+                }
+                response = match exchange_res {
                     Ok(r) => r,
                     Err(err) => return GreeterAuthOutcome::TransportError(err),
                 };

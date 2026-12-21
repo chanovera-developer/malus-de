@@ -45,8 +45,9 @@ async function checkRateLimit(request, env) {
 }
 
 function isAuthorized(request, env) {
-  const expected = env.CRASH_API_TOKEN;
-  if (!expected) return true;
+  const expected = typeof env.CRASH_API_TOKEN === "string" ? env.CRASH_API_TOKEN.trim() : "";
+  // Fail-closed: rechazar cualquier petición si CRASH_API_TOKEN no está configurado (ADR 0024, B11).
+  if (!expected) return false;
   const headerToken = request.headers.get("X-Malus-Token");
   const auth = request.headers.get("Authorization") || "";
   const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";

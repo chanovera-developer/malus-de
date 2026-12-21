@@ -1839,7 +1839,8 @@ fn build_lock_window(
                     let session_id_for_state =
                         selected_session.as_ref().map(|s| s.id.clone());
                     let outcome = gio::spawn_blocking(move || {
-                        if demo {
+                        let mut password = password;
+                        let res = if demo {
                             std::thread::sleep(Duration::from_millis(320));
                             if password == "wrong" {
                                 greeter::GreeterAuthOutcome::AuthFailed(
@@ -1848,12 +1849,7 @@ fn build_lock_window(
                             } else {
                                 greeter::GreeterAuthOutcome::SessionStarted
                             }
-                        } else {
-                            let Some(sock) = greeter::greetd_socket_path() else {
-                                return greeter::GreeterAuthOutcome::TransportError(
-                                    t("session_lock.greeter_connecting_error").to_string(),
-                                );
-                            };
+                        } else if let Some(sock) = greeter::greetd_socket_path() {
                             let session = selected_session.unwrap_or(users::WaylandSessionEntry {
                                 id: "malus".to_string(),
                                 name: "Malus DE".to_string(),
@@ -1868,7 +1864,13 @@ fn build_lock_window(
                                 &session.exec_cmd,
                                 &env,
                             )
-                        }
+                        } else {
+                            greeter::GreeterAuthOutcome::TransportError(
+                                t("session_lock.greeter_connecting_error").to_string(),
+                            )
+                        };
+                        malus_de_common::pam_auth::zeroize_string(&mut password);
+                        res
                     })
                     .await;
 
@@ -1930,7 +1932,10 @@ fn build_lock_window(
 
             glib::MainContext::default().spawn_local(async move {
                 let auth_result = gio::spawn_blocking(move || {
-                    auth::verify_user_password(&user, &password)
+                    let mut password = password;
+                    let res = auth::verify_user_password(&user, &password);
+                    malus_de_common::pam_auth::zeroize_string(&mut password);
+                    res
                 })
                 .await;
 

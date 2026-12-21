@@ -6,11 +6,10 @@ use gtk4::{
     ScrolledWindow, SearchEntry, Stack, StackTransitionType, WindowControls, WindowHandle,
 };
 use malus_de_common::i18n::{self, t, tf};
-use malus_de_common::ipc::{ipc_socket_path, IpcClient, IpcMessage};
+use malus_de_common::ipc::{connect_ipc_socket, IpcClient, IpcMessage};
 use malus_de_common::logging::init_logging;
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
@@ -178,7 +177,7 @@ fn main() {
     // Escuchar eventos IPC del compositor para recargar idioma si se cambia desde ctl u otro proceso
     let (lang_tx, lang_rx) = async_channel::unbounded::<()>();
     std::thread::spawn(move || loop {
-        if let Ok(stream) = UnixStream::connect(ipc_socket_path()) {
+        if let Ok(stream) = connect_ipc_socket() {
             let reader = BufReader::new(stream);
             for line in reader.lines().map_while(Result::ok) {
                 if let Ok(IpcMessage::LanguageChanged { .. }) =

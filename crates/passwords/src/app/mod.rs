@@ -576,8 +576,11 @@ impl Ui {
                 gdk::ContentProvider::for_bytes("UTF8_STRING", &bytes),
                 gdk::ContentProvider::for_bytes("x-kde-passwordManagerHint", &glib::Bytes::from_static(b"secret")),
             ]);
-            if clipboard.set_content(Some(&provider)).is_err() {
-                clipboard.set_text(text);
+            if let Err(err) = clipboard.set_content(Some(&provider)) {
+                // No degradar a `set_text` sin `x-kde-passwordManagerHint` para no filtrar el
+                // secreto al historial del portapapeles (ADR 0024, B6).
+                tracing::warn!("No se pudo copiar el secreto con marca sensible: {err}");
+                return;
             }
             if let Some(id) = self.clipboard_timer.borrow_mut().take() {
                 id.remove();

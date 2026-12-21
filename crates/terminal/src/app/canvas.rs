@@ -1457,6 +1457,25 @@ fn open_detected_link(target: &LinkTarget) {
             let _ = std::process::Command::new("xdg-open").arg(url).spawn();
         }
         LinkTarget::FilePath { path, .. } => {
+            if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
+                // No ejecutar lanzadores `.desktop` sin confianza desde ⌘+clic (ADR 0024, M5).
+                if malus_de_common::apps::desktop_entry_trust(path)
+                    == malus_de_common::apps::DesktopTrust::Untrusted
+                {
+                    tracing::warn!(
+                        "🔒 [SECURITY] Bloqueada la apertura de lanzador .desktop sin confianza desde Terminal: {:?}",
+                        path
+                    );
+                    if let Some(parent) = path.parent() {
+                        let _ = std::process::Command::new("malus-de-branches")
+                            .arg(parent)
+                            .spawn();
+                    }
+                    return;
+                }
+                let _ = malus_de_common::apps::spawn_desktop_entry_path(path);
+                return;
+            }
             if path.is_dir() {
                 let _ = std::process::Command::new("malus-de-branches")
                     .arg(path)

@@ -1455,9 +1455,10 @@ fn wifi_signal_icon_name(signal: u8) -> &'static str {
     }
 }
 
-/// Conecta a una red Wi-Fi protegida usando D-Bus (`org.freedesktop.NetworkManager`)
-/// para evitar exponer la contraseña como argumento CLI en `/proc/<pid>/cmdline`.
-fn connect_wifi_protected_dbus(ssid: &str, password: &str, hidden: bool) -> Result<(), String> {
+/// Conecta a una red Wi-Fi (abierta, protegida o oculta) usando D-Bus
+/// (`org.freedesktop.NetworkManager.AddAndActivateConnection`), evitando tanto exponer la
+/// contraseña en `/proc/<pid>/cmdline` como la inyección de opciones `-` en `nmcli` (ADR 0024, B7).
+fn connect_wifi_dbus(ssid: &str, password: Option<&str>, hidden: bool) -> Result<(), String> {
     use std::collections::HashMap;
     use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 
@@ -1516,10 +1517,6 @@ fn connect_wifi_protected_dbus(ssid: &str, password: &str, hidden: bool) -> Resu
         wireless_section.insert("hidden", Value::from(true));
     }
 
-    let mut security_section: HashMap<&str, Value<'_>> = HashMap::new();
-    security_section.insert("key-mgmt", Value::from("wpa-psk"));
-    security_section.insert("psk", Value::from(password));
-
     let mut ipv4_section: HashMap<&str, Value<'_>> = HashMap::new();
     ipv4_section.insert("method", Value::from("auto"));
 
@@ -1529,7 +1526,12 @@ fn connect_wifi_protected_dbus(ssid: &str, password: &str, hidden: bool) -> Resu
     let mut settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
     settings.insert("connection", connection_section);
     settings.insert("802-11-wireless", wireless_section);
-    settings.insert("802-11-wireless-security", security_section);
+    if let Some(pw) = password {
+        let mut security_section: HashMap<&str, Value<'_>> = HashMap::new();
+        security_section.insert("key-mgmt", Value::from("wpa-psk"));
+        security_section.insert("psk", Value::from(pw));
+        settings.insert("802-11-wireless-security", security_section);
+    }
     settings.insert("ipv4", ipv4_section);
     settings.insert("ipv6", ipv6_section);
 
@@ -1561,13 +1563,13 @@ fn connect_wifi_async(
     let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
     std::thread::spawn(move || {
         let res = if let Some(pw) = password {
-            connect_wifi_protected_dbus(&ssid, &pw, false)
+            connect_wifi_dbus(&ssid, Some(&pw), false)
         } else if known {
             run_nmcli(&["connection", "up", "id", &ssid])
-                .or_else(|_| run_nmcli(&["device", "wifi", "connect", &ssid]))
                 .map(|_| ())
+                .or_else(|_| connect_wifi_dbus(&ssid, None, false))
         } else {
-            run_nmcli(&["device", "wifi", "connect", &ssid]).map(|_| ())
+            connect_wifi_dbus(&ssid, None, false)
         };
         let _ = tx.send_blocking(res);
     });
@@ -1601,7 +1603,9 @@ fn set_wifi_autoconnect_async(ssid: String, on: bool, reload: Rc<dyn Fn(bool)>) 
     });
 }
 
-/// Copia al portapapeles la contraseña guardada de una red y lo avisa en el banner.
+/// Copia al portapapeles la contraseña guardada de una red marcada como secreto
+/// (`x-kde-passwordManagerHint`) para que el historial del portapapeles no la persista,
+/// y la borra automáticamente a los 45 s si sigue siendo local (ADR 0024, B6).
 fn copy_wifi_password_async(ssid: String, banner: &Label) {
     let b = banner.clone();
     let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
@@ -1621,8 +1625,30 @@ fn copy_wifi_password_async(ssid: String, banner: &Label) {
         match rx.recv().await {
             Ok(Ok(pw)) if !pw.trim().is_empty() => {
                 if let Some(display) = gtk4::gdk::Display::default() {
-                    display.clipboard().set_text(pw.trim());
-                    b.set_label(t("settings_wifi.password_copied"));
+                    let clipboard = display.clipboard();
+                    let bytes = glib::Bytes::from(pw.trim().as_bytes());
+                    let provider = gtk4::gdk::ContentProvider::new_union(&[
+                        gtk4::gdk::ContentProvider::for_bytes("text/plain;charset=utf-8", &bytes),
+                        gtk4::gdk::ContentProvider::for_bytes("text/plain", &bytes),
+                        gtk4::gdk::ContentProvider::for_bytes("UTF8_STRING", &bytes),
+                        gtk4::gdk::ContentProvider::for_bytes(
+                            "x-kde-passwordManagerHint",
+                            &glib::Bytes::from_static(b"secret"),
+                        ),
+                    ]);
+                    if clipboard.set_content(Some(&provider)).is_ok() {
+                        b.set_label(t("settings_wifi.password_copied"));
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_secs(45),
+                            move || {
+                                if clipboard.is_local() {
+                                    let _ = clipboard.set_content(None::<&gtk4::gdk::ContentProvider>);
+                                }
+                            },
+                        );
+                    } else {
+                        b.set_label(t("settings_wifi.clipboard_unavailable"));
+                    }
                 } else {
                     b.set_label(t("settings_wifi.clipboard_unavailable"));
                 }
@@ -1894,9 +1920,9 @@ fn show_hidden_network_dialog(
         let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
         std::thread::spawn(move || {
             let res = if open {
-                run_nmcli(&["device", "wifi", "connect", &ssid, "hidden", "yes"]).map(|_| ())
+                connect_wifi_dbus(&ssid, None, true)
             } else {
-                connect_wifi_protected_dbus(&ssid, &pw, true)
+                connect_wifi_dbus(&ssid, Some(&pw), true)
             };
             let _ = tx.send_blocking(res);
         });
@@ -2654,10 +2680,6 @@ fn run_privileged_with_stdin(mut cmd: Command, input: &[u8]) -> Result<(), Strin
         let _ = stdin.write_all(input);
     }
     pkexec_result(child.wait())
-}
-
-fn remove_file_privileged(path: &str) -> Result<(), String> {
-    pkexec_result(Command::new("pkexec").args(["rm", "-f", path]).status())
 }
 
 fn pkexec_result(status: std::io::Result<std::process::ExitStatus>) -> Result<(), String> {
@@ -4420,26 +4442,40 @@ fn show_network_details_dialog(
     crate::present_attached_modal(&dialog, parent);
 }
 
-// «Solicitar la autorización del administrador» (Avanzado). La regla de polkit es fija
-// (data/polkit, la instala install-session.sh) y cada opción activada es un archivo en una
-// carpeta 1777: activarla o desactivarla no pide contraseña, como en macOS.
+// «Solicitar la autorización del administrador» (Avanzado). La regla de polkit y los marcadores
+// viven en `/var/lib/malus-de/wifi-admin` (`0755` propiedad de `root:root`, ADR 0024 M9), así
+// que activar o desactivar la restricción exige siempre autorización de administrador vía `pkexec`.
 const WIFI_POLKIT_RULES: &str = include_str!("../../../data/polkit/49-malus-de-wifi.rules");
 const WIFI_ADMIN_FLAG_DIR: &str = "/var/lib/malus-de/wifi-admin";
 const WIFI_ADMIN_CHANGE_NETWORKS: &str = "change-networks";
 const WIFI_ADMIN_TOGGLE_WIFI: &str = "toggle-wifi";
 
 fn wifi_admin_flag(name: &str) -> bool {
-    std::path::Path::new(WIFI_ADMIN_FLAG_DIR).join(name).exists()
+    let dir = std::path::Path::new(WIFI_ADMIN_FLAG_DIR);
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if !meta.is_dir() {
+        return false;
+    }
+    dir.join(name)
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_file())
 }
 
 const WIFI_ADMIN_SETUP_SCRIPT: &str = include_str!("../../../data/polkit/setup-wifi-admin.sh");
 /// Etiqueta SELinux que polkitd puede leer (la de /var/lib/polkit-1).
 const WIFI_ADMIN_SELINUX_TYPE: &str = "policykit_var_lib_t";
 
-/// La carpeta de opciones existe y, con SELinux activo, tiene la etiqueta que polkitd puede
-/// leer (sin ella la regla no ve los archivos y nunca pide la contraseña).
+/// Comprueba que `/var/lib/malus-de/wifi-admin` sea un directorio real propiedad de `root`,
+/// no escribible por grupo ni por otros (`mode & 0o022 == 0`, ADR 0024 M9), y con etiqueta
+/// SELinux válida si está en modo enforcing.
 fn wifi_admin_support_ready() -> bool {
-    if !std::path::Path::new(WIFI_ADMIN_FLAG_DIR).is_dir() {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::symlink_metadata(WIFI_ADMIN_FLAG_DIR) else {
+        return false;
+    };
+    if !meta.is_dir() || meta.uid() != 0 || (meta.mode() & 0o022) != 0 {
         return false;
     }
     if !std::path::Path::new("/sys/fs/selinux/enforce").exists() {
@@ -4452,41 +4488,27 @@ fn wifi_admin_support_ready() -> bool {
         .unwrap_or(false)
 }
 
-/// Prepara la regla, la carpeta y su etiqueta SELinux si faltan (instalaciones anteriores):
-/// una sola vez, con la contraseña de un administrador. Mismo script que install-session.sh.
-fn ensure_wifi_admin_support() -> Result<(), String> {
-    if wifi_admin_support_ready() {
+/// Actualiza la regla de polkit, asegura permisos `0755 root:root` y aplica ambos marcadores
+/// en una sola invocación `pkexec` (ADR 0024, M1 y M9).
+fn apply_wifi_admin_flags(change_networks: bool, toggle_wifi: bool) -> Result<(), String> {
+    let cur_change = wifi_admin_flag(WIFI_ADMIN_CHANGE_NETWORKS);
+    let cur_toggle = wifi_admin_flag(WIFI_ADMIN_TOGGLE_WIFI);
+    if cur_change == change_networks && cur_toggle == toggle_wifi && wifi_admin_support_ready() {
         return Ok(());
     }
-    // La regla va por la entrada estándar («-»), no por un archivo de /tmp (ADR 0024, M1).
+    let change_arg = if change_networks { "1" } else { "0" };
+    let toggle_arg = if toggle_wifi { "1" } else { "0" };
     let mut cmd = Command::new("pkexec");
-    cmd.args(["sh", "-c", WIFI_ADMIN_SETUP_SCRIPT, "setup-wifi-admin", "-"]);
+    cmd.args([
+        "sh",
+        "-c",
+        WIFI_ADMIN_SETUP_SCRIPT,
+        "setup-wifi-admin",
+        "-",
+        change_arg,
+        toggle_arg,
+    ]);
     run_privileged_with_stdin(cmd, WIFI_POLKIT_RULES.as_bytes())
-}
-
-/// Crea o borra el archivo de una opción. Uno creado por otro usuario no se puede borrar en
-/// una carpeta 1777: entonces se pide la contraseña de un administrador.
-fn set_wifi_admin_flag(name: &str, on: bool) -> Result<(), String> {
-    let path = std::path::Path::new(WIFI_ADMIN_FLAG_DIR).join(name);
-    match (on, path.exists()) {
-        (true, false) => std::fs::write(&path, format!("{}\n", std::env::var("USER").unwrap_or_default()))
-            .map_err(|e| e.to_string()),
-        (false, true) => match std::fs::remove_file(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                remove_file_privileged(&path.to_string_lossy())
-            }
-            other => other.map_err(|e| e.to_string()),
-        },
-        _ => Ok(()),
-    }
-}
-
-fn apply_wifi_admin_flags(change_networks: bool, toggle_wifi: bool) -> Result<(), String> {
-    if change_networks || toggle_wifi {
-        ensure_wifi_admin_support()?;
-    }
-    set_wifi_admin_flag(WIFI_ADMIN_CHANGE_NETWORKS, change_networks)?;
-    set_wifi_admin_flag(WIFI_ADMIN_TOGGLE_WIFI, toggle_wifi)
 }
 
 /// Seguridad antigua que macOS oculta salvo con «Mostrar opciones y redes antiguas».

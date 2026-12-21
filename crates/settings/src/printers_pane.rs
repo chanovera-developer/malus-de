@@ -201,7 +201,8 @@ fn derive_device_display_name(uri: &str) -> String {
     uri.to_string()
 }
 
-/// Convierte un nombre legible en un nombre de cola CUPS válido (`A-Za-z0-9_-`).
+/// Convierte un nombre legible en un nombre de cola CUPS válido (`A-Za-z0-9_-`) que nunca
+/// empiece por `-` (ADR 0024, B7).
 fn sanitize_cups_queue_name(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.trim().chars() {
@@ -211,12 +212,19 @@ fn sanitize_cups_queue_name(raw: &str) -> String {
             out.push('_');
         }
     }
-    let trimmed = out.trim_matches('_').to_string();
+    let trimmed = out.trim_matches(['_', '-']).to_string();
     if trimmed.is_empty() {
         "Impresora_Malus".to_string()
     } else {
         trimmed
     }
+}
+
+/// Verifica que un nombre de cola o URI para CUPS no empiece por `-` ni contenga bytes de control.
+fn is_safe_cups_arg(arg: &str) -> bool {
+    !arg.is_empty()
+        && !arg.starts_with('-')
+        && !arg.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
 fn probe_printers_snapshot() -> PrintersSnapshot {
@@ -492,24 +500,33 @@ fn open_printer_detail_modal(
                 let pname_bg = pname.clone();
                 let Ok(ok) = gtk4::gio::spawn_blocking(move || {
                     let test_file = "/usr/share/cups/data/testprint";
+                    if !is_safe_cups_arg(&pname_bg) {
+                        return false;
+                    }
                     if std::path::Path::new(test_file).exists() {
                         Command::new("lp")
-                            .args(["-d", &pname_bg, test_file])
+                            .args(["-d", &pname_bg, "--", test_file])
                             .status()
                             .map(|s| s.success())
                             .unwrap_or(false)
                     } else {
-                        let tmp = std::env::temp_dir().join("malus-de-testprint.txt");
-                        let _ = std::fs::write(
-                            &tmp,
-                            t("settings_printers.test_page_content"),
-                        );
-                        Command::new("lp")
+                        // Enviar la página de prueba por stdin a `lp` sin crear archivos en `/tmp`
+                        // (ADR 0024, B9).
+                        use std::io::Write;
+                        use std::process::Stdio;
+                        let Ok(mut child) = Command::new("lp")
                             .args(["-d", &pname_bg])
-                            .arg(&tmp)
-                            .status()
-                            .map(|s| s.success())
-                            .unwrap_or(false)
+                            .stdin(Stdio::piped())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn()
+                        else {
+                            return false;
+                        };
+                        if let Some(mut stdin) = child.stdin.take() {
+                            let _ = stdin.write_all(t("settings_printers.test_page_content").as_bytes());
+                        }
+                        child.wait().map(|s| s.success()).unwrap_or(false)
                     }
                 })
                 .await
@@ -544,8 +561,11 @@ fn open_printer_detail_modal(
             glib::MainContext::default().spawn_local(async move {
                 let cmd = if paused { "cupsenable" } else { "cupsdisable" };
                 let Ok(ok) = gtk4::gio::spawn_blocking(move || {
+                    if !is_safe_cups_arg(&pname) {
+                        return false;
+                    }
                     Command::new("pkexec")
-                        .args([cmd, &pname])
+                        .args([cmd, "--", &pname])
                         .status()
                         .map(|s| s.success())
                         .unwrap_or(false)
@@ -577,7 +597,9 @@ fn open_printer_detail_modal(
             glib::MainContext::default().spawn_local(async move {
                 let p2 = pname.clone();
                 let _ = gtk4::gio::spawn_blocking(move || {
-                    let _ = Command::new("cancel").args(["-a", &p2]).status();
+                    if is_safe_cups_arg(&p2) {
+                        let _ = Command::new("cancel").args(["-a", "--", &p2]).status();
+                    }
                 })
                 .await;
                 fb.set_label(t("settings_printers.jobs_cancelled"));
@@ -603,6 +625,9 @@ fn open_printer_detail_modal(
             let dlg_c = dlg_c.clone();
             glib::MainContext::default().spawn_local(async move {
                 let Ok(ok) = gtk4::gio::spawn_blocking(move || {
+                    if !is_safe_cups_arg(&pname) {
+                        return false;
+                    }
                     Command::new("pkexec")
                         .args(["lpadmin", "-x", &pname])
                         .status()
@@ -1146,6 +1171,9 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
             let on_add_r = on_add.clone();
             glib::MainContext::default().spawn_local(async move {
                 let Ok(result) = gtk4::gio::spawn_blocking(move || {
+                    if !is_safe_cups_arg(&queue_name) || !is_safe_cups_arg(&uri) {
+                        return Err(t("settings_printers.add_printer_error").to_string());
+                    }
                     let out = Command::new("pkexec")
                         .args(["lpadmin", "-p", &queue_name, "-E", "-v", &uri, "-m", "everywhere"])
                         .output();

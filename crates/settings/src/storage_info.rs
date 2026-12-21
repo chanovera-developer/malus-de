@@ -2562,12 +2562,35 @@ fn dpkg_sizes(names: &[String]) -> HashMap<String, u64> {
         .collect()
 }
 
+/// Rechaza nombres de paquete vacíos, con `-` inicial o bytes de control para impedir
+/// inyección de opciones en `dnf`/`apt`/`pacman` (ADR 0024, B7).
+fn validate_package_names(names: &[String]) -> Result<(), String> {
+    if names.is_empty() {
+        return Err("lista de paquetes vacía".to_string());
+    }
+    for name in names {
+        if name.is_empty()
+            || name.starts_with('-')
+            || name.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        {
+            return Err(format!("nombre de paquete no válido: {name}"));
+        }
+    }
+    Ok(())
+}
+
 /// Paquetes que se quitarían al eliminar exactamente `names` (sin dependencias extra).
 fn simulate_exact(pm: PackageManager, bin: &Path, names: &[String]) -> Result<Vec<String>, String> {
+    validate_package_names(names)?;
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     match pm {
         PackageManager::Dnf => {
-            let mut args = vec!["remove", "--assumeno", "--setopt=clean_requirements_on_remove=False"];
+            let mut args = vec![
+                "remove",
+                "--assumeno",
+                "--setopt=clean_requirements_on_remove=False",
+                "--",
+            ];
             args.extend(&refs);
             let (_, out) = run_capture(bin, &args);
             let (main, unused, dependent) = parse_dnf_removal(&out);
@@ -2577,7 +2600,7 @@ fn simulate_exact(pm: PackageManager, bin: &Path, names: &[String]) -> Result<Ve
             Ok(main.into_iter().chain(unused).map(|(n, _)| n).chain(dependent).collect())
         }
         PackageManager::Apt => {
-            let mut args = vec!["-s", "remove"];
+            let mut args = vec!["-s", "remove", "--"];
             args.extend(&refs);
             let (ok, out) = run_capture(bin, &args);
             let removed = parse_apt_removal(&out);
@@ -2587,7 +2610,7 @@ fn simulate_exact(pm: PackageManager, bin: &Path, names: &[String]) -> Result<Ve
             Ok(removed)
         }
         PackageManager::Pacman => {
-            let mut args = vec!["-Rp", "--print-format", "%n"];
+            let mut args = vec!["-Rp", "--print-format", "%n", "--"];
             args.extend(&refs);
             let (ok, out) = run_capture(bin, &args);
             if !ok {
@@ -2600,12 +2623,15 @@ fn simulate_exact(pm: PackageManager, bin: &Path, names: &[String]) -> Result<Ve
 
 fn package_plan(pkg: &str) -> RemovalPlan {
     let blocked = |why: String| RemovalPlan { entries: Vec::new(), blocked: Some(why) };
+    if pkg.is_empty() || pkg.starts_with('-') || pkg.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return blocked(format!("nombre de paquete no válido: {pkg}"));
+    }
     let Some((pm, bin)) = package_manager() else {
         return blocked(t("settings_general.storage_info_uninstall_no_manager").to_string());
     };
     let (main, deps): ((String, u64), Vec<(String, u64)>) = match pm {
         PackageManager::Dnf => {
-            let (_, out) = run_capture(&bin, &["remove", "--assumeno", pkg]);
+            let (_, out) = run_capture(&bin, &["remove", "--assumeno", "--", pkg]);
             let (main, unused, dependent) = parse_dnf_removal(&out);
             if !dependent.is_empty() {
                 return blocked(tf(
@@ -2790,11 +2816,17 @@ fn execute_plan_inner(item: &Item, selected: &[PlanEntry]) -> Result<(), String>
                 ));
             }
             let bin_s = bin.to_string_lossy().into_owned();
+            validate_package_names(&names)?;
             let mut args: Vec<&str> = vec![bin_s.as_str()];
             match pm {
-                PackageManager::Dnf => args.extend(["remove", "-y", "--setopt=clean_requirements_on_remove=False"]),
-                PackageManager::Apt => args.extend(["remove", "-y"]),
-                PackageManager::Pacman => args.extend(["-R", "--noconfirm"]),
+                PackageManager::Dnf => args.extend([
+                    "remove",
+                    "-y",
+                    "--setopt=clean_requirements_on_remove=False",
+                    "--",
+                ]),
+                PackageManager::Apt => args.extend(["remove", "-y", "--"]),
+                PackageManager::Pacman => args.extend(["-R", "--noconfirm", "--"]),
             }
             args.extend(names.iter().map(String::as_str));
             let out = Command::new("pkexec").args(&args).output().map_err(|e| e.to_string())?;
@@ -2808,9 +2840,13 @@ fn execute_plan_inner(item: &Item, selected: &[PlanEntry]) -> Result<(), String>
         }
         Removal::Flatpak { id, user } => {
             let uninstall = |reference: &str, user: bool| -> Result<(), String> {
+                if reference.is_empty() || reference.starts_with('-') {
+                    return Err(format!("referencia Flatpak no válida: {reference}"));
+                }
                 let out = Command::new("flatpak")
                     .args(["uninstall", "-y", "--noninteractive"])
                     .arg(if user { "--user" } else { "--system" })
+                    .arg("--")
                     .arg(reference)
                     .output()
                     .map_err(|e| e.to_string())?;

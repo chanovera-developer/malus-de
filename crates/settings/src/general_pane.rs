@@ -2313,12 +2313,13 @@ fn build_sharing_subpane(
                     .chars()
                     .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
                     .collect();
+                let new_h = new_h.trim_matches('-').to_string();
                 if !new_h.is_empty() {
                     sc.borrow_mut().hostname = new_h.clone();
                     hl.set_label(&format!("{new_h}.local"));
                     std::thread::spawn(move || {
                         let _ = Command::new("pkexec")
-                            .args(["hostnamectl", "set-hostname", &new_h])
+                            .args(["hostnamectl", "set-hostname", "--", &new_h])
                             .output();
                     });
                 }

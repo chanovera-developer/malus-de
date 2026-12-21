@@ -111,6 +111,21 @@ impl Item {
         Self { kind, ..Default::default() }
     }
 
+    /// Sobrescribe con ceros los campos secretos del elemento antes de liberarlo (ADR 0024, B13).
+    pub fn zeroize_secrets(&mut self) {
+        use malus_de_common::pam_auth::zeroize_string;
+        zeroize_string(&mut self.password);
+        if let Some(ref mut totp) = self.totp {
+            zeroize_string(totp);
+        }
+        self.totp = None;
+        zeroize_string(&mut self.notes);
+        for change in &mut self.history {
+            zeroize_string(&mut change.password);
+        }
+        self.history.clear();
+    }
+
     /// Contraseña generada (ver [`ItemKind::Generated`]).
     pub fn is_generated(&self) -> bool {
         self.kind == ItemKind::Generated

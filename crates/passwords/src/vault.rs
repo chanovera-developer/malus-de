@@ -222,6 +222,12 @@ pub struct Vault {
     lib: Library,
 }
 
+impl Drop for Vault {
+    fn drop(&mut self) {
+        self.forget();
+    }
+}
+
 impl Vault {
     pub fn new(backend: Box<dyn Backend>) -> Self {
         Self { backend, lib: Library::default() }
@@ -238,8 +244,12 @@ impl Vault {
         &self.lib
     }
 
-    /// Olvida los elementos cargados (al bloquear la app).
+    /// Olvida los elementos cargados (al bloquear o cerrar la app), sobrescribiendo antes los
+    /// secretos en memoria con ceros (ADR 0024, B13).
     pub fn forget(&mut self) {
+        for item in &mut self.lib.items {
+            item.zeroize_secrets();
+        }
         self.lib.items.clear();
     }
 

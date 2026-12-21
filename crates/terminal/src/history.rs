@@ -50,12 +50,18 @@ pub fn is_sensitive_command(cmd: &str) -> bool {
 }
 
 impl HistoryStore {
-    pub fn default_path() -> PathBuf {
+    /// Ruta del historial persistente bajo `XDG_DATA_HOME` o `$HOME/.local/share`;
+    /// nunca recurre a `/tmp` compartido (ADR 0024, B8).
+    pub fn default_path() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
-        base.join("malus-de").join("terminal-history.jsonl")
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|h| PathBuf::from(h).join(".local/share"))
+            })?;
+        Some(base.join("malus-de").join("terminal-history.jsonl"))
     }
 
     pub fn in_memory() -> Self {
@@ -63,8 +69,10 @@ impl HistoryStore {
     }
 
     pub fn load_default() -> Self {
-        let path = Self::default_path();
-        let mut store = Self::load_from(&path);
+        let mut store = match Self::default_path() {
+            Some(path) => Self::load_from(&path),
+            None => Self::in_memory(),
+        };
         if store.entries.is_empty() {
             store.seed_from_shell_histories();
         }
@@ -188,10 +196,18 @@ impl HistoryStore {
         }
 
         if let Some(ref path) = self.path {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
             if let Some(parent) = path.parent() {
                 let _ = fs::create_dir_all(parent);
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
             }
-            if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+            if let Ok(mut file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(path)
+            {
+                let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
                 let entry = HistoryEntry {
                     cmd: cmd.to_string(),
                     cwd: cwd_str,

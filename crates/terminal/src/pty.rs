@@ -63,11 +63,21 @@ impl PtySession {
         argv.push(ptr::null());
 
         let cwd_c = CString::new(initial_dir.to_string_lossy().as_bytes()).ok();
-        let env_pairs: Vec<(CString, CString)> = spec
-            .extra_env
-            .iter()
-            .filter_map(|(k, v)| Some((CString::new(k.as_str()).ok()?, CString::new(v.as_str()).ok()?)))
-            .collect();
+        // Preasignar todos los CString antes de `fork()` para no asignar memoria en el hijo
+        // dentro de un proceso multihilo (ADR 0024, B14).
+        let mut env_pairs: Vec<(CString, CString)> = [
+            ("TERM", "xterm-256color"),
+            ("COLORTERM", "truecolor"),
+            ("TERM_PROGRAM", "MalusTerminal"),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| Some((CString::new(k).ok()?, CString::new(v).ok()?)))
+        .collect();
+        env_pairs.extend(
+            spec.extra_env
+                .iter()
+                .filter_map(|(k, v)| Some((CString::new(k.as_str()).ok()?, CString::new(v.as_str()).ok()?))),
+        );
 
         let pid = unsafe { libc::fork() };
         if pid < 0 {
@@ -93,14 +103,6 @@ impl PtySession {
                 if let Some(ref c) = cwd_c {
                     libc::chdir(c.as_ptr());
                 }
-                let set_env = |k: &[u8], v: &[u8]| {
-                    if let (Ok(ck), Ok(cv)) = (CString::new(k), CString::new(v)) {
-                        libc::setenv(ck.as_ptr(), cv.as_ptr(), 1);
-                    }
-                };
-                set_env(b"TERM", b"xterm-256color");
-                set_env(b"COLORTERM", b"truecolor");
-                set_env(b"TERM_PROGRAM", b"MalusTerminal");
                 for (k, v) in &env_pairs {
                     libc::setenv(k.as_ptr(), v.as_ptr(), 1);
                 }

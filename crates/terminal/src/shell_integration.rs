@@ -1,8 +1,10 @@
 //! Integración ligera de shell (`OSC 7` + `OSC 133`) para `bash` y `zsh` sin tocar los
 //! archivos de configuración del usuario (`~/.bashrc` / `~/.zshrc`).
 
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 pub struct ShellLaunchSpec {
     pub program: String,
@@ -10,11 +12,79 @@ pub struct ShellLaunchSpec {
     pub extra_env: Vec<(String, String)>,
 }
 
-fn runtime_shell_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
+fn ensure_private_shell_dir(dir: &Path) -> bool {
+    let uid = unsafe { libc::geteuid() };
+    if let Some(parent) = dir.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    match DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => return true,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return false,
+    }
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_dir() && meta.uid() == uid => {
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            true
+        }
+        _ => false,
+    }
+}
+
+fn write_private_shell_file(path: &Path, contents: &str) -> bool {
+    let uid = unsafe { libc::geteuid() };
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if !meta.file_type().is_file() || meta.uid() != uid {
+            return false;
+        }
+    }
+    let Ok(mut file) = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+    else {
+        return false;
+    };
+    let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    file.write_all(contents.as_bytes()).is_ok()
+}
+
+/// Directorio privado (`0700`, propiedad del usuario actual) para los scripts de shell;
+/// nunca usa `/tmp` compartido (ADR 0024, M13).
+fn runtime_shell_dir() -> Option<PathBuf> {
+    let uid = unsafe { libc::geteuid() };
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("malus-terminal-shell")
+    {
+        if fs::symlink_metadata(&runtime).is_ok_and(|m| m.file_type().is_dir() && m.uid() == uid) {
+            let dir = runtime.join("malus-terminal-shell");
+            if ensure_private_shell_dir(&dir) {
+                return Some(dir);
+            }
+        }
+    }
+    if let Some(cache) = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        let dir = cache.join("malus-de").join("terminal-shell");
+        if ensure_private_shell_dir(&dir) {
+            return Some(dir);
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        let dir = home.join(".cache").join("malus-de").join("terminal-shell");
+        if ensure_private_shell_dir(&dir) {
+            return Some(dir);
+        }
+    }
+    None
 }
 
 const BASH_RC_WRAPPER: &str = r#"# Malus DE Terminal — integración ligera OSC 7 / OSC 133 (no modifica ~/.bashrc)
@@ -107,12 +177,11 @@ pub fn build_shell_launch_spec() -> ShellLaunchSpec {
         .and_then(|s| s.to_str())
         .unwrap_or("bash");
 
-    let dir = runtime_shell_dir();
-    if fs::create_dir_all(&dir).is_ok() {
+    if let Some(dir) = runtime_shell_dir() {
         match base_name {
             "bash" => {
                 let rc = dir.join("bashrc");
-                if fs::write(&rc, BASH_RC_WRAPPER).is_ok() {
+                if write_private_shell_file(&rc, BASH_RC_WRAPPER) {
                     return ShellLaunchSpec {
                         program: shell,
                         args: vec!["--rcfile".into(), rc.to_string_lossy().into_owned(), "-i".into()],
@@ -122,8 +191,8 @@ pub fn build_shell_launch_spec() -> ShellLaunchSpec {
             }
             "zsh" => {
                 let zdir = dir.join("zsh");
-                if fs::create_dir_all(&zdir).is_ok()
-                    && fs::write(zdir.join(".zshrc"), ZSH_RC_WRAPPER).is_ok()
+                if ensure_private_shell_dir(&zdir)
+                    && write_private_shell_file(&zdir.join(".zshrc"), ZSH_RC_WRAPPER)
                 {
                     let mut extra = vec![("ZDOTDIR".into(), zdir.to_string_lossy().into_owned())];
                     if let Ok(orig) = std::env::var("ZDOTDIR") {
