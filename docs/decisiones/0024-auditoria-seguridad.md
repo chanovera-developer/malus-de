@@ -204,9 +204,9 @@ Al abrir una carpeta, Branches genera miniaturas con `ffmpeg` y `ffprobe`. La vi
 - [ ] Comprobación del binario por `/proc/<pid>/exe` para `malus-lock`, la barra, el dock y `ext-session-lock`, con pruebas de la función que decide.
 - [ ] Prueba en pantalla: una app Flatpak no ve el portapapeles en segundo plano ni puede crear capas; el bloqueo, la barra y el dock siguen funcionando.
 
-### Fase 3 — Escritura privilegiada sin `/tmp` (M1)
-- [ ] `install_file_privileged` con `pkexec tee` y renombrado final.
-- [ ] Regla de polkit de Wi-Fi por la entrada estándar.
+### Fase 3 — Escritura privilegiada sin `/tmp` (M1) ✅ (2026-12-21, falta la prueba en pantalla)
+- [x] `install_file_privileged` con un script fijo de root (`PRIVILEGED_INSTALL_SCRIPT`) que lee la entrada estándar, escribe `<ruta>.malus-new` y lo renombra. Se usó `sh -c` en lugar de `tee` para poder renombrar al final. Probado fuera de root con `chown` simulado.
+- [x] Regla de polkit de Wi-Fi por la entrada estándar: `setup-wifi-admin.sh` acepta `-`, y `install-session.sh` sigue pasando la ruta del repositorio.
 - [ ] Prueba: guardar NetBIOS y activar «Solicitar la autorización del administrador» en Wi-Fi > Avanzado.
 
 ### Fase 4 — Recepción en LocalSend (M2)

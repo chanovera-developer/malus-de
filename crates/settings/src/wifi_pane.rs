@@ -2605,17 +2605,39 @@ fn write_smb_conf_privileged(content: &str) -> Result<(), String> {
     install_file_privileged(SMB_CONF_PATH, content)
 }
 
-/// Escribe un archivo de sistema (root, 644) con `pkexec install`.
+/// Script de root que instala la entrada estándar en `$1` (root, 644). Se escribe junto al
+/// destino y se renombra al final: nunca queda a medias ni pasa por `/tmp` (ADR 0024, M1).
+const PRIVILEGED_INSTALL_SCRIPT: &str = r#"set -eu
+umask 022
+tmp="$1.malus-new"
+cat > "$tmp"
+chown root:root "$tmp"
+chmod 644 "$tmp"
+mv -f "$tmp" "$1"
+"#;
+
+/// Escribe un archivo de sistema (root, 644) con `pkexec`. El contenido viaja por la
+/// entrada estándar: un archivo temporal del usuario podría cambiarse mientras se pide
+/// la contraseña y root instalaría otra cosa.
 fn install_file_privileged(path: &str, content: &str) -> Result<(), String> {
-    let tmp = std::env::temp_dir().join(format!("malus-priv-{}.tmp", std::process::id()));
-    std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    let status = Command::new("pkexec")
-        .args(["install", "-m", "644", "-o", "root", "-g", "root"])
-        .arg(&tmp)
-        .arg(path)
-        .status();
-    let _ = std::fs::remove_file(&tmp);
-    pkexec_result(status)
+    let mut cmd = Command::new("pkexec");
+    cmd.args(["sh", "-c", PRIVILEGED_INSTALL_SCRIPT, "malus-install", path]);
+    run_privileged_with_stdin(cmd, content.as_bytes())
+}
+
+/// Ejecuta `cmd` (un `pkexec …`) con `input` por la entrada estándar.
+fn run_privileged_with_stdin(mut cmd: Command, input: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut child = cmd
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("pkexec: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // Si se cancela la contraseña, pkexec sale sin leer y la escritura falla: lo que
+        // cuenta es el estado de salida.
+        let _ = stdin.write_all(input);
+    }
+    pkexec_result(child.wait())
 }
 
 fn remove_file_privileged(path: &str) -> Result<(), String> {
@@ -4414,14 +4436,10 @@ fn ensure_wifi_admin_support() -> Result<(), String> {
     if wifi_admin_support_ready() {
         return Ok(());
     }
-    let tmp = std::env::temp_dir().join(format!("malus-wifi-rules-{}.tmp", std::process::id()));
-    std::fs::write(&tmp, WIFI_POLKIT_RULES).map_err(|e| e.to_string())?;
-    let status = Command::new("pkexec")
-        .args(["sh", "-c", WIFI_ADMIN_SETUP_SCRIPT, "setup-wifi-admin"])
-        .arg(&tmp)
-        .status();
-    let _ = std::fs::remove_file(&tmp);
-    pkexec_result(status)
+    // La regla va por la entrada estándar («-»), no por un archivo de /tmp (ADR 0024, M1).
+    let mut cmd = Command::new("pkexec");
+    cmd.args(["sh", "-c", WIFI_ADMIN_SETUP_SCRIPT, "setup-wifi-admin", "-"]);
+    run_privileged_with_stdin(cmd, WIFI_POLKIT_RULES.as_bytes())
 }
 
 /// Crea o borra el archivo de una opción. Uno creado por otro usuario no se puede borrar en
