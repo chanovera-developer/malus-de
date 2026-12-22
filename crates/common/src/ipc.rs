@@ -458,6 +458,11 @@ pub enum IpcMessage {
         pid: u32,
         arrow_height: f64,
         radius: f64,
+        /// `wl_surface` del popup (su número de objeto Wayland) si el cliente deja el cristal en
+        /// manos del compositor: no pinta relleno ni filo, y el popup se reconoce por este número.
+        /// Sin él, el cliente dibuja su propio relleno, y el popup es el último que abrió `pid`.
+        #[serde(default)]
+        glass_surface: Option<u32>,
     },
     /// Posición del pico del popover con flecha que el proceso `pid` está mostrando: su centro,
     /// en px lógicos desde el borde izquierdo del cuerpo, y el ancho de su base (perfil en
@@ -467,6 +472,9 @@ pub enum IpcMessage {
         pid: u32,
         center: f64,
         base: f64,
+        /// El `glass_surface` de su `PopupArrow`.
+        #[serde(default)]
+        glass_surface: Option<u32>,
     },
     /// Cola de un globo del Dock (menú contextual, pila o etiqueta), para que el compositor la
     /// sombree con el cuerpo. Los popups del Dock se reconocen por el tamaño de su cuerpo
@@ -1054,6 +1062,22 @@ impl IpcClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popup_arrow_without_glass_surface_still_parses() {
+        // Lo que manda un cliente anterior al cristal del compositor: pinta él su relleno.
+        let old = r#"{"PopupArrow":{"pid":7,"arrow_height":11.0,"radius":20.0}}"#;
+        assert!(matches!(
+            serde_json::from_str(old),
+            Ok(IpcMessage::PopupArrow { pid: 7, glass_surface: None, .. })
+        ));
+        let new = IpcMessage::PopupArrowCenter { pid: 7, center: 80.0, base: 28.0, glass_surface: Some(42) };
+        let json = serde_json::to_string(&new).unwrap();
+        assert!(matches!(
+            serde_json::from_str(&json),
+            Ok(IpcMessage::PopupArrowCenter { glass_surface: Some(42), .. })
+        ));
+    }
 
     #[test]
     fn test_theme_transition_messages_round_trip() {

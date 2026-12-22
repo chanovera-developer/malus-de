@@ -19,6 +19,10 @@
 //! pero sus tarjetas son de otro material: esmerilado denso (σ = 15 pt, precalculado a un cuarto de
 //! resolución) y claro, con la lente apretada contra el borde y texto oscuro encima (error medio
 //! sobre otra grabación: telón 1,4/255, tarjetas 2,6/255).
+//!
+//! Los **menús y globos** ([`MenuGlass`]) no llevan telón: mezclan dos esmerilados del fondo, uno
+//! corto que deja intuir lo que hay detrás y otro largo que reparte su color, y se aclaran mucho
+//! (error medio sobre una tercera grabación: 1,8/255). El pico forma parte del cristal.
 
 use smithay::{
     backend::renderer::gles::{ffi, GlesFrame, GlesRenderer, GlesTexProgram, UniformName},
@@ -31,6 +35,7 @@ use malus_de_common::{
 use tracing::{error, info, warn};
 
 use crate::blur::{compile_shader, link_program};
+use crate::state::{ArrowOutline, ARROW_OUTLINE_POINTS};
 
 /// Una magnitud del telón: `peak` bajo las tarjetas, y rampas `smoothstep` (px lógicos) medidas desde
 /// su borde izquierdo (`x`), inferior (`y`) y derecho (`right`, que resta una fracción `right_cut`).
@@ -120,6 +125,14 @@ const VEIL_FULL_AT: f64 = 0.75;
 /// Margen que se lee alrededor de una tarjeta suelta: lo que alcanzan el esmerilado y el telón. La
 /// lente siempre mira hacia dentro.
 const BALLOON_READ_PAD_PT: f64 = 16.0;
+/// Los dos esmerilados de los menús (σ, px lógicos).
+const MENU_FROST_PT: [f32; 2] = [8.0, 24.0];
+/// Margen que se lee alrededor de un menú, para que el esmerilado de los bordes no se quede corto.
+const MENU_READ_PAD_PT: f64 = 48.0;
+/// Alcance de la sombra de un menú (px lógicos): por arriba y a los lados, y además hacia abajo.
+const MENU_SHADOW_PT: [f32; 2] = [40.0, 16.0];
+/// Menús de distinto tamaño que conservan sus texturas a la vez (menú, submenús, globo).
+const MENU_TARGETS: usize = 4;
 /// Negro que cubre toda la pantalla en «Editar controles».
 pub const EDIT_DIM: f32 = 0.115;
 /// Margen del trazo exterior del filo (px lógicos).
@@ -348,6 +361,33 @@ impl Scene {
             Point::from((x0, 0)),
             Size::from(((screen.w - x0).max(0), y1)),
         )
+    }
+}
+
+/// Cristal de un menú, submenú o globo, en píxeles físicos de la salida.
+#[derive(Debug, Clone, Copy)]
+pub struct MenuGlass {
+    /// Cuerpo, sin el pico.
+    pub rect: Rectangle<i32, Physical>,
+    pub radius: f32,
+    /// Contorno del pico, relativo a la esquina superior izquierda del cuerpo.
+    pub tip: Option<ArrowOutline>,
+    pub scale: f32,
+    pub dark: bool,
+    /// Factor de opacidad de Liquid Glass (`1` = macOS; menos, más transparente).
+    pub opacity: f32,
+}
+
+impl MenuGlass {
+    /// Zona de pantalla que lee el esmerilado.
+    pub fn region(&self, screen: Size<i32, Physical>) -> Rectangle<i32, Physical> {
+        let pad = (MENU_READ_PAD_PT * self.scale as f64).ceil() as i32;
+        Rectangle::new(
+            self.rect.loc - Point::from((pad, pad)),
+            self.rect.size + Size::from((pad * 2, pad * 2)),
+        )
+        .intersection(Rectangle::from_size(screen))
+        .unwrap_or_default()
     }
 }
 
@@ -747,6 +787,147 @@ void main() {
 }
 "#;
 
+/// Menús y globos. `u_texture` es el esmerilado corto y `u_wide` el largo; `u_tip`, el contorno del
+/// pico (px, relativo a la esquina del cuerpo), que solo cuenta si `u_has_tip` es 1.
+const MENU_FRAG_SRC: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 v_px;
+out vec4 frag_color;
+
+uniform sampler2D u_texture;
+uniform sampler2D u_wide;
+uniform vec4 u_region;
+uniform float u_top_down;
+uniform vec4 u_tile;
+uniform float u_radius;
+uniform float u_scale;
+uniform float u_dark;
+uniform float u_opacity;
+uniform float u_has_tip;
+uniform vec2 u_tip[19];
+
+const float EXPONENT = 4.2;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+// Distancia (negativa dentro) y normal del cuerpo, un squircle.
+vec3 body(vec2 p, vec2 half_size, float r) {
+    vec2 sp = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    vec2 q = abs(p) - half_size + vec2(r);
+    vec2 c = max(q, vec2(0.0));
+    if (c.x > 0.0 && c.y > 0.0) {
+        float l = pow(pow(c.x, EXPONENT) + pow(c.y, EXPONENT), 1.0 / EXPONENT);
+        vec2 g = pow(c / l, vec2(EXPONENT - 1.0));
+        float gl = max(length(g), 1e-4);
+        return vec3((l - r) / gl, sp * g / gl);
+    }
+    return vec3(max(q.x, q.y) - r, (q.x > q.y) ? vec2(sp.x, 0.0) : vec2(0.0, sp.y));
+}
+
+// Cuerpo y pico como una sola silueta: bajo la base del pico el lado de arriba no cuenta como borde.
+vec3 bubble(vec2 p, vec2 half_size, float r) {
+    vec3 b = body(p, half_size, r);
+    vec2 t = p + half_size;
+    float reach = 40.0 * u_scale;
+    if (u_has_tip < 0.5 || t.y > reach || t.x < u_tip[0].x - reach || t.x > u_tip[18].x + reach) {
+        return b;
+    }
+    float best = 1e9;
+    vec2 near = vec2(0.0);
+    bool in_tip = false;
+    for (int i = 0; i < 18; i++) {
+        vec2 a = u_tip[i];
+        vec2 e = u_tip[i + 1] - a;
+        vec2 w = t - a;
+        vec2 v = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+        float d = dot(v, v);
+        if (d < best) {
+            best = d;
+            near = v;
+        }
+        // El pico es una función de x: basta con saber si el punto queda bajo su perfil.
+        if (t.x >= a.x && t.x < a.x + e.x && t.y <= 0.0 && t.y > a.y + e.y * (t.x - a.x) / e.x) {
+            in_tip = true;
+        }
+    }
+    float d_tip = sqrt(best);
+    vec2 n_tip = near / max(d_tip, 1e-4);
+    if (in_tip) {
+        return vec3(-d_tip, -n_tip);
+    }
+    if (b.x > 0.0) {
+        return (d_tip < b.x) ? vec3(d_tip, n_tip) : b;
+    }
+    if (t.x > u_tip[0].x && t.x < u_tip[18].x) {
+        vec2 s = vec2(abs(p.x) - half_size.x, p.y - half_size.y);
+        b = (s.x > s.y) ? vec3(s.x, sign(p.x), 0.0) : vec3(s.y, 0.0, 1.0);
+    }
+    return (-d_tip > b.x) ? vec3(-d_tip, (d_tip > 0.5) ? -n_tip : vec2(0.0, -1.0)) : b;
+}
+
+// Parte del tramo [a, b] de profundidad (pt) que cae dentro de este píxel.
+float band(float d, float half_px, float a, float b) {
+    return max(min(d + half_px, b) - max(d - half_px, a), 0.0) / (2.0 * half_px);
+}
+
+// Integral de la gaussiana, aproximada por una logística.
+float phi(float x) {
+    return 1.0 / (1.0 + exp(-1.702 * x));
+}
+
+void main() {
+    vec2 half_size = u_tile.zw * 0.5;
+    vec2 p = v_px - (u_tile.xy + half_size);
+    float min_half = min(half_size.x, half_size.y);
+    float r = clamp(u_radius, 1.0, min_half);
+    vec3 s = bubble(p, half_size, r);
+    vec2 n = s.yz;
+    float cover = clamp(0.5 - s.x, 0.0, 1.0);
+    float d_pt = -s.x / u_scale;
+    float half_px = 0.5 / u_scale;
+
+    // Sombra caída (se apaga antes del borde del rectángulo dibujado) y trazo oscuro de medio punto,
+    // marcado a los lados y tenue arriba y abajo.
+    float sd = body(p - vec2(0.0, 14.0 * u_scale), half_size, r).x / u_scale;
+    float drop = 0.20 * phi(-sd / 19.0) * (1.0 - smoothstep(26.0, 40.0, sd));
+    float line = band(-d_pt, half_px, 0.0, 0.5) * mix(0.22, 0.62, n.x * n.x);
+    float shade = 1.0 - (1.0 - drop) * (1.0 - line);
+    if (cover <= 0.0) {
+        if (shade <= 0.002) {
+            discard;
+        }
+        frag_color = vec4(0.0, 0.0, 0.0, shade);
+        return;
+    }
+
+    // Lente: dobla el fondo hacia dentro solo junto al borde, siguiendo una cápsula.
+    float cap_r = min(24.0 * u_scale, min_half);
+    vec2 cap = max(abs(p) - half_size + vec2(cap_r), vec2(0.0));
+    float cap_len = length(cap);
+    vec2 lens_n = (cap_len > 1e-3) ? sign(p) * cap / cap_len : n;
+    vec2 px = v_px - lens_n * 26.2 * exp(-max(d_pt, 0.0) / 4.5) * u_scale;
+    vec2 t = (px - u_region.xy) / u_region.zw;
+    if (u_top_down < 0.5) {
+        t.y = 1.0 - t.y;
+    }
+    vec3 near = texture(u_texture, t).rgb;
+    vec3 c = mix(texture(u_wide, t).rgb, near, 0.484);
+    float luma = dot(c, LUMA);
+    vec3 light = 1.104 * c - vec3(0.507 * luma) + vec3(0.495);
+    vec3 night = 0.80 * c - vec3(0.42 * luma) + vec3(0.085);
+    vec3 col = mix(light, night, u_dark);
+    // Preferencia de opacidad: por debajo de 1 asoma el fondo; por encima, el tono liso del papel.
+    col = mix(near, col, clamp(u_opacity, 0.0, 1.0));
+    col = mix(col, mix(vec3(0.98), vec3(0.14), u_dark), clamp(u_opacity - 1.0, 0.0, 0.9) * 0.8);
+
+    // Filo: tres medios puntos de luz, más viva arriba que abajo y casi nula a los lados.
+    vec3 edge = mix(vec3(0.018, 0.008, 0.0), (n.y < 0.0) ? vec3(0.137, 0.071, 0.020) : vec3(0.098, 0.043, 0.010), n.y * n.y);
+    col += vec3(dot(edge, vec3(band(d_pt, half_px, 0.0, 0.5), band(d_pt, half_px, 0.5, 1.0), band(d_pt, half_px, 1.0, 1.5))));
+
+    frag_color = vec4(clamp(col, 0.0, 1.0) * cover, cover + shade * (1.0 - cover));
+}
+"#;
+
 /// Convierte el color clave de los textos vibrantes en luz aditiva.
 ///
 /// GTK los pinta con `rgb(255, 0, s)`: tras premultiplicar, un píxel con cobertura `c` vale
@@ -853,6 +1034,12 @@ pub struct ControlCenterGlass {
     targets: [VeilTargets; 3],
     /// Telón de las notificaciones reducido y esmerilado.
     frost_targets: VeilTargets,
+    menu: Program,
+    /// Esmerilados corto y largo de los últimos menús, uno por tamaño: así un menú y su submenú,
+    /// abiertos a la vez, no recrean las texturas en cada fotograma.
+    menu_targets: [[VeilTargets; 2]; MENU_TARGETS],
+    /// El siguiente de `menu_targets` que se recicla.
+    menu_next: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -905,12 +1092,12 @@ impl ControlCenterGlass {
     pub fn new(gl: &ffi::Gles2) -> Option<Self> {
         unsafe {
             let sources =
-                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC];
+                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC, MENU_FRAG_SRC];
             let programs: Vec<Program> = sources
                 .iter()
                 .map_while(|src| Program::new(gl, src))
                 .collect();
-            let [veil, dim, flat, copy, tile, frost] = programs[..] else {
+            let [veil, dim, flat, copy, tile, frost, menu] = programs[..] else {
                 for p in programs {
                     gl.DeleteProgram(p.0);
                 }
@@ -919,7 +1106,9 @@ impl ControlCenterGlass {
             };
             let mut targets = [VeilTargets::default(); 3];
             let mut frost_targets = VeilTargets::default();
-            for t in targets.iter_mut().chain([&mut frost_targets]) {
+            let mut menu_targets = [[VeilTargets::default(); 2]; MENU_TARGETS];
+            let menus = menu_targets.iter_mut().flatten();
+            for t in targets.iter_mut().chain([&mut frost_targets]).chain(menus) {
                 gl.GenFramebuffers(2, t.fbos.as_mut_ptr());
                 gl.GenTextures(2, t.textures.as_mut_ptr());
             }
@@ -933,6 +1122,9 @@ impl ControlCenterGlass {
                 frost,
                 targets,
                 frost_targets,
+                menu,
+                menu_targets,
+                menu_next: 0,
             })
         }
     }
@@ -1154,6 +1346,127 @@ impl ControlCenterGlass {
                 gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
             }
             gl.BindTexture(ffi::TEXTURE_2D, 0);
+            state.restore(gl);
+        }
+    }
+
+    /// Dibuja la sombra y el cristal de un menú sobre el framebuffer enlazado.
+    pub fn render_menu(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen: Size<i32, Physical>,
+        backdrop: Backdrop,
+        menu: &MenuGlass,
+    ) {
+        let region = menu.region(screen);
+        if region.size.w < 8 || region.size.h < 8 || backdrop.size != (screen.w, screen.h) {
+            return;
+        }
+        let top_down = if backdrop.top_down { 1.0 } else { 0.0 };
+        let scale = menu.scale.max(0.1);
+        let (w, h) = (
+            (region.size.w / FROST_DOWNSCALE).max(1),
+            (region.size.h / FROST_DOWNSCALE).max(1),
+        );
+        let slot = self
+            .menu_targets
+            .iter()
+            .position(|t| t[0].size == (w, h))
+            .unwrap_or_else(|| {
+                let next = self.menu_next;
+                self.menu_next = (next + 1) % MENU_TARGETS;
+                next
+            });
+
+        unsafe {
+            let state = GlState::save(gl);
+            if gl.VertexAttribDivisor.is_loaded() {
+                gl.VertexAttribDivisor(0, 0);
+                gl.VertexAttribDivisor(1, 0);
+            }
+            gl.DisableVertexAttribArray(0);
+            gl.DisableVertexAttribArray(1);
+            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.Disable(ffi::CULL_FACE);
+            gl.Disable(ffi::BLEND);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            for t in &mut self.menu_targets[slot] {
+                t.ensure_size(gl, w, h);
+            }
+            let [near, wide] = self.menu_targets[slot];
+
+            // 1. Fondo a un cuarto de resolución, y de ahí los dos esmerilados: el largo parte del
+            // corto, que ya trae su parte del desenfoque.
+            let p = self.frost;
+            gl.UseProgram(p.0);
+            gl.Viewport(0, 0, w, h);
+            gl.Uniform1i(p.loc(gl, c"u_texture"), 0);
+            p.f4(gl, c"u_rect", rect_f(region));
+            p.f1(gl, c"u_ndc", 1.0);
+            p.f1(gl, c"u_top_down", top_down);
+            let px = scale / FROST_DOWNSCALE as f32;
+            let [s0, s1] = MENU_FROST_PT;
+            let (short, long) = (s0 * px, (s1 * s1 - s0 * s0).sqrt() * px);
+            let (sx, sy) = (1.0 / w as f32, 1.0 / h as f32);
+            let full = [1.0 / screen.w as f32, 1.0 / screen.h as f32];
+            let whole = rect_f(Rectangle::from_size(screen));
+            let part = rect_f(region);
+            for (src, area, dst, step, sigma) in [
+                (backdrop.tex, whole, near.fbos[0], full, 0.0),
+                (near.textures[0], part, near.fbos[1], [sx, 0.0], short),
+                (near.textures[1], part, near.fbos[0], [0.0, sy], short),
+                (near.textures[0], part, wide.fbos[1], [sx, 0.0], long),
+                (wide.textures[1], part, wide.fbos[0], [0.0, sy], long),
+            ] {
+                gl.BindFramebuffer(ffi::FRAMEBUFFER, dst);
+                gl.BindTexture(ffi::TEXTURE_2D, src);
+                p.f4(gl, c"u_region", area);
+                p.f2(gl, c"u_step", step);
+                p.f1(gl, c"u_sigma", sigma);
+                gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+            }
+
+            // 2. Sombra y cristal, con el pico si lo hay.
+            state.bind_target(gl);
+            gl.Enable(ffi::BLEND);
+            gl.BlendFuncSeparate(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA, ffi::ZERO, ffi::ONE);
+            let p = self.menu;
+            gl.UseProgram(p.0);
+            gl.ActiveTexture(ffi::TEXTURE1);
+            let mut prev_tex1 = 0;
+            gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut prev_tex1);
+            gl.BindTexture(ffi::TEXTURE_2D, wide.textures[0]);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            gl.BindTexture(ffi::TEXTURE_2D, near.textures[0]);
+            gl.Uniform1i(p.loc(gl, c"u_texture"), 0);
+            gl.Uniform1i(p.loc(gl, c"u_wide"), 1);
+            gl.UniformMatrix3fv(p.loc(gl, c"u_matrix"), 1, ffi::FALSE, projection.as_ptr());
+            let r = rect_f(menu.rect);
+            let [reach, below] = MENU_SHADOW_PT.map(|v| (v * scale).ceil());
+            p.f4(
+                gl,
+                c"u_rect",
+                [r[0] - reach, r[1] - reach, r[2] + reach * 2.0, r[3] + reach * 2.0 + below],
+            );
+            p.f1(gl, c"u_ndc", 0.0);
+            p.f1(gl, c"u_top_down", top_down);
+            p.f4(gl, c"u_region", part);
+            p.f4(gl, c"u_tile", r);
+            p.f1(gl, c"u_radius", menu.radius);
+            p.f1(gl, c"u_scale", scale);
+            p.f1(gl, c"u_dark", if menu.dark { 1.0 } else { 0.0 });
+            p.f1(gl, c"u_opacity", menu.opacity);
+            p.f1(gl, c"u_has_tip", if menu.tip.is_some() { 1.0 } else { 0.0 });
+            if let Some(tip) = menu.tip.as_ref() {
+                gl.Uniform2fv(p.loc(gl, c"u_tip"), ARROW_OUTLINE_POINTS as i32, tip.as_ptr().cast());
+            }
+            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            gl.ActiveTexture(ffi::TEXTURE1);
+            gl.BindTexture(ffi::TEXTURE_2D, prev_tex1 as u32);
             state.restore(gl);
         }
     }
@@ -1438,6 +1751,33 @@ mod tests {
         assert_eq!((r.size.w, r.size.h), (448, 692));
         let small = scene(1.0).region(Size::from((1306, 600)));
         assert_eq!(small.size.h, 600);
+    }
+
+    #[test]
+    fn menu_reads_around_itself_without_leaving_the_screen() {
+        let mut menu = MenuGlass {
+            rect: Rectangle::new(Point::from((10, 60)), Size::from((400, 300))),
+            radius: 35.0,
+            tip: None,
+            scale: 1.5,
+            dark: false,
+            opacity: 1.0,
+        };
+        let screen = Size::from((3840, 2160));
+        let r = menu.region(screen);
+        assert_eq!((r.loc, r.size), (Point::from((0, 0)), Size::from((482, 432))));
+        // Fuera de la pantalla no hay nada que leer.
+        menu.rect.loc.x = 5000;
+        assert_eq!(menu.region(screen).size, Size::default());
+    }
+
+    #[test]
+    fn menu_shader_takes_the_whole_tip_outline() {
+        assert!(MENU_FRAG_SRC.starts_with("#version 300 es"));
+        assert!(MENU_FRAG_SRC.contains(&format!("uniform vec2 u_tip[{ARROW_OUTLINE_POINTS}];")));
+        let last = ARROW_OUTLINE_POINTS - 1;
+        assert!(MENU_FRAG_SRC.contains(&format!("i < {last};")));
+        assert!(MENU_FRAG_SRC.contains(&format!("u_tip[{last}].x")));
     }
 
     #[test]

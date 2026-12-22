@@ -132,6 +132,8 @@ pub struct PopupArrowShape {
     /// Centro del pico (desde el borde izquierdo del cuerpo) y ancho de su base, si el cliente
     /// los ha anunciado (`PopupArrowCenter`): entonces la sombra sigue también al pico.
     pub tip: Option<(f64, f64)>,
+    /// El cliente no pinta relleno ni filo: el cristal lo dibuja el compositor.
+    pub glass: bool,
 }
 
 /// Muestras por tramo cúbico del contorno del pico que se manda al shader de sombras.
@@ -214,6 +216,10 @@ impl DockPopupTail {
 /// Ventana de tiempo para casar un aviso `PopupArrow` con el popup que lo motivó (el aviso IPC y
 /// la creación del popup por Wayland pueden llegar en cualquier orden).
 const POPUP_ARROW_MATCH_WINDOW: Duration = Duration::from_millis(800);
+/// Espera máxima de la forma de un menú de cristal a que aparezca su popup. Se casan por el número
+/// de la superficie, así que puede ser larga; caduca porque Wayland reutiliza los números.
+const GLASS_POPUP_MATCH_WINDOW: Duration = Duration::from_secs(5);
+const PENDING_GLASS_POPUPS_MAX: usize = 32;
 /// Margen para que una burbuja de carpeta del Dock cuya superficie GTK destruye y recrea al abrirse
 /// siga contando como abierta (ver `dock_folder_popup_lost_at`).
 const DOCK_FOLDER_POPUP_RECREATE_GRACE: Duration = Duration::from_millis(300);
@@ -766,6 +772,9 @@ pub struct MalusState {
     /// con flecha aunque aparezcan justo antes del popover.
     pub popup_grab_requested: HashSet<WlSurface>,
     pub pending_popup_arrow: Option<(i32, PopupArrowShape, Instant)>,
+    /// Formas de menús de cristal cuyo popup aún no ha llegado: proceso, número de su `wl_surface`,
+    /// forma y hora del aviso.
+    pub pending_glass_popups: Vec<(i32, u32, PopupArrowShape, Instant)>,
     /// Centro del pico llegado antes que la forma a la que pertenece (pid, centro, base).
     pub pending_popup_arrow_tip: Option<(i32, (f64, f64), Instant)>,
     /// Colas de los globos del Dock, la más reciente al final. Se emparejan con sus popups por
@@ -2620,6 +2629,7 @@ impl MalusState {
             popup_first_seen: HashMap::new(),
             popup_grab_requested: HashSet::new(),
             pending_popup_arrow: None,
+            pending_glass_popups: Vec::new(),
             pending_popup_arrow_tip: None,
             dock_popup_tails: Vec::new(),
             snap_preview: None,
@@ -3832,11 +3842,12 @@ impl MalusState {
                     pid,
                     arrow_height,
                     radius,
+                    glass_surface,
                 } => {
-                    self.handle_popup_arrow_request(pid, arrow_height, radius);
+                    self.handle_popup_arrow_request(pid, arrow_height, radius, glass_surface);
                 }
-                IpcMessage::PopupArrowCenter { pid, center, base } => {
-                    self.handle_popup_arrow_center(pid, center, base);
+                IpcMessage::PopupArrowCenter { pid, center, base, glass_surface } => {
+                    self.handle_popup_arrow_center(pid, center, base, glass_surface);
                 }
                 IpcMessage::DockPopupTail { body_w, body_h, tail } => {
                     self.handle_dock_popup_tail(body_w, body_h, tail);
@@ -8052,15 +8063,39 @@ impl MalusState {
             .collect()
     }
 
-    pub fn handle_popup_arrow_request(&mut self, pid: u32, arrow_height: f64, radius: f64) {
+    pub fn handle_popup_arrow_request(
+        &mut self,
+        pid: u32,
+        arrow_height: f64,
+        radius: f64,
+        glass_surface: Option<u32>,
+    ) {
         if !(arrow_height.is_finite() && radius.is_finite()) || arrow_height < 0.0 || arrow_height > 64.0 {
             return;
         }
         let now = Instant::now();
+        let radius = radius.clamp(0.0, 64.0);
+        if let Some(id) = glass_surface {
+            let pid = pid as i32;
+            let shape = PopupArrowShape { arrow_height, radius, tip: None, glass: true };
+            self.pending_glass_popups.retain(|(p, i, ..)| (*p, *i) != (pid, id));
+            // Reabierto sin destruir su superficie: la forma sigue puesta y solo se renueva.
+            match self.glass_popup(pid, id) {
+                Some(shown) => *shown = shape,
+                None => {
+                    if self.pending_glass_popups.len() >= PENDING_GLASS_POPUPS_MAX {
+                        self.pending_glass_popups.remove(0);
+                    }
+                    self.pending_glass_popups.push((pid, id, shape, now));
+                }
+            }
+            return;
+        }
         let shape = PopupArrowShape {
             arrow_height,
-            radius: radius.clamp(0.0, 64.0),
+            radius,
             tip: self.take_pending_popup_arrow_tip(pid as i32, now),
+            glass: false,
         };
         // Si el popup ya apareció (el aviso llegó tarde), se asigna al menú visible más reciente.
         match self.popup_arrow_candidate(pid as i32, now) {
@@ -8073,12 +8108,28 @@ impl MalusState {
 
     /// Centro del pico del popover con flecha que muestra `pid`: se guarda en su forma (o en la
     /// que espera emparejarse, o para la que aún no ha llegado).
-    pub fn handle_popup_arrow_center(&mut self, pid: u32, center: f64, base: f64) {
+    pub fn handle_popup_arrow_center(
+        &mut self,
+        pid: u32,
+        center: f64,
+        base: f64,
+        glass_surface: Option<u32>,
+    ) {
         if !(center.is_finite() && base.is_finite()) || !(0.0..=4096.0).contains(&center) || !(0.0..=128.0).contains(&base) {
             return;
         }
         let pid = pid as i32;
         let tip = Some((center, base));
+        if let Some(id) = glass_surface {
+            if let Some(shape) = self.glass_popup(pid, id) {
+                shape.tip = tip;
+            } else if let Some((_, _, shape, _)) =
+                self.pending_glass_popups.iter_mut().find(|(p, i, ..)| (*p, *i) == (pid, id))
+            {
+                shape.tip = tip;
+            }
+            return;
+        }
         if let Some((p, shape, _)) = self.pending_popup_arrow.as_mut() {
             if *p == pid {
                 shape.tip = tip;
@@ -8094,6 +8145,35 @@ impl MalusState {
         match shown.and_then(|s| self.popup_arrow_shapes.get_mut(&s)) {
             Some(shape) => shape.tip = tip,
             None => self.pending_popup_arrow_tip = Some((pid, (center, base), Instant::now())),
+        }
+    }
+
+    /// Forma ya asignada al menú de cristal del proceso `pid` cuya `wl_surface` es la número `id`.
+    fn glass_popup(&mut self, pid: i32, id: u32) -> Option<&mut PopupArrowShape> {
+        let surface = self
+            .popup_arrow_shapes
+            .iter()
+            .filter(|(s, shape)| shape.glass && s.alive() && s.id().protocol_id() == id)
+            .map(|(s, _)| s)
+            .find(|s| self.surface_client_pid(s) == Some(pid))
+            .cloned()?;
+        self.popup_arrow_shapes.get_mut(&surface)
+    }
+
+    /// Asigna a los popups abiertos las formas de cristal que los esperaban.
+    fn match_glass_popups(&mut self, mapped: &HashSet<WlSurface>, now: Instant) {
+        self.pending_glass_popups
+            .retain(|(.., at)| now.saturating_duration_since(*at) <= GLASS_POPUP_MATCH_WINDOW);
+        for (pid, id, shape, at) in std::mem::take(&mut self.pending_glass_popups) {
+            let surface = mapped
+                .iter()
+                .find(|s| s.id().protocol_id() == id && self.surface_client_pid(s) == Some(pid));
+            match surface {
+                Some(surface) => {
+                    self.popup_arrow_shapes.insert(surface.clone(), shape);
+                }
+                None => self.pending_glass_popups.push((pid, id, shape, at)),
+            }
         }
     }
 
@@ -8165,7 +8245,11 @@ impl MalusState {
     pub fn sync_popup_arrow_shapes(&mut self, now: Instant) {
         let mapped: HashSet<WlSurface> = self.all_popup_surfaces().into_iter().collect();
         self.popup_first_seen.retain(|s, _| mapped.contains(s));
-        self.popup_arrow_shapes.retain(|s, _| mapped.contains(s));
+        // La de un menú de cristal es suya mientras viva la superficie: olvidarla al cerrarse podría
+        // dejarlo sin fondo si se reabre enseguida.
+        self.popup_arrow_shapes
+            .retain(|s, shape| mapped.contains(s) || (shape.glass && s.alive()));
+        self.match_glass_popups(&mapped, now);
         self.popup_grab_requested.retain(|s| s.alive());
         if self
             .pending_popup_arrow
@@ -13108,7 +13192,7 @@ mod tests {
     #[test]
     fn arrow_shadow_outline_follows_the_announced_tip() {
         use super::{PopupArrowShape, ARROW_OUTLINE_POINTS};
-        let mut shape = PopupArrowShape { arrow_height: 11.0, radius: 20.0, tip: None };
+        let mut shape = PopupArrowShape { arrow_height: 11.0, radius: 20.0, tip: None, glass: false };
         assert!(shape.shadow_outline(400, 2.0).is_none());
 
         // Cuerpo de 200 px lógicos a escala 2, pico de 28 px centrado en x = 80.

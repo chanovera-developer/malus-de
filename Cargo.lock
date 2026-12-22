@@ -2372,6 +2372,7 @@ name = "malus-de-ui"
 version = "0.1.0"
 dependencies = [
  "gtk4",
+ "libc",
  "malus-de-common",
 ]
 

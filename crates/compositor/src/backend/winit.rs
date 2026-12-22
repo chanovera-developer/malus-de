@@ -1044,6 +1044,7 @@ pub fn run_winit() -> Result<()> {
         {
             if let Ok((renderer, mut framebuffer)) = backend.bind() {
                 let now = Instant::now();
+                state.sync_popup_arrow_shapes(now);
                 let active_genies: Vec<crate::state::GenieAnimation> = state
                     .active_animations
                     .iter()
@@ -1263,17 +1264,17 @@ pub fn run_winit() -> Result<()> {
                             // El menú «⋯» del Centro de Notificaciones lleva el mismo cristal que los de la
                             // barra; la lista está en `Overlay`, así que también se ve a pantalla completa.
                             let from_center = surface.namespace() == "malus-notification-center";
-                            if from_center || crate::state::is_top_bar_namespace(&surface.namespace()) {
-                                if from_center || !has_fullscreen_window {
+                            let shape = state.popup_arrow_shapes.get(popup.wl_surface()).copied();
+                            let in_bar = crate::state::is_top_bar_namespace(&surface.namespace());
+                            // Un menú de cristal llega sin fondo: ha de pasar por aquí en cualquier capa.
+                            let glass_menu = shape.is_some_and(|s| s.glass);
+                            if from_center || in_bar || glass_menu {
+                                if from_center || !in_bar || !has_fullscreen_window {
                                     let popup_rect = Rectangle::new(
                                         layer_loc + popup_offset.to_physical_precise_round(1.0),
                                         popup_geometry.size.to_physical_precise_round(1.0),
                                     );
-                                    let announced_r = state
-                                        .popup_arrow_shapes
-                                        .get(popup.wl_surface())
-                                        .map(|shape| shape.radius);
-                                    topbar_popups.push((elems, popup_rect, announced_r));
+                                    topbar_popups.push((elems, popup_rect, shape));
                                 }
                             } else if crate::state::is_dock_namespace(&surface.namespace()) {
                                 if !has_fullscreen_window {
@@ -1411,6 +1412,7 @@ pub fn run_winit() -> Result<()> {
                                 Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
                                 Rectangle<i32, Physical>,
                                 bool,
+                                Option<super::PopupArrowDraw>,
                             )> = Vec::new();
                             let mut popup_shadow_rects = Vec::new();
                             let popup_effects_enabled =
@@ -1437,6 +1439,18 @@ pub fn run_winit() -> Result<()> {
                                         + (geo.loc + popup_offset).to_physical_precise_round(1.0),
                                     popup_geometry.size.to_physical_precise_round(1.0),
                                 );
+                                let shape = state
+                                    .popup_arrow_shapes
+                                    .get(popup.wl_surface())
+                                    .filter(|_| popup_effects_enabled);
+                                let (popup_rect, popup_arrow) = match shape {
+                                    Some(shape) => {
+                                        let (body, arrow) =
+                                            super::split_popup_arrow(popup_rect, shape, 1.0);
+                                        (body, Some(arrow))
+                                    }
+                                    None => (popup_rect, None),
+                                };
                                 if popup_effects_enabled {
                                     popup_shadow_rects.push(popup_rect);
                                 }
@@ -1450,7 +1464,12 @@ pub fn run_winit() -> Result<()> {
                                     1.0,
                                     Kind::Unspecified,
                                 );
-                                popup_elems.push((p_elems, popup_rect, popup_effects_enabled));
+                                popup_elems.push((
+                                    p_elems,
+                                    popup_rect,
+                                    popup_effects_enabled,
+                                    popup_arrow,
+                                ));
                             }
 
                             let (is_fullscreen, is_maximized) = window
@@ -2867,11 +2886,33 @@ pub fn run_winit() -> Result<()> {
                             if app_switcher_deck_frame.is_some() || body_occluded[idx] {
                                 continue;
                             }
-                            for (popup_elems, popup_rect, popup_effects_enabled) in popups {
-                                let popup_r =
-                                    super::window_popup_corner_radius(*popup_rect, win_phys_r, 1.0);
+                            for (popup_elems, popup_rect, popup_effects_enabled, popup_arrow) in popups {
+                                let popup_r = match popup_arrow {
+                                    Some(arrow) => arrow
+                                        .radius
+                                        .min(popup_rect.size.w as f32 * 0.5)
+                                        .min(popup_rect.size.h as f32 * 0.5),
+                                    None => super::window_popup_corner_radius(
+                                        *popup_rect,
+                                        win_phys_r,
+                                        1.0,
+                                    ),
+                                };
                                 let popup_r_i32 = popup_r.round() as i32;
-                                if *popup_effects_enabled {
+                                if let Some(arrow) = popup_arrow.filter(|a| a.glass) {
+                                    super::draw_menu_glass(
+                                        &mut frame,
+                                        blur_pipeline.as_mut(),
+                                        shadow_pipeline.as_ref(),
+                                        &projection,
+                                        size,
+                                        *popup_rect,
+                                        popup_r,
+                                        arrow.outline,
+                                        1.0,
+                                        is_dark_theme,
+                                    );
+                                } else if *popup_effects_enabled {
                                     if let Some(blur) = blur_pipeline.as_mut() {
                                         let _ = frame.with_context(|gl| {
                                             blur.render_blur(
@@ -2919,8 +2960,20 @@ pub fn run_winit() -> Result<()> {
                                     if apply_clip {
                                         frame.clear_tex_program_override();
                                     }
+                                    // El pico queda fuera del cuerpo recortado: su franja, sin recorte.
+                                    if let Some(strip) = popup_arrow
+                                        .map(|a| a.strip)
+                                        .and_then(|s| s.intersection(damage))
+                                    {
+                                        let _ = draw_render_elements(
+                                            &mut frame,
+                                            1.0,
+                                            std::slice::from_ref(elem),
+                                            &[strip],
+                                        );
+                                    }
                                 }
-                                if *popup_effects_enabled {
+                                if *popup_effects_enabled && popup_arrow.is_none() {
                                     if let Some(blur) = blur_pipeline.as_mut() {
                                         let _ = frame.with_context(|gl| {
                                             blur.render_glass_highlight(
@@ -3074,32 +3127,47 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        for (popup_elems, popup_rect, announced_r) in &topbar_popups {
+                        for (popup_elems, popup_rect, shape) in &topbar_popups {
                             let topbar_popup_r =
-                                super::topbar_popup_radius(*popup_rect, size, 1.0, *announced_r);
+                                super::topbar_popup_radius(*popup_rect, size, 1.0, shape.map(|s| s.radius));
                             let topbar_popup_r_i32 = topbar_popup_r.round() as i32;
-                            if let Some(blur) = blur_pipeline.as_mut() {
-                                let _ = frame.with_context(|gl| {
-                                    blur.render_blur(
-                                        gl,
-                                        &projection,
-                                        size,
-                                        *popup_rect,
-                                        topbar_popup_r,
-                                    );
-                                });
-                            }
+                            if shape.is_some_and(|s| s.glass) {
+                                super::draw_menu_glass(
+                                    &mut frame,
+                                    blur_pipeline.as_mut(),
+                                    shadow_pipeline.as_ref(),
+                                    &projection,
+                                    size,
+                                    *popup_rect,
+                                    topbar_popup_r,
+                                    None,
+                                    1.0,
+                                    is_dark_theme,
+                                );
+                            } else {
+                                if let Some(blur) = blur_pipeline.as_mut() {
+                                    let _ = frame.with_context(|gl| {
+                                        blur.render_blur(
+                                            gl,
+                                            &projection,
+                                            size,
+                                            *popup_rect,
+                                            topbar_popup_r,
+                                        );
+                                    });
+                                }
 
-                            if let Some(shadow) = shadow_pipeline.as_ref() {
-                                let _ = frame.with_context(|gl| {
-                                    shadow.render_menu_shadow(
-                                        gl,
-                                        &projection,
-                                        *popup_rect,
-                                        topbar_popup_r,
-                                        1.0,
-                                    );
-                                });
+                                if let Some(shadow) = shadow_pipeline.as_ref() {
+                                    let _ = frame.with_context(|gl| {
+                                        shadow.render_menu_shadow(
+                                            gl,
+                                            &projection,
+                                            *popup_rect,
+                                            topbar_popup_r,
+                                            1.0,
+                                        );
+                                    });
+                                }
                             }
 
                             for elem in popup_elems.iter().rev() {
@@ -3122,7 +3190,7 @@ pub fn run_winit() -> Result<()> {
                                 frame.clear_tex_program_override();
                             }
                             // El menú de cristal de malus-de-ui dibuja su propio reflejo.
-                            if let Some(blur) = blur_pipeline.as_mut().filter(|_| announced_r.is_none()) {
+                            if let Some(blur) = blur_pipeline.as_mut().filter(|_| shape.is_none()) {
                                 let _ = frame.with_context(|gl| {
                                     blur.render_glass_highlight(
                                         gl,

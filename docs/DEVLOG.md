@@ -4,6 +4,29 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Menús y globos: el cristal de los menús de macOS Tahoe
+
+Fondo, lente del borde, filo y sombra medidos en dos grabaciones de los menús de macOS. Primera fase: los menús del crate compartido, es decir, los de la barra superior y los de las apps de Malus, con sus submenús y globos con pico.
+
+### Cambios Clave
+- **Material ([`cc_glass.rs`](../crates/compositor/src/cc_glass.rs), `MenuGlass`):** mezcla casi a partes iguales dos esmerilados del fondo, uno corto (σ = 8 pt) que deja intuir lo que hay detrás y otro largo (24 pt) que reparte su color. Luego lo aclara conservando el tono. La lente solo dobla el fondo junto al borde. El pico es parte del mismo cristal, sin costura en la base.
+- **Lo dibuja el compositor:** el menú llega transparente y anuncia su `wl_surface` en `PopupArrow` (`glass_surface`). El compositor lo reconoce por ese número. Antes se emparejaba con el último popup que hubiera pedido «grab», y los submenús, que no lo piden, se quedaban sin su forma.
+- **Sin compositor de Malus o con «Reducir transparencia»:** [`bubble.rs`](../crates/ui/src/bubble.rs) pinta su relleno, como hasta ahora.
+- **Opacidad de Liquid Glass:** el valor por defecto da el aspecto medido; menos deja ver el fondo y más lo acerca a un tono liso.
+- **Se mantiene lo nuestro:** esquinas squircle n = 4,2 y los radios de cada menú.
+- **Backend `winit`:** ahora también atiende a los avisos `PopupArrow` y dibuja los globos con pico.
+- **`libwayland-client` no se enlaza desde `malus-de-ui`:** quedaba por delante de `libgtk4-layer-shell`, que dejaba de detectar el protocolo, y la barra superior se abría como una ventana flotante (las notificaciones tenían el mismo fallo). `wl_proxy_get_id` se busca con `dlsym`.
+
+### Verificación
+- Shader sobre el mismo fondo que cuatro menús de la grabación: error medio de 1,3 a 2,6 sobre 255.
+- Código Rust real en la GPU, sin pantalla: idéntico a la referencia, sin errores GL, 0,26 ms por menú a 3360 × 2100.
+- GTK real con una ventana invisible: el número anunciado coincide con el de Wayland, también en submenús y al reabrir.
+- Fallan dos tests de Branches (`grid_columns_adapt…` y `multi_selection_helpers…`), que ya fallaban en el commit anterior.
+- El modo oscuro es una estimación: las grabaciones son en modo claro.
+- Pendiente: verlo en la sesión real, y pasar a este cristal los menús del Dock, el del escritorio y las ayudas emergentes.
+
+---
+
 ## [2026-12-21] — Centro de Notificaciones: grupos que se desvanecían al desplegarse
 
 Al abrir un grupo, las tarjetas quedaban semitransparentes y solo se leía la primera.

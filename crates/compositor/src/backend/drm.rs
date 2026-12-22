@@ -80,21 +80,13 @@ render_elements! {
     Blur = crate::blur::BlurRenderElement,
 }
 
-/// Flecha de un popover estilo Finder ya colocada: franja del pico y radio del cuerpo en px
-/// físicos, y contorno del pico para su sombra si el cliente anunció dónde cae.
-type PopupArrowDraw = (
-    Rectangle<i32, Physical>,
-    f32,
-    Option<crate::state::ArrowOutline>,
-);
-
 /// Popup de una ventana listo para dibujar: superficies, rectángulo del cuerpo, si lleva
 /// efectos (desenfoque y sombra) y su flecha, si la tiene.
 type PopupDraw = (
     Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
     Rectangle<i32, Physical>,
     bool,
-    Option<PopupArrowDraw>,
+    Option<super::PopupArrowDraw>,
 );
 
 /// Aplica los ajustes de Trackpad y Mouse de `InputConfig` a un dispositivo libinput.
@@ -4337,18 +4329,17 @@ pub fn run_drm() -> Result<()> {
                             // El menú «⋯» del Centro de Notificaciones lleva el mismo cristal que los de la
                             // barra; la lista está en `Overlay`, así que también se ve a pantalla completa.
                             let from_center = surface.namespace() == "malus-notification-center";
-                            if from_center || crate::state::is_top_bar_namespace(&surface.namespace()) {
-                                if from_center || !has_fullscreen_window {
+                            let shape = state.popup_arrow_shapes.get(popup.wl_surface()).copied();
+                            let in_bar = crate::state::is_top_bar_namespace(&surface.namespace());
+                            // Un menú de cristal llega sin fondo: ha de pasar por aquí en cualquier capa.
+                            let glass_menu = shape.is_some_and(|s| s.glass);
+                            if from_center || in_bar || glass_menu {
+                                if from_center || !in_bar || !has_fullscreen_window {
                                     let popup_rect = Rectangle::new(
                                         layer_loc + popup_offset.to_physical_precise_round(scale),
                                         popup_geometry.size.to_physical_precise_round(scale),
                                     );
-                                    // Radio anunciado por el menú de cristal de malus-de-ui, si lo hay.
-                                    let announced_r = state
-                                        .popup_arrow_shapes
-                                        .get(popup.wl_surface())
-                                        .map(|shape| shape.radius);
-                                    topbar_popups.push((elems, popup_rect, announced_r));
+                                    topbar_popups.push((elems, popup_rect, shape));
                                 }
                             } else if crate::state::is_dock_namespace(&surface.namespace()) {
                                 if !has_fullscreen_window {
@@ -4578,21 +4569,9 @@ pub fn run_drm() -> Result<()> {
                                     .filter(|_| popup_effects_enabled);
                                 let (popup_rect, popup_arrow) = match arrow_shape {
                                     Some(shape) => {
-                                        let ah = ((shape.arrow_height * scale).round() as i32)
-                                            .clamp(0, (popup_rect.size.h - 1).max(0));
-                                        let strip = Rectangle::new(
-                                            popup_rect.loc,
-                                            Size::from((popup_rect.size.w, ah)),
-                                        );
-                                        let body = Rectangle::new(
-                                            Point::from((popup_rect.loc.x, popup_rect.loc.y + ah)),
-                                            Size::from((popup_rect.size.w, popup_rect.size.h - ah)),
-                                        );
-                                        let outline = shape.shadow_outline(body.size.w, scale);
-                                        (
-                                            body,
-                                            Some((strip, (shape.radius * scale) as f32, outline)),
-                                        )
+                                        let (body, arrow) =
+                                            super::split_popup_arrow(popup_rect, &shape, scale);
+                                        (body, Some(arrow))
                                     }
                                     None => (popup_rect, None),
                                 };
@@ -5014,12 +4993,12 @@ pub fn run_drm() -> Result<()> {
                     let popup_corner_radius =
                         (super::POPUP_MENU_CORNER_RADIUS_LOGICAL * scale) as f32;
                     let mut live_popup_keys = std::collections::HashSet::new();
-                    for (popups, popup_rect, announced_r) in topbar_popups.iter().rev() {
+                    for (popups, popup_rect, shape) in topbar_popups.iter().rev() {
                         let topbar_popup_r = super::topbar_popup_radius(
                             *popup_rect,
                             out_surface.size,
                             scale,
-                            *announced_r,
+                            shape.map(|s| s.radius),
                         );
                         let popup_key = popups
                             .first()
@@ -5362,7 +5341,7 @@ pub fn run_drm() -> Result<()> {
                                             *popup_rect,
                                             win_popup_r,
                                             scale,
-                                            popup_arrow.and_then(|(_, _, outline)| outline),
+                                            popup_arrow.and_then(|a| a.outline),
                                         );
                                         tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
                                     }
@@ -7784,7 +7763,7 @@ pub fn run_drm() -> Result<()> {
                                     for (popup_elems, popup_rect, popup_effects_enabled, popup_arrow) in
                                         popups
                                     {
-                                        let arrow_strip = popup_arrow.map(|(strip, ..)| strip);
+                                        let arrow_strip = popup_arrow.map(|a| a.strip);
                                         if !damage.iter().any(|d| {
                                             d.overlaps(*popup_rect)
                                                 || arrow_strip.is_some_and(|a| d.overlaps(a))
@@ -7792,7 +7771,8 @@ pub fn run_drm() -> Result<()> {
                                             continue;
                                         }
                                         let popup_r = match popup_arrow {
-                                            Some((_, r, _)) => r
+                                            Some(arrow) => arrow
+                                                .radius
                                                 .min(popup_rect.size.w as f32 * 0.5)
                                                 .min(popup_rect.size.h as f32 * 0.5),
                                             None => super::window_popup_corner_radius(
@@ -7802,7 +7782,23 @@ pub fn run_drm() -> Result<()> {
                                             ),
                                         };
                                         let popup_r_i32 = popup_r.round() as i32;
-                                        if *popup_effects_enabled {
+                                        let glass = popup_arrow.filter(|a| a.glass);
+                                        if let Some(arrow) = glass {
+                                            let mut blur =
+                                                blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                            super::draw_menu_glass(
+                                                &mut frame,
+                                                blur.as_deref_mut(),
+                                                shadow_pipeline.as_deref(),
+                                                &projection,
+                                                out_surface.size,
+                                                *popup_rect,
+                                                popup_r,
+                                                arrow.outline,
+                                                scale,
+                                                is_dark_theme,
+                                            );
+                                        } else if *popup_effects_enabled {
                                             if let Some(mut blur) =
                                                 blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                             {
@@ -7825,7 +7821,7 @@ pub fn run_drm() -> Result<()> {
                                             if let Some(shadow) = shadow_pipeline.as_ref() {
                                                 // Con pico anunciado, la sombra sigue cuerpo + pico.
                                                 let arrow_outline = popup_arrow
-                                                    .and_then(|(_, _, outline)| outline);
+                                                    .and_then(|a| a.outline);
                                                 let _ = frame.with_context(|gl| {
                                                     shadow.render_menu_shadow_with_arrow(
                                                         gl,
@@ -8261,7 +8257,7 @@ pub fn run_drm() -> Result<()> {
                                 .dock_stack_popup_opened_at
                                 .retain(|k, _| live_dock_stack_keys.contains(k));
 
-                            for (popup_elems, popup_rect, announced_r) in &topbar_popups {
+                            for (popup_elems, popup_rect, shape) in &topbar_popups {
                                 if !damage.iter().any(|d| d.overlaps(*popup_rect)) {
                                     continue;
                                 }
@@ -8269,39 +8265,56 @@ pub fn run_drm() -> Result<()> {
                                     *popup_rect,
                                     out_surface.size,
                                     scale,
-                                    *announced_r,
+                                    shape.map(|s| s.radius),
                                 );
                                 let topbar_popup_r_i32 = topbar_popup_r.round() as i32;
-                                if let Some(mut blur) =
-                                    blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                {
-                                    let _ = frame.with_context(|gl| {
-                                        blur.capture_background_region(
-                                            gl,
-                                            &projection,
-                                            out_surface.size,
-                                            *popup_rect,
-                                        );
-                                        blur.render_captured_blur(
-                                            gl,
-                                            &projection,
-                                            out_surface.size,
-                                            *popup_rect,
-                                            topbar_popup_r,
-                                        );
-                                    });
-                                }
+                                if shape.is_some_and(|s| s.glass) {
+                                    let mut blur =
+                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                    super::draw_menu_glass(
+                                        &mut frame,
+                                        blur.as_deref_mut(),
+                                        shadow_pipeline.as_deref(),
+                                        &projection,
+                                        out_surface.size,
+                                        *popup_rect,
+                                        topbar_popup_r,
+                                        None,
+                                        scale,
+                                        is_dark_theme,
+                                    );
+                                } else {
+                                    if let Some(mut blur) =
+                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok())
+                                    {
+                                        let _ = frame.with_context(|gl| {
+                                            blur.capture_background_region(
+                                                gl,
+                                                &projection,
+                                                out_surface.size,
+                                                *popup_rect,
+                                            );
+                                            blur.render_captured_blur(
+                                                gl,
+                                                &projection,
+                                                out_surface.size,
+                                                *popup_rect,
+                                                topbar_popup_r,
+                                            );
+                                        });
+                                    }
 
-                                if let Some(shadow) = shadow_pipeline.as_ref() {
-                                    let _ = frame.with_context(|gl| {
-                                        shadow.render_menu_shadow(
-                                            gl,
-                                            &projection,
-                                            *popup_rect,
-                                            topbar_popup_r,
-                                            scale,
-                                        );
-                                    });
+                                    if let Some(shadow) = shadow_pipeline.as_ref() {
+                                        let _ = frame.with_context(|gl| {
+                                            shadow.render_menu_shadow(
+                                                gl,
+                                                &projection,
+                                                *popup_rect,
+                                                topbar_popup_r,
+                                                scale,
+                                            );
+                                        });
+                                    }
                                 }
 
                                 for elem in popup_elems.iter().rev() {
@@ -8328,7 +8341,7 @@ pub fn run_drm() -> Result<()> {
                                 // propio reflejo: aquí saldría doble.
                                 if let Some(mut blur) = blur_pipeline
                                     .as_ref()
-                                    .filter(|_| announced_r.is_none())
+                                    .filter(|_| shape.is_none())
                                     .and_then(|b| b.lock().ok())
                                 {
                                     let _ = frame.with_context(|gl| {

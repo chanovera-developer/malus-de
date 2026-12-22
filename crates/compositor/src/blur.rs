@@ -1898,6 +1898,54 @@ impl GaussianBlur {
         }
     }
 
+    /// Dibuja el cristal de un menú o globo de Malus, que llega sin relleno. Devuelve si ha puesto
+    /// también su sombra; sin shaders o con «Reducir transparencia» solo desenfoca y tiñe el cuerpo.
+    pub fn render_menu_glass(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        menu: &crate::cc_glass::MenuGlass,
+    ) -> bool {
+        let full = self.has_control_center_glass();
+        let region = if full { menu.region(screen_size) } else { menu.rect };
+        self.capture_background_region(gl, projection, screen_size, region);
+        if full {
+            let backdrop = crate::cc_glass::Backdrop {
+                tex: self.snapshot_tex,
+                size: self.snapshot_size,
+                top_down: self.snapshot_is_drm,
+                valid_uv: self.snapshot_valid_uv,
+            };
+            if let Some(glass) = self.cc_glass.as_mut() {
+                glass.render_menu(gl, projection, screen_size, backdrop, menu);
+            }
+            return true;
+        }
+        self.render_captured_blur(gl, projection, screen_size, menu.rect, menu.radius);
+        let ([r, g, b], base) = if menu.dark {
+            ([34.0, 34.0, 38.0], 0.78)
+        } else {
+            ([250.0, 250.0, 251.0], 0.76)
+        };
+        let alpha = if reduce_transparency_active() {
+            1.0
+        } else {
+            (base * menu.opacity).clamp(0.14, 0.96)
+        };
+        self.render_squircle_tint(
+            gl,
+            projection,
+            screen_size,
+            menu.rect,
+            menu.radius,
+            [r / 255.0, g / 255.0, b / 255.0, alpha],
+            0.0,
+            [0.0; 4],
+        );
+        false
+    }
+
     /// Atenúa la pantalla mientras se editan los controles; antes de capturar el fondo.
     pub fn render_control_center_edit_dim(
         &self,

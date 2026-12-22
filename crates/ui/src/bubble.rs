@@ -2,11 +2,12 @@
 //! ([`Bubble::with_arrow`], como los menús de la barra de Branches y del dock) o sin él
 //! ([`Bubble::menu`], menús de una barra de herramientas o de un botón de icono).
 //!
-//! El relleno translúcido y el reflejo de cristal se dibujan aquí con un único contorno (cuerpo
-//! squircle n = 4.2 + pico), de modo que el reflejo sigue la curva del pico en lugar de cruzar su
-//! base. El compositor desenfoca solo el cuerpo y lo recorta con el mismo squircle (aviso IPC
-//! `PopupArrow`); la sombra sigue también al pico, cuyo centro se le anuncia aparte
-//! (`PopupArrowCenter`). El radio es concéntrico con la ventana: radio de ventana −
+//! En la sesión de Malus el fondo lo dibuja entero el compositor (esmerilado, lente del borde, filo
+//! y sombra, con el pico incluido): aquí solo se le anuncia la forma (avisos IPC `PopupArrow` y
+//! `PopupArrowCenter`) y el popover va transparente. Si el aviso no llega, o con «Reducir
+//! transparencia», el relleno y el reflejo se dibujan aquí con un único contorno (cuerpo squircle
+//! n = 4.2 + pico), de modo que el reflejo sigue la curva del pico en lugar de cruzar su base. El
+//! radio es concéntrico con la ventana: radio de ventana −
 //! separación de la barra al borde, igual que las cápsulas de la barra.
 
 use crate::shape::{self, Arrow, Side, ARROW_BASE};
@@ -109,18 +110,26 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Op
 
     // Último centro del pico enviado al compositor (NaN: ninguno en esta apertura).
     let sent_center = Rc::new(Cell::new(f64::NAN));
+    // Superficie anunciada al compositor si es él quien dibuja el cristal.
+    let glass: Rc<Cell<Option<u32>>> = Rc::new(Cell::new(None));
     let pop_weak = pop.downgrade();
-    let sent = sent_center.clone();
+    let (sent, by_compositor) = (sent_center.clone(), glass.clone());
     fill.set_draw_func(move |area, cr, w, h| {
         if let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h, radius)) {
             if let Some((cx, _)) = s.arrow {
-                report_arrow_center(&sent, cx - s.bx);
+                report_arrow_center(&sent, cx - s.bx, by_compositor.get());
             }
-            paint_fill(cr, &s, is_dark());
+            if by_compositor.get().is_none() {
+                paint_fill(cr, &s, is_dark());
+            }
         }
     });
     let pop_weak = pop.downgrade();
+    let by_compositor = glass.clone();
     rim.set_draw_func(move |area, cr, w, h| {
+        if by_compositor.get().is_some() {
+            return;
+        }
         if let Some(s) = pop_weak.upgrade().and_then(|p| geometry(&p, area, w as f64, h as f64, arrow_h, radius)) {
             paint_rim(cr, &s, w as f64, h as f64, is_dark());
         }
@@ -128,6 +137,7 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Op
 
     // Avisar al compositor antes de cada apertura, y redibujar cuando el popup se coloca (el
     // compositor puede desplazarlo para que quepa en pantalla, y el pico debe seguir al botón).
+    let (fill_show, rim_show) = (fill.clone(), rim.clone());
     pop.connect_show(move |pop| {
         sent_center.set(f64::NAN);
         // El texto sigue al mismo modo que el relleno (el de Malus, no el del tema de GTK):
@@ -137,11 +147,16 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Op
         } else {
             pop.remove_css_class("mui-dark");
         }
-        let _ = malus_de_common::ipc::IpcClient::send_command(malus_de_common::ipc::IpcMessage::PopupArrow {
+        let glass_surface = wayland_surface_id(pop).filter(|_| !malus_de_common::config::load_reduce_transparency());
+        let sent = malus_de_common::ipc::IpcClient::send_command(malus_de_common::ipc::IpcMessage::PopupArrow {
             pid: std::process::id(),
             arrow_height: arrow_h,
             radius: radius.unwrap_or_else(body_radius),
+            glass_surface,
         });
+        glass.set(glass_surface.filter(|_| sent.is_ok()));
+        fill_show.queue_draw();
+        rim_show.queue_draw();
     });
     let layout_handler: Rc<RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>> = Rc::new(RefCell::new(None));
     {
@@ -167,6 +182,44 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Op
             surface.disconnect(id);
         }
     });
+}
+
+/// Número de objeto Wayland de la `wl_surface` de un popover o ventana, con el que el compositor lo
+/// reconoce.
+/// `None` si aún no tiene superficie o no es de Wayland.
+///
+/// Por FFI: las dos funciones están en bibliotecas que GTK ya carga, y así no hace falta el crate
+/// `gdk4-wayland`. `libwayland-client` NO se enlaza (`#[link]`): quedaría por delante de
+/// `libgtk4-layer-shell`, que tiene que cargarse antes que ella para interceptarla, y la barra y las
+/// notificaciones se abrirían como ventanas normales. Su función se busca en tiempo de ejecución.
+pub fn wayland_surface_id(native: &impl IsA<gtk4::Native>) -> Option<u32> {
+    use gtk4::glib::object::ObjectType;
+    use std::ffi::c_void;
+
+    #[link(name = "gtk-4")]
+    extern "C" {
+        fn gdk_wayland_surface_get_wl_surface(surface: *mut c_void) -> *mut c_void;
+    }
+    type GetId = unsafe extern "C" fn(*mut c_void) -> u32;
+    static GET_ID: std::sync::OnceLock<Option<GetId>> = std::sync::OnceLock::new();
+    // SAFETY: la firma es la de `wl_proxy_get_id` en `wayland-client-core.h`.
+    let wl_proxy_get_id = (*GET_ID.get_or_init(|| unsafe {
+        let sym = libc::dlsym(libc::RTLD_DEFAULT, c"wl_proxy_get_id".as_ptr());
+        (!sym.is_null()).then(|| std::mem::transmute::<*mut c_void, GetId>(sym))
+    }))?;
+
+    let surface = native
+        .surface()
+        .filter(|s| matches!(s.type_().name(), "GdkWaylandPopup" | "GdkWaylandToplevel"))?;
+    // SAFETY: el tipo se acaba de comprobar, y el proxy vive mientras viva la superficie de GDK.
+    let id = unsafe {
+        let proxy = gdk_wayland_surface_get_wl_surface(surface.as_ptr() as *mut c_void);
+        if proxy.is_null() {
+            return None;
+        }
+        wl_proxy_get_id(proxy)
+    };
+    (id != 0).then_some(id)
 }
 
 /// Geometría del popover en coordenadas del área de dibujo.
@@ -210,7 +263,7 @@ fn contour(cr: &Context, g: &Geometry, inset: f64) {
 
 /// Avisa al compositor de dónde cae el pico (desde el borde izquierdo del cuerpo), para que lo
 /// sombree con el cuerpo; solo si se ha movido desde el último aviso.
-fn report_arrow_center(sent: &Cell<f64>, center: f64) {
+fn report_arrow_center(sent: &Cell<f64>, center: f64, glass_surface: Option<u32>) {
     let last = sent.get();
     if !last.is_nan() && (last - center).abs() < 0.25 {
         return;
@@ -220,6 +273,7 @@ fn report_arrow_center(sent: &Cell<f64>, center: f64) {
         pid: std::process::id(),
         center,
         base: ARROW_BASE,
+        glass_surface,
     });
 }
 

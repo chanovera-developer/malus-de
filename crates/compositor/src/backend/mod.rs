@@ -146,6 +146,68 @@ pub(super) fn topbar_popup_radius(
     }
 }
 
+/// Pico de un popover de Malus ya colocado, en px físicos: franja que ocupa sobre el cuerpo, radio
+/// del cuerpo y contorno del pico, si el cliente anunció dónde cae.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PopupArrowDraw {
+    pub strip: Rectangle<i32, Physical>,
+    pub radius: f32,
+    pub outline: Option<crate::state::ArrowOutline>,
+    /// El cristal (relleno, filo y sombra) lo dibuja el compositor, no el cliente.
+    pub glass: bool,
+}
+
+/// Separa el popup de `shape` en el cuerpo y su pico.
+pub(super) fn split_popup_arrow(
+    popup_rect: Rectangle<i32, Physical>,
+    shape: &crate::state::PopupArrowShape,
+    scale: f64,
+) -> (Rectangle<i32, Physical>, PopupArrowDraw) {
+    let ah = ((shape.arrow_height * scale).round() as i32).clamp(0, (popup_rect.size.h - 1).max(0));
+    let strip = Rectangle::new(popup_rect.loc, Size::from((popup_rect.size.w, ah)));
+    let body = Rectangle::new(
+        (popup_rect.loc.x, popup_rect.loc.y + ah).into(),
+        Size::from((popup_rect.size.w, popup_rect.size.h - ah)),
+    );
+    let arrow = PopupArrowDraw {
+        strip,
+        radius: (shape.radius * scale) as f32,
+        outline: shape.shadow_outline(body.size.w, scale),
+        glass: shape.glass,
+    };
+    (body, arrow)
+}
+
+/// Dibuja el cristal y la sombra de un menú de Malus, antes de su contenido.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_menu_glass(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    blur: Option<&mut crate::blur::GaussianBlur>,
+    shadow: Option<&crate::shadow::WindowShadowPipeline>,
+    projection: &[f32; 9],
+    screen: Size<i32, Physical>,
+    rect: Rectangle<i32, Physical>,
+    radius: f32,
+    tip: Option<crate::state::ArrowOutline>,
+    scale: f64,
+    dark: bool,
+) {
+    let menu = crate::cc_glass::MenuGlass {
+        rect,
+        radius,
+        tip,
+        scale: scale as f32,
+        dark,
+        opacity: malus_de_common::config::current_liquid_glass_scale() as f32,
+    };
+    let _ = frame.with_context(|gl| {
+        let shadowed = blur.is_some_and(|b| b.render_menu_glass(gl, projection, screen, &menu));
+        if let Some(shadow) = shadow.filter(|_| !shadowed) {
+            shadow.render_menu_shadow(gl, projection, rect, radius, scale);
+        }
+    });
+}
+
 pub fn frame_interval(refresh_millihz: i32) -> Duration {
     if refresh_millihz > 0 {
         Duration::from_nanos(1_000_000_000_000 / refresh_millihz as u64)
@@ -941,6 +1003,27 @@ mod tests {
         let sheet_hidpi = Rectangle::new((0, 0).into(), (1080, 690).into());
         assert_eq!(window_popup_corner_radius(sheet_hidpi, Some(48), 1.5), 48.0);
         assert_eq!(window_popup_corner_radius(sheet, None, 1.0), 0.0);
+    }
+
+    #[test]
+    fn popup_arrow_is_split_from_its_body() {
+        let popup = Rectangle::new((100, 200).into(), (400, 322).into());
+        let mut shape = crate::state::PopupArrowShape {
+            arrow_height: 11.0,
+            radius: 20.0,
+            tip: Some((80.0, 28.0)),
+            glass: true,
+        };
+        let (body, arrow) = split_popup_arrow(popup, &shape, 2.0);
+        assert_eq!(body, Rectangle::new((100, 222).into(), (400, 300).into()));
+        assert_eq!(arrow.strip, Rectangle::new((100, 200).into(), (400, 22).into()));
+        assert!(arrow.glass && arrow.outline.is_some());
+        assert_eq!(arrow.radius, 40.0);
+
+        shape.arrow_height = 0.0;
+        let (body, arrow) = split_popup_arrow(popup, &shape, 2.0);
+        assert_eq!(body, popup);
+        assert!(arrow.outline.is_none());
     }
 
     #[test]
