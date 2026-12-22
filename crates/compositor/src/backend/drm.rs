@@ -4204,6 +4204,11 @@ pub fn run_drm() -> Result<()> {
                     state.has_fullscreen_window_on_output(&out_surface.output);
                 let mut lower_elements = Vec::new();
                 let mut cc_root_id: Option<smithay::backend::renderer::element::Id> = None;
+                // Superficie de «Editar controles» y su rectángulo: su cristal va justo debajo.
+                let mut editor_root: Option<(
+                    smithay::backend::renderer::element::Id,
+                    Rectangle<i32, Physical>,
+                )> = None;
                 // Cristal del Centro de Control de este fotograma (ver `cc_glass`).
                 let mut cc_scene: Option<crate::cc_glass::Scene> = None;
                 let mut nc_scene: Option<crate::cc_glass::Scene> = None;
@@ -4237,6 +4242,14 @@ pub fn run_drm() -> Result<()> {
                                     surface.wl_surface(),
                                 ),
                             );
+                        }
+                        if namespace == "malus-control-center-editor" {
+                            editor_root = Some((
+                                smithay::backend::renderer::element::Id::from_wayland_resource(
+                                    surface.wl_surface(),
+                                ),
+                                geo.to_physical_precise_round(scale),
+                            ));
                         }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(scale));
@@ -6221,6 +6234,11 @@ pub fn run_drm() -> Result<()> {
                         surface.namespace(),
                         "malus-notifications" | "malus-control-center-editor"
                     ) {
+                        let notif_shadow_pad = if surface.namespace() == "malus-notifications" {
+                            notif_shadow_pad
+                        } else {
+                            (super::EDITOR_SHADOW_PAD * scale).round() as i32
+                        };
                         if let Some(geo) = layer_map.layer_geometry(surface) {
                             let r: Rectangle<i32, Physical> =
                                 geo.to_physical_precise_round(scale);
@@ -7286,9 +7304,6 @@ pub fn run_drm() -> Result<()> {
                                                 let radius = match ns.as_ref() {
                                                     "malus-dock" | "malus-dock-secondary" => dock_radius * scale as f32,
                                                     "malus-app-switcher" => 32.0 * scale as f32,
-                                                    "malus-control-center-editor" => {
-                                                        34.0 * scale as f32
-                                                    }
                                                     "malus-canopy-controls"
                                                     | "malus-canopy-input"
                                                     | "malus-canopy-apps"
@@ -7312,10 +7327,6 @@ pub fn run_drm() -> Result<()> {
                                                     );
                                                     let is_notification =
                                                         ns == "malus-notifications";
-                                                    let is_cc_editor =
-                                                        ns == "malus-control-center-editor";
-                                                    let with_menu_shadow =
-                                                        is_notification || is_cc_editor;
                                                     let phys_rect = if crate::state::is_dock_namespace(&ns) {
                                                         if !state.dock_cfg.effective_blur_enabled()
                                                             && !state
@@ -7361,7 +7372,7 @@ pub fn run_drm() -> Result<()> {
                                                     };
                                                     if phys_rect.size.w > 0 && phys_rect.size.h > 0
                                                     {
-                                                        let check_rect = if with_menu_shadow {
+                                                        let check_rect = if is_notification {
                                                             let pad = (36.0 * scale).round() as i32;
                                                             Rectangle::new(
                                                                 Point::from((
@@ -7380,7 +7391,7 @@ pub fn run_drm() -> Result<()> {
                                                             .iter()
                                                             .any(|d| d.overlaps(check_rect))
                                                         {
-                                                            let effective_radius = if with_menu_shadow
+                                                            let effective_radius = if is_notification
                                                             {
                                                                 radius
                                                                     .min(phys_rect.size.w as f32 * 0.5)
@@ -7390,8 +7401,6 @@ pub fn run_drm() -> Result<()> {
                                                             };
                                                             let shadow_kind: u8 = if crate::state::is_dock_namespace(&ns) {
                                                                 3
-                                                            } else if is_cc_editor {
-                                                                2
                                                             } else if is_notification {
                                                                 1
                                                             } else {
@@ -7407,9 +7416,7 @@ pub fn run_drm() -> Result<()> {
                                                             // propio cliente recortado a la silueta squircle de la tarjeta:
                                                             // el rect de la capa incluye el relleno inferior de las tarjetas
                                                             // apiladas y el brillo se asomaba fuera del globo de texto.
-                                                            if shadow_kind == 2
-                                                                || ns == "malus-app-switcher"
-                                                            {
+                                                            if ns == "malus-app-switcher" {
                                                                 layer_glass_highlights.push((
                                                                     phys_rect,
                                                                     effective_radius,
@@ -7575,27 +7582,7 @@ pub fn run_drm() -> Result<()> {
                                             for (phys_rect, radius, is_round, shadow_kind) in
                                                 layer_blur_items
                                             {
-                                                if shadow_kind == 2 {
-                                                    if let Some(shadow) = shadow_pipeline.as_ref() {
-                                                        shadow.render_shadow_alpha(
-                                                            gl,
-                                                            &projection,
-                                                            phys_rect,
-                                                            radius,
-                                                            true,
-                                                            scale,
-                                                            1.0,
-                                                        );
-                                                        shadow.render_menu_shadow_alpha(
-                                                            gl,
-                                                            &projection,
-                                                            phys_rect,
-                                                            radius,
-                                                            scale,
-                                                            0.9,
-                                                        );
-                                                    }
-                                                } else if shadow_kind == 1 {
+                                                if shadow_kind == 1 {
                                                     if let Some(shadow) = shadow_pipeline.as_ref() {
                                                         shadow.render_menu_shadow_alpha_with_exponent(
                                                             gl,
@@ -8047,6 +8034,31 @@ pub fn run_drm() -> Result<()> {
                                                     scale,
                                                 );
                                             });
+                                        }
+                                    }
+                                    if let Some((_, rect)) =
+                                        editor_root.as_ref().filter(|(id, _)| id == elem.id())
+                                    {
+                                        let pad = (super::EDITOR_SHADOW_PAD * scale).round() as i32;
+                                        let area = Rectangle::new(
+                                            rect.loc - Point::from((pad, pad)),
+                                            rect.size + Size::from((pad * 2, pad * 2)),
+                                        );
+                                        if let Some(mut blur) = blur_pipeline
+                                            .as_ref()
+                                            .filter(|_| damage.iter().any(|d| d.overlaps(area)))
+                                            .and_then(|b| b.lock().ok())
+                                        {
+                                            super::draw_editor_panel(
+                                                &mut frame,
+                                                &mut blur,
+                                                shadow_pipeline.as_deref(),
+                                                &projection,
+                                                out_surface.size,
+                                                *rect,
+                                                scale,
+                                                is_dark_theme,
+                                            );
                                         }
                                     }
                                     // La superficie del Dock no se recorta: el cliente ya pinta su fondo

@@ -242,6 +242,72 @@ pub(super) fn draw_glass_backdrop(
     });
 }
 
+/// Margen (px lógicos) que ocupa alrededor la sombra de «Editar controles».
+pub(super) const EDITOR_SHADOW_PAD: f64 = 56.0;
+
+/// Dibuja el cuerpo de «Editar controles», que llega sin relleno: el mismo cristal que Canopy o, sin
+/// los shaders o con «Reducir transparencia», el desenfoque teñido.
+pub(super) fn draw_editor_panel(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    blur: &mut crate::blur::GaussianBlur,
+    shadow: Option<&crate::shadow::WindowShadowPipeline>,
+    projection: &[f32; 9],
+    screen: Size<i32, Physical>,
+    rect: Rectangle<i32, Physical>,
+    scale: f64,
+    dark: bool,
+) {
+    const RADIUS: f64 = 34.0;
+    let opacity = malus_de_common::config::current_liquid_glass_scale();
+    let _ = frame.with_context(|gl| {
+        if blur.has_control_center_glass() {
+            let (w, h) = (rect.size.w as f64 / scale, rect.size.h as f64 / scale);
+            blur.render_canopy_glass(
+                gl,
+                projection,
+                screen,
+                &crate::cc_glass::CanopyGlass {
+                    shape: crate::cc_glass::CanopyShape::squircle(
+                        [0.0, 0.0, w as f32, h as f32],
+                        RADIUS as f32,
+                    ),
+                    origin: rect.loc,
+                    scale: scale as f32,
+                    dark,
+                    opacity: opacity as f32,
+                    alpha: 1.0,
+                },
+            );
+            return;
+        }
+        let radius = (RADIUS * scale) as f32;
+        if let Some(shadow) = shadow {
+            shadow.render_shadow_alpha(gl, projection, rect, radius, true, scale, 1.0);
+            shadow.render_menu_shadow_alpha(gl, projection, rect, radius, scale, 0.9);
+        }
+        blur.capture_background_region(gl, projection, screen, rect);
+        blur.render_captured_blur(gl, projection, screen, rect, radius);
+        let alpha =
+            malus_de_common::config::scaled_liquid_glass_alpha(0.74, opacity, 0.16, 0.96) as f32;
+        let ([r, g, b], border) = if dark {
+            ([30.0, 30.0, 36.0], [1.0, 1.0, 1.0, 0.18])
+        } else {
+            ([244.0, 246.0, 250.0], [0.0, 0.0, 0.0, 0.10])
+        };
+        blur.render_squircle_tint(
+            gl,
+            projection,
+            screen,
+            rect,
+            radius,
+            [r / 255.0, g / 255.0, b / 255.0, alpha],
+            scale as f32,
+            border,
+        );
+        blur.render_glass_highlight(gl, projection, screen, rect, radius, 4.2, scale, dark);
+    });
+}
+
 pub fn frame_interval(refresh_millihz: i32) -> Duration {
     if refresh_millihz > 0 {
         Duration::from_nanos(1_000_000_000_000 / refresh_millihz as u64)

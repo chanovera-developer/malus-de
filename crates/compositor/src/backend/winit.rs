@@ -1113,6 +1113,11 @@ pub fn run_winit() -> Result<()> {
                 let has_fullscreen_window = state.has_fullscreen_window_on_output(&output);
                 let mut lower_elements = Vec::new();
                 let mut cc_root_id: Option<smithay::backend::renderer::element::Id> = None;
+                // Superficie de «Editar controles» y su rectángulo: su cristal va justo debajo.
+                let mut editor_root: Option<(
+                    smithay::backend::renderer::element::Id,
+                    Rectangle<i32, Physical>,
+                )> = None;
                 let mut upper_elements = Vec::new();
                 let mut lock_elements = Vec::new();
                 let mut dock_clip_roots = Vec::new();
@@ -1179,6 +1184,14 @@ pub fn run_winit() -> Result<()> {
                                     surface.wl_surface(),
                                 ),
                             );
+                        }
+                        if namespace == "malus-control-center-editor" {
+                            editor_root = Some((
+                                smithay::backend::renderer::element::Id::from_wayland_resource(
+                                    surface.wl_surface(),
+                                ),
+                                geo.to_physical_precise_round(1.0),
+                            ));
                         }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(1.0));
@@ -2428,7 +2441,6 @@ pub fn run_winit() -> Result<()> {
                                         let radius = match ns.as_ref() {
                                             "malus-dock" | "malus-dock-secondary" => dock_radius,
                                             "malus-app-switcher" => 32.0,
-                                            "malus-control-center-editor" => 34.0,
                                             "malus-lock" => 0.0,
                                             "malus-canopy-controls"
                                             | "malus-canopy-input"
@@ -2448,9 +2460,6 @@ pub fn run_winit() -> Result<()> {
                                                     | "malus-canopy-files"
                                             );
                                             let is_notification = ns == "malus-notifications";
-                                            let is_cc_editor =
-                                                ns == "malus-control-center-editor";
-                                            let with_menu_shadow = is_notification || is_cc_editor;
                                             let phys_rect = if crate::state::is_dock_namespace(&ns) {
                                                 if !state.dock_cfg.effective_blur_enabled()
                                                     && !state
@@ -2491,7 +2500,7 @@ pub fn run_winit() -> Result<()> {
                                                 }
                                             };
                                             if phys_rect.size.w > 0 && phys_rect.size.h > 0 {
-                                                let effective_radius = if with_menu_shadow {
+                                                let effective_radius = if is_notification {
                                                     radius
                                                         .min(phys_rect.size.w as f32 * 0.5)
                                                         .min(phys_rect.size.h as f32 * 0.5)
@@ -2500,8 +2509,6 @@ pub fn run_winit() -> Result<()> {
                                                 };
                                                 let shadow_kind: u8 = if crate::state::is_dock_namespace(&ns) {
                                                     3
-                                                } else if is_cc_editor {
-                                                    2
                                                 } else if is_notification {
                                                     1
                                                 } else {
@@ -2517,7 +2524,7 @@ pub fn run_winit() -> Result<()> {
                                                 // propio cliente recortado a la silueta squircle de la tarjeta:
                                                 // el rect de la capa incluye el relleno inferior de las tarjetas
                                                 // apiladas y el brillo se asomaba fuera del globo de texto.
-                                                if shadow_kind == 2 || ns == "malus-app-switcher" {
+                                                if ns == "malus-app-switcher" {
                                                     layer_glass_highlights.push((
                                                         phys_rect,
                                                         effective_radius,
@@ -2682,27 +2689,7 @@ pub fn run_winit() -> Result<()> {
                                     for (phys_rect, radius, is_round, shadow_kind) in
                                         layer_blur_items
                                     {
-                                        if shadow_kind == 2 {
-                                            if let Some(shadow) = shadow_pipeline.as_ref() {
-                                                shadow.render_shadow_alpha(
-                                                    gl,
-                                                    &projection,
-                                                    phys_rect,
-                                                    radius,
-                                                    true,
-                                                    1.0,
-                                                    1.0,
-                                                );
-                                                shadow.render_menu_shadow_alpha(
-                                                    gl,
-                                                    &projection,
-                                                    phys_rect,
-                                                    radius,
-                                                    1.0,
-                                                    0.9,
-                                                );
-                                            }
-                                        } else if shadow_kind == 1 {
+                                        if shadow_kind == 1 {
                                             if let Some(shadow) = shadow_pipeline.as_ref() {
                                                 shadow.render_menu_shadow_alpha_with_exponent(
                                                     gl,
@@ -3088,6 +3075,21 @@ pub fn run_winit() -> Result<()> {
                                             1.0,
                                         );
                                     });
+                                }
+                                if let (Some((_, rect)), Some(blur)) = (
+                                    editor_root.as_ref().filter(|(id, _)| id == elem.id()),
+                                    blur_pipeline.as_mut(),
+                                ) {
+                                    super::draw_editor_panel(
+                                        &mut frame,
+                                        blur,
+                                        shadow_pipeline.as_ref(),
+                                        &projection,
+                                        size,
+                                        *rect,
+                                        1.0,
+                                        is_dark_theme,
+                                    );
                                 }
                                 // Sin máscara: el cliente pinta el fondo del Dock ya en squircle.
                                 let vibrant = cc_text_shader

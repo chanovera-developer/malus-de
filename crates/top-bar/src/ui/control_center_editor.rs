@@ -240,8 +240,9 @@ pub fn create_control_center_editor_window(
         .valign(Align::Fill)
         .build();
 
-    // Contenedor squircle continuo (n = 4.2, r = 24px) que recorta el fondo, la barra lateral
-    // y el pie de ventana usando las coordenadas exactas (`compute_bounds`) de cada sección.
+    // Barra lateral, pie y divisores, recortados al squircle del panel (n = 4.2, r = 34 px) con las
+    // coordenadas exactas (`compute_bounds`) de cada sección. El cristal, el filo y la sombra los pone
+    // el compositor debajo (`draw_editor_panel`).
     let editor_bg = DrawingArea::new();
     editor_bg.set_can_target(false);
     editor_bg.set_hexpand(true);
@@ -256,22 +257,9 @@ pub fn create_control_center_editor_window(
             return;
         }
         let dark = malus_de_common::config::is_dark_mode_active();
-        let scale = malus_de_common::config::liquid_glass_scale_for(
-            malus_de_common::config::load_liquid_glass_opacity(),
-        );
-        let base_a = malus_de_common::config::scaled_liquid_glass_alpha(0.74, scale, 0.16, 0.96);
-
         let _ = cr.save();
-        squircle_path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, 34.0);
-        cr.clip_preserve();
-
-        // Fondo base translúcido
-        if dark {
-            cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, base_a);
-        } else {
-            cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, base_a);
-        }
-        let _ = cr.fill();
+        squircle_path(cr, 0.0, 0.0, wf, hf, 34.0);
+        cr.clip();
 
         // Borde derecho exacto del sidebar en coordenadas del contenedor squircle
         let sidebar_w = container_weak
@@ -327,18 +315,6 @@ pub fn create_control_center_editor_window(
         cr.line_to(wf, footer_y + 0.5);
         let _ = cr.stroke();
 
-        let _ = cr.restore();
-
-        // Borde squircle exterior limpio de 1px
-        let _ = cr.save();
-        squircle_path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, 34.0);
-        if dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.10);
-        }
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
         let _ = cr.restore();
     });
 

@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — «Editar controles»: cristal nuevo
+
+El panel usaba el desenfoque antiguo con un relleno translúcido que pintaba la propia ventana.
+
+### Cambios Clave
+- **El cristal lo pone el compositor ([`draw_editor_panel`](../crates/compositor/src/backend/mod.rs)):** el de Canopy, con su lente en el borde, justo debajo del contenido. La ventana ([`control_center_editor.rs`](../crates/top-bar/src/ui/control_center_editor.rs)) solo pinta la barra lateral, el pie y los divisores.
+- **Respaldo:** sin los shaders o con «Reducir transparencia», el compositor pone el desenfoque, el relleno y el borde de antes.
+- **Legibilidad en claro:** las muestras de los controles son más oscuras, porque su texto blanco se perdía sobre un fondo claro; los títulos de sección tienen más contraste.
+- **Ojo al actualizar:** compositor y barra superior van juntos. Con un compositor anterior, el panel se vería sin relleno.
+
+### Verificación
+- La ventana real, dibujada en un servidor GTK aparte y compuesta sobre el cristal en la GPU, sin pantalla, en claro y en oscuro: sin errores GL y unos 0,5 ms a escala 1,5.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Captura de pantalla y Snap Layouts: cristal nuevo
 
 Los dos seguían con el desenfoque antiguo recortado con una máscara de Cairo; la captura generaba una del tamaño de la pantalla.

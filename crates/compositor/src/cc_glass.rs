@@ -505,6 +505,21 @@ pub struct CanopyShape {
     pub blend: f32,
 }
 
+impl CanopyShape {
+    /// Un rectángulo squircle, sin botones.
+    pub fn squircle(card: [f32; 4], radius: f32) -> Self {
+        Self {
+            card,
+            radius,
+            exponent: 4.2,
+            lens_radius: radius,
+            buttons: None,
+            bridge: 0.0,
+            blend: 0.0,
+        }
+    }
+}
+
 /// Cristal de Canopy, en una salida.
 #[derive(Debug, Clone, Copy)]
 pub struct CanopyGlass {

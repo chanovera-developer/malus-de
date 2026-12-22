@@ -736,15 +736,10 @@ impl ScreenshotUiState {
         let bar = |rect| {
             let (x, y, w, h) = snap_to_pixels(rect, scale);
             Glass::Canopy(CanopyGlass {
-                shape: CanopyShape {
-                    card: [x as f32, y as f32, w as f32, h as f32],
-                    radius: TOOLBAR_RADIUS as f32,
-                    exponent: SQUIRCLE_EXPONENT as f32,
-                    lens_radius: TOOLBAR_RADIUS as f32,
-                    buttons: None,
-                    bridge: 0.0,
-                    blend: 0.0,
-                },
+                shape: CanopyShape::squircle(
+                    [x as f32, y as f32, w as f32, h as f32],
+                    TOOLBAR_RADIUS as f32,
+                ),
                 origin: Point::default(),
                 scale: scale as f32,
                 dark: is_dark,

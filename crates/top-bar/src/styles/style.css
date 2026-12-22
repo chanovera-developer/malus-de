@@ -1179,7 +1179,7 @@ window.cc-editor-window.light-mode .cc-editor-banner-body {
 }
 
 window.cc-editor-window.light-mode .cc-editor-section-title {
-    color: rgba(29, 29, 31, 0.65);
+    color: rgba(29, 29, 31, 0.80);
 }
 
 button.cc-editor-preview-tile {
@@ -1193,6 +1193,15 @@ button.cc-editor-preview-tile {
 button.cc-editor-preview-tile:hover {
     background-color: rgba(135, 140, 154, 0.56);
     border-color: rgba(255, 255, 255, 0.45);
+}
+
+/* Texto blanco también en claro: la muestra tiene que ser oscura aunque el cristal quede blanco */
+window.cc-editor-window.light-mode button.cc-editor-preview-tile {
+    background-color: rgba(92, 96, 108, 0.78);
+}
+
+window.cc-editor-window.light-mode button.cc-editor-preview-tile:hover {
+    background-color: rgba(92, 96, 108, 0.90);
 }
 
 button.cc-editor-preview-circle {
