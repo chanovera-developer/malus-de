@@ -1075,7 +1075,17 @@ impl ToolbarCustomizerSheet {
         surface.add_css_class("branches-alert-surface");
         surface.set_hexpand(true);
         surface.set_vexpand(true);
-        surface.set_draw_func(draw_toolbar_sheet_surface);
+        // Con el cristal del compositor (se pide en cada apertura) la hoja va transparente; sin él,
+        // se pinta aquí.
+        let glass = Rc::new(Cell::new(false));
+        {
+            let glass = glass.clone();
+            surface.set_draw_func(move |area, cr, w, h| {
+                if !glass.get() {
+                    draw_toolbar_sheet_surface(area, cr, w, h);
+                }
+            });
+        }
         card_overlay.set_child(Some(&surface));
         card_overlay.add_overlay(&sheet);
         card_overlay.set_measure_overlay(&sheet, true);
@@ -1102,6 +1112,24 @@ impl ToolbarCustomizerSheet {
         sheet_popover.set_offset(0, 14);
         sheet_popover.set_child(Some(&card_overlay));
         sheet_popover.set_parent(&anchor_bar);
+        {
+            let (surface, card) = (surface.downgrade(), card_overlay.downgrade());
+            sheet_popover.connect_show(move |pop| {
+                if let Some(card) = card.upgrade() {
+                    if malus_de_common::config::is_dark_mode_active() {
+                        card.add_css_class("dark");
+                    } else {
+                        card.remove_css_class("dark");
+                    }
+                }
+                // El radio de la ventana, como el de la hoja pintada.
+                let radius = malus_de_common::config::DisplaysConfig::current_window_corner_radius();
+                glass.set(malus_de_ui::bubble::request_compositor_glass(pop, radius));
+                if let Some(surface) = surface.upgrade() {
+                    surface.queue_draw();
+                }
+            });
+        }
 
         let is_open = Rc::new(Cell::new(false));
         // Respaldo defensivo: el modal únicamente debe cerrarse al pulsar el botón «OK».

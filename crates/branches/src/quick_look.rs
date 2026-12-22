@@ -2763,7 +2763,11 @@ fn create_image_preview_from_frame(
     let live_text = dims.and_then(|(w, h)| {
         if w > 0 && h > 0 {
             Some(malus_de_common::live_text::LiveTextController::attach(
-                &img_frame, path, w, h,
+                &img_frame,
+                path,
+                w,
+                h,
+                malus_de_ui::popover::set_menu_content,
             ))
         } else {
             None

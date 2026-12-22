@@ -617,10 +617,7 @@ pub fn create_lockscreen_pane(
         button::pill(t("settings_lockscreen.a11y_options_btn"), surface::Pill::Soft);
     let (help_wrap, help_btn) = button::help(t("settings_lockscreen.help_tooltip"));
 
-    let help_popover = gtk4::Popover::builder()
-        .has_arrow(true)
-        .autohide(true)
-        .build();
+    let help_popover = gtk4::Popover::builder().autohide(true).build();
     let help_box = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(6)
@@ -647,7 +644,7 @@ pub fn create_lockscreen_pane(
             .xalign(0.0)
             .build(),
     );
-    help_popover.set_child(Some(&help_box));
+    malus_de_ui::popover::set_content(&help_popover, &help_box);
     help_btn.set_popover(Some(&help_popover));
 
     footer_row.append(&a11y_wrap);

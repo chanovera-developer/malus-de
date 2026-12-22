@@ -421,7 +421,17 @@ pub struct LiveTextController {
 
 impl LiveTextController {
     /// Adjunta Live Text al `img_frame: Overlay` y lanza el reconocimiento OCR asíncrono en segundo plano.
-    pub fn attach(img_frame: &Overlay, image_path: &Path, img_w: i32, img_h: i32) -> Self {
+    ///
+    /// `set_menu_content` pone los botones del menú del botón derecho en su popover con el aspecto de
+    /// los menús de Malus (`malus_de_ui::popover::set_menu_content`, que este crate no puede usar:
+    /// `malus-de-ui` depende de él).
+    pub fn attach(
+        img_frame: &Overlay,
+        image_path: &Path,
+        img_w: i32,
+        img_h: i32,
+        set_menu_content: fn(&Popover, &GtkBox),
+    ) -> Self {
         let doc = Rc::new(RefCell::new(LiveTextDocument::default()));
         let selection: Rc<Cell<Option<(usize, usize)>>> = Rc::new(Cell::new(None));
         let highlight_all = Rc::new(Cell::new(false));
@@ -796,14 +806,7 @@ impl LiveTextController {
                     1,
                     1,
                 )));
-                let menu_box = GtkBox::builder()
-                    .orientation(Orientation::Vertical)
-                    .spacing(2)
-                    .margin_top(4)
-                    .margin_bottom(4)
-                    .margin_start(4)
-                    .margin_end(4)
-                    .build();
+                let menu_box = GtkBox::new(Orientation::Vertical, 0);
 
                 let copy_btn = Button::builder()
                     .label(if sel_r.get().is_some() {
@@ -837,7 +840,7 @@ impl LiveTextController {
                 }
                 menu_box.append(&sel_all_btn);
 
-                pop.set_child(Some(&menu_box));
+                set_menu_content(&pop, &menu_box);
                 pop.connect_closed(|p| {
                     p.unparent();
                 });

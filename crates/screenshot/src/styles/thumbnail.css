@@ -286,17 +286,3 @@ button.markup-dot-yellow { background-color: #fccc14; }
 button.markup-dot-green { background-color: #34cc59; }
 button.markup-dot-blue { background-color: #0a84ff; }
 button.markup-dot-white { background-color: #ffffff; }
-
-button.screenshot-share-row {
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 13px;
-    background: transparent;
-    border: none;
-    box-shadow: none;
-}
-
-button.screenshot-share-row:hover {
-    background-color: @accent_bg_color;
-    color: @accent_fg_color;
-}

@@ -2813,6 +2813,8 @@ popover.branches-toolbar-sheet-popover > contents {
     min-width: 680px;
     padding: 20px 24px 18px 24px;
     background: transparent;
+    /* El desplegable y «Espacio flexible» heredan el color. */
+    color: @window_fg_color;
     border: none;
     box-shadow: none;
 }
@@ -2964,17 +2966,17 @@ button.mui-pill.branches-modal-btn.branches-customizer-ok-btn {
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.30);
 }
 
-@media (prefers-color-scheme: dark) {
-    .branches-customizer-pill,
-    .branches-customizer-search-pill {
-        background-color: rgba(255, 255, 255, 0.10);
-        border-color: rgba(255, 255, 255, 0.16);
-    }
+/* `dark` lo pone toolbar_customizer.rs: `@media (prefers-color-scheme: dark)` no se cumple en una hoja
+   de la app. */
+.branches-toolbar-sheet-card.dark .branches-customizer-pill,
+.branches-toolbar-sheet-card.dark .branches-customizer-search-pill {
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.16);
+}
 
-    .branches-customizer-default-strip {
-        background-color: rgba(255, 255, 255, 0.06);
-        border-color: rgba(255, 255, 255, 0.12);
-    }
+.branches-toolbar-sheet-card.dark .branches-customizer-default-strip:not(:hover) {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.12);
 }
 
 /* ========================================================= */

@@ -1535,24 +1535,11 @@ fn open_preview_editor_window(
         .tooltip_text(t("screenshot.preview_share_tooltip"))
         .build();
 
-    let share_pop = Popover::builder()
-        .has_arrow(false)
-        .css_classes(["screenshot-share-popover"])
-        .build();
-    let share_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .margin_top(4)
-        .margin_bottom(4)
-        .margin_start(4)
-        .margin_end(4)
-        .build();
+    let share_pop = Popover::new();
+    let share_box = GtkBox::new(Orientation::Vertical, 0);
 
     let make_share_row = |icon: &str, text: &str| -> Button {
-        let b = Button::builder()
-            .has_frame(false)
-            .css_classes(["screenshot-share-row"])
-            .build();
+        let b = Button::builder().has_frame(false).build();
         let row = GtkBox::new(Orientation::Horizontal, 8);
         row.append(&Image::from_icon_name(icon));
         row.append(
@@ -1645,7 +1632,7 @@ fn open_preview_editor_window(
     }
     share_box.append(&airdrop_row);
 
-    share_pop.set_child(Some(&share_box));
+    malus_de_ui::popover::set_menu_content(&share_pop, &share_box);
     share_btn.set_popover(Some(&share_pop));
     header_box.append(&share_btn);
 
@@ -1870,6 +1857,7 @@ fn open_preview_editor_window(
                     &initial_path,
                     iw,
                     ih,
+                    malus_de_ui::popover::set_menu_content,
                 ))
             } else {
                 None

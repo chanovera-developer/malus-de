@@ -75,14 +75,18 @@ impl Bubble {
 /// Línea de separación entre grupos de filas de un globo o menú.
 pub fn separator() -> gtk4::Separator {
     crate::style::ensure();
-    gtk4::Separator::builder()
-        .orientation(Orientation::Horizontal)
-        .css_classes(["mui-separator"])
-        .margin_top(5)
-        .margin_bottom(5)
-        .margin_start(8)
-        .margin_end(8)
-        .build()
+    let line = gtk4::Separator::new(Orientation::Horizontal);
+    style_separator(&line);
+    line
+}
+
+/// Da a un separador ya creado el aspecto de [`separator`].
+pub(crate) fn style_separator(line: &gtk4::Separator) {
+    line.add_css_class("mui-separator");
+    line.set_margin_top(5);
+    line.set_margin_bottom(5);
+    line.set_margin_start(8);
+    line.set_margin_end(8);
 }
 
 /// Título de un globo o menú: del tamaño de las filas, seminegrita y atenuado, para que no se confunda con

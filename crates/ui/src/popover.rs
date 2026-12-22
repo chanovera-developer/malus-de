@@ -33,6 +33,21 @@ pub fn set_content(pop: &Popover, content: &impl IsA<gtk4::Widget>) {
     set_content_with(pop, content, None);
 }
 
+/// [`set_content`] para un menú hecho de botones sueltos: cada botón de `menu` pasa a ser una fila de
+/// menú ([`crate::button::style_menu_row`]) y cada separador, la línea entre grupos.
+pub fn set_menu_content(pop: &Popover, menu: &gtk4::Box) {
+    let mut child = menu.first_child();
+    while let Some(c) = child {
+        if let Some(button) = c.downcast_ref::<gtk4::Button>() {
+            crate::button::style_menu_row(button, 10, 4);
+        } else if let Some(line) = c.downcast_ref::<gtk4::Separator>() {
+            bubble::style_separator(line);
+        }
+        child = c.next_sibling();
+    }
+    set_content(pop, menu);
+}
+
 /// Como [`set_content`], pero con el radio de los paneles de la bandeja de la barra
 /// ([`crate::tokens::radius::PANEL`]): Sonido, Wi-Fi, Bluetooth… El relleno del panel lo pone
 /// cada uno como margen de `content` (el cuerpo trae [`bubble::BODY_PADDING`]).

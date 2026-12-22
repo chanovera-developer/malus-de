@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Globos sueltos: cristal nuevo
+
+Quedaban cuatro sin el cristal de los menús: «Compartir» en la vista previa de la captura, la ayuda de Pantalla bloqueada en Ajustes, el menú del texto en imágenes (Live Text) y la hoja «Personalizar barra de herramientas» de Branches.
+
+### Cambios Clave
+- **[`popover::set_menu_content`](../crates/ui/src/popover.rs):** convierte un menú hecho de botones sueltos en uno de Malus, con sus filas y separadores. Lo usan «Compartir» y Live Text; este lo recibe como parámetro de `LiveTextController::attach`, porque `malus-de-common` no puede depender de `malus-de-ui`.
+- **Hoja de Branches ([`toolbar_customizer.rs`](../crates/branches/src/toolbar_customizer.rs)):** era opaca; ahora pide el cristal en cada apertura, con el radio de la ventana. Con «Reducir transparencia» se pinta como antes.
+- **Colores de la hoja en oscuro:** las cápsulas no se distinguían del fondo. Sus reglas estaban en `@media (prefers-color-scheme: dark)`, que GTK no aplica a las hojas de estilo de una app si no se le indica el modo; ahora dependen de una clase.
+- **Fuera:** la barra de captura de GTK solo se abre si el compositor no responde, y el selector de sesión de la pantalla de inicio sigue con su aspecto.
+
+### Verificación
+- La hoja real y un menú igual al de «Compartir», compuestos sobre el cristal en la GPU, sin pantalla, en claro y en oscuro: sin errores GL y unos 0,6 ms la hoja.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Desplegables de Ajustes y Branches: cristal nuevo
 
 Los 33 `DropDown` de GTK (21 en Ajustes y 12 en Branches) abrían un menú con el desenfoque antiguo y filas distintas a las de los demás menús.
