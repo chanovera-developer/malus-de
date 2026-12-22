@@ -8223,7 +8223,7 @@ mod tests {
             assert!(css[squircle_rule..media_idx].contains(background));
             assert!(css[media_idx..].contains(opposite_bg));
             assert!(css.contains("@define-color accent_bg_color #0a85ff;"));
-            assert!(css.contains("background-color: alpha(@accent_bg_color, 0.70);"));
+            assert!(css.contains("background-color: @accent_bg_color;"));
         }
     }
 
@@ -8234,7 +8234,7 @@ mod tests {
 
             assert!(css.contains("popover modelbutton:hover:not(:disabled)"));
             assert!(css.contains("popover modelbutton:selected:not(:disabled)"));
-            assert!(css.contains("background-color: alpha(@accent_bg_color, 0.70);"));
+            assert!(css.contains("background-color: @accent_bg_color;"));
             assert!(css.contains("color: @accent_fg_color;"));
         }
     }
@@ -8264,7 +8264,7 @@ mod tests {
             assert!(css.contains("box-shadow: none;"));
             assert!(css.contains("padding: 4px;"));
             assert!(css.contains("@define-color accent_bg_color #0a85ff;"));
-            assert!(css.contains("background-color: alpha(@accent_bg_color, 0.70);"));
+            assert!(css.contains("background-color: @accent_bg_color;"));
         }
     }
 

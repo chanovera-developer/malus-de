@@ -4371,9 +4371,9 @@ fn attach_squircle_menu_hover(btn: &Button) {
         squircle_path(cr, width, height, 14.0);
         let (red, green, blue) = cached_accent_color();
         if active {
-            cr.set_source_rgba(red * 0.78, green * 0.78, blue * 0.78, 0.86);
+            cr.set_source_rgb(red * 0.82, green * 0.82, blue * 0.82);
         } else {
-            cr.set_source_rgba(red, green, blue, 0.74);
+            cr.set_source_rgb(red, green, blue);
         }
         let _ = cr.fill();
         let _ = cr.restore();

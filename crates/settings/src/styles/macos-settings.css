@@ -94,7 +94,7 @@ window.macos-settings-window popover listview > row:hover:not(:disabled),
 window.macos-settings-window popover listview > row:selected:not(:disabled),
 window.macos-settings-window popover listbox > row:hover:not(:disabled),
 window.macos-settings-window popover listbox > row:selected:not(:disabled) {
-    background-color: alpha(@accent_bg_color, 0.70);
+    background-color: @accent_bg_color;
     color: #ffffff;
 }
 

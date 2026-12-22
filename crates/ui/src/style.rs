@@ -85,12 +85,12 @@ mod tests {
         assert!(CSS.contains(&format!("alpha(currentColor, {})", alpha::SEPARATOR)));
     }
 
+    /// El tema anima todos los botones: sin esto, el texto llegaría tarde al resaltado.
     #[test]
-    fn menu_row_text_moves_with_its_background() {
-        use crate::tokens::motion::{MENU_ROW_CURVE, MENU_ROW_MS};
-        let (x1, y1, x2, y2) = MENU_ROW_CURVE;
-        let rule = format!("transition: color {MENU_ROW_MS}ms cubic-bezier({x1}, {y1}, {x2}, {y2});");
-        assert!(CSS.contains(&rule), "style.css debe llevar {rule}");
+    fn menu_rows_light_up_without_animation() {
+        let start = CSS.find("button.mui-menu-row {").unwrap();
+        let rule = &CSS[start..start + CSS[start..].find('}').unwrap()];
+        assert!(rule.contains("transition: none;"), "{rule}");
     }
 
     /// ADR 0022, punto 5: todo radio es squircle dibujado; en CSS solo caben 0 y las cápsulas

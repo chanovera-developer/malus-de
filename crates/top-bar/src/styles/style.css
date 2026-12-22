@@ -242,7 +242,7 @@ popover.light-popover.malus-popover-menu modelbutton:hover,
 .light-mode .malus-popover-menu button.popover-menu-item:hover,
 .light-mode .malus-popover-menu button.flat:hover,
 .light-mode .malus-popover-menu modelbutton:hover {
-    background-color: alpha(@accent_bg_color, 0.70);
+    background-color: @accent_bg_color;
     border-radius: 6px;
     color: @accent_fg_color;
 }
@@ -374,7 +374,7 @@ button.popover-menu-item:hover,
 popover.malus-popover-menu button:hover,
 popover.malus-popover-menu button.flat:hover,
 popover modelbutton:hover {
-    background-color: alpha(@accent_bg_color, 0.70);
+    background-color: @accent_bg_color;
     border-radius: 6px;
     color: @accent_fg_color;
     box-shadow: none;

@@ -1880,7 +1880,7 @@ fn draw_menu_row(
     let item_fg = if is_hover {
         path_squircle_rect(ctx, x, y, w, h, 5.0);
         let (red, green, blue) = malus_de_common::config::load_accent_color();
-        ctx.set_source_rgba(red, green, blue, 0.95);
+        ctx.set_source_rgb(red, green, blue);
         let _ = ctx.fill();
         [1.0, 1.0, 1.0]
     } else {

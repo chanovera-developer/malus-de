@@ -9203,9 +9203,9 @@ fn make_dock_menu_button_with_gutter(
         squircle_path(cr, width, height, 14.0);
         let (red, green, blue) = malus_de_common::config::load_accent_color();
         if active {
-            cr.set_source_rgba(red * 0.82, green * 0.82, blue * 0.82, 0.94);
+            cr.set_source_rgb(red * 0.82, green * 0.82, blue * 0.82);
         } else {
-            cr.set_source_rgba(red, green, blue, 0.90);
+            cr.set_source_rgb(red, green, blue);
         }
         let _ = cr.fill();
         let _ = cr.restore();
@@ -9265,9 +9265,9 @@ fn attach_squircle_menu_hover_for_folder(btn: &Button) {
         squircle_path(cr, width, height, 14.0);
         let (red, green, blue) = malus_de_common::config::load_accent_color();
         if active {
-            cr.set_source_rgba(red * 0.82, green * 0.82, blue * 0.82, 0.94);
+            cr.set_source_rgb(red * 0.82, green * 0.82, blue * 0.82);
         } else {
-            cr.set_source_rgba(red, green, blue, 0.90);
+            cr.set_source_rgb(red, green, blue);
         }
         let _ = cr.fill();
         let _ = cr.restore();

@@ -63,8 +63,9 @@ label.mui-bubble-heading {
 button.mui-menu-row {
     color: inherit;
     font-weight: 500;
-    /* tokens::motion::MENU_ROW_MS y MENU_ROW_CURVE: el fondo se anima igual en button.rs. */
-    transition: color 150ms cubic-bezier(0, 0, 0.58, 1);
+    /* Como en macOS, el resaltado salta de una fila a otra sin animarse: ni el texto ni el fondo
+       (button.rs). Hay que decirlo porque el tema anima todos los botones. */
+    transition: none;
 }
 button.mui-menu-row:hover,
 button.mui-menu-row:active,

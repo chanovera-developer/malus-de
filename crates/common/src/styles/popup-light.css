@@ -74,7 +74,7 @@ window.view popover.menu modelbutton:hover:not(:disabled),
 window.view popover.menu modelbutton:selected:not(:disabled),
 popover .popover-menu-item:hover:not(:disabled),
 popover.malus-popover-menu button:hover:not(:disabled) {
-    background-color: alpha(@accent_bg_color, 0.70);
+    background-color: @accent_bg_color;
     background-image: none;
     color: @accent_fg_color;
 }

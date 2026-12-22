@@ -49,36 +49,6 @@ pub fn concentric_radius(window_radius: f64, gap: f64, height: f64) -> f64 {
     (window_radius - gap).clamp(0.0, (height / 2.0).max(0.0))
 }
 
-/// Tiempos y curvas de las transiciones.
-pub mod motion {
-    /// Resaltado de una fila de menú: el fondo (Cairo) y el color del texto (CSS) cambian a la
-    /// vez, con esta duración y esta curva. style.css repite los mismos valores.
-    pub const MENU_ROW_MS: u32 = 150;
-    /// Curva `cubic-bezier(x1, y1, x2, y2)` de CSS (aquí, `ease-out`).
-    pub const MENU_ROW_CURVE: (f64, f64, f64, f64) = (0.0, 0.0, 0.58, 1.0);
-
-    /// Valor de la curva `cubic-bezier` de CSS en el instante `t` (`0..=1`), como la evalúa el
-    /// navegador: se busca el parámetro cuya x es `t` y se devuelve su y.
-    pub fn cubic_bezier((x1, y1, x2, y2): (f64, f64, f64, f64), t: f64) -> f64 {
-        let t = t.clamp(0.0, 1.0);
-        let coord = |a: f64, b: f64, s: f64| {
-            let m = 1.0 - s;
-            3.0 * m * m * s * a + 3.0 * m * s * s * b + s * s * s
-        };
-        // Bisección sobre x(s), que es monótona porque x1 y x2 están en 0..=1.
-        let (mut lo, mut hi) = (0.0, 1.0);
-        for _ in 0..30 {
-            let mid = (lo + hi) / 2.0;
-            if coord(x1, x2, mid) < t {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        coord(y1, y2, (lo + hi) / 2.0)
-    }
-}
-
 /// Tamaños de texto en píxeles (los de macOS).
 pub mod text {
     /// Base: cuerpo, botones, menús.
@@ -117,8 +87,6 @@ pub mod alpha {
     pub const SURFACE_BORDER: f64 = 0.12;
     /// Velo negro detrás de un modal.
     pub const SCRIM: f64 = 0.22;
-    /// Fila de menú con el ratón encima (o pulsada): opacidad del acento, no del primer plano.
-    pub const MENU_ROW_HOVER: f64 = 0.70;
 }
 
 /// Color RGBA con componentes en `0.0..=1.0`.
@@ -217,20 +185,5 @@ mod tests {
     fn hex_colors_decode() {
         assert_eq!(Rgba::hex(0xff0000), Rgba::new(1.0, 0.0, 0.0, 1.0));
         assert_eq!(color::RED.with_alpha(0.5).a, 0.5);
-    }
-
-    #[test]
-    fn css_curve_starts_ends_and_never_goes_back() {
-        assert!(motion::cubic_bezier(motion::MENU_ROW_CURVE, 0.0).abs() < 1e-6);
-        assert!((motion::cubic_bezier(motion::MENU_ROW_CURVE, 1.0) - 1.0).abs() < 1e-6);
-        // `linear` es la diagonal; `ease-out` va por delante de ella.
-        assert!((motion::cubic_bezier((0.0, 0.0, 1.0, 1.0), 0.3) - 0.3).abs() < 1e-6);
-        assert!(motion::cubic_bezier(motion::MENU_ROW_CURVE, 0.3) > 0.3);
-        let mut last = 0.0;
-        for i in 1..=100 {
-            let v = motion::cubic_bezier(motion::MENU_ROW_CURVE, i as f64 / 100.0);
-            assert!(v >= last);
-            last = v;
-        }
     }
 }

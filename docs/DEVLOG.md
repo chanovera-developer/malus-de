@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Menús: resaltado sólido y sin animación
+
+Al pasar el cursor por una opción, el resaltado era semitransparente y tardaba 150 ms en aparecer. En macOS es opaco e instantáneo.
+
+### Cambios Clave
+- **Fondo sólido:** el color de énfasis, opaco, en todos los menús. Antes iba del 70 % (menús compartidos, barra superior y apps GTK) al 95 % (capturas), pasando por el 74 % del escritorio y el 90 % del Dock.
+- **Sin animación:** ni en el fondo ni en el texto ([`button.rs`](../crates/ui/src/button.rs), `Look::MenuRow`), tampoco en las apps GTK 3. Se retira `tokens::motion`, que solo servía para esto.
+- **Al pulsar:** en el Dock y el escritorio sigue oscureciéndose un poco, también opaco.
+
+---
+
 ## [2026-12-21] — Barras laterales y Terminal: cristal propio
 
 Seguían con el desenfoque antiguo. macOS ya no tiene barras laterales translúcidas de las que medir, así que este material es diseño nuestro: parte del de los menús y se adapta a superficies grandes y fijas, con texto encima.
