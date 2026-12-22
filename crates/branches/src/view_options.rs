@@ -363,6 +363,7 @@ impl ViewOptionsWindow {
             ];
             let labels: Vec<&str> = group_options.iter().map(|(_, k)| t(k)).collect();
             let dd = DropDown::from_strings(&labels);
+            malus_de_ui::dropdown::style(&dd);
             dd.add_css_class("branches-vo-dropdown");
             dd.set_hexpand(true);
             if let Some(pos) = group_options.iter().position(|(g, _)| *g == snap.group_by) {
@@ -407,6 +408,7 @@ impl ViewOptionsWindow {
         ]);
         let sort_labels: Vec<&str> = sort_options.iter().map(|(_, k)| t(k)).collect();
         let sort_dd = DropDown::from_strings(&sort_labels);
+        malus_de_ui::dropdown::style(&sort_dd);
         sort_dd.add_css_class("branches-vo-dropdown");
         sort_dd.set_hexpand(true);
         let active_sort = if allow_sort_none && snap.icon_layout_mode == LayoutMode::Freeform {
@@ -1366,6 +1368,7 @@ fn make_compact_dropdown_row(label: &str, dropdown: &DropDown) -> GtkBox {
 
 fn make_text_size_dropdown(current: u32) -> DropDown {
     let dd = DropDown::from_strings(&["10", "11", "12", "13", "14", "15", "16"]);
+    malus_de_ui::dropdown::style(&dd);
     dd.add_css_class("branches-vo-dropdown");
     dd.add_css_class("compact");
     dd.set_selected(current.clamp(10, 16) - 10);

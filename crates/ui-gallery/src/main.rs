@@ -499,6 +499,10 @@ fn buttons(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
     popover::style(&pop);
     let menu = gtk4::MenuButton::builder().icon_name("view-sort-descending-symbolic").popover(&pop).build();
     button::style_menu_button(&menu, button::Look::Icon, 6, 5);
+    // Menú de un DropDown de GTK.
+    let drop = gtk4::DropDown::from_strings(&["Nunca", "5 minutos", "10 minutos"]);
+    drop.set_valign(Align::Center);
+    malus_de_ui::dropdown::style(&drop);
     // Globo con pico (compartir) y su contenido de ejemplo.
     let bubble = malus_de_ui::bubble::Bubble::with_arrow();
     bubble.set_width(220);
@@ -518,7 +522,7 @@ fn buttons(scrim: &Scrim, toast: &malus_de_ui::toast::Toast) -> gtk4::Box {
         let toast = toast.clone();
         notice.connect_clicked(move |_| toast.show("Copiado"));
     }
-    col.append(&row(&[soft.upcast_ref(), disabled.upcast_ref(), copy.upcast_ref(), reveal.upcast_ref(), menu.upcast_ref(), share.upcast_ref(), modal.upcast_ref(), notice.upcast_ref()]));
+    col.append(&row(&[soft.upcast_ref(), disabled.upcast_ref(), copy.upcast_ref(), reveal.upcast_ref(), menu.upcast_ref(), drop.upcast_ref(), share.upcast_ref(), modal.upcast_ref(), notice.upcast_ref()]));
 
     // Interruptores y cápsula de cristal.
     let on = malus_de_ui::switch::MacSwitch::new(true);

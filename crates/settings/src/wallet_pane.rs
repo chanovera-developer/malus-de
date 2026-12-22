@@ -662,6 +662,7 @@ pub fn create_wallet_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn
             .valign(Align::Center)
             .css_classes(["wifi-compact-dropdown"])
             .build();
+        malus_de_ui::dropdown::style(&dd);
         row.append(&dd);
         (row, dd)
     };

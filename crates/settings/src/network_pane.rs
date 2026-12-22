@@ -1262,6 +1262,7 @@ fn show_add_service_dialog(
 
     let types = StringList::new(&[t("settings_network.service_type_bridge"), t("settings_network.service_type_ethernet"), t("settings_network.service_type_vlan")]);
     let type_dd = DropDown::builder().model(&types).selected(0).build();
+    malus_de_ui::dropdown::style(&type_dd);
     let name_entry = Entry::builder()
         .placeholder_text(t("settings_network.service_name_placeholder"))
         .build();
@@ -1564,6 +1565,7 @@ fn show_locations_dialog(parent: &ApplicationWindow) {
         .model(&model)
         .selected(selected_idx)
         .build();
+    malus_de_ui::dropdown::style(&dd);
 
     card.append(
         &Label::builder()

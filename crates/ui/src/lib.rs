@@ -9,6 +9,7 @@
 //! - [`button`]: botones suave, de icono y fila de menú.
 //! - [`bubble`]: globo de cristal con pico, y menú de cristal sin él.
 //! - [`popover`]: el menú de cristal para un `Popover` ya hecho.
+//! - [`dropdown`]: el menú de un `DropDown` de GTK, como los demás menús.
 //! - [`select`]: selector emergente estilo macOS (`Select`) con `⌃⌄` y menú alineado.
 //! - [`list`]: lista con selección, lista agrupada y «copiar al hacer clic».
 //! - [`field`]: campos de texto.
@@ -24,6 +25,7 @@
 pub mod badge;
 pub mod bubble;
 pub mod button;
+pub mod dropdown;
 pub mod field;
 pub mod glass;
 pub mod lights;

@@ -216,6 +216,7 @@ impl MalusLinkView {
             .valign(Align::Center)
             .css_classes(["branches-link-mode-dropdown"])
             .build();
+        malus_de_ui::dropdown::style(&mode_dropdown);
         discover_row.append(&mode_dropdown);
         footer.append(&discover_row);
 

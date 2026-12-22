@@ -524,6 +524,7 @@ fn make_dropdown_row(
         .css_classes(["wifi-compact-dropdown"])
         .valign(Align::Center)
         .build();
+    malus_de_ui::dropdown::style(&dd);
     row.append(&dd);
     (row, dd)
 }

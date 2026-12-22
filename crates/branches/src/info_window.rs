@@ -1348,6 +1348,7 @@ fn show_get_info_impl(
             let names: Vec<String> = apps.iter().map(|a| a.display_name().to_string()).collect();
             let model = StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
             let dropdown = DropDown::new(Some(model), None::<gtk4::Expression>);
+            malus_de_ui::dropdown::style(&dropdown);
             dropdown.set_hexpand(true);
             if let Some(ref def) = default_app {
                 if let Some(pos) = apps.iter().position(|a| a.equal(def)) {

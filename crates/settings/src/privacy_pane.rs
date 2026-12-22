@@ -1409,6 +1409,7 @@ fn build_privacy_main_pane(
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&allow_dd);
     allow_row.append(&allow_left);
     allow_row.append(&allow_dd);
     allow_card.append(&allow_row);
@@ -1466,6 +1467,7 @@ fn build_privacy_main_pane(
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&acc_dd);
     acc_row.append(&acc_dd);
     acc_card.append(&acc_row);
     pane.append(&surface::section_card(&acc_card, WIFI_CARD_SQUIRCLE_RADIUS));
@@ -1723,6 +1725,7 @@ fn build_location_pane() -> (ScrolledWindow, Rc<dyn Fn()>) {
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&acc_dd);
     acc_row.append(&acc_dd);
 
     card.append(&enable_row);

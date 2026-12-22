@@ -1001,6 +1001,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&idle_dd);
     idle_row.append(&idle_left);
     idle_row.append(&idle_dd);
 
@@ -1035,6 +1036,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&globe_dd);
     globe_row.append(&globe_left);
     globe_row.append(&globe_dd);
 
@@ -1300,6 +1302,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&mic_dd);
     mic_row.append(&mic_dd);
 
     let dshort_row = GtkBox::builder()
@@ -1332,6 +1335,7 @@ pub fn create_keyboard_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&dshort_dd);
     dshort_row.append(&dshort_left);
     dshort_row.append(&dshort_dd);
 

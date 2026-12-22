@@ -969,6 +969,7 @@ impl ToolbarCustomizerSheet {
             .valign(Align::Center)
             .css_classes(["branches-customizer-dropdown"])
             .build();
+        malus_de_ui::dropdown::style(&display_dropdown);
 
         let syncing_dropdown = Rc::new(Cell::new(false));
         {

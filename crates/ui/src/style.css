@@ -49,6 +49,39 @@ box.mui-bubble-body {
 }
 popover.mui-bubble.mui-dark box.mui-bubble-body { color: #f4f4f5; }
 
+/* Menú de un DropDown (dropdown.rs): lo mismo, dentro del popover que crea GTK. Sin `mui-glass` (con
+   «Reducir transparencia» o fuera de la sesión) conserva el fondo de la hoja del sistema. */
+popover.mui-dropdown > contents {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 5px;
+    color: #1d1d1f;
+}
+popover.mui-dropdown.mui-dark > contents { color: #f4f4f5; }
+popover.mui-dropdown.mui-glass > contents { background: none; }
+popover.mui-dropdown listview { background: none; padding: 0; color: inherit; }
+popover.mui-dropdown listview > row,
+popover.mui-dropdown listview > row:hover,
+popover.mui-dropdown listview > row:active,
+popover.mui-dropdown listview > row:selected {
+    background: none;
+    border: none;
+    border-radius: 0;
+    outline: none;
+    box-shadow: none;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    font-size: inherit;
+    font-weight: 500;
+    color: inherit;
+    transition: none;
+}
+popover.mui-dropdown listview > row:hover,
+popover.mui-dropdown listview > row:active,
+popover.mui-dropdown listview > row:focus-visible { color: #ffffff; }
+
 /* Título de un globo (bubble::heading): atenuado, no es una opción. */
 label.mui-bubble-heading {
     /* Mismo tamaño que las filas (sin font-size propio). */

@@ -835,6 +835,7 @@ fn open_add_printer_modal(parent: &ApplicationWindow, on_added: Rc<dyn Fn()>) {
         .css_classes(["wifi-compact-dropdown"])
         .hexpand(true)
         .build();
+    malus_de_ui::dropdown::style(&ip_proto_dd);
     ip_proto_row.append(&ip_proto_dd);
     ip_page.append(&ip_proto_row);
     ip_page.append(&make_row_divider());
@@ -1261,6 +1262,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .css_classes(["wifi-compact-dropdown"])
         .valign(Align::Center)
         .build();
+    malus_de_ui::dropdown::style(&def_printer_dd);
     def_printer_row.append(&def_printer_dd);
     prefs_card_box.append(&def_printer_row);
     prefs_card_box.append(&make_row_divider());
@@ -1289,6 +1291,7 @@ pub fn create_printers_pane(parent: &ApplicationWindow) -> (GtkBox, Rc<dyn Fn()>
         .css_classes(["wifi-compact-dropdown"])
         .valign(Align::Center)
         .build();
+    malus_de_ui::dropdown::style(&paper_dd);
     paper_row.append(&paper_dd);
     prefs_card_box.append(&paper_row);
 

@@ -807,6 +807,7 @@ fn show_add_user_modal(parent: &ApplicationWindow, on_created: Rc<dyn Fn()>) {
         .selected(0)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&role_dd);
     role_row.append(&role_dd);
     root.append(&role_row);
 
@@ -1370,6 +1371,7 @@ pub fn create_users_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<dyn 
         .valign(Align::Center)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&auto_dd);
     auto_row.append(&auto_col);
     auto_row.append(&auto_dd);
 

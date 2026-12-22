@@ -269,6 +269,7 @@ fn show_add_account_modal(
         .selected(0)
         .css_classes(["wifi-compact-dropdown"])
         .build();
+    malus_de_ui::dropdown::style(&prov_dd);
     prov_row.append(&prov_dd);
     root.append(&prov_row);
 

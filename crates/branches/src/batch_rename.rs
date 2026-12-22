@@ -408,6 +408,7 @@ pub fn show_batch_rename_modal<F>(
         t("branches.batch_rename.mode_add"),
         t("branches.batch_rename.mode_format"),
     ]);
+    malus_de_ui::dropdown::style(&mode_dd);
     mode_dd.set_halign(Align::Start);
     mode_dd.set_valign(Align::Center);
     mode_dd.set_width_request(142);
@@ -472,6 +473,7 @@ pub fn show_batch_rename_modal<F>(
         t("branches.batch_rename.where_after"),
         t("branches.batch_rename.where_before"),
     ]);
+    malus_de_ui::dropdown::style(&add_where_dd);
     add_where_dd.set_width_request(152);
     add_where_dd.set_selected(0);
     add_where_dd.add_css_class("branches-batch-dropdown");
@@ -505,6 +507,7 @@ pub fn show_batch_rename_modal<F>(
         t("branches.batch_rename.format_name_counter"),
         t("branches.batch_rename.format_name_date"),
     ]);
+    malus_de_ui::dropdown::style(&format_kind_dd);
     format_kind_dd.set_hexpand(true);
     format_kind_dd.set_width_request(148);
     format_kind_dd.set_selected(0);
@@ -526,6 +529,7 @@ pub fn show_batch_rename_modal<F>(
         t("branches.batch_rename.where_after"),
         t("branches.batch_rename.where_before"),
     ]);
+    malus_de_ui::dropdown::style(&format_where_dd);
     format_where_dd.set_hexpand(true);
     format_where_dd.set_width_request(152);
     format_where_dd.set_selected(0);

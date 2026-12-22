@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Desplegables de Ajustes y Branches: cristal nuevo
+
+Los 33 `DropDown` de GTK (21 en Ajustes y 12 en Branches) abrían un menú con el desenfoque antiguo y filas distintas a las de los demás menús.
+
+### Cambios Clave
+- **[`malus_de_ui::dropdown::style`](../crates/ui/src/dropdown.rs):** viste el menú que GTK arma por dentro. Pide el cristal al compositor en cada apertura y pone filas como las de los demás menús: `✓` a la izquierda y resaltado de acento, squircle y sin animación. El botón no cambia.
+- **Requisito:** el modelo del desplegable tiene que ser de `StringObject`, como el de `DropDown::from_strings`. Los desplegables nuevos deben llamar a `style`.
+- **Respaldo:** con «Reducir transparencia» o fuera de la sesión de Malus, el menú conserva el relleno de la hoja de estilos de la app.
+
+### Verificación
+- El menú real, dibujado en un servidor GTK aparte, en claro y en oscuro, con cristal y con relleno: la `✓` sigue a la opción elegida y el texto resaltado pasa a blanco al instante.
+- Pendiente: verlo sobre el cristal en la sesión real.
+
+---
+
 ## [2026-12-22] — «Editar controles»: cristal nuevo
 
 El panel usaba el desenfoque antiguo con un relleno translúcido que pintaba la propia ventana.

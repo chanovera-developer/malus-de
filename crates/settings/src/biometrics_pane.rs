@@ -373,6 +373,7 @@ fn show_enroll_fingerprint_modal(parent: &ApplicationWindow, on_done: Rc<dyn Fn(
         .css_classes(["wifi-compact-dropdown"])
         .halign(Align::Center)
         .build();
+    malus_de_ui::dropdown::style(&finger_dd);
     root.append(&finger_dd);
 
     let spinner = Spinner::builder()

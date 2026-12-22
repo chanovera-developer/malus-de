@@ -7957,6 +7957,7 @@ impl BranchesWindow {
                 .build(),
         );
         let fmt_dd = gtk4::DropDown::from_strings(&["PNG", "JPEG", "BMP"]);
+        malus_de_ui::dropdown::style(&fmt_dd);
         fmt_dd.set_hexpand(true);
         fmt_row.append(&fmt_dd);
         vbox.append(&fmt_row);
@@ -7977,6 +7978,7 @@ impl BranchesWindow {
             malus_de_common::i18n::t("branches.finder_extra.convert_size_medium"),
             malus_de_common::i18n::t("branches.finder_extra.convert_size_small"),
         ]);
+        malus_de_ui::dropdown::style(&size_dd);
         size_dd.set_hexpand(true);
         size_row.append(&size_dd);
         vbox.append(&size_row);

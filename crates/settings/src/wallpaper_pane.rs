@@ -1405,6 +1405,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
         .css_classes(["wp-fit-dropdown"])
         .valign(Align::Center)
         .build();
+    malus_de_ui::dropdown::style(&fit_dropdown);
     hero_title_row.append(&fit_dropdown);
     hero_right.append(&hero_title_row);
 

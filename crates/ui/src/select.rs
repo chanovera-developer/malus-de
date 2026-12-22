@@ -16,12 +16,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Ancho de la columna de la `✓` en las filas del menú.
-const CHECK_WIDTH: i32 = 14;
+pub(crate) const CHECK_WIDTH: i32 = 14;
 /// Separación entre las piezas de una fila (✓, icono, texto).
-const ROW_SPACING: i32 = 6;
+pub(crate) const ROW_SPACING: i32 = 6;
 /// Relleno horizontal y vertical de una fila del menú.
-const ROW_PAD_X: i32 = 8;
-const ROW_PAD_Y: i32 = 3;
+pub(crate) const ROW_PAD_X: i32 = 8;
+pub(crate) const ROW_PAD_Y: i32 = 3;
 /// Tamaño de los iconos de las filas y del botón.
 const ICON_SIZE: i32 = 16;
 
