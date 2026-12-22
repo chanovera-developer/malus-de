@@ -4,6 +4,16 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Cristal de ventana: ya no se ven ventanas cerradas
+
+Al cerrar la ventana que había detrás de la Terminal, su imagen se quedaba en el cristal.
+
+### Causa y Arreglo
+- **Causa:** la textura con el fondo capturado es compartida: también escriben en ella las ventanas de encima, los menús y las capas. La ventana translúcida inferior solo la renovaba si cambiaba el escritorio, así que podía leer lo que dejó otra.
+- **Arreglo ([`plan_background_blur_capture`](../crates/compositor/src/backend/mod.rs)):** esa ventana recaptura su zona cada vez que se redibuja, como ya hacían las demás. Se retiran `background_snapshot_stale` y `background_commit_counter`. En `winit` no ocurría, porque captura en cada fotograma.
+
+---
+
 ## [2026-12-21] — Menús: resaltado sólido y sin animación
 
 Al pasar el cursor por una opción, el resaltado era semitransparente y tardaba 150 ms en aparecer. En macOS es opaco e instantáneo.

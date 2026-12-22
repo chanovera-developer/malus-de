@@ -612,10 +612,8 @@ struct DrmOutputSurface {
     last_cursor_draw_point: Option<(i32, i32)>,
     last_cursor_status: smithay::input::pointer::CursorImageStatus,
     last_cursor_scale_milli: i32,
-    last_background_commit_counter: usize,
     last_background_size: (i32, i32),
     background_dirty: bool,
-    background_snapshot_stale: bool,
     last_expose_revision: u64,
     last_workspace_revision: u64,
     hw_gamma_brightness_applied: bool,
@@ -1207,10 +1205,8 @@ fn create_drm_output_surface_for_connector(
         last_cursor_draw_point: None,
         last_cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
         last_cursor_scale_milli: 1000,
-        last_background_commit_counter: usize::MAX,
         last_background_size: (0, 0),
         background_dirty: true,
-        background_snapshot_stale: true,
         last_expose_revision: 0,
         last_workspace_revision: 0,
         hw_gamma_brightness_applied: false,
@@ -1521,7 +1517,6 @@ fn reconcile_drm_outputs(
             apply_output_config_to_surface(s, &displays_cfg, state, &mut auto_x);
             let _ = apply_drm_crtc_brightness_to_surface(drm_device, s, &displays_cfg);
             s.background_dirty = true;
-            s.background_snapshot_stale = true;
         }
     }
 
@@ -1539,7 +1534,6 @@ fn reconcile_drm_outputs(
             s.pending_damage_buffers = 1;
             s.dock_redraw_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 0 };
             s.background_dirty = true;
-            s.background_snapshot_stale = true;
         }
     }
     let _ = state.display_handle.flush_clients();
@@ -3693,7 +3687,6 @@ pub fn run_drm() -> Result<()> {
                     if let Ok(mut surfs) = shared_surfaces.lock() {
                         for s in surfs.iter_mut() {
                             s.background_dirty = true;
-                            s.background_snapshot_stale = true;
                             s.full_damage_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
                             s.dock_redraw_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 0 };
                             s.pending_damage_buffers = 1;
@@ -6373,8 +6366,9 @@ pub fn run_drm() -> Result<()> {
 
                             // 1.1. Capturar el fondo limpio DESPUÉS de dibujar el wallpaper y ANTES de dibujar ventanas o sombras.
                             // Esto garantiza que el desenfoque Dual-Kawase nunca lea fragmentos de ventanas ni sombras.
-                            // Cuando solo cambian iconos del escritorio (`malus-wallpaper`), omitimos la copia completa de pantalla
-                            // salvo en el área dañada de la ventana translúcida inferior (si existe), evitando stalls de GPU por cuadro.
+                            // La copia de pantalla completa se reserva para lo que la necesita; en el resto de fotogramas solo se
+                            // copia lo que hay detrás de la ventana translúcida inferior. Eso, siempre: la textura es compartida y
+                            // las ventanas de encima, los menús y las capas dejan en ella lo suyo.
                             let force_full_bg_capture = out_surface.background_dirty
                                 || out_surface.last_background_size
                                     != (out_surface.size.w, out_surface.size.h)
@@ -6384,8 +6378,6 @@ pub fn run_drm() -> Result<()> {
                                 || theme_capture_request.is_some()
                                 || state.workspace_transition.is_some()
                                 || workspace_switch_pending;
-                            let bg_committed = out_surface.last_background_commit_counter
-                                != state.background_commit_counter;
 
                             let (bottom_translucent_rect, bottom_needs_shadow_blur) =
                                 if app_switcher_deck_frame.is_none() {
@@ -6446,8 +6438,6 @@ pub fn run_drm() -> Result<()> {
 
                             let capture_plan = super::plan_background_blur_capture(
                                 force_full_bg_capture,
-                                bg_committed,
-                                out_surface.background_snapshot_stale,
                                 bottom_translucent_rect,
                                 bottom_needs_shadow_blur,
                                 damage,
@@ -6467,9 +6457,6 @@ pub fn run_drm() -> Result<()> {
                                                 );
                                             });
                                             out_surface.background_dirty = false;
-                                            out_surface.background_snapshot_stale = false;
-                                            out_surface.last_background_commit_counter =
-                                                state.background_commit_counter;
                                             out_surface.last_background_size =
                                                 (out_surface.size.w, out_surface.size.h);
                                         }
@@ -6486,20 +6473,9 @@ pub fn run_drm() -> Result<()> {
                                                     capture_rect,
                                                 );
                                             });
-                                            if bg_committed {
-                                                out_surface.background_snapshot_stale = true;
-                                                out_surface.last_background_commit_counter =
-                                                    state.background_commit_counter;
-                                            }
                                         }
                                     }
-                                    super::BackgroundBlurCapturePlan::None => {
-                                        if bg_committed {
-                                            out_surface.background_snapshot_stale = true;
-                                            out_surface.last_background_commit_counter =
-                                                state.background_commit_counter;
-                                        }
-                                    }
+                                    super::BackgroundBlurCapturePlan::None => {}
                                 }
                             }
 

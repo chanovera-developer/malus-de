@@ -839,7 +839,6 @@ pub struct MalusState {
     pub shake_cursor: ShakeCursorState,
     pub surface_commit_counter: usize,
     pub output_commit_counters: HashMap<String, usize>,
-    pub background_commit_counter: usize,
     pub auto_tiling_enabled: bool,
     pub dock_cfg: DockConfig,
     pub desktop_dock_cfg: malus_de_common::config::DesktopDockConfig,
@@ -2692,7 +2691,6 @@ impl MalusState {
             shake_cursor: ShakeCursorState::default(),
             surface_commit_counter: 0,
             output_commit_counters: HashMap::new(),
-            background_commit_counter: 0,
             auto_tiling_enabled: false,
             dock_cfg: dock_config,
             desktop_dock_cfg,
@@ -11047,27 +11045,16 @@ impl CompositorHandler for MalusState {
 
     fn commit(&mut self, surface: &WlSurface) {
         let mut matched_outputs: Vec<String> = Vec::new();
-        let mut is_background = false;
         for output in self.space.outputs() {
             let layer_map = smithay::desktop::layer_map_for_output(output);
-            if let Some(layer) = layer_map.layers().find(|l| l.wl_surface() == surface) {
+            if layer_map.layers().any(|l| l.wl_surface() == surface) {
                 matched_outputs.push(output.name());
-                if matches!(
-                    layer.layer(),
-                    smithay::wayland::shell::wlr_layer::Layer::Background
-                        | smithay::wayland::shell::wlr_layer::Layer::Bottom
-                ) {
-                    is_background = true;
-                }
             };
         }
         for (out_name, ls) in &self.ext_lock_surfaces {
             if ls.wl_surface() == surface {
                 matched_outputs.push(out_name.clone());
             }
-        }
-        if is_background {
-            self.background_commit_counter = self.background_commit_counter.wrapping_add(1);
         }
 
         let (is_buffer_removed, has_new_buffer) =

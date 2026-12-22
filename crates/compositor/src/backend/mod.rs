@@ -439,20 +439,18 @@ pub fn translucent_window_highlight_clip(
     Some(Rectangle::new(win_rect.loc, (sidebar_w, win_rect.size.h).into()))
 }
 
-/// Planifica si es necesario recapturar el snapshot del fondo para el desenfoque GPU en este cuadro.
+/// Planifica qué parte del fondo se recaptura en este cuadro para el desenfoque GPU.
+///
+/// La ventana translúcida inferior recaptura siempre que se redibuja. La textura es compartida, y dar
+/// por buena la del fotograma anterior dejaba a la vista ventanas ya cerradas.
 pub fn plan_background_blur_capture(
     force_full_screen: bool,
-    bg_committed: bool,
-    snapshot_stale: bool,
     bottom_translucent_rect: Option<Rectangle<i32, Physical>>,
     bottom_needs_shadow_blur: bool,
     damage: &[Rectangle<i32, Physical>],
 ) -> BackgroundBlurCapturePlan {
     if force_full_screen {
         return BackgroundBlurCapturePlan::FullScreen;
-    }
-    if !bg_committed && !snapshot_stale {
-        return BackgroundBlurCapturePlan::None;
     }
     let Some(blur_rect) = bottom_translucent_rect else {
         return BackgroundBlurCapturePlan::None;
@@ -904,7 +902,7 @@ mod tests {
     fn background_blur_capture_skips_desktop_animation_without_translucent_overlap() {
         let damage = [Rectangle::new((1400, 100).into(), (240, 320).into())];
         assert_eq!(
-            plan_background_blur_capture(false, true, false, None, false, &damage),
+            plan_background_blur_capture(false, None, false, &damage),
             BackgroundBlurCapturePlan::None
         );
 
@@ -917,15 +915,13 @@ mod tests {
             1.0,
         );
         assert_eq!(
-            plan_background_blur_capture(false, true, false, Some(sidebar_blur), false, &damage),
+            plan_background_blur_capture(false, Some(sidebar_blur), false, &damage),
             BackgroundBlurCapturePlan::None
         );
 
         let overlapping_damage = [Rectangle::new((120, 120).into(), (180, 180).into())];
         assert_eq!(
             plan_background_blur_capture(
-                false,
-                true,
                 false,
                 Some(sidebar_blur),
                 false,
@@ -934,9 +930,22 @@ mod tests {
             BackgroundBlurCapturePlan::Region(sidebar_blur)
         );
         assert_eq!(
-            plan_background_blur_capture(true, false, false, None, false, &damage),
+            plan_background_blur_capture(true, None, false, &damage),
             BackgroundBlurCapturePlan::FullScreen
         );
+    }
+
+    #[test]
+    fn bottom_glass_window_recaptures_after_the_window_behind_it_closes() {
+        // La Terminal queda sola y el escritorio no ha cambiado: aun así, se vuelve a capturar.
+        let terminal = Rectangle::new((200, 150).into(), (1200, 800).into());
+        let screen = [Rectangle::from_size((2560, 1600).into())];
+        for redraw_all in [true, false] {
+            assert_eq!(
+                plan_background_blur_capture(false, Some(terminal), redraw_all, &screen),
+                BackgroundBlurCapturePlan::Region(terminal)
+            );
+        }
     }
 
     #[test]
