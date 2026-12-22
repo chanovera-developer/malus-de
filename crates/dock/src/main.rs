@@ -2622,6 +2622,9 @@ fn find_dock_button_at_point(
 
 /// Cola de los menús contextuales y pilas del Dock: el pico de los globos de Malus
 /// (`malus_de_common::popup_arrow`), base de 28 px y 11 px de alto.
+/// Radio de esquina del cuerpo de un menú contextual y de sus submenús.
+const CONTEXT_MENU_RADIUS: f64 = 22.0;
+pub(crate) const SUBMENU_RADIUS: f64 = 16.0;
 const CONTEXT_MENU_TAIL_W: f64 = malus_de_common::popup_arrow::BASE;
 const CONTEXT_MENU_TAIL_H: f64 = malus_de_common::popup_arrow::HEIGHT;
 
@@ -2835,6 +2838,38 @@ pub(crate) fn folder_stack_bubble_radius(bw: f64) -> f64 {
     base.min(bw * 0.5)
 }
 
+thread_local! {
+    /// El último globo abierto dejó su cristal en manos del compositor.
+    static COMPOSITOR_GLASS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Si el cristal de los globos lo dibuja el compositor (según el último que se abrió).
+pub(crate) fn bubbles_use_compositor_glass() -> bool {
+    COMPOSITOR_GLASS.get()
+}
+
+/// Pide al compositor el cristal del globo de `background` cada vez que se abre. Mientras la celda
+/// valga `true`, el globo no pinta relleno ni reflejo: cuerpo y cola los dibuja el compositor.
+pub(crate) fn delegate_bubble_glass(background: &DrawingArea, radius: f64) -> Rc<Cell<bool>> {
+    let glass = Rc::new(Cell::new(false));
+    let by_compositor = glass.clone();
+    background.connect_map(move |area| {
+        // El compositor solo recuerda las últimas colas: en cada apertura se le repite la suya.
+        SENT_DOCK_TAILS.with(|sent| sent.borrow_mut().clear());
+        let on = area
+            .ancestor(Popover::static_type())
+            .and_downcast::<Popover>()
+            .is_some_and(|popover| malus_de_ui::bubble::request_compositor_glass(&popover, radius));
+        by_compositor.set(on);
+        if COMPOSITOR_GLASS.replace(on) != on {
+            folders::refresh_stack_veil_css();
+        }
+        area.queue_draw();
+    });
+    glass
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_tahoe_bubble_surface(
     area: &DrawingArea,
     cr: &gtk4::cairo::Context,
@@ -2843,6 +2878,7 @@ fn draw_tahoe_bubble_surface(
     kind: TahoeBubbleKind,
     anchor: Option<&gtk4::Widget>,
     tail_anchor: DockPopoverTailAnchor,
+    compositor_glass: bool,
 ) {
     if width <= 4 || height <= 4 {
         return;
@@ -2861,7 +2897,7 @@ fn draw_tahoe_bubble_surface(
     }
     let radius = match kind {
         TahoeBubbleKind::TooltipPill => (bh * 0.5).min(bw * 0.5),
-        TahoeBubbleKind::ContextMenu => 22.0_f64.min(bw * 0.5).min(bh * 0.5),
+        TahoeBubbleKind::ContextMenu => CONTEXT_MENU_RADIUS.min(bw * 0.5).min(bh * 0.5),
         TahoeBubbleKind::FolderStack => folder_stack_bubble_radius(bw).min(bh * 0.5),
     };
     let (tw, th) = match kind {
@@ -2906,7 +2942,7 @@ fn draw_tahoe_bubble_surface(
     };
     let (bx, by, tail) = (g, g, Some((pos, tail_center, tw, th)));
 
-    // El compositor sombrea cuerpo y cola: le decimos dónde queda la cola, relativa al cuerpo.
+    // El compositor dibuja (o al menos sombrea) cuerpo y cola: le decimos dónde queda la cola, relativa al cuerpo.
     let placed = tahoe_tail_placement((bx, by, bw, bh), radius, tail).map(
         |(pos, center, half, th)| match pos {
             DockPosition::Bottom => (pos, center - bx, half, th),
@@ -2914,6 +2950,9 @@ fn draw_tahoe_bubble_surface(
         },
     );
     report_dock_tail(bw, bh, placed);
+    if compositor_glass {
+        return;
+    }
 
     let _ = cr.save();
 
@@ -3029,7 +3068,7 @@ fn draw_tahoe_submenu_surface(cr: &gtk4::cairo::Context, width: i32, height: i32
     let is_dark = malus_de_common::config::is_dark_mode_active();
     let opacity = malus_de_common::config::load_liquid_glass_opacity();
     let glass_scale = malus_de_common::config::liquid_glass_scale_for(opacity);
-    let radius = 16.0_f64.min(bw * 0.5).min(bh * 0.5);
+    let radius = SUBMENU_RADIUS.min(bw * 0.5).min(bh * 0.5);
 
     let _ = cr.save();
     build_tahoe_bubble_path(cr, g, g, bw, bh, radius, None);
@@ -3116,8 +3155,11 @@ fn create_dock_submenu_surface(menu_box: &GtkBox) -> Overlay {
     background.set_can_target(false);
     background.set_hexpand(true);
     background.set_vexpand(false);
-    background.set_draw_func(|_, cr, w, h| {
-        draw_tahoe_submenu_surface(cr, w, h);
+    let glass = delegate_bubble_glass(&background, SUBMENU_RADIUS);
+    background.set_draw_func(move |_, cr, w, h| {
+        if !glass.get() {
+            draw_tahoe_submenu_surface(cr, w, h);
+        }
     });
 
     overlay.set_child(Some(&background));
@@ -3181,6 +3223,7 @@ fn create_popover_surface_with_kind(
     background.set_vexpand(false);
 
     let anchor_weak = anchor.map(glib::object::ObjectExt::downgrade);
+    let glass = delegate_bubble_glass(&background, CONTEXT_MENU_RADIUS);
     background.set_draw_func(move |area, cr, width, height| {
         let anchor_ref = anchor_weak.as_ref().and_then(|w| w.upgrade());
         let tail_anchor = tail_anchor_cell
@@ -3195,6 +3238,7 @@ fn create_popover_surface_with_kind(
             kind,
             anchor_ref.as_ref(),
             tail_anchor,
+            glass.get(),
         );
     });
 
@@ -3369,7 +3413,8 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     background.set_can_target(false);
     background.set_hexpand(true);
     background.set_vexpand(false);
-    background.set_draw_func(|area, cr, width, height| {
+    let glass = delegate_bubble_glass(&background, CONTEXT_MENU_RADIUS);
+    background.set_draw_func(move |area, cr, width, height| {
         draw_tahoe_bubble_surface(
             area,
             cr,
@@ -3378,6 +3423,7 @@ fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
             TahoeBubbleKind::TooltipPill,
             None,
             DockPopoverTailAnchor::Center,
+            glass.get(),
         );
     });
 

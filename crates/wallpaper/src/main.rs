@@ -970,6 +970,12 @@ fn apply_wallpaper_liquid_glass_opacity(opacity: f64) {
          popover.light-popover.desktop-popover-menu > contents, \
          popover.light-popover > contents {{ \
              background-color: rgba(244, 246, 250, {light_a:.3}); \
+         }} \
+         popover.desktop-popover-menu.compositor-glass > contents, \
+         popover.desktop-popover-menu.compositor-glass > contents.background, \
+         popover.desktop-popover-menu.light-popover.compositor-glass > contents, \
+         popover.desktop-popover-menu.light-popover.compositor-glass > contents.background {{ \
+             background-color: transparent; \
          }}"
     );
     WALLPAPER_GLASS_PROVIDER.with(|cell| {
@@ -991,6 +997,9 @@ pub fn set_is_dark_mode(is_dark: bool) {
     update_all_registered_popovers(is_dark);
 }
 
+/// Radio de los menús del escritorio (px lógicos), el que ya les daba el compositor.
+const DESKTOP_MENU_RADIUS: f64 = 20.0;
+
 pub fn register_wallpaper_popover(popover: &Popover) {
     let is_dark = is_dark_mode_active();
     if is_dark {
@@ -1005,6 +1014,12 @@ pub fn register_wallpaper_popover(popover: &Popover) {
             let is_dark = is_dark_mode_active();
             if pop.has_css_class("light-popover") == is_dark {
                 apply_theme_to_popover(&pop, is_dark);
+            }
+            // El cristal lo dibuja el compositor; si no puede, queda el relleno del CSS.
+            if malus_de_ui::bubble::request_compositor_glass(&pop, DESKTOP_MENU_RADIUS) {
+                pop.add_css_class("compositor-glass");
+            } else {
+                pop.remove_css_class("compositor-glass");
             }
         }
     });

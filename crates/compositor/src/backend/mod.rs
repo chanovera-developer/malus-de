@@ -191,6 +191,7 @@ pub(super) fn draw_menu_glass(
     tip: Option<crate::state::ArrowOutline>,
     scale: f64,
     dark: bool,
+    shadow_alpha: f32,
 ) {
     let menu = crate::cc_glass::MenuGlass {
         rect,
@@ -199,11 +200,12 @@ pub(super) fn draw_menu_glass(
         scale: scale as f32,
         dark,
         opacity: malus_de_common::config::current_liquid_glass_scale() as f32,
+        shadow: shadow_alpha,
     };
     let _ = frame.with_context(|gl| {
         let shadowed = blur.is_some_and(|b| b.render_menu_glass(gl, projection, screen, &menu));
         if let Some(shadow) = shadow.filter(|_| !shadowed) {
-            shadow.render_menu_shadow(gl, projection, rect, radius, scale);
+            shadow.render_menu_shadow_alpha(gl, projection, rect, radius, scale, shadow_alpha);
         }
     });
 }

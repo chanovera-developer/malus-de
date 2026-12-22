@@ -184,6 +184,25 @@ pub(crate) fn attach(pop: &Popover, content: &gtk4::Box, arrow: bool, radius: Op
     });
 }
 
+/// Pide al compositor que dibuje él el cristal de `popup` (relleno, filo y sombra, y el pico si lo
+/// hay), con un cuerpo de radio `radius`. Para popovers que no usan [`Bubble`]. Se llama en cada
+/// apertura, con el popover ya mostrado. Devuelve si puede dejar de pintar su relleno: no con «Reducir
+/// transparencia», fuera de la sesión de Malus o si el aviso no llega.
+pub fn request_compositor_glass(popup: &impl IsA<gtk4::Native>, radius: f64) -> bool {
+    use malus_de_common::ipc::{IpcClient, IpcMessage};
+    if malus_de_common::config::load_reduce_transparency() {
+        return false;
+    }
+    let Some(id) = wayland_surface_id(popup) else { return false };
+    let shape = IpcMessage::PopupArrow {
+        pid: std::process::id(),
+        arrow_height: 0.0,
+        radius,
+        glass_surface: Some(id),
+    };
+    IpcClient::send_command(shape).is_ok()
+}
+
 /// Número de objeto Wayland de la `wl_surface` de un popover o ventana, con el que el compositor lo
 /// reconoce.
 /// `None` si aún no tiene superficie o no es de Wayland.

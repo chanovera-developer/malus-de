@@ -8237,7 +8237,14 @@ impl MalusState {
             return None;
         }
         let (w, h) = (body.size.w as f64 / scale, body.size.h as f64 / scale);
-        self.dock_popup_tails.iter().rev().find(|t| t.fits(w, h)).copied()
+        // El más parecido y, a igualdad, el más reciente: varios globos se llevan solo un par de px.
+        let miss = |t: &DockPopupTail| (t.body_w - w).abs() + (t.body_h - h).abs();
+        self.dock_popup_tails
+            .iter()
+            .rev()
+            .filter(|t| t.fits(w, h))
+            .min_by(|a, b| miss(a).total_cmp(&miss(b)))
+            .copied()
     }
 
     fn take_pending_popup_arrow_tip(&mut self, pid: i32, now: Instant) -> Option<(f64, f64)> {

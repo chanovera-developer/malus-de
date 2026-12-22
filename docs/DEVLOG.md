@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Menús del Dock y del escritorio: el cristal de los menús
+
+Eran los últimos menús del sistema con el desenfoque antiguo. En el Dock, además, el pico del globo no lo tenía: solo llevaba el relleno translúcido.
+
+### Cambios Clave
+- **Pico de cristal en cualquier lado ([`cc_glass.rs`](../crates/compositor/src/cc_glass.rs)):** el cristal de los menús solo sabía llevar el pico arriba. Ahora lo gira al lado del que sale, así que cuerpo y pico son una sola pieza, con el mismo esmerilado, filo y contorno.
+- **Dock:** etiquetas, menús contextuales, submenús y burbujas de carpeta. Ya no pintan relleno ni reflejo; los dibuja el compositor, también mientras una carpeta se abre o se cierra. El abanico sigue sin fondo.
+- **Velos de las carpetas:** sobre este cristal van a la mitad, porque ya no hay un relleno con el que coincidir.
+- **Escritorio:** menú del fondo, el de los iconos, sus submenús y el cuadro de renombrar.
+- **Respaldo:** con «Reducir transparencia», o si el aviso al compositor no llega, cada uno pinta su relleno de antes ([`request_compositor_glass`](../crates/ui/src/bubble.rs)).
+- **Colas del Dock:** se vuelven a anunciar en cada apertura. El compositor solo recuerda 16, y con más nombres de apps que esos el globo se habría quedado sin pico.
+
+### Verificación
+- Código Rust real en la GPU, sin pantalla: picos en los cuatro lados, en claro y en oscuro, sin errores GL y 0,2 ms por globo.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Cristal de ventana: ya no se ven ventanas cerradas
 
 Al cerrar la ventana que había detrás de la Terminal, su imagen se quedaba en el cristal.

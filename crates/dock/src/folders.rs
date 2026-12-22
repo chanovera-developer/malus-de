@@ -1620,7 +1620,10 @@ thread_local! {
 ///
 /// Cada velo es un degradado lineal que empieza transparente en el extremo interior de la franja
 /// (abajo en la cabecera, arriba en el pie) y llega al color completo en el borde de la burbuja.
-fn refresh_stack_veil_css() {
+///
+/// Sobre el cristal del compositor va a la mitad: ya no hay un relleno con el que coincidir, y entero se
+/// vería como una banda de otro color.
+pub(crate) fn refresh_stack_veil_css() {
     let is_dark = libadwaita::StyleManager::default().is_dark();
     let scale = malus_de_common::config::current_liquid_glass_scale();
     let stack = crate::tahoe_bubble_glass_fill(true, is_dark, scale);
@@ -1634,7 +1637,9 @@ fn refresh_stack_veil_css() {
             (1.0 - (1.0 - over) / (1.0 - under)).clamp(0.0, 1.0)
         }
     };
+    let strength = if crate::bubbles_use_compositor_glass() { 0.5 } else { 1.0 };
     let rgba = |(r, g, b, _): (f64, f64, f64, f64), a: f64| {
+        let a = a * strength;
         format!(
             "rgba({}, {}, {}, {:.3})",
             (r * 255.0).round(),
@@ -3787,14 +3792,15 @@ fn create_submenu_surface(menu_box: &GtkBox) -> Overlay {
     bg.set_can_target(false);
     bg.set_hexpand(true);
     bg.set_vexpand(false);
-    bg.set_draw_func(|_area, cr, width, height| {
-        if width <= 4 || height <= 4 {
+    let glass = crate::delegate_bubble_glass(&bg, crate::SUBMENU_RADIUS);
+    bg.set_draw_func(move |_area, cr, width, height| {
+        if width <= 4 || height <= 4 || glass.get() {
             return;
         }
         let g = 18.0_f64;
         let bw = (f64::from(width) - g * 2.0).max(24.0);
         let bh = (f64::from(height) - g * 2.0).max(24.0);
-        let radius = 16.0_f64.min(bw * 0.5).min(bh * 0.5);
+        let radius = crate::SUBMENU_RADIUS.min(bw * 0.5).min(bh * 0.5);
         let is_dark = libadwaita::StyleManager::default().is_dark();
         let glass_scale = malus_de_common::config::current_liquid_glass_scale();
 

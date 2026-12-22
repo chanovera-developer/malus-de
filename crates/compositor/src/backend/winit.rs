@@ -1268,7 +1268,8 @@ pub fn run_winit() -> Result<()> {
                             let in_bar = crate::state::is_top_bar_namespace(&surface.namespace());
                             // Un menú de cristal llega sin fondo: ha de pasar por aquí en cualquier capa.
                             let glass_menu = shape.is_some_and(|s| s.glass);
-                            if from_center || in_bar || glass_menu {
+                            let in_dock = crate::state::is_dock_namespace(&surface.namespace());
+                            if from_center || in_bar || (glass_menu && !in_dock) {
                                 if from_center || !in_bar || !has_fullscreen_window {
                                     let popup_rect = Rectangle::new(
                                         layer_loc + popup_offset.to_physical_precise_round(1.0),
@@ -1276,14 +1277,14 @@ pub fn run_winit() -> Result<()> {
                                     );
                                     topbar_popups.push((elems, popup_rect, shape));
                                 }
-                            } else if crate::state::is_dock_namespace(&surface.namespace()) {
+                            } else if in_dock {
                                 if !has_fullscreen_window {
                                     let is_submenu = super::popup_nesting_depth(&popup) > 0;
                                     let popup_rect = Rectangle::new(
                                         layer_loc + offset,
                                         popup_geometry.size.to_physical_precise_round(1.0),
                                     );
-                                    dock_popups.push((elems, popup_rect, is_submenu));
+                                    dock_popups.push((elems, popup_rect, is_submenu, glass_menu));
                                 }
                             } else if matches!(
                                 surface.namespace(),
@@ -2973,6 +2974,7 @@ pub fn run_winit() -> Result<()> {
                                         arrow.outline,
                                         1.0,
                                         is_dark_theme,
+                                        1.0,
                                     );
                                 } else if *popup_effects_enabled {
                                     if let Some(blur) = blur_pipeline.as_mut() {
@@ -3126,7 +3128,7 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        for (popup_elems, popup_rect, is_submenu) in &dock_popups {
+                        for (popup_elems, popup_rect, is_submenu, glass) in &dock_popups {
                             let is_frameless_fan = !*is_submenu
                                 && (state.dock_folder_popup_open
                                     || state.dock_folder_popup_closing.is_some())
@@ -3142,7 +3144,25 @@ pub fn run_winit() -> Result<()> {
                                 } else {
                                     super::dock_popover_corner_radius(blur_rect, 1.0)
                                 };
-                                if let Some(blur) = blur_pipeline.as_mut() {
+                                if *glass {
+                                    let tail = (!*is_submenu)
+                                        .then(|| state.dock_popup_tail_for(blur_rect, 1.0))
+                                        .flatten()
+                                        .and_then(|tail| tail.shadow_outline(blur_rect, 1.0));
+                                    super::draw_menu_glass(
+                                        &mut frame,
+                                        blur_pipeline.as_mut(),
+                                        shadow_pipeline.as_ref(),
+                                        &projection,
+                                        size,
+                                        blur_rect,
+                                        dock_popup_radius,
+                                        tail,
+                                        1.0,
+                                        is_dark_theme,
+                                        1.0,
+                                    );
+                                } else if let Some(blur) = blur_pipeline.as_mut() {
                                     let _ = frame.with_context(|gl| {
                                         blur.render_blur(
                                             gl,
@@ -3153,7 +3173,7 @@ pub fn run_winit() -> Result<()> {
                                         );
                                     });
                                 }
-                                if let Some(shadow) = shadow_pipeline.as_ref() {
+                                if let Some(shadow) = shadow_pipeline.as_ref().filter(|_| !*glass) {
                                     let _ = frame.with_context(|gl| {
                                         shadow.render_menu_shadow(
                                             gl,
@@ -3205,6 +3225,7 @@ pub fn run_winit() -> Result<()> {
                                     None,
                                     1.0,
                                     is_dark_theme,
+                                    1.0,
                                 );
                             } else {
                                 if let Some(blur) = blur_pipeline.as_mut() {

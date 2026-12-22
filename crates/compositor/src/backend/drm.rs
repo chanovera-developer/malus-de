@@ -4326,7 +4326,8 @@ pub fn run_drm() -> Result<()> {
                             let in_bar = crate::state::is_top_bar_namespace(&surface.namespace());
                             // Un menú de cristal llega sin fondo: ha de pasar por aquí en cualquier capa.
                             let glass_menu = shape.is_some_and(|s| s.glass);
-                            if from_center || in_bar || glass_menu {
+                            let in_dock = crate::state::is_dock_namespace(&surface.namespace());
+                            if from_center || in_bar || (glass_menu && !in_dock) {
                                 if from_center || !in_bar || !has_fullscreen_window {
                                     let popup_rect = Rectangle::new(
                                         layer_loc + popup_offset.to_physical_precise_round(scale),
@@ -4334,14 +4335,14 @@ pub fn run_drm() -> Result<()> {
                                     );
                                     topbar_popups.push((elems, popup_rect, shape));
                                 }
-                            } else if crate::state::is_dock_namespace(&surface.namespace()) {
+                            } else if in_dock {
                                 if !has_fullscreen_window {
                                     let is_submenu = super::popup_nesting_depth(&popup) > 0;
                                     let popup_rect = Rectangle::new(
                                         layer_loc + offset,
                                         popup_geometry.size.to_physical_precise_round(scale),
                                     );
-                                    dock_popups.push((elems, popup_rect, is_submenu));
+                                    dock_popups.push((elems, popup_rect, is_submenu, glass_menu));
                                 }
                             } else if matches!(
                                 surface.namespace(),
@@ -5039,7 +5040,7 @@ pub fn run_drm() -> Result<()> {
                             tracker_elements.push(MalusDrmElement::MenuShadow(menu_shadow));
                         }
                     }
-                    for (popups, popup_rect, is_submenu) in dock_popups.iter().rev() {
+                    for (popups, popup_rect, is_submenu, _) in dock_popups.iter().rev() {
                         let base_blur_rect = if *is_submenu {
                             super::dock_submenu_blur_rect(*popup_rect, scale)
                         } else {
@@ -6218,7 +6219,7 @@ pub fn run_drm() -> Result<()> {
                         (popup_rect.size.w + pad * 2, popup_rect.size.h + pad * 2).into(),
                     ));
                 }
-                for (_, popup_rect, _) in &dock_popups {
+                for (_, popup_rect, ..) in &dock_popups {
                     let pad = (32.0 * scale).round() as i32;
                     this_frame_extra_damage.push(Rectangle::new(
                         (popup_rect.loc.x - pad, popup_rect.loc.y - pad).into(),
@@ -7873,6 +7874,7 @@ pub fn run_drm() -> Result<()> {
                                                 arrow.outline,
                                                 scale,
                                                 is_dark_theme,
+                                                1.0,
                                             );
                                         } else if *popup_effects_enabled {
                                             if let Some(mut blur) =
@@ -8076,7 +8078,7 @@ pub fn run_drm() -> Result<()> {
                             }
 
                             let mut live_dock_stack_keys = std::collections::HashSet::new();
-                            for (popup_elems, popup_rect, is_submenu) in &dock_popups {
+                            for (popup_elems, popup_rect, is_submenu, glass) in &dock_popups {
                                 let popup_key = popup_elems
                                     .first()
                                     .map(|elem| elem.id().clone())
@@ -8232,13 +8234,30 @@ pub fn run_drm() -> Result<()> {
                                         outline
                                     });
 
-                                if !is_frameless_fan {
+                                let shadow_alpha = anim_transform
+                                    .map(|(_, s, _)| ((s - 0.18) / 0.82).clamp(0.0, 1.0) as f32)
+                                    .unwrap_or(1.0);
+                                if *glass && !is_frameless_fan {
+                                    // Cuerpo y pico, de una pieza: el Dock no pinta relleno.
+                                    let mut blur =
+                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                    super::draw_menu_glass(
+                                        &mut frame,
+                                        blur.as_deref_mut(),
+                                        shadow_pipeline.as_deref(),
+                                        &projection,
+                                        out_surface.size,
+                                        blur_rect,
+                                        dock_popup_radius,
+                                        dock_tail,
+                                        scale,
+                                        is_dark_theme,
+                                        shadow_alpha,
+                                    );
+                                } else if !is_frameless_fan {
                                     if let Some(mut blur) =
                                         blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                     {
-                                        let shadow_alpha = anim_transform
-                                            .map(|(_, s, _)| ((s - 0.18) / 0.82).clamp(0.0, 1.0) as f32)
-                                            .unwrap_or(1.0);
                                         let _ = frame.with_context(|gl| {
                                             blur.capture_background_region(
                                                 gl,
@@ -8269,9 +8288,6 @@ pub fn run_drm() -> Result<()> {
                                             );
                                         });
                                     } else if let Some(shadow) = shadow_pipeline.as_ref() {
-                                        let shadow_alpha = anim_transform
-                                            .map(|(_, s, _)| ((s - 0.18) / 0.82).clamp(0.0, 1.0) as f32)
-                                            .unwrap_or(1.0);
                                         let _ = frame.with_context(|gl| {
                                             shadow.render_menu_shadow_with_arrow(
                                                 gl,
@@ -8358,6 +8374,7 @@ pub fn run_drm() -> Result<()> {
                                         None,
                                         scale,
                                         is_dark_theme,
+                                        1.0,
                                     );
                                 } else {
                                     if let Some(mut blur) =

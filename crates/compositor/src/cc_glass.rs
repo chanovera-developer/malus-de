@@ -433,12 +433,43 @@ pub struct MenuGlass {
     /// Cuerpo, sin el pico.
     pub rect: Rectangle<i32, Physical>,
     pub radius: f32,
-    /// Contorno del pico, relativo a la esquina superior izquierda del cuerpo.
+    /// Contorno del pico, relativo a la esquina superior izquierda del cuerpo. Puede salir de
+    /// cualquiera de los cuatro lados (ver [`tip_facing_up`]).
     pub tip: Option<ArrowOutline>,
     pub scale: f32,
     pub dark: bool,
     /// Factor de opacidad de Liquid Glass (`1` = macOS; menos, más transparente).
     pub opacity: f32,
+    /// Intensidad de la sombra caída: baja de `1` mientras una carpeta del Dock se abre o se cierra.
+    pub shadow: f32,
+}
+
+/// Gira el contorno de un pico para que apunte hacia arriba, que es como lo entiende el shader.
+///
+/// Devuelve la matriz (por columnas) que lleva el lado del pico arriba, tomando el centro del cuerpo
+/// (`w` × `h`) como origen, y el contorno ya girado, relativo a la esquina superior izquierda del
+/// cuerpo girado y con la `x` creciente.
+fn tip_facing_up(outline: &ArrowOutline, w: f32, h: f32) -> ([f32; 4], ArrowOutline) {
+    let apex = outline[ARROW_OUTLINE_POINTS / 2];
+    let m = if apex[1] < 0.0 {
+        [1.0, 0.0, 0.0, 1.0]
+    } else if apex[1] > h {
+        [1.0, 0.0, 0.0, -1.0]
+    } else if apex[0] < 0.0 {
+        [0.0, 1.0, 1.0, 0.0]
+    } else {
+        [0.0, -1.0, 1.0, 0.0]
+    };
+    let turn = |x: f32, y: f32| [m[0] * x + m[2] * y, m[1] * x + m[3] * y];
+    let half = turn(w * 0.5, h * 0.5).map(f32::abs);
+    let mut up = outline.map(|[x, y]| {
+        let [x, y] = turn(x - w * 0.5, y - h * 0.5);
+        [x + half[0], y + half[1]]
+    });
+    if up[0][0] > up[ARROW_OUTLINE_POINTS - 1][0] {
+        up.reverse();
+    }
+    (m, up)
 }
 
 impl MenuGlass {
@@ -946,18 +977,21 @@ uniform float u_radius;
 uniform float u_scale;
 uniform float u_dark;
 uniform float u_opacity;
+uniform float u_shadow;
 uniform float u_has_tip;
+uniform mat2 u_tip_up;
 uniform vec2 u_tip[19];
 
 "#,
     squircle_glsl!(),
     r#"
-// Cuerpo y pico como una sola silueta: bajo la base del pico el lado de arriba no cuenta como borde.
-vec3 bubble(vec2 p, vec2 half_size, float r) {
+// Cuerpo y pico, este hacia arriba, como una sola silueta: bajo la base del pico el lado de arriba no
+// cuenta como borde.
+vec3 bubble_up(vec2 p, vec2 half_size, float r) {
     vec3 b = body(p, half_size, r);
     vec2 t = p + half_size;
     float reach = 40.0 * u_scale;
-    if (u_has_tip < 0.5 || t.y > reach || t.x < u_tip[0].x - reach || t.x > u_tip[18].x + reach) {
+    if (t.y > reach || t.x < u_tip[0].x - reach || t.x > u_tip[18].x + reach) {
         return b;
     }
     float best = 1e9;
@@ -993,6 +1027,15 @@ vec3 bubble(vec2 p, vec2 half_size, float r) {
     return (-d_tip > b.x) ? vec3(-d_tip, (d_tip > 0.5) ? -n_tip : vec2(0.0, -1.0)) : b;
 }
 
+// Lo mismo con el pico en su lado: se gira para que apunte arriba y se deshace el giro en la normal.
+vec3 bubble(vec2 p, vec2 half_size, float r) {
+    if (u_has_tip < 0.5) {
+        return body(p, half_size, r);
+    }
+    vec3 s = bubble_up(u_tip_up * p, abs(u_tip_up * half_size), r);
+    return vec3(s.x, s.yz * u_tip_up);
+}
+
 // Parte del tramo [a, b] de profundidad (pt) que cae dentro de este píxel.
 float band(float d, float half_px, float a, float b) {
     return max(min(d + half_px, b) - max(d - half_px, a), 0.0) / (2.0 * half_px);
@@ -1017,7 +1060,7 @@ void main() {
     // Sombra caída (se apaga antes del borde del rectángulo dibujado) y trazo oscuro de medio punto,
     // marcado a los lados y tenue arriba y abajo.
     float sd = body(p - vec2(0.0, 14.0 * u_scale), half_size, r).x / u_scale;
-    float drop = 0.20 * phi(-sd / 19.0) * (1.0 - smoothstep(26.0, 40.0, sd));
+    float drop = 0.20 * u_shadow * phi(-sd / 19.0) * (1.0 - smoothstep(26.0, 40.0, sd));
     float line = band(-d_pt, half_px, 0.0, 0.5) * mix(0.22, 0.62, n.x * n.x);
     float shade = 1.0 - (1.0 - drop) * (1.0 - line);
     if (cover <= 0.0) {
@@ -1760,7 +1803,10 @@ impl ControlCenterGlass {
             p.f1(gl, c"u_dark", if menu.dark { 1.0 } else { 0.0 });
             p.f1(gl, c"u_opacity", menu.opacity);
             p.f1(gl, c"u_has_tip", if menu.tip.is_some() { 1.0 } else { 0.0 });
+            p.f1(gl, c"u_shadow", menu.shadow.clamp(0.0, 1.0));
             if let Some(tip) = menu.tip.as_ref() {
+                let (up, tip) = tip_facing_up(tip, r[2], r[3]);
+                gl.UniformMatrix2fv(p.loc(gl, c"u_tip_up"), 1, ffi::FALSE, up.as_ptr());
                 gl.Uniform2fv(p.loc(gl, c"u_tip"), ARROW_OUTLINE_POINTS as i32, tip.as_ptr().cast());
             }
             gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
@@ -2097,6 +2143,7 @@ mod tests {
             scale: 1.5,
             dark: false,
             opacity: 1.0,
+            shadow: 1.0,
         };
         let screen = Size::from((3840, 2160));
         let r = menu.region(screen);
@@ -2104,6 +2151,23 @@ mod tests {
         // Fuera de la pantalla no hay nada que leer.
         menu.rect.loc.x = 5000;
         assert_eq!(menu.region(screen).size, Size::default());
+    }
+
+    #[test]
+    fn tips_on_every_side_are_turned_to_face_up() {
+        use malus_de_common::popup_arrow::{outline_on_side, Side};
+        let (w, h) = (300.0, 200.0);
+        for (side, along) in [(Side::Top, w), (Side::Bottom, w), (Side::Left, h), (Side::Right, h)] {
+            let mut tip = [[0.0; 2]; ARROW_OUTLINE_POINTS];
+            for (dst, (x, y)) in tip.iter_mut().zip(outline_on_side(side, 60.0, 14.0, 11.0, (w, h), 6)) {
+                *dst = [x as f32, y as f32];
+            }
+            let (_, up) = tip_facing_up(&tip, w as f32, h as f32);
+            assert!(up.windows(2).all(|p| p[0][0] < p[1][0]), "{side:?}: la x no crece");
+            assert!(up.iter().all(|p| p[1] < 1e-3), "{side:?}: el pico no sale hacia arriba");
+            let apex = up[ARROW_OUTLINE_POINTS / 2];
+            assert!(apex[1] < -10.5 && (apex[0] - 60.0).abs() < 1e-3, "{side:?}: {apex:?} de {along}");
+        }
     }
 
     #[test]

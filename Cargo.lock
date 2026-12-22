@@ -2154,6 +2154,7 @@ dependencies = [
  "gtk4-layer-shell",
  "libadwaita",
  "malus-de-common",
+ "malus-de-ui",
  "serde_json",
  "tracing",
 ]
@@ -2400,6 +2401,7 @@ dependencies = [
  "gtk4-layer-shell",
  "malus-de-common",
  "malus-de-dialogs",
+ "malus-de-ui",
  "rusqlite",
  "serde_json",
  "tracing",
