@@ -114,8 +114,9 @@ impl LockSessionState {
 
     fn close_all_windows(&self) {
         self.backdrop_overlays.borrow_mut().clear();
-        for win in self.windows.borrow_mut().drain(..) {
-            win.close();
+        let windows = std::mem::take(&mut *self.windows.borrow_mut());
+        for win in windows {
+            win.destroy();
         }
         *self.primary_entry.borrow_mut() = None;
         *self.reveal_login_cb.borrow_mut() = None;
@@ -339,6 +340,8 @@ fn rebuild_lock_windows(
     display: &gtk4::gdk::Display,
     state: &Rc<LockSessionState>,
 ) {
+    // Mantener viva la aplicación mientras se destruyen las ventanas viejas y se crean las nuevas.
+    let _hold = app.hold();
     state.close_all_windows();
     let (monitors, primary_index) = enumerate_monitors(display);
     if monitors.is_empty() {
