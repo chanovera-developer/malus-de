@@ -83,6 +83,7 @@ sudo dnf install -y \
     xdg-desktop-portal-gtk \
     xdg-desktop-portal-gnome \
     wl-clipboard \
+    openssl \
     libnotify \
     pipewire-utils \
     libcanberra-gtk3 \
@@ -101,6 +102,8 @@ sudo dnf install -y \
     xorg-x11-server-Xwayland \
     dnf5-plugin-automatic
 ```
+
+> **Malus Link (LocalSend):** `openssl` crea el certificado con el que se cifran las transferencias. Además hay que abrir el puerto 53317 (TCP y UDP) en el cortafuegos; [`scripts/install-session.sh`](../scripts/install-session.sh) lo hace con [`scripts/malus-de-link-firewall.sh`](../scripts/malus-de-link-firewall.sh) en firewalld (zona predeterminada) y en ufw.
 
 > **Actualizaciones automáticas:** `automate-install.sh` las activa con [`scripts/malus-de-auto-updates.sh`](../scripts/malus-de-auto-updates.sh): buscar y descargar a diario, sin instalar. En Fedora usa `dnf5-automatic.timer`, en Debian `apt-daily.timer` y en Arch `checkupdates --download` (`pacman-contrib`). Ajustes > General > Actualización de software las activa o desactiva después.
 
@@ -153,6 +156,7 @@ sudo apt install -y \
     xdg-desktop-portal-gtk \
     xdg-desktop-portal-gnome \
     wl-clipboard \
+    openssl \
     libnotify-bin \
     libcanberra-gtk3-module \
     ffmpeg \
@@ -216,6 +220,7 @@ sudo pacman -S --needed \
     xdg-desktop-portal-gtk \
     xdg-desktop-portal-gnome \
     wl-clipboard \
+    openssl \
     libnotify \
     libcanberra \
     ffmpeg \

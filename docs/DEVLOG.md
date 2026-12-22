@@ -4,6 +4,26 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Malus Link: lo que LocalSend necesita del sistema
+
+En una Fedora recién instalada, LocalSend no recibía nada: el cortafuegos cerraba el puerto 53317 y, sin `openssl`, Malus Link no podía crear su certificado. El único aviso visible hablaba de `owly`, que solo sirve para AirDrop de Apple.
+
+### Cambios Clave
+- **Cortafuegos ([`malus-de-link-firewall.sh`](../scripts/malus-de-link-firewall.sh)):** abre 53317 TCP y UDP en la zona predeterminada de firewalld, o en ufw si está activo. Lo llama [`install-session.sh`](../scripts/install-session.sh); si falla, avisa y la instalación sigue.
+- **`openssl`:** añadido a las dependencias de Fedora, Arch y Debian ([`automate-install.sh`](../automate-install.sh)), y `install-session.sh` lo instala si falta.
+- **Aviso de `owly`:** ahora dice que falta para AirDrop de Apple y que LocalSend funciona sin él.
+- **Búsqueda sin multicast ([`sweep_local_network`](../crates/link/src/localsend.rs)):** por el punto de acceso de un móvil no llegaban los anuncios y los equipos no se veían. Si nadie contesta, se pregunta a cada dirección de la /24 (solo redes privadas, como mucho cada 20 s), como hace LocalSend. Al activar la recepción, Malus Link también se presenta a cada equipo. Con la recepción apagada solo lee la ficha de los demás, sin darse a conocer.
+- **Equipos callados ([`refresh_quiet_peers`](../crates/link/src/localsend.rs)):** se les consulta directamente antes de quitarlos de la lista.
+
+### Verificación
+- El script del cortafuegos con `firewall-cmd` y `ufw` simulados: activo, apagado, ausente y con la regla rechazada.
+- MacBook con LocalSend (protocolo 2.2, exige certificado de cliente): acepta el nuestro. Por HTTPS y en el mismo router, 228 MB recibidos en 19 s y una imagen enviada desde el PC.
+- Pruebas nuevas: qué direcciones se recorren, y que consultar a un equipo lo descubre y solo nos presenta si somos visibles.
+- La búsqueda equipo por equipo encuentra la MacBook en 1,5–3 s (tres de tres), sin usar multicast.
+- Pendiente: repetirla en el punto de acceso de un móvil, y recibir en «Solo contactos».
+
+---
+
 ## [2026-12-22] — Barras laterales: el mismo filo que la Terminal
 
 Las barras laterales de cristal también sumaban el reflejo ancho y el bisel blanco de las ventanas.

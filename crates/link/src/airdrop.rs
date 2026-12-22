@@ -319,7 +319,7 @@ pub fn set_airdrop_mode(engine: &Arc<Mutex<AirDropEngine>>, mode: AirDropMode) -
                     st.radio_state = "error".to_string();
                     st.last_error = Some(t("link.err_owly_not_found").to_string());
                     notify_airdrop(
-                        t("link.notif_error_title"),
+                        t("link.notif_owly_missing_title"),
                         t("link.notif_owly_missing_body"),
                     );
                     return false;

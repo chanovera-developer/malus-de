@@ -29,6 +29,13 @@ const FREE_SPACE_MARGIN_BYTES: u64 = 1 << 30;
 const ACCEPT_PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Nombres de archivo que se enseñan en la pregunta.
 const PROMPT_LISTED_FILES: usize = 3;
+/// Búsqueda equipo por equipo, para redes que no dejan pasar el multicast (puntos de acceso de
+/// móvil): conexiones a la vez, espera por equipo y descanso mínimo entre dos búsquedas.
+const SWEEP_THREADS: usize = 128;
+const SWEEP_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
+const SWEEP_MIN_INTERVAL: Duration = Duration::from_secs(20);
+/// Un equipo que lleva este tiempo callado se consulta directamente antes de olvidarlo.
+const PEER_QUIET_SECS: u64 = 20;
 
 fn default_version() -> String {
     LOCALSEND_PROTOCOL_VERSION.to_string()
@@ -73,6 +80,7 @@ pub struct InfoResponseDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_type: Option<String>,
     pub fingerprint: String,
+    #[serde(default)]
     pub download: bool,
 }
 
@@ -159,6 +167,8 @@ struct LocalSendShared {
     everyone_until: Option<Instant>,
     /// Ventana breve durante un escaneo iniciado por el usuario para aceptar respuestas `/register`.
     scan_active_until: Option<Instant>,
+    /// Inicio de la última búsqueda equipo por equipo ([`sweep_local_network`]).
+    last_sweep: Option<Instant>,
     alias: String,
     device_model: String,
     fingerprint: String,
@@ -291,6 +301,7 @@ impl LocalSendEngine {
             mode: AirDropMode::Off,
             everyone_until: None,
             scan_active_until: None,
+            last_sweep: None,
             alias,
             device_model: "Malus DE".to_string(),
             fingerprint: fingerprint.clone(),
@@ -359,6 +370,7 @@ impl LocalSendEngine {
                         };
                         if visible {
                             send_multicast_announcement(&shared_ann, true, false);
+                            refresh_quiet_peers(&shared_ann);
                         }
                     }
                 }
@@ -387,6 +399,9 @@ impl LocalSendEngine {
             let shared_ref = Arc::clone(&self.shared);
             std::thread::spawn(move || {
                 send_multicast_announcement(&shared_ref, true, false);
+                // Presentarse también uno por uno: así aparecemos en los equipos a los que no
+                // les llega el multicast.
+                sweep_local_network(&shared_ref);
             });
         }
     }
@@ -421,6 +436,7 @@ impl LocalSendEngine {
 
     /// Envía un anuncio multicast de descubrimiento (incluso si estamos en modo Off,
     /// para descubrir otros equipos que sí están visibles) y espera brevemente respuestas.
+    /// Si nadie contesta, pregunta a cada equipo de la red ([`sweep_local_network`]).
     pub fn scan_peers(&self, wait_seconds: u32) -> Vec<LocalSendPeer> {
         let clamped = wait_seconds.clamp(1, 5);
         {
@@ -428,6 +444,7 @@ impl LocalSendEngine {
             st.scan_active_until = Some(Instant::now() + Duration::from_secs(clamped as u64 + 6));
         }
         send_multicast_announcement(&self.shared, true, true);
+        refresh_quiet_peers(&self.shared);
         let wait_ms = (clamped as u64) * 450;
         let step = 150;
         let mut waited = 0;
@@ -438,6 +455,11 @@ impl LocalSendEngine {
                 send_multicast_announcement(&self.shared, true, true);
             }
         }
+        let found = self.peers();
+        if !found.is_empty() {
+            return found;
+        }
+        sweep_local_network(&self.shared);
         self.peers()
     }
 
@@ -1117,6 +1139,140 @@ fn send_multicast_announcement(
         let _ = sock.set_multicast_loop_v4(true);
         let _ = sock.send_to(&payload, target);
     }
+}
+
+/// Direcciones donde buscar: la /24 de `own`, solo si es una red privada.
+fn sweep_targets(own: Ipv4Addr) -> Vec<Ipv4Addr> {
+    if !own.is_private() {
+        return Vec::new();
+    }
+    let [a, b, c, own_host] = own.octets();
+    (1..=254)
+        .filter(|host| *host != own_host)
+        .map(|host| Ipv4Addr::new(a, b, c, host))
+        .collect()
+}
+
+/// Dirección propia en la red por la que sale el multicast (`connect` en UDP no envía nada).
+fn local_ipv4() -> Option<Ipv4Addr> {
+    let sock = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    sock.connect((LOCALSEND_MULTICAST_V4, LOCALSEND_DEFAULT_PORT)).ok()?;
+    match sock.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// Busca LocalSend en cada equipo de la red local (spec §3.2, «HTTP Legacy Mode»). Bloquea unos
+/// 3 s; no hace nada si se acaba de buscar.
+fn sweep_local_network(shared: &Arc<Mutex<LocalSendShared>>) {
+    let targets = local_ipv4().map(sweep_targets).unwrap_or_default();
+    if targets.is_empty() {
+        return;
+    }
+    {
+        let mut st = shared.lock().unwrap();
+        if st.last_sweep.is_some_and(|at| at.elapsed() < SWEEP_MIN_INTERVAL) {
+            return;
+        }
+        st.last_sweep = Some(Instant::now());
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..SWEEP_THREADS {
+            scope.spawn(|| {
+                while let Some(ip) = targets.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let addr = SocketAddr::new(IpAddr::V4(*ip), LOCALSEND_DEFAULT_PORT);
+                    if TcpStream::connect_timeout(&addr, SWEEP_CONNECT_TIMEOUT).is_ok() {
+                        probe_host(shared, addr.ip(), addr.port());
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Consulta directamente a los equipos callados: donde el multicast no llega no se anuncian, y
+/// desaparecerían de la lista al cumplirse [`PEER_TTL_SECS`].
+fn refresh_quiet_peers(shared: &Arc<Mutex<LocalSendShared>>) {
+    let quiet: Vec<(IpAddr, u16)> = {
+        let st = shared.lock().unwrap();
+        st.peers
+            .values()
+            .filter(|p| p.last_seen.elapsed() >= Duration::from_secs(PEER_QUIET_SECS))
+            .map(|p| (p.ip, p.port))
+            .take(MAX_CONCURRENT_MCAST_REPLIES)
+            .collect()
+    };
+    for (ip, port) in quiet {
+        let Some(slot) = SlotGuard::try_acquire(&ACTIVE_MCAST_REPLIES, MAX_CONCURRENT_MCAST_REPLIES)
+        else {
+            return;
+        };
+        let shared = Arc::clone(shared);
+        std::thread::spawn(move || {
+            let _guard = slot;
+            probe_host(&shared, ip, port);
+        });
+    }
+}
+
+/// Pregunta a un equipo si tiene LocalSend y lo añade a la lista. Si somos visibles nos
+/// presentamos (`/register`); con la recepción apagada solo se lee su ficha (`/info`).
+fn probe_host(shared: &Arc<Mutex<LocalSendShared>>, ip: IpAddr, port: u16) -> bool {
+    let visible = shared.lock().unwrap().effective_mode() != AirDropMode::Off;
+    let (method, path, body) = if visible {
+        let info = build_our_announcement(shared, false);
+        let Ok(body) = serde_json::to_vec(&info) else {
+            return false;
+        };
+        ("POST", "/api/localsend/v2/register", body)
+    } else {
+        ("GET", "/api/localsend/v2/info", Vec::new())
+    };
+    let auth = PeerAuth {
+        expected_fingerprint: None,
+        client_identity: PeerAuth::our_identity(shared),
+    };
+    for protocol in ["https", "http"] {
+        let Ok(mut stream) = connect_peer_stream(ip, port, protocol, &auth) else {
+            continue;
+        };
+        let cert_fp = match &stream {
+            LinkStream::Tls(tls) => tls.peer_certificate().as_ref().and_then(certificate_sha256),
+            LinkStream::Plain(_) => None,
+        };
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {ip}:{port}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        if stream.write_all(request.as_bytes()).is_err() || stream.write_all(&body).is_err() {
+            continue;
+        }
+        stream.flush().ok();
+        let Ok((200, answer)) = read_http_response(stream) else {
+            continue;
+        };
+        let Ok(info) = serde_json::from_slice::<InfoResponseDto>(&answer) else {
+            continue;
+        };
+        // Por HTTPS la huella es la del certificado, no la que diga la respuesta.
+        let authenticated = cert_fp.is_some();
+        let dto = AnnouncementDto {
+            alias: info.alias,
+            version: info.version,
+            device_model: info.device_model,
+            device_type: info.device_type,
+            fingerprint: cert_fp.unwrap_or(info.fingerprint),
+            port,
+            protocol: protocol.to_string(),
+            download: info.download,
+            announce: false,
+        };
+        handle_discovered_announcement(shared, dto, ip, authenticated);
+        return true;
+    }
+    false
 }
 
 fn build_our_announcement(shared: &Arc<Mutex<LocalSendShared>>, announce: bool) -> AnnouncementDto {
@@ -2578,6 +2734,7 @@ mod tests {
             mode: AirDropMode::Everyone,
             everyone_until: None,
             scan_active_until: None,
+            last_sweep: None,
             alias: "Receptor Malus".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "RECVFP1234567890".to_string(),
@@ -2606,6 +2763,7 @@ mod tests {
             mode: AirDropMode::Everyone,
             everyone_until: None,
             scan_active_until: None,
+            last_sweep: None,
             alias: "Emisor Malus".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "SENDFP0987654321".to_string(),
@@ -2672,6 +2830,7 @@ mod tests {
             mode: AirDropMode::Everyone,
             everyone_until: None,
             scan_active_until: None,
+            last_sweep: None,
             alias: "Receptor Malus".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "RECVFP1234567890".to_string(),
@@ -2701,6 +2860,7 @@ mod tests {
             mode: AirDropMode::Everyone,
             everyone_until: None,
             scan_active_until: None,
+            last_sweep: None,
             alias: "Emisor Malus".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "SENDFP0987654321".to_string(),
@@ -2772,6 +2932,7 @@ mod tests {
             mode: AirDropMode::Everyone,
             everyone_until: None,
             scan_active_until: None,
+            last_sweep: None,
             alias: "Receptor TLS".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: fp.clone(),
@@ -2800,6 +2961,7 @@ mod tests {
             mode: AirDropMode::Everyone,
             everyone_until: None,
             scan_active_until: None,
+            last_sweep: None,
             alias: "Emisor TLS".to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: "SENDTLSFP1234567890".to_string(),
@@ -2880,6 +3042,7 @@ mod tests {
             mode,
             everyone_until: None,
             scan_active_until: None,
+            last_sweep: None,
             alias: alias.to_string(),
             device_model: "Malus DE".to_string(),
             fingerprint: fingerprint.to_string(),
@@ -2945,6 +3108,52 @@ mod tests {
         assert_eq!(certificate_sha256(&cert).as_deref(), Some(id.fp.as_str()));
         assert!(fingerprints_match(&id.fp.to_lowercase(), &id.fp));
         assert!(!fingerprints_match("", ""));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn sweep_covers_only_private_networks() {
+        let targets = sweep_targets(Ipv4Addr::new(10, 247, 93, 87));
+        assert_eq!(targets.len(), 253);
+        assert!(targets.contains(&Ipv4Addr::new(10, 247, 93, 35)));
+        assert!(!targets.contains(&Ipv4Addr::new(10, 247, 93, 87)));
+        assert!(sweep_targets(Ipv4Addr::new(8, 8, 8, 8)).is_empty());
+        assert!(sweep_targets(Ipv4Addr::LOCALHOST).is_empty());
+    }
+
+    #[test]
+    fn probing_a_host_discovers_it_and_introduces_us_only_when_visible() {
+        let tmp = scratch("probe");
+        let mac_id = make_identity(&tmp.join("mac"));
+        let our_id = make_identity(&tmp.join("pc"));
+        let running = Arc::new(AtomicBool::new(true));
+        let mac = engine_state(AirDropMode::Everyone, "Mac", &mac_id.fp, 0, Some(&mac_id), &tmp, &[]);
+        let (port, handle) = spawn_receiver(&mac, &running);
+        let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let peer_id = format!("{}{}", LOCALSEND_PEER_PREFIX, mac_id.fp);
+
+        // Recepción apagada: vemos al otro equipo sin darnos a conocer.
+        let ours = engine_state(AirDropMode::Off, "PC", &our_id.fp, 4242, Some(&our_id), &tmp, &[]);
+        assert!(probe_host(&ours, localhost, port));
+        let found = ours.lock().unwrap().peers.get(&peer_id).cloned().expect("descubierto");
+        assert_eq!((found.alias.as_str(), found.port, found.protocol.as_str()), ("Mac", port, "https"));
+        assert!(mac.lock().unwrap().peers.is_empty());
+
+        // Visible: el otro equipo también nos apunta.
+        ours.lock().unwrap().mode = AirDropMode::Everyone;
+        assert!(probe_host(&ours, localhost, port));
+        let seen = mac.lock().unwrap().peers.values().next().cloned().expect("presentado");
+        assert_eq!((seen.alias.as_str(), seen.port), ("PC", 4242));
+        assert_eq!(seen.fingerprint, our_id.fp);
+
+        // Un equipo con la recepción apagada no aparece.
+        mac.lock().unwrap().mode = AirDropMode::Off;
+        ours.lock().unwrap().peers.clear();
+        assert!(!probe_host(&ours, localhost, port));
+        assert!(ours.lock().unwrap().peers.is_empty());
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle.join();
         let _ = fs::remove_dir_all(&tmp);
     }
 

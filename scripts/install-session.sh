@@ -392,6 +392,24 @@ if [ ! -f "/usr/libexec/xdg-desktop-portal-gtk" ] && [ ! -f "/usr/lib/xdg-deskto
     fi
 fi
 
+# Malus Link (LocalSend): openssl crea su certificado; sin él las transferencias van sin cifrar y
+# los móviles, que cifran por defecto, pueden no conectar.
+if ! command -v openssl >/dev/null 2>&1; then
+    echo "📡 Instalando openssl para Malus Link..."
+    if command -v dnf >/dev/null 2>&1; then
+        dnf install -y openssl
+    elif command -v apt-get >/dev/null 2>&1; then
+        apt-get update && apt-get install -y openssl
+    elif command -v pacman >/dev/null 2>&1; then
+        pacman -S --noconfirm --needed openssl
+    fi || echo "   ⚠ No se pudo instalar openssl; Malus Link funcionará sin cifrar"
+fi
+if LINK_FIREWALL="$(sh "$SCRIPT_DIR/malus-de-link-firewall.sh")"; then
+    echo "   ✔ Malus Link: puerto 53317 TCP/UDP ($LINK_FIREWALL)"
+else
+    echo "   ⚠ No se pudo abrir el puerto 53317; otros equipos no podrán enviarte archivos"
+fi
+
 # Servicio PAM propio para la pantalla de bloqueo y las contraseñas de Malus (ADR 0024, B4).
 # Hereda la pila de la distribución; el administrador puede editarlo (huella, faillock) sin
 # tocar `login`. No se sobrescribe si ya existe.
