@@ -732,7 +732,7 @@ pub fn scaled_liquid_glass_alpha(base_alpha: f64, scale: f64, min_a: f64, max_a:
     (base_alpha * scale).clamp(min_a, max_a)
 }
 
-/// Alfa del tinte `@window_bg_color` de las barras laterales. Es ligero porque el compositor ya acota
+/// Alfa del tinte de las barras laterales, Quick Look y los avisos. Es ligero porque el compositor ya acota
 /// el brillo de lo que hay detrás (`WindowGlass`); con la opacidad al máximo queda casi liso, y con
 /// «Reducir transparencia», opaco.
 pub fn sidebar_glass_alpha(scale: f64) -> f64 {

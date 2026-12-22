@@ -883,13 +883,9 @@ pub fn show_capture_preview_flow(
             malus_de_common::config::load_accent_color_index(),
         ));
 
-        let reduce_transparency = malus_de_common::config::load_reduce_transparency();
-        let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-        let ql_alpha = if reduce_transparency {
-            0.97
-        } else {
-            malus_de_common::config::scaled_liquid_glass_alpha(0.72, glass_scale, 0.16, 0.94)
-        };
+        let ql_alpha = malus_de_common::config::sidebar_glass_alpha(
+            malus_de_common::config::current_liquid_glass_scale(),
+        );
         let outer_r = malus_de_common::config::DisplaysConfig::load()
             .window_corner_radius
             .clamp(0.0, 48.0);

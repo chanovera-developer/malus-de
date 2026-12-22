@@ -1966,7 +1966,7 @@ impl GaussianBlur {
         }
     }
 
-    /// Dibuja el cristal de una barra lateral o de la Terminal sobre el fondo recién capturado con
+    /// Dibuja el cristal de una ventana (su barra lateral o entera) sobre el fondo recién capturado con
     /// `capture_background_region`. `projection` es la del destino, que puede no ser la pantalla. Sin
     /// los shaders, desenfoca como antes y le mezcla el mismo papel.
     pub fn render_window_glass(
@@ -2163,6 +2163,7 @@ impl GaussianBlur {
         should_round: bool,
         tone: Option<crate::cc_glass::WindowTone>,
     ) {
+        let Some(tone) = tone else { return };
         let blur_rect = |rect| {
             crate::backend::translucent_window_blur_rect(
                 rect,
@@ -2180,29 +2181,16 @@ impl GaussianBlur {
         } else {
             0.0
         };
+        let glass = crate::cc_glass::WindowGlass {
+            src: src_blur_rect,
+            dst: dst_blur_rect,
+            radius: corner_radius,
+            scale: scale as f32,
+            tone,
+            alpha: 1.0,
+        };
         let offscreen_proj = *frame.projection();
-        let _ = frame.with_context(|gl| {
-            if let Some(tone) = tone {
-                let glass = crate::cc_glass::WindowGlass {
-                    src: src_blur_rect,
-                    dst: dst_blur_rect,
-                    radius: corner_radius,
-                    scale: scale as f32,
-                    tone,
-                    alpha: 1.0,
-                };
-                self.render_window_glass(gl, &offscreen_proj, screen_size, &glass);
-                return;
-            }
-            self.render_captured_blur_to_offscreen(
-                gl,
-                &offscreen_proj,
-                screen_size,
-                src_blur_rect,
-                dst_blur_rect,
-                corner_radius,
-            );
-        });
+        let _ = frame.with_context(|gl| self.render_window_glass(gl, &offscreen_proj, screen_size, &glass));
     }
 
     #[allow(clippy::too_many_arguments)]

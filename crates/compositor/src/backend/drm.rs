@@ -4687,15 +4687,7 @@ pub fn run_drm() -> Result<()> {
                                 (win_screen_rect, None)
                             };
 
-                            let window_tone = super::window_glass_tone(
-                                win_screen_rect,
-                                is_translucent,
-                                is_branches,
-                                is_full_translucent,
-                                win_flags.is_terminal,
-                                is_dark_theme,
-                                scale,
-                            );
+                            let window_tone = super::window_glass_tone(is_translucent, win_flags.is_terminal, is_dark_theme);
                             window_render_data.push((
                                 root_id,
                                 win_surfaces,
@@ -5934,15 +5926,7 @@ pub fn run_drm() -> Result<()> {
                         });
                         let paper = flags
                             .and_then(|f| {
-                                super::window_glass_tone(
-                                    orig_rect.to_f64().to_physical(scale).to_i32_round(),
-                                    f.is_translucent,
-                                    f.is_branches,
-                                    f.is_full_translucent,
-                                    f.is_terminal,
-                                    is_dark_theme,
-                                    scale,
-                                )
+                                super::window_glass_tone(f.is_translucent, f.is_terminal, is_dark_theme)
                             })
                             .map(|tone| {
                                 let [r, g, b, a] = tone.paper();
@@ -6831,8 +6815,7 @@ pub fn run_drm() -> Result<()> {
                                     let win_is_damaged =
                                         damage.iter().any(|d| d.overlaps(*win_rect));
 
-                                    // 2.1.5. CRISTAL DE LAS BARRAS LATERALES Y LA TERMINAL; en Quick Look y los
-                                    // diálogos compactos, desenfoque Dual Kawase
+                                    // 2.1.5. CRISTAL DE LAS VENTANAS TRANSLÚCIDAS (barra lateral o ventana entera)
                                     let blur_rect = super::translucent_window_blur_rect(
                                         *win_rect,
                                         *is_branches,
@@ -6843,7 +6826,9 @@ pub fn run_drm() -> Result<()> {
                                     );
                                     let blur_is_damaged = window_needs_shadow_blur[idx]
                                         || damage.iter().any(|d| d.overlaps(blur_rect));
-                                    if *is_translucent && !is_body_occluded && blur_is_damaged {
+                                    if let Some(tone) =
+                                        window_tone.filter(|_| !is_body_occluded && blur_is_damaged)
+                                    {
                                         if let Some(mut blur) =
                                             blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                         {
@@ -6852,14 +6837,14 @@ pub fn run_drm() -> Result<()> {
                                             } else {
                                                 0.0
                                             };
-                                            let glass = window_tone.map(|tone| crate::cc_glass::WindowGlass {
+                                            let glass = crate::cc_glass::WindowGlass {
                                                 src: blur_rect,
                                                 dst: blur_rect,
                                                 radius: corner_radius,
                                                 scale: scale as f32,
                                                 tone,
                                                 alpha: zoom_alpha,
-                                            });
+                                            };
                                             let screen_size = out_surface.size;
                                             let _ = frame.with_context(|gl| {
                                                 // Si hay ventanas dibujadas debajo de esta ventana translúcida (idx > 0),
@@ -6873,26 +6858,7 @@ pub fn run_drm() -> Result<()> {
                                                         blur_rect,
                                                     );
                                                 }
-                                                if let Some(glass) = &glass {
-                                                    blur.render_window_glass(gl, &projection, screen_size, glass);
-                                                } else if zoom_fx.is_some() {
-                                                    blur.render_captured_blur_alpha(
-                                                        gl,
-                                                        &projection,
-                                                        screen_size,
-                                                        blur_rect,
-                                                        corner_radius,
-                                                        zoom_alpha,
-                                                    );
-                                                } else {
-                                                    blur.render_captured_blur(
-                                                        gl,
-                                                        &projection,
-                                                        screen_size,
-                                                        blur_rect,
-                                                        corner_radius,
-                                                    );
-                                                }
+                                                blur.render_window_glass(gl, &projection, screen_size, &glass);
                                             });
                                         }
                                     }
@@ -6924,7 +6890,7 @@ pub fn run_drm() -> Result<()> {
                                             corner_radius,
                                             idx > 0,
                                             *is_translucent,
-                                            super::glass_sidebar_width(*window_tone, scale),
+                                            super::glass_sidebar_width(*win_rect, *is_translucent, *is_branches, *is_full_translucent, scale),
                                             is_dark_theme,
                                             );
                                     }

@@ -1394,30 +1394,29 @@ pub fn is_quicklook_window(window: &smithay::desktop::Window) -> bool {
     false
 }
 
-/// Identifica si una ventana corresponde a una tarjeta/ventana translúcida completa (Quick Look o Malus Terminal).
-pub fn is_full_translucent_window(window: &smithay::desktop::Window) -> bool {
-    let check = |app_id: &Option<String>| -> bool {
-        app_id
-            .as_deref()
-            .map(str::to_lowercase)
-            .is_some_and(|lower| {
-                is_quicklook_identifier(&lower) || is_malus_terminal_identifier(&lower)
-            })
-    };
+/// Aviso de confirmación de `malus-de-dialogs`, que lo abre cualquier app. Se reconoce por su título
+/// (`dialogs.system_action_title`), ya en minúsculas.
+fn is_confirmation_title(lower: &str) -> bool {
+    lower == "confirmación de acción del sistema" || lower == "system action confirmation"
+}
 
-    if let Some(surface) = window.wl_surface() {
-        let (app_id, _) = toplevel_info(&surface);
-        if check(&app_id) {
-            return true;
-        }
-    }
-    if let Some(toplevel) = window.toplevel() {
-        let (app_id, _) = toplevel_info(toplevel.wl_surface());
-        if check(&app_id) {
-            return true;
-        }
-    }
-    false
+/// Ventanas de cristal enteras, sin barra lateral: Quick Look, la Terminal, los avisos de confirmación
+/// y los de apagar, reiniciar o cerrar sesión.
+fn is_full_glass(app_id: Option<&str>, title: Option<&str>) -> bool {
+    app_id.map(str::to_lowercase).is_some_and(|lower| {
+        is_quicklook_identifier(&lower) || is_malus_terminal_identifier(&lower)
+    }) || title.is_some_and(|t| is_confirmation_title(&t.trim().to_lowercase()))
+        || is_power_or_session_modal(app_id, title)
+}
+
+/// Identifica si una ventana es de cristal entera, sin barra lateral.
+pub fn is_full_translucent_window(window: &smithay::desktop::Window) -> bool {
+    let check = |surface: &WlSurface| {
+        let (app_id, title) = toplevel_info(surface);
+        is_full_glass(app_id.as_deref(), title.as_deref())
+    };
+    window.wl_surface().is_some_and(|s| check(&s))
+        || window.toplevel().is_some_and(|t| check(t.wl_surface()))
 }
 
 /// Identifica si una ventana es de Malus Terminal.
@@ -1481,8 +1480,6 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
                 || lower.contains("malus.branches")
                 || lower.contains("malus-de-branches")
                 || lower.contains("malus_de_branches")
-                || is_quicklook_identifier(&lower)
-                || is_malus_terminal_identifier(&lower)
             {
                 return true;
             }
@@ -1491,17 +1488,12 @@ pub fn is_translucent_window(window: &smithay::desktop::Window) -> bool {
             let lower = title.trim().to_lowercase();
             if lower == "ajustes del sistema"
                 || lower == "system settings"
-                || lower == "confirmación de acción del sistema"
-                || lower == "system action confirmation"
                 || lower == "branches"
             {
                 return true;
             }
         }
-        if is_power_or_session_modal(app_id.as_deref(), title.as_deref()) {
-            return true;
-        }
-        false
+        is_full_glass(app_id.as_deref(), title.as_deref())
     };
 
     if let Some(surface) = window.wl_surface() {
@@ -1551,7 +1543,7 @@ impl WindowRenderFlags {
             .is_some_and(is_browser_identifier);
 
         let is_terminal = id_lower.as_deref().is_some_and(is_malus_terminal_identifier);
-        let is_full_translucent = is_terminal || id_lower.as_deref().is_some_and(is_quicklook_identifier);
+        let is_full_translucent = is_full_glass(app_id.as_deref(), title.as_deref());
 
         let is_branches = !is_full_translucent
             && (id_lower.as_deref().is_some_and(|lower| {
@@ -1571,12 +1563,8 @@ impl WindowRenderFlags {
                     || lower.contains("malus.passwords")
             })
             || title_lower.as_deref().is_some_and(|lower| {
-                lower == "ajustes del sistema"
-                    || lower == "system settings"
-                    || lower == "confirmación de acción del sistema"
-                    || lower == "system action confirmation"
-            })
-            || is_power_or_session_modal(app_id.as_deref(), title.as_deref());
+                lower == "ajustes del sistema" || lower == "system settings"
+            });
 
         let popup_effects_enabled = !is_browser
             && app_id.as_deref().map_or(true, |id| {
@@ -13280,6 +13268,19 @@ mod tests {
         ));
         assert!(!parse_reduced_motion("[org/gnome/desktop/interface]\nreduced-motion='reduce'\n"));
         assert!(!parse_reduced_motion(""));
+    }
+
+    #[test]
+    fn quick_look_the_terminal_and_the_alerts_are_glass_all_over() {
+        use super::is_full_glass;
+        assert!(is_full_glass(Some("dev.malus.Branches.QuickLook"), None));
+        assert!(is_full_glass(Some("dev.malus.Terminal"), Some("bash")));
+        assert!(is_full_glass(Some("dev.malus.Branches"), Some("Confirmación de acción del sistema")));
+        assert!(is_full_glass(Some("dev.malus.Passwords"), Some("System Action Confirmation")));
+        assert!(is_full_glass(Some("org.malus_de.topbar"), Some("Apagar")));
+        assert!(!is_full_glass(Some("dev.malus.Branches"), Some("Documentos")));
+        assert!(!is_full_glass(Some("dev.malus.Settings"), Some("Ajustes del sistema")));
+        assert!(!is_full_glass(None, None));
     }
 
     #[test]

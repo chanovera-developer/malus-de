@@ -566,13 +566,9 @@ pub fn capture_closing_window_texture(
                     effective_phys_r,
                     should_round,
                     crate::backend::window_glass_tone(
-                        blur_screen_rect,
                         pending.is_translucent,
-                        pending.is_branches,
-                        pending.is_full_translucent,
                         pending.is_terminal,
                         malus_de_common::config::is_dark_mode_active(),
-                        scale,
                     ),
                 );
             }

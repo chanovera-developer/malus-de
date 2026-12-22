@@ -1566,13 +1566,9 @@ pub fn run_winit() -> Result<()> {
                             };
 
                             let window_tone = super::window_glass_tone(
-                                win_screen_rect,
                                 is_translucent,
-                                is_branches,
-                                is_full_translucent,
                                 crate::state::is_terminal_window(&window),
                                 is_dark_theme,
-                                1.0,
                             );
                             window_render_data.push((
                                 root_id,
@@ -2077,9 +2073,8 @@ pub fn run_winit() -> Result<()> {
                                 }
                             }
 
-                            // 2.1.5. CRISTAL DE LAS BARRAS LATERALES Y LA TERMINAL; en Quick Look y los
-                            // diálogos compactos, desenfoque Dual Kawase
-                            if *is_translucent && !is_body_occluded {
+                            // 2.1.5. CRISTAL DE LAS VENTANAS TRANSLÚCIDAS (barra lateral o ventana entera)
+                            if let Some(tone) = window_tone.filter(|_| !is_body_occluded) {
                         if let Some(ref mut blur) = blur_pipeline {
                                     let corner_radius = if *should_round {
                                         win_phys_r.unwrap_or(0) as f32
@@ -2094,35 +2089,23 @@ pub fn run_winit() -> Result<()> {
                                         win_phys_r,
                                         1.0,
                                     );
-                                    let glass = window_tone.map(|tone| crate::cc_glass::WindowGlass {
+                                    let glass = crate::cc_glass::WindowGlass {
                                         src: blur_rect,
                                         dst: blur_rect,
                                         radius: corner_radius,
                                         scale: 1.0 as f32,
                                         tone,
                                         alpha: 1.0,
-                                    });
+                                    };
                                     let screen_size = size;
                                     let _ = frame.with_context(|gl| {
-                                        if idx > 0 || glass.is_some() {
-                                            blur.capture_background_region(
-                                                gl,
-                                                &projection,
-                                                screen_size,
-                                                blur_rect,
-                                            );
-                                        }
-                                        if let Some(glass) = &glass {
-                                            blur.render_window_glass(gl, &projection, screen_size, glass);
-                                            return;
-                                        }
-                                        blur.render_blur(
+                                        blur.capture_background_region(
                                             gl,
                                             &projection,
                                             screen_size,
                                             blur_rect,
-                                            corner_radius,
                                         );
+                                        blur.render_window_glass(gl, &projection, screen_size, &glass);
                                     });
                                 }
                             }
@@ -2147,7 +2130,7 @@ pub fn run_winit() -> Result<()> {
                                     corner_radius,
                                     idx > 0,
                                     *is_translucent,
-                                    super::glass_sidebar_width(*window_tone, 1.0),
+                                    super::glass_sidebar_width(*win_rect, *is_translucent, *is_branches, *is_full_translucent, 1.0),
                                     is_dark_theme,
                                     );
                             }

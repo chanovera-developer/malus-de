@@ -643,13 +643,6 @@ pub(crate) fn apply_branches_liquid_glass_opacity(opacity: f64) {
     } else {
         pop_light_a
     };
-    let ql_dark_a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.16, 0.94);
-    let ql_light_a = malus_de_common::config::scaled_liquid_glass_alpha(0.68, scale, 0.16, 0.94);
-    let ql_a = if malus_de_common::config::is_dark_mode_active() {
-        ql_dark_a
-    } else {
-        ql_light_a
-    };
     let side_tint = malus_de_common::config::sidebar_tint_background_image_css(
         malus_de_common::config::load_tint_windows_with_wallpaper(),
     );
@@ -688,7 +681,7 @@ pub(crate) fn apply_branches_liquid_glass_opacity(opacity: f64) {
              background-image: {subsec_tint}; \
          }} \
          window.branches-quicklook-window .branches-quicklook-container {{ \
-             background-color: alpha(@window_bg_color, {ql_a:.3}); \
+             background-color: alpha(@window_bg_color, {side_a:.3}); \
          }} \
          window.branches-window popover > contents, \
          window.branches-window popover.menu > contents, \

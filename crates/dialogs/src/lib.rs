@@ -327,22 +327,21 @@ fn refresh_dialog_liquid_glass_opacity() {
     });
     let opacity = malus_de_common::config::load_liquid_glass_opacity();
     let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
-    let card_a = malus_de_common::config::scaled_liquid_glass_alpha(0.82, scale, 0.16, 0.96);
+    // Ligero: el compositor pone el cristal y ya acota el brillo de lo que hay detrás.
+    let a = malus_de_common::config::sidebar_glass_alpha(scale);
     let power_bg = if dark {
-        let a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.26, 0.94);
         format!(
             "background-color: rgba(38, 40, 44, {a:.3}); \
              background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02));"
         )
     } else {
-        let a = malus_de_common::config::scaled_liquid_glass_alpha(0.68, scale, 0.22, 0.94);
         format!(
             "background-color: rgba(246, 246, 248, {a:.3}); \
              background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06));"
         )
     };
     let css = format!(
-        ".malus-confirmation-card {{ background-color: alpha(@window_bg_color, {card_a:.3}); }}\n\
+        ".malus-confirmation-card {{ background-color: alpha(@window_bg_color, {a:.3}); }}\n\
          .malus-power-card {{ {power_bg} }}"
     );
     DIALOG_GLASS_PROVIDER.with(|cell| {

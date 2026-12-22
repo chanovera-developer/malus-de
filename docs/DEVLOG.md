@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Quick Look y avisos: cristal nuevo
+
+Eran las últimas ventanas con el desenfoque antiguo: Quick Look (el de Branches y el de la captura), los avisos de confirmación y los de apagar, reiniciar o cerrar sesión.
+
+### Cambios Clave
+- **Un solo cristal para las ventanas ([`window_glass_tone`](../crates/compositor/src/backend/mod.rs)):** toda ventana translúcida lleva `WindowGlass`, el de las barras laterales. Desaparece el camino del desenfoque antiguo para ventanas en DRM, winit, el selector de apps y las miniaturas.
+- **Avisos enteros ([`is_full_glass`](../crates/compositor/src/state.rs)):** un aviso de más de 480 px, o abierto desde Branches, se trataba como una ventana con barra lateral y solo se desenfocaba su franja izquierda.
+- **Relleno más ligero:** las ventanas usan `sidebar_glass_alpha`, porque el compositor ya pone parte de la opacidad.
+- **Borde de los avisos:** se quita el rectangular que pintaba la ventana, que se cortaba en las esquinas.
+- **Texto de los botones destructivos:** en Branches salía oscuro sobre el rojo en modo claro; su hoja de estilo pisaba el blanco.
+- **Fuera:** los demás diálogos y hojas son opacos a propósito, como en macOS. El Quick Look integrado en la ventana de Branches, que es un respaldo, se desenfoca él mismo.
+- **Ojo al actualizar:** compositor y apps van juntos. Con un compositor anterior, estas ventanas se verían más transparentes.
+
+### Verificación
+- Las ventanas reales, dibujadas en un servidor GTK aparte y compuestas sobre el cristal en la GPU, sin pantalla, en claro y en oscuro y sobre fondo blanco, negro y mixto: sin errores GL y menos de 0,5 ms.
+- Pendiente: verlo en la sesión real, con la animación de apertura.
+
+---
+
 ## [2026-12-22] — Globos sueltos: cristal nuevo
 
 Quedaban cuatro sin el cristal de los menús: «Compartir» en la vista previa de la captura, la ayuda de Pantalla bloqueada en Ajustes, el menú del texto en imágenes (Live Text) y la hoja «Personalizar barra de herramientas» de Branches.

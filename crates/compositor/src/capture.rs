@@ -394,15 +394,7 @@ fn capture_window_offscreen(
     };
     // Solo las capturas para el Genie llevan cristal; las aisladas no reciben pipeline de blur.
     let has_glass = is_translucent && blur_pipeline.is_some();
-    let tone = crate::backend::window_glass_tone(
-        offscreen_rect,
-        is_translucent,
-        flags.is_branches,
-        flags.is_full_translucent,
-        flags.is_terminal,
-        is_dark_theme,
-        scale,
-    );
+    let tone = crate::backend::window_glass_tone(is_translucent, flags.is_terminal, is_dark_theme);
     let glass = has_glass.then(|| crate::magic_lamp::GenieGlass {
         rect: crate::backend::translucent_window_blur_rect(
             offscreen_rect,

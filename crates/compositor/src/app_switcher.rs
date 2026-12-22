@@ -764,15 +764,7 @@ pub fn prepare_deck_cards(
 
                 if let Some(surf) = win.wl_surface() {
                     let flags = crate::state::WindowRenderFlags::from_window(win, surf.as_ref());
-                    tone = crate::backend::window_glass_tone(
-                        win_geo.to_f64().to_physical(scale).to_i32_round(),
-                        flags.is_translucent,
-                        flags.is_branches,
-                        flags.is_full_translucent,
-                        flags.is_terminal,
-                        is_dark,
-                        scale,
-                    );
+                    tone = crate::backend::window_glass_tone(flags.is_translucent, flags.is_terminal, is_dark);
                 }
                 if crate::state::is_translucent_window(win) {
                     blur_rect_phys = Some(if crate::state::is_branches_window(win) {
@@ -918,28 +910,17 @@ pub fn render_deck_frame(
             }
         } else {
             if let Some(ref mut b) = blur {
-                if let Some(blur_rect) = card.blur_rect_phys {
+                if let (Some(blur_rect), Some(tone)) = (card.blur_rect_phys, card.tone) {
+                    let glass = crate::cc_glass::WindowGlass {
+                        src: blur_rect,
+                        dst: blur_rect,
+                        radius: card.card_radius_phys as f32,
+                        scale: scale as f32,
+                        tone,
+                        alpha: card.card_alpha,
+                    };
                     let _ = frame.with_context(|gl| {
-                        if let Some(tone) = card.tone {
-                            let glass = crate::cc_glass::WindowGlass {
-                                src: blur_rect,
-                                dst: blur_rect,
-                                radius: card.card_radius_phys as f32,
-                                scale: scale as f32,
-                                tone,
-                                alpha: card.card_alpha,
-                            };
-                            b.render_window_glass(gl, projection, screen_size, &glass);
-                            return;
-                        }
-                        b.render_captured_blur_alpha(
-                            gl,
-                            projection,
-                            screen_size,
-                            blur_rect,
-                            card.card_radius_phys as f32,
-                            card.card_alpha,
-                        );
+                        b.render_window_glass(gl, projection, screen_size, &glass);
                     });
                 }
             }

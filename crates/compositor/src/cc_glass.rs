@@ -25,8 +25,8 @@
 //! corto que deja intuir lo que hay detrás y otro largo que reparte su color, y se aclaran mucho
 //! (error medio sobre una tercera grabación: 1,8/255). El pico forma parte del cristal.
 //!
-//! Las **barras laterales y la Terminal** ([`WindowGlass`]) son diseño propio: macOS no tiene ya barras
-//! translúcidas de las que medir. Parten de los menús, con esmerilados más largos (son superficies
+//! Las **ventanas** ([`WindowGlass`]: barras laterales, Terminal, Quick Look y avisos) son diseño
+//! propio: macOS no tiene ya barras translúcidas de las que medir. Parten de los menús, con esmerilados más largos (son superficies
 //! grandes y fijas, con texto encima) y sin sombra ni filo, que ya pone la ventana. El tinte es de la
 //! app: aquí solo se acota el brillo del fondo para que su texto se lea siempre.
 
@@ -573,9 +573,9 @@ pub enum Glass {
 /// Hacia dónde se acota el fondo de una ventana de cristal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowTone {
-    /// Barra lateral en modo claro: levanta las sombras, para el texto oscuro.
+    /// Modo claro: levanta las sombras, para el texto oscuro.
     Light,
-    /// Barra lateral en modo oscuro: baja las luces, para el texto claro.
+    /// Modo oscuro: baja las luces, para el texto claro.
     Dark,
     /// Terminal: su paleta no depende del modo del sistema, así que se acota por los dos lados.
     Neutral,
@@ -592,7 +592,7 @@ impl WindowTone {
     }
 }
 
-/// Cristal de una barra lateral o de la Terminal, en píxeles físicos.
+/// Cristal de una ventana, entera o solo su barra lateral, en píxeles físicos.
 #[derive(Debug, Clone, Copy)]
 pub struct WindowGlass {
     /// Lo que hay detrás, en la pantalla capturada.

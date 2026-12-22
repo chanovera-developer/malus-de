@@ -4,9 +4,10 @@ window.malus-confirmation-window {
 
 .malus-confirmation-card {
     background-color: alpha(@window_bg_color, 0.82);
-    border: 1px solid alpha(@window_fg_color, 0.18);
+    /* El filo, la sombra y las esquinas los pone el compositor. */
+    border: none;
     border-radius: 0;
-    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.58), 0 4px 12px rgba(0, 0, 0, 0.36);
+    box-shadow: none;
     padding: 24px;
     min-width: 420px;
     max-width: 560px;
@@ -122,6 +123,11 @@ window.malus-crash-window.background {
     background-color: @window_bg_color;
     background-image: none;
     box-shadow: none;
+}
+
+/* La ventana es opaca: su borde lo pinta ella. */
+.malus-confirmation-card.malus-crash-card {
+    border: 1px solid alpha(@window_fg_color, 0.18);
 }
 
 .malus-crash-expander > title {

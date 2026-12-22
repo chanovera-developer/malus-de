@@ -461,9 +461,9 @@ pub enum BackgroundBlurCapturePlan {
 }
 
 /// Calcula el rectángulo de desenfoque de una ventana translúcida:
-/// - Tarjetas translúcidas completas (p. ej. Quick Look) desenfocan toda la ventana.
+/// - Las de cristal enteras (Quick Look, la Terminal, los avisos) desenfocan toda la ventana.
 /// - Branches y Ajustes del Sistema (> 480 px) desenfocan su barra lateral de 212 px.
-/// - Diálogos translúcidos compactos (p. ej. Apagar / Reiniciar / Cerrar sesión) desenfocan toda la tarjeta.
+/// - Las demás ventanas translúcidas compactas desenfocan toda la tarjeta.
 pub fn translucent_window_blur_rect(
     win_rect: Rectangle<i32, Physical>,
     is_branches: bool,
@@ -490,34 +490,33 @@ pub fn translucent_window_blur_rect(
     }
 }
 
-/// Tono del cristal de una ventana, o `None` si lleva el desenfoque de siempre: las ventanas opacas,
-/// Quick Look y los diálogos compactos. Lo llevan la Terminal y las barras laterales.
+/// Tono del cristal de una ventana, o `None` si es opaca. La paleta de la Terminal no depende del modo.
 pub fn window_glass_tone(
-    win_rect: Rectangle<i32, Physical>,
     is_translucent: bool,
-    is_branches: bool,
-    is_full_translucent: bool,
     is_terminal: bool,
     dark: bool,
-    scale: f64,
 ) -> Option<crate::cc_glass::WindowTone> {
     use crate::cc_glass::WindowTone;
     if is_terminal {
         return Some(WindowTone::Neutral);
     }
-    let compact = win_rect.size.w <= (480.0 * scale.max(1.0)).round() as i32;
-    if !is_translucent || is_full_translucent || (compact && !is_branches) {
-        return None;
-    }
-    Some(if dark { WindowTone::Dark } else { WindowTone::Light })
+    is_translucent.then_some(if dark { WindowTone::Dark } else { WindowTone::Light })
 }
 
-/// Ancho (px físicos) de la barra lateral de una ventana de cristal; `0` si no tiene.
-pub(super) fn glass_sidebar_width(tone: Option<crate::cc_glass::WindowTone>, scale: f64) -> i32 {
-    match tone {
-        None | Some(crate::cc_glass::WindowTone::Neutral) => 0,
-        Some(_) => (malus_de_common::config::GLASS_SIDEBAR_WIDTH as f64 * scale).round() as i32,
+/// Ancho (px físicos) de la barra lateral de una ventana de cristal; `0` si no tiene: las opacas y las
+/// que son de cristal enteras.
+pub(super) fn glass_sidebar_width(
+    win_rect: Rectangle<i32, Physical>,
+    is_translucent: bool,
+    is_branches: bool,
+    is_full_translucent: bool,
+    scale: f64,
+) -> i32 {
+    if !is_translucent {
+        return 0;
     }
+    translucent_window_highlight_clip(win_rect, is_branches, is_full_translucent, scale)
+        .map_or(0, |sidebar| sidebar.size.w)
 }
 
 /// Recorte del reflejo de cristal de una ventana translúcida. Solo la parte esmerilada lleva
@@ -844,20 +843,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_sidebars_and_the_terminal_get_the_window_glass() {
+    fn every_translucent_window_gets_the_window_glass() {
         use crate::cc_glass::WindowTone;
-        let rect = |w: i32| Rectangle::new((0, 0).into(), Size::from((w, 900)));
-        let tone = |w, translucent, branches, full, terminal, dark| {
-            super::window_glass_tone(rect(w), translucent, branches, full, terminal, dark, 1.5)
+        assert_eq!(super::window_glass_tone(true, false, false), Some(WindowTone::Light));
+        assert_eq!(super::window_glass_tone(true, false, true), Some(WindowTone::Dark));
+        assert_eq!(super::window_glass_tone(true, true, true), Some(WindowTone::Neutral), "Terminal");
+        assert_eq!(super::window_glass_tone(false, false, false), None, "ventana opaca");
+
+        let sidebar = |w: i32, translucent, branches, full| {
+            let rect = Rectangle::new((0, 0).into(), Size::from((w, 900)));
+            super::glass_sidebar_width(rect, translucent, branches, full, 1.5)
         };
-        assert_eq!(tone(1500, true, false, false, false, false), Some(WindowTone::Light), "Ajustes");
-        assert_eq!(tone(1500, true, true, false, false, true), Some(WindowTone::Dark), "Branches");
-        assert_eq!(tone(600, true, false, true, true, false), Some(WindowTone::Neutral), "Terminal");
-        assert_eq!(tone(1500, true, false, true, false, false), None, "Quick Look");
-        assert_eq!(tone(600, true, false, false, false, false), None, "diálogo compacto");
-        assert_eq!(tone(1500, false, false, false, false, false), None, "ventana opaca");
-        assert_eq!(super::glass_sidebar_width(Some(WindowTone::Light), 1.5), 318);
-        assert_eq!(super::glass_sidebar_width(Some(WindowTone::Neutral), 1.5), 0);
+        assert_eq!(sidebar(1500, true, false, false), 318, "Ajustes");
+        assert_eq!(sidebar(700, true, true, false), 318, "Branches estrecha");
+        assert_eq!(sidebar(1500, true, false, true), 0, "Quick Look o la Terminal");
+        assert_eq!(sidebar(600, true, false, false), 0, "diálogo compacto");
+        assert_eq!(sidebar(1500, false, false, false), 0, "ventana opaca");
     }
 
     #[test]
