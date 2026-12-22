@@ -455,7 +455,6 @@ pub fn build_item_preview(kind: ToolbarItemKind, compact: bool) -> gtk4::Widget 
             img.set_pixel_size(icon_px);
             let chev = Image::from_icon_name("pan-down-symbolic");
             chev.set_pixel_size(10);
-            chev.set_opacity(0.75);
             pill.append(&img);
             pill.append(&chev);
             pill.upcast()

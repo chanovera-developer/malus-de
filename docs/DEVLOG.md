@@ -24,6 +24,27 @@ En una Fedora recién instalada, LocalSend no recibía nada: el cortafuegos cerr
 
 ---
 
+## [2026-12-22] — Barras de herramientas: botones de cristal como los de Finder
+
+Las cápsulas de botones eran un relleno casi blanco con un trazo gris y se perdían sobre fondo claro. Ahora copian las del Finder de macOS Tahoe, con colores, líneas y tiempos medidos fotograma a fotograma en un vídeo, y conservan el squircle con el radio enlazado al de la ventana ([`toolbar_pill_radius`](../crates/ui/src/glass.rs)).
+
+### Cambios Clave
+- **Cristal por píxel ([`toolbar_glass.rs`](../crates/common/src/toolbar_glass.rs)):** las apps dibujan sin GPU, así que el esmerilado y la lente del borde se calculan en la CPU. En claro, el cuerpo va de gris muy suave arriba a casi blanco abajo, con una línea fina más marcada en los lados; en oscuro, un filo de luz arriba y otro abajo. La forma se guarda y solo se repite el trabajo si cambia lo que hay detrás.
+- **Qué se ve a través ([`FrostedHeaderOverlay::plug_glass`](../crates/common/src/frosted_header.rs)):** el contenido que pasa por debajo, sin el desenfoque ni el velo de la barra. En las barras laterales de cristal, un velo translúcido.
+- **Al pulsar ([`PillMotion`](../crates/ui/src/glass.rs)):** la cápsula entera crece 3 × 2 puntos y se ilumina en unos 80 ms. Al soltar vuelve a su tamaño enseguida y la luz se apaga en unos 400 ms. En oscuro la luz sale del botón pulsado. Un clic muy corto también se ve.
+- **Resaltado:** al pasar el puntero aparece al instante; el del botón elegido o con su menú abierto se funde. Si la cápsula tiene un solo botón, la cubre entera.
+- **Ventana en segundo plano:** cápsulas lisas (gris 237 en claro, 53 en oscuro), sin brillo, sombra ni resaltado del puntero, y con los iconos atenuados.
+- **Iconos:** negros o blancos puros. Los desactivados ya no se atenúan dos veces (libadwaita añadía otro 50 %).
+- **Alcance:** todo lo que usa `GlassPill`: Branches y su selector de archivos, Ajustes, Portapapeles y Contraseñas. Con las animaciones de GTK desactivadas, los cambios son inmediatos.
+
+### Verificación
+- Ventana de prueba con la barra real (`SidebarWindow`) en una pantalla virtual, en claro y en oscuro: reposo, desplazamiento, puntero, pulsado, clic corto y segundo plano, comparada con los fotogramas de Finder.
+- Coste a escala 1,32 con cinco cápsulas: unos 2,5 ms por fotograma mientras cambia lo que pasa por debajo y unos 13 ms, una vez, al cambiar de forma o de ventana activa. En reposo no pide fotogramas.
+- Pruebas nuevas: contraste sobre blanco, iconos legibles sobre cualquier fondo, la lente, el velo sin fondo conocido, el aspecto en segundo plano y las dos animaciones.
+- Visto y aprobado en la sesión real.
+
+---
+
 ## [2026-12-22] — Barras laterales: el mismo filo que la Terminal
 
 Las barras laterales de cristal también sumaban el reflejo ancho y el bisel blanco de las ventanas.

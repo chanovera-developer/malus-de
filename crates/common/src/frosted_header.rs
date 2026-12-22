@@ -11,6 +11,8 @@ use gtk4::subclass::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::toolbar_glass::GlassSlot;
+
 /// Tipo de superficie para adaptar el degradado lineal al color exacto del tema GTK/Adwaita.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrostedHeaderKind {
@@ -172,6 +174,11 @@ const BACKDROP_VEIL_ALPHA: f32 = 0.78;
 /// En modo parejo, radio de desenfoque relativo a `max_blur_radius`.
 const UNIFORM_BLUR_FACTOR: f32 = 0.5;
 
+/// Alto de la caja completa de `widget`, con su relleno.
+fn pill_height(widget: &gtk4::Widget) -> f64 {
+    widget.compute_bounds(widget).map_or(0.0, |b| f64::from(b.height()))
+}
+
 mod imp {
     use super::*;
 
@@ -196,6 +203,8 @@ mod imp {
         pub on_footer_height: RefCell<Option<HeightChangedCb>>,
         /// Widgets de la cabecera con fondo esmerilado propio: `(widget, radio de esquina)`.
         pub backdrops: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, f32)>>,
+        /// Cápsulas de cristal de la cabecera: `(widget, cristal, radio según su altura)`.
+        pub glasses: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, Rc<GlassSlot>, fn(f64) -> f64)>>,
         /// Barra de cristal: el contenido se desvanece antes del borde inferior.
         pub glass_fade: Cell<bool>,
         /// Recorte squircle (`n = 4.2`) opcional de las esquinas superiores de todo el widget.
@@ -222,6 +231,7 @@ mod imp {
                 on_header_height: RefCell::new(None),
                 on_footer_height: RefCell::new(None),
                 backdrops: RefCell::new(Vec::new()),
+                glasses: RefCell::new(Vec::new()),
                 glass_fade: Cell::new(false),
                 top_squircle: RefCell::new(None),
                 squircle_bottom: Cell::new(false),
@@ -606,6 +616,29 @@ mod imp {
             }
         }
 
+        /// Rehace el cristal de las cápsulas de la cabecera con el contenido, aún sin desenfocar ni
+        /// velar, que tienen debajo.
+        fn refresh_glasses(&self, content: Option<&gtk4::gsk::RenderNode>) {
+            let obj = self.obj();
+            self.glasses.borrow_mut().retain(|(weak, slot, radius)| {
+                let Some(pill) = weak.upgrade().filter(|p| obj.is_header_descendant(p)) else {
+                    slot.unplug();
+                    return false;
+                };
+                if !pill.is_mapped() {
+                    return true;
+                }
+                match content {
+                    // Dentro de nuestro propio `snapshot` esto no pide otro fotograma: solo evita que
+                    // la cabecera reutilice el dibujo anterior de la cápsula.
+                    Some(node) if slot.refract(&pill, radius(pill_height(&pill)), obj.upcast_ref(), node) => pill.queue_draw(),
+                    Some(_) => {}
+                    None => slot.unplug(),
+                }
+                true
+            });
+        }
+
         fn snapshot_layers(&self, snapshot: &gtk4::Snapshot, w: f32, h: f32) {
             let obj = self.obj();
 
@@ -644,7 +677,8 @@ mod imp {
                 .filter(|b| b.band_h + top.as_ref().map_or(0.0, |t| t.band.band_h) <= h)
                 .map(|band| EdgeBand { top: false, band });
 
-            let has_backdrops = effects_on && !self.backdrops.borrow().is_empty();
+            let has_backdrops =
+                effects_on && !(self.backdrops.borrow().is_empty() && self.glasses.borrow().is_empty());
             let mut backdrop_source: Option<gtk4::gsk::RenderNode> = None;
             if let Some(content) = self.content.borrow().clone() {
                 if top.is_none() && bottom.is_none() && !has_backdrops {
@@ -752,6 +786,10 @@ mod imp {
                     snapshot.pop();
                 }
             }
+
+            // En una barra lateral de cristal, detrás está el fondo de la ventana, que aquí no se conoce:
+            // allí las cápsulas son un velo.
+            self.refresh_glasses(backdrop_source.as_ref().filter(|_| !self.glass_fade.get()));
 
             // Filetes de separación finos (cabecera abajo, pie arriba), como en Finder.
             // Sólo aparecen cuando hay contenido desplazado por debajo de cada borde.
@@ -891,6 +929,29 @@ impl FrostedHeaderOverlay {
             .borrow_mut()
             .push((widget.upcast_ref::<gtk4::Widget>().downgrade(), corner_radius.max(0.0)));
         self.queue_draw();
+    }
+
+    /// `widget` está en la cabecera de esta barra, y no en su contenido.
+    fn is_header_descendant(&self, widget: &gtk4::Widget) -> bool {
+        self.imp().header.borrow().as_ref().is_some_and(|h| widget == h || widget.is_ancestor(h))
+    }
+
+    /// Si `widget` está en la cabecera de una barra, esta rellena `slot` con el cristal de lo que pasa
+    /// por debajo. Llamar cada vez que se muestra: las cápsulas cambian de sitio al personalizarla.
+    pub fn plug_glass(widget: &impl IsA<gtk4::Widget>, slot: &Rc<GlassSlot>, radius: fn(f64) -> f64) {
+        let widget = widget.upcast_ref::<gtk4::Widget>();
+        let mut parent = widget.parent();
+        while let Some(p) = parent {
+            if let Some(bar) = p.downcast_ref::<Self>().filter(|b| b.is_header_descendant(widget)) {
+                let mut glasses = bar.imp().glasses.borrow_mut();
+                if !glasses.iter().any(|(_, s, _)| Rc::ptr_eq(s, slot)) {
+                    glasses.push((widget.downgrade(), slot.clone(), radius));
+                    bar.queue_draw();
+                }
+                return;
+            }
+            parent = p.parent();
+        }
     }
 
     /// Añade un pie flotante (barra de estado, ruta…) anclado abajo: el contenido se desplaza por

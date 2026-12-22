@@ -36,6 +36,8 @@ pub mod vpn_prefs;
 pub mod sidebar_style;
 pub mod theme;
 #[cfg(feature = "gtk-ui")]
+pub mod toolbar_glass;
+#[cfg(feature = "gtk-ui")]
 pub mod video_thumb;
 pub mod wayland;
 

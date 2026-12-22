@@ -2,17 +2,24 @@
 //! Ajustes…).
 //!
 //! `GlassPill` hereda de `GtkBox` para sustituir a las cajas de la barra sin cambiar el resto del
-//! código, y dibuja en Cairo:
-//! - el fondo de cristal squircle (`n = 4.2`, igual que las esquinas de la ventana), con radio
-//!   **concéntrico** al de la ventana: `radio_ventana − separación al borde`;
+//! código, y dibuja:
+//! - el cristal ([`malus_de_common::toolbar_glass`]): deforma lo que pasa por debajo si la barra es un
+//!   [`FrostedHeaderOverlay`], y si no, es un velo translúcido. Es squircle (`n = 4.2`, como las
+//!   esquinas de la ventana), con radio **concéntrico** al de la ventana:
+//!   `radio_ventana − separación al borde`;
 //! - el resaltado del botón en hover/pulsado/activo, también squircle y concéntrico a la cápsula:
-//!   `radio_cápsula − margen interior`.
+//!   `radio_cápsula − margen interior`. Si la cápsula tiene un solo botón, la cubre entera.
 //!
-//! Los separadores verticales se ocultan junto al botón resaltado, como en Finder.
+//! Los separadores verticales se ocultan junto al botón resaltado, como en Finder. Las animaciones
+//! ([`PillMotion`]) y los niveles están medidos en el Finder de macOS Tahoe: al pulsar, la cápsula crece y
+//! se ilumina; en una ventana en segundo plano queda lisa y con los iconos atenuados.
 
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
+use malus_de_common::frosted_header::FrostedHeaderOverlay;
+use malus_de_common::toolbar_glass::GlassSlot;
+use std::rc::Rc;
 
 fn squircle_path(cr: &gtk4::cairo::Context, w: f64, h: f64, radius: f64) {
     malus_de_common::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, radius, true, true, true, true);
@@ -35,39 +42,6 @@ pub fn toolbar_pill_radius(height: f64) -> f64 {
 pub fn widget_is_dark(widget: &impl IsA<gtk4::Widget>) -> bool {
     let fg = widget.as_ref().color();
     (0.299 * fg.red() + 0.587 * fg.green() + 0.114 * fg.blue()) > 0.5
-}
-
-/// Rellena y perfila la superficie de cristal en `(0, 0, w, h)` con radio squircle `radius`.
-pub fn paint_glass_surface(cr: &gtk4::cairo::Context, w: f64, h: f64, radius: f64, dark: bool) {
-    if cr.save().is_ok() {
-        squircle_path(cr, w, h, radius);
-        if dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
-        } else {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.94);
-        }
-        let _ = cr.fill();
-        let _ = cr.restore();
-    }
-    paint_glass_rim(cr, w, h, radius, dark);
-    if cr.save().is_ok() {
-        let inset = 0.5;
-        cr.translate(inset, inset);
-        squircle_path(
-            cr,
-            (w - inset * 2.0).max(1.0),
-            (h - inset * 2.0).max(1.0),
-            (radius - inset).max(0.0),
-        );
-        if dark {
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.13);
-        } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.07);
-        }
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-        let _ = cr.restore();
-    }
 }
 
 /// Alto común de los campos de búsqueda (buscador de Branches y filtro de Ajustes): el de las
@@ -200,37 +174,101 @@ fn find_button(widget: &gtk4::Widget) -> Option<gtk4::Widget> {
     None
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Highlight {
-    Hover,
-    Pressed,
+/// Lo que crece la cápsula al pulsarla, en puntos: ancho y alto totales.
+const PRESS_GROW: (f64, f64) = (3.0, 2.0);
+/// Constantes de tiempo, en segundos.
+const PRESS_TAU: f64 = 0.025;
+const RELEASE_TAU: f64 = 0.030;
+const GLOW_OUT_TAU: f64 = 0.130;
+const HELD_TAU: f64 = 0.080;
+const LEAVE_TAU: f64 = 0.040;
+/// Un clic muy corto también se tiene que ver.
+const MIN_PRESS_US: i64 = 110_000;
+/// Opacidad del resaltado de un botón elegido o con su menú abierto.
+const HIGHLIGHT_ALPHA: f64 = 0.095;
+/// Fracción de ese resaltado al pasar el puntero (en oscuro es la misma que elegido).
+const HOVER_LEVEL_LIGHT: f64 = 0.53;
+
+/// Avanza `value` hacia `target` de forma exponencial y se clava al llegar.
+fn approach(value: f64, target: f64, tau: f64, dt: f64) -> f64 {
+    let next = target + (value - target) * (-dt / tau).exp();
+    if (next - target).abs() < 0.004 { target } else { next }
 }
 
-fn highlight_of(child: &gtk4::Widget) -> Option<Highlight> {
-    if !child.is_visible() || child.has_css_class(DIVIDER_CLASS) {
-        return None;
+/// Animación de una cápsula al pulsarla.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct PillMotion {
+    /// 1 = crecida del todo.
+    press: f64,
+    /// 1 = iluminada del todo. Se apaga más despacio que `press`.
+    glow: f64,
+}
+
+impl PillMotion {
+    fn step(self, pressed: bool, dt: f64) -> Self {
+        let target = f64::from(pressed);
+        Self {
+            press: approach(self.press, target, if pressed { PRESS_TAU } else { RELEASE_TAU }, dt),
+            glow: approach(self.glow, target, if pressed { PRESS_TAU } else { GLOW_OUT_TAU }, dt),
+        }
     }
-    let button = find_button(child)?;
-    if !button.is_sensitive() {
-        return None;
+
+    fn settled(self, pressed: bool) -> bool {
+        let target = f64::from(pressed);
+        self.press == target && self.glow == target
     }
-    let flags = button.state_flags();
-    if flags.intersects(gtk4::StateFlags::ACTIVE | gtk4::StateFlags::CHECKED)
-        || button.has_css_class("active")
-    {
-        Some(Highlight::Pressed)
-    } else if flags.contains(gtk4::StateFlags::PRELIGHT) {
-        Some(Highlight::Hover)
+}
+
+/// Resaltado que le toca a un botón, de 0 a 1. `held`: elegido o con su menú abierto.
+fn highlight_target(hover: bool, held: bool, dark: bool) -> f64 {
+    match (held, hover) {
+        (true, _) => 1.0,
+        (false, true) if dark => 1.0,
+        (false, true) => HOVER_LEVEL_LIGHT,
+        (false, false) => 0.0,
+    }
+}
+
+/// El resaltado del puntero aparece al instante; el de elegido y las salidas se funden.
+fn step_highlight(level: f64, target: f64, held: bool, dt: f64) -> f64 {
+    if target > level {
+        if held { approach(level, target, HELD_TAU, dt) } else { target }
     } else {
-        None
+        approach(level, target, LEAVE_TAU, dt)
     }
 }
 
 mod imp {
     use super::*;
+    use std::cell::{Cell, RefCell};
+
+    /// Un hijo de la cápsula con su botón y su resaltado actual.
+    pub(super) struct Slot {
+        child: glib::WeakRef<gtk4::Widget>,
+        button: glib::WeakRef<gtk4::Widget>,
+        handler: Option<glib::SignalHandlerId>,
+        level: f64,
+    }
+
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            if let (Some(button), Some(id)) = (self.button.upgrade(), self.handler.take()) {
+                button.disconnect(id);
+            }
+        }
+    }
 
     #[derive(Default)]
-    pub struct GlassPill;
+    pub struct GlassPill {
+        glass: Rc<GlassSlot>,
+        slots: RefCell<Vec<Slot>>,
+        motion: Cell<PillMotion>,
+        /// Centro del último botón pulsado, desde la esquina de la cápsula.
+        press_at: Cell<(f64, f64)>,
+        press_since: Cell<Option<i64>>,
+        ticking: Cell<bool>,
+        last_tick: Cell<i64>,
+    }
 
     #[glib::object_subclass]
     impl ObjectSubclass for GlassPill {
@@ -245,35 +283,177 @@ mod imp {
             let obj = self.obj();
             obj.add_css_class("branches-toolbar-pill");
             obj.set_valign(gtk4::Align::Center);
+        }
+    }
 
-            // Redibujar al entrar/salir/moverse: el resaltado sigue al estado PRELIGHT de cada botón.
-            let motion = gtk4::EventControllerMotion::new();
-            let weak = obj.downgrade();
-            let redraw = move || {
-                if let Some(p) = weak.upgrade() {
-                    p.queue_draw();
+    impl GlassPill {
+        fn in_background(&self) -> bool {
+            self.obj().state_flags().contains(gtk4::StateFlags::BACKDROP)
+        }
+
+        /// Sigue a los botones que haya ahora en la cápsula.
+        fn sync_slots(&self, children: &[gtk4::Widget]) {
+            let mut slots = self.slots.borrow_mut();
+            let button_of = |c: &gtk4::Widget| if c.has_css_class(DIVIDER_CLASS) { None } else { find_button(c) };
+            let same = slots.len() == children.len()
+                && slots.iter().zip(children).all(|(s, c)| {
+                    s.child.upgrade().as_ref() == Some(c) && s.button.upgrade() == button_of(c)
+                });
+            if same {
+                return;
+            }
+            let levels: Vec<(Option<gtk4::Widget>, f64)> = slots.iter().map(|s| (s.child.upgrade(), s.level)).collect();
+            *slots = children
+                .iter()
+                .map(|child| {
+                    let button = button_of(child);
+                    let handler = button.as_ref().map(|b| {
+                        let pill = self.obj().downgrade();
+                        b.connect_state_flags_changed(move |b, _| {
+                            if let Some(pill) = pill.upgrade() {
+                                pill.imp().button_changed(b);
+                            }
+                        })
+                    });
+                    Slot {
+                        child: child.downgrade(),
+                        button: button.map(|b| b.downgrade()).unwrap_or_default(),
+                        handler,
+                        level: levels.iter().find(|(c, _)| c.as_ref() == Some(child)).map_or(0.0, |(_, l)| *l),
+                    }
+                })
+                .collect();
+        }
+
+        fn button_changed(&self, button: &gtk4::Widget) {
+            let obj = self.obj();
+            let pressed = button.is_sensitive() && button.state_flags().contains(gtk4::StateFlags::ACTIVE);
+            if pressed && !self.in_background() {
+                if let (Some(b), Some(outer)) = (button.compute_bounds(&*obj), obj.compute_bounds(&*obj)) {
+                    self.press_at.set((
+                        f64::from(b.x() - outer.x() + b.width() * 0.5),
+                        f64::from(b.y() - outer.y() + b.height() * 0.5),
+                    ));
                 }
-            };
-            let r1 = redraw.clone();
-            motion.connect_enter(move |_, _, _| r1());
-            let r2 = redraw.clone();
-            motion.connect_motion(move |_, _, _| r2());
-            let r3 = redraw.clone();
-            motion.connect_leave(move |_| r3());
-            obj.add_controller(motion);
+                self.press_since.set(Some(glib::monotonic_time()));
+            }
+            obj.queue_draw();
+        }
 
-            // Clic: el estado ACTIVE cambia durante la pulsación.
-            let click = gtk4::GestureClick::new();
-            click.set_propagation_phase(gtk4::PropagationPhase::Capture);
-            let r4 = redraw.clone();
-            click.connect_pressed(move |_, _, _, _| r4());
-            let r5 = redraw;
-            click.connect_released(move |_, _, _, _| r5());
-            obj.add_controller(click);
+        fn is_pressed(&self) -> bool {
+            let Some(since) = self.press_since.get() else { return false };
+            let held = self.slots.borrow().iter().filter_map(|s| s.button.upgrade()).any(|b| {
+                b.is_mapped() && b.is_sensitive() && b.state_flags().contains(gtk4::StateFlags::ACTIVE)
+            });
+            if held || glib::monotonic_time() - since < MIN_PRESS_US {
+                return true;
+            }
+            self.press_since.set(None);
+            false
+        }
+
+        /// Avanza las animaciones `dt` segundos. Devuelve si queda algo por animar.
+        fn advance(&self, dt: f64) -> bool {
+            let obj = self.obj();
+            let dark = widget_is_dark(&*obj);
+            let background = self.in_background();
+            let pressed = !background && self.is_pressed();
+            let animated = obj.settings().is_gtk_enable_animations();
+            let mut busy = false;
+            for slot in self.slots.borrow_mut().iter_mut() {
+                let (hover, held) = match (slot.child.upgrade(), slot.button.upgrade()) {
+                    (Some(c), Some(b)) if c.is_visible() && b.is_sensitive() => {
+                        let flags = b.state_flags();
+                        // Finder no resalta al pasar el puntero por una ventana en segundo plano.
+                        (
+                            !background && flags.intersects(gtk4::StateFlags::PRELIGHT | gtk4::StateFlags::ACTIVE),
+                            flags.contains(gtk4::StateFlags::CHECKED) || b.has_css_class("active"),
+                        )
+                    }
+                    _ => (false, false),
+                };
+                let target = highlight_target(hover, held, dark);
+                slot.level = if animated && !background { step_highlight(slot.level, target, held, dt) } else { target };
+                busy |= slot.level != target;
+            }
+            let motion = if animated && !background { self.motion.get().step(pressed, dt) } else { PillMotion::default() };
+            self.motion.set(motion);
+            // Mientras se mantiene pulsada no hay nada que mover: el cambio de estado del botón
+            // redibuja. La espera mínima de un clic corto sí necesita fotogramas.
+            busy || (animated && !background && (!motion.settled(pressed) || (pressed && !self.any_active())))
+        }
+
+        fn any_active(&self) -> bool {
+            self.slots
+                .borrow()
+                .iter()
+                .filter_map(|s| s.button.upgrade())
+                .any(|b| b.state_flags().contains(gtk4::StateFlags::ACTIVE))
+        }
+
+        fn start_ticking(&self) {
+            if self.ticking.replace(true) {
+                return;
+            }
+            self.last_tick.set(0);
+            self.obj().add_tick_callback(|pill, clock| {
+                let imp = pill.imp();
+                let now = clock.frame_time();
+                let last = imp.last_tick.replace(now);
+                let dt = if last == 0 { 1.0 / 60.0 } else { (now - last) as f64 / 1e6 };
+                let busy = imp.advance(dt.clamp(0.0, 0.1));
+                pill.queue_draw();
+                imp.ticking.set(busy);
+                if busy { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
+            });
+        }
+
+        /// Luz de una cápsula pulsada: en claro se vuelve blanca; en oscuro la luz sale del botón.
+        fn paint_glow(&self, cr: &gtk4::cairo::Context, w: f64, h: f64, radius: f64, dark: bool) {
+            const INSET: f64 = 0.75;
+            let glow = self.motion.get().glow;
+            if glow <= 0.0 || w <= 4.0 || h <= 4.0 || cr.save().is_err() {
+                return;
+            }
+            cr.translate(INSET, INSET);
+            squircle_path(cr, w - 2.0 * INSET, h - 2.0 * INSET, (radius - INSET).max(0.0));
+            if dark {
+                let (x, y) = self.press_at.get();
+                let reach = 140.0;
+                let light = gtk4::cairo::RadialGradient::new(x - INSET, y - INSET, 0.0, x - INSET, y - INSET, reach);
+                for i in 0..=8 {
+                    let t = f64::from(i) / 8.0;
+                    let t = t * t;
+                    light.add_color_stop_rgba(t, 1.0, 1.0, 1.0, glow * (0.04 + 0.18 * (-t * reach / 28.0).exp()));
+                }
+                let _ = cr.set_source(&light);
+            } else {
+                cr.set_source_rgba(1.0, 1.0, 1.0, glow);
+            }
+            let _ = cr.fill();
+            let _ = cr.restore();
         }
     }
 
     impl WidgetImpl for GlassPill {
+        fn map(&self) {
+            self.parent_map();
+            FrostedHeaderOverlay::plug_glass(&*self.obj(), &self.glass, toolbar_pill_radius);
+        }
+
+        fn unmap(&self) {
+            self.motion.set(PillMotion::default());
+            self.press_since.set(None);
+            self.parent_unmap();
+        }
+
+        fn state_flags_changed(&self, old: &gtk4::StateFlags) {
+            self.parent_state_flags_changed(old);
+            if (*old ^ self.obj().state_flags()).contains(gtk4::StateFlags::BACKDROP) {
+                self.obj().queue_draw();
+            }
+        }
+
         fn snapshot(&self, snapshot: &gtk4::Snapshot) {
             let obj = self.obj();
             // En GTK4 el origen del snapshot es la caja de contenido (sin padding): la cápsula
@@ -283,82 +463,100 @@ mod imp {
             let (ox, oy) = (outer.x() as f64, outer.y() as f64);
             let w = outer.width() as f64;
             let h = outer.height() as f64;
-            let children: Vec<gtk4::Widget> = {
-                let mut v = Vec::new();
-                let mut c = obj.first_child();
-                while let Some(ch) = c {
-                    c = ch.next_sibling();
-                    v.push(ch);
-                }
-                v
-            };
+            let children: Vec<gtk4::Widget> =
+                std::iter::successors(obj.first_child(), |c| c.next_sibling()).collect();
             if w < 2.0 || h < 2.0 || !children.iter().any(|c| c.is_visible()) {
                 return;
+            }
+            self.sync_slots(&children);
+            if self.advance(0.0) {
+                self.start_ticking();
             }
 
             let pill_r = toolbar_pill_radius(h);
             let dark = widget_is_dark(&*obj);
+            let background = self.in_background();
+            let motion = self.motion.get();
 
-            // Sombra suave bajo la cápsula (las esquinas casi siempre son cápsula completa, así
-            // que un rectángulo redondeado circular basta para la sombra difusa).
-            let bounds = outer;
-            let rr = gtk4::gsk::RoundedRect::from_rect(bounds, pill_r as f32);
-            let shadow = gtk4::gdk::RGBA::new(0.0, 0.0, 0.0, if dark { 0.22 } else { 0.07 });
-            snapshot.append_outset_shadow(&rr, &shadow, 0.0, 1.0, 0.0, 5.0);
-
-            let highlights: Vec<Option<Highlight>> = children.iter().map(highlight_of).collect();
-
-            let cr = snapshot.append_cairo(&bounds);
-            cr.translate(ox, oy);
-            paint_glass_surface(&cr, w, h, pill_r, dark);
-
-            for (child, hl) in children.iter().zip(&highlights) {
-                let Some(hl) = hl else { continue };
-                let Some(b) = child.compute_bounds(&*obj) else { continue };
-                // Coordenadas relativas a la esquina exterior de la cápsula.
-                let (bx, by, bw, bh) = (
-                    b.x() as f64 - ox,
-                    b.y() as f64 - oy,
-                    b.width() as f64,
-                    b.height() as f64,
+            snapshot.save();
+            if motion.press > 0.0 {
+                let (cx, cy) = (outer.x() + outer.width() * 0.5, outer.y() + outer.height() * 0.5);
+                snapshot.translate(&gtk4::graphene::Point::new(cx, cy));
+                snapshot.scale(
+                    (1.0 + motion.press * PRESS_GROW.0 / w) as f32,
+                    (1.0 + motion.press * PRESS_GROW.1 / h) as f32,
                 );
-                if bw < 1.0 || bh < 1.0 {
-                    continue;
-                }
-                // Margen interior real entre cápsula y botón → radio concéntrico.
-                let inset = by.min(bx).max(0.0);
-                let inner_r = (pill_r - inset).clamp(0.0, bh / 2.0);
-                let alpha = match (hl, dark) {
-                    (Highlight::Hover, false) => 0.065,
-                    (Highlight::Pressed, false) => 0.11,
-                    (Highlight::Hover, true) => 0.10,
-                    (Highlight::Pressed, true) => 0.16,
-                };
-                if cr.save().is_ok() {
-                    cr.translate(bx, by);
-                    squircle_path(&cr, bw, bh, inner_r);
-                    if dark {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, alpha);
-                    } else {
-                        cr.set_source_rgba(0.0, 0.0, 0.0, alpha);
+                snapshot.translate(&gtk4::graphene::Point::new(-cx, -cy));
+            }
+
+            self.glass.draw(obj.upcast_ref(), pill_r, snapshot);
+
+            let levels: Vec<f64> = self.slots.borrow().iter().map(|s| s.level).collect();
+            let buttons = {
+                let slots = self.slots.borrow();
+                slots.iter().zip(&children).filter(|(s, c)| s.handler.is_some() && c.is_visible()).count()
+            };
+            // Con la cápsula iluminada el resaltado se aclara, y al soltar vuelve con ella.
+            let veil = 1.0 - motion.glow * if self.any_active() { 0.4 } else { 1.0 };
+
+            if motion.glow > 0.0 || levels.iter().any(|l| *l > 0.0) {
+                let cr = snapshot.append_cairo(&outer);
+                cr.translate(ox, oy);
+                self.paint_glow(&cr, w, h, pill_r, dark);
+                for (child, level) in children.iter().zip(&levels) {
+                    let alpha = level * HIGHLIGHT_ALPHA * if dark { 1.0 } else { veil };
+                    if alpha <= 0.0 {
+                        continue;
                     }
+                    // Coordenadas relativas a la esquina exterior de la cápsula.
+                    let (bx, by, bw, bh) = if buttons == 1 {
+                        (0.5, 0.5, w - 1.0, h - 1.0)
+                    } else {
+                        let Some(b) = child.compute_bounds(&*obj) else { continue };
+                        (b.x() as f64 - ox, b.y() as f64 - oy, b.width() as f64, b.height() as f64)
+                    };
+                    if bw < 1.0 || bh < 1.0 || cr.save().is_err() {
+                        continue;
+                    }
+                    // Margen interior real entre cápsula y botón → radio concéntrico.
+                    let inset = by.min(bx).max(0.0);
+                    cr.translate(bx, by);
+                    squircle_path(&cr, bw, bh, (pill_r - inset).clamp(0.0, bh / 2.0));
+                    let v = if dark { 1.0 } else { 0.0 };
+                    cr.set_source_rgba(v, v, v, alpha);
                     let _ = cr.fill();
                     let _ = cr.restore();
                 }
             }
-            drop(cr);
 
             // Hijos; el separador desaparece junto a un botón resaltado.
             for (i, child) in children.iter().enumerate() {
                 if child.has_css_class(DIVIDER_CLASS) {
-                    let prev_hl = i > 0 && highlights[i - 1].is_some();
-                    let next_hl = highlights.get(i + 1).is_some_and(|h| h.is_some());
-                    if prev_hl || next_hl {
+                    let lit = |i: usize| levels.get(i).is_some_and(|l| *l > 0.0);
+                    if (i > 0 && lit(i - 1)) || lit(i + 1) {
                         continue;
                     }
+                    obj.snapshot_child(child, snapshot);
+                    continue;
                 }
-                obj.snapshot_child(child, snapshot);
+                // El CSS ya atenúa los desactivados al 36 %: aquí solo se ajustan al modo oscuro, y en
+                // segundo plano todos quedan iguales.
+                let enabled = find_button(child).is_none_or(|b| b.is_sensitive());
+                let opacity = match (enabled, background, dark) {
+                    (true, false, _) | (false, _, false) => 1.0,
+                    (true, true, false) => 0.36,
+                    (true, true, true) => 0.24,
+                    (false, _, true) => 0.67,
+                };
+                if opacity < 1.0 {
+                    snapshot.push_opacity(opacity);
+                    obj.snapshot_child(child, snapshot);
+                    snapshot.pop();
+                } else {
+                    obj.snapshot_child(child, snapshot);
+                }
             }
+            snapshot.restore();
         }
     }
 
@@ -397,6 +595,36 @@ pub fn redraw_pills_in(root: &gtk4::Widget) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressing_grows_fast_and_the_light_fades_slower() {
+        let frame = 1.0 / 60.0;
+        let mut m = PillMotion::default();
+        for _ in 0..6 {
+            m = m.step(true, frame);
+        }
+        assert!(m.press > 0.95 && m.glow > 0.95, "en 100 ms ya está arriba: {m:?}");
+        for _ in 0..6 {
+            m = m.step(false, frame);
+        }
+        assert!(m.press < 0.06 && m.glow > 0.4, "vuelve a su tamaño antes de apagarse: {m:?}");
+        let mut frames = 0;
+        while !m.settled(false) {
+            m = m.step(false, frame);
+            frames += 1;
+            assert!(frames < 60, "la animación termina");
+        }
+    }
+
+    #[test]
+    fn hover_is_instant_and_selection_fades() {
+        let hover = highlight_target(true, false, false);
+        assert_eq!(step_highlight(0.0, hover, false, 0.0), hover);
+        let held = step_highlight(hover, highlight_target(true, true, false), true, 0.016);
+        assert!(held > hover && held < 1.0);
+        assert!(step_highlight(1.0, 0.0, false, 0.2) < 0.02);
+        assert_eq!(highlight_target(false, false, true), 0.0);
+    }
 
     #[test]
     fn concentric_radius_subtracts_gap_and_caps_at_half_height() {

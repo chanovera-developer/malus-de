@@ -303,24 +303,24 @@ button.branches-nav-btn {
     border: none;
     box-shadow: none;
     outline: none;
-    color: alpha(@window_fg_color, 0.86);
+    color: alpha(@window_fg_color, 1.25); /* negro o blanco puros, como en Finder */
     transition: color 120ms ease;
 }
 
 button.branches-nav-btn:hover,
 button.branches-nav-btn:active {
     background: transparent;
-    color: @window_fg_color;
 }
 
 button.branches-nav-btn:disabled {
-    opacity: 0.32;
+    opacity: 0.36;
+    filter: none; /* libadwaita ya los atenúa a la mitad */
 }
 
 .branches-pill-divider {
     min-width: 1px;
-    min-height: 18px;
-    background-color: alpha(@window_fg_color, 0.14);
+    min-height: 19px;
+    background-color: alpha(@window_fg_color, 0.30);
     margin: 0;
 }
 

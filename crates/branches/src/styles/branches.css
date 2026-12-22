@@ -441,7 +441,7 @@ button.branches-split-btn.active {
 
 /* Cápsulas Liquid Glass de la barra superior.
    El fondo, el borde, la sombra y el resaltado de hover/pulsado los dibuja `GlassPill` en Cairo
-   con squircle concéntrico al de la ventana (radio_ventana − 10 px); aquí sólo van medidas. */
+   con squircle concéntrico al de la ventana (radio_ventana − 8 px); aquí sólo van medidas. */
 .branches-toolbar-pill {
     border-radius: 0;
     background: none;
@@ -453,8 +453,8 @@ button.branches-split-btn.active {
 
 .branches-pill-divider {
     min-width: 1px;
-    min-height: 18px;
-    background-color: alpha(@window_fg_color, 0.14);
+    min-height: 19px;
+    background-color: alpha(@window_fg_color, 0.30);
     margin: 0;
 }
 
@@ -473,18 +473,18 @@ button.branches-nav-btn {
     border: none;
     box-shadow: none;
     outline: none;
-    color: alpha(@window_fg_color, 0.86);
+    color: alpha(@window_fg_color, 1.25); /* negro o blanco puros, como en Finder */
     transition: color 120ms ease;
 }
 
 button.branches-nav-btn:hover,
 button.branches-nav-btn:active {
     background: transparent;
-    color: @window_fg_color;
 }
 
 button.branches-nav-btn:disabled {
-    opacity: 0.32;
+    opacity: 0.36;
+    filter: none; /* libadwaita ya los atenúa a la mitad */
 }
 
 .branches-header-title-box {
@@ -525,7 +525,7 @@ menubutton.branches-tool-btn:checked {
     border: none;
     box-shadow: none;
     outline: none;
-    color: alpha(@window_fg_color, 0.82);
+    color: alpha(@window_fg_color, 1.25);
     transition: color 120ms ease;
 }
 
@@ -535,7 +535,7 @@ menubutton.branches-tool-btn:checked {
     padding: 0;
 }
 
-/* El resaltado (hover / pulsado / activo) lo pinta la cápsula; los botones sólo cambian de color. */
+/* El resaltado (hover / pulsado / activo) lo pinta la cápsula. */
 .branches-toolbar-pill button.branches-tool-btn:hover,
 .branches-toolbar-pill menubutton > button:hover,
 .branches-toolbar-pill button.branches-tool-btn:active,
@@ -543,12 +543,12 @@ menubutton.branches-tool-btn:checked {
 .branches-toolbar-pill button.branches-tool-btn.active,
 .branches-toolbar-pill menubutton > button:checked {
     background: transparent;
-    color: @window_fg_color;
 }
 
 .branches-toolbar-pill button.branches-tool-btn:disabled,
 .branches-toolbar-pill menubutton:disabled > button {
-    opacity: 0.34;
+    opacity: 0.36;
+    filter: none;
 }
 
 /* Botón squircle de búsqueda y campo expandible estilo Malus DE */
@@ -565,7 +565,7 @@ button.branches-search-btn {
     background: transparent;
     border: none;
     box-shadow: none;
-    color: alpha(@window_fg_color, 0.84);
+    color: alpha(@window_fg_color, 1.25);
     transition: color 120ms ease;
 }
 
@@ -573,7 +573,6 @@ button.branches-search-btn:hover,
 button.branches-search-btn:active,
 button.branches-search-btn:checked {
     background: transparent;
-    color: @window_fg_color;
 }
 
 .branches-toolbar-pill button.branches-tool-btn.branches-search-btn {
