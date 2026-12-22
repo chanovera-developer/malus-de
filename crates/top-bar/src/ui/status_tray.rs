@@ -15,13 +15,15 @@ use tracing::info;
 
 use crate::services::audio::AudioService;
 use crate::services::bluetooth::{BluetoothService, BtDeviceInfo};
-use crate::services::network::{NetworkService, WifiApInfo};
+use crate::services::network::{NetworkService, WifiApInfo, WifiStatus};
 use crate::ui::cc_dnd::{attach_drag_source, pin_widget_to_tray, DragPayload};
 
 thread_local! {
     static KEYBOARD_CONFIG_MONITOR: RefCell<Option<gtk4::gio::FileMonitor>> = const { RefCell::new(None) };
     static SYSTEM_DBUS_CONN: RefCell<Option<gtk4::gio::DBusConnection>> = const { RefCell::new(None) };
     static SYSTEM_DBUS_SUBS: RefCell<Vec<gtk4::gio::SignalSubscriptionId>> = const { RefCell::new(Vec::new()) };
+    /// Punto de acceso en uso: de los demás no interesan los cambios de señal.
+    static ACTIVE_WIFI_AP: RefCell<Option<String>> = const { RefCell::new(None) };
     static TRAY_EDIT_MODE_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static TRAY_DRAG_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
@@ -641,44 +643,67 @@ fn create_wifi_tray_button() -> MenuButton {
         let upd_sig = is_updating_switch.clone();
         let po_sig = popover.clone();
         let ico_sig = icon.clone();
-        let pending = Rc::new(RefCell::new(false));
-        let sub_id = bus.signal_subscribe(
-            Some("org.freedesktop.NetworkManager"),
-            Some("org.freedesktop.DBus.Properties"),
-            Some("PropertiesChanged"),
-            Some("/org/freedesktop/NetworkManager"),
-            None,
-            gtk4::gio::DBusSignalFlags::NONE,
-            move |_conn, _sender, _path, _iface, _signal, params| {
-                if !dbus_props_changed_matches(
-                    params,
-                    "org.freedesktop.NetworkManager",
-                    &["WirelessEnabled", "PrimaryConnection", "State", "Connectivity"],
-                ) {
-                    return;
-                }
-                if *pending.borrow() {
-                    return;
-                }
-                *pending.borrow_mut() = true;
-                let pend = pending.clone();
-                let cb = cb_sig.clone();
-                let sw = sw_sig.clone();
-                let upd = upd_sig.clone();
-                let po = po_sig.clone();
-                let ico = ico_sig.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_millis(160), move || {
-                    *pend.borrow_mut() = false;
-                    glib::MainContext::default().spawn_local(async move {
-                        update_wifi_tray_icon(&ico).await;
-                        if po.is_visible() {
-                            refresh_wifi_tray_list(&cb, &sw, &upd, &po, &ico).await;
-                        }
-                    });
+        let pending = Rc::new(Cell::new(false));
+        let list_due = Rc::new(Cell::new(false));
+        // Agrupa las ráfagas de avisos. `with_list` rehace también la lista de redes si está a la
+        // vista; con los cambios de señal no, porque rehacerla lanza otro escaneo.
+        let schedule: Rc<dyn Fn(bool)> = Rc::new(move |with_list| {
+            list_due.set(list_due.get() || with_list);
+            if pending.replace(true) {
+                return;
+            }
+            let (pending, list_due) = (pending.clone(), list_due.clone());
+            let cb = cb_sig.clone();
+            let sw = sw_sig.clone();
+            let upd = upd_sig.clone();
+            let po = po_sig.clone();
+            let ico = ico_sig.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(160), move || {
+                pending.set(false);
+                let with_list = list_due.replace(false);
+                glib::MainContext::default().spawn_local(async move {
+                    update_wifi_tray_icon(&ico).await;
+                    if with_list && po.is_visible() {
+                        refresh_wifi_tray_list(&cb, &sw, &upd, &po, &ico).await;
+                    }
                 });
-            },
-        );
-        SYSTEM_DBUS_SUBS.with(|subs| subs.borrow_mut().push(sub_id));
+            });
+        });
+
+        // (interfaz, propiedades que importan, si afectan a la lista de redes)
+        const WATCHED: [(&str, &[&str], bool); 4] = [
+            (
+                "org.freedesktop.NetworkManager",
+                &["WirelessEnabled", "PrimaryConnection", "State", "Connectivity"],
+                true,
+            ),
+            (
+                "org.freedesktop.NetworkManager.Device",
+                &["State", "Ip4Connectivity", "Ip6Connectivity"],
+                false,
+            ),
+            ("org.freedesktop.NetworkManager.Device.Wireless", &["ActiveAccessPoint"], false),
+            (NM_ACCESS_POINT_IFACE, &["Strength"], false),
+        ];
+        for (iface, keys, with_list) in WATCHED {
+            let schedule = schedule.clone();
+            let sub_id = bus.signal_subscribe(
+                Some("org.freedesktop.NetworkManager"),
+                Some("org.freedesktop.DBus.Properties"),
+                Some("PropertiesChanged"),
+                None,
+                Some(iface),
+                gtk4::gio::DBusSignalFlags::NONE,
+                move |_conn, _sender, path, _iface, _signal, params| {
+                    let other_ap = iface == NM_ACCESS_POINT_IFACE
+                        && ACTIVE_WIFI_AP.with(|ap| ap.borrow().as_deref() != Some(path));
+                    if !other_ap && dbus_props_changed_matches(params, iface, keys) {
+                        schedule(with_list);
+                    }
+                },
+            );
+            SYSTEM_DBUS_SUBS.with(|subs| subs.borrow_mut().push(sub_id));
+        }
     }
 
     menu_btn
@@ -912,17 +937,45 @@ async fn refresh_wifi_tray_list(
     }
 }
 
-async fn update_wifi_tray_icon(icon: &Image) {
-    let enabled = NetworkService::is_wifi_enabled().await;
-    if !enabled {
-        icon.set_icon_name(Some("network-wireless-offline-symbolic"));
-        return;
-    }
+const NM_ACCESS_POINT_IFACE: &str = "org.freedesktop.NetworkManager.AccessPoint";
 
-    if let Some(_) = NetworkService::get_active_wifi_ssid().await {
-        icon.set_icon_name(Some("network-wireless-signal-excellent-symbolic"));
-    } else {
-        icon.set_icon_name(Some("network-wireless-acquiring-symbolic"));
+async fn update_wifi_tray_icon(icon: &Image) {
+    let status = NetworkService::wifi_status().await;
+    icon.set_icon_name(Some(wifi_status_icon(&status)));
+    if let Some(button) = icon.ancestor(MenuButton::static_type()) {
+        button.set_tooltip_text(Some(&wifi_status_tooltip(&status)));
+    }
+    ACTIVE_WIFI_AP.with(|ap| {
+        *ap.borrow_mut() = match status {
+            WifiStatus::Connected { ap_path, .. } => Some(ap_path),
+            _ => None,
+        };
+    });
+}
+
+fn wifi_status_icon(status: &WifiStatus) -> &'static str {
+    match status {
+        WifiStatus::Off => "network-wireless-offline-symbolic",
+        WifiStatus::Disconnected => "network-wireless-signal-none-symbolic",
+        WifiStatus::Connecting => "network-wireless-acquiring-symbolic",
+        WifiStatus::Connected { internet: false, .. } => "network-wireless-no-route-symbolic",
+        WifiStatus::Connected { signal, .. } => get_wifi_signal_icon(*signal),
+    }
+}
+
+fn wifi_status_tooltip(status: &WifiStatus) -> String {
+    match status {
+        WifiStatus::Off => t("tray.wifi_off").to_string(),
+        WifiStatus::Disconnected => t("tray.wifi_disconnected").to_string(),
+        WifiStatus::Connecting => t("tray.wifi_connecting").to_string(),
+        WifiStatus::Connected { ssid, signal, internet, .. } => {
+            let ssid = ssid.as_deref().unwrap_or_else(|| t("tray.wifi"));
+            if *internet {
+                format!("{ssid} · {signal} %")
+            } else {
+                format!("{ssid} · {}", t("tray.wifi_no_internet"))
+            }
+        }
     }
 }
 
@@ -2374,4 +2427,29 @@ fn create_canopy_button() -> Button {
     });
 
     canopy_btn
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connected(signal: u8, internet: bool) -> WifiStatus {
+        WifiStatus::Connected { ap_path: "/ap".into(), ssid: Some("Casa".into()), signal, internet }
+    }
+
+    #[test]
+    fn wifi_icon_follows_signal_and_state() {
+        let icons = [
+            wifi_status_icon(&WifiStatus::Off),
+            wifi_status_icon(&WifiStatus::Disconnected),
+            wifi_status_icon(&WifiStatus::Connecting),
+            wifi_status_icon(&connected(100, false)),
+            wifi_status_icon(&connected(90, true)),
+            wifi_status_icon(&connected(60, true)),
+            wifi_status_icon(&connected(40, true)),
+            wifi_status_icon(&connected(15, true)),
+        ];
+        let unique: HashSet<_> = icons.iter().collect();
+        assert_eq!(unique.len(), icons.len(), "cada estado tiene su icono: {icons:?}");
+    }
 }

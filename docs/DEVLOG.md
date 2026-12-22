@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Icono del Wi-Fi: señal, conexión e internet
+
+El icono de la barra ponía siempre «señal excelente» en cuanto había una red, y nunca avisaba de que faltaba internet.
+
+### Cambios Clave
+- **Estado real ([`NetworkService::wifi_status`](../crates/top-bar/src/services/network.rs)):** apagado, sin conexión, conectando y conectado, con la señal y la salida a internet del propio dispositivo Wi-Fi.
+- **Se actualiza solo ([`status_tray.rs`](../crates/top-bar/src/ui/status_tray.rs)):** atiende a los cambios de señal, de punto de acceso y de conectividad. Al pasar el ratón se ven la red y la señal, o el fallo.
+- **Iconos de `Malus` y `Malus-Dark`:** «buena», «aceptable» y «conectando» eran el mismo dibujo. Ahora los arcos que faltan se ven atenuados, y sin internet aparece una exclamación.
+- **Comprobación de internet:** NetworkManager solo la hace si está configurada. El instalador añade el paquete que la activa en Fedora y en Debian; sin él, siempre dice que hay internet.
+
+### Verificación
+- El botón real contra un NetworkManager simulado, pasando por todos los estados.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Quick Look y avisos: cristal nuevo
 
 Eran las últimas ventanas con el desenfoque antiguo: Quick Look (el de Branches y el de la captura), los avisos de confirmación y los de apagar, reiniciar o cerrar sesión.

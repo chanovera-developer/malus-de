@@ -12,6 +12,37 @@ pub struct WifiApInfo {
     pub known: bool,
 }
 
+/// Estado del Wi-Fi tal como lo enseña el icono de la barra.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WifiStatus {
+    Off,
+    Disconnected,
+    Connecting,
+    Connected {
+        /// Ruta D-Bus del punto de acceso en uso.
+        ap_path: String,
+        /// `None` si la red no anuncia su nombre.
+        ssid: Option<String>,
+        signal: u8,
+        internet: bool,
+    },
+}
+
+/// `NMDeviceState`: de «preparando» (40) a «conexiones secundarias» (90) se está conectando.
+const NM_DEVICE_STATE_PREPARE: u32 = 40;
+const NM_DEVICE_STATE_ACTIVATED: u32 = 100;
+
+/// `true` si `state` (`NMDeviceState`) es un paso intermedio de la conexión.
+fn is_connecting(state: u32) -> bool {
+    (NM_DEVICE_STATE_PREPARE..NM_DEVICE_STATE_ACTIVATED).contains(&state)
+}
+
+/// `NMConnectivityState` de IPv4 e IPv6: basta con que una llegue a internet. Sin internet son
+/// 1 (ninguna), 2 (portal cautivo) y 3 (limitada); 0 (desconocida) no se da por fallo.
+fn has_internet(ip4: u32, ip6: u32) -> bool {
+    !(1..=3).contains(&ip4.max(ip6))
+}
+
 pub struct NetworkService;
 
 impl NetworkService {
@@ -68,6 +99,66 @@ impl NetworkService {
             let _ = tx.send_blocking(ok);
         });
         rx.recv().await.unwrap_or(false)
+    }
+
+    /// Estado del Wi-Fi: encendido, conexión, intensidad de la señal y salida a internet.
+    ///
+    /// La conectividad es la del propio dispositivo, no la global de NetworkManager: con un cable
+    /// conectado a la vez, la global sería la del cable. NetworkManager solo detecta que falta
+    /// internet si tiene configurada su comprobación (`ConnectivityCheckAvailable`).
+    pub async fn wifi_status() -> WifiStatus {
+        if !Self::is_wifi_enabled().await {
+            return WifiStatus::Off;
+        }
+        Self::connection_status().await.unwrap_or(WifiStatus::Disconnected)
+    }
+
+    async fn connection_status() -> Option<WifiStatus> {
+        let conn = Connection::system().await.ok()?;
+        let dev_path = Self::find_wifi_device(&conn).await?;
+        let dev =
+            Self::get_all(&conn, &dev_path, "org.freedesktop.NetworkManager.Device").await?;
+        let prop = |key: &str| dev.get(key).and_then(extract_u32).unwrap_or(0);
+
+        let state = prop("State");
+        if is_connecting(state) {
+            return Some(WifiStatus::Connecting);
+        }
+        if state != NM_DEVICE_STATE_ACTIVATED {
+            return Some(WifiStatus::Disconnected);
+        }
+        // Al cambiar de punto de acceso hay un instante sin ninguno.
+        let Some(ap_path) = Self::get_active_ap_path(&conn, &dev_path).await else {
+            return Some(WifiStatus::Connecting);
+        };
+        let ap =
+            Self::get_all(&conn, &ap_path, "org.freedesktop.NetworkManager.AccessPoint").await?;
+        Some(WifiStatus::Connected {
+            ssid: Self::get_ap_ssid(&conn, &ap_path).await,
+            signal: ap.get("Strength").and_then(extract_u8).unwrap_or(0),
+            internet: has_internet(prop("Ip4Connectivity"), prop("Ip6Connectivity")),
+            ap_path,
+        })
+    }
+
+    /// Todas las propiedades de una interfaz de un objeto de NetworkManager.
+    async fn get_all(
+        conn: &Connection,
+        path: &str,
+        iface: &str,
+    ) -> Option<std::collections::HashMap<String, OwnedValue>> {
+        conn.call_method(
+            Some("org.freedesktop.NetworkManager"),
+            path,
+            Some("org.freedesktop.DBus.Properties"),
+            "GetAll",
+            &(iface,),
+        )
+        .await
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()
     }
 
     /// Obtiene el SSID de la red Wi-Fi activa actualmente
@@ -463,5 +554,32 @@ fn extract_u32(val: &OwnedValue) -> Option<u32> {
     match &**val {
         Value::U32(u) => Some(*u),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internet_needs_full_connectivity_on_either_ip_version() {
+        assert!(has_internet(4, 4));
+        assert!(has_internet(4, 1));
+        assert!(has_internet(1, 4));
+        assert!(!has_internet(3, 1));
+        assert!(!has_internet(2, 1));
+        assert!(!has_internet(1, 1));
+        // Desconocida: no se avisa de un fallo sin saberlo.
+        assert!(has_internet(0, 0));
+    }
+
+    #[test]
+    fn connecting_covers_only_intermediate_states() {
+        assert!(!is_connecting(30));
+        assert!(is_connecting(40));
+        assert!(is_connecting(70));
+        assert!(is_connecting(90));
+        assert!(!is_connecting(100));
+        assert!(!is_connecting(110));
     }
 }
