@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Malus Link: avisa si el firewall no deja recibir
+
+El instalador abre el puerto 53317, pero en un equipo instalado antes, con el firewall encendido después o con la red en otra zona seguía cerrado. La MacBook veía el equipo y decía «conexión rechazada»; aquí no quedaba ningún rastro del intento.
+
+### Cambios Clave
+- **Comprobación ([`firewall.rs`](../crates/link/src/firewall.rs)):** al activar la recepción se mira si la zona de la red en uso deja entrar 53317/TCP (puertos, servicios, reglas avanzadas o zona que lo acepta todo). firewalld lo contesta por D-Bus sin contraseña. Si no se puede saber, no se avisa.
+- **Aviso con «Permitir»:** pide la contraseña y ejecuta con `pkexec` el mismo [`malus-de-link-firewall.sh`](../scripts/malus-de-link-firewall.sh) del instalador, que ahora acepta la zona. Después se vuelve a comprobar. Con «Ahora no», el estado queda en el menú de Malus Link hasta que se cambie de modo.
+- **ufw:** sus reglas solo las lee root, así que el script deja la marca `/var/lib/malus-de/link-ufw-allowed` al abrir el puerto. Quien lo abriera antes de este cambio verá el aviso hasta pulsar «Permitir», que no duplica la regla.
+- **Sin cubrir:** reglas propias de nftables o iptables.
+
+### Verificación
+- firewalld real: `public` con el puerto abierto, `home` y `drop` cerradas, `trusted` abierta (prueba `live_firewalld_zones`, con `--ignored`).
+- El servicio completo en una sesión aislada, con firewalld, `pkexec` y notificaciones simulados: «Ahora no», contraseña cancelada, fallo, apertura correcta y puerto ya abierto.
+- El script con `firewall-cmd` y `ufw` simulados: con y sin zona, regla rechazada y sin firewall.
+- Pendiente: pulsar «Permitir» en la sesión real y probar con un ufw de verdad.
+
+---
+
 ## [2026-12-22] — Malus Link: lo que LocalSend necesita del sistema
 
 En una Fedora recién instalada, LocalSend no recibía nada: el cortafuegos cerraba el puerto 53317 y, sin `openssl`, Malus Link no podía crear su certificado. El único aviso visible hablaba de `owly`, que solo sirve para AirDrop de Apple.

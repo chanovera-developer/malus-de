@@ -434,6 +434,10 @@ impl LocalSendEngine {
         self.shared.lock().unwrap().last_error.clone()
     }
 
+    pub fn set_last_error(&self, error: Option<String>) {
+        self.shared.lock().unwrap().last_error = error;
+    }
+
     /// Envía un anuncio multicast de descubrimiento (incluso si estamos en modo Off,
     /// para descubrir otros equipos que sí están visibles) y espera brevemente respuestas.
     /// Si nadie contesta, pregunta a cada equipo de la red ([`sweep_local_network`]).

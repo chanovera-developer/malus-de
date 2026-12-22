@@ -10,6 +10,7 @@ use tracing::{info, warn};
 use zbus::interface;
 
 mod airdrop;
+mod firewall;
 mod localsend;
 // Paquetes de KDE Connect (ADR 0019), para cuando se implemente.
 #[allow(dead_code)]
@@ -46,6 +47,9 @@ impl LinkServer {
         let parsed = AirDropMode::from_str(&mode);
         // 1. Siempre aplicar en LocalSend (Wi-Fi/LAN sin cortar nunca la conexión)
         self.localsend.set_mode(parsed);
+        if parsed != AirDropMode::Off {
+            firewall::check_when_receiving(Arc::clone(&self.localsend));
+        }
 
         // 2. Solo tocar el radio AWDL/owly si el usuario activó compatibilidad Apple AirDrop
         let use_awdl = self.awdl_enabled.load(Ordering::SeqCst);
