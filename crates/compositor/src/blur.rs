@@ -677,6 +677,95 @@ struct BlurSlot {
     last_used: u64,
 }
 
+impl BlurSlot {
+    /// Reserva `(w, h)` en la textura enlazada, con filtrado lineal y bordes fijados.
+    unsafe fn allocate_bound_texture(gl: &ffi::Gles2, w: i32, h: i32) {
+        gl.TexImage2D(
+            ffi::TEXTURE_2D,
+            0,
+            ffi::RGBA as i32,
+            w,
+            h,
+            0,
+            ffi::RGBA,
+            ffi::UNSIGNED_BYTE,
+            std::ptr::null(),
+        );
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::LINEAR as i32);
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::LINEAR as i32);
+        gl.TexParameteri(
+            ffi::TEXTURE_2D,
+            ffi::TEXTURE_WRAP_S,
+            ffi::CLAMP_TO_EDGE as i32,
+        );
+        gl.TexParameteri(
+            ffi::TEXTURE_2D,
+            ffi::TEXTURE_WRAP_T,
+            ffi::CLAMP_TO_EDGE as i32,
+        );
+    }
+
+    unsafe fn ensure_source_size(&mut self, gl: &ffi::Gles2, w: i32, h: i32) {
+        if self.source_tex_size != (w, h) {
+            gl.BindTexture(ffi::TEXTURE_2D, self.source_tex);
+            Self::allocate_bound_texture(gl, w, h);
+            self.source_tex_size = (w, h);
+        }
+    }
+
+    unsafe fn ensure_fbo_size(&mut self, gl: &ffi::Gles2, w0: i32, h0: i32) {
+        if self.fbo_size == (w0, h0) {
+            return;
+        }
+        for i in 0..2 {
+            gl.BindTexture(ffi::TEXTURE_2D, self.fbo_textures[i]);
+            Self::allocate_bound_texture(gl, w0, h0);
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, self.fbos[i]);
+            gl.FramebufferTexture2D(
+                ffi::FRAMEBUFFER,
+                ffi::COLOR_ATTACHMENT0,
+                ffi::TEXTURE_2D,
+                self.fbo_textures[i],
+                0,
+            );
+        }
+        self.fbo_size = (w0, h0);
+    }
+
+    /// Copia en `source_tex` una región (en coordenadas GL) del framebuffer enlazado.
+    unsafe fn copy_framebuffer_region(
+        &self,
+        gl: &ffi::Gles2,
+        is_drm: bool,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    ) {
+        gl.BindTexture(ffi::TEXTURE_2D, self.source_tex);
+        let mut prev_read_buffer = 0;
+        gl.GetIntegerv(ffi::READ_BUFFER, &mut prev_read_buffer);
+        gl.ReadBuffer(if is_drm {
+            ffi::COLOR_ATTACHMENT0
+        } else {
+            ffi::BACK
+        });
+        gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, 0, 0, x, y, w, h);
+        gl.ReadBuffer(prev_read_buffer as u32);
+    }
+}
+
+/// Fondo desenfocado en vivo de una región de pantalla, para componerlo dentro de otro shader
+/// (la malla del Genie). Vale hasta el siguiente desenfoque del mismo [`GaussianBlur`].
+#[derive(Debug, Clone, Copy)]
+pub struct LiveBackdrop {
+    pub tex: ffi::types::GLuint,
+    /// Región de pantalla que cubre la textura, en píxeles físicos.
+    pub rect: Rectangle<i32, Physical>,
+    /// `true` si la fila 0 de la textura es la superior (DRM); en Winit es la inferior.
+    pub top_down: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct DockRefractProgram {
     program: ffi::types::GLuint,
@@ -1115,6 +1204,99 @@ impl GaussianBlur {
             gl.Uniform2f(self.gaussian_u_direction, 0.0, spread);
             gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
         }
+    }
+
+    /// Desenfoca lo que hay dibujado ahora en `region` y devuelve la textura, sin pintar nada.
+    /// Usa la captura propia del slot, así que no invalida el snapshot compartido del fondo.
+    pub fn prepare_live_backdrop(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        region: Rectangle<i32, Physical>,
+    ) -> Option<LiveBackdrop> {
+        if reduce_transparency_active() {
+            return None;
+        }
+        let rect = region
+            .intersection(Rectangle::from_size(screen_size))
+            .filter(|r| r.size.w >= 4 && r.size.h >= 4)?;
+        let (w, h) = (rect.size.w, rect.size.h);
+        let (w0, h0) = downsampled_size(w, h);
+        let top_down = projection[4] > 0.0;
+        let copy_y = if top_down {
+            rect.loc.y
+        } else {
+            screen_size.h - (rect.loc.y + h)
+        };
+        let slot_idx = self.acquire_slot(w, h, w0, h0, false);
+        let mut slot = self.slots[slot_idx];
+
+        unsafe {
+            let mut prev_fbo = 0;
+            let mut prev_viewport = [0; 4];
+            let mut prev_active_tex = 0;
+            let mut prev_program = 0;
+            let prev_blend = gl.IsEnabled(ffi::BLEND);
+            let prev_scissor = gl.IsEnabled(ffi::SCISSOR_TEST);
+            let prev_cull = gl.IsEnabled(ffi::CULL_FACE);
+            gl.GetIntegerv(ffi::FRAMEBUFFER_BINDING, &mut prev_fbo);
+            gl.GetIntegerv(ffi::VIEWPORT, prev_viewport.as_mut_ptr());
+            gl.GetIntegerv(ffi::ACTIVE_TEXTURE, &mut prev_active_tex);
+            gl.GetIntegerv(ffi::CURRENT_PROGRAM, &mut prev_program);
+
+            gl.ActiveTexture(ffi::TEXTURE0);
+            slot.ensure_source_size(gl, w, h);
+            slot.copy_framebuffer_region(gl, top_down, rect.loc.x, copy_y, w, h);
+            slot.ensure_fbo_size(gl, w0, h0);
+            self.slots[slot_idx] = slot;
+
+            if gl.VertexAttribDivisor.is_loaded() {
+                gl.VertexAttribDivisor(0, 0);
+                gl.VertexAttribDivisor(1, 0);
+            }
+            gl.DisableVertexAttribArray(0);
+            gl.DisableVertexAttribArray(1);
+            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.Disable(ffi::CULL_FACE);
+            gl.Disable(ffi::BLEND);
+            self.run_blur_passes(
+                gl,
+                &slot,
+                slot.source_tex,
+                (w, h),
+                [0.0, 0.0, 1.0, 1.0],
+                w0,
+                h0,
+                BLUR_GAUSSIAN_PASSES,
+            );
+
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, prev_fbo as u32);
+            gl.Viewport(
+                prev_viewport[0],
+                prev_viewport[1],
+                prev_viewport[2],
+                prev_viewport[3],
+            );
+            gl.ActiveTexture(prev_active_tex as u32);
+            gl.UseProgram(prev_program as u32);
+            if prev_blend != ffi::FALSE {
+                gl.Enable(ffi::BLEND);
+            }
+            if prev_scissor != ffi::FALSE {
+                gl.Enable(ffi::SCISSOR_TEST);
+            }
+            if prev_cull != ffi::FALSE {
+                gl.Enable(ffi::CULL_FACE);
+            }
+        }
+        Some(LiveBackdrop {
+            tex: slot.fbo_textures[0],
+            rect,
+            top_down,
+        })
     }
 
     /// Aplica desenfoque gaussiano a la región de pantalla de la ventana dada
@@ -1798,8 +1980,8 @@ impl GaussianBlur {
         );
     }
 
-    /// Aplica el blur de barra lateral translúcida sobre el frame offscreen de una ventana antes de
-    /// componer sus superficies (para mantener el efecto cristal durante Genie y Black Hole).
+    /// Aplica el blur de una ventana translúcida (barra lateral o completa) sobre el frame offscreen de una ventana antes de
+    /// componer sus superficies (miniatura del Dock y Black Hole).
     #[allow(clippy::too_many_arguments)]
     pub fn render_translucent_offscreen_blur(
         &mut self,
@@ -1807,12 +1989,24 @@ impl GaussianBlur {
         screen_size: Size<i32, Physical>,
         screen_win_rect: Rectangle<i32, Physical>,
         offscreen_win_rect: Rectangle<i32, Physical>,
+        is_branches: bool,
+        is_full_translucent: bool,
         scale: f64,
         win_phys_r: Option<i32>,
         should_round: bool,
     ) {
-        let src_blur_rect = translucent_window_blur_rect(screen_win_rect, scale, win_phys_r);
-        let dst_blur_rect = translucent_window_blur_rect(offscreen_win_rect, scale, win_phys_r);
+        let blur_rect = |rect| {
+            crate::backend::translucent_window_blur_rect(
+                rect,
+                is_branches,
+                true,
+                is_full_translucent,
+                win_phys_r,
+                scale,
+            )
+        };
+        let src_blur_rect = blur_rect(screen_win_rect);
+        let dst_blur_rect = blur_rect(offscreen_win_rect);
         let corner_radius = if should_round {
             win_phys_r.unwrap_or(0) as f32
         } else {
@@ -1925,89 +2119,17 @@ impl GaussianBlur {
             gl.GetIntegerv(ffi::VIEWPORT, prev_viewport.as_mut_ptr());
 
             // 2. Asegurar tamaño exacto de textura origen del slot (solo cuando no viene de snapshot)
-            if !from_capture && slot.source_tex_size != (w, h) {
-                gl.BindTexture(ffi::TEXTURE_2D, slot.source_tex);
-                gl.TexImage2D(
-                    ffi::TEXTURE_2D,
-                    0,
-                    ffi::RGBA as i32,
-                    w,
-                    h,
-                    0,
-                    ffi::RGBA,
-                    ffi::UNSIGNED_BYTE,
-                    std::ptr::null(),
-                );
-                gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::LINEAR as i32);
-                gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::LINEAR as i32);
-                gl.TexParameteri(
-                    ffi::TEXTURE_2D,
-                    ffi::TEXTURE_WRAP_S,
-                    ffi::CLAMP_TO_EDGE as i32,
-                );
-                gl.TexParameteri(
-                    ffi::TEXTURE_2D,
-                    ffi::TEXTURE_WRAP_T,
-                    ffi::CLAMP_TO_EDGE as i32,
-                );
-                slot.source_tex_size = (w, h);
+            if !from_capture {
+                slot.ensure_source_size(gl, w, h);
             }
 
             // 3. Copiar región del framebuffer de pantalla actual a source_tex
-            if from_capture {
-                gl.BindTexture(ffi::TEXTURE_2D, self.snapshot_tex);
-            } else {
-                gl.BindTexture(ffi::TEXTURE_2D, slot.source_tex);
-                let mut prev_read_buffer = 0;
-                gl.GetIntegerv(ffi::READ_BUFFER, &mut prev_read_buffer);
-                gl.ReadBuffer(if src_is_drm {
-                    ffi::COLOR_ATTACHMENT0
-                } else {
-                    ffi::BACK
-                });
-                gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, 0, 0, copy_x, copy_y, w, h);
-                gl.ReadBuffer(prev_read_buffer as u32);
+            if !from_capture {
+                slot.copy_framebuffer_region(gl, src_is_drm, copy_x, copy_y, w, h);
             }
 
             // 4. Asegurar tamaños exactos de texturas FBO intermedias del slot
-            if slot.fbo_size != (w0, h0) {
-                for i in 0..2 {
-                    gl.BindTexture(ffi::TEXTURE_2D, slot.fbo_textures[i]);
-                    gl.TexImage2D(
-                        ffi::TEXTURE_2D,
-                        0,
-                        ffi::RGBA as i32,
-                        w0,
-                        h0,
-                        0,
-                        ffi::RGBA,
-                        ffi::UNSIGNED_BYTE,
-                        std::ptr::null(),
-                    );
-                    gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::LINEAR as i32);
-                    gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::LINEAR as i32);
-                    gl.TexParameteri(
-                        ffi::TEXTURE_2D,
-                        ffi::TEXTURE_WRAP_S,
-                        ffi::CLAMP_TO_EDGE as i32,
-                    );
-                    gl.TexParameteri(
-                        ffi::TEXTURE_2D,
-                        ffi::TEXTURE_WRAP_T,
-                        ffi::CLAMP_TO_EDGE as i32,
-                    );
-
-                    gl.BindFramebuffer(ffi::FRAMEBUFFER, slot.fbos[i]);
-                    gl.FramebufferTexture2D(
-                        ffi::FRAMEBUFFER,
-                        ffi::COLOR_ATTACHMENT0,
-                        ffi::TEXTURE_2D,
-                        slot.fbo_textures[i],
-                        0,
-                    );
-                }
-                slot.fbo_size = (w0, h0);
-            }
+            slot.ensure_fbo_size(gl, w0, h0);
             self.slots[slot_idx] = slot;
 
             if gl.VertexAttribDivisor.is_loaded() {
@@ -2760,8 +2882,8 @@ impl GaussianBlur {
             gl.BlendFuncSeparate(
                 ffi::SRC_ALPHA,
                 ffi::ONE_MINUS_SRC_ALPHA,
-                ffi::ZERO,
                 ffi::ONE,
+                ffi::ONE_MINUS_SRC_ALPHA,
             );
             if gl.VertexAttribDivisor.is_loaded() {
                 gl.VertexAttribDivisor(0, 0);
@@ -2850,17 +2972,6 @@ impl GaussianBlur {
             [0.28, 0.65, 1.0, 0.55],
         );
     }
-}
-
-/// Calcula el rectángulo de desenfoque de barra lateral para ventanas translúcidas (`212pt` + margen de esquina).
-pub fn translucent_window_blur_rect(
-    win_rect: Rectangle<i32, Physical>,
-    scale: f64,
-    win_phys_r: Option<i32>,
-) -> Rectangle<i32, Physical> {
-    let sidebar_blur_w = ((malus_de_common::config::GLASS_SIDEBAR_WIDTH as f64 * scale).round() as i32 + win_phys_r.unwrap_or(0) as i32 + 4)
-        .min(win_rect.size.w.max(0));
-    Rectangle::new(win_rect.loc, (sidebar_blur_w, win_rect.size.h).into())
 }
 
 /// Dibuja la previsualización lógica de ajuste de ventana (Snap Preview) en el monitor indicado.

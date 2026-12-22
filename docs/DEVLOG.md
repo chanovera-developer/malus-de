@@ -4,6 +4,29 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — El desenfoque acompaña a la ventana al minimizar, maximizar y restaurar
+
+El cristal de Ajustes, Branches, Quick Look y la terminal desaparecía al minimizar y volvía de golpe al restaurar. Al maximizar o restaurar, además, iba a otro ritmo que el contenido.
+
+### Cambios Clave
+- **Minimizar y restaurar desde el Dock ([`magic_lamp.rs`](../crates/compositor/src/magic_lamp.rs), [`blur.rs`](../crates/compositor/src/blur.rs), [`capture.rs`](../crates/compositor/src/capture.rs)):**
+  - Antes la captura de la ventana llevaba horneado un desenfoque fijo, y solo de la barra lateral de 212 pt. La terminal, que es translúcida entera, se quedaba sin él.
+  - Ahora la captura va sin desenfoque. En cada fotograma se desenfoca lo que hay detrás (`GaussianBlur::prepare_live_backdrop`) y el shader de la malla lo compone bajo la ventana: lo muestrea en su posición de pantalla y lo recorta, en squircle, en el espacio de la ventana. Así se deforma con ella. Vale para el efecto genio y para el de escala.
+  - La captura incluye el reflejo del cristal y, si la ventana está maximizada, omite el borde exterior, como en pantalla.
+  - La miniatura del Dock sigue llevando el desenfoque horneado, ahora con la zona correcta. El cierre con Agujero Negro usa la misma corrección.
+- **Maximizar, restaurar y anclar (`SnapTransition` en [`state.rs`](../crates/compositor/src/state.rs)):** el desenfoque seguía al rectángulo animado, mientras que el contenido saltaba de tamaño cuando la aplicación respondía.
+  - **Al crecer**, la animación arranca cuando llega el búfer grande, o a los 120 ms si la aplicación tarda más.
+  - **Al encoger**, se recorta el búfer grande y el tamaño nuevo se pide al 60 % de la animación. Esta no termina hasta que llega el búfer pequeño, con 300 ms de margen.
+  - Los búferes se siguen dibujando 1:1, sin escalar. Las ventanas X11 no cambian.
+- **Límite conocido:** si un lado crece y el otro encoge (p. ej. de una ventana alta a media pantalla baja), se trata como crecer, y en el lado que encoge puede quedar un hueco breve con el respaldo esmerilado de siempre.
+
+### Verificación
+- El shader real, ejecutado fuera de pantalla (EGL): en reposo coincide con la composición de la ventana viva (diferencia media de 0,08 sobre 255), y DRM y Winit dan el mismo resultado durante la deformación.
+- `cargo test --release -p malus-de-compositor`: 174 tests en verde, 4 de ellos nuevos (espera al crecer, aplicación que no responde, recorte al encoger y región que barre la malla).
+- Visto bueno del usuario en la sesión real (2026-12-21).
+
+---
+
 ## [2026-12-21] — Dock: la distorsión del cristal, medida sobre macOS Tahoe
 
 La lente del Dock se rehace a partir de 13 capturas de macOS con una ventana bajando por detrás. Antes se había ajustado a ojo; ahora las constantes salen de un ajuste por mínimos cuadrados.

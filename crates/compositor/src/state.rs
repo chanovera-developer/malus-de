@@ -116,6 +116,13 @@ pub struct GenieAnimation {
 pub const SNAP_TRANSITION_DURATION: Duration = Duration::from_millis(220);
 /// Cambio de tamaño de una hoja (Guardar compacto ↔ expandido).
 pub const SHEET_RESIZE_DURATION: Duration = Duration::from_millis(280);
+/// Al crecer, espera máxima al búfer grande de la aplicación antes de empezar a animar.
+const SNAP_BUFFER_WAIT: Duration = Duration::from_millis(120);
+/// Al encoger, margen tras la animación para que la aplicación entregue el búfer pequeño.
+const SNAP_BUFFER_GRACE: Duration = Duration::from_millis(300);
+/// Al encoger, avance de la animación en el que se pide el tamaño nuevo a la aplicación: con la
+/// curva ease-out el rectángulo ya ha hecho el 94 % del recorrido.
+const SNAP_RESTORE_CONFIGURE_AT: f64 = 0.6;
 
 /// Forma de un popover con flecha superior (estilo Finder), en px lógicos.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -211,6 +218,19 @@ const POPUP_ARROW_MATCH_WINDOW: Duration = Duration::from_millis(800);
 /// siga contando como abierta (ver `dock_folder_popup_lost_at`).
 const DOCK_FOLDER_POPUP_RECREATE_GRACE: Duration = Duration::from_millis(300);
 
+/// Sincronización de una `SnapTransition` con el búfer del cliente, para que el contenido cubra
+/// siempre el rectángulo animado y el desenfoque no vaya a otro ritmo que la ventana. Guarda el
+/// tamaño que tenía la ventana al empezar: el búfer nuevo ha llegado cuando cambia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapBufferSync {
+    /// Sin espera: el búfer nuevo ya llegó, o el tamaño no cambia.
+    Ready,
+    /// Crece: la animación no arranca hasta que llega el búfer grande.
+    BeforeStart(Size<i32, Logical>),
+    /// Encoge: se recorta el búfer grande y el pequeño se pide cerca del final.
+    BeforeEnd(Size<i32, Logical>),
+}
+
 /// Animación suave de interpolación geométrica para transiciones de maximizar, restaurar y Aero Snap
 #[derive(Debug, Clone)]
 pub struct SnapTransition {
@@ -225,6 +245,11 @@ pub struct SnapTransition {
     /// que crece o encoge alrededor del centro. Donde el rectángulo sobresale del búfer (al
     /// contraer) lo cubre el respaldo de transición.
     pub centered_reveal: bool,
+    /// Espera pendiente del búfer del cliente (ver [`SnapBufferSync`]).
+    pub buffer_sync: SnapBufferSync,
+    /// La ventana encoge desde maximizada o anclada. El cliente sigue «maximizado» hasta casi el
+    /// final, pero ya se dibuja como ventana flotante.
+    pub restoring: bool,
 }
 
 impl SnapTransition {
@@ -243,7 +268,43 @@ impl SnapTransition {
             target_loc,
             target_size: Size::from((target_size.w.max(1), target_size.h.max(1))),
             centered_reveal: false,
+            buffer_sync: SnapBufferSync::Ready,
+            restoring: false,
         }
+    }
+
+    /// Acompasa la transición con el búfer del cliente, que ahora mide `client_size`.
+    pub fn synced_with_client(mut self, client_size: Size<i32, Logical>) -> Self {
+        if self.target_size.w > client_size.w || self.target_size.h > client_size.h {
+            self.start_time += SNAP_BUFFER_WAIT;
+            self.buffer_sync = SnapBufferSync::BeforeStart(client_size);
+        } else if self.target_size != client_size {
+            self.buffer_sync = SnapBufferSync::BeforeEnd(client_size);
+            self.restoring = true;
+        }
+        self
+    }
+
+    /// El cliente ha confirmado un búfer de tamaño `size`: si es el que se esperaba, la animación
+    /// arranca (al crecer) o puede terminar (al encoger).
+    pub fn on_client_commit(&mut self, size: Size<i32, Logical>, now: Instant) {
+        match self.buffer_sync {
+            SnapBufferSync::BeforeStart(old) if size != old => {
+                self.start_time = self.start_time.min(now);
+                self.buffer_sync = SnapBufferSync::Ready;
+            }
+            SnapBufferSync::BeforeEnd(old) if size != old => {
+                self.buffer_sync = SnapBufferSync::Ready;
+            }
+            _ => {}
+        }
+    }
+
+    /// Indica si ya toca enviar al cliente el tamaño nuevo (al encoger se retrasa).
+    pub fn configure_due(&self, now: Instant) -> bool {
+        !matches!(self.buffer_sync, SnapBufferSync::BeforeEnd(_))
+            || now.saturating_duration_since(self.start_time)
+                >= self.duration.mul_f64(SNAP_RESTORE_CONFIGURE_AT)
     }
 
     /// Transición de una hoja entre dos tamaños (ver `centered_reveal`). Los rectángulos son
@@ -283,8 +344,14 @@ impl SnapTransition {
         )
     }
 
+    /// Al encoger no termina hasta que llega el búfer pequeño (con un margen máximo): si no, el
+    /// grande se vería un instante sin recortar.
     pub fn is_finished(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.start_time) >= self.duration
+        let grace = match self.buffer_sync {
+            SnapBufferSync::BeforeEnd(_) => SNAP_BUFFER_GRACE,
+            _ => Duration::ZERO,
+        };
+        now.saturating_duration_since(self.start_time) >= self.duration + grace
     }
 
     /// Calcula la geometría física manteniendo estrictamente escala **1:1 estática** durante toda
@@ -681,6 +748,9 @@ pub struct MalusState {
         HashMap<WlSurface, (Vec<crate::black_hole::CachedSurfaceLayer>, Instant)>,
     pub pending_black_holes: Vec<crate::black_hole::PendingBlackHoleClose>,
     pub snap_transitions: HashMap<WlSurface, SnapTransition>,
+    /// Ventanas que encogen con el tamaño nuevo ya pendiente pero aún sin enviar al cliente
+    /// (ver [`SnapBufferSync::BeforeEnd`]).
+    pub deferred_snap_configures: Vec<ToplevelSurface>,
     /// Pegado pedido por el portapapeles (instante de la petición): se envía Ctrl+V cuando
     /// el foco de teclado vuelve a una ventana (al cerrarse el menú desde el que se pidió).
     pub pending_paste: Option<Instant>,
@@ -2535,6 +2605,7 @@ impl MalusState {
             cached_close_snapshots: HashMap::new(),
             pending_black_holes: Vec::new(),
             snap_transitions: HashMap::new(),
+            deferred_snap_configures: Vec::new(),
             pending_paste: None,
             quicklook_zooms: HashMap::new(),
             pending_quicklook_open: None,
@@ -4537,6 +4608,7 @@ impl MalusState {
                     cached_layers.len()
                 );
 
+                let flags = WindowRenderFlags::from_window(win, surf);
                 self.pending_black_holes
                     .push(crate::black_hole::PendingBlackHoleClose {
                         effect: crate::black_hole::CloseEffect::BlackHole,
@@ -4549,6 +4621,8 @@ impl MalusState {
                         is_active,
                         is_firefox: is_firefox_window(win),
                         is_translucent: is_translucent_window(win),
+                        is_branches: flags.is_branches,
+                        is_full_translucent: flags.is_full_translucent,
                         custom_corner_radius: None,
                         blur_insets: (0, 0, 0, 0),
                         title: window_title_for_ssd(win),
@@ -4599,6 +4673,7 @@ impl MalusState {
         let geo = win.geometry();
         let visible = from.1 > 0.001 && !self.expose.active && !self.minimized_windows.contains_key(surf);
         if let (true, Some(loc)) = (visible, self.space.element_location(win)) {
+            let flags = WindowRenderFlags::from_window(win, surf);
             self.pending_black_holes.push(crate::black_hole::PendingBlackHoleClose {
                 effect: crate::black_hole::CloseEffect::ModalZoom {
                     from_k: from.0,
@@ -4618,6 +4693,8 @@ impl MalusState {
                 is_active,
                 is_firefox: is_firefox_window(win),
                 is_translucent: is_translucent_window(win),
+                is_branches: flags.is_branches,
+                is_full_translucent: flags.is_full_translucent,
                 custom_corner_radius: None,
                 blur_insets: (0, 0, 0, 0),
                 title: window_title_for_ssd(win),
@@ -5328,6 +5405,42 @@ impl MalusState {
         None
     }
 
+    /// Envía al cliente el tamaño nuevo de un maximizado, restaurado o anclado. Si la ventana
+    /// encoge lo deja pendiente, y [`Self::update_snap_transitions`] lo envía cerca del final.
+    fn send_snap_configure(&mut self, toplevel: &ToplevelSurface) {
+        self.deferred_snap_configures.retain(|t| t != toplevel);
+        let due = self
+            .snap_transitions
+            .get(toplevel.wl_surface())
+            .map_or(true, |trans| trans.configure_due(Instant::now()));
+        if due {
+            toplevel.send_configure();
+        } else {
+            self.deferred_snap_configures.push(toplevel.clone());
+        }
+    }
+
+    /// Mantenimiento por fotograma de las transiciones de maximizar, restaurar y anclar: descarta
+    /// las terminadas y envía los tamaños aplazados. Si la transición se canceló (p. ej. al
+    /// arrastrar la ventana), el tamaño pendiente se envía ya.
+    pub fn update_snap_transitions(&mut self, now: Instant) {
+        self.snap_transitions
+            .retain(|_, trans| !trans.is_finished(now));
+        let transitions = &self.snap_transitions;
+        self.deferred_snap_configures.retain(|toplevel| {
+            if !toplevel.alive() {
+                return false;
+            }
+            let due = transitions
+                .get(toplevel.wl_surface())
+                .map_or(true, |trans| trans.configure_due(now));
+            if due {
+                let _ = toplevel.send_pending_configure();
+            }
+            !due
+        });
+    }
+
     /// Sincroniza inmediatamente el estado `Activated` de todas las ventanas en `Space`.
     pub fn sync_window_activation(&mut self, focused: Option<&WlSurface>) {
         let active_surface = self.effective_active_window_surface(focused);
@@ -5344,7 +5457,9 @@ impl MalusState {
             // `xdg_toplevel.configure` de activación o desactivación.
             win.set_activated(is_focused);
             if let Some(toplevel) = win.toplevel() {
-                if toplevel.has_pending_changes() {
+                // Un tamaño aplazado saldría aquí antes de tiempo; la activación viaja con él.
+                let is_deferred = self.deferred_snap_configures.contains(toplevel);
+                if !is_deferred && toplevel.has_pending_changes() {
                     let _ = toplevel.send_pending_configure();
                 }
             } else if is_focused {
@@ -7212,16 +7327,17 @@ pub fn snap_window(
         && start_size.w > 0
         && start_size.h > 0
     {
-        state.snap_transitions.insert(
-            surface.clone(),
-            SnapTransition::new(
-                start_loc,
-                start_size,
-                target_loc,
-                final_target_size,
-                SNAP_TRANSITION_DURATION,
-            ),
+        let mut transition = SnapTransition::new(
+            start_loc,
+            start_size,
+            target_loc,
+            final_target_size,
+            SNAP_TRANSITION_DURATION,
         );
+        if window.toplevel().is_some() && target_size.is_some() {
+            transition = transition.synced_with_client(cur_geo.size);
+        }
+        state.snap_transitions.insert(surface.clone(), transition);
     } else {
         state.snap_transitions.remove(&surface);
     }
@@ -7234,7 +7350,7 @@ pub fn snap_window(
                 top_state.states.set(s);
             }
         });
-        toplevel.send_configure();
+        state.send_snap_configure(toplevel);
     } else if let Some(x11) = window.x11_surface() {
         let is_max = mode == SnapMode::Maximize;
         let _ = x11.set_maximized(is_max);
@@ -7560,16 +7676,17 @@ fn apply_tile_rect(
         && start_size.w > 0
         && start_size.h > 0
     {
-        state.snap_transitions.insert(
-            surface.clone(),
-            SnapTransition::new(
-                start_loc,
-                start_size,
-                target_loc,
-                target_size,
-                SNAP_TRANSITION_DURATION,
-            ),
+        let mut transition = SnapTransition::new(
+            start_loc,
+            start_size,
+            target_loc,
+            target_size,
+            SNAP_TRANSITION_DURATION,
         );
+        if window.toplevel().is_some() {
+            transition = transition.synced_with_client(cur_geo.size);
+        }
+        state.snap_transitions.insert(surface.clone(), transition);
     } else {
         state.snap_transitions.remove(&surface);
     }
@@ -7583,7 +7700,7 @@ fn apply_tile_rect(
             top_state.states.set(XdgState::TiledTop);
             top_state.states.set(XdgState::TiledBottom);
         });
-        toplevel.send_configure();
+        state.send_snap_configure(toplevel);
     } else if let Some(x11) = window.x11_surface() {
         let _ = x11.set_maximized(false);
         let _ = x11.configure(Some(Rectangle::new(target_loc, target_size)));
@@ -10919,6 +11036,9 @@ impl CompositorHandler for MalusState {
         if let Some(window) = window {
             window.on_commit();
             if is_root_window_surface(&window, surface) {
+                if let Some(trans) = self.snap_transitions.get_mut(surface) {
+                    trans.on_client_commit(window.geometry().size, Instant::now());
+                }
                 if let Some(toplevel) = window.toplevel() {
                     let sheet_parent = self.sheet_parent_for(surface, &window);
                     let is_system_action_confirmation = toplevel.parent().is_some()
@@ -12532,6 +12652,8 @@ impl WlrLayerShellHandler for MalusState {
                         // un bloque blanco de ventanas claras): capturar únicamente la superficie
                         // premultiplicada del globo con canal alfa limpio.
                         is_translucent: false,
+                        is_branches: false,
+                        is_full_translucent: false,
                         custom_corner_radius: Some(
                             crate::media_keys::NOTIFICATION_CORNER_RADIUS as f32,
                         ),
@@ -13167,6 +13289,8 @@ mod tests {
             target_loc: Point::from((0, 32)),
             target_size: Size::from((1920, 1048)),
             centered_reveal: false,
+            buffer_sync: super::SnapBufferSync::Ready,
+            restoring: false,
         };
 
         // Inicio exacto (t = 0)
@@ -13764,6 +13888,92 @@ mod tests {
     }
 
     #[test]
+    fn snap_transition_growing_waits_for_the_client_buffer() {
+        use smithay::utils::{Point, Size};
+        use std::time::Duration;
+
+        let small = Size::from((800, 600));
+        let big = Size::from((1920, 1048));
+        let requested = std::time::Instant::now();
+        let mut trans = super::SnapTransition::new(
+            Point::from((100, 100)),
+            small,
+            Point::from((0, 32)),
+            big,
+            super::SNAP_TRANSITION_DURATION,
+        )
+        .synced_with_client(small);
+        assert!(trans.configure_due(requested), "al crecer, el tamaño se pide enseguida");
+
+        // Sin búfer grande, el rectángulo (y con él el desenfoque) no se mueve.
+        let waiting = requested + Duration::from_millis(60);
+        trans.on_client_commit(small, waiting);
+        assert_eq!(trans.current_geometry(waiting).1, small);
+
+        // Al llegar, arranca desde el principio.
+        trans.on_client_commit(big, waiting);
+        assert_eq!(trans.current_geometry(waiting).1, small);
+        let end = waiting + super::SNAP_TRANSITION_DURATION;
+        assert_eq!(trans.current_geometry(end).1, big);
+        assert!(trans.is_finished(end));
+    }
+
+    #[test]
+    fn snap_transition_growing_starts_anyway_if_the_client_never_answers() {
+        use smithay::utils::{Point, Size};
+
+        let small = Size::from((800, 600));
+        let trans = super::SnapTransition::new(
+            Point::from((100, 100)),
+            small,
+            Point::from((0, 32)),
+            Size::from((1920, 1048)),
+            super::SNAP_TRANSITION_DURATION,
+        )
+        .synced_with_client(small);
+        let late = std::time::Instant::now()
+            + super::SNAP_BUFFER_WAIT
+            + super::SNAP_TRANSITION_DURATION;
+        assert!(trans.is_finished(late));
+    }
+
+    #[test]
+    fn snap_transition_shrinking_keeps_the_big_buffer_until_the_end() {
+        use smithay::utils::{Logical, Point, Rectangle, Size};
+        use std::time::Duration;
+
+        let small = Size::from((800, 600));
+        let big = Size::from((1920, 1048));
+        let mut trans = super::SnapTransition::new(
+            Point::from((0, 32)),
+            big,
+            Point::from((100, 100)),
+            small,
+            super::SNAP_TRANSITION_DURATION,
+        )
+        .synced_with_client(big);
+        let t0 = trans.start_time;
+        assert!(trans.restoring);
+        assert!(!trans.configure_due(t0));
+
+        // El búfer grande cubre todo el rectángulo animado: no hace falta respaldo.
+        let geo: Rectangle<i32, Logical> = Rectangle::new(Point::from((0, 0)), big);
+        for ms in [0, 60, 130, 220, 260] {
+            let (_, _, _, clip, _, _, win_rect) =
+                trans.render_geometry(geo, Point::from((0, 0)), 1.0, t0 + Duration::from_millis(ms));
+            assert_eq!(clip, Some(win_rect));
+        }
+
+        assert!(trans.configure_due(t0 + Duration::from_millis(140)));
+        // No termina hasta que llega el búfer pequeño.
+        let end = t0 + super::SNAP_TRANSITION_DURATION;
+        assert!(!trans.is_finished(end));
+        assert!(trans.is_finished(end + super::SNAP_BUFFER_GRACE));
+        trans.on_client_commit(small, end);
+        assert!(trans.is_finished(end));
+    }
+
+    #[test]
     fn sheet_resize_reveals_fixed_buffer_around_center() {
         use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -13818,6 +14028,8 @@ mod tests {
             target_loc: Point::from((0, 32)),
             target_size: Size::from((1920, 1048)),
             centered_reveal: false,
+            buffer_sync: super::SnapBufferSync::Ready,
+            restoring: false,
         };
 
         let mid = start_time + Duration::from_millis(110);

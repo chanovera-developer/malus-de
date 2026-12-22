@@ -1454,6 +1454,10 @@ pub fn run_winit() -> Result<()> {
                                         .map(|x| (x.is_fullscreen(), x.is_maximized()))
                                 })
                                 .unwrap_or((false, false));
+                            // Al restaurar, el cliente sigue «maximizado» hasta casi el final de la
+                            // animación, pero ya se dibuja como ventana flotante.
+                            let is_maximized = is_maximized
+                                && !trans_opt.as_ref().is_some_and(|trans| trans.restoring);
 
                             let kb_focus_now = state.seat.get_keyboard().and_then(|k| k.current_focus());
                             let is_active =
@@ -3382,6 +3386,18 @@ pub fn run_winit() -> Result<()> {
                                             )
                                         })
                                         .unwrap_or(false);
+                                    // Fondo desenfocado en vivo, para que el cristal se deforme con la
+                                    // ventana. Se captura antes de dibujar su sombra.
+                                    let glass = snap.glass.and_then(|glass| {
+                                        let blur = blur_pipeline.as_mut()?;
+                                        let backdrop = blur.prepare_live_backdrop(
+                                            gl,
+                                            &projection,
+                                            size,
+                                            crate::magic_lamp::genie_sweep_region(win_rect, target),
+                                        )?;
+                                        Some((glass, backdrop))
+                                    });
                                     if let (Some(r), Some(ref shadow)) =
                                         (win_phys_r, shadow_pipeline.as_ref())
                                     {
@@ -3406,6 +3422,7 @@ pub fn run_winit() -> Result<()> {
                                         mf.k,
                                         mf.j,
                                         mf.alpha,
+                                        glass,
                                     );
                                 }
                             });
@@ -3722,9 +3739,7 @@ pub fn run_winit() -> Result<()> {
 
         // Limpiar transiciones de maximizado/restauración finalizadas
         let now = Instant::now();
-        state
-            .snap_transitions
-            .retain(|_, trans| !trans.is_finished(now));
+        state.update_snap_transitions(now);
 
         // Notificar fotogramas a los clientes de ventanas activas (evita despertar apps minimizadas u ocluidas a 60 Hz)
         let now_ms = start_time.elapsed().as_millis() as u32;

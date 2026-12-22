@@ -1,6 +1,11 @@
+use crate::blur::LiveBackdrop;
 use crate::genie::GenieRect;
 use malus_de_common::config::DockPosition;
-use smithay::backend::renderer::gles::{ffi, GlesTexture};
+use smithay::backend::renderer::{
+    gles::{ffi, GlesTexture},
+    Texture,
+};
+use smithay::utils::{Physical, Rectangle};
 use std::ffi::CString;
 
 pub struct MagicLampAnimation {
@@ -265,8 +270,8 @@ pub fn compute_minimize_frame(
         } else {
             1.0 - progress_curve
         };
-        let target_w = target_rect.width.max(24.0);
-        let target_h = target_rect.height.max(24.0);
+        let target_w = target_rect.width.max(MIN_TARGET_SIZE);
+        let target_h = target_rect.height.max(MIN_TARGET_SIZE);
         let scaled_rect = GenieRect {
             x: win_rect.x + (target_rect.x - win_rect.x) * eased,
             y: win_rect.y + (target_rect.y - win_rect.y) * eased,
@@ -304,6 +309,7 @@ uniform int u_n_rows;
 uniform int u_direction;     // 0 = Bottom, 1 = Left, 2 = Right
 
 out vec2 v_uv;
+out vec2 v_screen;
 
 float safe_pow(float x, float e) {
     return x <= 0.0 ? 0.0 : pow(x, e);
@@ -417,6 +423,7 @@ void main() {
         v_uv = vec2(vx, s);
     }
 
+    v_screen = pos;
     vec3 ndc = u_matrix * vec3(pos, 1.0);
     gl_Position = vec4(ndc.xy, 0.0, 1.0);
 }
@@ -426,19 +433,78 @@ const GENIE_FRAG_SRC: &str = r#"#version 300 es
 precision highp float;
 
 in vec2 v_uv;
+in vec2 v_screen;
 out vec4 frag_color;
 
 uniform sampler2D u_tex;
 uniform float u_alpha;
 
+// Cristal: el fondo desenfocado se muestrea en la posición de pantalla, pero se recorta en el
+// espacio de la ventana, así que se deforma con ella.
+uniform int u_glass_on;
+uniform sampler2D u_backdrop;
+uniform vec4 u_backdrop_rect;   // región de pantalla (x, y, w, h) que cubre u_backdrop
+uniform int u_backdrop_top_down;
+uniform vec4 u_glass_rect;      // zona esmerilada (x, y, w, h) en píxeles de la captura
+uniform vec2 u_tex_size;
+uniform float u_glass_radius;
+
+float glass_mask() {
+    vec2 b = u_glass_rect.zw * 0.5;
+    vec2 p = v_uv * u_tex_size - u_glass_rect.xy - b;
+    float r = min(u_glass_radius, min(b.x, b.y));
+    vec2 d = abs(p) - b + vec2(r);
+    float dist = (d.x <= 0.0 || d.y <= 0.0)
+        ? max(d.x, d.y) - r
+        : pow(pow(d.x, 4.2) + pow(d.y, 4.2), 1.0 / 4.2) - r;
+    float edge_aa = max(fwidth(dist), 1.0);
+    if (r <= 1.0) {
+        return dist <= 0.0 ? 1.0 : 0.0;
+    }
+    return 1.0 - smoothstep(-edge_aa, 0.0, dist);
+}
+
 void main() {
     vec4 tex = texture(u_tex, v_uv);
+    if (u_glass_on == 1) {
+        float mask = glass_mask();
+        vec2 uv = (v_screen - u_backdrop_rect.xy) / u_backdrop_rect.zw;
+        if (u_backdrop_top_down == 0) {
+            uv.y = 1.0 - uv.y;
+        }
+        vec3 back = texture(u_backdrop, uv).rgb;
+        tex += vec4(back * mask, mask) * (1.0 - tex.a);
+    }
     if (tex.a <= 0.002) {
         discard;
     }
     frag_color = tex * u_alpha;
 }
 "#;
+
+/// Zona esmerilada de una captura de ventana, en píxeles físicos de la propia captura.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GenieGlass {
+    pub rect: Rectangle<i32, Physical>,
+    pub corner_radius: f32,
+}
+
+/// Región de pantalla que barre la malla: la unión de la ventana y su hueco del Dock. Es la misma
+/// en toda la animación, para que la rejilla del desenfoque no tiemble.
+pub fn genie_sweep_region(win: GenieRect, target: GenieRect) -> Rectangle<i32, Physical> {
+    let x0 = win.x.min(target.x).floor() as i32;
+    let y0 = win.y.min(target.y).floor() as i32;
+    let x1 = (win.x + win.width)
+        .max(target.x + target.width.max(MIN_TARGET_SIZE))
+        .ceil() as i32;
+    let y1 = (win.y + win.height)
+        .max(target.y + target.height.max(MIN_TARGET_SIZE))
+        .ceil() as i32;
+    Rectangle::new((x0, y0).into(), (x1 - x0, y1 - y0).into())
+}
+
+/// Lado mínimo con el que la malla llega al hueco del Dock.
+const MIN_TARGET_SIZE: f32 = 24.0;
 
 /// Pipeline GPU OpenGL ES 3.0 para renderizar la deformación Genie sobre un snapshot único.
 pub struct GeniePipeline {
@@ -452,6 +518,13 @@ pub struct GeniePipeline {
     u_direction: ffi::types::GLint,
     u_tex: ffi::types::GLint,
     u_alpha: ffi::types::GLint,
+    u_glass_on: ffi::types::GLint,
+    u_backdrop: ffi::types::GLint,
+    u_backdrop_rect: ffi::types::GLint,
+    u_backdrop_top_down: ffi::types::GLint,
+    u_glass_rect: ffi::types::GLint,
+    u_tex_size: ffi::types::GLint,
+    u_glass_radius: ffi::types::GLint,
 }
 
 impl GeniePipeline {
@@ -474,11 +547,19 @@ impl GeniePipeline {
                 u_direction: get_loc("u_direction"),
                 u_tex: get_loc("u_tex"),
                 u_alpha: get_loc("u_alpha"),
+                u_glass_on: get_loc("u_glass_on"),
+                u_backdrop: get_loc("u_backdrop"),
+                u_backdrop_rect: get_loc("u_backdrop_rect"),
+                u_backdrop_top_down: get_loc("u_backdrop_top_down"),
+                u_glass_rect: get_loc("u_glass_rect"),
+                u_tex_size: get_loc("u_tex_size"),
+                u_glass_radius: get_loc("u_glass_radius"),
                 program,
             })
         }
     }
 
+    /// Dibuja la malla. `glass` añade el fondo desenfocado en vivo tras la parte translúcida.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
@@ -491,6 +572,7 @@ impl GeniePipeline {
         k: f32,
         j: f32,
         alpha: f32,
+        glass: Option<(GenieGlass, LiveBackdrop)>,
     ) {
         if alpha <= 0.002 || win_rect.width <= 1.0 || win_rect.height <= 1.0 {
             return;
@@ -506,8 +588,8 @@ impl GeniePipeline {
         } else {
             ((win_rect.width / 2.0).round() as i32).clamp(120, 280)
         };
-        let tw = target_rect.width.max(24.0);
-        let th = target_rect.height.max(24.0);
+        let tw = target_rect.width.max(MIN_TARGET_SIZE);
+        let th = target_rect.height.max(MIN_TARGET_SIZE);
 
         unsafe {
             let mut prev_blend: ffi::types::GLint = 0;
@@ -576,8 +658,35 @@ impl GeniePipeline {
             gl.Uniform1i(self.u_direction, dir_id);
             gl.Uniform1i(self.u_tex, 0);
             gl.Uniform1f(self.u_alpha, alpha);
+            gl.Uniform1i(self.u_glass_on, glass.is_some() as i32);
+            gl.Uniform1i(self.u_backdrop, 1);
+            if let Some((glass, backdrop)) = glass {
+                gl.ActiveTexture(ffi::TEXTURE1);
+                gl.BindTexture(ffi::TEXTURE_2D, backdrop.tex);
+                gl.ActiveTexture(ffi::TEXTURE0);
+                let set_rect = |loc, r: Rectangle<i32, Physical>| {
+                    gl.Uniform4f(
+                        loc,
+                        r.loc.x as f32,
+                        r.loc.y as f32,
+                        r.size.w as f32,
+                        r.size.h as f32,
+                    );
+                };
+                set_rect(self.u_backdrop_rect, backdrop.rect);
+                set_rect(self.u_glass_rect, glass.rect);
+                gl.Uniform1i(self.u_backdrop_top_down, backdrop.top_down as i32);
+                let tex_size = texture.size();
+                gl.Uniform2f(self.u_tex_size, tex_size.w as f32, tex_size.h as f32);
+                gl.Uniform1f(self.u_glass_radius, glass.corner_radius);
+            }
 
             gl.DrawArrays(ffi::TRIANGLES, 0, n_rows * 6);
+            if glass.is_some() {
+                gl.ActiveTexture(ffi::TEXTURE1);
+                gl.BindTexture(ffi::TEXTURE_2D, 0);
+                gl.ActiveTexture(ffi::TEXTURE0);
+            }
             gl.BindTexture(ffi::TEXTURE_2D, 0);
             gl.UseProgram(0);
 
@@ -613,6 +722,16 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn sweep_region_covers_window_and_dock_slot() {
+        let region = super::genie_sweep_region(
+            rect(120.5, 80.0, 900.0, 700.0),
+            rect(1500.0, 1040.0, 10.0, 10.0),
+        );
+        assert_eq!((region.loc.x, region.loc.y), (120, 80));
+        assert_eq!((region.size.w, region.size.h), (1524 - 120, 1064 - 80));
     }
 
     #[test]

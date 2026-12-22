@@ -78,6 +78,10 @@ pub struct PendingBlackHoleClose {
     pub is_active: bool,
     pub is_firefox: bool,
     pub is_translucent: bool,
+    /// Branches: solo se desenfoca la barra lateral.
+    pub is_branches: bool,
+    /// Terminal y Quick Look: se desenfoca la ventana entera.
+    pub is_full_translucent: bool,
     /// Radio de esquina lógico personalizado (p. ej. `Some(22.0)` para globos de notificación).
     pub custom_corner_radius: Option<f32>,
     /// Márgenes lógicos `(left, top, right, bottom)` excluidos del blur offscreen (sombra/botón ✕).
@@ -555,6 +559,8 @@ pub fn capture_closing_window_texture(
                     screen_size,
                     blur_screen_rect,
                     blur_offscreen_rect,
+                    pending.is_branches,
+                    pending.is_full_translucent,
                     scale,
                     effective_phys_r,
                     should_round,

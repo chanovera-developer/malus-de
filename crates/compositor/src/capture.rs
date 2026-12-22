@@ -98,6 +98,9 @@ pub struct CapturedWindowOffscreen {
     /// Rectángulo lógico completo de la textura capturada respecto a `state.space`
     /// (incluye `SSD_TITLEBAR_HEIGHT` en la parte superior cuando usa barra SSD).
     pub win_rect_logical: Rectangle<i32, Logical>,
+    /// Zona esmerilada si la ventana es translúcida. La textura no lleva el desenfoque: el Genie
+    /// lo compone en vivo detrás de ella.
+    pub glass: Option<crate::magic_lamp::GenieGlass>,
 }
 
 /// Captura los snapshots GPU offscreen para las animaciones Genie activas (minimizar y restaurar)
@@ -259,7 +262,7 @@ fn capture_window_offscreen(
     renderer: &mut GlesRenderer,
     ssd: &mut crate::ssd::SsdManager,
     squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,
-    blur_pipeline: Option<&mut crate::blur::GaussianBlur>,
+    mut blur_pipeline: Option<&mut crate::blur::GaussianBlur>,
     window: &Window,
     window_loc_logical: Point<i32, Logical>,
     output_origin_logical: Point<i32, Logical>,
@@ -284,18 +287,20 @@ fn capture_window_offscreen(
     let root_id = Id::from_wayland_resource(main_surface.as_ref());
 
     let uses_ssd = crate::state::window_uses_ssd(window);
-    let (is_fullscreen, is_active) = window
+    let (is_fullscreen, is_active, is_maximized) = window
         .toplevel()
         .map(|t| {
             let states = &t.current_state().states;
             (
                 states.contains(xdg_toplevel::State::Fullscreen),
                 states.contains(xdg_toplevel::State::Activated),
+                states.contains(xdg_toplevel::State::Maximized),
             )
         })
-        .unwrap_or((false, false));
+        .unwrap_or((false, false, false));
     let is_firefox = crate::state::is_firefox_window(window);
-    let is_translucent = crate::state::is_translucent_window(window);
+    let flags = crate::state::WindowRenderFlags::from_window(window, main_surface.as_ref());
+    let is_translucent = flags.is_translucent;
 
     let phys_loc = Point::from((-geo.loc.x, -geo.loc.y)).to_physical_precise_round(scale);
     let base_win_rect = Rectangle::new(
@@ -382,19 +387,46 @@ fn capture_window_offscreen(
     let offscreen_rect = Rectangle::from_size(final_rect.size);
     let should_round = win_phys_r.is_some() && !is_fullscreen;
 
+    let corner_radius = if should_round {
+        win_phys_r.unwrap_or(0) as f32
+    } else {
+        0.0
+    };
+    // Solo las capturas para el Genie llevan cristal; las aisladas no reciben pipeline de blur.
+    let has_glass = is_translucent && blur_pipeline.is_some();
+    let glass = has_glass.then(|| crate::magic_lamp::GenieGlass {
+        rect: crate::backend::translucent_window_blur_rect(
+            offscreen_rect,
+            flags.is_branches,
+            is_translucent,
+            flags.is_full_translucent,
+            win_phys_r,
+            scale,
+        ),
+        corner_radius,
+    });
+    // El borde exterior se quita al maximizar, igual que en pantalla.
+    let without_border = is_maximized && blur_pipeline.is_some();
+
     let pixels_opt = {
         let mut target = renderer
             .bind(&mut texture)
             .map_err(|error| anyhow::anyhow!("No se pudo enlazar FBO offscreen: {error:?}"))?;
-        {
-            let mut frame = renderer
-                .render(&mut target, final_rect.size, Transform::Normal)
-                .map_err(|error| {
-                    anyhow::anyhow!("No se pudo iniciar frame offscreen: {error:?}")
-                })?;
-            let _ = frame.clear(Color32F::new(0.0, 0.0, 0.0, 0.0), &[offscreen_rect]);
-            if is_translucent {
-                if let Some(blur) = blur_pipeline {
+        // La miniatura del Dock necesita el desenfoque horneado; la malla del Genie, no.
+        let mut pixels_opt = None;
+        let needs_baked_pass = has_glass && png_destination.is_some();
+        for bake_blur in [true, false] {
+            if bake_blur && !needs_baked_pass {
+                continue;
+            }
+            {
+                let mut frame = renderer
+                    .render(&mut target, final_rect.size, Transform::Normal)
+                    .map_err(|error| {
+                        anyhow::anyhow!("No se pudo iniciar frame offscreen: {error:?}")
+                    })?;
+                let _ = frame.clear(Color32F::new(0.0, 0.0, 0.0, 0.0), &[offscreen_rect]);
+                if let Some(blur) = blur_pipeline.as_deref_mut().filter(|_| bake_blur) {
                     let win_screen_origin = (window_loc_logical - output_origin_logical)
                         .to_physical_precise_round(scale);
                     let screen_win_rect =
@@ -404,57 +436,82 @@ fn capture_window_offscreen(
                         screen_size,
                         screen_win_rect,
                         offscreen_rect,
+                        flags.is_branches,
+                        flags.is_full_translucent,
                         scale,
                         win_phys_r,
                         should_round,
                     );
                 }
-            }
-            crate::window_corners::render_window_elements(
-                &mut frame,
-                scale,
-                &[offscreen_rect],
-                squircle_shader,
-                &root_id,
-                &offscreen_win_elems,
-                ssd_elem.as_ref(),
-                offscreen_rect,
-                win_phys_r,
-                should_round,
-                is_firefox,
-                false,
-                None,
-                None,
-            );
-            let _ = frame.finish().map_err(|error| {
-                anyhow::anyhow!("No se pudo finalizar frame offscreen: {error:?}")
-            })?;
-        }
-
-        if png_destination.is_some() {
-            let region = Rectangle::from_size(buf_size);
-            let mapping = renderer
-                .copy_framebuffer(&target, region, Fourcc::Abgr8888)
-                .map_err(|error| {
-                    anyhow::anyhow!("No se pudo leer el framebuffer de la ventana: {error:?}")
-                })?;
-            let mapped = renderer.map_texture(&mapping).map_err(|error| {
-                anyhow::anyhow!("No se pudo mapear la miniatura capturada: {error:?}")
-            })?;
-            let expected_len = (final_rect.size.w as usize)
-                .checked_mul(final_rect.size.h as usize)
-                .and_then(|pixel_count| pixel_count.checked_mul(4))
-                .context("El tamaño de la miniatura excede el tamaño permitido")?;
-            if mapped.len() != expected_len {
-                bail!(
-                    "La miniatura tiene un tamaño inesperado: {} bytes, se esperaban {expected_len}",
-                    mapped.len()
+                crate::window_corners::render_window_elements(
+                    &mut frame,
+                    scale,
+                    &[offscreen_rect],
+                    squircle_shader,
+                    &root_id,
+                    &offscreen_win_elems,
+                    ssd_elem.as_ref(),
+                    offscreen_rect,
+                    win_phys_r,
+                    should_round,
+                    is_firefox,
+                    without_border,
+                    None,
+                    None,
                 );
+                if let Some(blur) = blur_pipeline
+                    .as_deref_mut()
+                    .filter(|_| has_glass && !is_maximized)
+                {
+                    let projection = *frame.projection();
+                    let _ = frame.with_context(|gl| {
+                        blur.render_glass_highlight_clipped(
+                            gl,
+                            &projection,
+                            final_rect.size,
+                            offscreen_rect,
+                            crate::backend::translucent_window_highlight_clip(
+                                offscreen_rect,
+                                flags.is_branches,
+                                flags.is_full_translucent,
+                                scale,
+                            ),
+                            corner_radius,
+                            4.2,
+                            scale,
+                            is_dark_theme,
+                        );
+                    });
+                }
+                let _ = frame.finish().map_err(|error| {
+                    anyhow::anyhow!("No se pudo finalizar frame offscreen: {error:?}")
+                })?;
             }
-            Some(unpremultiply_rgba(&mapped))
-        } else {
-            None
+
+            if png_destination.is_some() && pixels_opt.is_none() {
+                let region = Rectangle::from_size(buf_size);
+                let mapping = renderer
+                    .copy_framebuffer(&target, region, Fourcc::Abgr8888)
+                    .map_err(|error| {
+                        anyhow::anyhow!("No se pudo leer el framebuffer de la ventana: {error:?}")
+                    })?;
+                let mapped = renderer.map_texture(&mapping).map_err(|error| {
+                    anyhow::anyhow!("No se pudo mapear la miniatura capturada: {error:?}")
+                })?;
+                let expected_len = (final_rect.size.w as usize)
+                    .checked_mul(final_rect.size.h as usize)
+                    .and_then(|pixel_count| pixel_count.checked_mul(4))
+                    .context("El tamaño de la miniatura excede el tamaño permitido")?;
+                if mapped.len() != expected_len {
+                    bail!(
+                        "La miniatura tiene un tamaño inesperado: {} bytes, se esperaban {expected_len}",
+                        mapped.len()
+                    );
+                }
+                pixels_opt = Some(unpremultiply_rgba(&mapped));
+            }
         }
+        pixels_opt
     };
 
     if let (Some(destination), Some(pixels)) = (png_destination, pixels_opt) {
@@ -504,6 +561,7 @@ fn capture_window_offscreen(
     );
 
     Ok(CapturedWindowOffscreen {
+        glass,
         texture,
         win_rect_logical,
     })
