@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Ajustes pasa al frente al abrirlo desde un menú
+
+Con Ajustes ya abierto, «Preferencias de Wi-Fi…» y las demás entradas cambiaban de panel, pero la ventana seguía detrás de las otras.
+
+### Cambios Clave
+- **Ventana al frente ([`bring_to_front`](../crates/settings/src/main.rs)):** el `present()` de GTK no basta, porque el compositor no ofrece `xdg-activation`. Ajustes le envía `ActivateApp`, como el Dock, y así también recupera la ventana minimizada. Vale para todo lo que abre Ajustes.
+- **Con «Información del sistema» abierta:** se podía presentar esa ventana en lugar de la de Ajustes. Ahora se busca la de Ajustes y, si no existe, se crea.
+- **Límite:** si Ajustes está en otro escritorio, `ActivateApp` no cambia a él.
+
+---
+
 ## [2026-12-22] — Icono del Wi-Fi: señal, conexión e internet
 
 El icono de la barra ponía siempre «señal excelente» en cuanto había una red, y nunca avisaba de que faltaba internet.

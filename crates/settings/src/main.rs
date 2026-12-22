@@ -54,6 +54,7 @@ mod wallpaper_pane;
 mod wifi_pane;
 
 const APP_ID: &str = "dev.malus.Settings";
+const SETTINGS_WINDOW_CLASS: &str = "macos-settings-window";
 pub(crate) const SETTINGS_SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
 const SETTINGS_RIGHT_PANE_MIN_WIDTH: i32 = 440;
 // Mismo alto que el buscador de Branches (cápsulas de la barra de herramientas).
@@ -241,11 +242,8 @@ fn main() {
     {
         let fallback_panel = initial_panel.clone();
         app.connect_activate(move |app| {
-            if let Some(win) = app
-                .active_window()
-                .or_else(|| app.windows().into_iter().next())
-            {
-                win.present();
+            if let Some(win) = settings_window(app) {
+                bring_to_front(&win);
                 return;
             }
             build_settings_window(app, &fallback_panel);
@@ -268,10 +266,7 @@ fn main() {
                 return glib::ExitCode::SUCCESS.into();
             }
 
-            if let Some(win) = app
-                .active_window()
-                .or_else(|| app.windows().into_iter().next())
-            {
+            if let Some(win) = settings_window(app) {
                 if let Some(panel) = requested_panel.as_deref() {
                     let resolved = resolve_panel_id(panel);
                     SETTINGS_NAVIGATE_PANEL.with(|cell| {
@@ -280,7 +275,7 @@ fn main() {
                         }
                     });
                 }
-                win.present();
+                bring_to_front(&win);
             } else {
                 let target = requested_panel.as_deref().unwrap_or(&fallback_panel);
                 build_settings_window(app, target);
@@ -290,6 +285,33 @@ fn main() {
     }
 
     app.run();
+}
+
+/// La ventana de Ajustes, si está abierta. La app puede tener también la de Información del sistema,
+/// y algunos diálogos comparten la clase CSS, aunque no son `ApplicationWindow`.
+fn settings_window(app: &Application) -> Option<gtk4::Window> {
+    app.windows()
+        .into_iter()
+        .find(|win| win.is::<ApplicationWindow>() && win.has_css_class(SETTINGS_WINDOW_CLASS))
+}
+
+/// Presenta una ventana ya abierta y pide al compositor que la ponga delante y le dé el foco (o
+/// que la restaure, si está minimizada). En Wayland `present()` solo no basta: el compositor no
+/// ofrece `xdg-activation`.
+pub(crate) fn bring_to_front(win: &gtk4::Window) {
+    win.present();
+    let windows = win.application().map_or(1, |app| {
+        app.windows().iter().filter(|win| win.is::<ApplicationWindow>()).count()
+    });
+    let app_id = activation_target(windows, win.title().as_deref());
+    if let Err(err) = IpcClient::send_command(IpcMessage::ActivateApp { app_id }) {
+        tracing::warn!("No se pudo traer Ajustes al frente: {err}");
+    }
+}
+
+/// Con qué busca el compositor la ventana: por la app o, si tiene varias abiertas, por el título.
+fn activation_target(windows: usize, title: Option<&str>) -> String {
+    title.filter(|t| windows > 1 && !t.is_empty()).unwrap_or(APP_ID).to_string()
 }
 
 fn parse_panel_from_argv(argv: &[String]) -> Option<String> {
@@ -642,7 +664,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .default_width(940)
         .default_height(680)
         .decorated(true)
-        .css_classes(["macos-settings-window"])
+        .css_classes([SETTINGS_WINDOW_CLASS])
         .build();
 
     // Reemplaza la barra superior de GNOME por un contenedor invisible,
@@ -2661,6 +2683,13 @@ mod tests {
             choose_panel_transition(Some("wifi"), "battery", NavAction::Push),
             (StackTransitionType::Crossfade, 140)
         );
+    }
+
+    #[test]
+    fn activation_uses_the_title_only_with_several_windows() {
+        assert_eq!(activation_target(1, Some("Ajustes del Sistema")), APP_ID);
+        assert_eq!(activation_target(2, Some("Ajustes del Sistema")), "Ajustes del Sistema");
+        assert_eq!(activation_target(2, None), APP_ID);
     }
 
     #[test]

@@ -184,7 +184,7 @@ pub const SYSTEM_REPORT_PANEL_ID: &str = "system-report";
 /// Abre la ventana (o la trae al frente si ya está abierta).
 pub fn open_system_report(app: &gtk4::Application) {
     if let Some(win) = REPORT_WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade())) {
-        win.present();
+        crate::bring_to_front(win.upcast_ref());
         return;
     }
     let win = build_window(app);
