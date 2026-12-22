@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Captura de pantalla y Snap Layouts: cristal nuevo
+
+Los dos seguían con el desenfoque antiguo recortado con una máscara de Cairo; la captura generaba una del tamaño de la pantalla.
+
+### Cambios Clave
+- **Captura ([`screenshot_ui.rs`](../crates/compositor/src/screenshot_ui.rs)):** la barra y «Sin pérdidas» llevan el cristal de Canopy, con su lente en el borde; el menú de opciones, el de los menús. El velo oscuro se dibuja encima del cristal, así que se borra bajo cada pieza.
+- **Snap Layouts ([`snap_layouts.rs`](../crates/compositor/src/snap_layouts.rs)):** el globo y su pico son una sola pieza del cristal de los menús, que ahora admite opacidad para el fundido de apertura. Las zonas pasan a esquinas squircle.
+- **Legibilidad:** los títulos del menú de opciones tienen más contraste, y en modo claro los botones se resaltan oscureciendo: en blanco no se veían sobre un fondo claro.
+- **Un solo camino:** Canopy, la captura y Snap Layouts comparten `draw_glass_backdrop`. Sin los shaders o con «Reducir transparencia», conservan el desenfoque antiguo.
+
+### Verificación
+- Código Rust real en la GPU, sin pantalla, a 3840 × 2160 y escala 1,5, en claro y en oscuro: sin errores GL y unos 0,35 ms con la barra, «Sin pérdidas» y el menú a la vez. Los menús del sistema salen idénticos byte a byte.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Canopy: cristal con distorsión en los bordes
 
 Usaba el desenfoque antiguo recortado con una máscara de Cairo, que no sabe a qué distancia está el borde y no podía deformar nada.

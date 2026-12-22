@@ -19,12 +19,15 @@ use std::path::PathBuf;
 use std::time::Instant;
 use tracing::info;
 
+use crate::cc_glass::{CanopyGlass, CanopyShape, Glass, MenuGlass};
+
 pub const SQUIRCLE_EXPONENT: f64 = 4.2;
 pub const TOOLBAR_WIDTH: f64 = 544.0;
 pub const TOOLBAR_HEIGHT: f64 = 44.0;
 pub const TOOLBAR_RADIUS: f64 = 22.0; // Cápsula squircle a altura de 44 px (44 / 2 = 22 px)
 pub const TOOLBAR_PADDING: f64 = 6.0;
 pub const ACTION_BTN_RADIUS: f64 = TOOLBAR_RADIUS - TOOLBAR_PADDING; // 16.0 px concéntrico al contorno de 22 px
+const OPTIONS_MENU_RADIUS: f64 = 12.0;
 const TOOLBAR_GRIP_WIDTH: f64 = 20.0;
 const MIN_SELECTION_SIZE: f64 = 10.0;
 const MIN_RESIZE_HANDLE_SIZE: f64 = 24.0;
@@ -726,12 +729,58 @@ impl ScreenshotUiState {
         false
     }
 
-    /// Renderiza la superficie visual nativa y genera la máscara de desenfoque Dual Kawase
+    /// Piezas de cristal de la interfaz, de abajo arriba: la barra, «Sin pérdidas» y el menú de opciones.
+    pub fn glass(&self, output_geo: Rectangle<i32, Logical>, scale: f64, is_dark: bool) -> Vec<Glass> {
+        let (sw, sh) = (output_geo.size.w as f64, output_geo.size.h as f64);
+        let opacity = malus_de_common::config::current_liquid_glass_scale() as f32;
+        let bar = |rect| {
+            let (x, y, w, h) = snap_to_pixels(rect, scale);
+            Glass::Canopy(CanopyGlass {
+                shape: CanopyShape {
+                    card: [x as f32, y as f32, w as f32, h as f32],
+                    radius: TOOLBAR_RADIUS as f32,
+                    exponent: SQUIRCLE_EXPONENT as f32,
+                    lens_radius: TOOLBAR_RADIUS as f32,
+                    buttons: None,
+                    bridge: 0.0,
+                    blend: 0.0,
+                },
+                origin: Point::default(),
+                scale: scale as f32,
+                dark: is_dark,
+                opacity,
+                alpha: 1.0,
+            })
+        };
+        let mut glass = vec![bar(self.toolbar_rect(sw, sh))];
+        if self.mode.is_video() {
+            glass.push(bar(self.lossless_pill_rect(sw, sh)));
+        }
+        if self.show_options_menu {
+            let (x, y, w, h) = self.options_menu_rect(sw, sh);
+            glass.push(Glass::Menu(MenuGlass {
+                rect: Rectangle::<f64, Logical>::new((x, y).into(), (w, h).into())
+                    .to_physical_precise_round(scale),
+                radius: (OPTIONS_MENU_RADIUS * scale) as f32,
+                tip: None,
+                scale: scale as f32,
+                dark: is_dark,
+                opacity,
+                shadow: 1.0,
+                alpha: 1.0,
+            }));
+        }
+        glass
+    }
+
+    /// Renderiza la superficie visual nativa y genera la máscara de desenfoque Dual Kawase. Con
+    /// `gpu_glass`, el cuerpo de las piezas lo pone el shader (ver [`Self::glass`]) y no hay máscara.
     pub fn prepare_frame(
         &mut self,
         output_geo: Rectangle<i32, Logical>,
         scale: f64,
         is_dark: bool,
+        gpu_glass: bool,
     ) -> Option<(Rectangle<i32, Physical>, Option<&[u8]>, (i32, i32), f32)> {
         if !self.is_open {
             return None;
@@ -756,6 +805,7 @@ impl ScreenshotUiState {
             *s = s.wrapping_mul(1099511628211);
         };
         mix(&mut sig, u64::from(is_dark));
+        mix(&mut sig, u64::from(gpu_glass));
         mix(&mut sig, current_language() as u64);
         mix(&mut sig, accent_idx);
         mix(&mut sig, (scale * 1000.0).round() as u64);
@@ -794,48 +844,58 @@ impl ScreenshotUiState {
             && self.render_buffer.is_some()
             && self.render_buffer_size == (phys_w, phys_h)
             && self.last_render_rect == rect
-            && !self.mask_buffer.is_empty()
+            && self.mask_buffer.is_empty() == gpu_glass
         {
-            return Some((rect, Some(&self.mask_buffer), (phys_w, phys_h), 1.0));
+            let mask = (!gpu_glass).then_some(self.mask_buffer.as_slice());
+            return Some((rect, mask, (phys_w, phys_h), 1.0));
         }
 
         let mut surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
-        let mut mask_surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
+        let mut mask_surface = if gpu_glass {
+            None
+        } else {
+            Some(ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?)
+        };
 
         {
             let ctx = Context::new(&surface).ok()?;
-            let mask_ctx = Context::new(&mask_surface).ok()?;
             ctx.scale(scale, scale);
-            mask_ctx.scale(scale, scale);
-
-            mask_ctx.set_operator(Operator::Source);
-            mask_ctx.set_source_rgba(0.0, 0.0, 0.0, 0.0);
-            let _ = mask_ctx.paint();
-            mask_ctx.set_operator(Operator::Over);
+            let mask_ctx = match &mask_surface {
+                Some(mask) => {
+                    let mask_ctx = Context::new(mask).ok()?;
+                    mask_ctx.scale(scale, scale);
+                    mask_ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+                    Some(mask_ctx)
+                }
+                None => None,
+            };
+            let mask_ctx = mask_ctx.as_ref();
 
             // 1. Fondo oscurecido con recorte nítido para selección o ventana
             self.draw_scrim_and_selection(&ctx, sw, sh);
 
             // 2. Barra de herramientas flotante squircle (border-radius 22 px)
-            self.draw_toolbar(&ctx, &mask_ctx, sw, sh, is_dark);
+            self.draw_toolbar(&ctx, mask_ctx, sw, sh, is_dark);
 
             // 2b. Botón auxiliar "Sin pérdidas" en modo de grabación de video
             if self.mode.is_video() {
-                self.draw_lossless_pill(&ctx, &mask_ctx, sw, sh, is_dark);
+                self.draw_lossless_pill(&ctx, mask_ctx, sw, sh, is_dark);
             }
 
             // 3. Menú de opciones emergente squircle si está abierto
             if self.show_options_menu {
-                self.draw_options_menu(&ctx, &mask_ctx, sw, sh, is_dark);
+                self.draw_options_menu(&ctx, mask_ctx, sw, sh, is_dark);
             }
         }
 
         surface.flush();
-        mask_surface.flush();
 
-        if let Ok(mask_data) = mask_surface.data() {
-            self.mask_buffer.clear();
-            self.mask_buffer.extend_from_slice(&mask_data);
+        self.mask_buffer.clear();
+        if let Some(mask_surface) = mask_surface.as_mut() {
+            mask_surface.flush();
+            if let Ok(mask_data) = mask_surface.data() {
+                self.mask_buffer.extend_from_slice(&mask_data);
+            }
         }
 
         if let Ok(data) = surface.data() {
@@ -862,7 +922,8 @@ impl ScreenshotUiState {
 
         self.last_render_signature = sig;
         self.last_render_rect = rect;
-        Some((rect, Some(&self.mask_buffer), (phys_w, phys_h), 1.0))
+        let mask = (!gpu_glass).then_some(self.mask_buffer.as_slice());
+        Some((rect, mask, (phys_w, phys_h), 1.0))
     }
 
     pub fn create_render_element(
@@ -1006,50 +1067,18 @@ impl ScreenshotUiState {
         }
     }
 
-    fn draw_toolbar(&self, ctx: &Context, mask_ctx: &Context, sw: f64, sh: f64, is_dark: bool) {
+    fn draw_toolbar(
+        &self,
+        ctx: &Context,
+        mask_ctx: Option<&Context>,
+        sw: f64,
+        sh: f64,
+        is_dark: bool,
+    ) {
         let (x, y, w, h) = self.toolbar_rect(sw, sh);
-        let r = TOOLBAR_RADIUS;
         let cy = y + h * 0.5;
 
-        // Máscara para Dual-Kawase blur con geometría squircle exacta
-        path_squircle_rect(mask_ctx, x, y, w, h, r);
-        mask_ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-        let _ = mask_ctx.fill();
-
-        // 1. Sombra suave superelíptica
-        draw_soft_shadow(ctx, x, y, w, h, r, is_dark);
-
-        // 2. Fondo de cristal translúcido (frosted glass orgánico)
-        let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-        path_squircle_rect(ctx, x, y, w, h, r);
-        if is_dark {
-            let a =
-                malus_de_common::config::scaled_liquid_glass_alpha(0.68, glass_scale, 0.16, 0.95);
-            ctx.set_source_rgba(0.16, 0.17, 0.20, a);
-        } else {
-            let a =
-                malus_de_common::config::scaled_liquid_glass_alpha(0.62, glass_scale, 0.16, 0.95);
-            ctx.set_source_rgba(0.96, 0.96, 0.98, a);
-        }
-        let _ = ctx.fill_preserve();
-
-        // Borde exterior sutil
-        ctx.set_line_width(1.0);
-        if is_dark {
-            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.16);
-        } else {
-            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.45);
-        }
-        let _ = ctx.stroke();
-
-        // Brillo superior tenue (specular rim sutil)
-        path_squircle_rect(ctx, x + 0.5, y + 0.5, w - 1.0, h - 1.0, r - 0.5);
-        let rim = LinearGradient::new(0.0, y, 0.0, y + 14.0);
-        rim.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, if is_dark { 0.18 } else { 0.35 });
-        rim.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
-        let _ = ctx.set_source(&rim);
-        ctx.set_line_width(1.0);
-        let _ = ctx.stroke();
+        draw_bar_body(ctx, mask_ctx, (x, y, w, h), is_dark);
 
         let fg = if is_dark {
             [0.96, 0.96, 0.98]
@@ -1201,33 +1230,13 @@ impl ScreenshotUiState {
     fn draw_options_menu(
         &self,
         ctx: &Context,
-        mask_ctx: &Context,
+        mask_ctx: Option<&Context>,
         sw: f64,
         sh: f64,
         is_dark: bool,
     ) {
         let (x, y, w, h) = self.options_menu_rect(sw, sh);
-        let r = 12.0;
-
-        path_squircle_rect(mask_ctx, x, y, w, h, r);
-        mask_ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-        let _ = mask_ctx.fill();
-
-        draw_soft_shadow(ctx, x, y, w, h, r, is_dark);
-
-        let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-        let menu_a =
-            malus_de_common::config::scaled_liquid_glass_alpha(0.88, glass_scale, 0.20, 0.96);
-        path_squircle_rect(ctx, x, y, w, h, r);
-        if is_dark {
-            ctx.set_source_rgba(0.16, 0.17, 0.20, menu_a);
-        } else {
-            ctx.set_source_rgba(0.96, 0.96, 0.98, menu_a);
-        }
-        let _ = ctx.fill_preserve();
-        ctx.set_line_width(1.0);
-        ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.18 } else { 0.45 });
-        let _ = ctx.stroke();
+        draw_menu_body(ctx, mask_ctx, (x, y, w, h), is_dark);
 
         let fg = if is_dark {
             [0.96, 0.96, 0.98]
@@ -1367,48 +1376,16 @@ impl ScreenshotUiState {
     fn draw_lossless_pill(
         &self,
         ctx: &Context,
-        mask_ctx: &Context,
+        mask_ctx: Option<&Context>,
         sw: f64,
         sh: f64,
         is_dark: bool,
     ) {
         let (x, y, w, h) = self.lossless_pill_rect(sw, sh);
-        let r = TOOLBAR_RADIUS;
         let is_active = self.options.lossless;
         let is_hover = self.hovered_item == Some(8);
 
-        // Máscara para Dual-Kawase blur con la misma geometría squircle que la barra principal
-        path_squircle_rect(mask_ctx, x, y, w, h, r);
-        mask_ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-        let _ = mask_ctx.fill();
-
-        draw_soft_shadow(ctx, x, y, w, h, r, is_dark);
-
-        let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-        path_squircle_rect(ctx, x, y, w, h, r);
-        if is_dark {
-            let a =
-                malus_de_common::config::scaled_liquid_glass_alpha(0.68, glass_scale, 0.16, 0.95);
-            ctx.set_source_rgba(0.16, 0.17, 0.20, a);
-        } else {
-            let a =
-                malus_de_common::config::scaled_liquid_glass_alpha(0.62, glass_scale, 0.16, 0.95);
-            ctx.set_source_rgba(0.96, 0.96, 0.98, a);
-        }
-        let _ = ctx.fill_preserve();
-
-        ctx.set_line_width(1.0);
-        ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.16 } else { 0.45 });
-        let _ = ctx.stroke();
-
-        // Brillo superior sutil (specular rim)
-        path_squircle_rect(ctx, x + 0.5, y + 0.5, w - 1.0, h - 1.0, r - 0.5);
-        let rim = LinearGradient::new(0.0, y, 0.0, y + 14.0);
-        rim.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, if is_dark { 0.18 } else { 0.35 });
-        rim.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
-        let _ = ctx.set_source(&rim);
-        ctx.set_line_width(1.0);
-        let _ = ctx.stroke();
+        draw_bar_body(ctx, mask_ctx, (x, y, w, h), is_dark);
 
         // Placa interior concéntrica (radio 16 px) con color de énfasis cuando está activo
         let inner_x = x + TOOLBAR_PADDING;
@@ -1435,7 +1412,7 @@ impl ScreenshotUiState {
             let _ = ctx.stroke();
         } else if is_hover {
             path_squircle_rect(ctx, inner_x, inner_y, inner_w, inner_h, ACTION_BTN_RADIUS);
-            ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.12 } else { 0.26 });
+            set_plate_color(ctx, is_dark, 0.12, 0.06);
             let _ = ctx.fill();
         }
 
@@ -1475,6 +1452,101 @@ impl ScreenshotUiState {
         }
     }
 
+}
+
+/// Lleva un rectángulo lógico a píxeles enteros, que es donde se coloca el cristal de la GPU.
+fn snap_to_pixels((x, y, w, h): (f64, f64, f64, f64), scale: f64) -> (f64, f64, f64, f64) {
+    let r: Rectangle<i32, Physical> =
+        Rectangle::<f64, Logical>::new((x, y).into(), (w, h).into()).to_physical_precise_round(scale);
+    (
+        r.loc.x as f64 / scale,
+        r.loc.y as f64 / scale,
+        r.size.w as f64 / scale,
+        r.size.h as f64 / scale,
+    )
+}
+
+/// Quita el velo oscuro, la selección y lo que haya debajo de una pieza cuyo cristal pone la GPU: el
+/// contenido de Cairo se dibuja encima del cristal y lo taparía.
+fn clear_for_glass(ctx: &Context, rect: (f64, f64, f64, f64), r: f64) {
+    let (x, y, w, h) = snap_to_pixels(rect, ctx.matrix().xx());
+    ctx.set_operator(Operator::Clear);
+    path_squircle_rect(ctx, x, y, w, h, r);
+    let _ = ctx.fill();
+    ctx.set_operator(Operator::Over);
+}
+
+/// Cuerpo de la barra y de «Sin pérdidas». Sin `mask_ctx` lo pone la GPU.
+fn draw_bar_body(
+    ctx: &Context,
+    mask_ctx: Option<&Context>,
+    (x, y, w, h): (f64, f64, f64, f64),
+    is_dark: bool,
+) {
+    let r = TOOLBAR_RADIUS;
+    let Some(mask_ctx) = mask_ctx else {
+        clear_for_glass(ctx, (x, y, w, h), r);
+        return;
+    };
+    path_squircle_rect(mask_ctx, x, y, w, h, r);
+    let _ = mask_ctx.fill();
+
+    draw_soft_shadow(ctx, x, y, w, h, r, is_dark);
+
+    let glass_scale = malus_de_common::config::current_liquid_glass_scale();
+    let alpha = |base| {
+        malus_de_common::config::scaled_liquid_glass_alpha(base, glass_scale, 0.16, 0.95)
+    };
+    path_squircle_rect(ctx, x, y, w, h, r);
+    if is_dark {
+        ctx.set_source_rgba(0.16, 0.17, 0.20, alpha(0.68));
+    } else {
+        ctx.set_source_rgba(0.96, 0.96, 0.98, alpha(0.62));
+    }
+    let _ = ctx.fill_preserve();
+    ctx.set_line_width(1.0);
+    ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.16 } else { 0.45 });
+    let _ = ctx.stroke();
+
+    // Brillo superior tenue (specular rim sutil)
+    path_squircle_rect(ctx, x + 0.5, y + 0.5, w - 1.0, h - 1.0, r - 0.5);
+    let rim = LinearGradient::new(0.0, y, 0.0, y + 14.0);
+    rim.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, if is_dark { 0.18 } else { 0.35 });
+    rim.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
+    let _ = ctx.set_source(&rim);
+    ctx.set_line_width(1.0);
+    let _ = ctx.stroke();
+}
+
+/// Cuerpo del menú de opciones. Sin `mask_ctx` lo pone la GPU.
+fn draw_menu_body(
+    ctx: &Context,
+    mask_ctx: Option<&Context>,
+    (x, y, w, h): (f64, f64, f64, f64),
+    is_dark: bool,
+) {
+    let r = OPTIONS_MENU_RADIUS;
+    let Some(mask_ctx) = mask_ctx else {
+        clear_for_glass(ctx, (x, y, w, h), r);
+        return;
+    };
+    path_squircle_rect(mask_ctx, x, y, w, h, r);
+    let _ = mask_ctx.fill();
+
+    draw_soft_shadow(ctx, x, y, w, h, r, is_dark);
+
+    let glass_scale = malus_de_common::config::current_liquid_glass_scale();
+    let alpha = malus_de_common::config::scaled_liquid_glass_alpha(0.88, glass_scale, 0.20, 0.96);
+    path_squircle_rect(ctx, x, y, w, h, r);
+    if is_dark {
+        ctx.set_source_rgba(0.16, 0.17, 0.20, alpha);
+    } else {
+        ctx.set_source_rgba(0.96, 0.96, 0.98, alpha);
+    }
+    let _ = ctx.fill_preserve();
+    ctx.set_line_width(1.0);
+    ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.18 } else { 0.45 });
+    let _ = ctx.stroke();
 }
 
 fn toolbar_geometry(sw: f64, sh: f64) -> (f64, f64, f64, f64) {
@@ -1673,6 +1745,15 @@ fn draw_v_sep(ctx: &Context, x: f64, y: f64, h: f64, is_dark: bool) {
     let _ = ctx.stroke();
 }
 
+/// Resalte de un botón: aclara en oscuro y oscurece en claro, para que se note también sobre blanco.
+fn set_plate_color(ctx: &Context, is_dark: bool, on_dark: f64, on_light: f64) {
+    if is_dark {
+        ctx.set_source_rgba(1.0, 1.0, 1.0, on_dark);
+    } else {
+        ctx.set_source_rgba(0.0, 0.0, 0.0, on_light);
+    }
+}
+
 fn draw_mode_button_plate(
     ctx: &Context,
     cx: f64,
@@ -1686,19 +1767,11 @@ fn draw_mode_button_plate(
     let x = cx - w * 0.5;
     if is_active {
         path_squircle_rect(ctx, x, y, w, h, 10.0);
-        if is_dark {
-            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.20);
-        } else {
-            ctx.set_source_rgba(0.0, 0.0, 0.0, 0.13);
-        }
+        set_plate_color(ctx, is_dark, 0.20, 0.13);
         let _ = ctx.fill();
     } else if is_hover {
         path_squircle_rect(ctx, x, y, w, h, 10.0);
-        if is_dark {
-            ctx.set_source_rgba(1.0, 1.0, 1.0, 0.09);
-        } else {
-            ctx.set_source_rgba(0.0, 0.0, 0.0, 0.06);
-        }
+        set_plate_color(ctx, is_dark, 0.09, 0.06);
         let _ = ctx.fill();
     }
 }
@@ -1771,11 +1844,11 @@ fn draw_options_button(
 ) {
     if is_active {
         path_squircle_rect(ctx, x, y, w, h, 10.0);
-        ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.20 } else { 0.40 });
+        set_plate_color(ctx, is_dark, 0.20, 0.13);
         let _ = ctx.fill();
     } else if is_hover {
         path_squircle_rect(ctx, x, y, w, h, 10.0);
-        ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.10 } else { 0.22 });
+        set_plate_color(ctx, is_dark, 0.10, 0.06);
         let _ = ctx.fill();
     }
 
@@ -1853,7 +1926,7 @@ fn draw_action_button(
 
 fn draw_menu_header(ctx: &Context, x: f64, y: f64, text: &str, fg: [f64; 3]) {
     ctx.set_font_size(10.5);
-    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.45);
+    ctx.set_source_rgba(fg[0], fg[1], fg[2], 0.72);
     ctx.move_to(x, y);
     let _ = ctx.show_text(text);
 }
@@ -1962,7 +2035,7 @@ mod tests {
             ButtonState::Released,
         );
         assert_eq!(rel, ScreenshotPointerResult::Consumed);
-        assert!(ui.prepare_frame(output_geo, 1.0, true).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
     }
 
     #[test]
@@ -1981,8 +2054,8 @@ mod tests {
         ui.open_with_mode(output_geo, "DP-1".to_string(), ScreenshotUiMode::OcrArea);
         assert!(ui.mode.is_ocr());
         assert!(ui.mode.is_area());
-        assert!(ui.prepare_frame(output_geo, 1.0, true).is_some());
-        assert!(ui.prepare_frame(output_geo, 1.0, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, false, false).is_some());
     }
 
     #[test]
@@ -1998,7 +2071,7 @@ mod tests {
             ButtonState::Pressed,
         );
         assert_eq!(result, ScreenshotPointerResult::Ignored);
-        assert!(ui.prepare_frame(output_geo, 1.0, true).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
     }
 
     #[test]
@@ -2015,11 +2088,11 @@ mod tests {
             ButtonState::Pressed,
         );
         assert_eq!(result, ScreenshotPointerResult::Consumed);
-        assert!(ui.prepare_frame(output_geo, 1.0, true).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
 
         // Arrastre que sobresale hacia otro monitor a la derecha
         ui.update_pointer_motion(output_geo, Point::from((3679.0, 1800.0)));
-        assert!(ui.prepare_frame(output_geo, 1.0, true).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
 
         // Selección guardada fuera de rango (ej. al pasar de un monitor de 2899 px a uno de 2560 px)
         ui.selection = SelectionArea {
@@ -2028,13 +2101,13 @@ mod tests {
             width: 200.0,
             height: 200.0,
         };
-        assert!(ui.prepare_frame(output_geo, 1.0, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, false, false).is_some());
 
         // Reapertura con remember_selection activo en un monitor más pequeño
         ui.open(output_geo, "DP-1".to_string());
         assert!(ui.selection.x + ui.selection.width <= 2560.0);
         assert!(ui.selection.y + ui.selection.height <= 1440.0);
-        assert!(ui.prepare_frame(output_geo, 1.0, true).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
     }
 
     #[test]
@@ -2125,12 +2198,47 @@ mod tests {
         let res = ui.handle_pointer_button(output_geo, pill_center, 0x110, ButtonState::Pressed);
         assert_eq!(res, ScreenshotPointerResult::Consumed);
         assert!(ui.options.lossless);
-        assert!(ui.prepare_frame(output_geo, 1.0, true).is_some());
-        assert!(ui.prepare_frame(output_geo, 1.0, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, false, false).is_some());
 
         // Segundo clic lo desactiva
         let res = ui.handle_pointer_button(output_geo, pill_center, 0x110, ButtonState::Pressed);
         assert_eq!(res, ScreenshotPointerResult::Consumed);
         assert!(!ui.options.lossless);
+    }
+    #[test]
+    fn gpu_glass_clears_the_scrim_under_every_piece() {
+        let mut ui = ScreenshotUiState::new();
+        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        ui.open_with_mode(output_geo, "DP-1".to_string(), ScreenshotUiMode::CaptureFull);
+        let (_, mask, (w, _), _) = ui.prepare_frame(output_geo, 1.0, false, true).unwrap();
+        assert!(mask.is_none());
+        assert_eq!(ui.glass(output_geo, 1.0, false).len(), 1);
+
+        ui.mode = ScreenshotUiMode::RecordFull;
+        ui.show_options_menu = true;
+        ui.prepare_frame(output_geo, 1.0, false, true).unwrap();
+        let glass = ui.glass(output_geo, 1.0, false);
+        assert!(matches!(glass[..], [Glass::Canopy(_), Glass::Canopy(_), Glass::Menu(_)]));
+
+        let mut px = Vec::new();
+        let _ = ui.render_buffer.as_mut().unwrap().render().draw(|data| {
+            px = data.to_vec();
+            Ok::<_, ()>(Vec::new())
+        });
+        let alpha = |x: f64, y: f64| px[((y as i32 * w + x as i32) * 4 + 3) as usize];
+        for (x, y, _, _) in [
+            ui.toolbar_rect(1920.0, 1080.0),
+            ui.lossless_pill_rect(1920.0, 1080.0),
+            ui.options_menu_rect(1920.0, 1080.0),
+        ] {
+            // Dentro, junto al borde, no queda ni velo ni relleno; fuera, solo el velo.
+            assert_eq!(alpha(x + 40.0, y + 3.0), 0);
+            assert!((30..=31).contains(&alpha(x + 40.0, y - 4.0)));
+        }
+
+        // Sin cristal vuelve la máscara, aunque nada más haya cambiado.
+        let (_, mask, ..) = ui.prepare_frame(output_geo, 1.0, false, false).unwrap();
+        assert!(mask.is_some_and(|m| m.iter().any(|v| *v == 255)));
     }
 }

@@ -442,6 +442,8 @@ pub struct MenuGlass {
     pub opacity: f32,
     /// Intensidad de la sombra caída: baja de `1` mientras una carpeta del Dock se abre o se cierra.
     pub shadow: f32,
+    /// Opacidad del conjunto, para los que aparecen con un fundido (solo con los shaders).
+    pub alpha: f32,
 }
 
 /// Gira el contorno de un pico para que apunte hacia arriba, que es como lo entiende el shader.
@@ -542,6 +544,15 @@ impl CanopyGlass {
         .intersection(Rectangle::from_size(screen))
         .unwrap_or_default()
     }
+}
+
+/// Pieza de cristal de un componente que dibuja el propio compositor.
+#[derive(Debug, Clone, Copy)]
+pub enum Glass {
+    /// Barra o tarjeta con lente en el borde.
+    Canopy(CanopyGlass),
+    /// Menú o globo, con pico o sin él.
+    Menu(MenuGlass),
 }
 
 /// Hacia dónde se acota el fondo de una ventana de cristal.
@@ -1089,6 +1100,7 @@ uniform float u_scale;
 uniform float u_dark;
 uniform float u_opacity;
 uniform float u_shadow;
+uniform float u_alpha;
 uniform float u_has_tip;
 uniform mat2 u_tip_up;
 uniform vec2 u_tip[19];
@@ -1166,7 +1178,7 @@ void main() {
         if (shade <= 0.002) {
             discard;
         }
-        frag_color = vec4(0.0, 0.0, 0.0, shade);
+        frag_color = vec4(0.0, 0.0, 0.0, shade * u_alpha);
         return;
     }
 
@@ -1180,7 +1192,7 @@ void main() {
     menu_frosted(px, near, c);
     vec3 col = menu_color(near, c) + vec3(menu_rim(n, d_pt, half_px));
 
-    frag_color = vec4(clamp(col, 0.0, 1.0) * cover, cover + shade * (1.0 - cover));
+    frag_color = vec4(clamp(col, 0.0, 1.0) * cover, cover + shade * (1.0 - cover)) * u_alpha;
 }
 "#
 );
@@ -1944,7 +1956,7 @@ impl ControlCenterGlass {
         menu: &MenuGlass,
     ) {
         let region = menu.region(screen);
-        if region.size.w < 8 || region.size.h < 8 || backdrop.size != (screen.w, screen.h) {
+        if region.size.w < 8 || region.size.h < 8 || backdrop.size != (screen.w, screen.h) || menu.alpha <= 0.002 {
             return;
         }
         let top_down = if backdrop.top_down { 1.0 } else { 0.0 };
@@ -1988,6 +2000,7 @@ impl ControlCenterGlass {
             p.f1(gl, c"u_opacity", menu.opacity);
             p.f1(gl, c"u_has_tip", if menu.tip.is_some() { 1.0 } else { 0.0 });
             p.f1(gl, c"u_shadow", menu.shadow.clamp(0.0, 1.0));
+            p.f1(gl, c"u_alpha", menu.alpha.min(1.0));
             if let Some(tip) = menu.tip.as_ref() {
                 let (up, tip) = tip_facing_up(tip, r[2], r[3]);
                 gl.UniformMatrix2fv(p.loc(gl, c"u_tip_up"), 1, ffi::FALSE, up.as_ptr());
@@ -2447,6 +2460,7 @@ mod tests {
             dark: false,
             opacity: 1.0,
             shadow: 1.0,
+            alpha: 1.0,
         };
         let screen = Size::from((3840, 2160));
         let r = menu.region(screen);

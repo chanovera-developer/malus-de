@@ -201,6 +201,7 @@ pub(super) fn draw_menu_glass(
         dark,
         opacity: malus_de_common::config::current_liquid_glass_scale() as f32,
         shadow: shadow_alpha,
+        alpha: 1.0,
     };
     let _ = frame.with_context(|gl| {
         let shadowed = blur.is_some_and(|b| b.render_menu_glass(gl, projection, screen, &menu));
@@ -210,9 +211,10 @@ pub(super) fn draw_menu_glass(
     });
 }
 
-/// Dibuja el fondo de Canopy: el cristal de la GPU, o el desenfoque con la máscara de Cairo.
+/// Dibuja el fondo de Canopy, de la captura de pantalla o de Snap Layouts: sus piezas de cristal o, si
+/// no hay ninguna, el desenfoque con la máscara de Cairo.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_canopy_backdrop(
+pub(super) fn draw_glass_backdrop(
     frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
     blur: &mut crate::blur::GaussianBlur,
     projection: &[f32; 9],
@@ -220,13 +222,23 @@ pub(super) fn draw_canopy_backdrop(
     rect: Rectangle<i32, Physical>,
     (mask, mask_size): (Option<&[u8]>, (i32, i32)),
     alpha: f32,
-    glass: Option<&crate::cc_glass::CanopyGlass>,
+    glass: &[crate::cc_glass::Glass],
 ) {
-    let _ = frame.with_context(|gl| match glass {
-        Some(glass) => blur.render_canopy_glass(gl, projection, screen, glass),
-        None => blur.render_blur_masked(
-            gl, projection, screen, rect, mask, mask_size.0, mask_size.1, alpha,
-        ),
+    use crate::cc_glass::Glass;
+    let _ = frame.with_context(|gl| {
+        if glass.is_empty() {
+            blur.render_blur_masked(
+                gl, projection, screen, rect, mask, mask_size.0, mask_size.1, alpha,
+            );
+        }
+        for piece in glass {
+            match piece {
+                Glass::Canopy(glass) => blur.render_canopy_glass(gl, projection, screen, glass),
+                Glass::Menu(glass) => {
+                    blur.render_menu_glass(gl, projection, screen, glass);
+                }
+            }
+        }
     });
 }
 

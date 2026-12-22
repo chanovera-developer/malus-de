@@ -4877,15 +4877,24 @@ pub fn run_drm() -> Result<()> {
                     .screenshot_ui
                     .should_render_on_output(&out_surface.output.name())
                 {
+                    let gpu_glass = blur_pipeline
+                        .as_ref()
+                        .and_then(|b| b.lock().ok())
+                        .is_some_and(|b| b.has_control_center_glass());
                     if let Some((ui_rect, mask_opt, mask_sz, ui_alpha)) = state
                         .screenshot_ui
-                        .prepare_frame(output_geo, scale, is_dark_theme)
+                        .prepare_frame(output_geo, scale, is_dark_theme, gpu_glass)
                     {
                         let mask_vec = mask_opt.map(|s| s.to_vec());
+                        let glass = if gpu_glass {
+                            state.screenshot_ui.glass(output_geo, scale, is_dark_theme)
+                        } else {
+                            Vec::new()
+                        };
                         state
                             .screenshot_ui
                             .create_render_element(&mut renderer, ui_rect.loc.to_f64())
-                            .map(|elem| (ui_rect, mask_vec, mask_sz, ui_alpha, elem))
+                            .map(|elem| (ui_rect, mask_vec, mask_sz, ui_alpha, glass, elem))
                     } else {
                         None
                     }
@@ -4897,15 +4906,26 @@ pub fn run_drm() -> Result<()> {
                     .snap_layouts
                     .should_render_on_output(&out_surface.output.name())
                 {
+                    let gpu_glass = blur_pipeline
+                        .as_ref()
+                        .and_then(|b| b.lock().ok())
+                        .is_some_and(|b| b.has_control_center_glass());
                     if let Some((card_rect, mask_opt, mask_sz, snap_alpha)) = state
                         .snap_layouts
-                        .prepare_frame(&out_surface.output.name(), output_geo, scale, is_dark_theme)
+                        .prepare_frame(
+                            &out_surface.output.name(),
+                            output_geo,
+                            scale,
+                            is_dark_theme,
+                            gpu_glass,
+                        )
                     {
                         let mask_vec = mask_opt.map(|s| s.to_vec());
+                        let glass = state.snap_layouts.glass(card_rect, scale, snap_alpha, is_dark_theme);
                         state
                             .snap_layouts
                             .create_render_element(&mut renderer, card_rect.loc, snap_alpha)
-                            .map(|elem| (card_rect, mask_vec, mask_sz, snap_alpha, elem))
+                            .map(|elem| (card_rect, mask_vec, mask_sz, snap_alpha, glass, elem))
                     } else {
                         None
                     }
@@ -8544,7 +8564,7 @@ pub fn run_drm() -> Result<()> {
                                 if let Some(mut blur) =
                                     blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                 {
-                                    super::draw_canopy_backdrop(
+                                    super::draw_glass_backdrop(
                                         &mut frame,
                                         &mut blur,
                                         &projection,
@@ -8552,7 +8572,7 @@ pub fn run_drm() -> Result<()> {
                                         spot_rect,
                                         (mask_vec.as_deref(), (mask_w, mask_h)),
                                         spot_alpha,
-                                        glass.as_ref(),
+                                        glass.as_slice(),
                                     );
                                 }
                                 let _ = draw_render_elements(
@@ -8577,24 +8597,23 @@ pub fn run_drm() -> Result<()> {
                                 ref mask_vec,
                                 (mask_w, mask_h),
                                 ui_alpha,
+                                ref glass,
                                 ref ui_elem,
                             )) = screenshot_ui_frame
                             {
                                 if let Some(mut blur) =
                                     blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                 {
-                                    let _ = frame.with_context(|gl| {
-                                        blur.render_blur_masked(
-                                            gl,
-                                            &projection,
-                                            out_surface.size,
-                                            ui_rect,
-                                            mask_vec.as_deref(),
-                                            mask_w,
-                                            mask_h,
-                                            ui_alpha,
-                                        );
-                                    });
+                                    super::draw_glass_backdrop(
+                                        &mut frame,
+                                        &mut blur,
+                                        &projection,
+                                        out_surface.size,
+                                        ui_rect,
+                                        (mask_vec.as_deref(), (mask_w, mask_h)),
+                                        ui_alpha,
+                                        glass,
+                                    );
                                 }
                                 let _ = draw_render_elements(
                                     &mut frame,
@@ -8610,10 +8629,11 @@ pub fn run_drm() -> Result<()> {
                                 ref mask_vec,
                                 (mask_w, mask_h),
                                 snap_alpha,
+                                ref glass,
                                 ref snap_elem,
                             )) = snap_layouts_frame
                             {
-                                if let Some(shadow) = shadow_pipeline.as_ref() {
+                                if let Some(shadow) = shadow_pipeline.as_ref().filter(|_| glass.is_none()) {
                                     let shadow_rect = crate::snap_layouts::shadow_body_rect(
                                         snap_rect,
                                         state.snap_layouts.active_tail_on_top(),
@@ -8634,18 +8654,16 @@ pub fn run_drm() -> Result<()> {
                                 if let Some(mut blur) =
                                     blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                 {
-                                    let _ = frame.with_context(|gl| {
-                                        blur.render_blur_masked(
-                                            gl,
-                                            &projection,
-                                            out_surface.size,
-                                            snap_rect,
-                                            mask_vec.as_deref(),
-                                            mask_w,
-                                            mask_h,
-                                            snap_alpha,
-                                        );
-                                    });
+                                    super::draw_glass_backdrop(
+                                        &mut frame,
+                                        &mut blur,
+                                        &projection,
+                                        out_surface.size,
+                                        snap_rect,
+                                        (mask_vec.as_deref(), (mask_w, mask_h)),
+                                        snap_alpha,
+                                        glass.as_slice(),
+                                    );
                                 }
                                 let _ = draw_render_elements(
                                     &mut frame,

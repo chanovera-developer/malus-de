@@ -33,7 +33,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
-use crate::cc_glass::{CanopyGlass, CanopyShape};
+use crate::cc_glass::{CanopyGlass, CanopyShape, Glass};
 
 const WIDTH: i32 = 626;
 const HEIGHT: i32 = 110;
@@ -1861,14 +1861,16 @@ impl CanopyState {
         scale: f64,
         alpha: f32,
         is_dark_theme: bool,
-    ) -> Option<CanopyGlass> {
-        self.glass_shape.map(|shape| CanopyGlass {
-            shape,
-            origin,
-            scale: scale.max(1.0) as f32,
-            dark: is_dark_theme,
-            opacity: malus_de_common::config::current_liquid_glass_scale() as f32,
-            alpha,
+    ) -> Option<Glass> {
+        self.glass_shape.map(|shape| {
+            Glass::Canopy(CanopyGlass {
+                shape,
+                origin,
+                scale: scale.max(1.0) as f32,
+                dark: is_dark_theme,
+                opacity: malus_de_common::config::current_liquid_glass_scale() as f32,
+                alpha,
+            })
         })
     }
 
@@ -4841,7 +4843,9 @@ mod tests {
         canopy.open();
         let (rect, mask, ..) = canopy.prepare_frame(output_geo, 1.0, true, true).unwrap();
         assert!(mask.is_none());
-        let glass = canopy.glass(rect.loc, 1.0, 1.0, true).unwrap();
+        let Some(Glass::Canopy(glass)) = canopy.glass(rect.loc, 1.0, 1.0, true) else {
+            panic!("sin cristal");
+        };
         assert_eq!(glass.shape.card, [GUTTER as f32, GUTTER as f32, CONTENT_W as f32, CAPSULE_H as f32]);
         let mut alpha = Vec::new();
         let buffer = canopy.visual_buffer.as_mut().unwrap();

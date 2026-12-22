@@ -26,7 +26,12 @@ use smithay::{
     wayland::seat::WaylandFocus,
 };
 
-use crate::state::{is_browser_window, is_gnome_window, window_uses_ssd, SnapMode};
+use malus_de_common::popup_arrow::{half_base, outline_on_side, Side};
+
+use crate::cc_glass::{Glass, MenuGlass};
+use crate::state::{
+    is_browser_window, is_gnome_window, window_uses_ssd, SnapMode, ARROW_OUTLINE_POINTS,
+};
 
 /// Retardo de reposo sobre el botón de maximizar antes de abrir el menú: un segundo, para que no
 /// aparezca al pasar el cursor de camino a maximizar o cerrar la ventana.
@@ -340,6 +345,7 @@ struct RenderCacheKey {
     card_count: usize,
     tail_on_top: bool,
     tail_center_x_tenths: i32,
+    gpu_glass: bool,
 }
 
 #[derive(Debug)]
@@ -649,13 +655,35 @@ impl SnapLayoutsState {
         }
     }
 
+    /// Cristal del último [`Self::prepare_frame`] en la salida, con su pico y su sombra, si lo dibuja la GPU.
+    pub fn glass(
+        &self,
+        rect: Rectangle<i32, Physical>,
+        scale: f64,
+        alpha: f32,
+        is_dark: bool,
+    ) -> Option<Glass> {
+        let active = self.active.as_ref()?;
+        self.cache_key.as_ref().filter(|key| key.gpu_glass)?;
+        Some(Glass::Menu(bubble_glass(
+            rect,
+            is_tail_on_top(active.anchor_rect, active.card_rect),
+            compute_tail_center_x(active.anchor_rect, active.card_rect),
+            scale,
+            alpha,
+            is_dark,
+        )))
+    }
+
     /// Prepara el buffer visual Cairo + máscara de desenfoque acrílico en coordenadas locales al monitor.
+    /// Con `gpu_glass`, el cuerpo del globo lo pone el shader (ver [`Self::glass`]) y no hay máscara.
     pub fn prepare_frame(
         &mut self,
         output_name: &str,
         output_geo: Rectangle<i32, Logical>,
         scale: f64,
         is_dark: bool,
+        gpu_glass: bool,
     ) -> Option<(Rectangle<i32, Physical>, Option<&[u8]>, (i32, i32), f32)> {
         let active = self.active.as_ref()?;
         if active.output_name != output_name {
@@ -686,6 +714,7 @@ impl SnapLayoutsState {
             card_count: cards.len(),
             tail_on_top,
             tail_center_x_tenths: (tail_center_x * 10.0).round() as i32,
+            gpu_glass,
         };
 
         let needs_rebuild = self.cache_key.as_ref() != Some(&key)
@@ -703,13 +732,14 @@ impl SnapLayoutsState {
                 active.hovered_zone,
                 tail_on_top,
                 tail_center_x,
+                gpu_glass,
             )?;
             self.cache_key = Some(key);
         }
 
         Some((
             card_phys_rect,
-            Some(self.mask_buffer.as_slice()),
+            (!gpu_glass).then_some(self.mask_buffer.as_slice()),
             self.mask_size,
             alpha,
         ))
@@ -746,9 +776,9 @@ impl SnapLayoutsState {
         hovered_zone: Option<(usize, usize)>,
         tail_on_top: bool,
         tail_center_x: f64,
+        gpu_glass: bool,
     ) -> Option<()> {
         let mut surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
-        let mut mask_surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
 
         let cw = card_size_log.w as f64;
         let ch = card_size_log.h as f64;
@@ -766,166 +796,11 @@ impl SnapLayoutsState {
             let _ = ctx.paint();
             ctx.set_operator(Operator::Over);
 
-            // 1. Relleno translúcido Liquid Glass estilo macOS Tahoe (idéntico a los menús del Dock)
-            let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-            build_tahoe_speech_bubble_path(
-                &ctx,
-                bx,
-                by,
-                bw,
-                bh,
-                POPUP_CORNER_RADIUS,
-                tail_spec,
-            );
-            let bg_grad = LinearGradient::new(0.0, 0.0, 0.0, ch);
-            if is_dark {
-                let top_a = malus_de_common::config::scaled_liquid_glass_alpha(
-                    0.76,
-                    glass_scale,
-                    0.28,
-                    0.94,
-                );
-                let bot_a = malus_de_common::config::scaled_liquid_glass_alpha(
-                    0.82,
-                    glass_scale,
-                    0.34,
-                    0.96,
-                );
-                bg_grad.add_color_stop_rgba(0.0, 0.19, 0.20, 0.24, top_a);
-                bg_grad.add_color_stop_rgba(1.0, 0.13, 0.14, 0.17, bot_a);
-            } else {
-                let top_a = malus_de_common::config::scaled_liquid_glass_alpha(
-                    0.80,
-                    glass_scale,
-                    0.30,
-                    0.95,
-                );
-                let bot_a = malus_de_common::config::scaled_liquid_glass_alpha(
-                    0.74,
-                    glass_scale,
-                    0.26,
-                    0.93,
-                );
-                bg_grad.add_color_stop_rgba(0.0, 0.97, 0.96, 0.98, top_a);
-                bg_grad.add_color_stop_rgba(1.0, 0.92, 0.91, 0.94, bot_a);
-            }
-            let _ = ctx.set_source(&bg_grad);
-            let _ = ctx.fill();
-
-            // 2. Reflejo especular curvo de 4 capas estilo Tahoe recortado al globo completo
-            let reduce_transparency = malus_de_common::config::load_reduce_transparency();
-            let effective_r = POPUP_CORNER_RADIUS.min(bw * 0.5).min(bh * 0.5);
-            let curve_span = (effective_r * 0.92).max(16.0).min(bh * 0.44);
-            let top_stop = (curve_span / bh).clamp(0.05, 0.44);
-            let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
-
-            let _ = ctx.save();
-            build_tahoe_speech_bubble_path(
-                &ctx,
-                bx,
-                by,
-                bw,
-                bh,
-                POPUP_CORNER_RADIUS,
-                tail_spec,
-            );
-            let _ = ctx.clip();
-
-            if !reduce_transparency {
-                let sheen = LinearGradient::new(bx, by, bx, by + bh);
-                let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
-                sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
-                sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
-                sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
-                sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
-                sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
-                let _ = ctx.set_source(&sheen);
-                ctx.rectangle(0.0, 0.0, cw, ch);
-                let _ = ctx.fill();
+            if !gpu_glass {
+                draw_bubble_body(&ctx, (bx, by, bw, bh), (cw, ch), tail_on_top, tail_center_x, is_dark);
             }
 
-            let (top_peak, bot_peak) = if reduce_transparency {
-                if is_dark { (0.14, 0.08) } else { (0.22, 0.14) }
-            } else if is_dark {
-                (0.24, 0.15)
-            } else {
-                (0.34, 0.22)
-            };
-            let feather_layers: [(f64, f64, f64); 4] = [
-                (1.80, 5.2, 0.22),
-                (1.20, 3.0, 0.34),
-                (0.75, 1.3, 0.52),
-                (0.55, 0.9, 0.78),
-            ];
-            for (inset, line_width, mult) in feather_layers {
-                let iw = bw - inset * 2.0;
-                let ih = bh - inset * 2.0;
-                if iw <= 2.0 || ih <= 2.0 {
-                    continue;
-                }
-                let inner_tail = Some((
-                    tail_on_top,
-                    tail_center_x,
-                    (POPUP_TAIL_WIDTH - inset * 0.8).max(8.0),
-                    POPUP_TAIL_HEIGHT,
-                ));
-                build_tahoe_speech_bubble_path(
-                    &ctx,
-                    bx + inset,
-                    by + inset,
-                    iw,
-                    ih,
-                    (effective_r - inset).max(1.0),
-                    inner_tail,
-                );
-                let grad = LinearGradient::new(bx, by, bx, by + bh);
-                let tp = (top_peak * mult).min(1.0);
-                let bp = (bot_peak * mult).min(1.0);
-                grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, tp);
-                grad.add_color_stop_rgba(top_stop * 0.39, 1.0, 1.0, 1.0, tp * 0.62);
-                grad.add_color_stop_rgba(top_stop * 0.78, 1.0, 1.0, 1.0, tp * 0.12);
-                grad.add_color_stop_rgba(top_stop, 1.0, 1.0, 1.0, 0.0);
-                grad.add_color_stop_rgba(bot_stop, 1.0, 1.0, 1.0, 0.0);
-                grad.add_color_stop_rgba(
-                    bot_stop + (1.0 - bot_stop) * 0.28,
-                    1.0,
-                    1.0,
-                    1.0,
-                    bp * 0.15,
-                );
-                grad.add_color_stop_rgba(
-                    bot_stop + (1.0 - bot_stop) * 0.65,
-                    1.0,
-                    1.0,
-                    1.0,
-                    bp * 0.65,
-                );
-                grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, bp);
-                ctx.set_line_width(line_width);
-                let _ = ctx.set_source(&grad);
-                let _ = ctx.stroke();
-            }
-
-            // Borde hairline siguiendo también la silueta exacta de la cola
-            build_tahoe_speech_bubble_path(
-                &ctx,
-                bx + 0.5,
-                by + 0.5,
-                (bw - 1.0).max(2.0),
-                (bh - 1.0).max(2.0),
-                (POPUP_CORNER_RADIUS - 0.5).max(1.0),
-                tail_spec,
-            );
-            ctx.set_line_width(1.0);
-            if is_dark {
-                ctx.set_source_rgba(1.0, 1.0, 1.0, 0.16);
-            } else {
-                ctx.set_source_rgba(1.0, 1.0, 1.0, 0.62);
-            }
-            let _ = ctx.stroke();
-            let _ = ctx.restore();
-
-            // 3. Dibujar cada tarjeta de diseño (3×2 o 2×2) dentro del cuerpo del globo
+            // Dibujar cada tarjeta de diseño (3×2 o 2×2) dentro del cuerpo del globo
             let cols = if cards.len() <= 4 { 2 } else { 3 };
             for (slot_idx, &card_id) in cards.iter().enumerate() {
                 let col = (slot_idx % cols) as f64;
@@ -941,7 +816,7 @@ impl SnapLayoutsState {
                     let zh = ((zone.y1 - zone.y0) * CARD_HEIGHT - ZONE_GAP).max(4.0);
                     let is_hovered = hovered_zone == Some((slot_idx, zone_idx));
 
-                    append_rounded_rect_path(&ctx, zx, zy, zw, zh, ZONE_RADIUS);
+                    crate::screenshot_ui::path_squircle_rect(&ctx, zx, zy, zw, zh, ZONE_RADIUS);
                     if is_hovered {
                         let (ar, ag, ab) = malus_de_common::config::load_accent_color();
                         let sel_grad = LinearGradient::new(zx, zy, zx, zy + zh);
@@ -983,14 +858,11 @@ impl SnapLayoutsState {
             }
         }
 
-        {
+        self.mask_buffer.clear();
+        if !gpu_glass {
+            let mut mask_surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
             let mctx = Context::new(&mask_surface).ok()?;
             mctx.scale(scale, scale);
-            mctx.set_operator(Operator::Source);
-            mctx.set_source_rgba(0.0, 0.0, 0.0, 0.0);
-            let _ = mctx.paint();
-            mctx.set_operator(Operator::Over);
-
             // Máscara exacta del globo con su rabillo para que el blur acrílico lo cubra entero
             build_tahoe_speech_bubble_path(
                 &mctx,
@@ -1003,14 +875,12 @@ impl SnapLayoutsState {
             );
             mctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
             let _ = mctx.fill();
+            drop(mctx);
+            mask_surface.flush();
+            self.mask_buffer.extend_from_slice(&mask_surface.data().ok()?);
         }
-
-        surface.flush();
-        mask_surface.flush();
-
-        let mask_data = mask_surface.data().ok()?;
-        self.mask_buffer = mask_data.to_vec();
         self.mask_size = (phys_w, phys_h);
+        surface.flush();
 
         let data = surface.data().ok()?;
         if self.render_buffer.is_none() || self.render_buffer_size != (phys_w, phys_h) {
@@ -1035,6 +905,208 @@ impl SnapLayoutsState {
 
         Some(())
     }
+}
+
+/// Cristal del globo que ocupa `rect` (cuerpo y franja del pico).
+fn bubble_glass(
+    rect: Rectangle<i32, Physical>,
+    tail_on_top: bool,
+    tail_center_x: f64,
+    scale: f64,
+    alpha: f32,
+    dark: bool,
+) -> MenuGlass {
+    let body = shadow_body_rect(rect, tail_on_top, scale);
+    let (w, h) = (body.size.w as f64 / scale, body.size.h as f64 / scale);
+    let tip = half_base(POPUP_TAIL_WIDTH, POPUP_TAIL_HEIGHT, w, POPUP_CORNER_RADIUS).map(|half| {
+        let side = if tail_on_top { Side::Top } else { Side::Bottom };
+        let points = outline_on_side(side, tail_center_x, half, POPUP_TAIL_HEIGHT, (w, h), 6);
+        let mut tip = [[0.0; 2]; ARROW_OUTLINE_POINTS];
+        for (dst, (x, y)) in tip.iter_mut().zip(points) {
+            *dst = [(x * scale) as f32, (y * scale) as f32];
+        }
+        tip
+    });
+    MenuGlass {
+        rect: body,
+        radius: (POPUP_CORNER_RADIUS * scale) as f32,
+        tip,
+        scale: scale as f32,
+        dark,
+        opacity: malus_de_common::config::current_liquid_glass_scale() as f32,
+        shadow: 1.0,
+        alpha,
+    }
+}
+
+/// Relleno, reflejo y borde del globo, para cuando no hay cristal de la GPU.
+fn draw_bubble_body(
+    ctx: &Context,
+    (bx, by, bw, bh): (f64, f64, f64, f64),
+    (cw, ch): (f64, f64),
+    tail_on_top: bool,
+    tail_center_x: f64,
+    is_dark: bool,
+) {
+    let tail_spec = Some((tail_on_top, tail_center_x, POPUP_TAIL_WIDTH, POPUP_TAIL_HEIGHT));
+    // 1. Relleno translúcido Liquid Glass estilo macOS Tahoe (idéntico a los menús del Dock)
+    let glass_scale = malus_de_common::config::current_liquid_glass_scale();
+    build_tahoe_speech_bubble_path(
+        ctx,
+        bx,
+        by,
+        bw,
+        bh,
+        POPUP_CORNER_RADIUS,
+        tail_spec,
+    );
+    let bg_grad = LinearGradient::new(0.0, 0.0, 0.0, ch);
+    if is_dark {
+        let top_a = malus_de_common::config::scaled_liquid_glass_alpha(
+            0.76,
+            glass_scale,
+            0.28,
+            0.94,
+        );
+        let bot_a = malus_de_common::config::scaled_liquid_glass_alpha(
+            0.82,
+            glass_scale,
+            0.34,
+            0.96,
+        );
+        bg_grad.add_color_stop_rgba(0.0, 0.19, 0.20, 0.24, top_a);
+        bg_grad.add_color_stop_rgba(1.0, 0.13, 0.14, 0.17, bot_a);
+    } else {
+        let top_a = malus_de_common::config::scaled_liquid_glass_alpha(
+            0.80,
+            glass_scale,
+            0.30,
+            0.95,
+        );
+        let bot_a = malus_de_common::config::scaled_liquid_glass_alpha(
+            0.74,
+            glass_scale,
+            0.26,
+            0.93,
+        );
+        bg_grad.add_color_stop_rgba(0.0, 0.97, 0.96, 0.98, top_a);
+        bg_grad.add_color_stop_rgba(1.0, 0.92, 0.91, 0.94, bot_a);
+    }
+    let _ = ctx.set_source(&bg_grad);
+    let _ = ctx.fill();
+
+    // 2. Reflejo especular curvo de 4 capas estilo Tahoe recortado al globo completo
+    let reduce_transparency = malus_de_common::config::load_reduce_transparency();
+    let effective_r = POPUP_CORNER_RADIUS.min(bw * 0.5).min(bh * 0.5);
+    let curve_span = (effective_r * 0.92).max(16.0).min(bh * 0.44);
+    let top_stop = (curve_span / bh).clamp(0.05, 0.44);
+    let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
+
+    let _ = ctx.save();
+    build_tahoe_speech_bubble_path(
+        ctx,
+        bx,
+        by,
+        bw,
+        bh,
+        POPUP_CORNER_RADIUS,
+        tail_spec,
+    );
+    let _ = ctx.clip();
+
+    if !reduce_transparency {
+        let sheen = LinearGradient::new(bx, by, bx, by + bh);
+        let (ts, bs) = if is_dark { (0.055, 0.03) } else { (0.12, 0.06) };
+        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, ts);
+        sheen.add_color_stop_rgba((top_stop * 0.68).min(0.45), 1.0, 1.0, 1.0, ts * 0.22);
+        sheen.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.0);
+        sheen.add_color_stop_rgba((1.0 - top_stop * 0.55).max(0.55), 1.0, 1.0, 1.0, bs * 0.25);
+        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, bs);
+        let _ = ctx.set_source(&sheen);
+        ctx.rectangle(0.0, 0.0, cw, ch);
+        let _ = ctx.fill();
+    }
+
+    let (top_peak, bot_peak) = if reduce_transparency {
+        if is_dark { (0.14, 0.08) } else { (0.22, 0.14) }
+    } else if is_dark {
+        (0.24, 0.15)
+    } else {
+        (0.34, 0.22)
+    };
+    let feather_layers: [(f64, f64, f64); 4] = [
+        (1.80, 5.2, 0.22),
+        (1.20, 3.0, 0.34),
+        (0.75, 1.3, 0.52),
+        (0.55, 0.9, 0.78),
+    ];
+    for (inset, line_width, mult) in feather_layers {
+        let iw = bw - inset * 2.0;
+        let ih = bh - inset * 2.0;
+        if iw <= 2.0 || ih <= 2.0 {
+            continue;
+        }
+        let inner_tail = Some((
+            tail_on_top,
+            tail_center_x,
+            (POPUP_TAIL_WIDTH - inset * 0.8).max(8.0),
+            POPUP_TAIL_HEIGHT,
+        ));
+        build_tahoe_speech_bubble_path(
+            ctx,
+            bx + inset,
+            by + inset,
+            iw,
+            ih,
+            (effective_r - inset).max(1.0),
+            inner_tail,
+        );
+        let grad = LinearGradient::new(bx, by, bx, by + bh);
+        let tp = (top_peak * mult).min(1.0);
+        let bp = (bot_peak * mult).min(1.0);
+        grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, tp);
+        grad.add_color_stop_rgba(top_stop * 0.39, 1.0, 1.0, 1.0, tp * 0.62);
+        grad.add_color_stop_rgba(top_stop * 0.78, 1.0, 1.0, 1.0, tp * 0.12);
+        grad.add_color_stop_rgba(top_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(bot_stop, 1.0, 1.0, 1.0, 0.0);
+        grad.add_color_stop_rgba(
+            bot_stop + (1.0 - bot_stop) * 0.28,
+            1.0,
+            1.0,
+            1.0,
+            bp * 0.15,
+        );
+        grad.add_color_stop_rgba(
+            bot_stop + (1.0 - bot_stop) * 0.65,
+            1.0,
+            1.0,
+            1.0,
+            bp * 0.65,
+        );
+        grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, bp);
+        ctx.set_line_width(line_width);
+        let _ = ctx.set_source(&grad);
+        let _ = ctx.stroke();
+    }
+
+    // Borde hairline siguiendo también la silueta exacta de la cola
+    build_tahoe_speech_bubble_path(
+        ctx,
+        bx + 0.5,
+        by + 0.5,
+        (bw - 1.0).max(2.0),
+        (bh - 1.0).max(2.0),
+        (POPUP_CORNER_RADIUS - 0.5).max(1.0),
+        tail_spec,
+    );
+    ctx.set_line_width(1.0);
+    if is_dark {
+        ctx.set_source_rgba(1.0, 1.0, 1.0, 0.16);
+    } else {
+        ctx.set_source_rgba(1.0, 1.0, 1.0, 0.62);
+    }
+    let _ = ctx.stroke();
+    let _ = ctx.restore();
 }
 
 pub fn compute_popup_size(usable_width: i32) -> Size<i32, Logical> {
@@ -1403,16 +1475,6 @@ fn log_snap_calibration(lx: f64, ly: f64) {
     }
 }
 
-fn append_rounded_rect_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
-    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-    ctx.new_sub_path();
-    ctx.arc(x + w - r, y + r, r, -FRAC_PI_2, 0.0);
-    ctx.arc(x + w - r, y + h - r, r, 0.0, FRAC_PI_2);
-    ctx.arc(x + r, y + h - r, r, FRAC_PI_2, std::f64::consts::PI);
-    ctx.arc(x + r, y + r, r, std::f64::consts::PI, 3.0 * FRAC_PI_2);
-    ctx.close_path();
-}
-
 fn append_cairo_squircle_arc(
     ctx: &Context,
     cx: f64,
@@ -1651,5 +1713,38 @@ mod tests {
             crate::grabs::preview_for_snap(SnapMode::CenterHalf, usable)
         );
         assert_eq!(preview_rect_for_zone(usable, 99, 0), None);
+    }
+    #[test]
+    fn gpu_glass_draws_the_bubble_with_its_tail() {
+        let size = compute_popup_size(1920);
+        let rect = Rectangle::new((100, 50).into(), (size.w, size.h).into());
+        let slot = POPUP_TAIL_SLOT as i32;
+        for on_top in [true, false] {
+            let glass = bubble_glass(rect, on_top, 90.0, 1.0, 0.5, true);
+            assert_eq!(glass.rect.loc.y, if on_top { 50 + slot } else { 50 });
+            assert_eq!(glass.rect.size, Size::from((size.w, size.h - slot)));
+            let apex = glass.tip.unwrap()[ARROW_OUTLINE_POINTS / 2];
+            assert!((apex[0] - 90.0).abs() < 1e-3);
+            // La punta cae dentro de la franja reservada, fuera del cuerpo.
+            let out = if on_top { -apex[1] } else { apex[1] - glass.rect.size.h as f32 };
+            assert!(out > 10.0 && out <= POPUP_TAIL_SLOT as f32, "{apex:?}");
+        }
+
+        let mut state = SnapLayoutsState::new();
+        let cards = active_card_indices(1920);
+        let mut rebuild = |gpu_glass| {
+            state
+                .rebuild_buffers(size.w, size.h, size, 1.0, true, cards, None, true, 90.0, gpu_glass)
+                .unwrap();
+            let mut corner = 0;
+            let _ = state.render_buffer.as_mut().unwrap().render().draw(|px| {
+                corner = px[((size.w * (slot + 7) + size.w / 2) * 4 + 3) as usize];
+                Ok::<_, ()>(Vec::new())
+            });
+            (corner, state.mask_buffer.is_empty())
+        };
+        assert_eq!(rebuild(true), (0, true));
+        let (body, no_mask) = rebuild(false);
+        assert!(body > 0 && !no_mask);
     }
 }
