@@ -18,7 +18,8 @@
 //! El **Centro de Notificaciones** comparte el telón (con sus propias rampas, [`NOTIFICATIONS_VEIL`])
 //! pero sus tarjetas son de otro material: esmerilado denso (σ = 15 pt, precalculado a un cuarto de
 //! resolución) y claro, con la lente apretada contra el borde y texto oscuro encima (error medio
-//! sobre otra grabación: telón 1,4/255, tarjetas 2,6/255).
+//! sobre otra grabación: telón 1,4/255, tarjetas 2,6/255). Los globos de notificación
+//! ([`Scene::banners`]) son esas mismas tarjetas, sueltas.
 //!
 //! Los **menús y globos** ([`MenuGlass`]) no llevan telón: mezclan dos esmerilados del fondo, uno
 //! corto que deja intuir lo que hay detrás y otro largo que reparte su color, y se aclaran mucho
@@ -125,6 +126,11 @@ const VEIL_FULL_AT: f64 = 0.75;
 /// Margen que se lee alrededor de una tarjeta suelta: lo que alcanzan el esmerilado y el telón. La
 /// lente siempre mira hacia dentro.
 const BALLOON_READ_PAD_PT: f64 = 16.0;
+/// Lo mismo alrededor de los globos de notificación, cuyo esmerilado es más largo.
+const BANNER_READ_PAD_PT: f64 = 44.0;
+/// Alto de la lista imaginaria de la que un globo suelto sería la primera tarjeta (px lógicos): así
+/// el telón no se desvanece debajo.
+const LOOSE_LIST_PT: f64 = 420.0;
 /// Los dos esmerilados de los menús (σ, px lógicos).
 const MENU_FROST_PT: [f32; 2] = [8.0, 24.0];
 /// Margen que se lee alrededor de un menú, para que el esmerilado de los bordes no se quede corto.
@@ -176,6 +182,8 @@ pub struct Scene {
     pub look: VeilLook,
     /// Tono oscuro de las tarjetas de notificación.
     pub dark: bool,
+    /// Opacidad de las tarjetas de notificación (`1` = macOS; menos, más transparentes).
+    pub opacity: f32,
 }
 
 fn build_tile(
@@ -237,6 +245,7 @@ impl Scene {
             zone: None,
             look: CONTROL_CENTER_VEIL,
             dark: false,
+            opacity: 1.0,
         })
     }
 
@@ -283,6 +292,45 @@ impl Scene {
             zone: None,
             look: NOTIFICATIONS_VEIL,
             dark,
+            opacity: 1.0,
+        })
+    }
+
+    /// Globos de notificación a la vista: cada uno con el rectángulo de su capa y sus tarjetas. Se ven
+    /// como las primeras de la lista, con el telón a través del cristal pero sin pintarlo alrededor.
+    pub fn banners(
+        banners: &[(Rectangle<i32, Physical>, &[GlassRegion])],
+        screen: Size<i32, Physical>,
+        scale: f64,
+        lens: f32,
+        opacity: f32,
+        dark: bool,
+    ) -> Option<Self> {
+        let output = Rectangle::from_size(screen);
+        let tiles: Vec<Tile> = banners
+            .iter()
+            .flat_map(|(base, regions)| regions.iter().map(move |r| (base, r)))
+            .filter(|(_, r)| r.width >= 4 && r.height >= 4)
+            .map(|(base, r)| build_tile(base.loc, r, 1.0, scale))
+            .filter(|t| t.alpha > 0.002 && t.rect.overlaps(output))
+            .collect();
+        let bounds = tiles.iter().map(|t| t.rect).reduce(|a, b| a.merge(b))?;
+        let pt = |v: f64| (v * scale).ceil() as i32;
+        let pad = pt(BANNER_READ_PAD_PT);
+        Some(Self {
+            anchor: Rectangle::new(bounds.loc, bounds.size + Size::from((0, pt(LOOSE_LIST_PT)))),
+            menu_bar_h: 0,
+            veil: 1.0,
+            tiles,
+            scale: scale as f32,
+            lens,
+            zone: Some(Rectangle::new(
+                bounds.loc - Point::from((pad, pad)),
+                bounds.size + Size::from((pad * 2, pad * 2)),
+            )),
+            look: NOTIFICATIONS_VEIL,
+            dark,
+            opacity,
         })
     }
 
@@ -300,7 +348,7 @@ impl Scene {
         let pad = pt(BALLOON_READ_PAD_PT);
         Self {
             // Rejilla imaginaria del alto habitual: así el telón no se desvanece bajo la tarjeta.
-            anchor: Rectangle::new(rect.loc, rect.size + Size::from((0, pt(420.0)))),
+            anchor: Rectangle::new(rect.loc, rect.size + Size::from((0, pt(LOOSE_LIST_PT)))),
             menu_bar_h: 0,
             veil: 1.0,
             tiles: vec![Tile {
@@ -322,6 +370,7 @@ impl Scene {
             )),
             look: CONTROL_CENTER_VEIL,
             dark: false,
+            opacity: 1.0,
         }
     }
 
@@ -628,6 +677,7 @@ uniform float u_fill;
 uniform float u_lens;
 uniform float u_material;
 uniform float u_dark;
+uniform float u_opacity;
 
 vec3 backdrop(vec2 px) {
     vec2 t = (px - u_region.xy) / u_region.zw;
@@ -711,7 +761,11 @@ void main() {
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
         vec3 light = 1.136 * col - vec3(0.487 * luma) + vec3(0.487);
         vec3 night = 0.80 * col - vec3(0.42 * luma) + vec3(0.085);
-        col = mix(light, night, u_dark);
+        vec3 glass = mix(light, night, u_dark);
+        // Preferencia de opacidad, como en los menús: por debajo de 1 asoma el fondo; por encima, el
+        // tono liso del papel.
+        col = mix(col, glass, clamp(u_opacity, 0.0, 1.0));
+        col = mix(col, mix(vec3(0.98), vec3(0.14), u_dark), clamp(u_opacity - 1.0, 0.0, 0.9) * 0.8);
         // Filo: medio punto en todo el contorno y otro medio, más tenue, arriba y abajo.
         float e0 = clamp(min(d_pt + half_px, 0.5) - max(d_pt - half_px, 0.0), 0.0, 1.0);
         float e1 = clamp(min(d_pt + half_px, 1.0) - max(d_pt - half_px, 0.5), 0.0, 1.0);
@@ -1312,6 +1366,7 @@ impl ControlCenterGlass {
             p.f1(gl, c"u_scale", scene.scale.max(0.1));
             p.f1(gl, c"u_lens", scene.lens.clamp(0.0, 1.5));
             p.f1(gl, c"u_dark", if scene.dark { 1.0 } else { 0.0 });
+            p.f1(gl, c"u_opacity", scene.opacity);
             for t in scene.tiles.iter().filter(|t| t.alpha > 0.002) {
                 gl.BindTexture(
                     ffi::TEXTURE_2D,
@@ -1653,7 +1708,41 @@ mod tests {
             zone: None,
             look: CONTROL_CENTER_VEIL,
             dark: false,
+            opacity: 1.0,
         }
+    }
+
+    #[test]
+    fn banners_share_one_scene_and_skip_what_is_off_screen() {
+        let screen = Size::from((3840, 2160));
+        let card = GlassRegion {
+            x: 8,
+            y: 8,
+            width: 372,
+            height: 88,
+            radius: 44.0,
+            exponent: Some(4.2),
+            material: GlassMaterial::Card,
+            ..Default::default()
+        };
+        let behind = GlassRegion { x: 16, y: 13, width: 356, ..card };
+        let at = |x: i32, y: i32| Rectangle::new(Point::from((x, y)), Size::from((760, 202)));
+        let two = [behind, card];
+        let one = [card];
+        let list = [(at(3052, 128), &two[..]), (at(3052, 340), &one[..])];
+        let s = Scene::banners(&list, screen, 2.0, 1.0, 1.0, false).unwrap();
+        // La de delante se dibuja después que la que asoma por detrás.
+        assert_eq!(s.tiles.len(), 3);
+        assert_eq!(s.tiles[1].rect, Rectangle::new(Point::from((3068, 144)), Size::from((744, 176))));
+        assert_eq!(s.tiles[1].radius, 88.0);
+        // Sin telón alrededor: solo se lee lo que alcanza el esmerilado.
+        let region = s.region(screen);
+        assert_eq!(region.loc, Point::from((3068 - 88, 144 - 88)));
+        assert_eq!(region.loc.y + region.size.h, 340 + 16 + 176 + 88);
+        // El que aún no ha entrado no cuenta, y sin ninguno no hay escena.
+        let out = [(at(3052, 128), &one[..]), (at(3900, 340), &one[..])];
+        assert_eq!(Scene::banners(&out, screen, 2.0, 1.0, 1.0, false).unwrap().tiles.len(), 1);
+        assert!(Scene::banners(&out[1..], screen, 2.0, 1.0, 1.0, false).is_none());
     }
 
     #[test]

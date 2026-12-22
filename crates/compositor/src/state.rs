@@ -855,6 +855,8 @@ pub struct MalusState {
     /// a la barra superior para que solo entonces los pinte con el color clave.
     pub cc_glass_ready: bool,
     pub notification_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
+    /// Cristal de los globos de notificación que no pintan su relleno.
+    pub notification_banner_glass: Vec<malus_de_common::ipc::NotificationBannerGlass>,
     pub input_cfg: malus_de_common::config::InputConfig,
     pub input_config_dirty: bool,
     pub show_desktop_hidden_ids: Vec<u64>,
@@ -2692,6 +2694,7 @@ impl MalusState {
             control_center_reveal: (1.0, 1.0, 1.0),
             cc_glass_ready: false,
             notification_center_glass_regions: Vec::new(),
+            notification_banner_glass: Vec::new(),
             input_cfg,
             input_config_dirty: false,
             show_desktop_hidden_ids: Vec::new(),
@@ -4197,6 +4200,13 @@ impl MalusState {
                         self.announce_control_center_glass();
                     }
                     self.notification_center_glass_regions = regions;
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
+                IpcMessage::SetNotificationBannerGlass { banners } => {
+                    if self.notification_banner_glass.is_empty() {
+                        self.announce_control_center_glass();
+                    }
+                    self.notification_banner_glass = banners;
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::ToggleAutoTiling => {
@@ -8146,6 +8156,16 @@ impl MalusState {
             Some(shape) => shape.tip = tip,
             None => self.pending_popup_arrow_tip = Some((pid, (center, base), Instant::now())),
         }
+    }
+
+    /// Tarjetas de cristal que ha anunciado el globo de notificación de `surface`.
+    pub fn banner_glass(&self, surface: &WlSurface) -> Option<&[malus_de_common::ipc::GlassRegion]> {
+        let id = surface.id().protocol_id();
+        self.notification_banner_glass
+            .iter()
+            .find(|b| b.surface == id)
+            .map(|b| b.regions.as_slice())
+            .filter(|r| !r.is_empty())
     }
 
     /// Forma ya asignada al menú de cristal del proceso `pid` cuya `wl_surface` es la número `id`.

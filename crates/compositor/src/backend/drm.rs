@@ -6932,6 +6932,11 @@ pub fn run_drm() -> Result<()> {
                                     blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                 {
                                     let screen_size = out_surface.size;
+                                    // Globos de notificación que dejan su cristal en manos del compositor.
+                                    let mut banner_cards: Vec<(
+                                        Rectangle<i32, Physical>,
+                                        &[malus_de_common::ipc::GlassRegion],
+                                    )> = Vec::new();
                                     let mut layer_blur_items: Vec<(
                                         Rectangle<i32, Physical>,
                                         f32,
@@ -7091,6 +7096,18 @@ pub fn run_drm() -> Result<()> {
                                                     }
                                                 }
                                                 continue;
+                                            }
+                                            if ns == "malus-notifications"
+                                                && blur.has_control_center_glass()
+                                                && state.notifications_cfg.effective_refraction_enabled()
+                                            {
+                                                if let Some((geo, cards)) = layer_map
+                                                    .layer_geometry(surface)
+                                                    .zip(state.banner_glass(surface.wl_surface()))
+                                                {
+                                                    banner_cards.push((geo.to_physical_precise_round(scale), cards));
+                                                    continue;
+                                                }
                                             }
                                             if ns == "malus-notification-center" {
                                                 if let Some(geo) =
@@ -7342,9 +7359,19 @@ pub fn run_drm() -> Result<()> {
                                         }
                                     }
 
+                                    let banner_scene = crate::cc_glass::Scene::banners(
+                                        &banner_cards,
+                                        screen_size,
+                                        scale,
+                                        state.notifications_cfg.clamped_refraction_intensity() / 0.65,
+                                        state.notifications_cfg.clamped_background_opacity()
+                                            / malus_de_common::config::DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY,
+                                        malus_de_common::config::is_dark_mode_active(),
+                                    );
                                     if !layer_blur_items.is_empty()
                                         || cc_scene.is_some()
                                         || nc_scene.is_some()
+                                        || banner_scene.is_some()
                                         || !cc_refract_items.is_empty()
                                         || !feathered_backdrops.is_empty()
                                         || !nc_glass_items.is_empty()
@@ -7359,7 +7386,7 @@ pub fn run_drm() -> Result<()> {
                                             max_x = max_x.max(rect.loc.x + rect.size.w);
                                             max_y = max_y.max(rect.loc.y + rect.size.h);
                                         }
-                                        for scene in cc_scene.iter().chain(&nc_scene) {
+                                        for scene in cc_scene.iter().chain(&nc_scene).chain(&banner_scene) {
                                             let rect = scene.region(screen_size);
                                             min_x = min_x.min(rect.loc.x);
                                             min_y = min_y.min(rect.loc.y);
@@ -7440,6 +7467,17 @@ pub fn run_drm() -> Result<()> {
                                             if let Some(scene) = &nc_scene {
                                                 if cc_scene.is_some() {
                                                     // Uno se abre mientras el otro se va: que este vea lo ya dibujado.
+                                                    blur.capture_background_region(
+                                                        gl,
+                                                        &projection,
+                                                        screen_size,
+                                                        scene.region(screen_size),
+                                                    );
+                                                }
+                                                blur.render_control_center(gl, &projection, screen_size, scene);
+                                            }
+                                            if let Some(scene) = &banner_scene {
+                                                if cc_scene.is_some() || nc_scene.is_some() {
                                                     blur.capture_background_region(
                                                         gl,
                                                         &projection,

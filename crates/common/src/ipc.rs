@@ -71,6 +71,14 @@ impl GlassRegion {
     }
 }
 
+/// Cristal de un globo de notificación: sus tarjetas, de la de más atrás a la de delante, relativas a
+/// la capa cuya `wl_surface` es la número `surface`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NotificationBannerGlass {
+    pub surface: u32,
+    pub regions: Vec<GlassRegion>,
+}
+
 /// De qué está hecha una [`GlassRegion`] del Centro de Control o del de Notificaciones.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -437,6 +445,11 @@ pub enum IpcMessage {
     /// Regiones individuales de cristal líquido (tarjetas y píldoras) del Centro de Notificaciones flotante
     SetNotificationCenterGlassRegions {
         regions: Vec<GlassRegion>,
+    },
+    /// Cristal de todos los globos de notificación a la vista. Los que no estén en la lista pintan
+    /// su propio relleno.
+    SetNotificationBannerGlass {
+        banners: Vec<NotificationBannerGlass>,
     },
     /// Notificación de cambio de idioma activo del entorno (`"system"`, `"es"`, `"en"`)
     LanguageChanged { language: String },
@@ -1398,6 +1411,17 @@ mod tests {
         assert!(!GlassRegion { height: 2, ..tile }.is_plain_glass());
         for material in [GlassMaterial::Slot, GlassMaterial::Vacancy, GlassMaterial::Card] {
             assert!(!GlassRegion { material, ..tile }.is_plain_glass());
+        }
+    }
+
+    #[test]
+    fn notification_banner_glass_round_trips() {
+        let card = GlassRegion { x: 8, y: 8, width: 372, height: 88, radius: 44.0, material: GlassMaterial::Card, ..Default::default() };
+        let banners = vec![NotificationBannerGlass { surface: 31, regions: vec![card] }];
+        let json = serde_json::to_string(&IpcMessage::SetNotificationBannerGlass { banners: banners.clone() }).unwrap();
+        match serde_json::from_str(&json) {
+            Ok(IpcMessage::SetNotificationBannerGlass { banners: parsed }) => assert_eq!(parsed, banners),
+            other => panic!("mensaje inesperado: {other:?}"),
         }
     }
 

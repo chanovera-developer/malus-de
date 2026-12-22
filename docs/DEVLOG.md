@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Globos de notificación: el cristal del Centro de Notificaciones
+
+Los globos seguían pintando su relleno sobre el desenfoque antiguo. Ahora son del mismo material que las tarjetas de la lista.
+
+### Cambios Clave
+- **Lo dibuja el compositor:** el globo anuncia sus tarjetas, también las apiladas, y su `wl_surface` en `SetNotificationBannerGlass`. [`Scene::banners`](../crates/compositor/src/cc_glass.rs) las dibuja como las primeras de la lista, con el telón a través del cristal y sin pintarlo alrededor.
+- **Cuándo pinta el globo su relleno:** con «Reducir transparencia», con la refracción desactivada, sin los shaders o si el compositor no recibe el aviso.
+- **Transparencia de las notificaciones:** el valor por defecto da el aspecto de la lista; menos deja ver el fondo y más lo acerca a un tono liso.
+- **Agujero Negro:** deforma lo último que pintó el globo, y el cristal no es suyo. Antes de cerrarse recupera su relleno durante 60 ms.
+
+### Verificación
+- Código Rust real en la GPU, sin pantalla, a 3840 × 2160 y escala 1,5: sin errores GL y 0,4 ms con dos globos, uno de ellos apilado.
+- Contraste mínimo del texto con la transparencia por defecto: 4,1:1 (modo claro sobre negro). Sobre el fondo de escritorio, 6,5:1 en claro y 5,3:1 en oscuro.
+- El material se midió en la lista de macOS, no en un globo suelto.
+- Pendiente: verlo en la sesión real, con la entrada, las pilas y el Agujero Negro.
+
+---
+
 ## [2026-12-21] — Menús y globos: el cristal de los menús de macOS Tahoe
 
 Fondo, lente del borde, filo y sombra medidos en dos grabaciones de los menús de macOS. Primera fase: los menús del crate compartido, es decir, los de la barra superior y los de las apps de Malus, con sus submenús y globos con pico.

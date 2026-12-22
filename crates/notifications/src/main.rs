@@ -21,7 +21,9 @@ use history::{
 };
 use libadwaita as adw;
 use malus_de_common::i18n::{t, tf};
-use malus_de_common::ipc::{connect_ipc_socket, send_ipc_message, IpcMessage};
+use malus_de_common::ipc::{
+    connect_ipc_socket, send_ipc_message, GlassMaterial, GlassRegion, IpcMessage, NotificationBannerGlass,
+};
 use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -58,6 +60,10 @@ const ANIM_EPSILON_PX: f64 = 0.65;
 // Coincide con `BLACK_HOLE_DURATION` (680 ms) del compositor para que los globos inferiores
 // esperen a que termine el efecto Agujero Negro antes de deslizarse hacia arriba.
 const BLACK_HOLE_SLOT_HOLD_MS: u64 = 660;
+/// Lo que tarda el relleno recuperado en llegar a la pantalla (unos fotogramas).
+const SOLID_REPAINT: Duration = Duration::from_millis(60);
+/// Opacidad de ese relleno: el tono medio del cristal.
+const SOLID_FILL: f64 = 0.80;
 
 struct BannerEntry {
     id: u32,
@@ -65,6 +71,8 @@ struct BannerEntry {
     grouped_ids: Vec<u32>,
     window: Option<ApplicationWindow>,
     bg: Option<DrawingArea>,
+    /// Pinta su relleno aunque el cristal lo ponga el compositor (ver [`close_into_black_hole`]).
+    solid: Rc<Cell<bool>>,
     held_card_height: i32,
     current_top: f64,
     target_top: f64,
@@ -86,6 +94,10 @@ thread_local! {
     static NOTIF_OPACITY: Cell<f64> =
         const { Cell::new(malus_de_common::config::DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY as f64) };
     static NOTIF_REFRACTION_ENABLED: Cell<bool> = const { Cell::new(false) };
+    /// Último cristal de los globos que recibió el compositor.
+    static BANNER_GLASS_SENT: RefCell<Vec<NotificationBannerGlass>> = const { RefCell::new(Vec::new()) };
+    /// El compositor recibe los avisos: sin él, el globo se quedaría sin fondo.
+    static BANNER_GLASS_REACHABLE: Cell<bool> = const { Cell::new(true) };
     static SESSION_LOCKED: Cell<bool> = const { Cell::new(false) };
     static ACTIVE_BANNERS: RefCell<Vec<BannerEntry>> = const { RefCell::new(Vec::new()) };
     static NOTIFICATION_HISTORY: RefCell<NotificationHistory> =
@@ -202,15 +214,85 @@ fn apply_notification_theme_now(dark_override: Option<bool>) {
             provider.load_from_string(&css);
         }
     });
-    ACTIVE_BANNERS.with(|cell| {
-        for entry in cell.borrow().iter() {
-            if let Some(ref bg) = entry.bg {
-                bg.queue_draw();
-            }
-        }
-    });
+    redraw_banners();
     if let Some(center) = notification_center() {
         center.set_dark(dark);
+    }
+}
+
+fn redraw_banners() {
+    ACTIVE_BANNERS.with(|cell| {
+        for bg in cell.borrow().iter().filter_map(|entry| entry.bg.as_ref()) {
+            bg.queue_draw();
+        }
+    });
+}
+
+/// El relleno, el filo y la sombra de los globos los dibuja el compositor.
+fn compositor_draws_banners() -> bool {
+    center::compositor_glass()
+        && BANNER_GLASS_REACHABLE.get()
+        && NOTIF_REFRACTION_ENABLED.get()
+        && !malus_de_common::config::load_reduce_transparency()
+}
+
+/// Tarjetas de un globo cuya ventana mide `w` × `h`, con `behind` tarjetas apiladas detrás: de la de
+/// más atrás a la de delante, como rectángulo y radio.
+fn banner_cards(w: i32, h: i32, behind: usize) -> Vec<([i32; 4], f64)> {
+    let behind = behind.min(2) as i32;
+    let cw = w - CLOSE_OVERHANG_PX;
+    let ch = h - CLOSE_OVERHANG_PX - behind * 5;
+    if cw <= 4 || ch <= 4 {
+        return Vec::new();
+    }
+    (0..=behind)
+        .rev()
+        .filter(|depth| *depth == 0 || cw > depth * 16 + 16)
+        .map(|depth| {
+            let rect = [CLOSE_OVERHANG_PX + depth * 8, CLOSE_OVERHANG_PX + depth * 5, cw - depth * 16, ch];
+            let radius = if depth == 0 { CARD_SQUIRCLE_RADIUS } else { (CARD_SQUIRCLE_RADIUS - depth as f64 * 4.0).max(20.0) };
+            (rect, radius)
+        })
+        .collect()
+}
+
+/// Anuncia al compositor el cristal de los globos a la vista, si ha cambiado.
+fn sync_banner_glass() {
+    let draws = compositor_draws_banners();
+    let banners: Option<Vec<NotificationBannerGlass>> = ACTIVE_BANNERS.with(|cell| {
+        let list = cell.try_borrow().ok()?;
+        let glass = list.iter().filter(|_| draws).filter_map(|entry| {
+            let (win, bg) = (entry.window.as_ref()?, entry.bg.as_ref()?);
+            let surface = malus_de_ui::bubble::wayland_surface_id(win)?;
+            let fade = (1.0 - win.opacity()) as f32;
+            let regions: Vec<GlassRegion> = banner_cards(bg.width(), bg.height(), entry.grouped_ids.len().saturating_sub(1))
+                .into_iter()
+                .map(|([x, y, width, height], radius)| GlassRegion {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius: radius as f32,
+                    fade,
+                    material: GlassMaterial::Card,
+                    ..Default::default()
+                })
+                .collect();
+            (!regions.is_empty()).then_some(NotificationBannerGlass { surface, regions })
+        });
+        Some(glass.collect())
+    });
+    let Some(banners) = banners else { return };
+    if BANNER_GLASS_SENT.with(|sent| *sent.borrow() == banners) {
+        return;
+    }
+    let msg = IpcMessage::SetNotificationBannerGlass { banners: banners.clone() };
+    if send_ipc_message(&msg).is_ok() {
+        BANNER_GLASS_SENT.set(banners);
+    } else if BANNER_GLASS_REACHABLE.replace(false) {
+        BANNER_GLASS_SENT.take();
+        // Puede llamarse mientras se dibuja uno de ellos.
+        glib::idle_add_local_once(redraw_banners);
     }
 }
 
@@ -415,6 +497,7 @@ fn ensure_animation_loop() {
         for win in to_close {
             win.close();
         }
+        sync_banner_glass();
 
         if any_animating {
             ControlFlow::Continue
@@ -480,6 +563,26 @@ fn close_banner_immediately(id: u32, hold_slot_for_black_hole: bool) {
     if let Some(win) = target {
         win.close();
         ensure_animation_loop();
+    }
+}
+
+/// Cierra el globo con el efecto Agujero Negro. El compositor deforma lo último que pintó el globo, y
+/// el cristal no es suyo: antes recupera su relleno, para que no se vaya solo el texto.
+fn close_into_black_hole(id: u32) {
+    let repainting = compositor_draws_banners()
+        && ACTIVE_BANNERS.with(|cell| {
+            let list = cell.borrow();
+            let entry = list.iter().find(|e| e.id == id && e.window.is_some());
+            entry.and_then(|e| Some((e, e.bg.as_ref()?))).is_some_and(|(e, bg)| {
+                e.solid.set(true);
+                bg.queue_draw();
+                true
+            })
+        });
+    if repainting {
+        glib::timeout_add_local_once(SOLID_REPAINT, move || close_banner_immediately(id, true));
+    } else {
+        close_banner_immediately(id, true);
     }
 }
 
@@ -1183,8 +1286,11 @@ fn main() -> Result<()> {
                     hide_notification_center();
                 }
                 NotificationEvent::CompositorGlass(ready) => {
-                    if let Some(center) = notification_center() {
-                        center.set_compositor_glass(ready);
+                    if center::set_compositor_glass(ready) {
+                        if let Some(center) = notification_center() {
+                            center.redraw();
+                        }
+                        redraw_banners();
                     }
                 }
                 NotificationEvent::SessionLockChanged(locked) => {
@@ -1225,6 +1331,7 @@ fn main() -> Result<()> {
                                 win.set_opacity((*start_op * (1.0 - eased)).clamp(0.0, 1.0));
                                 win.queue_draw();
                             }
+                            sync_banner_glass();
                             if t >= 1.0 {
                                 malus_de_common::i18n::exec_restart_self();
                             }
@@ -1506,12 +1613,16 @@ fn draw_card_glass_rim(
     let _ = cr.restore();
 }
 
+/// Fondo del globo. En la sesión de Malus el cristal lo pone el compositor (ver
+/// [`sync_banner_glass`]) y aquí solo se tiñe el pie; si no, se pinta entero.
+///
 /// Dibuja en Cairo el fondo squircle (`n = 4.2`, `r = 38`) y, cuando `stacked_count > 1`,
 /// añade tarjetas translúcidas apiladas detrás al estilo de las pilas de macOS.
 fn build_squircle_bg(
     stacked_count: usize,
     has_actions: bool,
     footer_height: Rc<Cell<f64>>,
+    solid: Rc<Cell<bool>>,
 ) -> DrawingArea {
     let bg = DrawingArea::builder()
         .hexpand(true)
@@ -1534,8 +1645,13 @@ fn build_squircle_bg(
 
         let dark = NOTIF_DARK_ACTIVE.with(|c| c.get());
         let reduce_transparency = malus_de_common::config::load_reduce_transparency();
+        // Antes del primer fotograma de cada tamaño: el cristal cambia a la vez que el contenido.
+        sync_banner_glass();
+        let glass = compositor_draws_banners();
         let bg_a = if reduce_transparency {
             0.96
+        } else if glass {
+            if solid.get() { SOLID_FILL } else { 0.0 }
         } else {
             NOTIF_OPACITY.with(|c| c.get()).clamp(0.0, 0.95)
         };
@@ -1543,20 +1659,19 @@ fn build_squircle_bg(
 
         // Tarjetas apiladas detrás (de más profunda a más cercana)
         if bg_a > 0.001 {
-            for depth in (1..=extra_layers).rev() {
-                let inset_x = depth as f64 * 8.0;
-                let offset_y = depth as f64 * 5.0;
-                if cw > inset_x * 2.0 + 16.0 {
-                    malus_de_ui::shape::squircle(cr, cx + inset_x, cy + offset_y, cw - inset_x * 2.0, ch, (CARD_SQUIRCLE_RADIUS - depth as f64 * 4.0).max(20.0));
-                    let factor = if depth == 2 { 0.42 } else { 0.64 };
-                    let a = (bg_a * factor).clamp(0.0, 0.72);
-                    if dark {
-                        cr.set_source_rgba(30.0 / 255.0, 32.0 / 255.0, 40.0 / 255.0, a);
-                    } else {
-                        cr.set_source_rgba(232.0 / 255.0, 236.0 / 255.0, 244.0 / 255.0, a);
-                    }
-                    let _ = cr.fill();
+            let cards = banner_cards(w, h, extra_layers);
+            let behind = cards.len().saturating_sub(1);
+            for (i, (rect, radius)) in cards.into_iter().take(behind).enumerate() {
+                let [x, y, w, h] = rect.map(f64::from);
+                malus_de_ui::shape::squircle(cr, x, y, w, h, radius);
+                let factor = if behind - i == 2 { 0.42 } else { 0.64 };
+                let a = (bg_a * factor).clamp(0.0, 0.72);
+                if dark {
+                    cr.set_source_rgba(30.0 / 255.0, 32.0 / 255.0, 40.0 / 255.0, a);
+                } else {
+                    cr.set_source_rgba(232.0 / 255.0, 236.0 / 255.0, 244.0 / 255.0, a);
                 }
+                let _ = cr.fill();
             }
 
             malus_de_ui::shape::squircle(cr, cx, cy, cw, ch, CARD_SQUIRCLE_RADIUS);
@@ -1588,16 +1703,18 @@ fn build_squircle_bg(
 
         // Reflejo de cristal alineado a la silueta real de la tarjeta (incluye el alto reducido
         // cuando hay notificaciones apiladas).
-        draw_card_glass_rim(
-            cr,
-            cx,
-            cy,
-            cw,
-            ch,
-            CARD_SQUIRCLE_RADIUS,
-            dark,
-            refraction_enabled,
-        );
+        if !glass || solid.get() {
+            draw_card_glass_rim(
+                cr,
+                cx,
+                cy,
+                cw,
+                ch,
+                CARD_SQUIRCLE_RADIUS,
+                dark,
+                refraction_enabled,
+            );
+        }
     });
 
     bg
@@ -1635,6 +1752,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
     }
     let _ = send_ipc_message(&IpcMessage::HideControlCenter);
 
+    BANNER_GLASS_REACHABLE.set(true);
     apply_notification_theme_now(None);
 
     let preview_mode = notif_cfg.effective_preview_mode(&msg.app_name);
@@ -1845,7 +1963,8 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
     banner.append(&main_row);
 
     let notif_id = msg.id;
-    let bg = build_squircle_bg(stacked_count, has_action_footer, footer_height.clone());
+    let solid = Rc::new(Cell::new(false));
+    let bg = build_squircle_bg(stacked_count, has_action_footer, footer_height.clone(), solid.clone());
 
     // Botones de acción interactivos (org.freedesktop.Notifications `actions`)
     if has_action_footer {
@@ -2002,7 +2121,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
                 emit_dbus_closed(*cid, 2);
             }
             if malus_de_common::config::DesktopDockConfig::load().black_hole_close_effect {
-                close_banner_immediately(notif_id, true);
+                close_into_black_hole(notif_id);
             } else {
                 begin_slide_out_close(notif_id);
             }
@@ -2026,6 +2145,7 @@ fn display_banner(app: &Application, msg: NotificationMsg) {
             grouped_ids,
             window: Some(window.clone()),
             bg: Some(bg),
+            solid,
             held_card_height: (BANNER_DEFAULT_HEIGHT - CLOSE_OVERHANG_PX).max(60),
             current_top: top_y as f64,
             target_top: top_y as f64,
@@ -2322,6 +2442,18 @@ mod tests {
         let dark = build_notification_theme_css(true);
         assert!(dark.contains("rgba(255, 255, 255, 0.95)"));
         assert!(!dark.contains("border: 1px solid"));
+    }
+
+    #[test]
+    fn banner_cards_follow_the_painted_silhouette() {
+        // 380 × 96 suelta: la tarjeta deja 8 px arriba y a la izquierda para la ✕.
+        assert_eq!(banner_cards(380, 96, 0), [([8, 8, 372, 88], 44.0)]);
+        // Apiladas: la de delante se acorta y las de detrás asoman 5 px cada una.
+        assert_eq!(
+            banner_cards(380, 106, 5),
+            [([24, 18, 340, 88], 36.0), ([16, 13, 356, 88], 40.0), ([8, 8, 372, 88], 44.0)]
+        );
+        assert!(banner_cards(0, 0, 0).is_empty());
     }
 
     #[test]

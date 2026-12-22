@@ -124,6 +124,16 @@ fn send_glass(regions: Vec<GlassRegion>) {
     }
 }
 
+/// Si el compositor sabe dibujar el cristal de las tarjetas.
+pub fn compositor_glass() -> bool {
+    COMPOSITOR_GLASS.get()
+}
+
+/// Lo que contesta el compositor cuando se le anuncia el primer cristal. Devuelve si ha cambiado.
+pub fn set_compositor_glass(ready: bool) -> bool {
+    COMPOSITOR_GLASS.replace(ready) != ready
+}
+
 // ── Píldoras ────────────────────────────────────────────────────────────────────────────────────
 
 /// Botón de cristal: una píldora con texto, un círculo con ✕, o una ✕ que al pasar el ratón crece
@@ -1196,11 +1206,8 @@ impl Center {
         self.view.queue_draw();
     }
 
-    /// Lo que contesta el compositor al abrir: si dibuja él el cristal.
-    pub fn set_compositor_glass(&self, ready: bool) {
-        if COMPOSITOR_GLASS.replace(ready) != ready {
-            self.view.queue_draw();
-        }
+    pub fn redraw(&self) {
+        self.view.queue_draw();
     }
 
     pub fn expand_group(self: &Rc<Self>, group: &str) {
