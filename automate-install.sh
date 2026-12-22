@@ -148,7 +148,7 @@ PKGS_FEDORA=(
     gtk4 libadwaita gtk4-layer-shell gsettings-desktop-schemas adwaita-icon-theme
     rsms-inter-fonts rsms-inter-vf-fonts
     pipewire wireplumber pipewire-utils pipewire-pulseaudio
-    NetworkManager NetworkManager-wifi bluez bluez-tools
+    NetworkManager NetworkManager-wifi NetworkManager-config-connectivity-fedora bluez bluez-tools
     NetworkManager-l2tp go-l2tp libreswan kernel-modules-extra NetworkManager-vpnc NetworkManager-strongswan
     power-profiles-daemon gvfs udisks2 libcanberra-gtk3
     polkit gnome-keyring gnome-keyring-pam libsecret
@@ -177,7 +177,7 @@ PKGS_ARCH=(
 )
 PKGS_DEBIAN=(
     mesa-va-drivers mesa-vulkan-drivers xwayland libseat1
-    pipewire pipewire-pulse wireplumber network-manager bluez bluez-tools
+    pipewire pipewire-pulse wireplumber network-manager network-manager-config-connectivity-debian bluez bluez-tools
     network-manager-l2tp xl2tpd strongswan network-manager-vpnc network-manager-strongswan
     power-profiles-daemon policykit-1 gnome-keyring libpam-gnome-keyring
     libsecret-1-0 libsecret-tools libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0
