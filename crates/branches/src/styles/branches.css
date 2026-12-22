@@ -3761,6 +3761,12 @@ button.mui-pill-accent label {
     font-weight: 600;
 }
 
+button.mui-pill.mui-pill-destructive,
+button.mui-pill.mui-pill-destructive:not(.mui-pill-accent) label {
+    color: #ffffff;
+    font-weight: 600;
+}
+
 /* Botones de los modales (avisos, renombrado por lotes, personalizar la barra): más anchos. */
 button.mui-pill.branches-modal-btn {
     padding: 0px 14px;
