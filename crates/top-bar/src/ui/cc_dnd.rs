@@ -18,50 +18,248 @@ const SQUIRCLE_EXPONENT: f64 = 4.2;
 const CC_HOVER_GLOW_DARK: f64 = 0.04;
 const CC_HOVER_GLOW_LIGHT: f64 = 0.08;
 /// Duración del fundido del brillo al entrar y salir el cursor.
-const CC_HOVER_GLOW_FADE_US: f64 = 180_000.0;
+const CC_HOVER_GLOW_FADE_US: f64 = 130_000.0;
 
-/// Progreso animado (0 → 1) del brillo de un widget al pasar el cursor.
-#[derive(Default)]
-struct HoverGlow {
-    value: Cell<f64>,
-    target: Cell<f64>,
-    ticking: Cell<bool>,
-    last_us: Cell<i64>,
+/// Forma del cristal de un widget: radio de las esquinas y exponente de la superelipse.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassShape {
+    pub radius: f64,
+    pub exponent: f64,
 }
 
-impl HoverGlow {
-    /// Brillo actual con curva ease-in-out para que entre y salga sin saltos.
-    fn eased(&self) -> f64 {
-        let t = self.value.get().clamp(0.0, 1.0);
+impl GlassShape {
+    /// Círculos (1×1) y píldoras (2×1, «Editar controles»). Son circulares también en macOS.
+    pub const CAPSULE: Self = Self { radius: f64::INFINITY, exponent: 2.0 };
+    /// Tarjeta 2×2 de reproducción.
+    pub const MEDIA: Self = Self { radius: 46.0, exponent: 3.0 };
+    /// Tarjetas 4×1 de Pantalla y Sonido.
+    pub const SLIDER: Self = Self { radius: 32.0, exponent: 2.8 };
+    /// Paneles de submenú.
+    pub const PANEL: Self = Self { radius: 30.0, exponent: 4.2 };
+
+    fn scaled(self, scale: f64) -> Self {
+        Self { radius: self.radius * scale, ..self }
+    }
+
+    pub fn is_capsule(self) -> bool {
+        self.exponent <= 2.0
+    }
+
+    /// Radio real en un widget de `w` × `h`.
+    pub fn radius_for(self, w: f64, h: f64) -> f64 {
+        self.radius.min(w * 0.5).min(h * 0.5)
+    }
+
+    fn path(self, cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64) {
+        if self.is_capsule() {
+            capsule_path(cr, x, y, w, h);
+        } else {
+            superellipse_path(cr, x, y, w, h, self.radius, self.exponent);
+        }
+    }
+}
+
+/// Lo que tarda en encenderse el blanco de un botón activo, y la caída exponencial al apagarse.
+const CC_FILL_ON_US: f64 = 100_000.0;
+const CC_FILL_OFF_TAU_US: f64 = 50_000.0;
+
+/// Estado animado del cristal de un widget. Con el cristal del compositor va dentro de su
+/// `GlassRegion`; sin él, lo pinta GTK.
+#[derive(Default)]
+pub struct GlassAnim {
+    hover: Cell<f64>,
+    hover_target: Cell<f64>,
+    fill: Cell<f64>,
+    fill_target: Cell<f64>,
+    pressed: Cell<bool>,
+    press_strength: Cell<Option<f64>>,
+    /// Forma del cristal, para dibujarlo en la copia que se arrastra.
+    shape: Cell<Option<GlassShape>>,
+    ticking: Cell<bool>,
+    last_us: Cell<i64>,
+    hover_listeners: RefCell<Vec<Box<dyn Fn(f64)>>>,
+}
+
+impl GlassAnim {
+    /// Ratón encima, con curva ease-in-out para que entre y salga sin saltos.
+    pub fn hover(&self) -> f64 {
+        let t = self.hover.get().clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     }
 
-    /// Fija el destino (`true` = cursor encima) y anima el área hasta alcanzarlo.
-    fn set_hovered(self: &Rc<Self>, area: &DrawingArea, hovered: bool) {
-        let target = if hovered { 1.0 } else { 0.0 };
-        self.target.set(target);
-        if self.ticking.get() || (self.value.get() - target).abs() < 1e-3 {
+    pub fn fill(&self) -> f64 {
+        self.fill.get()
+    }
+
+    /// Pulsación: entra y sale al instante, como en macOS.
+    pub fn press(&self) -> f64 {
+        if self.pressed.get() {
+            self.press_strength.get().unwrap_or(1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Cuánto se nota la pulsación (`1` = lo normal; menos, y además no crece).
+    pub fn set_press_strength(&self, strength: f64) {
+        self.press_strength.set(Some(strength));
+    }
+
+    /// Una barra al arrastrarla apenas se aclara y no crece; lo demás crece al pulsarlo.
+    pub fn grows(&self) -> bool {
+        self.press_strength.get().is_none()
+    }
+
+    /// Llama a `f` con el progreso del ratón encima mientras cambia.
+    pub fn on_hover(&self, f: impl Fn(f64) + 'static) {
+        self.hover_listeners.borrow_mut().push(Box::new(f));
+    }
+
+    fn set_state(self: &Rc<Self>, area: &DrawingArea, flags: gtk4::StateFlags) {
+        self.hover_target
+            .set(if flags.contains(gtk4::StateFlags::PRELIGHT) { 1.0 } else { 0.0 });
+        let pressed = flags.contains(gtk4::StateFlags::ACTIVE);
+        if self.pressed.replace(pressed) != pressed {
+            refresh_glass(area);
+        }
+        self.animate(area);
+    }
+
+    fn set_filled(self: &Rc<Self>, area: &DrawingArea, filled: bool) {
+        self.fill_target.set(if filled { 1.0 } else { 0.0 });
+        self.animate(area);
+    }
+
+    fn settled(&self) -> bool {
+        (self.hover.get() - self.hover_target.get()).abs() < 1e-3
+            && (self.fill.get() - self.fill_target.get()).abs() < 1e-3
+    }
+
+    fn animate(self: &Rc<Self>, area: &DrawingArea) {
+        if self.ticking.get() || self.settled() {
+            return;
+        }
+        if !area.is_mapped() {
+            // Oculto no hay reloj de fotogramas: se pone ya en su sitio.
+            self.hover.set(self.hover_target.get());
+            self.fill.set(self.fill_target.get());
+            self.notify_hover();
             return;
         }
         self.ticking.set(true);
         self.last_us.set(0);
-        let glow = self.clone();
+        let anim = self.clone();
         area.add_tick_callback(move |area, clock| {
             let now = clock.frame_time();
-            let last = glow.last_us.replace(now);
-            let dt = if last == 0 { 16_667.0 } else { (now - last).max(0) as f64 };
-            let step = dt / CC_HOVER_GLOW_FADE_US;
-            let (v, t) = (glow.value.get(), glow.target.get());
-            let next = if t > v { (v + step).min(t) } else { (v - step).max(t) };
-            glow.value.set(next);
-            area.queue_draw();
-            if (next - t).abs() < 1e-3 {
-                glow.ticking.set(false);
+            let last = anim.last_us.replace(now);
+            let dt = if last == 0 { 8_333.0 } else { (now - last).max(0) as f64 };
+            let toward = |v: f64, t: f64, step: f64| {
+                if t > v { (v + step).min(t) } else { (v - step).max(t) }
+            };
+            anim.hover
+                .set(toward(anim.hover.get(), anim.hover_target.get(), dt / CC_HOVER_GLOW_FADE_US));
+            anim.fill.set(if anim.fill_target.get() > 0.5 {
+                (anim.fill.get() + dt / CC_FILL_ON_US).min(1.0)
+            } else {
+                let v = anim.fill.get() * (-dt / CC_FILL_OFF_TAU_US).exp();
+                if v < 0.01 { 0.0 } else { v }
+            });
+            anim.notify_hover();
+            refresh_glass(area);
+            if anim.settled() {
+                anim.ticking.set(false);
                 glib::ControlFlow::Break
             } else {
                 glib::ControlFlow::Continue
             }
         });
+    }
+
+    /// El reloj se para si el widget se oculta a mitad: se da por terminada la animación.
+    fn settle_on_unmap(self: &Rc<Self>, area: &DrawingArea) {
+        let anim = self.clone();
+        area.connect_unmap(move |_| {
+            anim.ticking.set(false);
+            anim.pressed.set(false);
+            anim.hover_target.set(0.0);
+            anim.hover.set(0.0);
+            anim.fill.set(anim.fill_target.get());
+            anim.notify_hover();
+        });
+    }
+
+    fn notify_hover(&self) {
+        let v = self.hover();
+        for f in self.hover_listeners.borrow().iter() {
+            f(v);
+        }
+    }
+}
+
+/// Repinta el cristal de un widget: en GTK o, si lo dibuja el compositor, reenviando las regiones.
+fn refresh_glass(area: &DrawingArea) {
+    area.queue_draw();
+    if compositor_glass() {
+        if let Some(f) = GLASS_NOTIFY.with(|c| c.borrow().clone()) {
+            f();
+        }
+    }
+}
+
+/// Función que reenvía al compositor las regiones de cristal del Centro de Control.
+pub fn set_glass_notify(f: Rc<dyn Fn()>) {
+    GLASS_NOTIFY.with(|c| *c.borrow_mut() = Some(f));
+}
+
+fn register_glass_anim(widget: &gtk4::Widget, anim: &Rc<GlassAnim>) {
+    GLASS_ANIMS.with(|c| {
+        let mut list = c.borrow_mut();
+        list.retain(|(w, _)| w.upgrade().is_some());
+        list.push((widget.downgrade(), anim.clone()));
+    });
+}
+
+/// Estado animado del cristal de `widget`, si lo tiene.
+pub fn glass_anim(widget: &gtk4::Widget) -> Option<Rc<GlassAnim>> {
+    GLASS_ANIMS.with(|c| {
+        c.borrow()
+            .iter()
+            .find(|(w, _)| w.upgrade().as_ref() == Some(widget))
+            .map(|(_, a)| a.clone())
+    })
+}
+
+/// Guarda si el compositor sabe dibujar el cristal y los textos vibrantes; `true` si cambió.
+pub fn set_compositor_vibrant(ready: bool) -> bool {
+    CC_VIBRANT_READY.with(|c| c.replace(ready) != ready)
+}
+
+/// El cristal de las tarjetas (lente, filo, tinte y brillos) lo dibuja el compositor.
+pub fn compositor_glass() -> bool {
+    CC_VIBRANT_READY.with(Cell::get) && current_cc_appearance().1 && !load_reduce_transparency()
+}
+
+/// Los textos secundarios se pintan en el color clave que el compositor convierte en luz. Solo sin
+/// fondo propio: sobre un relleno opaco la luz no tendría dónde sumarse.
+fn vibrant_text() -> bool {
+    compositor_glass() && !CC_EDITING.with(Cell::get) && current_cc_appearance().0 <= 0.001
+}
+
+/// En modo edición hay cosas translúcidas encima de los textos (los botones «−» y su sombra), que
+/// estropearían el color clave: los tonos secundarios pasan a blanco translúcido.
+pub fn set_cc_editing(editing: bool) {
+    if CC_EDITING.with(|c| c.replace(editing)) != editing {
+        reload_control_center_appearance();
+    }
+}
+
+/// Color para sumar `light` (`0`–`1`) de luz al fondo; sin compositor que lo entienda, blanco
+/// translúcido.
+pub fn vibrant_rgba(light: f64) -> (f64, f64, f64, f64) {
+    if vibrant_text() {
+        (1.0, 0.0, light, 1.0)
+    } else {
+        (1.0, 1.0, 1.0, light + 0.08)
     }
 }
 
@@ -71,6 +269,11 @@ thread_local! {
     static CC_BG_OPACITY: Cell<f32> = const { Cell::new(DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY) };
     static CC_REFRACTION_ENABLED: Cell<bool> = const { Cell::new(false) };
     static CC_GLASS_AREAS: RefCell<Vec<glib::WeakRef<DrawingArea>>> = const { RefCell::new(Vec::new()) };
+    /// Estados animados del cristal, por widget.
+    static GLASS_ANIMS: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, Rc<GlassAnim>)>> = const { RefCell::new(Vec::new()) };
+    static GLASS_NOTIFY: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+    static CC_VIBRANT_READY: Cell<bool> = const { Cell::new(false) };
+    static CC_EDITING: Cell<bool> = const { Cell::new(false) };
     static CC_TEXT_CONTRAST_WIDGETS: RefCell<Vec<glib::WeakRef<gtk4::Widget>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -90,6 +293,11 @@ fn apply_cc_text_contrast(widget: &gtk4::Widget) {
         widget.add_css_class("cc-solid-text");
     } else {
         widget.remove_css_class("cc-solid-text");
+    }
+    if vibrant_text() {
+        widget.add_css_class("cc-vibrant");
+    } else {
+        widget.remove_css_class("cc-vibrant");
     }
 }
 
@@ -115,7 +323,7 @@ fn ensure_cc_appearance_loaded() {
     }
 }
 
-fn register_cc_glass_area(area: &DrawingArea) {
+pub(super) fn register_cc_glass_area(area: &DrawingArea) {
     let weak = area.downgrade();
     CC_GLASS_AREAS.with(|cell| {
         let mut list = cell.borrow_mut();
@@ -295,9 +503,7 @@ fn draw_crystal_glass_rim(
     y: f64,
     w: f64,
     h: f64,
-    radius: f64,
-    exponent: f64,
-    is_capsule: bool,
+    shape: GlassShape,
     is_dark: bool,
     hover: f64,
     refraction_enabled: bool,
@@ -306,23 +512,15 @@ fn draw_crystal_glass_rim(
         return;
     }
 
-    let effective_r = if is_capsule {
-        (w * 0.5).min(h * 0.5)
-    } else {
-        radius.min(w * 0.5).min(h * 0.5)
-    };
+    let effective_r = shape.radius_for(w, h);
     let reduce_transparency = load_reduce_transparency();
     let curve_span = (effective_r * 0.92).max(16.0).min(h * 0.44);
     let top_stop = (curve_span / h).clamp(0.05, 0.44);
     let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
 
     let _ = cr.save();
-    if is_capsule {
-        capsule_path(cr, x, y, w, h);
-    } else {
-        superellipse_path(cr, x, y, w, h, effective_r, exponent);
-    }
-    let _ = cr.clip();
+    shape.path(cr, x, y, w, h);
+    cr.clip();
 
     // 1. Velo interior sutil en los bordes superior e inferior
     // En modo refracción Liquid Glass, el shader GPU ya aporta transmisión adaptativa y bisel óptico.
@@ -376,19 +574,8 @@ fn draw_crystal_glass_rim(
         if iw <= 2.0 || ih <= 2.0 {
             continue;
         }
-        if is_capsule {
-            capsule_path(cr, x + inset, y + inset, iw, ih);
-        } else {
-            superellipse_path(
-                cr,
-                x + inset,
-                y + inset,
-                iw,
-                ih,
-                (effective_r - inset).max(1.0),
-                exponent,
-            );
-        }
+        let inner = GlassShape { radius: (effective_r - inset).max(1.0), ..shape };
+        inner.path(cr, x + inset, y + inset, iw, ih);
         let grad = gtk4::cairo::LinearGradient::new(x, y, x, y + h);
         let tp = (top_peak * mult).min(1.0);
         let bp = (bot_peak * mult).min(1.0);
@@ -434,8 +621,7 @@ fn draw_glass_surface(
     cr: &gtk4::cairo::Context,
     w: i32,
     h: i32,
-    radius: f64,
-    is_capsule: bool,
+    shape: GlassShape,
     hover: f64,
     pressed: bool,
 ) {
@@ -460,11 +646,7 @@ fn draw_glass_surface(
 
     if fill_a > 0.001 {
         let _ = cr.save();
-        if is_capsule {
-            capsule_path(cr, 0.0, 0.0, wf, hf);
-        } else {
-            squircle_path(cr, 0.0, 0.0, wf, hf, radius);
-        }
+        shape.path(cr, 0.0, 0.0, wf, hf);
         if dark {
             cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
         } else {
@@ -474,15 +656,15 @@ fn draw_glass_surface(
         let _ = cr.restore();
     }
 
+    if compositor_glass() {
+        return;
+    }
+
     // Tinte de legibilidad, independiente de la opacidad del fondo (con «Reducir transparencia»
     // el relleno ya es opaco).
     if !load_reduce_transparency() {
         let _ = cr.save();
-        if is_capsule {
-            capsule_path(cr, 0.0, 0.0, wf, hf);
-        } else {
-            squircle_path(cr, 0.0, 0.0, wf, hf, radius);
-        }
+        shape.path(cr, 0.0, 0.0, wf, hf);
         cr.set_source_rgba(0.0, 0.0, 0.0, legibility_tint(dark));
         let _ = cr.fill();
         let _ = cr.restore();
@@ -491,11 +673,7 @@ fn draw_glass_surface(
     // Brillo suave al pasar el cursor: velo blanco sobre todo el widget (en ambos modos).
     if hover > 0.001 && !pressed {
         let _ = cr.save();
-        if is_capsule {
-            capsule_path(cr, 0.0, 0.0, wf, hf);
-        } else {
-            squircle_path(cr, 0.0, 0.0, wf, hf, radius);
-        }
+        shape.path(cr, 0.0, 0.0, wf, hf);
         let glow_a = if dark { CC_HOVER_GLOW_DARK } else { CC_HOVER_GLOW_LIGHT };
         cr.set_source_rgba(1.0, 1.0, 1.0, glow_a * hover.clamp(0.0, 1.0));
         let _ = cr.fill();
@@ -508,135 +686,27 @@ fn draw_glass_surface(
         0.0,
         wf,
         hf,
-        radius,
-        SQUIRCLE_EXPONENT,
-        is_capsule,
+        shape,
         dark,
         hover,
         refraction_enabled,
     );
 }
 
-/// Dibuja la tarjeta Liquid Glass durante una animación *morph* en un rectángulo arbitrario `(x, y, w, h)`
-/// con radio y exponente de superelipse interpolados (`2.0` círculo ↔ `4.2` squircle).
-pub fn draw_morph_glass_surface(
-    cr: &gtk4::cairo::Context,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    radius: f64,
-    exponent: f64,
-) {
-    if w <= 2.0 || h <= 2.0 {
-        return;
-    }
-
-    let dark = is_dark_mode_active();
-    let (isolated_opacity, refraction_enabled) = current_cc_appearance();
-    let fill_a = if load_reduce_transparency() {
-        0.96
-    } else {
-        isolated_opacity.clamp(0.0, 0.95)
-    };
-    let is_capsule = (exponent - 2.0).abs() < 0.05 && (radius >= (w.min(h) * 0.5) - 0.5);
-
-    if fill_a > 0.001 {
-        let _ = cr.save();
-        if is_capsule {
-            capsule_path(cr, x, y, w, h);
-        } else {
-            superellipse_path(cr, x, y, w, h, radius, exponent);
-        }
-        if dark {
-            cr.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
-        } else {
-            cr.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
-        }
-        let _ = cr.fill();
-        let _ = cr.restore();
-    }
-
-    if !load_reduce_transparency() {
-        let _ = cr.save();
-        if is_capsule {
-            capsule_path(cr, x, y, w, h);
-        } else {
-            superellipse_path(cr, x, y, w, h, radius, exponent);
-        }
-        cr.set_source_rgba(0.0, 0.0, 0.0, legibility_tint(dark));
-        let _ = cr.fill();
-        let _ = cr.restore();
-    }
-
-    draw_crystal_glass_rim(
-        cr,
-        x,
-        y,
-        w,
-        h,
-        radius,
-        exponent,
-        is_capsule,
-        dark,
-        0.0,
-        refraction_enabled,
-    );
-}
-
-/// Dibuja el mismo fondo semitransparente con borde sutil usado en los menús/popovers de Malus DE
-/// pero con geometría squircle (`n = 4.2`).
-#[allow(dead_code)]
-pub fn draw_squircle_glass_surface(
-    cr: &gtk4::cairo::Context,
-    w: i32,
-    h: i32,
-    radius: f64,
-    hovered: bool,
-    pressed: bool,
-) {
-    draw_glass_surface(cr, w, h, radius, false, if hovered { 1.0 } else { 0.0 }, pressed);
-}
-
-/// Envuelve un contenedor del Centro de Control (tarjeta 2×2 o subvistas)
-/// con fondo semitransparente squircle (`n = 4.2`) alineado píxel a píxel con el blur GPU.
-pub fn wrap_squircle_glass_container<W: IsA<gtk4::Widget>>(inner: &W, radius: f64) -> Overlay {
-    wrap_glass_container_inner(inner, radius, false, None).0
-}
-
-/// Variante de `wrap_squircle_glass_container` cuyo fondo Cairo se suprime temporalmente cuando
-/// `hide_bg` es `true` (durante la animación *morph* de expansión/contracción de subvistas).
-pub fn wrap_squircle_glass_container_conditional<W: IsA<gtk4::Widget>>(
-    inner: &W,
-    radius: f64,
-    hide_bg: Rc<Cell<bool>>,
-) -> (Overlay, DrawingArea) {
-    wrap_glass_container_inner(inner, radius, false, Some(hide_bg))
-}
-
-/// Envuelve un contenedor del Centro de Control con fondo semitransparente de cápsula circular (`n = 2.0`, `r = h/2`).
-pub fn wrap_capsule_glass_container<W: IsA<gtk4::Widget>>(inner: &W) -> Overlay {
-    wrap_glass_container_inner(inner, 0.0, true, None).0
-}
-
-fn wrap_glass_container_inner<W: IsA<gtk4::Widget>>(
-    inner: &W,
-    radius: f64,
-    is_capsule: bool,
-    hide_bg: Option<Rc<Cell<bool>>>,
-) -> (Overlay, DrawingArea) {
+/// Envuelve el contenido de una tarjeta o panel del Centro de Control con su cristal, alineado
+/// píxel a píxel con el del compositor.
+pub fn wrap_glass_container<W: IsA<gtk4::Widget>>(inner: &W, shape: GlassShape) -> Overlay {
     let bg = DrawingArea::new();
     bg.set_can_target(false);
     bg.set_hexpand(true);
     bg.set_vexpand(true);
     register_cc_glass_area(&bg);
-    let glow = Rc::new(HoverGlow::default());
-    let glow_draw = glow.clone();
+    let anim = Rc::new(GlassAnim::default());
+    anim.settle_on_unmap(&bg);
+    anim.shape.set(Some(shape));
+    let anim_draw = anim.clone();
     bg.set_draw_func(move |_, cr, w, h| {
-        if hide_bg.as_ref().is_some_and(|flag| flag.get()) {
-            return;
-        }
-        draw_glass_surface(cr, w, h, radius, is_capsule, glow_draw.eased(), false);
+        draw_glass_surface(cr, w, h, shape, anim_draw.hover(), false);
     });
 
     let bg_weak = bg.downgrade();
@@ -654,226 +724,16 @@ fn wrap_glass_container_inner<W: IsA<gtk4::Widget>>(
     overlay.add_overlay(inner);
     overlay.set_measure_overlay(inner, true);
 
-    // Brillo al pasar el cursor por cualquier parte de la tarjeta (también sobre sus botones internos).
-    let motion = gtk4::EventControllerMotion::new();
-    let bg_hover = bg.downgrade();
-    motion.connect_contains_pointer_notify(move |m| {
-        if let Some(area) = bg_hover.upgrade() {
-            glow.set_hovered(&area, m.contains_pointer());
+    // Ratón encima y pulsación en cualquier parte de la tarjeta: GTK pone los dos estados también
+    // en los contenedores de lo que se señala o se pulsa.
+    register_glass_anim(overlay.upcast_ref(), &anim);
+    let bg_state = bg.downgrade();
+    overlay.connect_state_flags_changed(move |o, _| {
+        if let Some(area) = bg_state.upgrade() {
+            anim.set_state(&area, o.state_flags());
         }
     });
-    overlay.add_controller(motion);
-    (overlay, bg)
-}
-
-/// Aplica fondo semitransparente squircle (`n = 4.2`) a un botón compacto ajustado al tamaño de su texto.
-pub fn apply_squircle_glass_button(btn: &Button, radius: f64, pad_v: i32, pad_h: i32) {
-    apply_glass_button_inner(btn, radius, false, pad_v, pad_h, false);
-}
-
-/// Aplica fondo semitransparente de cápsula circular (`n = 2.0`) a un botón compacto.
-#[allow(dead_code)]
-pub fn apply_capsule_glass_button(btn: &Button, pad_v: i32, pad_h: i32) {
-    apply_glass_button_inner(btn, 0.0, true, pad_v, pad_h, false);
-}
-
-/// Envuelve una sección interior de subvista (p. ej. bloques de Pantallas o grupos segmentados)
-/// con geometría squircle real (`n = 4.2`) en Cairo, en lugar de `border-radius` CSS circular.
-/// Sincroniza automáticamente la visibilidad del wrapper con la del widget interior.
-pub fn wrap_subview_squircle_card<W: IsA<gtk4::Widget>>(
-    inner: &W,
-    radius: f64,
-    subtle_segment: bool,
-) -> Overlay {
-    let bg = DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(true);
-    register_cc_glass_area(&bg);
-    bg.set_draw_func(move |_, cr, w, h| {
-        let wf = w as f64;
-        let hf = h as f64;
-        if wf <= 2.0 || hf <= 2.0 {
-            return;
-        }
-        let dark = is_dark_mode_active();
-        let eff_r = radius.min(wf * 0.5).min(hf * 0.5);
-
-        let _ = cr.save();
-        squircle_path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, eff_r);
-        if subtle_segment {
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.07);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.065);
-            }
-            let _ = cr.fill();
-        } else {
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.065);
-            } else {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.36);
-            }
-            let _ = cr.fill_preserve();
-            cr.set_line_width(1.0);
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.085);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.065);
-            }
-            let _ = cr.stroke();
-        }
-        let _ = cr.restore();
-    });
-
-    let bg_weak = bg.downgrade();
-    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(area) = bg_weak.upgrade() {
-            area.queue_draw();
-        }
-    });
-
-    let overlay = Overlay::builder()
-        .halign(Align::Fill)
-        .valign(Align::Fill)
-        .build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(inner);
-    overlay.set_measure_overlay(inner, true);
-    inner
-        .bind_property("visible", &overlay, "visible")
-        .sync_create()
-        .build();
     overlay
-}
-
-/// Aplica un fondo squircle real (`n = 4.2`) en Cairo a un botón interior de subvista
-/// (tiles rápidos o chips de monitor) soportando hover, tema claro/oscuro y acento primario.
-pub fn apply_subview_squircle_button(
-    btn: &Button,
-    radius: f64,
-    pad_top: i32,
-    pad_end: i32,
-    pad_bottom: i32,
-    pad_start: i32,
-    chip_style: bool,
-) {
-    let Some(child) = btn.child() else {
-        return;
-    };
-    btn.set_child(gtk4::Widget::NONE);
-    child.set_margin_top(pad_top);
-    child.set_margin_end(pad_end);
-    child.set_margin_bottom(pad_bottom);
-    child.set_margin_start(pad_start);
-
-    let hovered = Rc::new(Cell::new(false));
-    let bg = DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(true);
-    register_cc_glass_area(&bg);
-
-    let btn_weak = btn.downgrade();
-    let hov_draw = hovered.clone();
-    bg.set_draw_func(move |_, cr, w, h| {
-        let wf = w as f64;
-        let hf = h as f64;
-        if wf <= 2.0 || hf <= 2.0 {
-            return;
-        }
-        let dark = is_dark_mode_active();
-        let is_hov = hov_draw.get();
-        let is_primary = btn_weak
-            .upgrade()
-            .is_some_and(|b| b.has_css_class("cc-display-chip-primary"));
-        let eff_r = radius.min(wf * 0.5).min(hf * 0.5);
-
-        let _ = cr.save();
-        squircle_path(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, eff_r);
-        if is_primary {
-            let (ar, ag, ab) = malus_de_common::config::load_accent_color();
-            cr.set_source_rgba(ar, ag, ab, if is_hov { 0.24 } else { 0.18 });
-            let _ = cr.fill_preserve();
-            cr.set_line_width(1.0);
-            cr.set_source_rgba(ar, ag, ab, 0.55);
-            let _ = cr.stroke();
-        } else if chip_style {
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.11 } else { 0.06 });
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, if is_hov { 0.08 } else { 0.045 });
-            }
-            let _ = cr.fill_preserve();
-            cr.set_line_width(1.0);
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.09);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.07);
-            }
-            let _ = cr.stroke();
-        } else {
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.12 } else { 0.065 });
-            } else {
-                cr.set_source_rgba(1.0, 1.0, 1.0, if is_hov { 0.54 } else { 0.36 });
-            }
-            let _ = cr.fill_preserve();
-            cr.set_line_width(1.0);
-            if dark {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
-            } else {
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.065);
-            }
-            let _ = cr.stroke();
-        }
-        let _ = cr.restore();
-    });
-
-    let motion = gtk4::EventControllerMotion::new();
-    {
-        let h = hovered.clone();
-        let b = bg.clone();
-        motion.connect_enter(move |_, _, _| {
-            h.set(true);
-            b.queue_draw();
-        });
-    }
-    {
-        let h = hovered;
-        let b = bg.clone();
-        motion.connect_leave(move |_| {
-            h.set(false);
-            b.queue_draw();
-        });
-    }
-    btn.add_controller(motion);
-
-    {
-        let bg_weak = bg.downgrade();
-        btn.connect_notify_local(Some("css-classes"), move |_, _| {
-            if let Some(area) = bg_weak.upgrade() {
-                area.queue_draw();
-            }
-        });
-    }
-    {
-        let bg_weak = bg.downgrade();
-        libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-            if let Some(area) = bg_weak.upgrade() {
-                area.queue_draw();
-            }
-        });
-    }
-
-    let overlay = Overlay::builder()
-        .halign(Align::Fill)
-        .valign(Align::Fill)
-        .build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(&child);
-    overlay.set_measure_overlay(&child, true);
-    btn.set_child(Some(&overlay));
 }
 
 /// Calcula las intensidades `[0.0 ..= 1.0]` de desvanecimiento superior e inferior
@@ -1042,39 +902,12 @@ pub fn wrap_scrolled_with_edge_fade(
     bin
 }
 
-/// Aplica fondo semitransparente squircle (`n = 4.2`) a un botón de tarjeta/tile del Centro de Control
-/// que llena completamente su celda de la cuadrícula.
-#[allow(dead_code)]
-pub fn apply_squircle_glass_fill_button(btn: &Button, radius: f64, pad_v: i32, pad_h: i32) {
-    apply_glass_button_inner(btn, radius, false, pad_v, pad_h, true);
-}
-
-/// Aplica fondo semitransparente de cápsula/círculo (`n = 2.0`) a un botón del Centro de Control
-/// que llena completamente su celda (`1×1` circular o `2×1` cápsula).
-pub fn apply_capsule_glass_fill_button(btn: &Button, pad_v: i32, pad_h: i32) {
-    apply_glass_button_inner(btn, 0.0, true, pad_v, pad_h, true);
-}
-
-fn apply_glass_button_inner(
-    btn: &Button,
-    radius: f64,
-    is_capsule: bool,
-    pad_v: i32,
-    pad_h: i32,
-    fill_cell: bool,
-) {
+/// Pone el cristal del Centro de Control detrás del contenido de un botón que llena su celda.
+pub fn apply_glass_fill_button(btn: &Button, shape: GlassShape) {
     let Some(inner) = btn.child() else {
         return;
     };
     btn.set_child(gtk4::Widget::NONE);
-    inner.set_margin_top(pad_v);
-    inner.set_margin_bottom(pad_v);
-    inner.set_margin_start(pad_h);
-    inner.set_margin_end(pad_h);
-    if !fill_cell {
-        inner.set_halign(Align::Center);
-        inner.set_valign(Align::Center);
-    }
 
     let bg = DrawingArea::new();
     bg.set_can_target(false);
@@ -1082,8 +915,11 @@ fn apply_glass_button_inner(
     bg.set_vexpand(true);
     register_cc_glass_area(&bg);
 
-    let glow = Rc::new(HoverGlow::default());
-    let glow_draw = glow.clone();
+    let anim = Rc::new(GlassAnim::default());
+    register_glass_anim(btn.upcast_ref(), &anim);
+    anim.settle_on_unmap(&bg);
+    anim.shape.set(Some(shape));
+    let anim_draw = anim.clone();
     let btn_weak = btn.downgrade();
     bg.set_draw_func(move |_, cr, w, h| {
         let (pressed, drop_hover, active_border) = btn_weak
@@ -1097,18 +933,14 @@ fn apply_glass_button_inner(
                 )
             })
             .unwrap_or((false, false, false));
-        draw_glass_surface(cr, w, h, radius, is_capsule, glow_draw.eased(), pressed);
+        draw_glass_surface(cr, w, h, shape, anim_draw.hover(), pressed);
         // Widget activo (p. ej. Modo oscuro): fondo blanco sólido; el glifo pasa a negro por CSS.
-        if active_border && !drop_hover {
+        if active_border && !drop_hover && !compositor_glass() {
             let wf = w as f64;
             let hf = h as f64;
             if wf > 2.0 && hf > 2.0 {
                 let _ = cr.save();
-                if is_capsule {
-                    capsule_path(cr, 0.0, 0.0, wf, hf);
-                } else {
-                    squircle_path(cr, 0.0, 0.0, wf, hf, radius);
-                }
+                shape.path(cr, 0.0, 0.0, wf, hf);
                 // Atenuación ligera al pulsar para que se note la pulsación.
                 let v = if pressed { 0.88 } else { 1.0 };
                 cr.set_source_rgba(v, v, v, 0.96);
@@ -1122,11 +954,7 @@ fn apply_glass_button_inner(
             if wf > 2.0 && hf > 2.0 {
                 let (r, g, b_col) = malus_de_common::config::load_accent_color();
                 let _ = cr.save();
-                if is_capsule {
-                    capsule_path(cr, 0.75, 0.75, wf - 1.5, hf - 1.5);
-                } else {
-                    squircle_path(cr, 0.75, 0.75, wf - 1.5, hf - 1.5, radius);
-                }
+                shape.path(cr, 0.75, 0.75, wf - 1.5, hf - 1.5);
                 cr.set_source_rgba(r, g, b_col, 0.22);
                 let _ = cr.fill_preserve();
                 cr.set_source_rgba(r, g, b_col, 0.85);
@@ -1138,9 +966,18 @@ fn apply_glass_button_inner(
     });
 
     let bg_state = bg.clone();
+    let anim_state = anim.clone();
     btn.connect_state_flags_changed(move |b, _| {
-        glow.set_hovered(&bg_state, b.state_flags().contains(gtk4::StateFlags::PRELIGHT));
+        anim_state.set_state(&bg_state, b.state_flags());
         bg_state.queue_draw();
+    });
+    // Botón activo: el blanco entra y sale con su propio fundido.
+    let bg_fill = bg.downgrade();
+    btn.connect_css_classes_notify(move |b| {
+        if let Some(area) = bg_fill.upgrade() {
+            anim.set_filled(&area, b.has_css_class("cc-glass-circle-active"));
+            area.queue_draw();
+        }
     });
 
     let bg_weak = bg.downgrade();
@@ -1150,13 +987,7 @@ fn apply_glass_button_inner(
         }
     });
 
-    let align = if fill_cell { Align::Fill } else { Align::Center };
-    let overlay = Overlay::builder()
-        .halign(align)
-        .valign(align)
-        .hexpand(fill_cell)
-        .vexpand(fill_cell)
-        .build();
+    let overlay = Overlay::builder().hexpand(true).vexpand(true).build();
     overlay.set_child(Some(&bg));
     overlay.add_overlay(&inner);
     overlay.set_measure_overlay(&inner, true);
@@ -1177,6 +1008,73 @@ pub fn attach_drag_source<W: IsA<gtk4::Widget>>(
 /// Variante de `attach_drag_source` que permite usar un widget distinto (`preview`) como imagen
 /// flotante bajo el cursor (p. ej. arrastrar desde la cabecera de Pantalla/Sonido mostrando toda la píldora)
 /// y opcionalmente condicionar el inicio del arrastre (`can_start`).
+/// Copia de una tarjeta para arrastrarla. Su superficie no pasa por el cristal del compositor, así
+/// que el cristal se dibuja aquí y los textos en color clave se convierten en blanco translúcido.
+fn drag_icon_texture(widget: &gtk4::Widget, content: &gdk::Paintable) -> Option<gdk::Texture> {
+    if !compositor_glass() {
+        return None;
+    }
+    let shape = glass_anim(widget)?.shape.get()?;
+    let scale = widget.scale_factor().max(1);
+    let (w, h) = (widget.width() * scale, widget.height() * scale);
+    let snapshot = gtk4::Snapshot::new();
+    snapshot.scale(scale as f32, scale as f32);
+    content.snapshot(&snapshot, widget.width() as f64, widget.height() as f64);
+    let area = gtk4::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    let texture = widget.native()?.renderer()?.render_texture(snapshot.to_node()?, Some(&area));
+
+    let format = gtk4::cairo::Format::ARgb32;
+    let stride = format.stride_for_width(w as u32).ok()?;
+    let mut pixels = vec![0u8; stride as usize * h as usize];
+    texture.download(&mut pixels, stride as usize);
+    for px in pixels.chunks_exact_mut(4) {
+        // ARGB32 premultiplicado en little-endian: B, G, R, A.
+        let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
+        if a > 0 && g <= 2 && b > g && a.abs_diff(r) <= 2 {
+            px.fill(b.saturating_add(a / 12).min(a));
+        }
+    }
+    let content =
+        gtk4::cairo::ImageSurface::create_for_data(pixels, format, w, h, stride).ok()?;
+    let mut icon = gtk4::cairo::ImageSurface::create(format, w, h).ok()?;
+    {
+        let cr = gtk4::cairo::Context::new(&icon).ok()?;
+        let (wf, hf) = (w as f64, h as f64);
+        shape.scaled(scale as f64).path(&cr, 0.0, 0.0, wf, hf);
+        let active = widget.has_css_class("cc-glass-circle-active");
+        cr.set_source_rgba(1.0, 1.0, 1.0, if active { 0.96 } else { 0.0 });
+        let _ = cr.fill_preserve();
+        cr.set_source_rgba(0.0, 0.0, 0.0, if active { 0.0 } else { 0.30 });
+        let _ = cr.fill();
+        let dark = is_dark_mode_active();
+        draw_crystal_glass_rim(
+            &cr, 0.0, 0.0, wf, hf, shape.scaled(scale as f64), dark, 0.0, true,
+        );
+        cr.set_source_surface(&content, 0.0, 0.0).ok()?;
+        cr.paint().ok()?;
+    }
+    icon.flush();
+    let bytes = glib::Bytes::from_owned(icon.data().ok()?.to_vec());
+    Some(
+        gdk::MemoryTexture::new(
+            w,
+            h,
+            gdk::MemoryFormat::B8g8r8a8Premultiplied,
+            &bytes,
+            stride as usize,
+        )
+        .upcast(),
+    )
+}
+
+/// Paintable que muestra `texture` con el tamaño lógico `w`×`h`.
+fn at_logical_size(texture: &gdk::Texture, w: i32, h: i32) -> Option<gdk::Paintable> {
+    let snapshot = gtk4::Snapshot::new();
+    let area = gtk4::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    snapshot.append_texture(texture, &area);
+    snapshot.to_paintable(Some(&gtk4::graphene::Size::new(w as f32, h as f32)))
+}
+
 pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget>>(
     trigger: &W,
     preview: &P,
@@ -1227,7 +1125,11 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
             let (hx, hy) = hotspot.get();
             let hot_x = if hx > 0 && hx < w { hx } else { w / 2 };
             let hot_y = if hy > 0 && hy < h { hy } else { h / 2 };
-            if frozen.intrinsic_width() > 0 && frozen.intrinsic_height() > 0 {
+            let glass = drag_icon_texture(&preview_ref, &frozen)
+                .and_then(|texture| at_logical_size(&texture, w, h));
+            if let Some(glass) = glass {
+                src.set_icon(Some(&glass), hot_x, hot_y);
+            } else if frozen.intrinsic_width() > 0 && frozen.intrinsic_height() > 0 {
                 src.set_icon(Some(&frozen), hot_x, hot_y);
             } else {
                 src.set_icon(Some(&live), hot_x, hot_y);

@@ -1,6 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, DrawingArea, Label, Orientation};
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 use tracing::{info, warn};
 
@@ -9,9 +10,28 @@ thread_local! {
     static RECORDING_WIDGETS: RefCell<Vec<(glib::WeakRef<Button>, glib::WeakRef<Label>)>> =
         const { RefCell::new(Vec::new()) };
     static RECORDING_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// Aviso al Centro de Control, que muestra «Captura de pantalla» mientras se graba.
+    static RECORDING_LISTENER: RefCell<Option<Rc<dyn Fn(bool)>>> = const { RefCell::new(None) };
     static RECORDING_ELAPSED: Cell<u64> = const { Cell::new(0) };
     static RECORDING_TIMER_SRC: RefCell<Option<glib::SourceId>> =
         const { RefCell::new(None) };
+}
+
+/// Llama a `f` ahora y cada vez que empiece o termine una grabación (un solo oyente).
+pub fn on_recording_changed(f: Rc<dyn Fn(bool)>) {
+    f(RECORDING_ACTIVE.get());
+    RECORDING_LISTENER.with(|c| *c.borrow_mut() = Some(f));
+}
+
+/// Pide al compositor que termine la grabación en curso.
+pub fn stop_recording() {
+    info!("⏹ [TopBar] Usuario pulsó detener grabación de pantalla");
+    if let Err(err) = malus_de_common::ipc::send_ipc_message(
+        &malus_de_common::ipc::IpcMessage::StopScreenRecording,
+    ) {
+        warn!("No se pudo enviar StopScreenRecording al compositor: {err}");
+    }
+    update_recording_status(false, 0);
 }
 
 fn live_recording_widgets() -> Vec<(Button, Label)> {
@@ -86,15 +106,7 @@ pub fn create_recording_indicator_widget() -> Button {
 
     btn.set_child(Some(&hbox));
 
-    btn.connect_clicked(|_| {
-        info!("⏹ [TopBar] Usuario pulsó detener grabación de pantalla");
-        if let Err(err) = malus_de_common::ipc::send_ipc_message(
-            &malus_de_common::ipc::IpcMessage::StopScreenRecording,
-        ) {
-            warn!("No se pudo enviar StopScreenRecording al compositor: {err}");
-        }
-        update_recording_status(false, 0);
-    });
+    btn.connect_clicked(|_| stop_recording());
 
     // Una barra creada a mitad de una grabación la muestra ya en curso.
     btn.set_visible(RECORDING_ACTIVE.get());
@@ -115,6 +127,11 @@ pub fn update_recording_status(is_recording: bool, elapsed_secs: u64) {
     for (btn, lbl) in live_recording_widgets() {
         btn.set_visible(is_recording);
         lbl.set_label(&format_elapsed(elapsed_secs));
+    }
+    if is_recording != was_recording {
+        if let Some(f) = RECORDING_LISTENER.with(|c| c.borrow().clone()) {
+            f(is_recording);
+        }
     }
 
     if is_recording && !was_recording {

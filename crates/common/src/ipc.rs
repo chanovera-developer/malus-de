@@ -30,7 +30,7 @@ pub struct MinimizedWindowInfo {
     pub dock_output: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct GlassRegion {
     pub x: i32,
     pub y: i32,
@@ -41,6 +41,21 @@ pub struct GlassRegion {
     pub is_capsule: bool,
     #[serde(default)]
     pub exponent: Option<f32>,
+    /// Transparencia del cristal: `0` = opaco (lo normal), `1` = invisible.
+    #[serde(default)]
+    pub fade: f32,
+    /// `0` = tarjeta, `1` = panel de submenú del Centro de Control (y el morph entre ambos).
+    #[serde(default)]
+    pub panel: f32,
+    /// Ratón encima (`0`–`1`).
+    #[serde(default)]
+    pub hover: f32,
+    /// Pulsada (`0`–`1`).
+    #[serde(default)]
+    pub press: f32,
+    /// Relleno blanco de un botón activo (`0`–`1`).
+    #[serde(default)]
+    pub fill: f32,
 }
 
 /// Geometría lógica de una ventana relativa a la salida (monitor) donde está.
@@ -272,7 +287,12 @@ pub enum IpcMessage {
     LiquidGlassOpacityChanged { opacity: f64 },
     /// Brillo medio (`0` negro … `1` blanco) del fondo que hay detrás de los widgets del Centro de
     /// Control, medido por el compositor: la barra superior ajusta con él el tinte de legibilidad.
-    BackdropLuminance { control_center: f32 },
+    BackdropLuminance {
+        control_center: f32,
+        /// El compositor sabe convertir en luz los textos vibrantes del Centro de Control.
+        #[serde(default)]
+        vibrant_text: bool,
+    },
     /// Notificación de cambio de lado de los botones de ventana (`false` = izquierda macOS, `true` = derecha)
     WindowButtonsLayoutChanged { right: bool },
     /// Solicita al compositor capturar el fotograma actual antes de cambiar el tema.
@@ -1281,6 +1301,7 @@ mod tests {
                     radius: 35.0,
                     is_capsule: true,
                     exponent: None,
+                    ..Default::default()
                 },
                 GlassRegion {
                     x: 168,
@@ -1290,6 +1311,7 @@ mod tests {
                     radius: 26.0,
                     is_capsule: false,
                     exponent: None,
+                    ..Default::default()
                 },
             ],
         };
@@ -1319,6 +1341,7 @@ mod tests {
                     radius: 26.0,
                     is_capsule: false,
                     exponent: None,
+                    ..Default::default()
                 },
                 GlassRegion {
                     x: 110,
@@ -1328,6 +1351,7 @@ mod tests {
                     radius: 16.0,
                     is_capsule: false,
                     exponent: Some(4.2),
+                    ..Default::default()
                 },
             ],
         };

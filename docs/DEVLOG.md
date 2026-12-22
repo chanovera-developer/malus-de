@@ -4,6 +4,37 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Centro de Control calcado de macOS Tahoe
+
+El Centro de Control se rehace a partir de una grabación de macOS en modo claro. Las medidas, los colores, las curvas y los tiempos salen del vídeo, fotograma a fotograma.
+
+### Cambios Clave
+- **Cristal en el compositor (nuevo [`cc_glass.rs`](../crates/compositor/src/cc_glass.rs)):**
+  - **Telón:** el radio del desenfoque varía por zonas (σ = 3 pt bajo las tarjetas, 0 al alejarse) y atenúa un 12 %. No se nota dónde empieza.
+  - **Tarjetas y paneles:** lente, esmerilado, saturación y filo de luz ajustados por mínimos cuadrados. `GlassRegion` lleva además `fade`, `panel`, `hover`, `press` y `fill`.
+  - **Texto vibrante:** los textos secundarios suman luz al fondo en vez de ser blanco translúcido. GTK no puede hacerlo, así que los pinta en un color clave, `rgb(255, 0, luz)`, y el compositor lo convierte. Un color clave no puede llevar nada translúcido encima: en modo edición se usa blanco translúcido, y el icono que se arrastra se convierte en GTK.
+  - Si el compositor no anuncia que sabe hacerlo (`BackdropLuminance.vibrant_text`), la barra vuelve al cristal dibujado con Cairo.
+- **Formas:** cápsulas de n = 2 (circulares), reproducción de n = 3 y barras de n = 2,8, como en macOS. Es una excepción a la regla de squircle n = 4,2, que se mantiene en los paneles.
+- **Tiempos:** al abrir, el telón entra casi de golpe, el cristal 20 ms después, el contenido a los 40 ms y «Editar controles» a los 55 ms. Nada se mueve ni cambia de tamaño. Cerrar dura 45 ms.
+- **Submenús ([`cc_canvas.rs`](../crates/top-bar/src/ui/cc_canvas.rs), [`cc_subviews.rs`](../crates/top-bar/src/ui/cc_subviews.rs)):** la tarjeta se transforma en el panel en 340 ms, y se puede invertir a medio camino. No hay botón de volver: se vuelve con el icono de la barra o con Escape. El clic en el icono lo intercepta la propia barra: si llegaba al botón, además lo conmutaba y cerraba todo.
+  - El interruptor es el `MacSwitch` de `malus-de-ui`, con su tamaño de siempre.
+- **Ratón:** al pasar por encima, la tarjeta se aclara, sale la flecha y el texto se aparta. Las barras enseñan el tirador. Al pulsar, el cristal se ilumina y crece 1,5 pt.
+- **Contenidos:**
+  - Pantalla y Sonido abren panel propio, y Enfoque se puede activar «Durante una hora» o hasta la tarde o la mañana (`FocusConfig.active_until`).
+  - «Captura de pantalla» encabeza el panel mientras se graba; al pulsarla, la grabación termina.
+  - Lo que macOS no tiene (mezclador por aplicación, opciones de Malus Link, otros dispositivos Bluetooth) queda plegado. La disposición y la escala de los monitores se cambian ahora solo en Ajustes → Pantallas.
+- Se retiran los submenús y las tarjetas anteriores, y las reglas de `style.css` que ya no usaba nadie.
+
+### Verificación
+- La barra real, dibujada fuera de pantalla (Broadway) y compuesta con los shaders reales sobre el mismo fondo del vídeo, comparada con macOS: rejilla, paneles, morph de ida y vuelta, ratón y modo edición. Diferencia media de los shaders: telón 1,06 sobre 255, tarjetas entre 2,0 y 3,6.
+- 495 tests en verde (compositor, `common`, barra superior, Ajustes y notificaciones) y compilación release de todo el workspace sin avisos.
+- El panel de Bluetooth y el del Portapapeles no se han capturado fuera de pantalla; usan las mismas piezas que los demás.
+- Solo se ha medido el modo claro; el oscuro usa el mismo aspecto.
+- **Límite conocido:** durante el cruce de una tarjeta con su panel, un rótulo que pase sobre un icono de color puede verse magenta uno o dos fotogramas.
+- Visto bueno del usuario en la sesión real (2026-12-21).
+
+---
+
 ## [2026-12-21] — El desenfoque acompaña a la ventana al minimizar, maximizar y restaurar
 
 El cristal de Ajustes, Branches, Quick Look y la terminal desaparecía al minimizar y volvía de golpe al restaurar. Al maximizar o restaurar, además, iba a otro ritmo que el contenido.

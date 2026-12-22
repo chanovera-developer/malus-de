@@ -8,6 +8,8 @@ pub struct WifiApInfo {
     pub ssid: String,
     pub signal: u8,
     pub is_encrypted: bool,
+    /// Hay un perfil guardado para esta red.
+    pub known: bool,
 }
 
 pub struct NetworkService;
@@ -160,6 +162,10 @@ impl NetworkService {
             }
         }
 
+        let saved = Self::saved_wifi_profiles(&conn).await;
+        for net in &mut networks {
+            net.known = net.in_use || saved.iter().any(|(_, s)| s == net.ssid.as_bytes());
+        }
         networks.sort_by(|a, b| {
             b.in_use
                 .cmp(&a.in_use)
@@ -191,68 +197,18 @@ impl NetworkService {
         };
 
         // 1. Si ya existe un perfil guardado para este SSID, activarlo directamente.
-        if let Ok(list_reply) = conn
-            .call_method(
-                Some("org.freedesktop.NetworkManager"),
-                "/org/freedesktop/NetworkManager/Settings",
-                Some("org.freedesktop.NetworkManager.Settings"),
-                "ListConnections",
-                &(),
-            )
-            .await
-        {
-            if let Ok(conns) = list_reply.body().deserialize::<Vec<OwnedObjectPath>>() {
-                let target_bytes = ssid.as_bytes();
-                for conn_path in conns {
-                    let Ok(settings_reply) = conn
-                        .call_method(
-                            Some("org.freedesktop.NetworkManager"),
-                            conn_path.as_str(),
-                            Some("org.freedesktop.NetworkManager.Settings.Connection"),
-                            "GetSettings",
-                            &(),
-                        )
-                        .await
-                    else {
-                        continue;
-                    };
-                    let Ok(map) = settings_reply
-                        .body()
-                        .deserialize::<HashMap<String, HashMap<String, OwnedValue>>>()
-                    else {
-                        continue;
-                    };
-                    let matches_ssid = map
-                        .get("802-11-wireless")
-                        .and_then(|w| w.get("ssid"))
-                        .and_then(|v| match &**v {
-                            Value::Array(arr) => {
-                                let bytes: Option<Vec<u8>> = arr
-                                    .iter()
-                                    .map(|item| match item {
-                                        Value::U8(b) => Some(*b),
-                                        _ => None,
-                                    })
-                                    .collect();
-                                bytes.map(|b| b.as_slice() == target_bytes)
-                            }
-                            _ => None,
-                        })
-                        .unwrap_or(false);
-                    if matches_ssid {
-                        return conn
-                            .call_method(
-                                Some("org.freedesktop.NetworkManager"),
-                                "/org/freedesktop/NetworkManager",
-                                Some("org.freedesktop.NetworkManager"),
-                                "ActivateConnection",
-                                &(conn_path.as_ref(), dev_path.as_ref(), root_obj.as_ref()),
-                            )
-                            .await
-                            .is_ok();
-                    }
-                }
-            }
+        let saved = Self::saved_wifi_profiles(&conn).await;
+        if let Some((profile, _)) = saved.iter().find(|(_, s)| s == ssid.as_bytes()) {
+            return conn
+                .call_method(
+                    Some("org.freedesktop.NetworkManager"),
+                    "/org/freedesktop/NetworkManager",
+                    Some("org.freedesktop.NetworkManager"),
+                    "ActivateConnection",
+                    &(profile.as_ref(), dev_path.as_ref(), root_obj.as_ref()),
+                )
+                .await
+                .is_ok();
         }
 
         // 2. Red abierta nueva: crear y activar conexión directamente vía D-Bus.
@@ -281,6 +237,62 @@ impl NetworkService {
     }
 
     // Auxiliares privados
+
+    /// Perfiles Wi-Fi guardados en NetworkManager: ruta D-Bus y SSID.
+    async fn saved_wifi_profiles(conn: &Connection) -> Vec<(OwnedObjectPath, Vec<u8>)> {
+        use std::collections::HashMap;
+        let Ok(reply) = conn
+            .call_method(
+                Some("org.freedesktop.NetworkManager"),
+                "/org/freedesktop/NetworkManager/Settings",
+                Some("org.freedesktop.NetworkManager.Settings"),
+                "ListConnections",
+                &(),
+            )
+            .await
+        else {
+            return Vec::new();
+        };
+        let paths = reply.body().deserialize::<Vec<OwnedObjectPath>>().unwrap_or_default();
+        let mut out = Vec::new();
+        for path in paths {
+            let Ok(settings) = conn
+                .call_method(
+                    Some("org.freedesktop.NetworkManager"),
+                    path.as_str(),
+                    Some("org.freedesktop.NetworkManager.Settings.Connection"),
+                    "GetSettings",
+                    &(),
+                )
+                .await
+            else {
+                continue;
+            };
+            let Ok(map) = settings
+                .body()
+                .deserialize::<HashMap<String, HashMap<String, OwnedValue>>>()
+            else {
+                continue;
+            };
+            let ssid = map.get("802-11-wireless").and_then(|w| w.get("ssid")).and_then(|v| {
+                match &**v {
+                    Value::Array(arr) => arr
+                        .iter()
+                        .map(|item| match item {
+                            Value::U8(b) => Some(*b),
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<u8>>>(),
+                    _ => None,
+                }
+            });
+            if let Some(ssid) = ssid {
+                out.push((path, ssid));
+            }
+        }
+        out
+    }
+
     async fn find_wifi_device(conn: &Connection) -> Option<String> {
         let reply = conn
             .call_method(
@@ -428,6 +440,7 @@ impl NetworkService {
             ssid,
             signal,
             is_encrypted,
+            known: is_active,
         })
     }
 }

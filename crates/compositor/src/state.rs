@@ -838,6 +838,9 @@ pub struct MalusState {
     /// Animación por capas del Centro de Control (`SetControlCenterReveal`): opacidad del telón,
     /// opacidad de las tarjetas de cristal y fuerza de su lente.
     pub control_center_reveal: (f32, f32, f32),
+    /// El compositor puede convertir en luz los textos vibrantes del Centro de Control: se anuncia
+    /// a la barra superior para que solo entonces los pinte con el color clave.
+    pub cc_glass_ready: bool,
     pub notification_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
     pub input_cfg: malus_de_common::config::InputConfig,
     pub input_config_dirty: bool,
@@ -2671,6 +2674,7 @@ impl MalusState {
             notifications_cfg: malus_de_common::config::NotificationsConfig::load(),
             control_center_glass_regions: Vec::new(),
             control_center_reveal: (1.0, 1.0, 1.0),
+            cc_glass_ready: false,
             notification_center_glass_regions: Vec::new(),
             input_cfg,
             input_config_dirty: false,
@@ -2696,6 +2700,17 @@ impl MalusState {
             config.clamped_refraction_intensity(),
             config.clamped_background_opacity(),
         );
+    }
+
+    /// Dice a la barra superior qué fondo tiene detrás y si aquí se dibuja el cristal nuevo.
+    fn announce_control_center_glass(&self) {
+        self.ipc_broadcaster
+            .broadcast(&malus_de_common::ipc::IpcMessage::BackdropLuminance {
+                control_center: crate::backdrop_luma::current(
+                    crate::backdrop_luma::Glass::ControlCenter,
+                ) as f32,
+                vibrant_text: self.cc_glass_ready,
+            });
     }
 
     fn reload_control_center_config_fields(&mut self) {
@@ -4132,10 +4147,17 @@ impl MalusState {
                         .broadcast(&IpcMessage::ReloadNotificationsConfig);
                 }
                 IpcMessage::SetControlCenterGlassRegions { regions } => {
+                    // Lista vacía: la barra superior se presenta o acaba de cerrar el panel.
+                    if regions.is_empty() {
+                        self.announce_control_center_glass();
+                    }
                     self.control_center_glass_regions = regions;
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::SetControlCenterReveal { backdrop, tiles, lens } => {
+                    if self.control_center_reveal.0 <= 0.0 && backdrop > 0.0 {
+                        self.announce_control_center_glass();
+                    }
                     self.control_center_reveal = (
                         backdrop.clamp(0.0, 1.0),
                         tiles.clamp(0.0, 1.0),

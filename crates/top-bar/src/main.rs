@@ -536,8 +536,13 @@ fn build_ui(app: &Application) {
                     ui::control_center::redraw_control_center_surfaces();
                     redraw_all_bars();
                 }
-                malus_de_common::ipc::IpcMessage::BackdropLuminance { control_center } => {
-                    if ui::cc_dnd::set_backdrop_luma(control_center as f64) {
+                malus_de_common::ipc::IpcMessage::BackdropLuminance {
+                    control_center,
+                    vibrant_text,
+                } => {
+                    let luma_changed = ui::cc_dnd::set_backdrop_luma(control_center as f64);
+                    let mode_changed = ui::cc_dnd::set_compositor_vibrant(vibrant_text);
+                    if luma_changed || mode_changed {
                         ui::control_center::redraw_control_center_surfaces();
                     }
                 }
@@ -644,6 +649,13 @@ fn build_ui(app: &Application) {
     std::thread::spawn(move || {
         loop {
             if let Ok(stream) = malus_de_common::ipc::connect_ipc_socket() {
+                // Sin regiones todavía: el compositor contesta si sabe dibujar el cristal del Centro
+                // de Control y sus textos vibrantes.
+                let _ = malus_de_common::ipc::IpcClient::send_command(
+                    malus_de_common::ipc::IpcMessage::SetControlCenterGlassRegions {
+                        regions: Vec::new(),
+                    },
+                );
                 let reader = std::io::BufReader::new(stream);
                 for line in std::io::BufRead::lines(reader) {
                     if let Ok(line) = line {
@@ -770,7 +782,7 @@ fn build_bar(
         root_click.set_button(0);
         root_click.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let root_for_pick = root_box.clone();
-        root_click.connect_pressed(move |_, _, x, y| {
+        root_click.connect_pressed(move |gesture, _, x, y| {
             let mut is_cc_toggle = false;
             let mut is_clock = false;
             let mut cur = root_for_pick.pick(x, y, gtk4::PickFlags::DEFAULT);
@@ -785,6 +797,9 @@ fn build_bar(
             }
             if !is_cc_toggle {
                 ui::control_center::close_control_center_if_not_editing();
+            } else if gesture.current_button() == 1 && ui::control_center::return_from_submenu() {
+                // El clic se queda aquí: si llegara al botón, además lo conmutaría y cerraría todo.
+                gesture.set_state(gtk4::EventSequenceState::Claimed);
             }
             if !is_clock {
                 let _ = malus_de_common::ipc::IpcClient::send_command(

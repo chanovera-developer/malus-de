@@ -107,12 +107,7 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
         let close = close.clone();
         down_btn.connect_clicked(move |_| {
             close();
-            let dl_dir = resolve_airdrop_downloads_dir();
-            let mut command = Command::new("malus-de-branches");
-            malus_de_common::config::set_cursor_environment(&mut command);
-            if command.arg(&dl_dir).spawn().is_err() {
-                let _ = Command::new("xdg-open").arg(&dl_dir).spawn();
-            }
+            open_link_downloads();
         });
     }
     {
@@ -225,17 +220,7 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
             }
             let r = r.clone();
             glib::MainContext::default().spawn_local(async move {
-                if let Ok(conn) = zbus::Connection::session().await {
-                    let _ = conn
-                        .call_method(
-                            Some("org.malus_de.Link"),
-                            "/org/malus_de/Link",
-                            Some("org.malus_de.Link"),
-                            "SetAwdlEnabled",
-                            &(enabled,),
-                        )
-                        .await;
-                }
+                set_awdl_enabled(enabled).await;
                 r();
             });
             glib::Propagation::Proceed
@@ -260,6 +245,31 @@ fn set_link_status(label: &Label, text: &str) {
 fn set_link_row_text(row: &Button, text: &str) {
     if let Some(label) = malus_de_ui::button::content(row).and_downcast::<Label>() {
         label.set_label(text);
+    }
+}
+
+/// Abre la carpeta donde se guarda lo recibido.
+pub(super) fn open_link_downloads() {
+    let dl_dir = resolve_airdrop_downloads_dir();
+    let mut command = Command::new("malus-de-branches");
+    malus_de_common::config::set_cursor_environment(&mut command);
+    if command.arg(&dl_dir).spawn().is_err() {
+        let _ = Command::new("xdg-open").arg(&dl_dir).spawn();
+    }
+}
+
+/// Activa o desactiva la compatibilidad con AirDrop (AWDL).
+pub(super) async fn set_awdl_enabled(enabled: bool) {
+    if let Ok(conn) = zbus::Connection::session().await {
+        let _ = conn
+            .call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "SetAwdlEnabled",
+                &(enabled,),
+            )
+            .await;
     }
 }
 
@@ -356,7 +366,7 @@ fn populate_airdrop_peers_list(
     }
 }
 
-fn pick_and_send_airdrop_file(target: String) {
+pub(super) fn pick_and_send_airdrop_file(target: String) {
     // Sin ventana padre: el panel se abre como ventana suelta, no como hoja.
     let request =
         malus_de_common::file_chooser::ChooserRequest::open(t("tray.airdrop_file_dialog_title"));
@@ -381,7 +391,7 @@ fn pick_and_send_airdrop_file(target: String) {
     });
 }
 
-fn set_link_mode_dbus_and_refresh(mode: &'static str, refresh: Rc<dyn Fn()>) {
+pub(super) fn set_link_mode_dbus_and_refresh(mode: &'static str, refresh: Rc<dyn Fn()>) {
     glib::MainContext::default().spawn_local(async move {
         if let Ok(conn) = zbus::Connection::session().await {
             let _ = conn
@@ -404,7 +414,7 @@ fn set_link_mode_dbus_and_refresh(mode: &'static str, refresh: Rc<dyn Fn()>) {
     });
 }
 
-async fn get_airdrop_status_json_dbus() -> Option<serde_json::Value> {
+pub(super) async fn get_airdrop_status_json_dbus() -> Option<serde_json::Value> {
     let conn = zbus::Connection::session().await.ok()?;
     let reply = conn
         .call_method(
@@ -440,7 +450,7 @@ async fn scan_airdrop_peers_dbus(seconds: u32) -> Vec<(String, String, String)> 
     Vec::new()
 }
 
-async fn get_link_mode_dbus() -> String {
+pub(super) async fn get_link_mode_dbus() -> String {
     if let Ok(conn) = zbus::Connection::session().await {
         if let Ok(reply) = conn
             .call_method(

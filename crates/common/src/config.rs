@@ -6774,6 +6774,9 @@ impl FocusModeConfig {
 pub struct FocusConfig {
     #[serde(default)]
     pub active_focus_id: Option<String>,
+    /// Hasta cuándo dura `active_focus_id` (segundos Unix); sin valor, hasta que se apague.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_until: Option<i64>,
     #[serde(default = "default_true_flag")]
     pub share_across_devices: bool,
     #[serde(default = "default_true_flag")]
@@ -6786,10 +6789,37 @@ impl Default for FocusConfig {
     fn default() -> Self {
         Self {
             active_focus_id: None,
+            active_until: None,
             share_across_devices: true,
             share_focus_status: true,
             modes: FocusModeConfig::default_modes(),
         }
+    }
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Próxima vez que el reloj local marque `hour`:00, en segundos Unix.
+pub fn next_local_hour_unix(hour: u8) -> i64 {
+    let now = unix_now_secs();
+    unsafe {
+        let t = now as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            return now + 3600;
+        }
+        (tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_isdst) = (hour as i32, 0, 0, -1);
+        let at = libc::mktime(&mut tm) as i64;
+        if at > now {
+            return at;
+        }
+        tm.tm_mday += 1;
+        tm.tm_isdst = -1;
+        libc::mktime(&mut tm) as i64
     }
 }
 
@@ -6857,7 +6887,8 @@ impl FocusConfig {
     }
 
     pub fn active_mode_at(&self, hour: u8, minute: u8) -> Option<&FocusModeConfig> {
-        if let Some(id) = self.active_focus_id.as_deref() {
+        let expired = self.active_until.is_some_and(|until| until <= unix_now_secs());
+        if let Some(id) = self.active_focus_id.as_deref().filter(|_| !expired) {
             if let Some(mode) = self.mode_by_id(id) {
                 return Some(mode);
             }

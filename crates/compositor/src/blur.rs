@@ -871,6 +871,9 @@ pub struct GaussianBlur {
     slots: [BlurSlot; BLUR_SLOT_COUNT],
     use_counter: u64,
 
+    /// Cristal del Centro de Control (telón, tarjetas y paneles).
+    cc_glass: Option<crate::cc_glass::ControlCenterGlass>,
+
     /// FBO y textura de `LUMA_PROBE_SIZE`² donde se reduce el fondo para medir su brillo.
     luma_probe: Option<(ffi::types::GLuint, ffi::types::GLuint)>,
 }
@@ -1125,6 +1128,7 @@ impl GaussianBlur {
                 canopy_mask_size: (0, 0),
                 slots,
                 use_counter: 0,
+                cc_glass: crate::cc_glass::ControlCenterGlass::new(gl),
                 luma_probe: None,
             })
         }
@@ -1864,6 +1868,47 @@ impl GaussianBlur {
     /// Restablecer con `set_blur_spread(1.0)` al terminar.
     pub fn set_blur_spread(&mut self, spread: f32) {
         self.blur_spread = spread.clamp(0.0, 1.0);
+    }
+
+    /// Hay shaders para dibujar el Centro de Control al estilo de macOS.
+    pub fn has_control_center_glass(&self) -> bool {
+        self.cc_glass.is_some() && !reduce_transparency_active()
+    }
+
+    /// Dibuja el telón y las tarjetas del Centro de Control sobre el fondo recién capturado con
+    /// `capture_background_region` (que debe cubrir `scene.region()`).
+    pub fn render_control_center(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        scene: &crate::cc_glass::Scene,
+    ) {
+        if reduce_transparency_active() {
+            return;
+        }
+        let backdrop = crate::cc_glass::Backdrop {
+            tex: self.snapshot_tex,
+            size: self.snapshot_size,
+            top_down: self.snapshot_is_drm,
+            valid_uv: self.snapshot_valid_uv,
+        };
+        if let Some(glass) = self.cc_glass.as_mut() {
+            glass.render(gl, projection, screen_size, backdrop, scene);
+        }
+    }
+
+    /// Atenúa la barra superior ya dibujada, a juego con el telón.
+    pub fn render_control_center_menu_bar_dim(
+        &self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        scene: &crate::cc_glass::Scene,
+    ) {
+        if let Some(glass) = self.cc_glass.as_ref() {
+            glass.render_menu_bar_dim(gl, projection, screen_size, scene);
+        }
     }
 
     /// Fija el desenfoque esmerilado del cuerpo (radio en px lógicos; `0` = cristal nítido) y la
@@ -3185,7 +3230,7 @@ impl Drop for GaussianBlur {
     }
 }
 
-unsafe fn compile_shader(
+pub(crate) unsafe fn compile_shader(
     gl: &ffi::Gles2,
     shader_type: ffi::types::GLenum,
     src: &str,
@@ -3227,7 +3272,7 @@ unsafe fn compile_shader(
     Some(shader)
 }
 
-unsafe fn link_program(
+pub(crate) unsafe fn link_program(
     gl: &ffi::Gles2,
     vert: ffi::types::GLuint,
     frag: ffi::types::GLuint,

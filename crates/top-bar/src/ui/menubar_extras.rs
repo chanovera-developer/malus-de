@@ -175,6 +175,7 @@ fn active_focus_status_text() -> String {
 fn set_focus_mode_active(mode_id: Option<&str>) {
     let mut focus_cfg = malus_de_common::config::FocusConfig::load();
     focus_cfg.active_focus_id = mode_id.map(str::to_string);
+    focus_cfg.active_until = None;
     let _ = focus_cfg.save();
 
     let active = focus_cfg.is_active_now();

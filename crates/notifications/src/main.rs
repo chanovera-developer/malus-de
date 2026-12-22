@@ -2434,6 +2434,7 @@ fn clip_center_glass_region_in_rect(
         radius,
         is_capsule,
         exponent,
+        ..Default::default()
     })
 }
 
@@ -4102,6 +4103,7 @@ mod tests {
                 radius: 26.0,
                 is_capsule: false,
                 exponent: None,
+                ..Default::default()
             })
         );
         assert_eq!(
@@ -4116,6 +4118,7 @@ mod tests {
             radius: 15.0,
             is_capsule: false,
             exponent: Some(4.2),
+            ..Default::default()
         }];
         let b = vec![GlassRegion {
             x: 100,
@@ -4125,6 +4128,7 @@ mod tests {
             radius: 15.1,
             is_capsule: false,
             exponent: Some(4.2),
+            ..Default::default()
         }];
         assert!(glass_regions_equal(&a, &b));
 
@@ -4141,6 +4145,7 @@ mod tests {
                 radius: 26.0,
                 is_capsule: false,
                 exponent: None,
+                ..Default::default()
             })
         );
         assert_eq!(

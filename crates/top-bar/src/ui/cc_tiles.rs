@@ -1,0 +1,607 @@
+//! Tarjetas de la rejilla del Centro de Control, con las medidas y el reparto de macOS Tahoe
+//! (celdas de 64 pt con 12 de separación). El cristal lo pone el compositor.
+
+use gtk4::prelude::*;
+use gtk4::{
+    Align, Box as GtkBox, Button, Image, Label, Orientation, Overlay, Scale,
+};
+use malus_de_common::i18n::t;
+
+use crate::ui::cc_dnd::{
+    apply_glass_fill_button, glass_anim, wrap_glass_container, GlassShape,
+};
+use crate::ui::cc_glyphs::{CcGlyph, Glyph};
+use crate::ui::cc_panel::circle;
+use crate::ui::control_center::{disable_scale_scroll, CC_CELL_SIZE, CC_FULL_WIDTH, CC_PILL_WIDTH};
+
+/// Lado de los círculos de las tarjetas.
+const TILE_CIRCLE: i32 = 36;
+
+mod nav_text_imp {
+    use gtk4::prelude::*;
+    use gtk4::subclass::prelude::*;
+    use gtk4::{gdk, glib, graphene, gsk};
+    use std::cell::{Cell, RefCell};
+
+    /// Texto de una tarjeta que se desvanece por la derecha para dejar sitio a la flecha.
+    #[derive(Default)]
+    pub struct NavText {
+        pub child: RefCell<Option<gtk4::Widget>>,
+        pub fade: Cell<f64>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for NavText {
+        const NAME: &'static str = "MalusCcNavText";
+        type Type = super::NavText;
+        type ParentType = gtk4::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_layout_manager_type::<gtk4::BinLayout>();
+        }
+    }
+
+    impl ObjectImpl for NavText {
+        fn dispose(&self) {
+            if let Some(child) = self.child.borrow_mut().take() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for NavText {
+        fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+            let widget = self.obj();
+            let Some(child) = self.child.borrow().clone() else {
+                return;
+            };
+            let (w, h) = (widget.width() as f32, widget.height() as f32);
+            let fade = self.fade.get() as f32;
+            if fade < 0.004 || w < 40.0 {
+                widget.snapshot_child(&child, snapshot);
+                return;
+            }
+            // La flecha ocupa los últimos 14 px; el texto se apaga en los 20 anteriores.
+            let stop = |x: f32, a: f32| {
+                gsk::ColorStop::new(x / w, gdk::RGBA::new(1.0, 1.0, 1.0, a))
+            };
+            let end = 1.0 - fade;
+            snapshot.push_mask(gsk::MaskMode::Alpha);
+            snapshot.append_linear_gradient(
+                &graphene::Rect::new(0.0, 0.0, w, h),
+                &graphene::Point::new(0.0, 0.0),
+                &graphene::Point::new(w, 0.0),
+                &[stop(0.0, 1.0), stop(w - 34.0, 1.0), stop(w - 14.0, end), stop(w, end)],
+            );
+            snapshot.pop();
+            widget.snapshot_child(&child, snapshot);
+            snapshot.pop();
+        }
+    }
+}
+
+gtk4::glib::wrapper! {
+    pub struct NavText(ObjectSubclass<nav_text_imp::NavText>)
+        @extends gtk4::Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+impl NavText {
+    fn new(child: &impl IsA<gtk4::Widget>) -> Self {
+        use gtk4::subclass::prelude::ObjectSubclassIsExt;
+        let obj: Self = gtk4::glib::Object::new();
+        child.set_parent(&obj);
+        *obj.imp().child.borrow_mut() = Some(child.clone().upcast());
+        obj.set_hexpand(true);
+        obj
+    }
+
+    fn set_fade(&self, fade: f64) {
+        use gtk4::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().fade.set(fade);
+        self.queue_draw();
+    }
+}
+
+/// Título y subtítulo de una tarjeta, con la flecha que aparece al pasar el ratón.
+struct TileText {
+    widget: Overlay,
+    text: NavText,
+    chevron: CcGlyph,
+    title: Label,
+    sub: Label,
+}
+
+fn tile_text(title: &str, sub: &str) -> TileText {
+    let label = |text: &str, class: &str| {
+        Label::builder()
+            .label(text)
+            .css_classes([class])
+            .xalign(0.0)
+            .hexpand(true)
+            .max_width_chars(1)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build()
+    };
+    let title = label(title, "cct-title");
+    let sub = label(sub, "cct-sub");
+    let col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .valign(Align::Center)
+        .css_classes(["cct-tile-text"])
+        .build();
+    col.append(&title);
+    col.append(&sub);
+    let text = NavText::new(&col);
+    let chevron = CcGlyph::new(Glyph::Chevron, 1.0);
+    chevron.area.set_halign(Align::End);
+    chevron.area.add_css_class("cct-chevron");
+    chevron.area.set_opacity(0.0);
+    let widget = Overlay::builder().hexpand(true).build();
+    widget.set_child(Some(&text));
+    widget.add_overlay(&chevron.area);
+    TileText { widget, text, chevron, title, sub }
+}
+
+/// La flecha aparece y el texto se aparta con el mismo fundido que el brillo del cristal.
+fn follow_hover(surface: &impl IsA<gtk4::Widget>, chevron: &CcGlyph, text: Option<&NavText>) {
+    let (area, text) = (chevron.area.clone(), text.cloned());
+    if let Some(anim) = glass_anim(surface.upcast_ref()) {
+        anim.on_hover(move |v| {
+            area.set_opacity(v);
+            if let Some(text) = &text {
+                text.set_fade(v);
+            }
+        });
+    }
+}
+
+/// Tarjeta 2×1 con interruptor (el círculo) y submenú (el resto): Wi-Fi, Bluetooth, AirDrop.
+#[derive(Clone)]
+pub struct ConnTile {
+    pub surface: Overlay,
+    pub power: Button,
+    pub nav: Button,
+    pub sub: Label,
+}
+
+impl ConnTile {
+    pub fn new(glyph: Glyph, title: &str, sub: &str) -> Self {
+        let power = Button::builder()
+            .css_classes(["cct-plain", "cct-circle", "cct-circle-btn"])
+            .has_frame(false)
+            .focus_on_click(false)
+            .width_request(TILE_CIRCLE)
+            .height_request(TILE_CIRCLE)
+            .halign(Align::Start)
+            .valign(Align::Center)
+            .tooltip_text(title)
+            .child(&CcGlyph::new(glyph, 1.0).area)
+            .build();
+        let text = tile_text(title, sub);
+        text.widget.set_margin_start(6);
+        text.widget.set_margin_end(11);
+        let nav = Button::builder()
+            .css_classes(["cct-plain"])
+            .has_frame(false)
+            .focus_on_click(false)
+            .hexpand(true)
+            .child(&text.widget)
+            .build();
+        let pill = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .width_request(CC_PILL_WIDTH)
+            .height_request(CC_CELL_SIZE)
+            .build();
+        power.set_margin_start(14);
+        pill.append(&power);
+        pill.append(&nav);
+        let surface = wrap_glass_container(&pill, GlassShape::CAPSULE);
+        follow_hover(&surface, &text.chevron, Some(&text.text));
+        Self { surface, power, nav, sub: text.sub }
+    }
+
+    pub fn set_state(&self, on: bool, sub: &str) {
+        if on {
+            self.power.add_css_class("cct-circle-on");
+        } else {
+            self.power.remove_css_class("cct-circle-on");
+        }
+        self.sub.set_label(sub);
+    }
+}
+
+/// Tarjeta 2×1 que es toda un botón: Enfoque y Portapapeles.
+#[derive(Clone)]
+pub struct ButtonTile {
+    pub button: Button,
+    pub title: Label,
+    pub sub: Label,
+    circle: GtkBox,
+}
+
+impl ButtonTile {
+    pub fn new(glyph: Glyph, title: &str, sub: &str) -> Self {
+        let icon = circle(&CcGlyph::new(glyph, 1.0).area, TILE_CIRCLE, false);
+        icon.set_margin_start(14);
+        let text = tile_text(title, sub);
+        text.widget.set_margin_start(6);
+        text.widget.set_margin_end(11);
+        let row = GtkBox::builder().orientation(Orientation::Horizontal).build();
+        row.append(&icon);
+        row.append(&text.widget);
+        let button = Button::builder()
+            .css_classes(["cct-plain"])
+            .has_frame(false)
+            .focus_on_click(false)
+            .width_request(CC_PILL_WIDTH)
+            .height_request(CC_CELL_SIZE)
+            .child(&row)
+            .build();
+        apply_glass_fill_button(&button, GlassShape::CAPSULE);
+        follow_hover(&button, &text.chevron, Some(&text.text));
+        Self { button, title: text.title, sub: text.sub, circle: icon }
+    }
+
+    /// Cambia el icono del círculo; `indigo` es el color de Enfoque.
+    pub fn set_icon(&self, icon: &impl IsA<gtk4::Widget>, on: bool, indigo: bool) {
+        while let Some(child) = self.circle.first_child() {
+            self.circle.remove(&child);
+        }
+        icon.set_hexpand(true);
+        icon.set_vexpand(true);
+        self.circle.append(icon);
+        for (class, set) in [("cct-circle-on", on), ("cct-indigo", indigo)] {
+            if set {
+                self.circle.add_css_class(class);
+            } else {
+                self.circle.remove_css_class(class);
+            }
+        }
+    }
+
+    /// Título en dos líneas («No / molestar»), con el interlineado más junto.
+    pub fn set_title(&self, title: &str) {
+        let two = title.contains('\n');
+        self.title.set_label(title);
+        self.title.set_lines(if two { 2 } else { 1 });
+        if let Some(col) = self.title.parent() {
+            if two {
+                col.add_css_class("cct-three-lines");
+            } else {
+                col.remove_css_class("cct-three-lines");
+            }
+        }
+    }
+}
+
+/// Botón 1×1. Activo, el círculo entero se vuelve blanco y el glifo, del color de acento.
+#[derive(Clone)]
+pub struct CircleTile {
+    pub button: Button,
+}
+
+impl CircleTile {
+    pub fn new(glyph: Glyph, tooltip: &str) -> Self {
+        let button = Button::builder()
+            .css_classes(["cct-plain", "cct-round"])
+            .has_frame(false)
+            .focus_on_click(false)
+            .width_request(CC_CELL_SIZE)
+            .height_request(CC_CELL_SIZE)
+            .tooltip_text(tooltip)
+            .child(&CcGlyph::new(glyph, 1.0).area)
+            .build();
+        apply_glass_fill_button(&button, GlassShape::CAPSULE);
+        Self { button }
+    }
+
+    pub fn set_active(&self, on: bool) {
+        if on {
+            self.button.add_css_class("cc-glass-circle-active");
+        } else {
+            self.button.remove_css_class("cc-glass-circle-active");
+        }
+    }
+}
+
+/// Barra fina de macOS: 4 pt, relleno blanco y sin tirador hasta pasar el ratón.
+pub fn slider(min: f64, max: f64, value: f64) -> Scale {
+    let scale = Scale::with_range(Orientation::Horizontal, min, max, 1.0);
+    disable_scale_scroll(&scale);
+    scale.set_draw_value(false);
+    scale.set_hexpand(true);
+    scale.set_valign(Align::Center);
+    scale.add_css_class("cct-slider");
+    scale.set_value(value.clamp(min, max));
+    scale
+}
+
+/// Glifos del altavoz para un volumen dado (izquierda, derecha).
+pub fn volume_glyphs(volume: f64, muted: bool) -> (Glyph, Glyph) {
+    if muted || volume < 1.0 {
+        (Glyph::SpeakerMuted, Glyph::SpeakerWaves(0))
+    } else if volume < 34.0 {
+        (Glyph::Speaker, Glyph::SpeakerWaves(1))
+    } else if volume < 67.0 {
+        (Glyph::Speaker, Glyph::SpeakerWaves(2))
+    } else {
+        (Glyph::Speaker, Glyph::SpeakerWaves(3))
+    }
+}
+
+/// Tarjeta 4×1 con una barra: Pantalla y Sonido.
+#[derive(Clone)]
+pub struct SliderTile {
+    pub surface: Overlay,
+    /// Título: abre el panel y es de donde se arrastra la tarjeta.
+    pub header: GtkBox,
+    pub scale: Scale,
+}
+
+fn slider_tile(title: &str, row: &GtkBox, scale: &Scale) -> SliderTile {
+    let header = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .height_request(21)
+        .margin_start(16)
+        .margin_end(18)
+        .margin_top(8)
+        .build();
+    header.append(
+        &Label::builder()
+            .label(title)
+            .css_classes(["cct-title", "cct-strong"])
+            .xalign(0.0)
+            .hexpand(true)
+            .build(),
+    );
+    let chevron = CcGlyph::new(Glyph::Chevron, 1.0);
+    chevron.area.add_css_class("cct-chevron");
+    chevron.area.set_opacity(0.0);
+    header.append(&chevron.area);
+    row.set_height_request(26);
+    let card = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .width_request(CC_FULL_WIDTH)
+        .height_request(CC_CELL_SIZE)
+        .build();
+    card.append(&header);
+    card.append(row);
+    let surface = wrap_glass_container(&card, GlassShape::SLIDER);
+    surface.add_css_class("cct-slider-tile");
+    follow_hover(&surface, &chevron, None);
+    if let Some(anim) = glass_anim(surface.upcast_ref()) {
+        // Al arrastrar la barra el cristal apenas se aclara, y no crece.
+        anim.set_press_strength(0.35);
+    }
+    SliderTile { surface, header, scale: scale.clone() }
+}
+
+pub fn slider_icon(glyph: Glyph) -> CcGlyph {
+    let g = CcGlyph::new(glyph, 1.0);
+    g.area.add_css_class("cct-slider-icon");
+    g
+}
+
+pub fn display_tile(brightness: f64) -> SliderTile {
+    let scale = slider(5.0, 100.0, brightness);
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .margin_start(15)
+        .margin_end(15)
+        .spacing(5)
+        .build();
+    row.append(&slider_icon(Glyph::SunSmall).area);
+    row.append(&scale);
+    row.append(&slider_icon(Glyph::SunBig).area);
+    slider_tile(t("control_center.display_title"), &row, &scale)
+}
+
+/// Sonido lleva además el botón de silenciar (el altavoz) y el de salidas (AirPlay).
+#[derive(Clone)]
+pub struct SoundTile {
+    pub tile: SliderTile,
+    pub mute: Button,
+    pub low: CcGlyph,
+    pub high: CcGlyph,
+    pub output: Button,
+}
+
+pub fn sound_tile() -> SoundTile {
+    let scale = slider(0.0, 100.0, 75.0);
+    let row = GtkBox::builder().orientation(Orientation::Horizontal).margin_end(14).build();
+    let low = slider_icon(Glyph::Speaker);
+    low.area.set_halign(Align::End);
+    let mute = Button::builder()
+        .css_classes(["cct-plain"])
+        .has_frame(false)
+        .focus_on_click(false)
+        .width_request(26)
+        .halign(Align::Start)
+        .tooltip_text(t("control_center.sound_mute_tooltip"))
+        .child(&low.area)
+        .build();
+    let high = slider_icon(Glyph::SpeakerWaves(3));
+    high.area.set_margin_start(6);
+    high.area.set_margin_end(10);
+    let output = Button::builder()
+        .css_classes(["cct-plain", "cct-circle", "cct-output"])
+        .has_frame(false)
+        .focus_on_click(false)
+        .width_request(26)
+        .height_request(26)
+        .valign(Align::Center)
+        .tooltip_text(t("control_center.sound_outputs_tooltip"))
+        .child(&CcGlyph::new(Glyph::AirPlayAudio, 1.0).area)
+        .build();
+    scale.set_margin_start(8);
+    row.append(&mute);
+    row.append(&scale);
+    row.append(&high.area);
+    row.append(&output);
+    let tile = slider_tile(t("control_center.sound_title"), &row, &scale);
+    SoundTile { tile, mute, low, high, output }
+}
+
+impl SoundTile {
+    pub fn show_volume(&self, volume: f64, muted: bool) {
+        let (low, high) = volume_glyphs(volume, muted);
+        self.low.set(low);
+        self.high.set(high);
+    }
+}
+
+/// Píldora que encabeza el Centro de Control mientras se graba la pantalla.
+pub fn recording_pill() -> Button {
+    let icon = gtk4::DrawingArea::builder()
+        .content_width(16)
+        .content_height(16)
+        .valign(Align::Center)
+        .build();
+    icon.set_draw_func(|_, cr, w, h| {
+        use std::f64::consts::{PI, TAU};
+        cr.translate(w as f64 / 2.0, h as f64 / 2.0);
+        let indigo = |cr: &gtk4::cairo::Context| cr.set_source_rgb(0.376, 0.427, 1.0);
+        let person = |cr: &gtk4::cairo::Context, grow: f64| {
+            cr.new_path();
+            cr.arc(3.0, 0.2, 1.3 + grow, 0.0, TAU);
+            let _ = cr.fill();
+            cr.arc(3.0, 3.8, 2.3 + grow, PI, TAU);
+            cr.close_path();
+            let _ = cr.fill();
+        };
+        indigo(cr);
+        cr.arc(0.0, 0.0, 7.6, 0.0, TAU);
+        let _ = cr.fill();
+        // Pantalla con marco y, delante, una persona recortada sobre ella.
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        crate::ui::cc_dnd::squircle_path(cr, -4.9, -3.4, 8.6, 6.8, 1.1);
+        let _ = cr.fill();
+        indigo(cr);
+        cr.set_line_width(0.45);
+        crate::ui::cc_dnd::squircle_path(cr, -4.3, -2.8, 7.4, 5.6, 0.7);
+        let _ = cr.stroke();
+        person(cr, 0.6);
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        person(cr, 0.0);
+    });
+    let row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(4)
+        .halign(Align::Center)
+        .margin_start(10)
+        .margin_end(10)
+        .build();
+    row.append(&icon);
+    row.append(
+        &Label::builder()
+            .label(t("control_center.panel_screen_capture"))
+            .css_classes(["cct-title"])
+            .build(),
+    );
+    let button = Button::builder()
+        .css_classes(["cct-plain"])
+        .has_frame(false)
+        .focus_on_click(false)
+        .halign(Align::Center)
+        .width_request(156)
+        .height_request(24)
+        .margin_bottom(6)
+        .visible(false)
+        .tooltip_text(t("top_bar.recording_stop_tooltip"))
+        .child(&row)
+        .build();
+    apply_glass_fill_button(&button, GlassShape::CAPSULE);
+    button
+}
+
+/// Tarjeta 2×2 de reproducción.
+pub struct MediaTile {
+    pub surface: Overlay,
+    pub art: Image,
+    pub title: Label,
+    pub artist: Label,
+    pub prev: Button,
+    pub play: Button,
+    pub play_glyph: CcGlyph,
+    pub next: Button,
+}
+
+pub fn media_tile() -> MediaTile {
+    let card = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .width_request(CC_PILL_WIDTH)
+        .height_request(CC_PILL_WIDTH)
+        .build();
+    // Portada de 40 pt (un `Picture` pediría el tamaño de la imagen y ensancharía la tarjeta).
+    let art_box = GtkBox::builder()
+        .css_classes(["cct-art"])
+        .width_request(40)
+        .height_request(40)
+        .halign(Align::Start)
+        .margin_start(14)
+        .margin_top(14)
+        .overflow(gtk4::Overflow::Hidden)
+        .build();
+    let art = Image::builder().pixel_size(40).visible(false).build();
+    art_box.append(&art);
+    card.append(&art_box);
+
+    let label = |class: &str| {
+        Label::builder()
+            .css_classes([class])
+            .xalign(0.0)
+            .max_width_chars(1)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build()
+    };
+    let title = label("cct-title");
+    title.add_css_class("cct-strong");
+    title.set_label(t("control_center.not_playing"));
+    let artist = label("cct-sub");
+    artist.set_visible(false);
+    let info = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .valign(Align::Center)
+        .vexpand(true)
+        .build();
+    info.append(&title);
+    info.append(&artist);
+    let info_slot = GtkBox::builder()
+        .height_request(39)
+        .vexpand(false)
+        .margin_top(7)
+        .margin_start(14)
+        .margin_end(12)
+        .build();
+    info_slot.append(&info);
+    card.append(&info_slot);
+
+    let transport = |glyph: Glyph, class: &str, tip: &str| {
+        let g = CcGlyph::new(glyph, 1.0);
+        let btn = Button::builder()
+            .css_classes(["cct-plain", "cct-transport", class])
+            .has_frame(false)
+            .focus_on_click(false)
+            .width_request(41)
+            .height_request(22)
+            .tooltip_text(tip)
+            .child(&g.area)
+            .build();
+        (btn, g)
+    };
+    let (prev, _) = transport(Glyph::Rewind, "cct-skip", t("control_center.prev_track"));
+    let (play, play_glyph) = transport(Glyph::Play, "cct-play", t("control_center.play_pause"));
+    let (next, _) = transport(Glyph::Forward, "cct-skip", t("control_center.next_track"));
+    let controls = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .halign(Align::Center)
+        .build();
+    for b in [&prev, &play, &next] {
+        controls.append(b);
+    }
+    card.append(&controls);
+    let surface = wrap_glass_container(&card, GlassShape::MEDIA);
+    MediaTile { surface, art, title, artist, prev, play, play_glyph, next }
+}

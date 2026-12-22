@@ -754,64 +754,6 @@ pub(crate) fn attach_tray_squircle_button(
     btn.set_child(Some(&overlay));
 }
 
-/// Envuelve una fila activa no interactiva (como la red Wi-Fi actual) en un fondo squircle Cairo (n=4.2).
-pub(crate) fn wrap_tray_squircle_active_card(
-    inner: &GtkBox,
-    pad_v: i32,
-    pad_h: i32,
-) -> gtk4::Overlay {
-    inner.set_margin_top(pad_v);
-    inner.set_margin_bottom(pad_v);
-    inner.set_margin_start(pad_h);
-    inner.set_margin_end(pad_h);
-    inner.set_halign(gtk4::Align::Fill);
-    inner.set_hexpand(true);
-    inner.set_vexpand(false);
-
-    let bg = gtk4::DrawingArea::new();
-    bg.set_can_target(false);
-    bg.set_hexpand(true);
-    bg.set_vexpand(false);
-    bg.set_valign(gtk4::Align::Fill);
-
-    bg.set_draw_func(move |_, cr, w, h| {
-        let width = w as f64;
-        let height = h as f64;
-        if width <= 2.0 || height <= 2.0 {
-            return;
-        }
-        let dark = libadwaita::StyleManager::default().is_dark();
-        let (r, g, b_col) = malus_de_common::config::load_accent_color();
-        let _ = cr.save();
-        cr.translate(0.5, 0.5);
-        malus_de_ui::shape::squircle(cr, 0.0, 0.0, width - 1.0, height - 1.0, TRAY_ROW_SQUIRCLE_RADIUS);
-        cr.set_source_rgba(r, g, b_col, if dark { 0.20 } else { 0.15 });
-        let _ = cr.fill_preserve();
-        cr.set_source_rgba(r, g, b_col, if dark { 0.40 } else { 0.35 });
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-        let _ = cr.restore();
-    });
-
-    let bg_weak = bg.downgrade();
-    libadwaita::StyleManager::default().connect_dark_notify(move |_| {
-        if let Some(area) = bg_weak.upgrade() {
-            area.queue_draw();
-        }
-    });
-
-    let overlay = gtk4::Overlay::builder()
-        .halign(gtk4::Align::Fill)
-        .valign(gtk4::Align::Start)
-        .hexpand(true)
-        .vexpand(false)
-        .build();
-    overlay.set_child(Some(&bg));
-    overlay.add_overlay(inner);
-    overlay.set_measure_overlay(inner, true);
-    overlay
-}
-
 fn create_divider() -> Separator {
     let sep = Separator::new(Orientation::Horizontal);
     sep.add_css_class("menu-separator");

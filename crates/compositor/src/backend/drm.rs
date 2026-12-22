@@ -3504,6 +3504,7 @@ pub fn run_drm() -> Result<()> {
     let mut blur_pipeline: Option<std::sync::Arc<std::sync::Mutex<crate::blur::GaussianBlur>>> =
         None;
     let mut blur_init_attempted = false;
+    let mut cc_text_shader: Option<crate::cc_glass::VibrantTextShader> = None;
     let mut window_squircle_shader: Option<
         std::sync::Arc<crate::window_corners::WindowSquircleShader>,
     > = None;
@@ -4214,6 +4215,9 @@ pub fn run_drm() -> Result<()> {
                 let has_fullscreen_window =
                     state.has_fullscreen_window_on_output(&out_surface.output);
                 let mut lower_elements = Vec::new();
+                let mut cc_root_id: Option<smithay::backend::renderer::element::Id> = None;
+                // Cristal del Centro de Control de este fotograma (ver `cc_glass`).
+                let mut cc_scene: Option<crate::cc_glass::Scene> = None;
                 let mut upper_elements = Vec::new();
                 let mut lock_elements = Vec::new();
                 let mut dock_clip_roots = Vec::new();
@@ -4238,6 +4242,13 @@ pub fn run_drm() -> Result<()> {
                     }
                     if let Some(geo) = layer_map.layer_geometry(surface) {
                         let namespace = surface.namespace();
+                        if namespace == "malus-control-center" {
+                            cc_root_id = Some(
+                                smithay::backend::renderer::element::Id::from_wayland_resource(
+                                    surface.wl_surface(),
+                                ),
+                            );
+                        }
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(scale));
                         }
@@ -4712,6 +4723,8 @@ pub fn run_drm() -> Result<()> {
                 }
                 if !window_squircle_init_attempted {
                     window_squircle_init_attempted = true;
+                    cc_text_shader = crate::cc_glass::VibrantTextShader::new(&mut renderer);
+                    state.cc_glass_ready = cc_text_shader.is_some();
                     window_squircle_shader =
                         crate::window_corners::WindowSquircleShader::new(&mut renderer)
                             .map(std::sync::Arc::new);
@@ -7096,6 +7109,19 @@ pub fn run_drm() -> Result<()> {
                                                     let visible_frac = (visible_w as f32
                                                         / base.size.w.max(1) as f32)
                                                         .clamp(0.0, 1.0);
+                                                    if blur.has_control_center_glass()
+                                                        && state.control_center_cfg.effective_refraction_enabled()
+                                                    {
+                                                        cc_scene = crate::cc_glass::Scene::build(
+                                                            base,
+                                                            &state.control_center_glass_regions,
+                                                            state.control_center_reveal,
+                                                            visible_frac,
+                                                            scale,
+                                                            state.control_center_cfg.clamped_refraction_intensity() / 0.65,
+                                                        );
+                                                        continue;
+                                                    }
                                                     // Fundido de entrada/salida (telón y tarjetas) que anima la barra superior.
                                                     let (cc_backdrop_a, cc_tiles_a, _) = state.control_center_reveal;
                                                     // Telón: se extiende un poco más allá de los bordes izquierdo e
@@ -7416,6 +7442,7 @@ pub fn run_drm() -> Result<()> {
                                     }
 
                                     if !layer_blur_items.is_empty()
+                                        || cc_scene.is_some()
                                         || !cc_refract_items.is_empty()
                                         || !feathered_backdrops.is_empty()
                                         || !nc_glass_items.is_empty()
@@ -7425,6 +7452,13 @@ pub fn run_drm() -> Result<()> {
                                         let mut max_x = i32::MIN;
                                         let mut max_y = i32::MIN;
                                         for (rect, _, _, _) in &layer_blur_items {
+                                            min_x = min_x.min(rect.loc.x);
+                                            min_y = min_y.min(rect.loc.y);
+                                            max_x = max_x.max(rect.loc.x + rect.size.w);
+                                            max_y = max_y.max(rect.loc.y + rect.size.h);
+                                        }
+                                        if let Some(scene) = &cc_scene {
+                                            let rect = scene.region(screen_size);
                                             min_x = min_x.min(rect.loc.x);
                                             min_y = min_y.min(rect.loc.y);
                                             max_x = max_x.max(rect.loc.x + rect.size.w);
@@ -7468,12 +7502,13 @@ pub fn run_drm() -> Result<()> {
                                                 capture_region,
                                             );
                                             // Brillo del fondo de las tarjetas: ajusta su tinte de legibilidad.
-                                            if !cc_refract_items.is_empty()
+                                            if (cc_scene.is_some() || !cc_refract_items.is_empty())
                                                 && crate::backdrop_luma::due(crate::backdrop_luma::Glass::ControlCenter)
                                             {
                                                 let bounds = cc_refract_items
                                                     .iter()
                                                     .map(|(rect, _, _, _)| *rect)
+                                                    .chain(cc_scene.as_ref().map(|s| s.anchor))
                                                     .reduce(|a, b| a.merge(b));
                                                 if let Some(luma) = bounds
                                                     .and_then(|b| blur.sample_luma(gl, &projection, screen_size, b))
@@ -7481,10 +7516,16 @@ pub fn run_drm() -> Result<()> {
                                                     crate::backdrop_luma::record(crate::backdrop_luma::Glass::ControlCenter, luma);
                                                     if let Some(v) = crate::backdrop_luma::take_control_center_broadcast() {
                                                         state.ipc_broadcaster.broadcast(
-                                                            &malus_de_common::ipc::IpcMessage::BackdropLuminance { control_center: v },
+                                                            &malus_de_common::ipc::IpcMessage::BackdropLuminance {
+                                                            control_center: v,
+                                                            vibrant_text: state.cc_glass_ready,
+                                                        },
                                                         );
                                                     }
                                                 }
+                                            }
+                                            if let Some(scene) = &cc_scene {
+                                                blur.render_control_center(gl, &projection, screen_size, scene);
                                             }
                                             let radial_shadow_strength =
                                                 if malus_de_common::config::is_dark_mode_active() {
@@ -7969,13 +8010,34 @@ pub fn run_drm() -> Result<()> {
                                     // La superficie del Dock no se recorta: el cliente ya pinta su fondo
                                     // con la silueta squircle, y la máscara borraba la esquina de los
                                     // iconos ampliados que sobresalen por encima del Dock.
+                                    let vibrant = cc_text_shader
+                                        .as_ref()
+                                        .filter(|_| cc_root_id.as_ref() == Some(elem.id()));
+                                    if let Some(shader) = vibrant {
+                                        shader.apply(&mut frame);
+                                    }
                                     let _ = draw_render_elements(
                                         &mut frame,
                                         scale,
                                         std::slice::from_ref(elem),
                                         damage,
                                     );
+                                    if vibrant.is_some() {
+                                        frame.clear_tex_program_override();
+                                    }
                                 }
+                            }
+                            if let (Some(scene), Some(blur)) =
+                                (cc_scene.as_ref(), blur_pipeline.as_ref().and_then(|b| b.lock().ok()))
+                            {
+                                let _ = frame.with_context(|gl| {
+                                    blur.render_control_center_menu_bar_dim(
+                                        gl,
+                                        &projection,
+                                        out_surface.size,
+                                        scene,
+                                    );
+                                });
                             }
                             if !layer_glass_highlights.is_empty() {
                                 if let Some(mut blur) =

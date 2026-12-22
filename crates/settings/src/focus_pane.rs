@@ -608,6 +608,7 @@ fn build_focus_detail_pane(
                 {
                     let mut guard = c.borrow_mut();
                     guard.active_focus_id = if on { Some(id_c.clone()) } else { None };
+                    guard.active_until = None;
                     let _ = guard.save();
                 }
                 sync_gsettings_dnd(c.borrow().is_active_now());
