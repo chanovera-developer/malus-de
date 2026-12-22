@@ -1085,12 +1085,9 @@ float menu_rim(vec2 n, float d_pt, float half_px) {
     return dot(edge, vec3(band(d_pt, half_px, 0.0, 0.5), band(d_pt, half_px, 0.5, 1.0), band(d_pt, half_px, 1.0, 1.5)));
 }
 
-// Sombra caída (se apaga antes del borde del rectángulo dibujado; `sd`: distancia al cuerpo
-// desplazado) y trazo oscuro de medio punto, marcado a los lados y tenue arriba y abajo.
-float menu_shade(vec2 n, float d_pt, float half_px, float sd, float shadow) {
-    float drop = 0.20 * shadow * phi(-sd / 19.0) * (1.0 - smoothstep(26.0, 40.0, sd));
-    float line = band(-d_pt, half_px, 0.0, 0.5) * mix(0.22, 0.62, n.x * n.x);
-    return 1.0 - (1.0 - drop) * (1.0 - line);
+// Sombra caída: se apaga antes del borde del rectángulo dibujado (`sd`: distancia al cuerpo desplazado).
+float menu_shade(float sd, float shadow) {
+    return 0.20 * shadow * phi(-sd / 19.0) * (1.0 - smoothstep(26.0, 40.0, sd));
 }
 "#
     };
@@ -1188,7 +1185,7 @@ void main() {
     float half_px = 0.5 / u_scale;
 
     float sd = body(p - vec2(0.0, 14.0 * u_scale), half_size, r).x / u_scale;
-    float shade = menu_shade(n, d_pt, half_px, sd, u_shadow);
+    float shade = menu_shade(sd, u_shadow);
     if (cover <= 0.0) {
         if (shade <= 0.002) {
             discard;
@@ -1311,7 +1308,9 @@ void main() {
     float shade = 0.0;
     if (cover < 1.0) {
         float sd = shape(v_px - vec2(0.0, 14.0 * u_scale), u_corner.x, u_corner.y) / u_scale;
-        shade = menu_shade(n, d_pt, half_px, sd, 1.0);
+        // Trazo oscuro de medio punto, marcado a los lados y tenue arriba y abajo. Los menús no lo llevan.
+        float line = band(-d_pt, half_px, 0.0, 0.5) * mix(0.22, 0.62, n.x * n.x);
+        shade = 1.0 - (1.0 - menu_shade(sd, 1.0)) * (1.0 - line);
     }
     if (cover <= 0.0) {
         if (shade <= 0.002) {

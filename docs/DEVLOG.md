@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Menús: el borde vuelve a ser translúcido
+
+El cristal nuevo de los menús traía un trazo negro de medio punto alrededor, medido en macOS: 62 % de opacidad a los lados y 22 % arriba y abajo. Se veía como un marco oscuro.
+
+### Cambios Clave
+- **Sin trazo negro ([`cc_glass.rs`](../crates/compositor/src/cc_glass.rs), `menu_shade`):** el borde de los menús es solo el filo de luz translúcido del cristal, fino y más vivo arriba que abajo. El filo y la sombra no cambian.
+- **Alcance:** todo lo que usa `MenuGlass`: menús de la barra, de las apps, del Dock y del escritorio, el de la captura y Snap Layouts.
+- **Canopy no cambia:** conserva su trazo, que ahora está en su propio shader.
+
+### Verificación
+- El shader real en la GPU, sin pantalla, antes y después, en claro y en oscuro, sobre fondo de color, casi blanco y casi negro: sin errores GL.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Ajustes pasa al frente al abrirlo desde un menú
 
 Con Ajustes ya abierto, «Preferencias de Wi-Fi…» y las demás entradas cambiaban de panel, pero la ventana seguía detrás de las otras.
