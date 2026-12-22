@@ -284,7 +284,7 @@ mod imp {
                     let white = match g.material {
                         GlassMaterial::Slot => gdk::RGBA::new(0.57, 0.57, 0.57, 0.58),
                         GlassMaterial::Vacancy => gdk::RGBA::new(1.0, 1.0, 1.0, 0.10),
-                        GlassMaterial::Glass => continue,
+                        GlassMaterial::Glass | GlassMaterial::Card => continue,
                     };
                     let r = g.rect;
                     let area =

@@ -1,4 +1,4 @@
-//! Cristal del Centro de Control, calcado de macOS Tahoe.
+//! Cristal del Centro de Control y del Centro de Notificaciones, calcado de macOS Tahoe.
 //!
 //! Cuatro piezas, ajustadas por mínimos cuadrados sobre una grabación del Centro de Control de macOS
 //! (error medio: telón 1,1/255, tarjetas 1,3/255, paneles 1,4/255):
@@ -14,6 +14,11 @@
 //! 4. **Texto vibrante**: GTK no puede sumar luz (sus colores son siempre alfa premultiplicado
 //!    válido), así que pinta los textos secundarios en un color clave y aquí se convierten en luz
 //!    aditiva sobre el cristal (ver `VIBRANT_FRAG_SRC`).
+//!
+//! El **Centro de Notificaciones** comparte el telón (con sus propias rampas, [`NOTIFICATIONS_VEIL`])
+//! pero sus tarjetas son de otro material: esmerilado denso (σ = 15 pt, precalculado a un cuarto de
+//! resolución) y claro, con la lente apretada contra el borde y texto oscuro encima (error medio
+//! sobre otra grabación: telón 1,4/255, tarjetas 2,6/255).
 
 use smithay::{
     backend::renderer::gles::{ffi, GlesFrame, GlesRenderer, GlesTexProgram, UniformName},
@@ -27,9 +32,91 @@ use tracing::{error, info, warn};
 
 use crate::blur::{compile_shader, link_program};
 
-/// Cuánto se extiende el telón más allá de las tarjetas: izquierda y abajo (px lógicos).
-const VEIL_PAD_LEFT_PT: f64 = 142.0;
-const VEIL_PAD_BOTTOM_PT: f64 = 138.0;
+/// Una magnitud del telón: `peak` bajo las tarjetas, y rampas `smoothstep` (px lógicos) medidas desde
+/// su borde izquierdo (`x`), inferior (`y`) y derecho (`right`, que resta una fracción `right_cut`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Ramp {
+    peak: f32,
+    x: [f32; 2],
+    y: [f32; 2],
+    right: [f32; 2],
+    right_cut: f32,
+    /// Desde el borde de arriba de la pantalla (no desde la lista); `ALWAYS` si no hay rampa.
+    top: [f32; 2],
+}
+
+/// Rampa superior ya terminada en toda la pantalla.
+const ALWAYS: [f32; 2] = [-2.0, -1.0];
+
+/// Aspecto del telón de cada panel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VeilLook {
+    /// Cuánto se extiende más allá de las tarjetas: izquierda y abajo (px lógicos).
+    pad_left: f64,
+    pad_bottom: f64,
+    /// Radio del desenfoque (σ, en px lógicos).
+    sigma: Ramp,
+    /// Atenuación (`0`–`1`) y gris hacia el que tiende.
+    dim: Ramp,
+    dim_tone: f32,
+    /// Parte de la atenuación que llega a la barra superior.
+    menu_bar: f32,
+}
+
+const CONTROL_CENTER_VEIL: VeilLook = VeilLook {
+    pad_left: 142.0,
+    pad_bottom: 138.0,
+    sigma: Ramp {
+        peak: 2.96,
+        x: [-53.0, 45.7],
+        y: [-44.7, 53.0],
+        right: [-34.8, 13.5],
+        right_cut: 0.61,
+        top: ALWAYS,
+    },
+    dim: Ramp {
+        peak: 0.12,
+        x: [-140.7, 49.0],
+        y: [-46.2, 136.0],
+        right: [0.0, 1.0],
+        right_cut: 0.0,
+        top: ALWAYS,
+    },
+    dim_tone: 0.0373,
+    menu_bar: 1.0,
+};
+
+const NOTIFICATIONS_VEIL: VeilLook = VeilLook {
+    pad_left: 80.0,
+    pad_bottom: 106.0,
+    sigma: Ramp {
+        peak: 2.92,
+        x: [-42.3, 49.1],
+        y: [-27.0, 72.0],
+        right: [-38.7, 19.8],
+        right_cut: 0.8,
+        top: [-10.0, 90.0],
+    },
+    dim: Ramp {
+        peak: 0.24,
+        x: [-77.8, 45.4],
+        y: [-14.0, 104.0],
+        right: [-50.0, 48.0],
+        right_cut: 0.55,
+        top: [-20.0, 80.0],
+    },
+    dim_tone: 0.033,
+    menu_bar: 1.0,
+};
+
+/// Esmerilado de las tarjetas de notificación (σ, px lógicos) y a qué fracción de la resolución se
+/// calcula.
+const FROST_SIGMA_PT: f32 = 14.74;
+const FROST_DOWNSCALE: i32 = 4;
+/// Alcance de la sombra de las tarjetas de notificación (px lógicos).
+const CARD_SHADOW_PT: f32 = 22.0;
+/// Parte de la lista que hace falta ver para que el telón esté entero mientras se desliza.
+const VEIL_FULL_AT: f64 = 0.75;
 /// Margen que se lee alrededor de una tarjeta suelta: lo que alcanzan el esmerilado y el telón. La
 /// lente siempre mira hacia dentro.
 const BALLOON_READ_PAD_PT: f64 = 16.0;
@@ -73,6 +160,31 @@ pub struct Scene {
     /// Tarjeta suelta (globos de volumen y brillo): solo se lee esta zona, y el telón se ve a través
     /// del cristal pero no se pinta alrededor.
     pub zone: Option<Rectangle<i32, Physical>>,
+    pub look: VeilLook,
+    /// Tono oscuro de las tarjetas de notificación.
+    pub dark: bool,
+}
+
+fn build_tile(
+    base: Point<i32, Physical>,
+    r: &GlassRegion,
+    alpha: f32,
+    scale: f64,
+) -> Tile {
+    let to_px = |v: i32| (v as f64 * scale).round() as i32;
+    let size = Size::from((to_px(r.width), to_px(r.height)));
+    let max_r = size.w.min(size.h) as f32 * 0.5;
+    Tile {
+        rect: Rectangle::new(base + Point::from((to_px(r.x), to_px(r.y))), size),
+        radius: (r.radius * scale as f32).min(max_r),
+        exponent: r.exponent.unwrap_or(if r.is_capsule { 2.0 } else { 4.2 }),
+        alpha: alpha * (1.0 - r.fade.clamp(0.0, 1.0)),
+        panel: r.panel,
+        hover: r.hover,
+        press: r.press,
+        fill: r.fill,
+        material: r.material,
+    }
 }
 
 impl Scene {
@@ -90,24 +202,7 @@ impl Scene {
         let tiles: Vec<(f32, Tile)> = regions
             .iter()
             .filter(|r| r.width >= 4 && r.height >= 4)
-            .map(|r| {
-                let size = Size::from((to_px(r.width), to_px(r.height)));
-                let max_r = size.w.min(size.h) as f32 * 0.5;
-                let tile = Tile {
-                    rect: Rectangle::new(base.loc + Point::from((to_px(r.x), to_px(r.y))), size),
-                    radius: (r.radius * scale as f32).min(max_r),
-                    exponent: r
-                        .exponent
-                        .unwrap_or(if r.is_capsule { 2.0 } else { 4.2 }),
-                    alpha: tiles * visible * (1.0 - r.fade.clamp(0.0, 1.0)),
-                    panel: r.panel,
-                    hover: r.hover,
-                    press: r.press,
-                    fill: r.fill,
-                    material: r.material,
-                };
-                (r.panel, tile)
-            })
+            .map(|r| (r.panel, build_tile(base.loc, r, tiles * visible, scale)))
             .collect();
         // El telón sigue a la rejilla, no al panel que crece sobre ella ni a los huecos (en modo
         // edición la barra superior manda una región invisible que lo estira poco a poco).
@@ -127,6 +222,54 @@ impl Scene {
             scale: scale as f32,
             lens,
             zone: None,
+            look: CONTROL_CENTER_VEIL,
+            dark: false,
+        })
+    }
+
+    /// Rectángulo de la lista del Centro de Notificaciones en px de la salida (vacío sin regiones).
+    pub fn notification_list_rect(
+        base: Rectangle<i32, Physical>,
+        regions: &[GlassRegion],
+        scale: f64,
+    ) -> Rectangle<i32, Physical> {
+        regions
+            .first()
+            .map(|list| build_tile(base.loc, list, 0.0, scale).rect)
+            .unwrap_or(Rectangle::new(base.loc, Size::default()))
+    }
+
+    /// Traduce lo que anuncia el Centro de Notificaciones. La primera región no se dibuja: es el
+    /// rectángulo que ocupa la lista con su pie, y a él se agarra el telón (así no salta cuando
+    /// asoma la ✕ de una tarjeta ni cuando una se descarta).
+    pub fn notifications(
+        base: Rectangle<i32, Physical>,
+        regions: &[GlassRegion],
+        scale: f64,
+        lens: f32,
+        dark: bool,
+    ) -> Option<Self> {
+        let (_, cards) = regions.split_first()?;
+        let anchor = Self::notification_list_rect(base, regions, scale);
+        // Al deslizarse, el telón se desvanece antes de que la lista acabe de salir; si no, lo que
+        // asoma a su izquierda se cortaría de golpe al cerrarse la capa.
+        let full = (regions[0].width as f64 * scale).max(1.0);
+        let shown = ((base.loc.x + base.size.w - anchor.loc.x) as f64 / full).clamp(0.0, 1.0);
+        let t = (shown / VEIL_FULL_AT).min(1.0) as f32;
+        Some(Self {
+            anchor,
+            menu_bar_h: (TOP_BAR_HEIGHT as f64 * scale).round() as i32,
+            veil: t * t * (3.0 - 2.0 * t),
+            tiles: cards
+                .iter()
+                .filter(|r| r.width >= 4 && r.height >= 4)
+                .map(|r| build_tile(base.loc, r, 1.0, scale))
+                .collect(),
+            scale: scale as f32,
+            lens,
+            zone: None,
+            look: NOTIFICATIONS_VEIL,
+            dark,
         })
     }
 
@@ -164,6 +307,8 @@ impl Scene {
                 rect.loc - Point::from((pad, pad)),
                 rect.size + Size::from((pad * 2, pad * 2)),
             )),
+            look: CONTROL_CENTER_VEIL,
+            dark: false,
         }
     }
 
@@ -194,10 +339,10 @@ impl Scene {
             return zone.intersection(Rectangle::from_size(screen)).unwrap_or_default();
         }
         let s = self.scale as f64;
-        let x0 = (self.anchor.loc.x - (VEIL_PAD_LEFT_PT * s).round() as i32).clamp(0, screen.w);
+        let x0 = (self.anchor.loc.x - (self.look.pad_left * s).round() as i32).clamp(0, screen.w);
         let y1 = (self.anchor.loc.y
             + self.anchor.size.h
-            + (VEIL_PAD_BOTTOM_PT * s).round() as i32)
+            + (self.look.pad_bottom * s).round() as i32)
             .clamp(0, screen.h);
         Rectangle::new(
             Point::from((x0, 0)),
@@ -250,21 +395,31 @@ macro_rules! veil_glsl {
 uniform vec4 u_anchor;
 uniform float u_scale;
 uniform float u_veil;
+// Rampas en pt: (inicio y fin en x, inicio y fin en y) y (inicio y fin a la derecha, cuánto resta
+// ahí, máximo).
+uniform vec4 u_sigma_xy;
+uniform vec4 u_sigma_rp;
+uniform vec4 u_dim_xy;
+uniform vec4 u_dim_rp;
+// Inicio y fin desde el borde de arriba de la pantalla: (desenfoque, atenuación).
+uniform vec4 u_top;
 
-float veil_sigma_px(vec2 px) {
+float veil_ramp(vec2 px, vec4 xy, vec4 rp, vec2 top) {
     float x = (px.x - u_anchor.x) / u_scale;
     float y = (px.y - u_anchor.z) / u_scale;
     float r = (px.x - u_anchor.y) / u_scale;
-    float s = 2.96 * smoothstep(-53.0, 45.7, x)
-        * (1.0 - smoothstep(-44.7, 53.0, y))
-        * (1.0 - 0.61 * smoothstep(-34.8, 13.5, r));
-    return s * u_scale * u_veil;
+    return rp.w * u_veil * smoothstep(xy.x, xy.y, x)
+        * (1.0 - smoothstep(xy.z, xy.w, y))
+        * (1.0 - rp.z * smoothstep(rp.x, rp.y, r))
+        * smoothstep(top.x, top.y, px.y / u_scale);
+}
+
+float veil_sigma_px(vec2 px) {
+    return veil_ramp(px, u_sigma_xy, u_sigma_rp, u_top.xy) * u_scale;
 }
 
 float veil_dim(vec2 px) {
-    float x = (px.x - u_anchor.x) / u_scale;
-    float y = (px.y - u_anchor.z) / u_scale;
-    return 0.12 * u_veil * smoothstep(-140.7, 49.0, x) * (1.0 - smoothstep(-46.2, 136.0, y));
+    return veil_ramp(px, u_dim_xy, u_dim_rp, u_top.zw);
 }
 "#
     };
@@ -284,6 +439,7 @@ uniform vec4 u_src_bounds;
 uniform float u_top_down;
 uniform vec2 u_dir;
 uniform float u_menu_bar_h;
+uniform float u_dim_tone;
 "#,
     veil_glsl!(),
     r#"
@@ -314,7 +470,7 @@ void main() {
         float dim = veil_dim(v_px);
         // Sobre la franja de la barra superior la atenuación se aplica después, junto con sus iconos.
         dim *= step(u_menu_bar_h, v_px.y);
-        acc = acc * (1.0 - dim) + vec3(0.0373 * dim);
+        acc = acc * (1.0 - dim) + vec3(u_dim_tone * dim);
     }
     frag_color = vec4(acc, 1.0);
 }
@@ -370,6 +526,47 @@ void main() {
 }
 "#;
 
+/// Esmerilado de las tarjetas de notificación. Con `u_sigma` = 0 reduce (media de 4 × 4 px de la
+/// entrada); si no, una de las dos pasadas gaussianas. `u_step` = un píxel de la entrada, en uv.
+const FROST_FRAG_SRC: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 v_px;
+out vec4 frag_color;
+
+uniform sampler2D u_texture;
+uniform vec4 u_region;
+uniform float u_top_down;
+uniform vec2 u_step;
+uniform float u_sigma;
+
+void main() {
+    vec2 t = (v_px - u_region.xy) / u_region.zw;
+    if (u_top_down < 0.5) {
+        t.y = 1.0 - t.y;
+    }
+    vec3 acc = vec3(0.0);
+    if (u_sigma <= 0.0) {
+        for (int i = 0; i < 4; i++) {
+            vec2 o = vec2((i & 1) == 0 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0);
+            acc += texture(u_texture, t + o * u_step).rgb;
+        }
+        frag_color = vec4(acc * 0.25, 1.0);
+        return;
+    }
+    acc = texture(u_texture, t).rgb;
+    float wsum = 1.0;
+    for (int i = 1; i <= 8; i++) {
+        float k = float(i) * 0.35;
+        float w = exp(-0.5 * k * k);
+        vec2 o = u_step * k * u_sigma;
+        acc += w * (texture(u_texture, t + o).rgb + texture(u_texture, t - o).rgb);
+        wsum += 2.0 * w;
+    }
+    frag_color = vec4(acc / wsum, 1.0);
+}
+"#;
+
 const TILE_FRAG_SRC: &str = r#"#version 300 es
 precision highp float;
 
@@ -390,6 +587,7 @@ uniform float u_press;
 uniform float u_fill;
 uniform float u_lens;
 uniform float u_material;
+uniform float u_dark;
 
 vec3 backdrop(vec2 px) {
     vec2 t = (px - u_region.xy) / u_region.zw;
@@ -449,6 +647,41 @@ void main() {
             * clamp((half_size.x / half_size.y - 1.0) * 2.0, 0.0, 1.0);
     }
     float cover = clamp(0.5 - dist, 0.0, 1.0);
+    if (u_material > 2.5) {
+        // Tarjeta de notificación. `u_texture` es aquí el telón ya esmerilado.
+        float d_pt = -dist / u_scale;
+        float half_px = 0.5 / u_scale;
+        // Sombra ambiental y trazo oscuro de medio punto por fuera.
+        float outside = clamp(min(-d_pt + half_px, 0.5) - max(-d_pt - half_px, 0.0), 0.0, 1.0) / (2.0 * half_px);
+        float shade = (0.06 * exp(-d_pt * d_pt / 128.0) + 0.17 * outside) * (1.0 - cover);
+        if (cover <= 0.0) {
+            float a = shade * u_alpha;
+            if (a <= 0.002) {
+                discard;
+            }
+            frag_color = vec4(0.0, 0.0, 0.0, a);
+            return;
+        }
+        float cap_r = min(24.0 * u_scale, min_half);
+        vec2 cap = max(abs(p) - half_size + vec2(cap_r), vec2(0.0));
+        float cap_len = length(cap);
+        vec2 lens_n = (cap_len > 1e-3) ? sp * cap / cap_len : n;
+        float d_in = max(d_pt, 0.0);
+        vec3 col = backdrop(v_px - lens_n * 26.2 * exp(-d_in / 4.5) * u_scale * u_lens);
+        float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        vec3 light = 1.136 * col - vec3(0.487 * luma) + vec3(0.487);
+        vec3 night = 0.80 * col - vec3(0.42 * luma) + vec3(0.085);
+        col = mix(light, night, u_dark);
+        // Filo: medio punto en todo el contorno y otro medio, más tenue, arriba y abajo.
+        float e0 = clamp(min(d_pt + half_px, 0.5) - max(d_pt - half_px, 0.0), 0.0, 1.0);
+        float e1 = clamp(min(d_pt + half_px, 1.0) - max(d_pt - half_px, 0.5), 0.0, 1.0);
+        col += vec3((0.09 * e0 + 0.055 * abs(n.y) * e1) / (2.0 * half_px));
+        col += vec3(0.05 * u_hover);
+        col *= 1.0 - 0.12 * u_press;
+        float a = cover * u_alpha;
+        frag_color = vec4(clamp(col, 0.0, 1.0) * a, a + shade * u_alpha * (1.0 - a));
+        return;
+    }
     if (u_material > 0.5) {
         float a = cover * u_alpha;
         if (a <= 0.002) {
@@ -613,9 +846,13 @@ pub struct ControlCenterGlass {
     flat: Program,
     copy: Program,
     tile: Program,
-    /// Destinos de las dos pasadas del telón: los del Centro de Control y los de las tarjetas
-    /// sueltas. Se usan a la vez al arrastrar un control, y así no se recrean en cada fotograma.
-    targets: [VeilTargets; 2],
+    frost: Program,
+    /// Destinos de las dos pasadas del telón: los del Centro de Control, los de las tarjetas sueltas
+    /// y los del Centro de Notificaciones. Los dos primeros se usan a la vez al arrastrar un control,
+    /// y así no se recrean en cada fotograma.
+    targets: [VeilTargets; 3],
+    /// Telón de las notificaciones reducido y esmerilado.
+    frost_targets: VeilTargets,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -668,20 +905,21 @@ impl ControlCenterGlass {
     pub fn new(gl: &ffi::Gles2) -> Option<Self> {
         unsafe {
             let sources =
-                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC];
+                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC];
             let programs: Vec<Program> = sources
                 .iter()
                 .map_while(|src| Program::new(gl, src))
                 .collect();
-            let [veil, dim, flat, copy, tile] = programs[..] else {
+            let [veil, dim, flat, copy, tile, frost] = programs[..] else {
                 for p in programs {
                     gl.DeleteProgram(p.0);
                 }
                 warn!("⚠️ [CcGlass] Shaders del Centro de Control no disponibles; se dibujará sin cristal.");
                 return None;
             };
-            let mut targets = [VeilTargets::default(); 2];
-            for t in &mut targets {
+            let mut targets = [VeilTargets::default(); 3];
+            let mut frost_targets = VeilTargets::default();
+            for t in targets.iter_mut().chain([&mut frost_targets]) {
                 gl.GenFramebuffers(2, t.fbos.as_mut_ptr());
                 gl.GenTextures(2, t.textures.as_mut_ptr());
             }
@@ -692,7 +930,9 @@ impl ControlCenterGlass {
                 flat,
                 copy,
                 tile,
+                frost,
                 targets,
+                frost_targets,
             })
         }
     }
@@ -711,6 +951,55 @@ impl ControlCenterGlass {
         );
         p.f1(gl, c"u_scale", scene.scale.max(0.1));
         p.f1(gl, c"u_veil", scene.veil.clamp(0.0, 1.0));
+        for (xy, rp, r) in [
+            (c"u_sigma_xy", c"u_sigma_rp", scene.look.sigma),
+            (c"u_dim_xy", c"u_dim_rp", scene.look.dim),
+        ] {
+            p.f4(gl, xy, [r.x[0], r.x[1], r.y[0], r.y[1]]);
+            p.f4(gl, rp, [r.right[0], r.right[1], r.right_cut, r.peak]);
+        }
+        let (s, d) = (scene.look.sigma.top, scene.look.dim.top);
+        p.f4(gl, c"u_top", [s[0], s[1], d[0], d[1]]);
+    }
+
+    /// Esmerila el telón de las notificaciones a un cuarto de resolución. Devuelve la textura.
+    unsafe fn render_frost(
+        &mut self,
+        gl: &ffi::Gles2,
+        veil_tex: ffi::types::GLuint,
+        region: Rectangle<i32, Physical>,
+        top_down: f32,
+        scale: f32,
+    ) -> ffi::types::GLuint {
+        let (w, h) = (
+            (region.size.w / FROST_DOWNSCALE).max(1),
+            (region.size.h / FROST_DOWNSCALE).max(1),
+        );
+        self.frost_targets.ensure_size(gl, w, h);
+        let VeilTargets { fbos, textures, .. } = self.frost_targets;
+        let p = self.frost;
+        gl.UseProgram(p.0);
+        gl.Viewport(0, 0, w, h);
+        gl.Uniform1i(p.loc(gl, c"u_texture"), 0);
+        p.f4(gl, c"u_rect", rect_f(region));
+        p.f4(gl, c"u_region", rect_f(region));
+        p.f1(gl, c"u_ndc", 1.0);
+        p.f1(gl, c"u_top_down", top_down);
+        let sigma = FROST_SIGMA_PT * scale / FROST_DOWNSCALE as f32;
+        let (sx, sy) = (1.0 / w as f32, 1.0 / h as f32);
+        let full = [1.0 / region.size.w as f32, 1.0 / region.size.h as f32];
+        for (src, dst, step, sigma) in [
+            (veil_tex, 0, full, 0.0),
+            (textures[0], 1, [sx, 0.0], sigma),
+            (textures[1], 0, [0.0, sy], sigma),
+        ] {
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, fbos[dst]);
+            gl.BindTexture(ffi::TEXTURE_2D, src);
+            p.f2(gl, c"u_step", step);
+            p.f1(gl, c"u_sigma", sigma);
+            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+        }
+        textures[0]
     }
 
     /// Dibuja el telón y las tarjetas sobre el framebuffer enlazado.
@@ -747,7 +1036,12 @@ impl ControlCenterGlass {
             gl.Disable(ffi::CULL_FACE);
             gl.Disable(ffi::BLEND);
             gl.ActiveTexture(ffi::TEXTURE0);
-            let targets = &mut self.targets[usize::from(scene.zone.is_some())];
+            let slot = match (scene.zone, scene.look == NOTIFICATIONS_VEIL) {
+                (Some(_), _) => 1,
+                (None, true) => 2,
+                (None, false) => 0,
+            };
+            let targets = &mut self.targets[slot];
             targets.ensure_size(gl, region.size.w, region.size.h);
             let VeilTargets { fbos, textures, .. } = *targets;
 
@@ -760,6 +1054,7 @@ impl ControlCenterGlass {
             p.f1(gl, c"u_ndc", 1.0);
             p.f1(gl, c"u_top_down", top_down);
             p.f1(gl, c"u_menu_bar_h", scene.menu_bar_h as f32);
+            p.f1(gl, c"u_dim_tone", scene.look.dim_tone);
             self.set_veil(gl, p, scene, screen.w);
 
             gl.BindFramebuffer(ffi::FRAMEBUFFER, fbos[0]);
@@ -779,6 +1074,13 @@ impl ControlCenterGlass {
             p.f4(gl, c"u_src_bounds", [0.0, 0.0, 1.0, 1.0]);
             p.f2(gl, c"u_dir", [0.0, 1.0]);
             gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+
+            let is_card = |t: &Tile| t.material == GlassMaterial::Card;
+            let frost_tex = if scene.tiles.iter().any(is_card) {
+                self.render_frost(gl, textures[1], region, top_down, scene.scale.max(0.1))
+            } else {
+                textures[1]
+            };
 
             // 2. A la pantalla. Fuera de las rampas el telón es idéntico al fondo: no hay costura.
             state.bind_target(gl);
@@ -817,8 +1119,14 @@ impl ControlCenterGlass {
             p.f1(gl, c"u_top_down", top_down);
             p.f1(gl, c"u_scale", scene.scale.max(0.1));
             p.f1(gl, c"u_lens", scene.lens.clamp(0.0, 1.5));
-            let pad = (RIM_OUTSET_PT * scene.scale).ceil().max(1.0);
+            p.f1(gl, c"u_dark", if scene.dark { 1.0 } else { 0.0 });
             for t in scene.tiles.iter().filter(|t| t.alpha > 0.002) {
+                gl.BindTexture(
+                    ffi::TEXTURE_2D,
+                    if is_card(t) { frost_tex } else { textures[1] },
+                );
+                let outset = if is_card(t) { CARD_SHADOW_PT } else { RIM_OUTSET_PT };
+                let pad = (outset * scene.scale).ceil().max(1.0);
                 let r = rect_f(t.rect);
                 p.f4(
                     gl,
@@ -840,6 +1148,7 @@ impl ControlCenterGlass {
                         GlassMaterial::Glass => 0.0,
                         GlassMaterial::Slot => 1.0,
                         GlassMaterial::Vacancy => 2.0,
+                        GlassMaterial::Card => 3.0,
                     },
                 );
                 gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
@@ -861,12 +1170,14 @@ impl ControlCenterGlass {
         if scene.veil <= 0.002 || scene.menu_bar_h <= 0 || region.size.w < 8 {
             return;
         }
+        let mut scene = scene.clone();
+        scene.veil *= scene.look.menu_bar;
         let strip = Rectangle::new(
             region.loc,
             Size::from((region.size.w, scene.menu_bar_h.min(screen.h))),
         );
         self.draw_black(gl, projection, strip, self.dim, |p| unsafe {
-            self.set_veil(gl, p, scene, screen.w)
+            self.set_veil(gl, p, &scene, screen.w)
         });
     }
 
@@ -1027,7 +1338,37 @@ mod tests {
             scale: 1.0,
             lens: 1.0,
             zone: None,
+            look: CONTROL_CENTER_VEIL,
+            dark: false,
         }
+    }
+
+    #[test]
+    fn notification_scene_hangs_the_veil_from_the_list_not_from_what_sticks_out() {
+        let base = Rectangle::new(Point::from((1000, 32)), Size::from((420, 800)));
+        let list = GlassRegion { x: 60, y: 50, width: 344, height: 300, fade: 1.0, ..Default::default() };
+        let card = GlassRegion {
+            height: 58,
+            radius: 28.0,
+            exponent: Some(3.0),
+            material: GlassMaterial::Card,
+            fade: 0.0,
+            ..list
+        };
+        let close = GlassRegion { x: 54, y: 46, width: 20, height: 20, radius: 10.0, is_capsule: true, ..card };
+        let s = Scene::notifications(base, &[list, card, close], 1.0, 1.0, false).unwrap();
+        assert_eq!(s.anchor, Rectangle::new(Point::from((1060, 82)), Size::from((344, 300))));
+        assert_eq!(s.tiles.len(), 2);
+        assert_eq!(s.tiles[0].alpha, 1.0);
+        let region = s.region(Size::from((1420, 900)));
+        assert_eq!((region.loc.x, region.size.h), (980, 382 + 106));
+        assert!(Scene::notifications(base, &[], 1.0, 1.0, false).is_none());
+        // Deslizada fuera de la pantalla no queda telón que cortar; a la vista, está entero.
+        assert_eq!(s.veil, 1.0);
+        let out = GlassRegion { x: list.x + 376, ..list };
+        assert_eq!(Scene::notifications(base, &[out, card], 1.0, 1.0, false).unwrap().veil, 0.0);
+        let half = Scene::notifications(base, &[GlassRegion { x: list.x + 270, ..list }], 1.0, 1.0, false);
+        assert!((0.05..0.5).contains(&half.unwrap().veil));
     }
 
     #[test]
@@ -1104,6 +1445,7 @@ mod tests {
         for src in [VEIL_FRAG_SRC, DIM_FRAG_SRC] {
             assert!(src.starts_with("#version 300 es"));
             assert!(src.contains("float veil_dim(vec2 px)"));
+            assert!(src.contains("float veil_ramp("));
         }
         assert!(TILE_FRAG_SRC.starts_with("#version 300 es"));
         // Smithay añade sus propias variantes tras esta marca.

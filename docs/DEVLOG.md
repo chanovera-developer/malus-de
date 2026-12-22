@@ -4,6 +4,56 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Centro de Notificaciones: grupos que se desvanecían al desplegarse
+
+Al abrir un grupo, las tarjetas quedaban semitransparentes y solo se leía la primera.
+
+### Cambios Clave
+- **Causa ([`main.rs`](../crates/notifications/src/main.rs)):** la ventana de la lista no era redimensionable. GTK ignoraba entonces la altura que le da el compositor y la dejaba en 200 px. Todo lo que pasaba de ahí se atenuaba, como al salirse por el borde inferior, y la sombra también se quedaba corta.
+- **Arreglo:** la ventana es redimensionable y ocupa todo el alto bajo la barra.
+
+### Verificación
+- Medido en la sesión real con una ventana de prueba invisible: 200 px antes, 1069 px ahora.
+- La pantalla virtual no lo detectaba porque la prueba fijaba el alto a mano.
+- Confirmado en la sesión real: los grupos se despliegan bien.
+
+---
+
+## [2026-12-21] — Centro de Notificaciones: «¿Seguir recibiendo notificaciones…?»
+
+La pregunta que macOS añade a los avisos de una app a la que no se hace caso, medida en la segunda grabación.
+
+### Cambios Clave
+- **Aspecto ([`center.rs`](../crates/notifications/src/center.rs)):** cajón siempre abierto bajo la tarjeta, con la pregunta y los botones «Conservar…» y «Desactivar». Con el ratón encima la hora se queda y solo sale la ✕.
+- **Cuándo sale ([`habits.rs`](../crates/notifications/src/habits.rs)):** tras 10 avisos seguidos sin abrir ninguno, a lo largo de 3 días o más. Una pregunta a la vez, en el aviso más reciente. Nunca en avisos urgentes, con respuesta o con varias acciones. La grabación no enseña la regla de macOS: estos números son nuestros.
+- **Respuestas:** «Desactivar» apaga la app, igual que en Ajustes. «Conservar…» ofrece «Seguir igual» o «Solo en la lista, sin globos», y no se vuelve a preguntar. Este menú también es nuestro, porque en la grabación no se abre.
+- **Datos:** por app solo se guardan el nombre, una cuenta, una fecha y si ya se contestó, en `notification-habits.toml`. Nada del contenido.
+- **[`scripts/test-notifications.sh`](../scripts/test-notifications.sh) `pregunta`:** la hace salir con una app falsa.
+
+### Verificación
+- Tests nuevos de la regla, y secuencia en pantalla virtual con clics: sola, en un grupo, en modo oscuro, «Conservar…» y «Desactivar».
+- Pendiente: verlo en la sesión real.
+
+---
+
+## [2026-12-21] — Centro de Notificaciones: la sombra ya no se corta
+
+Una segunda grabación de macOS, con el mismo fondo a la vista con el centro abierto y cerrado, permitió medir la sombra dividiendo un fotograma entre otro.
+
+### Cambios Clave
+- **Arriba ([`cc_glass.rs`](../crates/compositor/src/cc_glass.rs)):** pasaba de un 5 % a un 20 % justo bajo la barra. Ahora oscurece y desenfoca poco a poco desde el borde de la pantalla (`Ramp::top`), y la barra sigue la misma curva.
+- **Al deslizarse:** la sombra se desvanece antes de que la lista acabe de salir. Antes le quedaban unos 46 pt a la vista, que desaparecían de golpe. El recorrido pasa de 392 a 376 pt, el medido.
+- **Lista vacía ([`center.rs`](../crates/notifications/src/center.rs)):** la sombra baja 30 pt más y al pie solo queda «Editar widgets», sin ✕.
+- **Hora:** pasada una hora se muestra la de llegada («7:52 pm») en lugar de «Hace 1 h».
+- **[`scripts/test-notifications.sh`](../scripts/test-notifications.sh):** llena la lista con avisos falsos de cada tipo (`todas`, `llegada` y `muchas`).
+
+### Verificación
+- Error medio de la sombra bajo la barra: de 4,3 a 1,4 sobre 255. Con la lista vacía, por debajo: de 3,1 a 1,4.
+- El Centro de Control no cambia, y el código del compositor corre en la GPU sin errores de GL.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-21] — Panel del Portapapeles del Centro de Control: textos en blanco
 
 En modo claro la lista salía en negro. El panel reutilizaba las filas del menú de la barra, que en claro llevan texto oscuro.
@@ -31,6 +81,31 @@ En Ajustes, Reporte del sistema y Portapapeles el fondo de la fila elegida era u
 - Las dos filas, dibujadas juntas con sus hojas de estilo reales: mismo alto en los tres tamaños de barra lateral (26, 32 y 35 px).
 - `gtk_ui_smoke_checks` de Ajustes comprueba que el fondo llena la fila.
 - Pendiente: verlo en las tres ventanas de la sesión real.
+
+---
+
+## [2026-12-21] — Centro de Notificaciones, rehecho a partir de macOS Tahoe
+
+El Centro de Notificaciones se rehace a partir de una grabación de macOS: aspecto, grupos, respuesta y tiempos.
+
+### Cambios Clave
+- **Lista propia (nuevos [`center.rs`](../crates/notifications/src/center.rs) y [`stage.rs`](../crates/notifications/src/stage.rs)):** cada tarjeta va en un rectángulo movido por un muelle con amortiguamiento crítico (20 s⁻¹). Tarjetas de 344 pt a 16 pt del borde, con 6 pt entre ellas y esquinas de 28 pt con exponente 3, medidos en el vídeo (no el 4,2 del resto del sistema).
+- **Grupos:** plegados muestran la más reciente con otra asomando debajo. Al pulsar se despliegan bajo el nombre de la aplicación, con «Mostrar menos» y una ✕ que crece hasta «Borrar todo».
+- **Al pasar el ratón:** ✕ en la esquina y, abajo a la derecha, el botón de la acción. Si hay varias acciones, o se puede responder, salen «⋯» y una flecha que abre un cajón en la propia tarjeta.
+- **Responder:** campo y «Enviar» dentro de la tarjeta. El demonio anuncia `inline-reply` y emite `NotificationReplied`; «Responder» en un globo abre el centro con el campo listo.
+- **Cristal ([`cc_glass.rs`](../crates/compositor/src/cc_glass.rs)):** material nuevo `GlassMaterial::Card`, con el fondo esmerilado a un cuarto de resolución (σ = 14,74 pt). El telón usa el shader del Centro de Control con sus propias rampas (`VeilLook`) y se agarra a la lista, así que crece y encoge con ella.
+- El menú «⋯» pasa por el mismo cristal que los de la barra superior.
+- Con el centro abierto, una notificación nueva entra directamente en la lista, sin globo.
+- Con «Reducir transparencia» o sin shaders, las tarjetas llevan fondo sólido.
+
+No sale en el vídeo y es criterio propio: el tono oscuro, el cajón de varias acciones, y que la ✕ del título borre todo y la del pie cierre. «Editar widgets» abre Ajustes, porque Malus aún no tiene widgets.
+
+### Verificación
+- El demonio real en una pantalla virtual con ratón y teclado simulados: desplegar, plegar, responder, borrar, desplazar, llegada de una nueva y lista vacía. Compuesto con los shaders reales junto a los fotogramas de macOS: las tarjetas quedan a ~2/255 y el telón a 1,3/255.
+- El código del compositor ejecutado en la GPU sin pantalla: sin errores de GL, ~1,3 ms por fotograma a escala 2 en una región de 880 × 1126 px. Aquí se vio que los botones redondos se anunciaban con el exponente de las tarjetas; corregido y con prueba.
+- El Centro de Control se dibuja igual que antes (diferencia máxima 1/255, en 2 píxeles).
+- 513 tests en verde (compositor, `common`, barra superior, Ajustes y notificaciones) y compilación release sin avisos.
+- Pendiente: probarlo en la sesión real.
 
 ---
 

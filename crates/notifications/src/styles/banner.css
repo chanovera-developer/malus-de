@@ -94,137 +94,188 @@ button.notif-close-btn image {
     min-height: 11px;
 }
 
-/* Centro de Notificaciones desplegable (estilo macOS Tahoe flotante) */
-window.malus-notification-center-window {
+/* Centro de Notificaciones. El tamaño y el sitio de todo lo pone `center.rs`; el cristal, el
+   compositor. Los grises son negros translúcidos, como en macOS: el fondo los tiñe. */
+window.malus-notification-center-window,
+.nc-view {
     background-color: transparent;
 }
 
-.notif-center-shell {
-    padding: 0 2px 6px 2px;
-    min-width: 364px;
-    background: transparent;
+.nc-view {
+    color: rgba(0, 0, 0, 0.88);
 }
 
-.notif-center-footer {
-    margin-top: 10px;
+.nc-heading,
+.nc-empty {
+    font-size: 17.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: rgba(255, 255, 255, 0.84);
+    text-shadow: 0 0 6px rgba(0, 0, 0, 0.22);
 }
 
-button.notif-center-footer-btn {
-    border: none;
-    border-radius: 9999px;
-    padding: 3px 13px;
+.nc-empty {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.nc-title {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 17px;
+}
+
+.nc-body {
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 16px;
+}
+
+.nc-time {
+    font-size: 11px;
+    color: rgba(0, 0, 0, 0.64);
+}
+
+.nc-question {
+    font-size: 11px;
+    line-height: 14px;
+    color: rgba(0, 0, 0, 0.64);
+}
+
+button.nc-pill,
+button.nc-action,
+button.nc-icon-button {
     min-width: 0;
     min-height: 0;
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.15;
-    letter-spacing: -0.005em;
-    transition: background-color 140ms ease, box-shadow 140ms ease;
-}
-
-button.notif-center-footer-close {
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0;
-}
-
-button.notif-center-edit-squircle {
-    background-color: transparent;
-    box-shadow: none;
-    outline: none;
-    border-radius: 0;
-}
-
-button.notif-center-edit-squircle:hover,
-button.notif-center-edit-squircle:active,
-button.notif-center-edit-squircle:focus,
-button.notif-center-edit-squircle:focus-visible {
-    background-color: transparent;
-    box-shadow: none;
-    outline: none;
-}
-
-.notif-center-focus-bar {
-    /* Cápsula (más alta que 18 px × 2 nunca es). */
-    border-radius: 9999px;
-    padding: 9px 14px;
-}
-
-.notif-center-focus-label {
-    font-size: 12.5px;
-    font-weight: 600;
-}
-
-.notif-center-card-slot {
-    background: transparent;
-}
-
-.notif-center-card-content {
-    padding: 13px 16px;
-    background: transparent;
-}
-
-.notif-center-group-header {
-    padding: 4px 6px 2px 6px;
-}
-
-.notif-center-group-app {
-    font-size: 12.5px;
-    font-weight: 700;
-    color: rgba(255, 255, 255, 0.96);
-    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.34);
-}
-
-.notif-center-avatar-wrap {
-    min-width: 40px;
-    min-height: 40px;
-}
-
-/* El fondo blanco squircle lo dibuja surface::backdrop. */
-.notif-center-avatar-badge {
-    padding: 1px;
-}
-
-.notif-center-silenced-badge {
-    font-size: 10.5px;
-    font-weight: 600;
-    border-radius: 9999px;
-    padding: 1px 7px;
-}
-
-.notif-center-empty {
-    font-size: 14.5px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: rgba(255, 255, 255, 0.96);
-    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.36);
-    padding: 50px 16px 14px 16px;
-}
-
-button.notif-center-card-close {
-    min-width: 22px;
-    min-height: 22px;
     padding: 0;
     margin: 0;
     border: none;
+    outline: none;
+    box-shadow: none;
+    background: none;
+    text-shadow: none;
+    /* Cápsulas. */
     border-radius: 9999px;
-    opacity: 0;
-    transition: opacity 140ms ease, background-color 120ms ease;
 }
 
-button.notif-center-card-close.visible {
-    opacity: 1;
+button.nc-pill,
+button.nc-icon-button {
+    color: rgba(0, 0, 0, 0.64);
 }
 
-button.notif-center-card-close image {
-    min-width: 11px;
-    min-height: 11px;
+.nc-pill-label {
+    font-size: 11px;
+    font-weight: 500;
 }
 
-button.notif-center-item-close {
-    min-width: 22px;
+button.nc-action {
     min-height: 22px;
-    padding: 0;
-    border: none;
-    border-radius: 9999px;
+    padding: 0 11px;
+    font-size: 13px;
+    font-weight: 400;
+    color: #000000;
+    background-color: rgba(0, 0, 0, 0.10);
+    transition: background-color 120ms ease;
+}
+
+button.nc-action:hover {
+    background-color: rgba(0, 0, 0, 0.14);
+}
+
+button.nc-action:active {
+    background-color: rgba(0, 0, 0, 0.20);
+}
+
+button.nc-option {
+    padding: 0 8px;
+    background-color: rgba(0, 0, 0, 0.15);
+}
+
+button.nc-option:hover {
+    background-color: rgba(0, 0, 0, 0.20);
+}
+
+button.nc-send {
+    background-color: transparent;
+}
+
+button.nc-send:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+}
+
+button.nc-send:disabled {
+    background-color: transparent;
+    color: rgba(0, 0, 0, 0.58);
+}
+
+button.nc-send:disabled,
+button.nc-send:disabled label {
+    opacity: 1;
+    filter: none;
+}
+
+text.nc-reply-field {
+    font-size: 13px;
+    color: #000000;
+    caret-color: #0a6cff;
+    background: none;
+}
+
+text.nc-reply-field > placeholder {
+    color: rgba(0, 0, 0, 0.38);
+}
+
+button.nc-pill:focus-visible,
+button.nc-action:focus-visible,
+button.nc-icon-button:focus-visible {
+    box-shadow: inset 0 0 0 2px #0a6cff;
+}
+
+.nc-focus {
+    padding: 0 7px 0 14px;
+}
+
+.nc-focus-label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.nc-view.dark {
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.nc-view.dark .nc-time,
+.nc-view.dark .nc-question,
+.nc-view.dark button.nc-pill,
+.nc-view.dark button.nc-icon-button {
+    color: rgba(255, 255, 255, 0.68);
+}
+
+.nc-view.dark button.nc-action {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.nc-view.dark button.nc-action:hover {
+    background-color: rgba(255, 255, 255, 0.20);
+}
+
+.nc-view.dark button.nc-send {
+    background-color: transparent;
+}
+
+.nc-view.dark button.nc-send:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.nc-view.dark button.nc-send:disabled {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.nc-view.dark text.nc-reply-field {
+    color: #ffffff;
+}
+
+.nc-view.dark text.nc-reply-field > placeholder {
+    color: rgba(255, 255, 255, 0.40);
 }

@@ -2708,7 +2708,8 @@ impl MalusState {
         );
     }
 
-    /// Dice a la barra superior qué fondo tiene detrás y si aquí se dibuja el cristal nuevo.
+    /// Dice a la barra superior qué fondo tiene detrás, y a ella y a las notificaciones si aquí se
+    /// dibuja el cristal nuevo.
     fn announce_control_center_glass(&self) {
         self.ipc_broadcaster
             .broadcast(&malus_de_common::ipc::IpcMessage::BackdropLuminance {
@@ -4181,6 +4182,9 @@ impl MalusState {
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::SetNotificationCenterGlassRegions { regions } => {
+                    if self.notification_center_glass_regions.is_empty() {
+                        self.announce_control_center_glass();
+                    }
                     self.notification_center_glass_regions = regions;
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }

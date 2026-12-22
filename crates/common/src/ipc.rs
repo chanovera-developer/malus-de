@@ -71,7 +71,7 @@ impl GlassRegion {
     }
 }
 
-/// De qué está hecha una [`GlassRegion`] del Centro de Control.
+/// De qué está hecha una [`GlassRegion`] del Centro de Control o del de Notificaciones.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum GlassMaterial {
@@ -82,6 +82,8 @@ pub enum GlassMaterial {
     Slot,
     /// Hueco que deja (o que ocupará) el control que se arrastra.
     Vacancy,
+    /// Tarjeta, píldora o botón del Centro de Notificaciones: esmerilado denso y claro.
+    Card,
 }
 
 /// Geometría lógica de una ventana relativa a la salida (monitor) donde está.
@@ -1370,7 +1372,7 @@ mod tests {
         assert!(tile.is_plain_glass());
         assert!(!GlassRegion { fade: 1.0, ..tile }.is_plain_glass());
         assert!(!GlassRegion { height: 2, ..tile }.is_plain_glass());
-        for material in [GlassMaterial::Slot, GlassMaterial::Vacancy] {
+        for material in [GlassMaterial::Slot, GlassMaterial::Vacancy, GlassMaterial::Card] {
             assert!(!GlassRegion { material, ..tile }.is_plain_glass());
         }
     }

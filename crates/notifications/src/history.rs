@@ -8,6 +8,8 @@ pub const DEFAULT_BANNER_TIMEOUT_MS: u64 = 6_000;
 pub const MIN_BANNER_TIMEOUT_MS: u64 = 1_500;
 pub const MAX_BANNER_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_VISIBLE_ACTIONS: usize = 3;
+/// Acción con la que una app (KDE, Chromium, Telegram…) pide un campo de respuesta rápida.
+pub const INLINE_REPLY_ACTION: &str = "inline-reply";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationAction {
@@ -39,9 +41,52 @@ pub struct NotificationRecord {
     pub actions: Vec<NotificationAction>,
     pub has_default_action: bool,
     pub image: Option<NotificationImage>,
-    pub timestamp_label: String,
+    /// Cuándo llegó (segundos Unix).
+    pub received_at: i64,
+    /// Texto de ejemplo del campo de respuesta rápida.
+    pub reply_placeholder: Option<String>,
     pub silenced_by_focus: bool,
     pub urgency: u8,
+    /// La lista pregunta en ella si seguir recibiendo avisos de su app.
+    pub asks_to_keep: bool,
+}
+
+impl NotificationRecord {
+    /// Nombre con el que Ajustes guarda las reglas de la app.
+    pub fn rule_name(&self) -> &str {
+        if self.app_name.trim().is_empty() { &self.desktop_entry } else { &self.app_name }
+    }
+
+    /// La pregunta ocupa el sitio del cajón: no cabe si ya hay respuesta o varias acciones, y no
+    /// tiene sentido en un aviso urgente.
+    pub fn can_ask_to_keep(&self) -> bool {
+        self.urgency < 2
+            && self.actions.len() < 2
+            && self.actions.iter().all(|a| a.key != INLINE_REPLY_ACTION)
+    }
+}
+
+#[cfg(test)]
+impl NotificationRecord {
+    pub fn sample(id: u32, app: &str, summary: &str) -> Self {
+        Self {
+            id,
+            group_key: notification_group_key("", app, ""),
+            desktop_entry: String::new(),
+            app_name: app.to_string(),
+            app_icon: String::new(),
+            summary: summary.to_string(),
+            body: "Cuerpo".to_string(),
+            actions: Vec::new(),
+            has_default_action: false,
+            image: None,
+            received_at: 0,
+            reply_placeholder: None,
+            silenced_by_focus: false,
+            urgency: 1,
+            asks_to_keep: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +109,10 @@ impl NotificationHistory {
         if self.records.len() > MAX_HISTORY_RECORDS {
             self.records.truncate(MAX_HISTORY_RECORDS);
         }
+    }
+
+    pub fn get(&self, id: u32) -> Option<&NotificationRecord> {
+        self.records.iter().find(|r| r.id == id)
     }
 
     pub fn remove(&mut self, id: u32) -> bool {
@@ -148,14 +197,12 @@ pub fn parse_notification_actions(raw_actions: &[String]) -> Vec<NotificationAct
         if key.is_empty() || key == "default" || label.is_empty() {
             continue;
         }
-        if !out.iter().any(|a: &NotificationAction| a.key == key) {
+        let full = out.len() >= MAX_VISIBLE_ACTIONS && key != INLINE_REPLY_ACTION;
+        if !full && !out.iter().any(|a: &NotificationAction| a.key == key) {
             out.push(NotificationAction {
                 key: key.to_string(),
                 label: label.to_string(),
             });
-            if out.len() >= MAX_VISIBLE_ACTIONS {
-                break;
-            }
         }
     }
     out
@@ -194,6 +241,47 @@ pub fn format_current_hhmm() -> String {
         .and_then(|dt| dt.format("%H:%M"))
         .map(|s| s.to_string())
         .unwrap_or_else(|_| malus_de_common::i18n::t("notifications.time_now").to_string())
+}
+
+/// Antigüedad de una notificación como la escribe macOS: nada durante el primer minuto, «Hace 5 min»,
+/// «Hace 2 h», «Ayer, 11:10», «Hace 3 días» y, pasada una semana, la fecha.
+pub fn relative_time(received_at: i64, now: Option<&glib::DateTime>) -> Option<String> {
+    use malus_de_common::i18n::{t, tf};
+    let now = now?;
+    let then = glib::DateTime::from_unix_local(received_at).ok()?;
+    let secs = (now.to_unix() - received_at).max(0);
+    let midnight = |d: &glib::DateTime| {
+        glib::DateTime::from_local(d.year(), d.month(), d.day_of_month(), 0, 0, 0.0).ok()
+    };
+    // Redondeado: entre dos medianoches puede haber 23 o 25 horas.
+    let days = (midnight(now)?.to_unix() - midnight(&then)?.to_unix() + 43_200) / 86_400;
+    let count = |key: &str, n: i64| tf(key, &[("n", &n.to_string())]);
+    let clock = || {
+        let h24 = malus_de_common::config::MenuBarConfig::load().clock_24h;
+        then.format(if h24 { "%H:%M" } else { "%-I:%M %P" }).ok().map(|s| s.to_string())
+    };
+    match days {
+        _ if secs < 60 => None,
+        _ if secs < 3600 => Some(count("notifications.minutes_ago", secs / 60)),
+        i64::MIN..=0 => clock(),
+        1 => Some(tf("notifications.yesterday_at", &[("time", &clock()?)])),
+        2..=6 => Some(count("notifications.days_ago", days)),
+        _ => then.format(t("notifications.date_format")).ok().map(|s| s.to_string()),
+    }
+}
+
+/// Separa el subtítulo del cuerpo. Los navegadores mandan «sitio.com», una línea en blanco y el
+/// texto: macOS pone esa primera línea en negrita bajo el título.
+pub fn split_subtitle(body: &str) -> (Option<String>, String) {
+    let body = body.trim();
+    if let Some((first, rest)) = body.split_once('\n') {
+        let blank = rest.trim_start_matches([' ', '\t', '\r']).starts_with('\n');
+        let (first, rest) = (first.trim(), rest.trim());
+        if blank && !rest.is_empty() && first.chars().count() <= 60 {
+            return (Some(first.to_string()), rest.to_string());
+        }
+    }
+    (None, body.to_string())
 }
 
 fn value_as_i32(v: &Value<'_>) -> Option<i32> {
@@ -295,21 +383,7 @@ mod tests {
     use super::*;
 
     fn sample_record(id: u32, app: &str, summary: &str, silenced: bool) -> NotificationRecord {
-        NotificationRecord {
-            id,
-            group_key: notification_group_key("", app, ""),
-            desktop_entry: String::new(),
-            app_name: app.to_string(),
-            app_icon: String::new(),
-            summary: summary.to_string(),
-            body: "Cuerpo".to_string(),
-            actions: Vec::new(),
-            has_default_action: false,
-            image: None,
-            timestamp_label: "00:45".to_string(),
-            silenced_by_focus: silenced,
-            urgency: 1,
-        }
+        NotificationRecord { silenced_by_focus: silenced, ..NotificationRecord::sample(id, app, summary) }
     }
 
     #[test]
@@ -358,6 +432,44 @@ mod tests {
         assert_eq!(actions[0].label, "Responder");
         assert_eq!(actions[1].key, "mark_read");
         assert_eq!(actions[2].key, "archive");
+    }
+
+    #[test]
+    fn inline_reply_survives_even_after_three_actions() {
+        let raw: Vec<String> =
+            ["a", "A", "b", "B", "c", "C", "d", "D", INLINE_REPLY_ACTION, "Responder"]
+                .map(str::to_string)
+                .to_vec();
+        let keys: Vec<String> =
+            parse_notification_actions(&raw).into_iter().map(|a| a.key).collect();
+        assert_eq!(keys, ["a", "b", "c", INLINE_REPLY_ACTION]);
+    }
+
+    #[test]
+    fn relative_time_follows_calendar_days() {
+        let now = glib::DateTime::from_local(2026, 12, 21, 9, 0, 0.0).unwrap();
+        let ago = |secs: i64| relative_time(now.to_unix() - secs, Some(&now));
+        assert_eq!(ago(20), None);
+        assert!(ago(150).unwrap().contains('2'));
+        assert_eq!(ago(59 * 60), Some(ago(59 * 60 + 30).unwrap()));
+        // Pasada una hora, la hora a la que llegó.
+        assert!(ago(3 * 3600).unwrap().contains("6:00"));
+        // Hace 11 horas pero ya era ayer.
+        assert!(ago(11 * 3600).unwrap().contains("10:00") || ago(11 * 3600).unwrap().contains("22:00"));
+        assert!(ago(3 * 86_400).unwrap().contains('3'));
+        assert!(ago(30 * 86_400).unwrap().contains("21"));
+        // Un reloj que se atrasa no da tiempos negativos.
+        assert_eq!(ago(-500), None);
+    }
+
+    #[test]
+    fn browser_origin_becomes_the_subtitle() {
+        assert_eq!(
+            split_subtitle("camera-test.com\n\nIf you can see this"),
+            (Some("camera-test.com".into()), "If you can see this".into())
+        );
+        assert_eq!(split_subtitle("Hola\nqué tal"), (None, "Hola\nqué tal".into()));
+        assert_eq!(split_subtitle("Solo una línea\n\n"), (None, "Solo una línea".into()));
     }
 
     #[test]

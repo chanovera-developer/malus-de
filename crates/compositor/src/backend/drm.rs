@@ -4221,6 +4221,7 @@ pub fn run_drm() -> Result<()> {
                 let mut cc_root_id: Option<smithay::backend::renderer::element::Id> = None;
                 // Cristal del Centro de Control de este fotograma (ver `cc_glass`).
                 let mut cc_scene: Option<crate::cc_glass::Scene> = None;
+                let mut nc_scene: Option<crate::cc_glass::Scene> = None;
                 let mut upper_elements = Vec::new();
                 let mut lock_elements = Vec::new();
                 let mut dock_clip_roots = Vec::new();
@@ -4333,8 +4334,11 @@ pub fn run_drm() -> Result<()> {
                                 1.0,
                                 Kind::Unspecified,
                             );
-                            if crate::state::is_top_bar_namespace(&surface.namespace()) {
-                                if !has_fullscreen_window {
+                            // El menú «⋯» del Centro de Notificaciones lleva el mismo cristal que los de la
+                            // barra; la lista está en `Overlay`, así que también se ve a pantalla completa.
+                            let from_center = surface.namespace() == "malus-notification-center";
+                            if from_center || crate::state::is_top_bar_namespace(&surface.namespace()) {
+                                if from_center || !has_fullscreen_window {
                                     let popup_rect = Rectangle::new(
                                         layer_loc + popup_offset.to_physical_precise_round(scale),
                                         popup_geometry.size.to_physical_precise_round(scale),
@@ -7115,17 +7119,32 @@ pub fn run_drm() -> Result<()> {
                                                 {
                                                     let base: Rectangle<i32, Physical> =
                                                         geo.to_physical_precise_round(scale);
-                                                    let visible_w = (screen_size.w - base.loc.x)
-                                                        .clamp(0, base.size.w.max(0));
-                                                    let visible_frac = (visible_w as f32
-                                                        / base.size.w.max(1) as f32)
-                                                        .clamp(0.0, 1.0);
+                                                    if blur.has_control_center_glass()
+                                                        && state.notifications_cfg.effective_refraction_enabled()
+                                                    {
+                                                        nc_scene = crate::cc_glass::Scene::notifications(
+                                                            base,
+                                                            &state.notification_center_glass_regions,
+                                                            scale,
+                                                            state.notifications_cfg.clamped_refraction_intensity() / 0.65,
+                                                            malus_de_common::config::is_dark_mode_active(),
+                                                        );
+                                                        continue;
+                                                    }
+                                                    // Sin los shaders: telón y cristal corrientes alrededor de la lista.
+                                                    let list = crate::cc_glass::Scene::notification_list_rect(
+                                                        base,
+                                                        &state.notification_center_glass_regions,
+                                                        scale,
+                                                    );
+                                                    let visible_w = (screen_size.w - list.loc.x).clamp(0, list.size.w);
+                                                    let visible_frac = visible_w as f32 / list.size.w.max(1) as f32;
                                                     let left_pad = (112.0 * scale).round() as i32;
                                                     let bottom_pad = (165.0 * scale).round() as i32;
-                                                    let bx0 = (base.loc.x - left_pad).max(0);
+                                                    let bx0 = (list.loc.x - left_pad).max(0);
                                                     let by0 = 0;
                                                     let bx1 = screen_size.w;
-                                                    let by1 = (base.loc.y + base.size.h + bottom_pad)
+                                                    let by1 = (list.loc.y + list.size.h + bottom_pad)
                                                         .min(screen_size.h);
                                                     if visible_frac > 0.01 && bx1 > bx0 && by1 > by0
                                                     {
@@ -7154,7 +7173,7 @@ pub fn run_drm() -> Result<()> {
                                                         for r in
                                                             &state.notification_center_glass_regions
                                                         {
-                                                            if r.width < 4 || r.height < 4 {
+                                                            if r.width < 4 || r.height < 4 || r.fade >= 0.5 {
                                                                 continue;
                                                             }
                                                             let rx = base.loc.x
@@ -7346,6 +7365,7 @@ pub fn run_drm() -> Result<()> {
 
                                     if !layer_blur_items.is_empty()
                                         || cc_scene.is_some()
+                                        || nc_scene.is_some()
                                         || !cc_refract_items.is_empty()
                                         || !feathered_backdrops.is_empty()
                                         || !nc_glass_items.is_empty()
@@ -7360,7 +7380,7 @@ pub fn run_drm() -> Result<()> {
                                             max_x = max_x.max(rect.loc.x + rect.size.w);
                                             max_y = max_y.max(rect.loc.y + rect.size.h);
                                         }
-                                        if let Some(scene) = &cc_scene {
+                                        for scene in cc_scene.iter().chain(&nc_scene) {
                                             let rect = scene.region(screen_size);
                                             min_x = min_x.min(rect.loc.x);
                                             min_y = min_y.min(rect.loc.y);
@@ -7436,6 +7456,18 @@ pub fn run_drm() -> Result<()> {
                                                 }
                                             }
                                             if let Some(scene) = &cc_scene {
+                                                blur.render_control_center(gl, &projection, screen_size, scene);
+                                            }
+                                            if let Some(scene) = &nc_scene {
+                                                if cc_scene.is_some() {
+                                                    // Uno se abre mientras el otro se va: que este vea lo ya dibujado.
+                                                    blur.capture_background_region(
+                                                        gl,
+                                                        &projection,
+                                                        screen_size,
+                                                        scene.region(screen_size),
+                                                    );
+                                                }
                                                 blur.render_control_center(gl, &projection, screen_size, scene);
                                             }
                                             let radial_shadow_strength =
@@ -7938,17 +7970,17 @@ pub fn run_drm() -> Result<()> {
                                     }
                                 }
                             }
-                            if let (Some(scene), Some(blur)) =
-                                (cc_scene.as_ref(), blur_pipeline.as_ref().and_then(|b| b.lock().ok()))
-                            {
-                                let _ = frame.with_context(|gl| {
-                                    blur.render_control_center_menu_bar_dim(
-                                        gl,
-                                        &projection,
-                                        out_surface.size,
-                                        scene,
-                                    );
-                                });
+                            for scene in cc_scene.iter().chain(&nc_scene) {
+                                if let Some(blur) = blur_pipeline.as_ref().and_then(|b| b.lock().ok()) {
+                                    let _ = frame.with_context(|gl| {
+                                        blur.render_control_center_menu_bar_dim(
+                                            gl,
+                                            &projection,
+                                            out_surface.size,
+                                            scene,
+                                        );
+                                    });
+                                }
                             }
                             if !layer_glass_highlights.is_empty() {
                                 if let Some(mut blur) =
