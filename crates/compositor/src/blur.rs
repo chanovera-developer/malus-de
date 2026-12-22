@@ -1946,6 +1946,26 @@ impl GaussianBlur {
         false
     }
 
+    /// Dibuja el cristal de Canopy, con su sombra. Solo con [`Self::has_control_center_glass`].
+    pub fn render_canopy_glass(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        canopy: &crate::cc_glass::CanopyGlass,
+    ) {
+        self.capture_background_region(gl, projection, screen_size, canopy.region(screen_size));
+        let backdrop = crate::cc_glass::Backdrop {
+            tex: self.snapshot_tex,
+            size: self.snapshot_size,
+            top_down: self.snapshot_is_drm,
+            valid_uv: self.snapshot_valid_uv,
+        };
+        if let Some(glass) = self.cc_glass.as_mut() {
+            glass.render_canopy(gl, projection, screen_size, backdrop, canopy);
+        }
+    }
+
     /// Dibuja el cristal de una barra lateral o de la Terminal sobre el fondo recién capturado con
     /// `capture_background_region`. `projection` es la del destino, que puede no ser la pantalla. Sin
     /// los shaders, desenfoca como antes y le mezcla el mismo papel.

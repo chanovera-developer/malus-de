@@ -4,6 +4,23 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Canopy: cristal con distorsión en los bordes
+
+Usaba el desenfoque antiguo recortado con una máscara de Cairo, que no sabe a qué distancia está el borde y no podía deformar nada.
+
+### Cambios Clave
+- **Una sola pieza ([`cc_glass.rs`](../crates/compositor/src/cc_glass.rs), `CanopyGlass`):** la barra, los cuatro botones y los puentes que los unen mientras se separan son un único contorno en el shader. De él salen la lente, el filo y la sombra, así que también acompañan a los puentes.
+- **Lente del borde:** la del Dock, con las mismas constantes medidas en macOS (12,5 px, hasta 18 de desplazamiento). En esa franja el fondo se ve doblado y casi nítido; hacia dentro pasa al esmerilado de los menús.
+- **Material:** el de los menús, con un 25 % más de papel porque aquí hay mucho texto. El texto secundario gana contraste.
+- **Puentes:** se rompen antes de quedar en un hilo.
+- **Respaldo:** sin los shaders o con «Reducir transparencia», Canopy se dibuja como antes.
+
+### Verificación
+- Código Rust real en la GPU, sin pantalla, a 3840 × 2160 y escala 1,5, en claro y en oscuro: sin errores GL y 0,45 ms con la tarjeta desplegada.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Minimizar: VS Code no respondía al restaurarlo
 
 Volvía a la pantalla, pero no aceptaba clics ni teclas hasta pasar por otra ventana.

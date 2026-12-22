@@ -33,6 +33,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+use crate::cc_glass::{CanopyGlass, CanopyShape};
+
 const WIDTH: i32 = 626;
 const HEIGHT: i32 = 110;
 const GUTTER: f64 = 28.0;
@@ -52,6 +54,12 @@ pub const MODE_BTN_GAP: f64 = 8.0;
 pub const CARD_RADIUS: f64 = 30.0;
 pub const SQUIRCLE_EXPONENT: f64 = 4.2;
 pub const CANOPY_TOP_MARGIN: i32 = 160;
+/// Radio con que dobla la lente las esquinas de la tarjeta desplegada, el de los menús.
+const GLASS_LENS_RADIUS: f64 = 24.0;
+/// Alcance de la fusión de los botones con la barra mientras se separan.
+const GLASS_BLEND: f64 = 12.0;
+/// Medio grosor al que se rompen los puentes entre botones: antes de quedar en un hilo.
+const GLASS_BRIDGE_CUT: f64 = 5.0;
 
 #[derive(Debug, Clone)]
 pub struct CanopyControlsTransition {
@@ -500,6 +508,8 @@ pub struct CanopyState {
     mask_size: (i32, i32),
     mask_dirty: bool,
     last_render_signature: u64,
+    /// Forma del cristal del último fotograma, si lo dibuja la GPU.
+    glass_shape: Option<CanopyShape>,
 }
 
 impl Default for CanopyState {
@@ -553,6 +563,7 @@ impl CanopyState {
             mask_size: (0, 0),
             mask_dirty: true,
             last_render_signature: 0,
+            glass_shape: None,
         }
     }
 
@@ -1823,13 +1834,53 @@ impl CanopyState {
         }
     }
 
-    /// Prepara las superficies físicas (máscara de silueta exacta para GPU Blur + capa visual Cairo)
-    /// y devuelve el rectángulo físico en pantalla, los píxeles de máscara (si cambiaron) y la opacidad.
+    /// Forma del cristal para el shader (ver [`crate::cc_glass::CanopyGlass`]).
+    fn glass_shape_at(&self, hover_t: f64, expand_t: f64, card_h: f64) -> CanopyShape {
+        let (x, y, w, h, r) = self.capsule_rect_at(hover_t, expand_t, card_h);
+        let t = expand_t.clamp(0.0, 1.0);
+        let vis = (hover_t * (1.0 - expand_t)).clamp(0.0, 1.0);
+        CanopyShape {
+            card: [x, y, w, h].map(|v| v as f32),
+            radius: r as f32,
+            exponent: (2.0 + (SQUIRCLE_EXPONENT - 2.0) * t) as f32,
+            lens_radius: (r + (GLASS_LENS_RADIUS - r) * t) as f32,
+            buttons: (vis > 0.005).then(|| {
+                self.mode_button_centers_at(hover_t, expand_t)
+                    .map(|(cx, cy, r)| [cx as f32, cy as f32, r as f32])
+            }),
+            bridge: ((MODE_BTN_SIZE * 0.5 + GLASS_BRIDGE_CUT) * (1.0 - vis).powf(1.15) - GLASS_BRIDGE_CUT) as f32,
+            // Nula en los dos extremos: ni engorda la barra al empezar ni deforma los botones al acabar.
+            blend: (GLASS_BLEND * (1.0 - vis) * (vis * 6.0).min(1.0)) as f32,
+        }
+    }
+
+    /// Cristal del último [`Self::prepare_frame`] colocado en la salida, si lo dibuja la GPU.
+    pub fn glass(
+        &self,
+        origin: Point<i32, Physical>,
+        scale: f64,
+        alpha: f32,
+        is_dark_theme: bool,
+    ) -> Option<CanopyGlass> {
+        self.glass_shape.map(|shape| CanopyGlass {
+            shape,
+            origin,
+            scale: scale.max(1.0) as f32,
+            dark: is_dark_theme,
+            opacity: malus_de_common::config::current_liquid_glass_scale() as f32,
+            alpha,
+        })
+    }
+
+    /// Prepara la capa visual de Cairo y devuelve el rectángulo físico en pantalla, los píxeles de la
+    /// máscara (si cambiaron) y la opacidad. Con `gpu_glass`, el cuerpo, el filo y la sombra los pone
+    /// el shader ([`Self::glass`]) y no hay máscara.
     pub fn prepare_frame(
         &mut self,
         output_geo: Rectangle<i32, Logical>,
         scale: f64,
         is_dark_theme: bool,
+        gpu_glass: bool,
     ) -> Option<(Rectangle<i32, Physical>, Option<&[u8]>, (i32, i32), f32)> {
         if !self.is_open {
             return None;
@@ -1859,6 +1910,8 @@ impl CanopyState {
         let card_h = self.height_transition.value_at(now);
         let open_t = self.open_transition.value_at(now);
 
+        self.glass_shape = gpu_glass.then(|| self.glass_shape_at(hover_t, expand_t, card_h));
+
         let caret_blink = ((now.elapsed().as_millis() / 530) % 2) as u64;
         let animating = self.hover_transition.is_animating(now)
             || self.expand_transition.is_animating(now)
@@ -1886,6 +1939,7 @@ impl CanopyState {
         mix(&mut sig, self.applied_apps_version);
         mix(&mut sig, self.applied_files_version);
         mix(&mut sig, u64::from(is_dark_theme));
+        mix(&mut sig, u64::from(gpu_glass));
         mix(&mut sig, current_language() as u64);
         mix(&mut sig, caret_blink);
         mix(&mut sig, phys_w as u64);
@@ -1916,9 +1970,10 @@ impl CanopyState {
                 expand_t,
                 card_h,
                 is_dark_theme,
+                gpu_glass,
             );
             self.last_render_signature = sig;
-            self.mask_dirty = true;
+            self.mask_dirty = !gpu_glass;
         }
 
         let mask_slice = if self.mask_dirty {
@@ -2163,23 +2218,23 @@ impl CanopyState {
         expand_t: f64,
         card_h: f64,
         is_dark: bool,
+        gpu_glass: bool,
     ) {
-        let Ok(mut mask_surface) = ImageSurface::create(Format::ARgb32, phys_w, phys_h) else {
-            return;
-        };
-        let Ok(mask_ctx) = Context::new(&mask_surface) else {
-            return;
-        };
-        mask_ctx.scale(scale, scale);
-        mask_ctx.set_operator(Operator::Source);
-        mask_ctx.set_source_rgba(0.0, 0.0, 0.0, 0.0);
-        let _ = mask_ctx.paint();
-        mask_ctx.set_operator(Operator::Over);
-
-        // 1. Trazar y rellenar la silueta exacta en mask_surface (100% opaca dentro de la forma, 0% fuera)
-        self.draw_silhouette_shapes(&mask_ctx, hover_t, expand_t, card_h);
-        drop(mask_ctx);
-        mask_surface.flush();
+        // 1. Sin el cristal de la GPU, la silueta exacta para el desenfoque (100% opaca dentro, 0% fuera)
+        let mut mask_surface = None;
+        if !gpu_glass {
+            let Ok(surface) = ImageSurface::create(Format::ARgb32, phys_w, phys_h) else {
+                return;
+            };
+            let Ok(mask_ctx) = Context::new(&surface) else {
+                return;
+            };
+            mask_ctx.scale(scale, scale);
+            self.draw_silhouette_shapes(&mask_ctx, hover_t, expand_t, card_h);
+            drop(mask_ctx);
+            surface.flush();
+            mask_surface = Some(surface);
+        }
 
         // 2. Construir la superficie visual (sombra exterior + cuerpo Liquid Glass unificado + iconos y texto)
         let Ok(mut vis_surface) = ImageSurface::create(Format::ARgb32, phys_w, phys_h) else {
@@ -2199,29 +2254,30 @@ impl CanopyState {
         let btn_vis = (hover_t * (1.0 - expand_t)).clamp(0.0, 1.0);
         let centers = self.mode_button_centers_at(hover_t, expand_t);
 
-        // 2.1. Sombra exterior suave alrededor de cada forma activa, luego recortada dentro de la silueta
-        draw_soft_drop_shadow(
-            &vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t, is_dark,
-        );
-        if btn_vis > 0.02 {
-            for (cx, cy, r) in &centers {
-                draw_soft_circle_shadow(&vis_ctx, *cx, *cy, *r, btn_vis, is_dark);
+        if let Some(mask) = mask_surface.as_ref() {
+            // 2.1. Sombra exterior suave alrededor de cada forma activa, luego recortada dentro de la silueta
+            draw_soft_drop_shadow(
+                &vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t, is_dark,
+            );
+            if btn_vis > 0.02 {
+                for (cx, cy, r) in &centers {
+                    draw_soft_circle_shadow(&vis_ctx, *cx, *cy, *r, btn_vis, is_dark);
+                }
             }
+            // Recortar el interior de la silueta para que la sombra jamás oscurezca el cristal translúcido
+            vis_ctx.save().ok();
+            vis_ctx.set_operator(Operator::destination_out_operator());
+            // mask_surface está en píxeles físicos
+            vis_ctx.identity_matrix();
+            let _ = vis_ctx.set_source_surface(mask, 0.0, 0.0);
+            let _ = vis_ctx.paint();
+            vis_ctx.restore().ok();
         }
-        // Recortar el interior de la silueta para que la sombra jamás oscurezca el cristal translúcido
-        vis_ctx.save().ok();
-        vis_ctx.set_operator(Operator::destination_out_operator());
-        let _ = vis_ctx.set_source_surface(&mask_surface, 0.0, 0.0);
-        // Como mask_surface está en píxeles físicos, reescalamos la matriz de origen
-        vis_ctx.identity_matrix();
-        let _ = vis_ctx.set_source_surface(&mask_surface, 0.0, 0.0);
-        let _ = vis_ctx.paint();
-        vis_ctx.restore().ok();
 
         // 2.2. Rellenar el cuerpo Liquid Glass usando mask_surface como máscara unificada
         // (Cero doble mezcla alfa en los puentes líquidos entre la cápsula y los círculos)
         let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-        let (glass_top, glass_bottom, fg_main, fg_muted, border_rgba) = if is_dark {
+        let (glass_top, glass_bottom, fg_main, mut fg_muted, border_rgba) = if is_dark {
             let a_top =
                 malus_de_common::config::scaled_liquid_glass_alpha(0.56, glass_scale, 0.12, 0.94);
             let a_bot =
@@ -2247,48 +2303,55 @@ impl CanopyState {
             )
         };
 
-        vis_ctx.save().ok();
-        let glass_grad = LinearGradient::new(0.0, cap_y, 0.0, cap_y + cap_h);
-        glass_grad.add_color_stop_rgba(0.0, glass_top[0], glass_top[1], glass_top[2], glass_top[3]);
-        glass_grad.add_color_stop_rgba(
-            1.0,
-            glass_bottom[0],
-            glass_bottom[1],
-            glass_bottom[2],
-            glass_bottom[3],
-        );
-        let _ = vis_ctx.set_source(&glass_grad);
-        vis_ctx.identity_matrix();
-        let _ = vis_ctx.mask_surface(&mask_surface, 0.0, 0.0);
-        vis_ctx.restore().ok();
+        if gpu_glass {
+            // Este cristal deja pasar más fondo: el texto secundario necesita más contraste.
+            fg_muted = if is_dark { [0.80, 0.81, 0.85] } else { [0.22, 0.23, 0.27] };
+        }
 
-        // 2.3. Borde especular Liquid Glass en la cápsula/tarjeta squircle y los 4 botones circulares
-        path_card_shape(&vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t);
-        vis_ctx.set_line_width(1.15);
-        vis_ctx.set_source_rgba(
-            border_rgba[0],
-            border_rgba[1],
-            border_rgba[2],
-            border_rgba[3],
-        );
-        let _ = vis_ctx.stroke();
+        if let Some(mask) = mask_surface.as_ref() {
+            vis_ctx.save().ok();
+            let glass_grad = LinearGradient::new(0.0, cap_y, 0.0, cap_y + cap_h);
+            glass_grad.add_color_stop_rgba(0.0, glass_top[0], glass_top[1], glass_top[2], glass_top[3]);
+            glass_grad.add_color_stop_rgba(
+                1.0,
+                glass_bottom[0],
+                glass_bottom[1],
+                glass_bottom[2],
+                glass_bottom[3],
+            );
+            let _ = vis_ctx.set_source(&glass_grad);
+            vis_ctx.identity_matrix();
+            let _ = vis_ctx.mask_surface(mask, 0.0, 0.0);
+            vis_ctx.restore().ok();
 
-        // Brillo cenital superior interno
-        path_card_shape(
-            &vis_ctx,
-            cap_x + 1.0,
-            cap_y + 1.0,
-            (cap_w - 2.0).max(1.0),
-            (cap_h - 2.0).max(1.0),
-            (cap_r - 1.0).max(1.0),
-            expand_t,
-        );
-        let rim_grad = LinearGradient::new(0.0, cap_y, 0.0, cap_y + 28.0);
-        rim_grad.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, if is_dark { 0.24 } else { 0.55 });
-        rim_grad.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
-        let _ = vis_ctx.set_source(&rim_grad);
-        vis_ctx.set_line_width(1.0);
-        let _ = vis_ctx.stroke();
+            // 2.3. Borde especular Liquid Glass en la cápsula/tarjeta squircle y los 4 botones circulares
+            path_card_shape(&vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t);
+            vis_ctx.set_line_width(1.15);
+            vis_ctx.set_source_rgba(
+                border_rgba[0],
+                border_rgba[1],
+                border_rgba[2],
+                border_rgba[3],
+            );
+            let _ = vis_ctx.stroke();
+
+            // Brillo cenital superior interno
+            path_card_shape(
+                &vis_ctx,
+                cap_x + 1.0,
+                cap_y + 1.0,
+                (cap_w - 2.0).max(1.0),
+                (cap_h - 2.0).max(1.0),
+                (cap_r - 1.0).max(1.0),
+                expand_t,
+            );
+            let rim_grad = LinearGradient::new(0.0, cap_y, 0.0, cap_y + 28.0);
+            rim_grad.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, if is_dark { 0.24 } else { 0.55 });
+            rim_grad.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
+            let _ = vis_ctx.set_source(&rim_grad);
+            vis_ctx.set_line_width(1.0);
+            let _ = vis_ctx.stroke();
+        }
 
         // 2.4. Dibujar los 4 botones circulares y sus iconos vectoriales cuando btn_vis > 0.01
         if btn_vis > 0.01 {
@@ -2306,16 +2369,18 @@ impl CanopyState {
                     let _ = vis_ctx.fill();
                 }
 
-                vis_ctx.new_sub_path();
-                vis_ctx.arc(*cx, *cy, *r, 0.0, TAU);
-                vis_ctx.set_line_width(if is_hovered { 1.5 } else { 1.1 });
-                vis_ctx.set_source_rgba(
-                    border_rgba[0],
-                    border_rgba[1],
-                    border_rgba[2],
-                    border_rgba[3] * btn_vis * if is_hovered { 1.35 } else { 1.0 },
-                );
-                let _ = vis_ctx.stroke();
+                if !gpu_glass {
+                    vis_ctx.new_sub_path();
+                    vis_ctx.arc(*cx, *cy, *r, 0.0, TAU);
+                    vis_ctx.set_line_width(if is_hovered { 1.5 } else { 1.1 });
+                    vis_ctx.set_source_rgba(
+                        border_rgba[0],
+                        border_rgba[1],
+                        border_rgba[2],
+                        border_rgba[3] * btn_vis * if is_hovered { 1.35 } else { 1.0 },
+                    );
+                    let _ = vis_ctx.stroke();
+                }
 
                 draw_mode_button_icon(&vis_ctx, i, *cx, *cy, fg_main, btn_vis);
             }
@@ -2334,7 +2399,7 @@ impl CanopyState {
         drop(vis_ctx);
         vis_surface.flush();
 
-        if let Ok(mask_data) = mask_surface.data() {
+        if let Some(Ok(mask_data)) = mask_surface.as_mut().map(|m| m.data()) {
             self.mask_pixels.clear();
             self.mask_pixels.extend_from_slice(&mask_data);
             self.mask_size = (phys_w, phys_h);
@@ -4749,7 +4814,7 @@ mod tests {
         let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
         canopy.open();
         let (_, mask_opt, (mw, mh), _) = canopy
-            .prepare_frame(output_geo, 1.0, true)
+            .prepare_frame(output_geo, 1.0, true, false)
             .expect("frame prepared");
         let mask = mask_opt.expect("initial mask");
         assert_eq!((mw, mh), (CANVAS_LOGICAL_W, CANVAS_LOGICAL_H));
@@ -4767,6 +4832,46 @@ mod tests {
         assert_eq!(mask[idx_center], 255);
         let idx_right_inside = ((55 * mw + 600) * 4 + 3) as usize;
         assert_eq!(mask[idx_right_inside], 255);
+    }
+
+    #[test]
+    fn gpu_glass_leaves_the_body_and_the_shadow_to_the_shader() {
+        let mut canopy = CanopyState::new();
+        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        canopy.open();
+        let (rect, mask, ..) = canopy.prepare_frame(output_geo, 1.0, true, true).unwrap();
+        assert!(mask.is_none());
+        let glass = canopy.glass(rect.loc, 1.0, 1.0, true).unwrap();
+        assert_eq!(glass.shape.card, [GUTTER as f32, GUTTER as f32, CONTENT_W as f32, CAPSULE_H as f32]);
+        let mut alpha = Vec::new();
+        let buffer = canopy.visual_buffer.as_mut().unwrap();
+        let _ = buffer.render().draw(|px| {
+            alpha.extend(px.chunks_exact(4).map(|p| p[3]));
+            Ok::<_, ()>(Vec::new())
+        });
+        // Ni relleno en mitad de la barra ni sombra debajo.
+        assert_eq!(alpha[(55 * CANVAS_LOGICAL_W + 500) as usize], 0);
+        assert_eq!(alpha[(86 * CANVAS_LOGICAL_W + 350) as usize], 0);
+
+        // Sin el shader (o con «Reducir transparencia») vuelve la máscara, aunque nada más cambie.
+        let (_, mask, ..) = canopy.prepare_frame(output_geo, 1.0, true, false).unwrap();
+        assert!(mask.is_some());
+        assert!(canopy.glass(rect.loc, 1.0, 1.0, true).is_none());
+    }
+
+    #[test]
+    fn glass_bridges_hold_the_buttons_and_then_break() {
+        let canopy = CanopyState::new();
+        let at = |hover| canopy.glass_shape_at(hover, 0.0, CAPSULE_H);
+        assert!(at(0.0).buttons.is_none());
+        let (start, middle, end) = (at(0.01), at(0.5), at(1.0));
+        assert!(start.bridge > 23.0 && start.blend < 1.0, "{start:?}");
+        assert!(middle.bridge > 0.0 && middle.blend > 4.0, "{middle:?}");
+        assert!(end.bridge < 0.0 && end.blend == 0.0, "{end:?}");
+        // Desplegada: tarjeta squircle, sin botones.
+        let card = canopy.glass_shape_at(0.0, 1.0, 300.0);
+        assert_eq!((card.exponent, card.radius), (4.2, CARD_RADIUS as f32));
+        assert!(card.buttons.is_none());
     }
 
     #[test]

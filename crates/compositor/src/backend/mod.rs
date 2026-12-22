@@ -210,6 +210,26 @@ pub(super) fn draw_menu_glass(
     });
 }
 
+/// Dibuja el fondo de Canopy: el cristal de la GPU, o el desenfoque con la máscara de Cairo.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_canopy_backdrop(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    blur: &mut crate::blur::GaussianBlur,
+    projection: &[f32; 9],
+    screen: Size<i32, Physical>,
+    rect: Rectangle<i32, Physical>,
+    (mask, mask_size): (Option<&[u8]>, (i32, i32)),
+    alpha: f32,
+    glass: Option<&crate::cc_glass::CanopyGlass>,
+) {
+    let _ = frame.with_context(|gl| match glass {
+        Some(glass) => blur.render_canopy_glass(gl, projection, screen, glass),
+        None => blur.render_blur_masked(
+            gl, projection, screen, rect, mask, mask_size.0, mask_size.1, alpha,
+        ),
+    });
+}
+
 pub fn frame_interval(refresh_millihz: i32) -> Duration {
     if refresh_millihz > 0 {
         Duration::from_nanos(1_000_000_000_000 / refresh_millihz as u64)

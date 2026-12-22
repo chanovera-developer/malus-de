@@ -1677,15 +1677,17 @@ pub fn run_winit() -> Result<()> {
                     }
                 }
                 let canopy_frame = if state.canopy.is_open() {
+                    let gpu_glass = blur_pipeline.as_ref().is_some_and(|b| b.has_control_center_glass());
                     if let Some((spot_rect, mask_opt, mask_sz, spot_alpha)) = state
                         .canopy
-                        .prepare_frame(output_geo, 1.0, is_dark_theme)
+                        .prepare_frame(output_geo, 1.0, is_dark_theme, gpu_glass)
                     {
                         let mask_vec = mask_opt.map(|s| s.to_vec());
+                        let glass = state.canopy.glass(spot_rect.loc, 1.0, spot_alpha, is_dark_theme);
                         state
                             .canopy
                             .create_render_element(renderer, spot_rect.loc.to_f64(), spot_alpha)
-                            .map(|elem| (spot_rect, mask_vec, mask_sz, spot_alpha, elem))
+                            .map(|elem| (spot_rect, mask_vec, mask_sz, spot_alpha, glass, elem))
                     } else {
                         None
                     }
@@ -3349,28 +3351,27 @@ pub fn run_winit() -> Result<()> {
                             }
                         }
 
-                        // 5. Renderizar Canopy nativo del compositor (blur enmascarado por silueta exacta + capa Liquid Glass)
+                        // 5. Renderizar Canopy nativo del compositor (cristal y, encima, su contenido)
                         if let Some((
                             spot_rect,
                             ref mask_vec,
                             (mask_w, mask_h),
                             spot_alpha,
+                            ref glass,
                             ref spot_elem,
                         )) = canopy_frame
                         {
                             if let Some(blur) = blur_pipeline.as_mut() {
-                                let _ = frame.with_context(|gl| {
-                                    blur.render_blur_masked(
-                                        gl,
-                                        &projection,
-                                        size,
-                                        spot_rect,
-                                        mask_vec.as_deref(),
-                                        mask_w,
-                                        mask_h,
-                                        spot_alpha,
-                                    );
-                                });
+                                super::draw_canopy_backdrop(
+                                    &mut frame,
+                                    blur,
+                                    &projection,
+                                    size,
+                                    spot_rect,
+                                    (mask_vec.as_deref(), (mask_w, mask_h)),
+                                    spot_alpha,
+                                    glass.as_ref(),
+                                );
                             }
                             let _ = draw_render_elements(
                                 &mut frame,

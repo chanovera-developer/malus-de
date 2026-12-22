@@ -485,6 +485,65 @@ impl MenuGlass {
     }
 }
 
+/// Forma de Canopy en un instante, en px lógicos desde la esquina de su lienzo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CanopyShape {
+    /// Barra de búsqueda o tarjeta de resultados: `x`, `y`, ancho y alto.
+    pub card: [f32; 4],
+    pub radius: f32,
+    /// Exponente de sus esquinas: `2` como cápsula, `4.2` ya desplegada.
+    pub exponent: f32,
+    /// Radio de las esquinas con que dobla la lente.
+    pub lens_radius: f32,
+    /// Centro y radio de cada botón de modo, si asoman.
+    pub buttons: Option<[[f32; 3]; 4]>,
+    /// Medio alto de los puentes que unen los botones con la barra (negativo: ya rotos).
+    pub bridge: f32,
+    /// Alcance de la fusión entre las piezas.
+    pub blend: f32,
+}
+
+/// Cristal de Canopy, en una salida.
+#[derive(Debug, Clone, Copy)]
+pub struct CanopyGlass {
+    pub shape: CanopyShape,
+    /// Esquina del lienzo, en píxeles físicos de la salida.
+    pub origin: Point<i32, Physical>,
+    pub scale: f32,
+    pub dark: bool,
+    /// Factor de opacidad de Liquid Glass (`1` = macOS; menos, más transparente).
+    pub opacity: f32,
+    pub alpha: f32,
+}
+
+impl CanopyGlass {
+    /// Rectángulo que ocupan todas las piezas: `x`, `y`, ancho y alto, en píxeles físicos.
+    fn bounds(&self) -> [f32; 4] {
+        let [x, y, w, h] = self.shape.card;
+        let (mut x1, mut y1) = (x + w, y + h);
+        for [cx, cy, r] in self.shape.buttons.into_iter().flatten() {
+            x1 = x1.max(cx + r);
+            y1 = y1.max(cy + r);
+        }
+        let s = self.scale;
+        [self.origin.x as f32 + x * s, self.origin.y as f32 + y * s, (x1 - x) * s, (y1 - y) * s]
+    }
+
+    /// Zona de pantalla que lee el esmerilado. El alto va de 128 en 128: así no se recrean las texturas
+    /// en cada fotograma mientras la tarjeta crece.
+    pub fn region(&self, screen: Size<i32, Physical>) -> Rectangle<i32, Physical> {
+        let [x, y, w, h] = self.bounds();
+        let pad = MENU_READ_PAD_PT as f32 * self.scale;
+        let tall = ((h + pad * 2.0) / 128.0).ceil() as i32 * 128;
+        Rectangle::new(
+            Point::from(((x - pad).floor() as i32, (y - pad).floor() as i32)),
+            Size::from(((w + pad * 2.0).ceil() as i32 + 1, tall)),
+        )
+        .intersection(Rectangle::from_size(screen))
+        .unwrap_or_default()
+    }
+}
+
 /// Hacia dónde se acota el fondo de una ventana de cristal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowTone {
@@ -959,6 +1018,58 @@ vec3 body(vec2 p, vec2 half_size, float r) {
     };
 }
 
+/// Material de los menús, que comparte Canopy: color del cristal, filo y sombra.
+macro_rules! menu_look_glsl {
+    () => {
+        r#"
+// Parte del tramo [a, b] de profundidad (pt) que cae dentro de este píxel.
+float band(float d, float half_px, float a, float b) {
+    return max(min(d + half_px, b) - max(d - half_px, a), 0.0) / (2.0 * half_px);
+}
+
+// Integral de la gaussiana, aproximada por una logística.
+float phi(float x) {
+    return 1.0 / (1.0 + exp(-1.702 * x));
+}
+
+// Los dos esmerilados del fondo en un punto: el corto, y su mezcla con el largo.
+void menu_frosted(vec2 px, out vec3 near, out vec3 c) {
+    vec2 t = (px - u_region.xy) / u_region.zw;
+    if (u_top_down < 0.5) {
+        t.y = 1.0 - t.y;
+    }
+    near = texture(u_texture, t).rgb;
+    c = mix(texture(u_wide, t).rgb, near, 0.484);
+}
+
+// Color del cristal sobre ese fondo.
+vec3 menu_color(vec3 near, vec3 c) {
+    float luma = dot(c, LUMA);
+    vec3 light = 1.104 * c - vec3(0.507 * luma) + vec3(0.495);
+    vec3 night = 0.80 * c - vec3(0.42 * luma) + vec3(0.085);
+    vec3 col = mix(light, night, u_dark);
+    // Preferencia de opacidad: por debajo de 1 asoma el fondo; por encima, el tono liso del papel.
+    col = mix(near, col, clamp(u_opacity, 0.0, 1.0));
+    return mix(col, mix(vec3(0.98), vec3(0.14), u_dark), clamp(u_opacity - 1.0, 0.0, 0.9) * 0.8);
+}
+
+// Filo: tres medios puntos de luz, más viva arriba que abajo y casi nula a los lados.
+float menu_rim(vec2 n, float d_pt, float half_px) {
+    vec3 edge = mix(vec3(0.018, 0.008, 0.0), (n.y < 0.0) ? vec3(0.137, 0.071, 0.020) : vec3(0.098, 0.043, 0.010), n.y * n.y);
+    return dot(edge, vec3(band(d_pt, half_px, 0.0, 0.5), band(d_pt, half_px, 0.5, 1.0), band(d_pt, half_px, 1.0, 1.5)));
+}
+
+// Sombra caída (se apaga antes del borde del rectángulo dibujado; `sd`: distancia al cuerpo
+// desplazado) y trazo oscuro de medio punto, marcado a los lados y tenue arriba y abajo.
+float menu_shade(vec2 n, float d_pt, float half_px, float sd, float shadow) {
+    float drop = 0.20 * shadow * phi(-sd / 19.0) * (1.0 - smoothstep(26.0, 40.0, sd));
+    float line = band(-d_pt, half_px, 0.0, 0.5) * mix(0.22, 0.62, n.x * n.x);
+    return 1.0 - (1.0 - drop) * (1.0 - line);
+}
+"#
+    };
+}
+
 /// Menús y globos. `u_texture` es el esmerilado corto y `u_wide` el largo; `u_tip`, el contorno del
 /// pico (px, relativo a la esquina del cuerpo), que solo cuenta si `u_has_tip` es 1.
 const MENU_FRAG_SRC: &str = concat!(
@@ -1035,17 +1146,9 @@ vec3 bubble(vec2 p, vec2 half_size, float r) {
     vec3 s = bubble_up(u_tip_up * p, abs(u_tip_up * half_size), r);
     return vec3(s.x, s.yz * u_tip_up);
 }
-
-// Parte del tramo [a, b] de profundidad (pt) que cae dentro de este píxel.
-float band(float d, float half_px, float a, float b) {
-    return max(min(d + half_px, b) - max(d - half_px, a), 0.0) / (2.0 * half_px);
-}
-
-// Integral de la gaussiana, aproximada por una logística.
-float phi(float x) {
-    return 1.0 / (1.0 + exp(-1.702 * x));
-}
-
+"#,
+    menu_look_glsl!(),
+    r#"
 void main() {
     vec2 half_size = u_tile.zw * 0.5;
     vec2 p = v_px - (u_tile.xy + half_size);
@@ -1057,12 +1160,8 @@ void main() {
     float d_pt = -s.x / u_scale;
     float half_px = 0.5 / u_scale;
 
-    // Sombra caída (se apaga antes del borde del rectángulo dibujado) y trazo oscuro de medio punto,
-    // marcado a los lados y tenue arriba y abajo.
     float sd = body(p - vec2(0.0, 14.0 * u_scale), half_size, r).x / u_scale;
-    float drop = 0.20 * u_shadow * phi(-sd / 19.0) * (1.0 - smoothstep(26.0, 40.0, sd));
-    float line = band(-d_pt, half_px, 0.0, 0.5) * mix(0.22, 0.62, n.x * n.x);
-    float shade = 1.0 - (1.0 - drop) * (1.0 - line);
+    float shade = menu_shade(n, d_pt, half_px, sd, u_shadow);
     if (cover <= 0.0) {
         if (shade <= 0.002) {
             discard;
@@ -1077,25 +1176,137 @@ void main() {
     float cap_len = length(cap);
     vec2 lens_n = (cap_len > 1e-3) ? sign(p) * cap / cap_len : n;
     vec2 px = v_px - lens_n * 26.2 * exp(-max(d_pt, 0.0) / 4.5) * u_scale;
-    vec2 t = (px - u_region.xy) / u_region.zw;
-    if (u_top_down < 0.5) {
-        t.y = 1.0 - t.y;
-    }
-    vec3 near = texture(u_texture, t).rgb;
-    vec3 c = mix(texture(u_wide, t).rgb, near, 0.484);
-    float luma = dot(c, LUMA);
-    vec3 light = 1.104 * c - vec3(0.507 * luma) + vec3(0.495);
-    vec3 night = 0.80 * c - vec3(0.42 * luma) + vec3(0.085);
-    vec3 col = mix(light, night, u_dark);
-    // Preferencia de opacidad: por debajo de 1 asoma el fondo; por encima, el tono liso del papel.
-    col = mix(near, col, clamp(u_opacity, 0.0, 1.0));
-    col = mix(col, mix(vec3(0.98), vec3(0.14), u_dark), clamp(u_opacity - 1.0, 0.0, 0.9) * 0.8);
-
-    // Filo: tres medios puntos de luz, más viva arriba que abajo y casi nula a los lados.
-    vec3 edge = mix(vec3(0.018, 0.008, 0.0), (n.y < 0.0) ? vec3(0.137, 0.071, 0.020) : vec3(0.098, 0.043, 0.010), n.y * n.y);
-    col += vec3(dot(edge, vec3(band(d_pt, half_px, 0.0, 0.5), band(d_pt, half_px, 0.5, 1.0), band(d_pt, half_px, 1.0, 1.5))));
+    vec3 near, c;
+    menu_frosted(px, near, c);
+    vec3 col = menu_color(near, c) + vec3(menu_rim(n, d_pt, half_px));
 
     frag_color = vec4(clamp(col, 0.0, 1.0) * cover, cover + shade * (1.0 - cover));
+}
+"#
+);
+
+/// Canopy: la barra (o la tarjeta de resultados), sus cuatro botones y los puentes que los unen mientras
+/// se separan, como un solo cristal. El material es el de los menús, con algo más de papel porque lleva
+/// mucho texto; la lente del borde es la del Dock (`REFRACT_FRAG_SRC`), que deja ver el fondo doblado y
+/// casi nítido. `u_sharp` es la pantalla capturada entera.
+const CANOPY_FRAG_SRC: &str = concat!(
+    r#"#version 300 es
+precision highp float;
+
+in vec2 v_px;
+out vec4 frag_color;
+
+uniform sampler2D u_texture;
+uniform sampler2D u_wide;
+uniform sampler2D u_sharp;
+uniform vec2 u_screen;
+uniform vec4 u_region;
+uniform float u_top_down;
+uniform float u_scale;
+uniform float u_dark;
+uniform float u_opacity;
+uniform float u_alpha;
+// Centro y medio tamaño de la barra; radio y exponente de sus esquinas, y radio con que dobla la lente.
+uniform vec4 u_card;
+uniform vec3 u_corner;
+// Centro y radio de cada botón; medio alto de los puentes, y alcance de la fusión (0: sin botones).
+uniform vec3 u_button[4];
+uniform vec2 u_bridge;
+uniform float u_buttons;
+
+// Ancho de la lente del borde (px lógicos) y papel que se añade al material de los menús.
+const float LENS_PT = 12.5;
+const float PAPER = 0.25;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+"#,
+    menu_look_glsl!(),
+    r#"
+// Unión de dos piezas, fundida en un tramo `k`.
+float join(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / max(k, 1e-3);
+    return min(a, b) - h * h * k * 0.25;
+}
+
+// Distancia al contorno, negativa dentro.
+float shape(vec2 px, float r, float e) {
+    vec2 q = abs(px - u_card.xy) - u_card.zw + vec2(r);
+    float d = max(q.x, q.y) - r;
+    if (q.x > 0.0 && q.y > 0.0) {
+        float l = pow(pow(q.x, e) + pow(q.y, e), 1.0 / e);
+        d = (l - r) / max(length(pow(q / l, vec2(e - 1.0))), 1e-4);
+    }
+    if (u_buttons < 0.5) {
+        return d;
+    }
+    float from0 = u_card.x + u_card.z - u_button[0].z;
+    float from = from0;
+    for (int i = 0; i < 4; i++) {
+        vec3 b = u_button[i];
+        // Dentro de la barra no se funde: la abombaría.
+        float k = u_bridge.y * clamp((b.x - from0) / b.z, 0.0, 1.0);
+        d = join(d, length(px - b.xy) - b.z, k);
+        vec2 s = abs(px - vec2(0.5 * (from + b.x), b.y)) - vec2(0.5 * abs(b.x - from), u_bridge.x);
+        d = join(d, max(s.x, s.y), k);
+        from = b.x;
+    }
+    return d;
+}
+
+// Fondo casi nítido, para la lente.
+vec3 sharp(vec2 px, float sigma) {
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 32; i++) {
+        float f = float(i) + 0.5;
+        float a = f * 2.39996323;
+        vec2 t = (px + vec2(cos(a), sin(a)) * min(sqrt(-2.0 * log(1.0 - f / 32.0)), 2.6) * sigma) / u_screen;
+        acc += texture(u_sharp, vec2(t.x, (u_top_down < 0.5) ? 1.0 - t.y : t.y)).rgb;
+    }
+    return acc / 32.0;
+}
+
+vec2 normal(vec2 px, float r, float e) {
+    vec2 h = vec2(0.75, 0.0);
+    vec2 g = vec2(
+        shape(px + h.xy, r, e) - shape(px - h.xy, r, e),
+        shape(px + h.yx, r, e) - shape(px - h.yx, r, e)
+    );
+    return g / max(length(g), 1e-4);
+}
+
+void main() {
+    float d = shape(v_px, u_corner.x, u_corner.y);
+    float d_pt = -d / u_scale;
+    float half_px = 0.5 / u_scale;
+    float cover = clamp(0.5 - d, 0.0, 1.0);
+    // Más adentro ni la lente ni el filo se notan.
+    bool rim = abs(d_pt) < 30.0;
+    vec2 n = rim ? normal(v_px, u_corner.x, u_corner.y) : vec2(0.0);
+    float shade = 0.0;
+    if (cover < 1.0) {
+        float sd = shape(v_px - vec2(0.0, 14.0 * u_scale), u_corner.x, u_corner.y) / u_scale;
+        shade = menu_shade(n, d_pt, half_px, sd, 1.0);
+    }
+    if (cover <= 0.0) {
+        if (shade <= 0.002) {
+            discard;
+        }
+        frag_color = vec4(0.0, 0.0, 0.0, shade * u_alpha);
+        return;
+    }
+    vec3 near, c;
+    menu_frosted(v_px, near, c);
+    float bend = clamp(1.0 - max(d_pt, 0.0) / LENS_PT, 0.0, 1.0);
+    if (bend > 0.0) {
+        vec2 px = v_px - normal(v_px, u_corner.z, 2.0) * 1.44 * LENS_PT * bend * bend * u_scale;
+        vec3 seen = sharp(px, 1.8 * u_scale);
+        float w = smoothstep(0.0, 0.8, bend);
+        near = mix(near, seen, w);
+        c = mix(c, seen, w);
+    }
+    vec3 col = menu_color(near, c);
+    col = mix(col, mix(vec3(0.98), vec3(0.14), u_dark), PAPER * (1.0 - 0.7 * bend) * clamp(u_opacity, 0.0, 1.0));
+    col += vec3(menu_rim(n, d_pt, half_px));
+    frag_color = vec4(clamp(col, 0.0, 1.0) * cover, cover + shade * (1.0 - cover)) * u_alpha;
 }
 "#
 );
@@ -1267,6 +1478,7 @@ pub struct ControlCenterGlass {
     window: Program,
     /// Lo mismo para las ventanas de cristal.
     window_targets: [[VeilTargets; 2]; WINDOW_TARGETS],
+    canopy: Program,
     window_next: usize,
 }
 
@@ -1320,12 +1532,12 @@ impl ControlCenterGlass {
     pub fn new(gl: &ffi::Gles2) -> Option<Self> {
         unsafe {
             let sources =
-                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC, MENU_FRAG_SRC, WINDOW_FRAG_SRC];
+                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC, MENU_FRAG_SRC, WINDOW_FRAG_SRC, CANOPY_FRAG_SRC];
             let programs: Vec<Program> = sources
                 .iter()
                 .map_while(|src| Program::new(gl, src))
                 .collect();
-            let [veil, dim, flat, copy, tile, frost, menu, window] = programs[..] else {
+            let [veil, dim, flat, copy, tile, frost, menu, window, canopy] = programs[..] else {
                 for p in programs {
                     gl.DeleteProgram(p.0);
                 }
@@ -1357,6 +1569,7 @@ impl ControlCenterGlass {
                 window,
                 window_targets,
                 window_next: 0,
+                canopy,
             })
         }
     }
@@ -1736,40 +1949,11 @@ impl ControlCenterGlass {
         }
         let top_down = if backdrop.top_down { 1.0 } else { 0.0 };
         let scale = menu.scale.max(0.1);
-        let (w, h) = (
-            (region.size.w / FROST_DOWNSCALE).max(1),
-            (region.size.h / FROST_DOWNSCALE).max(1),
-        );
-        let slot = self
-            .menu_targets
-            .iter()
-            .position(|t| t[0].size == (w, h))
-            .unwrap_or_else(|| {
-                let next = self.menu_next;
-                self.menu_next = (next + 1) % MENU_TARGETS;
-                next
-            });
 
         unsafe {
             let state = GlState::save(gl);
-            if gl.VertexAttribDivisor.is_loaded() {
-                gl.VertexAttribDivisor(0, 0);
-                gl.VertexAttribDivisor(1, 0);
-            }
-            gl.DisableVertexAttribArray(0);
-            gl.DisableVertexAttribArray(1);
-            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
-            gl.Disable(ffi::SCISSOR_TEST);
-            gl.Disable(ffi::CULL_FACE);
-            gl.Disable(ffi::BLEND);
-            gl.ActiveTexture(ffi::TEXTURE0);
-            for t in &mut self.menu_targets[slot] {
-                t.ensure_size(gl, w, h);
-            }
-            let [near, wide] = self.menu_targets[slot];
-
             // 1. Los dos esmerilados del fondo.
-            self.render_frost_pair(gl, screen, backdrop, region, [near, wide], MENU_FROST_PT, scale);
+            let [near, wide] = self.menu_frost(gl, screen, backdrop, region, scale);
             let part = rect_f(region);
 
             // 2. Sombra y cristal, con el pico si lo hay.
@@ -1814,6 +1998,125 @@ impl ControlCenterGlass {
             gl.BindTexture(ffi::TEXTURE_2D, 0);
             gl.ActiveTexture(ffi::TEXTURE1);
             gl.BindTexture(ffi::TEXTURE_2D, prev_tex1 as u32);
+            state.restore(gl);
+        }
+    }
+
+    /// Prepara el estado GL y esmerila `region` para un menú o para Canopy: corto y largo.
+    unsafe fn menu_frost(
+        &mut self,
+        gl: &ffi::Gles2,
+        screen: Size<i32, Physical>,
+        backdrop: Backdrop,
+        region: Rectangle<i32, Physical>,
+        scale: f32,
+    ) -> [VeilTargets; 2] {
+        let (w, h) = (
+            (region.size.w / FROST_DOWNSCALE).max(1),
+            (region.size.h / FROST_DOWNSCALE).max(1),
+        );
+        let slot = self
+            .menu_targets
+            .iter()
+            .position(|t| t[0].size == (w, h))
+            .unwrap_or_else(|| {
+                let next = self.menu_next;
+                self.menu_next = (next + 1) % MENU_TARGETS;
+                next
+            });
+        if gl.VertexAttribDivisor.is_loaded() {
+            gl.VertexAttribDivisor(0, 0);
+            gl.VertexAttribDivisor(1, 0);
+        }
+        gl.DisableVertexAttribArray(0);
+        gl.DisableVertexAttribArray(1);
+        gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+        gl.Disable(ffi::SCISSOR_TEST);
+        gl.Disable(ffi::CULL_FACE);
+        gl.Disable(ffi::BLEND);
+        gl.ActiveTexture(ffi::TEXTURE0);
+        for t in &mut self.menu_targets[slot] {
+            t.ensure_size(gl, w, h);
+        }
+        let pair = self.menu_targets[slot];
+        self.render_frost_pair(gl, screen, backdrop, region, pair, MENU_FROST_PT, scale);
+        pair
+    }
+
+    /// Dibuja la sombra y el cristal de Canopy sobre el framebuffer enlazado.
+    pub fn render_canopy(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen: Size<i32, Physical>,
+        backdrop: Backdrop,
+        glass: &CanopyGlass,
+    ) {
+        let region = glass.region(screen);
+        if region.size.w < 8 || region.size.h < 8 || backdrop.size != (screen.w, screen.h) || glass.alpha <= 0.002 {
+            return;
+        }
+        let scale = glass.scale.max(0.1);
+        let at = |x: f32, y: f32| [glass.origin.x as f32 + x * scale, glass.origin.y as f32 + y * scale];
+        unsafe {
+            let state = GlState::save(gl);
+            let [near, wide] = self.menu_frost(gl, screen, backdrop, region, scale);
+            state.bind_target(gl);
+            gl.Enable(ffi::BLEND);
+            gl.BlendFuncSeparate(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA, ffi::ZERO, ffi::ONE);
+            let p = self.canopy;
+            gl.UseProgram(p.0);
+            let mut prev = [0; 2];
+            for (i, (unit, tex)) in [(ffi::TEXTURE1, wide.textures[0]), (ffi::TEXTURE2, backdrop.tex)]
+                .into_iter()
+                .enumerate()
+            {
+                gl.ActiveTexture(unit);
+                gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut prev[i]);
+                gl.BindTexture(ffi::TEXTURE_2D, tex);
+            }
+            gl.ActiveTexture(ffi::TEXTURE0);
+            gl.BindTexture(ffi::TEXTURE_2D, near.textures[0]);
+            gl.Uniform1i(p.loc(gl, c"u_texture"), 0);
+            gl.Uniform1i(p.loc(gl, c"u_wide"), 1);
+            gl.Uniform1i(p.loc(gl, c"u_sharp"), 2);
+            p.f2(gl, c"u_screen", [screen.w as f32, screen.h as f32]);
+            gl.UniformMatrix3fv(p.loc(gl, c"u_matrix"), 1, ffi::FALSE, projection.as_ptr());
+            let r = glass.bounds();
+            let [reach, below] = MENU_SHADOW_PT.map(|v| (v * scale).ceil());
+            p.f4(
+                gl,
+                c"u_rect",
+                [r[0] - reach, r[1] - reach, r[2] + reach * 2.0, r[3] + reach * 2.0 + below],
+            );
+            p.f1(gl, c"u_ndc", 0.0);
+            p.f1(gl, c"u_top_down", if backdrop.top_down { 1.0 } else { 0.0 });
+            p.f4(gl, c"u_region", rect_f(region));
+            p.f1(gl, c"u_scale", scale);
+            p.f1(gl, c"u_dark", if glass.dark { 1.0 } else { 0.0 });
+            p.f1(gl, c"u_opacity", glass.opacity);
+            p.f1(gl, c"u_alpha", glass.alpha.min(1.0));
+            let s = &glass.shape;
+            let half = [s.card[2] * 0.5, s.card[3] * 0.5];
+            let [cx, cy] = at(s.card[0] + half[0], s.card[1] + half[1]);
+            p.f4(gl, c"u_card", [cx, cy, half[0] * scale, half[1] * scale]);
+            gl.Uniform3f(p.loc(gl, c"u_corner"), s.radius * scale, s.exponent, s.lens_radius * scale);
+            p.f1(gl, c"u_buttons", if s.buttons.is_some() { 1.0 } else { 0.0 });
+            if let Some(buttons) = s.buttons {
+                let px = buttons.map(|[x, y, r]| {
+                    let [x, y] = at(x, y);
+                    [x, y, r * scale]
+                });
+                gl.Uniform3fv(p.loc(gl, c"u_button"), px.len() as i32, px.as_ptr().cast());
+                p.f2(gl, c"u_bridge", [s.bridge * scale, s.blend * scale]);
+            }
+            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            for (unit, tex) in [ffi::TEXTURE1, ffi::TEXTURE2].into_iter().zip(prev) {
+                gl.ActiveTexture(unit);
+                gl.BindTexture(ffi::TEXTURE_2D, tex as u32);
+            }
             state.restore(gl);
         }
     }
@@ -2188,6 +2491,42 @@ mod tests {
         assert_eq!(glass.region(screen), rect(0, 702, 156, 378));
         glass.src = rect(3000, 0, 358, 900);
         assert_eq!(glass.region(screen).size, Size::from((0, 0)));
+    }
+
+    #[test]
+    fn canopy_reads_around_every_piece_and_keeps_its_textures_while_growing() {
+        let screen = Size::from((3840, 2160));
+        let mut glass = CanopyGlass {
+            shape: CanopyShape {
+                card: [28.0, 28.0, 426.0, 54.0],
+                radius: 27.0,
+                exponent: 2.0,
+                lens_radius: 27.0,
+                buttons: Some([486.0, 542.0, 598.0, 654.0].map(|x| [x, 55.0, 24.0])),
+                bridge: -5.0,
+                blend: 0.0,
+            },
+            origin: Point::from((1000, 300)),
+            scale: 2.0,
+            dark: false,
+            opacity: 1.0,
+            alpha: 1.0,
+        };
+        // Hasta el borde del último botón, y el margen del esmerilado.
+        assert_eq!(glass.bounds(), [1056.0, 356.0, 1300.0, 108.0]);
+        let region = glass.region(screen);
+        assert_eq!(region.loc, Point::from((1056 - 96, 356 - 96)));
+        assert!(region.size.w >= 1300 + 192 && region.size.h >= 108 + 192);
+
+        glass.shape.buttons = None;
+        let mut heights: Vec<i32> = (54..=456)
+            .map(|h| {
+                glass.shape.card[3] = h as f32;
+                glass.region(screen).size.h
+            })
+            .collect();
+        heights.dedup();
+        assert!(heights.len() <= 8, "{heights:?}");
     }
 
     #[test]
