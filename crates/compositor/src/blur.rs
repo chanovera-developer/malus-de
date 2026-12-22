@@ -114,7 +114,8 @@ void main() {
 }
 "#;
 
-const BLIT_FRAG_SRC: &str = r#"#version 300 es
+const BLIT_FRAG_SRC: &str = concat!(
+    r#"#version 300 es
 precision highp float;
 
 in vec2 v_tex_coords;
@@ -142,6 +143,23 @@ float rounded_shape_sdf(vec2 p, vec2 b, float r) {
     return pow(pow(d.x, u_corner_exponent) + pow(d.y, u_corner_exponent), 1.0 / u_corner_exponent) - r;
 }
 
+"#,
+    crate::cc_glass::glass_rim_glsl!(),
+    r#"
+// Distancia (negativa dentro) y normal del contorno, con la distancia real también en las esquinas.
+vec3 rounded_shape_edge(vec2 p, vec2 b, float r) {
+    vec2 side = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    vec2 q = abs(p) - b + vec2(r);
+    vec2 c = max(q, vec2(0.0));
+    if (c.x > 0.0 && c.y > 0.0) {
+        float l = pow(pow(c.x, u_corner_exponent) + pow(c.y, u_corner_exponent), 1.0 / u_corner_exponent);
+        vec2 g = pow(c / l, vec2(u_corner_exponent - 1.0));
+        float len = max(length(g), 1e-4);
+        return vec3((l - r) / len, side * g / len);
+    }
+    return vec3(max(q.x, q.y) - r, (q.x > q.y) ? vec2(side.x, 0.0) : vec2(0.0, side.y));
+}
+
 void main() {
     if (u_use_mask == 1) {
         vec2 mask_uv = clamp(v_win_px / max(u_win_size, vec2(1.0)), vec2(0.0), vec2(1.0));
@@ -151,6 +169,23 @@ void main() {
         }
         vec4 col = texture(u_texture, v_tex_coords);
         frag_color = vec4(col.rgb, mask_alpha);
+        return;
+    }
+
+    // Filo fino: luz que se suma al fondo (x: ganancia) y contorno que lo oscurece (y: opacidad).
+    if (u_solid_mode > 2.5) {
+        vec2 half_size = u_win_size * 0.5;
+        float r = min(u_corner_radius, min(half_size.x, half_size.y));
+        vec3 edge = rounded_shape_edge(v_win_px - half_size, half_size, r);
+        float d_pt = -edge.x / u_border_width;
+        float half_px = 0.5 / u_border_width;
+        float cover = clamp(0.5 - edge.x, 0.0, 1.0) * u_opacity;
+        float light = menu_rim(edge.yz, d_pt, half_px) * u_solid_color.x * cover;
+        float shade = band(d_pt, half_px, 0.0, 0.75) * u_solid_color.y * cover;
+        if (light + shade <= 0.001) {
+            discard;
+        }
+        frag_color = vec4(vec3(light), shade);
         return;
     }
 
@@ -240,7 +275,14 @@ void main() {
         frag_color = vec4(col.rgb, u_opacity);
     }
 }
-"#;
+"#
+);
+
+/// Filo de la Terminal: ganancia de la luz de los menús y opacidad del contorno. En oscuro es solo luz;
+/// en claro, un marco luminoso la recortaría del fondo, así que la perfila una sombra translúcida.
+pub fn thin_rim_style(is_dark: bool) -> (f32, f32) {
+    if is_dark { (1.0, 0.0) } else { (0.5, 0.16) }
+}
 
 /// Tarjetas del Centro de Control: radio del desenfoque esmerilado del cuerpo (px lógicos).
 pub const CC_TILE_BODY_BLUR_PT: f32 = 9.0;
@@ -2983,11 +3025,13 @@ impl GaussianBlur {
             exponent,
             scale,
             is_dark,
+            false,
         );
     }
 
     /// Igual que [`Self::render_glass_highlight`], pero solo pinta dentro de `clip`: el reflejo
-    /// sigue el contorno completo de `win_rect` y se recorta (p. ej. a la barra lateral).
+    /// sigue el contorno completo de `win_rect` y se recorta (p. ej. a la barra lateral). Con `thin`
+    /// es el filo fino de la Terminal ([`thin_rim_style`]).
     #[allow(clippy::too_many_arguments)]
     pub fn render_glass_highlight_clipped(
         &mut self,
@@ -3000,6 +3044,7 @@ impl GaussianBlur {
         exponent: f32,
         scale: f64,
         is_dark: bool,
+        thin: bool,
     ) {
         let screen_rect = Rectangle::from_size(screen_size);
         let Some(mut visible_rect) = win_rect.intersection(screen_rect) else {
@@ -3017,7 +3062,10 @@ impl GaussianBlur {
 
         let is_drm = projection[4] > 0.0;
         let reduce_transparency = reduce_transparency_active();
-        let (top_peak, bot_peak, top_sheen, bot_sheen) = if reduce_transparency {
+        let (top_peak, bot_peak, top_sheen, bot_sheen) = if thin {
+            let (light, shade) = thin_rim_style(is_dark);
+            (light, shade, 0.0, 0.0)
+        } else if reduce_transparency {
             if is_dark {
                 (0.14f32, 0.08f32, 0.0f32, 0.0f32)
             } else {
@@ -3048,7 +3096,7 @@ impl GaussianBlur {
             gl.Disable(ffi::CULL_FACE);
             gl.Enable(ffi::BLEND);
             gl.BlendFuncSeparate(
-                ffi::SRC_ALPHA,
+                if thin { ffi::ONE } else { ffi::SRC_ALPHA },
                 ffi::ONE_MINUS_SRC_ALPHA,
                 ffi::ONE,
                 ffi::ONE_MINUS_SRC_ALPHA,
@@ -3064,7 +3112,7 @@ impl GaussianBlur {
             gl.Uniform1i(self.blit_u_texture, 0);
             gl.Uniform1i(self.blit_u_use_mask, 0);
             gl.Uniform1f(self.blit_u_opacity, 1.0);
-            gl.Uniform1f(self.blit_u_solid_mode, 2.0);
+            gl.Uniform1f(self.blit_u_solid_mode, if thin { 3.0 } else { 2.0 });
             gl.Uniform4f(
                 self.blit_u_solid_color,
                 top_peak,

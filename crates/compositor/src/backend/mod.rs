@@ -503,6 +503,12 @@ pub fn window_glass_tone(
     is_translucent.then_some(if dark { WindowTone::Dark } else { WindowTone::Light })
 }
 
+/// La Terminal lleva un filo fino en lugar del bisel blanco común a todas las ventanas y del reflejo
+/// ancho de las demás de cristal.
+pub fn has_thin_rim(tone: Option<crate::cc_glass::WindowTone>) -> bool {
+    tone == Some(crate::cc_glass::WindowTone::Neutral)
+}
+
 /// Ancho (px físicos) de la barra lateral de una ventana de cristal; `0` si no tiene: las opacas y las
 /// que son de cristal enteras.
 pub(super) fn glass_sidebar_width(
@@ -848,6 +854,8 @@ mod tests {
         assert_eq!(super::window_glass_tone(true, false, false), Some(WindowTone::Light));
         assert_eq!(super::window_glass_tone(true, false, true), Some(WindowTone::Dark));
         assert_eq!(super::window_glass_tone(true, true, true), Some(WindowTone::Neutral), "Terminal");
+        assert!(super::has_thin_rim(super::window_glass_tone(true, true, false)), "Terminal");
+        assert!(!super::has_thin_rim(super::window_glass_tone(true, false, true)), "Quick Look");
         assert_eq!(super::window_glass_tone(false, false, false), None, "ventana opaca");
 
         let sidebar = |w: i32, translucent, branches, full| {

@@ -407,8 +407,9 @@ fn capture_window_offscreen(
         corner_radius,
         tone,
     });
-    // El borde exterior se quita al maximizar, igual que en pantalla.
-    let without_border = is_maximized && blur_pipeline.is_some();
+    // El borde exterior se quita al maximizar y en la Terminal, igual que en pantalla.
+    let without_border =
+        (is_maximized || crate::backend::has_thin_rim(tone)) && blur_pipeline.is_some();
 
     let pixels_opt = {
         let mut target = renderer
@@ -483,6 +484,7 @@ fn capture_window_offscreen(
                             4.2,
                             scale,
                             is_dark_theme,
+                            crate::backend::has_thin_rim(tone),
                         );
                     });
                 }

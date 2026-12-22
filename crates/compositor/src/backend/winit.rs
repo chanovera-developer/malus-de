@@ -2147,7 +2147,7 @@ pub fn run_winit() -> Result<()> {
                                     win_phys_r,
                                     *should_round,
                                     *is_firefox,
-                                    *is_maximized,
+                                    *is_maximized || super::has_thin_rim(*window_tone),
                                     *transition_clip,
                                     None,
                                 );
@@ -2176,6 +2176,7 @@ pub fn run_winit() -> Result<()> {
                                                 4.2,
                                                 1.0,
                                                 is_dark_theme,
+                                                super::has_thin_rim(*window_tone),
                                             );
                                         });
                                     }

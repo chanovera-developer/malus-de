@@ -679,7 +679,7 @@ pub fn render_window_elements(
     win_phys_r: Option<i32>,
     should_round: bool,
     is_firefox: bool,
-    is_maximized: bool,
+    without_border: bool,
     transition_clip: Option<Rectangle<i32, Physical>>,
     zoom: Option<(Point<i32, Physical>, f64)>,
 ) {
@@ -772,7 +772,7 @@ pub fn render_window_elements(
     if should_round {
         let clip_radius = if shader.is_some() { win_phys_r } else { None };
         let unified_tree_clip = is_firefox || ssd_elem.is_some();
-        let outer_border_strength = if is_maximized { 0.0 } else { 1.0 };
+        let outer_border_strength = if without_border { 0.0 } else { 1.0 };
 
         for elem in win_elems.iter().rev() {
             let clip_params = clip_radius.and_then(|r| {

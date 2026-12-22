@@ -1044,8 +1044,8 @@ vec3 body(vec2 p, vec2 half_size, float r) {
     };
 }
 
-/// Material de los menús, que comparte Canopy: color del cristal, filo y sombra.
-macro_rules! menu_look_glsl {
+/// Filo de luz del cristal: el de los menús, Canopy y la Terminal.
+macro_rules! glass_rim_glsl {
     () => {
         r#"
 // Parte del tramo [a, b] de profundidad (pt) que cae dentro de este píxel.
@@ -1053,6 +1053,20 @@ float band(float d, float half_px, float a, float b) {
     return max(min(d + half_px, b) - max(d - half_px, a), 0.0) / (2.0 * half_px);
 }
 
+// Filo: tres medios puntos de luz, más viva arriba que abajo y casi nula a los lados.
+float menu_rim(vec2 n, float d_pt, float half_px) {
+    vec3 edge = mix(vec3(0.018, 0.008, 0.0), (n.y < 0.0) ? vec3(0.137, 0.071, 0.020) : vec3(0.098, 0.043, 0.010), n.y * n.y);
+    return dot(edge, vec3(band(d_pt, half_px, 0.0, 0.5), band(d_pt, half_px, 0.5, 1.0), band(d_pt, half_px, 1.0, 1.5)));
+}
+"#
+    };
+}
+pub(crate) use glass_rim_glsl;
+
+/// Material de los menús, que comparte Canopy: color del cristal y sombra.
+macro_rules! menu_look_glsl {
+    () => {
+        r#"
 // Integral de la gaussiana, aproximada por una logística.
 float phi(float x) {
     return 1.0 / (1.0 + exp(-1.702 * x));
@@ -1077,12 +1091,6 @@ vec3 menu_color(vec3 near, vec3 c) {
     // Preferencia de opacidad: por debajo de 1 asoma el fondo; por encima, el tono liso del papel.
     col = mix(near, col, clamp(u_opacity, 0.0, 1.0));
     return mix(col, mix(vec3(0.98), vec3(0.14), u_dark), clamp(u_opacity - 1.0, 0.0, 0.9) * 0.8);
-}
-
-// Filo: tres medios puntos de luz, más viva arriba que abajo y casi nula a los lados.
-float menu_rim(vec2 n, float d_pt, float half_px) {
-    vec3 edge = mix(vec3(0.018, 0.008, 0.0), (n.y < 0.0) ? vec3(0.137, 0.071, 0.020) : vec3(0.098, 0.043, 0.010), n.y * n.y);
-    return dot(edge, vec3(band(d_pt, half_px, 0.0, 0.5), band(d_pt, half_px, 0.5, 1.0), band(d_pt, half_px, 1.0, 1.5)));
 }
 
 // Sombra caída: se apaga antes del borde del rectángulo dibujado (`sd`: distancia al cuerpo desplazado).
@@ -1171,6 +1179,7 @@ vec3 bubble(vec2 p, vec2 half_size, float r) {
     return vec3(s.x, s.yz * u_tip_up);
 }
 "#,
+    glass_rim_glsl!(),
     menu_look_glsl!(),
     r#"
 void main() {
@@ -1243,6 +1252,7 @@ const float LENS_PT = 12.5;
 const float PAPER = 0.25;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 "#,
+    glass_rim_glsl!(),
     menu_look_glsl!(),
     r#"
 // Unión de dos piezas, fundida en un tramo `k`.

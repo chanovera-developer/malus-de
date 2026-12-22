@@ -589,7 +589,7 @@ pub fn capture_closing_window_texture(
                 clip_r_for_surface,
                 should_round_surface,
                 pending.is_firefox,
-                false,
+                pending.is_terminal,
                 None,
                 None,
             );
@@ -638,9 +638,10 @@ pub fn capture_closing_window_texture(
                                     y_inverted: texture.is_y_inverted(),
                                 };
                                 let sub_offset = Point::from((-dst_rect.loc.x, -dst_rect.loc.y));
-                                let border_strength = if unified_clip
-                                    || layer.is_root
-                                    || dst_rect == offscreen_rect
+                                let border_strength = if !pending.is_terminal
+                                    && (unified_clip
+                                        || layer.is_root
+                                        || dst_rect == offscreen_rect)
                                 {
                                     1.0
                                 } else {

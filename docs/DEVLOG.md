@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Terminal: cristal flotante, con el filo según el modo
+
+La Terminal tenía dos bordes claros sumados: el reflejo ancho de las ventanas de cristal y un bisel blanco de unos 2 px, igual por los cuatro lados, que el compositor dibuja en todas las ventanas. En claro se veía como un marco.
+
+### Cambios Clave
+- **Sin bisel ni reflejo ancho ([`has_thin_rim`](../crates/compositor/src/backend/mod.rs)):** solo en la Terminal; las demás ventanas no cambian. Vale también al minimizar, al cerrar y en la miniatura del Dock.
+- **Filo según el modo ([`thin_rim_style`](../crates/compositor/src/blur.rs)):** en oscuro, la misma luz fina que los menús; en claro, un contorno de sombra translúcida (16 %) y la mitad de esa luz.
+- **Un solo filo ([`glass_rim_glsl!`](../crates/compositor/src/cc_glass.rs)):** los menús, Canopy y la Terminal comparten el código y los valores de la luz.
+- **Depende del modo del sistema**, no de la paleta de la Terminal, que el compositor no conoce.
+
+### Verificación
+- Los shaders reales en la GPU, sin pantalla, a escala 1,32, antes y después, en claro y en oscuro: sin errores GL. A escala 2, la luz coincide con la de un menú del mismo tamaño (diferencia máxima de 1/255).
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Menús: el borde vuelve a ser translúcido
 
 El cristal nuevo de los menús traía un trazo negro de medio punto alrededor, medido en macOS: 62 % de opacidad a los lados y 22 % arriba y abajo. Se veía como un marco oscuro.

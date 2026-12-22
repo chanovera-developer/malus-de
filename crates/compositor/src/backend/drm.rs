@@ -6907,7 +6907,7 @@ pub fn run_drm() -> Result<()> {
                                             win_phys_r,
                                             *should_round,
                                             *is_firefox,
-                                            *is_maximized,
+                                            *is_maximized || super::has_thin_rim(*window_tone),
                                             *transition_clip,
                                             zoom_draw,
                                         );
@@ -6939,6 +6939,7 @@ pub fn run_drm() -> Result<()> {
                                                         4.2,
                                                         scale,
                                                         is_dark_theme,
+                                                        super::has_thin_rim(*window_tone),
                                                     );
                                                 });
                                             }
