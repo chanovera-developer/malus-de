@@ -2528,6 +2528,8 @@ mod tests {
                 btn_min_h <= 36 && btn_nat_h <= 36,
                 "La fila de la sidebar creció verticalmente: min={btn_min_h}, nat={btn_nat_h}"
             );
+            // El fondo de la fila elegida llena el botón: centrado, abrazaría solo el texto.
+            assert_eq!(nav_btn.child().map(|c| c.valign()), Some(Align::Fill));
 
             // 4. Smoke checks de widgets squircle compartidos entre Wi-Fi y Bluetooth
             let bt_badge = badge::blue(

@@ -649,21 +649,21 @@ pub fn install_css() {
 /// Fila de barra lateral con icono del color de acento y texto (la de Ajustes).
 pub fn nav_button(icon_name: &str, label: &str) -> Button {
     let btn = Button::builder()
-        .css_classes(["sidebar-btn", "malus-sidebar-row"])
+        .css_classes(["sidebar-btn"])
         .has_frame(false)
         .halign(Align::Fill)
         .valign(Align::Start)
         .hexpand(true)
         .build();
-    // Sin el relleno de CSS (`NAV_ROW_CSS`): el margen de 10 px pasa a la fila, para que el
-    // fondo squircle ocupe todo el botón.
+    // El alto y el relleno (`malus-sidebar-row`) van en la fila y no en el botón, como en Branches,
+    // y la fila lo llena: el fondo squircle mide lo que ella.
     let row = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
-        .margin_start(4 + NAV_ROW_PAD_X)
-        .margin_end(4 + NAV_ROW_PAD_X)
+        .margin_start(4)
+        .margin_end(4)
         .halign(Align::Fill)
-        .valign(Align::Center)
+        .valign(Align::Fill)
         .hexpand(true)
         .build();
     let glyph = Image::builder()
@@ -681,7 +681,7 @@ pub fn nav_button(icon_name: &str, label: &str) -> Button {
         .hexpand(true)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
-    malus_de_common::sidebar_style::register_sidebar_row(&btn);
+    malus_de_common::sidebar_style::register_sidebar_row(&row);
     malus_de_common::sidebar_style::register_sidebar_icon(&glyph);
     row.append(&glyph);
     row.append(&lbl);
@@ -709,21 +709,20 @@ pub fn nav_button(icon_name: &str, label: &str) -> Button {
     btn
 }
 
-/// Relleno horizontal de una fila de la barra lateral (el `padding` que tenía en CSS).
-const NAV_ROW_PAD_X: i32 = 10;
-
 /// Hoja de las filas de [`nav_button`], completa para que no dependa de la de la app ni de la
 /// de [`SidebarWindow`]: sin fondo de CSS en ningún estado (lo dibuja [`paint_nav_row`] en
 /// squircle), texto al 88 % y la elegida en acento y seminegrita, con el icono en acento;
 /// desactivada, al 48 %.
 /// Por encima de las hojas de las apps (Ajustes `USER + 1`) y de los tamaños de la barra
-/// lateral (`USER + 3`), que ponen el tamaño de letra, el alto y su `padding`.
+/// lateral (`USER + 3`), que también dan alto y `padding` al botón: aquí se anulan, porque ya
+/// los lleva la fila.
 pub(crate) const NAV_ROW_CSS: &str = "
 button.sidebar-btn.mui-nav-row,
 button.sidebar-btn.mui-nav-row:hover,
 button.sidebar-btn.mui-nav-row:active,
 button.sidebar-btn.mui-nav-row.sidebar-btn-active,
 button.sidebar-btn.mui-nav-row.sidebar-btn-active:hover {
+    min-height: 0;
     padding: 0;
     margin: 1px 6px;
     border: none;
@@ -763,7 +762,8 @@ fn install_nav_row_css() {
 
 /// Fondo squircle de una fila de la barra lateral: la elegida, en acento al 16 % (22 % con el
 /// ratón encima) con filo de acento al 28 %; las demás, primer plano al 5,5 % con el ratón
-/// encima. Son los valores que tenía en CSS, con radio de botón.
+/// encima. Los mismos colores que las filas de Branches, y el radio squircle de fila elegida, que se
+/// ve como sus 9 px circulares (con 9 de squircle las esquinas salen casi rectas).
 fn paint_nav_row(area: &DrawingArea, btn: &Button, cr: &gtk4::cairo::Context, w: f64, h: f64) {
     use crate::shape;
     use crate::tokens::radius;
@@ -774,16 +774,16 @@ fn paint_nav_row(area: &DrawingArea, btn: &Button, cr: &gtk4::cairo::Context, w:
     let hover = flags.contains(gtk4::StateFlags::PRELIGHT);
     if btn.has_css_class("sidebar-btn-active") {
         let accent = crate::paint::theme_accent(area);
-        shape::squircle(cr, 0.0, 0.0, w, h, radius::BUTTON);
+        shape::squircle(cr, 0.0, 0.0, w, h, radius::ROW);
         shape::fill(cr, accent.with_alpha(if hover { 0.22 } else { 0.16 }));
-        shape::hairline(cr, 0.0, 0.0, w, h, radius::BUTTON, accent.with_alpha(0.28));
+        shape::hairline(cr, 0.0, 0.0, w, h, radius::ROW, accent.with_alpha(0.28));
     } else if hover {
         let fg = crate::paint::foreground(area);
-        shape::squircle(cr, 0.0, 0.0, w, h, radius::BUTTON);
+        shape::squircle(cr, 0.0, 0.0, w, h, radius::ROW);
         shape::fill(cr, fg.with_alpha(0.055));
     }
     if flags.contains(gtk4::StateFlags::FOCUS_VISIBLE) {
-        shape::focus_ring(cr, 0.0, 0.0, w, h, radius::BUTTON, shape::FOCUS_RING_WIDTH, crate::paint::theme_accent(area));
+        shape::focus_ring(cr, 0.0, 0.0, w, h, radius::ROW, shape::FOCUS_RING_WIDTH, crate::paint::theme_accent(area));
     }
 }
 

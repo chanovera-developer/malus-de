@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Barra lateral: la fila elegida vuelve a verse como en Branches
+
+En Ajustes, Reporte del sistema y Portapapeles el fondo de la fila elegida era una franja estrecha pegada al texto. Venía de `ff29ed52` (2026-12-20), que pasó ese fondo de CSS a squircle.
+
+### Cambios Clave
+- **Causa ([`sidebar_window.rs`](../crates/ui/src/sidebar_window.rs)):** el contenido de `nav_button` iba centrado en vertical y el fondo dibujado se encogía con él: 16 px dentro de un botón de 29. Al quitar el relleno de CSS, el botón también había perdido 3 px.
+- **Alto y relleno:** van ahora en la fila interior, como en Branches, y el fondo la llena.
+- **Esquinas:** radio común de fila elegida (`radius::ROW`, 14). El squircle de 9 se veía casi recto al lado de los 9 px circulares de Branches.
+
+### Verificación
+- Las dos filas, dibujadas juntas con sus hojas de estilo reales: mismo alto en los tres tamaños de barra lateral (26, 32 y 35 px).
+- `gtk_ui_smoke_checks` de Ajustes comprueba que el fondo llena la fila.
+- Pendiente: verlo en las tres ventanas de la sesión real.
+
+---
+
 ## [2026-12-21] — «Editar controles» como en macOS Tahoe
 
 El modo edición del Centro de Control se rehace a partir de una segunda grabación de macOS: huecos, cambio de tamaño y arrastre.
