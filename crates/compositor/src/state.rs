@@ -3615,6 +3615,11 @@ impl MalusState {
             self.minimized_window_workspaces
                 .insert(surf.clone(), self.workspaces.active_index);
             self.space.unmap_elem(&window);
+            // Fuera de `Space`, `sync_window_activation` ya no la alcanza. Si siguiera como activa, al
+            // restaurarla no habría cambio que enviar, y Chromium (VS Code) se da por minimizado
+            // hasta recibir un `configure` que la active.
+            window.set_activated(false);
+            surface.send_pending_configure();
 
             let next_focus = self
                 .space
@@ -15496,5 +15501,164 @@ mod tests {
         let pointer = seat.add_pointer();
 
         assert!(resize_grab_start_data(&pointer).is_none());
+    }
+
+    /// Cliente XDG mínimo que anota si cada `configure` recibido lo activa.
+    #[derive(Default)]
+    struct ConfigureLog {
+        activated: bool,
+        configures: Vec<bool>,
+    }
+
+    mod configure_log_client {
+        use super::ConfigureLog;
+        use wayland_client::globals::GlobalListContents;
+        use wayland_client::protocol::{wl_compositor, wl_registry, wl_surface};
+        use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        delegate_noop!(ConfigureLog: wl_compositor::WlCompositor);
+        delegate_noop!(ConfigureLog: ignore wl_surface::WlSurface);
+        delegate_noop!(ConfigureLog: ignore xdg_wm_base::XdgWmBase);
+
+        impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for ConfigureLog {
+            fn event(
+                _: &mut Self,
+                _: &wl_registry::WlRegistry,
+                _: wl_registry::Event,
+                _: &GlobalListContents,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ConfigureLog {
+            fn event(
+                log: &mut Self,
+                _: &xdg_toplevel::XdgToplevel,
+                event: xdg_toplevel::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_toplevel::Event::Configure { states, .. } = event {
+                    let activated = xdg_toplevel::State::Activated as u32;
+                    log.activated = states
+                        .chunks_exact(4)
+                        .any(|s| u32::from_ne_bytes(s.try_into().unwrap()) == activated);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for ConfigureLog {
+            fn event(
+                log: &mut Self,
+                surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    surface.ack_configure(serial);
+                    log.configures.push(log.activated);
+                }
+            }
+        }
+    }
+
+    /// Chromium se da por minimizado hasta que un `configure` lo activa: sin él, VS Code volvía a la
+    /// pantalla pero no respondía.
+    #[test]
+    fn restoring_a_minimized_window_tells_the_client_it_is_active_again() {
+        use super::{ClientState, Display, MalusState};
+        use std::sync::{atomic::AtomicBool, Arc};
+        use wayland_client::{globals::registry_queue_init, protocol::wl_compositor, Connection};
+        use wayland_protocols::xdg::shell::client::xdg_wm_base;
+
+        let mut display = Display::<MalusState>::new().unwrap();
+        let mut state = MalusState::new(&display);
+        state.seat.add_keyboard(Default::default(), 200, 200).unwrap();
+        let (server, client) = std::os::unix::net::UnixStream::pair().unwrap();
+        display
+            .handle()
+            .insert_client(server, Arc::new(ClientState::default()))
+            .unwrap();
+
+        // El cliente espera en su hilo mientras aquí se atiende al servidor.
+        fn pump<T: Send + 'static>(
+            display: &mut Display<MalusState>,
+            state: &mut MalusState,
+            client: impl FnOnce() -> T + Send + 'static,
+        ) -> T {
+            let done = Arc::new(AtomicBool::new(false));
+            let flag = done.clone();
+            let thread = std::thread::spawn(move || {
+                let out = client();
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                out
+            });
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !done.load(std::sync::atomic::Ordering::SeqCst) && !thread.is_finished() {
+                assert!(std::time::Instant::now() < limit, "el cliente no responde");
+                display.dispatch_clients(state).unwrap();
+                display.flush_clients().unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            thread.join().unwrap()
+        }
+
+        let (mut queue, mut log, keep) = pump(&mut display, &mut state, move || {
+            let conn = Connection::from_socket(client).unwrap();
+            let (globals, mut queue) = registry_queue_init::<ConfigureLog>(&conn).unwrap();
+            let qh = queue.handle();
+            let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 4..=5, ()).unwrap();
+            let wm: xdg_wm_base::XdgWmBase = globals.bind(&qh, 1..=3, ()).unwrap();
+            let surface = compositor.create_surface(&qh, ());
+            let xdg = wm.get_xdg_surface(&surface, &qh, ());
+            let toplevel = xdg.get_toplevel(&qh, ());
+            surface.commit();
+            let mut log = ConfigureLog::default();
+            queue.roundtrip(&mut log).unwrap();
+            queue.roundtrip(&mut log).unwrap();
+            (queue, log, (conn, surface, xdg, toplevel))
+        });
+
+        let toplevel = state.xdg_shell_state.toplevel_surfaces()[0].clone();
+        let surface = toplevel.wl_surface().clone();
+        let focus = |state: &mut MalusState| {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            state.set_keyboard_focus_with_sync(Some(surface.clone()), serial);
+        };
+        focus(&mut state);
+        let (q, mut log2) = pump(&mut display, &mut state, move || {
+            queue.roundtrip(&mut log).unwrap();
+            (queue, log)
+        });
+        queue = q;
+        assert_eq!(log2.configures.last(), Some(&true), "empieza activa");
+        log2.configures.clear();
+
+        state.minimize_toplevel(&toplevel);
+        let (q, mut log) = pump(&mut display, &mut state, move || {
+            queue.roundtrip(&mut log2).unwrap();
+            (queue, log2)
+        });
+        queue = q;
+        assert_eq!(log.configures, [false], "minimizada, deja de estar activa");
+        log.configures.clear();
+
+        // Lo que hacen los backends al terminar la animación de vuelta.
+        let (window, loc) = state.minimized_windows.remove(&surface).unwrap();
+        state.space.map_element(window.clone(), loc, true);
+        state.space.raise_element(&window, true);
+        focus(&mut state);
+        let log = pump(&mut display, &mut state, move || {
+            queue.roundtrip(&mut log).unwrap();
+            log
+        });
+        assert_eq!(log.configures, [true], "restaurada, vuelve a estar activa");
+        drop(keep);
     }
 }

@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Minimizar: VS Code no respondía al restaurarlo
+
+Volvía a la pantalla, pero no aceptaba clics ni teclas hasta pasar por otra ventana.
+
+### Causa y Arreglo
+- **Causa:** al minimizar, la ventana salía de `Space` antes de repartir el estado activo, y nadie le avisaba de que ya no lo era. Al restaurarla no había cambio que enviar. Chromium se da por minimizado hasta que un `configure` lo activa, así que seguía creyéndose oculto. Pasar por otra ventana lo arreglaba porque la desactivaba y la volvía a activar.
+- **Arreglo ([`minimize_toplevel`](../crates/compositor/src/state.rs)):** la ventana recibe la desactivación al minimizarse, y la activación al volver.
+- **Test:** un cliente Wayland real comprueba los `configure` que recibe en cada paso.
+
+---
+
 ## [2026-12-22] — Menús del Dock y del escritorio: el cristal de los menús
 
 Eran los últimos menús del sistema con el desenfoque antiguo. En el Dock, además, el pico del globo no lo tenía: solo llevaba el relleno translúcido.

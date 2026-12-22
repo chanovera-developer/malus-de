@@ -2113,6 +2113,7 @@ dependencies = [
  "serde_json",
  "smithay",
  "tracing",
+ "wayland-client",
  "wayland-protocols",
  "wayland-server",
  "xcursor",
