@@ -576,6 +576,17 @@ pub fn capture_closing_window_texture(
         let has_insets = pending.blur_insets != (0, 0, 0, 0);
         let clip_r_for_surface = if has_insets { None } else { effective_phys_r };
         let should_round_surface = clip_r_for_surface.is_some() && !pending.is_fullscreen;
+        let border = crate::backend::window_border(
+            offscreen_rect,
+            crate::backend::window_glass_tone(
+                pending.is_translucent,
+                pending.is_terminal,
+                malus_de_common::config::is_dark_mode_active(),
+            ),
+            pending.is_branches,
+            pending.is_full_translucent,
+            scale,
+        );
         if !offscreen_win_elems.is_empty() {
             crate::window_corners::render_window_elements(
                 &mut frame,
@@ -589,7 +600,7 @@ pub fn capture_closing_window_texture(
                 clip_r_for_surface,
                 should_round_surface,
                 pending.is_firefox,
-                pending.is_terminal,
+                border,
                 None,
                 None,
             );
@@ -638,14 +649,13 @@ pub fn capture_closing_window_texture(
                                     y_inverted: texture.is_y_inverted(),
                                 };
                                 let sub_offset = Point::from((-dst_rect.loc.x, -dst_rect.loc.y));
-                                let border_strength = if !pending.is_terminal
-                                    && (unified_clip
-                                        || layer.is_root
-                                        || dst_rect == offscreen_rect)
+                                let border = if unified_clip
+                                    || layer.is_root
+                                    || dst_rect == offscreen_rect
                                 {
-                                    1.0
+                                    border
                                 } else {
-                                    0.0
+                                    crate::window_corners::WindowBorder::NONE
                                 };
                                 sh.apply_surface_to_frame(
                                     &mut frame,
@@ -654,7 +664,7 @@ pub fn capture_closing_window_texture(
                                     sub_offset,
                                     offscreen_rect.size,
                                     r,
-                                    border_strength,
+                                    border,
                                     false,
                                 );
                                 true

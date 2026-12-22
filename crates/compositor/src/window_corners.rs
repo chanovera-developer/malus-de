@@ -61,6 +61,7 @@ uniform float u_corner_radius; // Radio squircle superior configurado (ej. 32.0 
 uniform float u_bottom_corner_radius; // Radio squircle inferior configurado (igual a superior salvo bordes asimétricos)
 uniform float u_exponent;      // Exponente superelíptico (4.2 para squircle macOS continuo)
 uniform float u_border_strength;
+uniform float u_border_start;    // Desde qué x de la ventana (px) hay bisel: a su izquierda está la barra lateral de cristal
 uniform float u_preserve_outside;
 
 // Distancia con signo analítica a un squircle superelíptico
@@ -125,7 +126,7 @@ void main() {
             : (1.0 - smoothstep(-0.5, 0.5, dist));
 
         // Fino bisel reflectante continuo estilo macOS (1px en el contorno exterior)
-        float border_mask = smoothstep(-1.2 - edge_aa, -1.2, dist);
+        float border_mask = smoothstep(-1.2 - edge_aa, -1.2, dist) * step(u_border_start, px.x - rect_min.x);
         vec3 highlight_col = vec3(1.0, 1.0, 1.0);
         color.rgb = mix(color.rgb, highlight_col, border_mask * 0.16 * u_border_strength);
 
@@ -369,6 +370,25 @@ pub fn should_clip_subsurface_to_window(
     anchored_to_window && covers_major_body
 }
 
+/// Bisel blanco del contorno de una ventana.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowBorder {
+    pub strength: f32,
+    /// Desde qué x de la ventana se dibuja (px físicos): el cristal de la barra lateral lleva su propio filo.
+    pub start_x: i32,
+}
+
+impl WindowBorder {
+    pub const NONE: Self = Self { strength: 0.0, start_x: 0 };
+    pub const FULL: Self = Self { strength: 1.0, start_x: 0 };
+}
+
+impl From<f32> for WindowBorder {
+    fn from(strength: f32) -> Self {
+        Self { strength, start_x: 0 }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct WindowSquircleShader {
     program: GlesTexProgram,
@@ -384,6 +404,7 @@ impl WindowSquircleShader {
             UniformName::new("u_bottom_corner_radius", UniformType::_1f),
             UniformName::new("u_exponent", UniformType::_1f),
             UniformName::new("u_border_strength", UniformType::_1f),
+            UniformName::new("u_border_start", UniformType::_1f),
             UniformName::new("u_preserve_outside", UniformType::_1f),
         ];
 
@@ -574,7 +595,7 @@ impl WindowSquircleShader {
         offset: Point<i32, Physical>,
         content_size: Size<i32, Physical>,
         radius: i32,
-        border_strength: f32,
+        border: impl Into<WindowBorder>,
         preserve_outside: bool,
     ) {
         self.apply_surface_to_frame_with_exponent(
@@ -585,7 +606,7 @@ impl WindowSquircleShader {
             content_size,
             radius,
             4.2f32,
-            border_strength,
+            border,
             preserve_outside,
         );
     }
@@ -600,7 +621,7 @@ impl WindowSquircleShader {
         content_size: Size<i32, Physical>,
         radius: i32,
         exponent: f32,
-        border_strength: f32,
+        border: impl Into<WindowBorder>,
         preserve_outside: bool,
     ) {
         self.apply_surface_to_frame_with_radii(
@@ -612,7 +633,7 @@ impl WindowSquircleShader {
             radius,
             radius,
             exponent,
-            border_strength,
+            border,
             preserve_outside,
         );
     }
@@ -628,9 +649,10 @@ impl WindowSquircleShader {
         radius_top: i32,
         radius_bottom: i32,
         exponent: f32,
-        border_strength: f32,
+        border: impl Into<WindowBorder>,
         preserve_outside: bool,
     ) {
+        let border = border.into();
         let (actual_offset, actual_size) = if content_size.w > 0 && content_size.h > 0 {
             (offset, content_size)
         } else {
@@ -653,7 +675,8 @@ impl WindowSquircleShader {
             Uniform::new("u_corner_radius", radius_top as f32),
             Uniform::new("u_bottom_corner_radius", radius_bottom as f32),
             Uniform::new("u_exponent", exponent),
-            Uniform::new("u_border_strength", border_strength),
+            Uniform::new("u_border_strength", border.strength),
+            Uniform::new("u_border_start", border.start_x as f32),
             Uniform::new(
                 "u_preserve_outside",
                 if preserve_outside { 1.0f32 } else { 0.0f32 },
@@ -679,7 +702,7 @@ pub fn render_window_elements(
     win_phys_r: Option<i32>,
     should_round: bool,
     is_firefox: bool,
-    without_border: bool,
+    border: WindowBorder,
     transition_clip: Option<Rectangle<i32, Physical>>,
     zoom: Option<(Point<i32, Physical>, f64)>,
 ) {
@@ -733,12 +756,12 @@ pub fn render_window_elements(
     let draw_surface =
         |frame: &mut GlesFrame<'_, '_>,
          elem: &WaylandSurfaceRenderElement<GlesRenderer>,
-         clip_params: Option<(Point<i32, Physical>, Size<i32, Physical>, i32, f32)>| {
+         clip_params: Option<(Point<i32, Physical>, Size<i32, Physical>, i32, WindowBorder)>| {
             if surface_damage.is_empty() {
                 return;
             }
             let elem_geo = elem_geometry(elem);
-            let applied_shader = if let (Some((offset, size, r, border_strength)), Some(sh)) =
+            let applied_shader = if let (Some((offset, size, r, border)), Some(sh)) =
                 (clip_params, shader)
             {
                 let tex_params = SurfaceTexParams::from_wayland_element(elem);
@@ -749,7 +772,7 @@ pub fn render_window_elements(
                     offset,
                     size,
                     r,
-                    border_strength,
+                    border,
                     false,
                 );
                 true
@@ -772,7 +795,6 @@ pub fn render_window_elements(
     if should_round {
         let clip_radius = if shader.is_some() { win_phys_r } else { None };
         let unified_tree_clip = is_firefox || ssd_elem.is_some();
-        let outer_border_strength = if without_border { 0.0 } else { 1.0 };
 
         for elem in win_elems.iter().rev() {
             let clip_params = clip_radius.and_then(|r| {
@@ -782,7 +804,7 @@ pub fn render_window_elements(
                         clip_target_rect.loc.x - elem_geo.loc.x,
                         clip_target_rect.loc.y - elem_geo.loc.y,
                     ));
-                    Some((sub_offset, clip_target_rect.size, r, outer_border_strength))
+                    Some((sub_offset, clip_target_rect.size, r, border))
                 } else {
                     let is_root = elem.id() == root_id;
                     if is_root || should_clip_subsurface_to_window(elem_geo, clip_target_rect) {
@@ -790,12 +812,12 @@ pub fn render_window_elements(
                             clip_target_rect.loc.x - elem_geo.loc.x,
                             clip_target_rect.loc.y - elem_geo.loc.y,
                         ));
-                        let border_strength = if is_root || elem_geo == clip_target_rect {
-                            outer_border_strength
+                        let border = if is_root || elem_geo == clip_target_rect {
+                            border
                         } else {
-                            0.0
+                            WindowBorder::NONE
                         };
-                        Some((sub_offset, clip_target_rect.size, r, border_strength))
+                        Some((sub_offset, clip_target_rect.size, r, border))
                     } else {
                         None
                     }
@@ -817,7 +839,7 @@ pub fn render_window_elements(
                         sub_offset,
                         win_rect.size,
                         r,
-                        outer_border_strength,
+                        border,
                         false,
                     );
                     let _ =

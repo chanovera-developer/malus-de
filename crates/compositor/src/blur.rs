@@ -278,7 +278,7 @@ void main() {
 "#
 );
 
-/// Filo de la Terminal: ganancia de la luz de los menús y opacidad del contorno. En oscuro es solo luz;
+/// Filo de la Terminal y de las barras laterales: ganancia de la luz de los menús y opacidad del contorno. En oscuro es solo luz;
 /// en claro, un marco luminoso la recortaría del fondo, así que la perfila una sombra translúcida.
 pub fn thin_rim_style(is_dark: bool) -> (f32, f32) {
     if is_dark { (1.0, 0.0) } else { (0.5, 0.16) }
@@ -3031,7 +3031,7 @@ impl GaussianBlur {
 
     /// Igual que [`Self::render_glass_highlight`], pero solo pinta dentro de `clip`: el reflejo
     /// sigue el contorno completo de `win_rect` y se recorta (p. ej. a la barra lateral). Con `thin`
-    /// es el filo fino de la Terminal ([`thin_rim_style`]).
+    /// es el filo fino de la Terminal y las barras laterales ([`thin_rim_style`]).
     #[allow(clippy::too_many_arguments)]
     pub fn render_glass_highlight_clipped(
         &mut self,

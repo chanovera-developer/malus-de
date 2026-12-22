@@ -407,9 +407,14 @@ fn capture_window_offscreen(
         corner_radius,
         tone,
     });
-    // El borde exterior se quita al maximizar y en la Terminal, igual que en pantalla.
-    let without_border =
-        (is_maximized || crate::backend::has_thin_rim(tone)) && blur_pipeline.is_some();
+    // El bisel, igual que en pantalla; las capturas sin cristal lo llevan entero.
+    let border = if blur_pipeline.is_none() {
+        crate::window_corners::WindowBorder::FULL
+    } else if is_maximized {
+        crate::window_corners::WindowBorder::NONE
+    } else {
+        crate::backend::window_border(offscreen_rect, tone, flags.is_branches, flags.is_full_translucent, scale)
+    };
 
     let pixels_opt = {
         let mut target = renderer
@@ -459,7 +464,7 @@ fn capture_window_offscreen(
                     win_phys_r,
                     should_round,
                     is_firefox,
-                    without_border,
+                    border,
                     None,
                     None,
                 );
@@ -468,23 +473,24 @@ fn capture_window_offscreen(
                     .filter(|_| has_glass && !is_maximized)
                 {
                     let projection = *frame.projection();
+                    let sidebar = crate::backend::translucent_window_highlight_clip(
+                        offscreen_rect,
+                        flags.is_branches,
+                        flags.is_full_translucent,
+                        scale,
+                    );
                     let _ = frame.with_context(|gl| {
                         blur.render_glass_highlight_clipped(
                             gl,
                             &projection,
                             final_rect.size,
                             offscreen_rect,
-                            crate::backend::translucent_window_highlight_clip(
-                                offscreen_rect,
-                                flags.is_branches,
-                                flags.is_full_translucent,
-                                scale,
-                            ),
+                            sidebar,
                             corner_radius,
                             4.2,
                             scale,
                             is_dark_theme,
-                            crate::backend::has_thin_rim(tone),
+                            crate::backend::has_thin_rim(tone, sidebar.is_some()),
                         );
                     });
                 }

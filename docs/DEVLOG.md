@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Barras laterales: el mismo filo que la Terminal
+
+Las barras laterales de cristal también sumaban el reflejo ancho y el bisel blanco de las ventanas.
+
+### Cambios Clave
+- **Filo según el modo:** el de la Terminal ([`thin_rim_style`](../crates/compositor/src/blur.rs)), en Branches y su selector de archivos, Ajustes, Portapapeles y Contraseñas. También al minimizar y en la miniatura del Dock.
+- **Bisel por tramos ([`WindowBorder`](../crates/compositor/src/window_corners.rs)):** el bisel blanco empieza donde acaba la barra; el del contenido no cambia. [`window_border`](../crates/compositor/src/backend/mod.rs) lo decide para todas las ventanas.
+- **Sin cambios:** Quick Look y los diálogos de cristal, que no tienen barra, y las ventanas maximizadas.
+
+### Verificación
+- Los shaders reales en la GPU, sin pantalla, antes y después, en claro y en oscuro: sin errores GL, y los píxeles del contenido son idénticos.
+- Prueba nueva: qué ventanas llevan bisel y desde dónde.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Terminal: cristal flotante, con el filo según el modo
 
 La Terminal tenía dos bordes claros sumados: el reflejo ancho de las ventanas de cristal y un bisel blanco de unos 2 px, igual por los cuatro lados, que el compositor dibuja en todas las ventanas. En claro se veía como un marco.

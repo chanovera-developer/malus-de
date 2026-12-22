@@ -6907,7 +6907,11 @@ pub fn run_drm() -> Result<()> {
                                             win_phys_r,
                                             *should_round,
                                             *is_firefox,
-                                            *is_maximized || super::has_thin_rim(*window_tone),
+                                            if *is_maximized {
+                                                crate::window_corners::WindowBorder::NONE
+                                            } else {
+                                                super::window_border(*win_rect, *window_tone, *is_branches, *is_full_translucent, scale)
+                                            },
                                             *transition_clip,
                                             zoom_draw,
                                         );
@@ -6918,6 +6922,12 @@ pub fn run_drm() -> Result<()> {
                                             if let Some(mut blur) =
                                                 blur_pipeline.as_ref().and_then(|b| b.lock().ok())
                                             {
+                                                let sidebar = super::translucent_window_highlight_clip(
+                                                    *win_rect,
+                                                    *is_branches,
+                                                    *is_full_translucent,
+                                                    scale,
+                                                );
                                                 let highlight_r = if *should_round {
                                                     win_phys_r.unwrap_or(0) as f32
                                                 } else {
@@ -6929,17 +6939,12 @@ pub fn run_drm() -> Result<()> {
                                                         &projection,
                                                         out_surface.size,
                                                         *win_rect,
-                                                        super::translucent_window_highlight_clip(
-                                                            *win_rect,
-                                                            *is_branches,
-                                                            *is_full_translucent,
-                                                            scale,
-                                                        ),
+                                                        sidebar,
                                                         highlight_r,
                                                         4.2,
                                                         scale,
                                                         is_dark_theme,
-                                                        super::has_thin_rim(*window_tone),
+                                                        super::has_thin_rim(*window_tone, sidebar.is_some()),
                                                     );
                                                 });
                                             }

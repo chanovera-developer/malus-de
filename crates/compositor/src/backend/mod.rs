@@ -503,10 +503,27 @@ pub fn window_glass_tone(
     is_translucent.then_some(if dark { WindowTone::Dark } else { WindowTone::Light })
 }
 
-/// La Terminal lleva un filo fino en lugar del bisel blanco común a todas las ventanas y del reflejo
-/// ancho de las demás de cristal.
-pub fn has_thin_rim(tone: Option<crate::cc_glass::WindowTone>) -> bool {
-    tone == Some(crate::cc_glass::WindowTone::Neutral)
+/// La Terminal y las barras laterales (`sidebar`) llevan un filo fino; Quick Look y los diálogos de
+/// cristal, el reflejo ancho.
+pub fn has_thin_rim(tone: Option<crate::cc_glass::WindowTone>, sidebar: bool) -> bool {
+    sidebar || tone == Some(crate::cc_glass::WindowTone::Neutral)
+}
+
+/// Bisel blanco de una ventana sin maximizar: no lo hay donde está el filo fino ([`has_thin_rim`]).
+pub fn window_border(
+    win_rect: Rectangle<i32, Physical>,
+    tone: Option<crate::cc_glass::WindowTone>,
+    is_branches: bool,
+    is_full_translucent: bool,
+    scale: f64,
+) -> crate::window_corners::WindowBorder {
+    use crate::window_corners::WindowBorder;
+    let sidebar_w = glass_sidebar_width(win_rect, tone.is_some(), is_branches, is_full_translucent, scale);
+    if has_thin_rim(tone, false) {
+        WindowBorder::NONE
+    } else {
+        WindowBorder { start_x: sidebar_w, ..WindowBorder::FULL }
+    }
 }
 
 /// Ancho (px físicos) de la barra lateral de una ventana de cristal; `0` si no tiene: las opacas y las
@@ -854,8 +871,9 @@ mod tests {
         assert_eq!(super::window_glass_tone(true, false, false), Some(WindowTone::Light));
         assert_eq!(super::window_glass_tone(true, false, true), Some(WindowTone::Dark));
         assert_eq!(super::window_glass_tone(true, true, true), Some(WindowTone::Neutral), "Terminal");
-        assert!(super::has_thin_rim(super::window_glass_tone(true, true, false)), "Terminal");
-        assert!(!super::has_thin_rim(super::window_glass_tone(true, false, true)), "Quick Look");
+        assert!(super::has_thin_rim(Some(WindowTone::Neutral), false), "Terminal");
+        assert!(super::has_thin_rim(Some(WindowTone::Light), true), "barra lateral");
+        assert!(!super::has_thin_rim(Some(WindowTone::Dark), false), "Quick Look");
         assert_eq!(super::window_glass_tone(false, false, false), None, "ventana opaca");
 
         let sidebar = |w: i32, translucent, branches, full| {
@@ -867,6 +885,17 @@ mod tests {
         assert_eq!(sidebar(1500, true, false, true), 0, "Quick Look o la Terminal");
         assert_eq!(sidebar(600, true, false, false), 0, "diálogo compacto");
         assert_eq!(sidebar(1500, false, false, false), 0, "ventana opaca");
+    }
+
+    #[test]
+    fn white_bevel_is_only_drawn_where_there_is_no_thin_rim() {
+        use crate::{cc_glass::WindowTone, window_corners::WindowBorder};
+        let rect = Rectangle::new((100, 50).into(), (1500, 900).into());
+        let border = |tone, full| super::window_border(rect, tone, false, full, 1.5);
+        assert_eq!(border(None, false), WindowBorder::FULL, "ventana opaca");
+        assert_eq!(border(Some(WindowTone::Dark), true), WindowBorder::FULL, "Quick Look");
+        assert_eq!(border(Some(WindowTone::Neutral), true), WindowBorder::NONE, "Terminal");
+        assert_eq!(border(Some(WindowTone::Light), false), WindowBorder { strength: 1.0, start_x: 318 }, "Ajustes");
     }
 
     #[test]
