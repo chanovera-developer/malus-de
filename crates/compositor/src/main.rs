@@ -11,6 +11,7 @@ pub mod genie;
 pub mod grabs;
 pub mod magic_lamp;
 pub mod media_keys;
+pub mod popup_motion;
 pub mod quicklook_zoom;
 pub mod recording;
 pub mod screenshot_ui;

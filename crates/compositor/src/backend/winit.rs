@@ -2961,6 +2961,7 @@ pub fn run_winit() -> Result<()> {
                                         1.0,
                                         is_dark_theme,
                                         1.0,
+                                        1.0,
                                     );
                                 } else if *popup_effects_enabled {
                                     if let Some(blur) = blur_pipeline.as_mut() {
@@ -3162,6 +3163,7 @@ pub fn run_winit() -> Result<()> {
                                         1.0,
                                         is_dark_theme,
                                         1.0,
+                                        1.0,
                                     );
                                 } else if let Some(blur) = blur_pipeline.as_mut() {
                                     let _ = frame.with_context(|gl| {
@@ -3226,6 +3228,7 @@ pub fn run_winit() -> Result<()> {
                                     None,
                                     1.0,
                                     is_dark_theme,
+                                    1.0,
                                     1.0,
                                 );
                             } else {

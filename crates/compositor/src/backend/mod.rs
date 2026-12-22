@@ -149,7 +149,7 @@ pub(super) fn topbar_popup_radius(
 /// Pico de un popover de Malus ya colocado, en px físicos: franja que ocupa sobre el cuerpo, radio
 /// del cuerpo y contorno del pico, si el cliente anunció dónde cae.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct PopupArrowDraw {
+pub(crate) struct PopupArrowDraw {
     pub strip: Rectangle<i32, Physical>,
     pub radius: f32,
     pub outline: Option<crate::state::ArrowOutline>,
@@ -192,6 +192,7 @@ pub(super) fn draw_menu_glass(
     scale: f64,
     dark: bool,
     shadow_alpha: f32,
+    alpha: f32,
 ) {
     let menu = crate::cc_glass::MenuGlass {
         rect,
@@ -201,12 +202,12 @@ pub(super) fn draw_menu_glass(
         dark,
         opacity: malus_de_common::config::current_liquid_glass_scale() as f32,
         shadow: shadow_alpha,
-        alpha: 1.0,
+        alpha,
     };
     let _ = frame.with_context(|gl| {
         let shadowed = blur.is_some_and(|b| b.render_menu_glass(gl, projection, screen, &menu));
         if let Some(shadow) = shadow.filter(|_| !shadowed) {
-            shadow.render_menu_shadow_alpha(gl, projection, rect, radius, scale, shadow_alpha);
+            shadow.render_menu_shadow_alpha(gl, projection, rect, radius, scale, shadow_alpha * alpha);
         }
     });
 }

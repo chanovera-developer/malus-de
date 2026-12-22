@@ -601,6 +601,7 @@ struct DrmOutputSurface {
     >,
     dock_stack_popup_opened_at:
         std::collections::HashMap<smithay::backend::renderer::element::Id, Instant>,
+    popup_motion: crate::popup_motion::PopupMotion,
     last_popup_count: usize,
     last_dock_rect: Option<Rectangle<i32, Physical>>,
     dock_redraw_buffers: usize,
@@ -1194,6 +1195,7 @@ fn create_drm_output_surface_for_connector(
         window_redraw_shadow_blur: std::collections::HashMap::new(),
         popup_effect_ids: std::collections::HashMap::new(),
         dock_stack_popup_opened_at: std::collections::HashMap::new(),
+        popup_motion: Default::default(),
         last_popup_count: 0,
         last_dock_rect: None,
         dock_redraw_buffers: if ENABLE_DAMAGE_TRACKING { 3 } else { 0 },
@@ -3812,6 +3814,7 @@ pub fn run_drm() -> Result<()> {
                     .any(|opened| opened.elapsed() < Duration::from_millis(240));
                 compositor_anim_active
                     || dock_stack_opening
+                    || s.popup_motion.is_animating()
                     || state.active_screen_recording.as_ref().is_some_and(|rec| {
                         rec.matches_output(&out_name) && rec.needs_render_wakeup(Instant::now())
                     })
@@ -3984,6 +3987,7 @@ pub fn run_drm() -> Result<()> {
                         || state.media_keys.should_render_on_output(&out_name)
                         || state.deck_should_render_on_output(&out_name)
                         || state.dock_folder_popup_closing.is_some()
+                        || out_surface.popup_motion.is_animating()
                         || out_surface
                             .dock_stack_popup_opened_at
                             .values()
@@ -5572,6 +5576,24 @@ pub fn run_drm() -> Result<()> {
                     }
                 }
 
+                // Globos y menús de las ventanas que se abren o se cierran en esta pantalla.
+                let popup_now = now;
+                out_surface.popup_motion.track(
+                    popup_now,
+                    scale,
+                    window_render_data.iter().flat_map(|(root, _, popups, ..)| {
+                        popups.iter().filter_map(move |(elems, body, _, arrow)| {
+                            arrow.filter(|a| a.glass).map(|arrow| crate::popup_motion::Popup {
+                                root,
+                                elems,
+                                body: *body,
+                                arrow,
+                            })
+                        })
+                    }),
+                    |root| window_render_data.iter().any(|(id, ..)| id == root),
+                );
+
                 // Verificación y sincronización por monitor (evita que commits de una pantalla redibujen la otra)
                 let current_output_commit_counter =
                     state.output_commit_counter(&out_surface.output.name());
@@ -5671,6 +5693,7 @@ pub fn run_drm() -> Result<()> {
                     || expose_rev_changed
                     || workspace_rev_changed
                     || popup_count_changed
+                    || out_surface.popup_motion.is_animating()
                     || out_surface.dock_redraw_buffers > 0
                     || out_surface.full_damage_buffers > 0;
 
@@ -7815,6 +7838,34 @@ pub fn run_drm() -> Result<()> {
                                 // 3. Renderizar menús contextuales y popups de ventanas en orden back-to-front
                                 // (cada popup dibuja su propia sombra justo antes de su blur y cuerpo para que
                                 // los submenús proyecten sombra sobre su menú padre y queden claramente por delante).
+                                let draw_moving_popup =
+                                    |frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+                                     popup: &crate::popup_motion::Drawn<'_>| {
+                                        if popup.is_hidden() {
+                                            return;
+                                        }
+                                        let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                        super::draw_menu_glass(
+                                            frame,
+                                            blur.as_deref_mut(),
+                                            shadow_pipeline.as_deref(),
+                                            &projection,
+                                            out_surface.size,
+                                            popup.body(),
+                                            popup.radius(),
+                                            popup.outline(),
+                                            scale,
+                                            is_dark_theme,
+                                            1.0,
+                                            popup.alpha(),
+                                        );
+                                        popup.draw_content(frame);
+                                    };
+                                if app_switcher_deck_frame.is_none() {
+                                    for popup in out_surface.popup_motion.closing(popup_now) {
+                                        draw_moving_popup(&mut frame, &popup);
+                                    }
+                                }
                                 for (idx, (_, _, popups, ..)) in
                                     window_render_data.iter().enumerate()
                                 {
@@ -7829,6 +7880,12 @@ pub fn run_drm() -> Result<()> {
                                             d.overlaps(*popup_rect)
                                                 || arrow_strip.is_some_and(|a| d.overlaps(a))
                                         }) {
+                                            continue;
+                                        }
+                                        if let Some(popup) =
+                                            out_surface.popup_motion.opening(popup_elems, popup_now)
+                                        {
+                                            draw_moving_popup(&mut frame, &popup);
                                             continue;
                                         }
                                         let popup_r = match popup_arrow {
@@ -7858,6 +7915,7 @@ pub fn run_drm() -> Result<()> {
                                                 arrow.outline,
                                                 scale,
                                                 is_dark_theme,
+                                                1.0,
                                                 1.0,
                                             );
                                         } else if *popup_effects_enabled {
@@ -8262,6 +8320,7 @@ pub fn run_drm() -> Result<()> {
                                         scale,
                                         is_dark_theme,
                                         shadow_alpha,
+                                        1.0,
                                     );
                                 } else if !is_frameless_fan {
                                     if let Some(mut blur) =
@@ -8383,6 +8442,7 @@ pub fn run_drm() -> Result<()> {
                                         None,
                                         scale,
                                         is_dark_theme,
+                                        1.0,
                                         1.0,
                                     );
                                 } else {
@@ -9221,6 +9281,7 @@ pub fn run_drm() -> Result<()> {
                     out_surface.pending_damage_buffers = out_surface.pending_damage_buffers.max(1);
                 } else if frame_rendered {
                     out_surface.flip_pending = Some(Instant::now());
+                    out_surface.popup_motion.presented(popup_now);
                     out_surface.last_commit_counter = state.surface_commit_counter;
                     out_surface.last_output_commit_counter = current_output_commit_counter;
                     out_surface.last_cursor_draw_point = cursor_draw_point;
