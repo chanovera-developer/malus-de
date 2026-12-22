@@ -6514,13 +6514,13 @@ impl AppNotificationRule {
     }
 }
 
-/// Opacidad de fondo predeterminada de notificaciones y globos OSD de volumen/brillo (independiente del deslizador global).
+/// Opacidad de fondo predeterminada de las notificaciones (independiente del deslizador global).
 pub const DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY: f32 = 0.475;
 
-/// Intensidad óptica predeterminada del lente de refracción Liquid Glass en notificaciones y globos OSD (`0.10..=1.50`).
+/// Intensidad óptica predeterminada del lente de refracción Liquid Glass en notificaciones (`0.10..=1.50`).
 pub const DEFAULT_NOTIFICATIONS_REFRACTION_INTENSITY: f32 = 0.65;
 
-/// Configuración de Notificaciones y globos OSD de Malus DE (`~/.config/malus-de/notifications.toml`).
+/// Configuración de Notificaciones de Malus DE (`~/.config/malus-de/notifications.toml`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct NotificationsConfig {
@@ -6546,7 +6546,7 @@ impl Default for NotificationsConfig {
 }
 
 impl NotificationsConfig {
-    /// Opacidad del color de fondo de notificaciones y globos OSD (`0.0` = totalmente transparente, `0.95` = casi sólido).
+    /// Opacidad del color de fondo de las notificaciones (`0.0` = totalmente transparente, `0.95` = casi sólido).
     pub fn clamped_background_opacity(&self) -> f32 {
         self.background_opacity.clamp(0.0, 0.95)
     }
@@ -7908,7 +7908,7 @@ mod tests {
         let parsed: NotificationsConfig = toml::from_str(&raw).unwrap();
         assert_eq!(parsed, cfg);
 
-        // Apariencia aislada de notificaciones y globos OSD (opacidad, blur XOR refracción e intensidad)
+        // Apariencia aislada de notificaciones (opacidad, blur XOR refracción e intensidad)
         assert!((parsed.clamped_background_opacity() - DEFAULT_NOTIFICATIONS_BACKGROUND_OPACITY).abs() < 1e-5);
         assert!(!parsed.effective_blur_enabled());
         assert!(parsed.effective_refraction_enabled());

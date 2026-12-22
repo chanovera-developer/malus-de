@@ -365,7 +365,7 @@ pub enum IpcMessage {
     ReloadMenuBarConfig,
     /// Notificación o solicitud de recarga ligera de configuración visual del Centro de Control (control-center.toml)
     ReloadControlCenterConfig,
-    /// Notificación o solicitud de recarga de configuración de Notificaciones y globos OSD (notifications.toml)
+    /// Notificación o solicitud de recarga de configuración de Notificaciones (notifications.toml)
     ReloadNotificationsConfig,
     /// Solicitud de recarga en caliente de la configuración de pantallas y escalado (monitors.toml)
     ReloadDisplaysConfig,

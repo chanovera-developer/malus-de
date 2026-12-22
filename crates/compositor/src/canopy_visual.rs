@@ -2992,7 +2992,7 @@ fn path_rounded_rect(ctx: &Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
 
 /// Traza un rectángulo con esquinas superelípticas (squircle macOS continuo).
 /// Cuando `exponent == 2.0` equivale a arcos circulares; cuando `exponent == 4.2` produce un squircle puro.
-fn path_superellipse_rect(ctx: &Context, x: f64, y: f64, w: f64, h: f64, r: f64, exponent: f64) {
+pub(crate) fn path_superellipse_rect(ctx: &Context, x: f64, y: f64, w: f64, h: f64, r: f64, exponent: f64) {
     let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
     if r <= 0.0 {
         ctx.rectangle(x, y, w.max(0.0), h.max(0.0));

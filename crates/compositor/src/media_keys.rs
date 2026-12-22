@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use cairo::{Context, Format, ImageSurface, Operator};
+use cairo::{Context, Format, ImageSurface};
 use malus_de_common::i18n::t;
 use smithay::{
     backend::{
@@ -17,13 +17,19 @@ use smithay::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 Kind,
             },
-            gles::GlesRenderer,
+            gles::{ffi, GlesFrame, GlesRenderer},
+            utils::draw_render_elements,
         },
     },
     input::keyboard::{keysyms, Keysym, ModifiersState},
     utils::{Logical, Physical, Point, Rectangle, Size},
 };
 use tracing::info;
+
+use crate::{
+    backdrop_luma, blur::GaussianBlur, canopy_visual::path_superellipse_rect,
+    shadow::WindowShadowPipeline,
+};
 
 /// Tiempo total durante el cual el HUD OSD permanece visible tras pulsar una tecla multimedia.
 pub const OSD_VISIBLE_DURATION: Duration = Duration::from_millis(1650);
@@ -37,25 +43,177 @@ pub const REPEAT_INITIAL_DELAY: Duration = Duration::from_millis(280);
 /// Intervalo entre pasos sucesivos al mantener pulsada una tecla de volumen/brillo.
 pub const REPEAT_INTERVAL: Duration = Duration::from_millis(65);
 
-pub const OSD_WIDTH: i32 = 264;
-pub const OSD_HEIGHT: i32 = 56;
-pub const OSD_CORNER_RADIUS: f64 = 28.0;
-/// Cápsula de extremos semicirculares (`n = 2.0`), como las cápsulas del Centro de Control.
-pub const OSD_CORNER_EXPONENT: f64 = 2.0;
+/// El globo es la misma tarjeta 4×1 que «Pantalla» y «Sonido» en el Centro de Control: tamaño,
+/// curva de las esquinas y sitio (margen derecho y separación de la barra superior).
+pub const OSD_WIDTH: i32 = 292;
+pub const OSD_HEIGHT: i32 = 64;
+pub const OSD_CORNER_RADIUS: f64 = 32.0;
+pub const OSD_CORNER_EXPONENT: f64 = 2.8;
+const OSD_MARGIN_RIGHT: i32 = 14;
+const OSD_MARGIN_TOP: i32 = 10;
 pub const NOTIFICATION_CORNER_RADIUS: f64 = 44.0;
 pub const NOTIFICATION_CORNER_EXPONENT: f64 = 4.2;
-pub const OSD_SEGMENTS: usize = 16;
 
-/// Calcula la posición lógica del pill OSD en la esquina superior derecha, justo debajo del Top Bar.
+/// Con un fondo más opaco que esto, en modo claro el texto pasa a negro (como `cc-solid-text`).
+const OSD_DARK_TEXT_ABOVE_OPACITY: f64 = 0.38;
+
+/// Calcula la posición lógica del globo OSD en la esquina superior derecha, justo debajo del Top Bar.
 pub fn compute_osd_logical_rect(
     output_geo: Rectangle<i32, Logical>,
     usable_zone: Rectangle<i32, Logical>,
 ) -> Rectangle<i32, Logical> {
     let local_usable_x = usable_zone.loc.x - output_geo.loc.x;
     let local_usable_y = usable_zone.loc.y - output_geo.loc.y;
-    let x = (local_usable_x + usable_zone.size.w - OSD_WIDTH - 48).max(local_usable_x + 12);
-    let y = local_usable_y.max(malus_de_common::config::TOP_BAR_HEIGHT) + 12;
+    let x = (local_usable_x + usable_zone.size.w - OSD_WIDTH - OSD_MARGIN_RIGHT)
+        .max(local_usable_x + 12);
+    let y = local_usable_y.max(malus_de_common::config::TOP_BAR_HEIGHT) + OSD_MARGIN_TOP;
     Rectangle::new(Point::from((x, y)), Size::from((OSD_WIDTH, OSD_HEIGHT)))
+}
+
+/// Cómo se dibuja el globo, según los ajustes de apariencia del Centro de Control.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OsdLook {
+    pub is_dark: bool,
+    /// Opacidad del color de fondo (`0` = solo cristal).
+    pub bg_opacity: f32,
+    pub blur: bool,
+    pub refraction: bool,
+    /// Fuerza de la lente (`0.65` = macOS).
+    pub refraction_intensity: f32,
+    /// El cristal lo pone el shader del Centro de Control: aquí solo se pinta el contenido.
+    pub glass: bool,
+}
+
+impl OsdLook {
+    /// `glass_ready`: los shaders del Centro de Control están disponibles.
+    pub fn new(
+        cfg: &malus_de_common::config::ControlCenterConfig,
+        is_dark: bool,
+        glass_ready: bool,
+    ) -> Self {
+        let refraction = cfg.effective_refraction_enabled();
+        Self {
+            is_dark,
+            bg_opacity: cfg.clamped_background_opacity(),
+            blur: cfg.effective_blur_enabled(),
+            refraction,
+            refraction_intensity: cfg.clamped_refraction_intensity(),
+            glass: refraction && glass_ready,
+        }
+    }
+}
+
+/// Un globo listo para dibujarse en este fotograma.
+pub struct OsdFrame {
+    rect: Rectangle<i32, Physical>,
+    alpha: f32,
+    look: OsdLook,
+    mask: Vec<u8>,
+    mask_size: (i32, i32),
+    element: MemoryRenderBufferRenderElement<GlesRenderer>,
+}
+
+/// Dibuja el globo sobre lo que ya haya en el framebuffer.
+#[allow(clippy::too_many_arguments)]
+pub fn render_osd_frame(
+    frame: &mut GlesFrame<'_, '_>,
+    projection: &[f32; 9],
+    screen: Size<i32, Physical>,
+    scale: f64,
+    damage: &[Rectangle<i32, Physical>],
+    blur: Option<&mut GaussianBlur>,
+    shadow: Option<&WindowShadowPipeline>,
+    osd: &OsdFrame,
+) {
+    let look = osd.look;
+    if let Some(blur) = blur {
+        if look.glass {
+            let scene = crate::cc_glass::Scene::balloon(
+                osd.rect,
+                (OSD_CORNER_RADIUS * scale) as f32,
+                OSD_CORNER_EXPONENT as f32,
+                osd.alpha,
+                scale,
+                look.refraction_intensity / 0.65,
+            );
+            let _ = frame.with_context(|gl| {
+                blur.capture_background_region(gl, projection, screen, scene.region(screen));
+                blur.render_control_center(gl, projection, screen, &scene);
+            });
+        } else {
+            let _ = frame.with_context(|gl| {
+                if look.refraction {
+                    let pad = (32.0 * scale).round() as i32;
+                    let around = Rectangle::new(
+                        osd.rect.loc - Point::from((pad, pad)),
+                        osd.rect.size + Size::from((pad * 2, pad * 2)),
+                    );
+                    blur.capture_background_region(gl, projection, screen, around);
+                    // Brillo del fondo: ajusta el tinte de legibilidad.
+                    if backdrop_luma::due(backdrop_luma::Glass::Osd) {
+                        if let Some(luma) = blur.sample_luma(gl, projection, screen, osd.rect) {
+                            backdrop_luma::record(backdrop_luma::Glass::Osd, luma);
+                        }
+                    }
+                }
+                if let Some(shadow) = shadow {
+                    render_osd_shadow(shadow, gl, projection, scale, osd);
+                }
+                if look.refraction {
+                    blur.set_refract_frost(
+                        crate::blur::CC_TILE_BODY_BLUR_PT,
+                        crate::blur::CC_TILE_LENS_GAIN,
+                    );
+                    blur.render_refraction_blur_with_exponent_alpha(
+                        gl,
+                        projection,
+                        screen,
+                        osd.rect,
+                        (OSD_CORNER_RADIUS * scale) as f32,
+                        OSD_CORNER_EXPONENT as f32,
+                        scale as f32,
+                        look.refraction_intensity,
+                        true,
+                        osd.alpha,
+                    );
+                    blur.set_refract_frost(0.0, 1.0);
+                } else if look.blur {
+                    blur.render_blur_masked(
+                        gl,
+                        projection,
+                        screen,
+                        osd.rect,
+                        Some(&osd.mask),
+                        osd.mask_size.0,
+                        osd.mask_size.1,
+                        osd.alpha,
+                    );
+                }
+            });
+        }
+    } else if let Some(shadow) = shadow {
+        let _ = frame.with_context(|gl| render_osd_shadow(shadow, gl, projection, scale, osd));
+    }
+    let _ = draw_render_elements(frame, 1.0, std::slice::from_ref(&osd.element), damage);
+}
+
+/// Sombra del globo cuando no lleva el cristal del Centro de Control (que en macOS no la tiene).
+fn render_osd_shadow(
+    shadow: &WindowShadowPipeline,
+    gl: &ffi::Gles2,
+    projection: &[f32; 9],
+    scale: f64,
+    osd: &OsdFrame,
+) {
+    shadow.render_menu_shadow_alpha_with_exponent(
+        gl,
+        projection,
+        osd.rect,
+        (OSD_CORNER_RADIUS * scale) as f32,
+        OSD_CORNER_EXPONENT as f32,
+        scale,
+        osd.alpha,
+    );
 }
 
 /// Acción asociada a una tecla multimedia o de función de hardware.
@@ -294,9 +452,11 @@ struct OsdCacheKey {
     phys_w: i32,
     phys_h: i32,
     scale_milli: i32,
-    glass_milli: i32,
-    refraction_enabled: bool,
+    fill_milli: i32,
+    glass: bool,
+    refraction: bool,
     is_dark: bool,
+    accent: [u8; 3],
     icon: OsdIconKind,
     title: String,
     subtitle: String,
@@ -687,7 +847,7 @@ impl MediaKeysState {
             } else {
                 t("compositor.osd.active")
             },
-            Some(if next_muted { 0.0 } else { 100.0 }),
+            None,
             next_muted,
             now,
         );
@@ -822,19 +982,50 @@ impl MediaKeysState {
         });
     }
 
-    /// Prepara el buffer Cairo y la máscara squircle del HUD OSD para el monitor indicado.
+    /// Prepara el globo para el monitor indicado: posición, opacidad del fundido y contenido.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_frame(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        output_name: &str,
+        output_geo: Rectangle<i32, Logical>,
+        usable_zone: Rectangle<i32, Logical>,
+        scale: f64,
+        look: OsdLook,
+        now: Instant,
+    ) -> Option<OsdFrame> {
+        let (rect, alpha) =
+            self.prepare_content(output_name, output_geo, usable_zone, scale, look, now)?;
+        let element = MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            rect.loc.to_f64(),
+            self.render_buffer.as_ref()?,
+            Some(alpha),
+            None,
+            None,
+            Kind::Unspecified,
+        )
+        .ok()?;
+        Some(OsdFrame {
+            rect,
+            alpha,
+            look,
+            mask: self.mask_buffer.clone(),
+            mask_size: self.mask_size,
+            element,
+        })
+    }
+
+    /// La parte de [`Self::prepare_frame`] que no necesita GPU.
+    pub fn prepare_content(
         &mut self,
         output_name: &str,
         output_geo: Rectangle<i32, Logical>,
         usable_zone: Rectangle<i32, Logical>,
         scale: f64,
-        is_dark: bool,
-        bg_opacity: f32,
-        refraction_enabled: bool,
+        look: OsdLook,
         now: Instant,
-    ) -> Option<(Rectangle<i32, Physical>, Option<&[u8]>, (i32, i32), f32)> {
+    ) -> Option<(Rectangle<i32, Physical>, f32)> {
         let osd = self.active_osd.as_ref()?;
         if osd.output_name != output_name {
             return None;
@@ -855,40 +1046,45 @@ impl MediaKeysState {
         let raw_t = fade_in.min(fade_out);
         let alpha = 1.0 - (1.0 - raw_t).powi(3);
 
-        // Posicionar en la esquina superior derecha debajo del Top Bar (estilo macOS Tahoe)
         let local_rect = compute_osd_logical_rect(output_geo, usable_zone);
         let phys_rect: Rectangle<i32, Physical> = local_rect.to_physical_precise_round(scale);
         let phys_w = phys_rect.size.w.max(2);
         let phys_h = phys_rect.size.h.max(2);
 
-        let effective_opacity = if malus_de_common::config::load_reduce_transparency() {
-            0.96_f32
-        } else {
-            bg_opacity.clamp(0.0, 0.95)
+        let solid = malus_de_common::config::load_reduce_transparency();
+        let paint = OsdPaint {
+            is_dark: look.is_dark,
+            fill_a: if solid { 0.96 } else { look.bg_opacity.clamp(0.0, 0.95) as f64 },
+            glass: look.glass && !solid,
+            refraction: look.refraction,
+            // Tinte de legibilidad según el brillo del fondo (con «Reducir transparencia» el
+            // relleno ya es opaco, y el cristal del Centro de Control lleva el suyo).
+            tint: if solid || look.glass {
+                0.0
+            } else {
+                malus_de_common::config::glass_legibility_tint(
+                    look.is_dark,
+                    backdrop_luma::current(backdrop_luma::Glass::Osd),
+                )
+            },
+            accent: malus_de_common::config::load_accent_color(),
         };
-        // Tinte de legibilidad según el brillo del fondo, como los widgets del Centro de Control
-        // (con «Reducir transparencia» el relleno ya es opaco).
-        let legibility_tint = if malus_de_common::config::load_reduce_transparency() {
-            0.0
-        } else {
-            malus_de_common::config::glass_legibility_tint(
-                is_dark,
-                crate::backdrop_luma::current(crate::backdrop_luma::Glass::Osd),
-            )
-        };
+        let (ar, ag, ab) = paint.accent;
         let key = OsdCacheKey {
             phys_w,
             phys_h,
             scale_milli: (scale * 1000.0).round() as i32,
-            glass_milli: (effective_opacity * 1000.0).round() as i32,
-            refraction_enabled,
-            is_dark,
+            fill_milli: (paint.fill_a * 1000.0).round() as i32,
+            glass: paint.glass,
+            refraction: paint.refraction,
+            is_dark: paint.is_dark,
+            accent: [ar, ag, ab].map(|v| (v * 255.0).round() as u8),
             icon: osd.icon,
             title: osd.title.clone(),
             subtitle: osd.subtitle.clone(),
             level_permille: osd.level_pct.map(|v| (v * 10.0).round() as i32),
             muted_style: osd.muted_style,
-            tint_centi: (legibility_tint * 100.0).round() as i32,
+            tint_centi: (paint.tint * 100.0).round() as i32,
         };
 
         let needs_rebuild = self.cache_key.as_ref() != Some(&key)
@@ -897,200 +1093,35 @@ impl MediaKeysState {
 
         if needs_rebuild {
             let osd_clone = osd.clone();
-            self.rebuild_buffers(
-                phys_w,
-                phys_h,
-                scale,
-                is_dark,
-                effective_opacity as f64,
-                refraction_enabled,
-                legibility_tint,
-                &osd_clone,
-            )?;
+            self.rebuild_buffers(phys_w, phys_h, scale, paint, &osd_clone)?;
             self.cache_key = Some(key);
         }
 
-        Some((
-            phys_rect,
-            Some(self.mask_buffer.as_slice()),
-            self.mask_size,
-            alpha,
-        ))
+        Some((phys_rect, alpha))
     }
 
-    pub fn create_render_element(
-        &self,
-        renderer: &mut GlesRenderer,
-        loc_phys: Point<i32, Physical>,
-        alpha: f32,
-    ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
-        let buf = self.render_buffer.as_ref()?;
-        MemoryRenderBufferRenderElement::from_buffer(
-            renderer,
-            loc_phys.to_f64(),
-            buf,
-            Some(alpha),
-            None,
-            None,
-            Kind::Unspecified,
-        )
-        .ok()
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn rebuild_buffers(
         &mut self,
         phys_w: i32,
         phys_h: i32,
         scale: f64,
-        is_dark: bool,
-        fill_a: f64,
-        refraction_enabled: bool,
-        legibility_tint: f64,
+        paint: OsdPaint,
         osd: &ActiveOsd,
     ) -> Option<()> {
-        let mut surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
+        let data = paint_osd(phys_w, phys_h, scale, paint, osd)?;
+
         let mut mask_surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
-
-        let cw = OSD_WIDTH as f64;
-        let ch = OSD_HEIGHT as f64;
-
-        {
-            let ctx = Context::new(&surface).ok()?;
-            ctx.scale(scale, scale);
-            ctx.set_operator(Operator::Source);
-            ctx.set_source_rgba(0.0, 0.0, 0.0, 0.0);
-            let _ = ctx.paint();
-            ctx.set_operator(Operator::Over);
-
-            // Fondo semitransparente aislado (NotificationsConfig::background_opacity)
-            if fill_a > 0.001 {
-                append_capsule_path(&ctx, 0.0, 0.0, cw, ch);
-                if is_dark {
-                    ctx.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, fill_a);
-                } else {
-                    ctx.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, fill_a);
-                }
-                let _ = ctx.fill();
-            }
-
-            // Tinte oscuro de legibilidad, el mismo de los widgets del Centro de Control.
-            if legibility_tint > 0.001 {
-                append_capsule_path(&ctx, 0.0, 0.0, cw, ch);
-                ctx.set_source_rgba(0.0, 0.0, 0.0, legibility_tint);
-                let _ = ctx.fill();
-            }
-
-            // Filo de cristal en degradado, el mismo que llevan los widgets del Centro de Control
-            draw_crystal_glass_rim(&ctx, cw, ch, is_dark, refraction_enabled);
-
-            // Colores de contenido adaptados al tema claro/oscuro
-            let (fg_r, fg_g, fg_b) = if is_dark {
-                (1.0, 1.0, 1.0)
-            } else {
-                (0.11, 0.12, 0.15)
-            };
-            let (track_r, track_g, track_b, track_a) = if is_dark {
-                (1.0, 1.0, 1.0, 0.22)
-            } else {
-                (0.0, 0.0, 0.0, 0.14)
-            };
-            let active_a = if is_dark { 0.95 } else { 0.88 };
-
-            // Icono vectorial a la izquierda
-            draw_osd_vector_icon(
-                &ctx,
-                osd.icon,
-                36.0,
-                ch * 0.5,
-                fg_r,
-                fg_g,
-                fg_b,
-                osd.muted_style,
-            );
-
-            // Barra horizontal de 16 segmentos estilo macOS (centrada verticalmente con el icono)
-            if let Some(pct) = osd.level_pct {
-                let bar_x = 64.0;
-                let bar_right_pad = 24.0;
-                let bar_w = (cw - bar_x - bar_right_pad).max(32.0);
-                let bar_h = 3.8;
-                let bar_y = (ch - bar_h) * 0.5;
-                let seg_gap = 2.2;
-                let seg_w =
-                    (bar_w - seg_gap * ((OSD_SEGMENTS - 1) as f64)) / (OSD_SEGMENTS as f64);
-                let seg_r = 1.6;
-
-                let active_segments = if osd.muted_style {
-                    0.0
-                } else {
-                    (pct.clamp(0.0, 100.0) / 100.0) * (OSD_SEGMENTS as f64)
-                };
-
-                for i in 0..OSD_SEGMENTS {
-                    let sx = bar_x + (i as f64) * (seg_w + seg_gap);
-                    let seg_fill = (active_segments - (i as f64)).clamp(0.0, 1.0);
-
-                    // Pista inactiva del segmento
-                    append_rounded_rect_path(&ctx, sx, bar_y, seg_w, bar_h, seg_r);
-                    ctx.set_source_rgba(track_r, track_g, track_b, track_a);
-                    let _ = ctx.fill();
-
-                    // Relleno activo (completo o fraccional para pasos finos con Shift/Alt)
-                    if seg_fill >= 0.99 {
-                        append_rounded_rect_path(&ctx, sx, bar_y, seg_w, bar_h, seg_r);
-                        ctx.set_source_rgba(fg_r, fg_g, fg_b, active_a);
-                        let _ = ctx.fill();
-                    } else if seg_fill > 0.04 {
-                        let _ = ctx.save();
-                        ctx.rectangle(sx, bar_y, seg_w * seg_fill, bar_h);
-                        ctx.clip();
-                        append_rounded_rect_path(&ctx, sx, bar_y, seg_w, bar_h, seg_r);
-                        ctx.set_source_rgba(fg_r, fg_g, fg_b, active_a);
-                        let _ = ctx.fill();
-                        let _ = ctx.restore();
-                    }
-                }
-            } else {
-                // OSD sin barra de nivel (MPRIS Play/Pause/Next, Touchpad, etc.): texto centrado verticalmente
-                ctx.select_font_face(
-                    "Inter",
-                    cairo::FontSlant::Normal,
-                    cairo::FontWeight::Bold,
-                );
-                ctx.set_font_size(13.5);
-                ctx.set_source_rgba(fg_r, fg_g, fg_b, if is_dark { 0.94 } else { 0.92 });
-                let label = if !osd.subtitle.is_empty() {
-                    &osd.subtitle
-                } else {
-                    &osd.title
-                };
-                ctx.move_to(64.0, ch * 0.5 + 4.5);
-                let _ = ctx.show_text(label);
-            }
-        }
-
         {
             let mctx = Context::new(&mask_surface).ok()?;
             mctx.scale(scale, scale);
-            mctx.set_operator(Operator::Source);
-            mctx.set_source_rgba(0.0, 0.0, 0.0, 0.0);
-            let _ = mctx.paint();
-            mctx.set_operator(Operator::Over);
-
-            append_capsule_path(&mctx, 0.0, 0.0, cw, ch);
+            append_osd_shape(&mctx, 0.0);
             mctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
             let _ = mctx.fill();
         }
-
-        surface.flush();
         mask_surface.flush();
-
-        let mask_data = mask_surface.data().ok()?;
-        self.mask_buffer = mask_data.to_vec();
+        self.mask_buffer = mask_surface.data().ok()?.to_vec();
         self.mask_size = (phys_w, phys_h);
 
-        let data = surface.data().ok()?;
         if self.render_buffer.is_none() || self.render_buffer_size != (phys_w, phys_h) {
             self.render_buffer = Some(MemoryRenderBuffer::new(
                 Fourcc::Argb8888,
@@ -1114,6 +1145,318 @@ impl MediaKeysState {
         Some(())
     }
 }
+
+/// Todo lo que decide el aspecto del contenido, ya resuelto.
+#[derive(Debug, Clone, Copy)]
+struct OsdPaint {
+    is_dark: bool,
+    fill_a: f64,
+    glass: bool,
+    refraction: bool,
+    tint: f64,
+    accent: (f64, f64, f64),
+}
+
+/// Capa de luz: lo que se pinta aquí se *suma* al cristal en vez de taparlo, que es como macOS
+/// dibuja los tonos secundarios. Sin cristal debajo se pinta como blanco (o negro) translúcido.
+struct LightLayer {
+    ctx: Context,
+    surface: ImageSurface,
+}
+
+impl LightLayer {
+    fn new(w: i32, h: i32, scale: f64) -> Option<Self> {
+        let surface = ImageSurface::create(Format::A8, w, h).ok()?;
+        let ctx = Context::new(&surface).ok()?;
+        ctx.scale(scale, scale);
+        Some(Self { ctx, surface })
+    }
+
+    /// Suma la luz a `pixels` (ARGB32 premultiplicado), por debajo de lo ya pintado. El resultado
+    /// lleva más color que alfa, y al componer con `ONE, ONE_MINUS_SRC_ALPHA` eso es luz añadida.
+    fn add_to(self, pixels: &mut [u8], stride: usize) -> Option<()> {
+        let Self { ctx, mut surface } = self;
+        drop(ctx);
+        surface.flush();
+        let (w, light_stride) = (surface.width() as usize, surface.stride() as usize);
+        let light = surface.data().ok()?;
+        for (row, light_row) in pixels.chunks_exact_mut(stride).zip(light.chunks_exact(light_stride)) {
+            for (px, &l) in row.chunks_exact_mut(4).zip(&light_row[..w]) {
+                if l > 0 {
+                    let add = (l as u32 * (255 - px[3] as u32) + 127) / 255;
+                    for c in &mut px[..3] {
+                        *c = (*c as u32 + add).min(255) as u8;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+/// Pinta el globo (ARGB32 premultiplicado, sin relleno entre filas).
+fn paint_osd(w: i32, h: i32, scale: f64, paint: OsdPaint, osd: &ActiveOsd) -> Option<Vec<u8>> {
+    let mut surface = ImageSurface::create(Format::ARgb32, w, h).ok()?;
+    let ctx = Context::new(&surface).ok()?;
+    ctx.scale(scale, scale);
+
+    if paint.fill_a > 0.001 {
+        append_osd_shape(&ctx, 0.0);
+        if paint.is_dark {
+            ctx.set_source_rgba(30.0 / 255.0, 30.0 / 255.0, 36.0 / 255.0, paint.fill_a);
+        } else {
+            ctx.set_source_rgba(244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0, paint.fill_a);
+        }
+        let _ = ctx.fill();
+    }
+    if !paint.glass {
+        if paint.tint > 0.001 {
+            append_osd_shape(&ctx, 0.0);
+            ctx.set_source_rgba(0.0, 0.0, 0.0, paint.tint);
+            let _ = ctx.fill();
+        }
+        draw_crystal_glass_rim(&ctx, paint.is_dark, paint.refraction);
+    }
+
+    // Texto blanco en los dos temas, salvo sobre un fondo claro casi opaco.
+    let dark_text = !paint.is_dark && paint.fill_a > OSD_DARK_TEXT_ABOVE_OPACITY;
+    let light = LightLayer::new(w, h, scale)?;
+    let ink = Ink {
+        ctx: &ctx,
+        light: paint.glass.then_some(&light.ctx),
+        rgb: if dark_text { (0.0, 0.0, 0.0) } else { (1.0, 1.0, 1.0) },
+        accent: paint.accent,
+    };
+    match osd.level_pct {
+        Some(pct) => draw_level_content(&ink, osd, pct),
+        None => draw_status_content(&ink, osd),
+    }
+
+    drop(ctx);
+    surface.flush();
+    let stride = surface.stride() as usize;
+    let mut data = surface.data().ok()?.to_vec();
+    light.add_to(&mut data, stride)?;
+    Some(data)
+}
+
+/// Con qué se pinta el contenido del globo.
+struct Ink<'a> {
+    ctx: &'a Context,
+    /// Capa de luz aditiva, si hay cristal.
+    light: Option<&'a Context>,
+    rgb: (f64, f64, f64),
+    accent: (f64, f64, f64),
+}
+
+impl Ink<'_> {
+    /// Color principal con la opacidad `a`.
+    fn main(&self, a: f64) -> &Context {
+        let (r, g, b) = self.rgb;
+        self.ctx.set_source_rgba(r, g, b, a);
+        self.ctx
+    }
+
+    /// Tono secundario: `light` de luz sumada al cristal o, sin cristal, opacidad `alpha`.
+    fn dim(&self, light: f64, alpha: f64) -> &Context {
+        match self.light {
+            Some(ctx) => {
+                ctx.set_source_rgba(1.0, 1.0, 1.0, light);
+                ctx
+            }
+            None => self.main(alpha),
+        }
+    }
+
+    fn text(ctx: &Context, text: &str, x: f64, baseline: f64, size: f64, bold: bool) {
+        let weight = if bold { cairo::FontWeight::Bold } else { cairo::FontWeight::Normal };
+        ctx.select_font_face("Inter", cairo::FontSlant::Normal, weight);
+        ctx.set_font_size(size);
+        ctx.move_to(x, baseline);
+        let _ = ctx.show_text(text);
+    }
+}
+
+/// Volumen y brillo: título y barra continua entre dos iconos, igual que «Pantalla» y «Sonido».
+fn draw_level_content(ink: &Ink, osd: &ActiveOsd, pct: f64) {
+    const ROW_Y: f64 = 42.0;
+    const BAR_H: f64 = 4.0;
+    Ink::text(ink.main(0.95), &osd.title, 16.0, 22.9, 12.1, true);
+
+    let (low, high) = level_glyphs(osd.icon);
+    let (low_x, bar_x0, bar_x1, high_x) = match low {
+        LevelGlyph::Speaker | LevelGlyph::SpeakerMuted => (21.0, 34.0, 249.0, 266.0),
+        _ => (23.0, 36.0, 254.0, 268.0),
+    };
+    draw_level_glyph(ink, low, low_x, ROW_Y);
+    draw_level_glyph(ink, high, high_x, ROW_Y);
+
+    let bar_w = bar_x1 - bar_x0;
+    let y = ROW_Y - BAR_H * 0.5;
+    let trough = ink.dim(20.0 / 255.0, 0.13);
+    append_rounded_rect_path(trough, bar_x0, y, bar_w, BAR_H, BAR_H * 0.5);
+    let _ = trough.fill();
+    let level = if osd.muted_style { 0.0 } else { pct.clamp(0.0, 100.0) / 100.0 };
+    if level > 0.001 {
+        // Con niveles muy bajos el relleno se queda en un punto.
+        let w = (bar_w * level).max(BAR_H);
+        let ctx = ink.main(1.0);
+        append_rounded_rect_path(ctx, bar_x0, y, w, BAR_H, BAR_H * 0.5);
+        let _ = ctx.fill();
+    }
+}
+
+/// Los demás avisos (multimedia, micrófono, trackpad, idioma): círculo con icono y dos líneas, igual
+/// que «Wi-Fi» o «Bluetooth». El círculo se pone blanco cuando el aviso es que algo queda activado.
+fn draw_status_content(ink: &Ink, osd: &ActiveOsd) {
+    let (cx, cy) = (32.0, OSD_HEIGHT as f64 * 0.5);
+    let on = matches!(osd.icon, OsdIconKind::MicActive | OsdIconKind::TouchpadOn);
+    let ctx = if on {
+        ink.ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+        ink.ctx
+    } else {
+        ink.main(if ink.rgb.0 > 0.5 { 0.25 } else { 0.12 })
+    };
+    ctx.new_sub_path();
+    ctx.arc(cx, cy, 18.0, 0.0, std::f64::consts::TAU);
+    let _ = ctx.fill();
+    // «Reproducir / pausa» pesa más a la derecha.
+    let icon_x = if osd.icon == OsdIconKind::MediaPlayPause { cx - 2.0 } else { cx };
+    draw_osd_vector_icon(ink.ctx, osd.icon, icon_x, cy, if on { ink.accent } else { ink.rgb });
+
+    let text_x = 56.0;
+    if osd.subtitle.is_empty() {
+        Ink::text(ink.main(0.95), &osd.title, text_x, cy + 4.4, 12.1, true);
+    } else {
+        Ink::text(ink.main(0.86), &osd.title, text_x, 28.4, 12.1, true);
+        Ink::text(ink.dim(148.0 / 255.0, 0.64), &osd.subtitle, text_x, 44.5, 10.9, false);
+    }
+}
+
+/// Iconos a los lados de la barra, con las medidas de los del Centro de Control.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LevelGlyph {
+    SunSmall,
+    SunBig,
+    Speaker,
+    SpeakerMuted,
+    /// Altavoz con tres ondas; se encienden las `n` primeras.
+    SpeakerWaves(u8),
+    KeyboardSmall,
+    KeyboardBig,
+}
+
+fn level_glyphs(icon: OsdIconKind) -> (LevelGlyph, LevelGlyph) {
+    use LevelGlyph::*;
+    match icon {
+        OsdIconKind::VolumeMuted => (SpeakerMuted, SpeakerWaves(0)),
+        OsdIconKind::VolumeLow => (Speaker, SpeakerWaves(1)),
+        OsdIconKind::VolumeMedium => (Speaker, SpeakerWaves(2)),
+        OsdIconKind::VolumeHigh => (Speaker, SpeakerWaves(3)),
+        OsdIconKind::KbdBrightness => (KeyboardSmall, KeyboardBig),
+        _ => (SunSmall, SunBig),
+    }
+}
+
+fn draw_level_glyph(ink: &Ink, glyph: LevelGlyph, x: f64, y: f64) {
+    let at = |ctx: &Context| {
+        let _ = ctx.save();
+        ctx.translate(x, y);
+        ctx.set_line_cap(cairo::LineCap::Round);
+        ctx.set_line_join(cairo::LineJoin::Round);
+    };
+    let stroke_arc = |ctx: &Context, r: f64, spread: f64| {
+        ctx.new_sub_path();
+        ctx.arc(-0.4, 0.0, r, -spread, spread);
+        let _ = ctx.stroke();
+    };
+
+    // Ondas apagadas.
+    const WAVES: [(u8, f64, f64); 3] = [(1, 4.2, 0.72), (2, 7.2, 0.70), (3, 10.2, 0.68)];
+    if let LevelGlyph::SpeakerWaves(level) = glyph {
+        let ctx = ink.dim(0.33, 0.38);
+        at(ctx);
+        ctx.set_line_width(1.35);
+        for (_, r, spread) in WAVES.iter().filter(|(i, ..)| *i > level) {
+            stroke_arc(ctx, *r, *spread);
+        }
+        let _ = ctx.restore();
+    }
+
+    // El resto va en un grupo: así la transparencia no delata los solapes de los trazos.
+    let ctx = ink.ctx;
+    at(ctx);
+    ctx.push_group();
+    ink.main(1.0);
+    match glyph {
+        LevelGlyph::SunSmall => draw_sun(ctx, 3.9, 6.9, 6.91, 1.5),
+        LevelGlyph::SunBig => draw_sun(ctx, 4.3, 6.4, 8.0, 1.4),
+        LevelGlyph::Speaker => draw_speaker(ctx, -4.7),
+        LevelGlyph::SpeakerMuted => {
+            draw_speaker(ctx, -8.2);
+            ctx.set_line_width(1.5);
+            ctx.move_to(4.0, -2.6);
+            ctx.line_to(8.0, 2.6);
+            ctx.move_to(8.0, -2.6);
+            ctx.line_to(4.0, 2.6);
+            let _ = ctx.stroke();
+        }
+        LevelGlyph::SpeakerWaves(level) => {
+            draw_speaker(ctx, -10.3);
+            ctx.set_line_width(1.35);
+            for (_, r, spread) in WAVES.iter().filter(|(i, ..)| *i <= level) {
+                stroke_arc(ctx, *r, *spread);
+            }
+        }
+        LevelGlyph::KeyboardSmall | LevelGlyph::KeyboardBig => {
+            let s = if glyph == LevelGlyph::KeyboardSmall { 0.72 } else { 0.92 };
+            ctx.scale(s, s);
+            draw_osd_vector_icon(ctx, OsdIconKind::KbdBrightness, 0.0, 0.6, ink.rgb);
+        }
+    }
+    if ctx.pop_group_to_source().is_ok() {
+        let _ = ctx.paint_with_alpha(0.95);
+    }
+    let _ = ctx.restore();
+}
+
+fn draw_sun(ctx: &Context, disc: f64, r0: f64, r1: f64, line_width: f64) {
+    ctx.new_sub_path();
+    ctx.arc(0.0, 0.0, disc, 0.0, std::f64::consts::TAU);
+    let _ = ctx.fill();
+    ctx.set_line_width(line_width);
+    for i in 0..8 {
+        let (sin, cos) = (i as f64 * std::f64::consts::TAU / 8.0).sin_cos();
+        ctx.move_to(cos * r0, sin * r0);
+        ctx.line_to(cos * r1, sin * r1);
+        let _ = ctx.stroke();
+    }
+}
+
+fn draw_speaker(ctx: &Context, x: f64) {
+    ctx.new_path();
+    for (px, py) in [(0.6, -2.4), (3.2, -2.4), (8.6, -6.2), (8.6, 6.2), (3.2, 2.4), (0.6, 2.4)] {
+        ctx.line_to(x + px, py);
+    }
+    ctx.close_path();
+    ctx.set_line_width(1.2);
+    let _ = ctx.fill_preserve();
+    let _ = ctx.stroke();
+}
+
+/// Silueta del globo, metida `inset` px hacia dentro.
+fn append_osd_shape(ctx: &Context, inset: f64) {
+    path_superellipse_rect(
+        ctx,
+        inset,
+        inset,
+        OSD_WIDTH as f64 - inset * 2.0,
+        OSD_HEIGHT as f64 - inset * 2.0,
+        OSD_CORNER_RADIUS - inset,
+        OSD_CORNER_EXPONENT,
+    );
+}
+
 
 fn volume_icon_for(vol: f64, muted: bool) -> OsdIconKind {
     if muted || vol < 0.5 {
@@ -1238,70 +1581,26 @@ fn dispatch_mpris_method(method: &str) {
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Icono de los avisos sin barra (y el del teclado, que sirve a los dos lados de la suya).
 fn draw_osd_vector_icon(
     ctx: &Context,
     icon: OsdIconKind,
     cx: f64,
     cy: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    muted_style: bool,
+    (r, g, b): (f64, f64, f64),
 ) {
     let _ = ctx.save();
-    if muted_style {
-        ctx.set_source_rgba(r, g, b, 0.62);
-    } else {
-        ctx.set_source_rgba(r, g, b, 0.98);
-    }
+    ctx.set_source_rgba(r, g, b, 0.98);
     ctx.set_line_cap(cairo::LineCap::Round);
     ctx.set_line_join(cairo::LineJoin::Round);
 
     match icon {
+        // Volumen y brillo llevan siempre barra: ver `draw_level_glyph`.
         OsdIconKind::VolumeHigh
         | OsdIconKind::VolumeMedium
         | OsdIconKind::VolumeLow
-        | OsdIconKind::VolumeMuted => {
-            // Cono de altavoz estilo SF Symbols (speaker.wave.3.fill)
-            ctx.new_sub_path();
-            ctx.move_to(cx - 11.0, cy - 3.8);
-            ctx.line_to(cx - 6.4, cy - 3.8);
-            ctx.line_to(cx - 1.2, cy - 8.6);
-            ctx.line_to(cx - 1.2, cy + 8.6);
-            ctx.line_to(cx - 6.4, cy + 3.8);
-            ctx.line_to(cx - 11.0, cy + 3.8);
-            ctx.close_path();
-            let _ = ctx.fill();
-
-            ctx.set_line_width(2.0);
-            if matches!(
-                icon,
-                OsdIconKind::VolumeLow | OsdIconKind::VolumeMedium | OsdIconKind::VolumeHigh
-            ) {
-                ctx.new_sub_path();
-                ctx.arc(cx - 0.5, cy, 4.6, -0.62, 0.62);
-                let _ = ctx.stroke();
-            }
-            if matches!(icon, OsdIconKind::VolumeMedium | OsdIconKind::VolumeHigh) {
-                ctx.new_sub_path();
-                ctx.arc(cx - 0.5, cy, 8.2, -0.68, 0.68);
-                let _ = ctx.stroke();
-            }
-            if matches!(icon, OsdIconKind::VolumeHigh) {
-                ctx.new_sub_path();
-                ctx.arc(cx - 0.5, cy, 11.8, -0.74, 0.74);
-                let _ = ctx.stroke();
-            }
-            if matches!(icon, OsdIconKind::VolumeMuted) {
-                ctx.set_line_width(2.0);
-                ctx.move_to(cx + 2.5, cy - 4.5);
-                ctx.line_to(cx + 9.5, cy + 4.5);
-                ctx.move_to(cx + 9.5, cy - 4.5);
-                ctx.line_to(cx + 2.5, cy + 4.5);
-                let _ = ctx.stroke();
-            }
-        }
+        | OsdIconKind::VolumeMuted
+        | OsdIconKind::Brightness => {}
         OsdIconKind::MicActive | OsdIconKind::MicMuted => {
             append_rounded_rect_path(ctx, cx - 3.5, cy - 9.0, 7.0, 11.5, 3.5);
             let _ = ctx.fill();
@@ -1320,21 +1619,6 @@ fn draw_osd_vector_icon(
                 ctx.line_to(cx + 8.5, cy + 8.5);
                 let _ = ctx.stroke();
             }
-        }
-        OsdIconKind::Brightness => {
-            // Sol estilo macOS (sun.max.fill)
-            ctx.new_sub_path();
-            ctx.arc(cx, cy, 5.4, 0.0, std::f64::consts::TAU);
-            let _ = ctx.fill();
-            ctx.set_line_width(2.2);
-            for i in 0..8 {
-                let angle = (i as f64) * std::f64::consts::TAU / 8.0;
-                let r0 = 8.4;
-                let r1 = 11.5;
-                ctx.move_to(cx + angle.cos() * r0, cy + angle.sin() * r0);
-                ctx.line_to(cx + angle.cos() * r1, cy + angle.sin() * r1);
-            }
-            let _ = ctx.stroke();
         }
         OsdIconKind::KbdBrightness => {
             // Rayos superiores + base de teclado
@@ -1434,18 +1718,11 @@ fn draw_osd_vector_icon(
     let _ = ctx.restore();
 }
 
-/// Cápsula de extremos semicirculares exactos.
-fn append_capsule_path(ctx: &Context, x: f64, y: f64, w: f64, h: f64) {
-    append_rounded_rect_path(ctx, x, y, w, h, (w * 0.5).min(h * 0.5));
-}
-
 /// Reflejo de cristal curvo de los widgets del Centro de Control (`cc_dnd::draw_crystal_glass_rim`)
-/// en versión cápsula: capas emplumadas que siguen los bordes superior e inferior y se desvanecen
+/// para cuando el cristal no lo pone el compositor: capas emplumadas que siguen los bordes superior e inferior y se desvanecen
 /// en los laterales, más intensas arriba que abajo.
-fn draw_crystal_glass_rim(ctx: &Context, w: f64, h: f64, is_dark: bool, refraction_enabled: bool) {
-    if w <= 4.0 || h <= 4.0 {
-        return;
-    }
+fn draw_crystal_glass_rim(ctx: &Context, is_dark: bool, refraction_enabled: bool) {
+    let (w, h) = (OSD_WIDTH as f64, OSD_HEIGHT as f64);
     let reduce_transparency = malus_de_common::config::load_reduce_transparency();
     let effective_r = (w * 0.5).min(h * 0.5);
     let curve_span = (effective_r * 0.92).max(16.0).min(h * 0.44);
@@ -1453,7 +1730,7 @@ fn draw_crystal_glass_rim(ctx: &Context, w: f64, h: f64, is_dark: bool, refracti
     let bot_stop = (1.0 - top_stop).clamp(0.56, 0.95);
 
     let _ = ctx.save();
-    append_capsule_path(ctx, 0.0, 0.0, w, h);
+    append_osd_shape(ctx, 0.0);
     ctx.clip();
 
     // 1. Velo interior sutil arriba y abajo (con refracción lo aporta el shader GPU)
@@ -1486,12 +1763,7 @@ fn draw_crystal_glass_rim(ctx: &Context, w: f64, h: f64, is_dark: bool, refracti
         &[(1.80, 5.2, 0.22), (1.20, 3.0, 0.34), (0.75, 1.3, 0.52), (0.55, 0.9, 0.78)]
     };
     for &(inset, line_width, mult) in feather_layers {
-        let iw = w - inset * 2.0;
-        let ih = h - inset * 2.0;
-        if iw <= 2.0 || ih <= 2.0 {
-            continue;
-        }
-        append_capsule_path(ctx, inset, inset, iw, ih);
+        append_osd_shape(ctx, inset);
         let grad = cairo::LinearGradient::new(0.0, 0.0, 0.0, h);
         let tp = (top_peak * mult).min(1.0);
         let bp = (bot_peak * mult).min(1.0);
@@ -1525,17 +1797,79 @@ mod tests {
     use super::*;
 
     #[test]
-    fn osd_pill_is_top_right_below_menubar_with_stadium_capsule_shape() {
+    fn osd_sits_where_the_control_center_tiles_do() {
         let output_geo = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1080)));
         let top = malus_de_common::config::TOP_BAR_HEIGHT;
         let usable_zone = Rectangle::new(Point::from((0, top)), Size::from((1920, 1080 - top)));
         let rect = compute_osd_logical_rect(output_geo, usable_zone);
 
-        assert_eq!(rect.size, Size::from((264, 56)));
-        assert!((OSD_CORNER_RADIUS - (OSD_HEIGHT as f64 * 0.5)).abs() < 1e-6);
-        assert_eq!(OSD_SEGMENTS, 16);
-        // Esquina superior derecha debajo del Top Bar (x = 1920 - 264 - 48 = 1608, y = 24 + 12 = 36)
-        assert_eq!(rect.loc, Point::from((1608, top + 12)));
+        assert_eq!(rect.size, Size::from((292, 64)));
+        // 14 pt al borde derecho (1920 - 292 - 14 = 1614) y 10 pt bajo la barra superior.
+        assert_eq!(rect.loc, Point::from((1614, top + 10)));
+    }
+
+    fn osd(icon: OsdIconKind, level_pct: Option<f64>) -> ActiveOsd {
+        let now = Instant::now();
+        ActiveOsd {
+            output_name: "DP-1".into(),
+            icon,
+            title: "Volumen".into(),
+            subtitle: "Estado".into(),
+            level_pct,
+            muted_style: false,
+            first_shown_at: now,
+            updated_at: now,
+        }
+    }
+
+    const GLASS: OsdPaint = OsdPaint {
+        is_dark: false,
+        fill_a: 0.0,
+        glass: true,
+        refraction: true,
+        tint: 0.0,
+        accent: (0.0, 0.5, 1.0),
+    };
+
+    /// Píxel `[b, g, r, a]` del globo a escala 1.
+    fn pixel(paint: OsdPaint, osd: &ActiveOsd, x: usize, y: usize) -> [u8; 4] {
+        let data = paint_osd(OSD_WIDTH, OSD_HEIGHT, 1.0, paint, osd).unwrap();
+        let i = (y * OSD_WIDTH as usize + x) * 4;
+        data[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn level_bar_is_continuous_and_its_trough_adds_light_to_the_glass() {
+        let half = osd(OsdIconKind::Brightness, Some(50.0));
+        // Relleno blanco opaco a la izquierda; a la derecha, luz sin alfa.
+        assert_eq!(pixel(GLASS, &half, 100, 42), [255; 4]);
+        assert_eq!(pixel(GLASS, &half, 200, 42), [20, 20, 20, 0]);
+        // Sin segmentos: todo el tramo relleno es igual.
+        assert!((40..140).all(|x| pixel(GLASS, &half, x, 42) == [255; 4]));
+        // El hueco del cristal queda sin pintar.
+        assert_eq!(pixel(GLASS, &half, 146, 56), [0; 4]);
+
+        let muted = ActiveOsd { muted_style: true, ..osd(OsdIconKind::VolumeMuted, Some(60.0)) };
+        assert_eq!(pixel(GLASS, &muted, 100, 42), [20, 20, 20, 0]);
+    }
+
+    #[test]
+    fn without_glass_every_pixel_is_valid_premultiplied_alpha() {
+        for is_dark in [true, false] {
+            let paint = OsdPaint { is_dark, glass: false, fill_a: 0.3, tint: 0.1, ..GLASS };
+            for osd in [osd(OsdIconKind::VolumeLow, Some(20.0)), osd(OsdIconKind::Language, None)] {
+                let data = paint_osd(OSD_WIDTH, OSD_HEIGHT, 1.0, paint, &osd).unwrap();
+                assert!(data.chunks_exact(4).all(|p| p[..3].iter().all(|c| *c <= p[3])));
+            }
+        }
+    }
+
+    #[test]
+    fn speaker_waves_follow_the_volume() {
+        for (volume, muted, waves) in [(80.0, false, 3), (50.0, false, 2), (10.0, false, 1), (50.0, true, 0)] {
+            let (_, high) = level_glyphs(volume_icon_for(volume, muted));
+            assert_eq!(high, LevelGlyph::SpeakerWaves(waves));
+        }
     }
 
     #[test]

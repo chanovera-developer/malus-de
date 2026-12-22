@@ -4921,33 +4921,25 @@ pub fn run_drm() -> Result<()> {
                     .snap_layouts
                     .hovered_preview_rect(&out_surface.output.name())
                     .filter(|preview| output_geo.overlaps(*preview));
-                let media_osd_frame = if state
-                    .media_keys
-                    .should_render_on_output(&out_surface.output.name())
-                {
-                    let usable_zone =
-                        state.usable_zone_from_layer_map(&out_surface.output, &layer_map);
-                    if let Some((osd_rect, mask_opt, mask_sz, osd_alpha)) = state
-                        .media_keys
-                        .prepare_frame(
-                            &out_surface.output.name(),
-                            output_geo,
-                            usable_zone,
-                            scale,
+                let media_osd_frame = if state.media_keys.should_render_on_output(&out_surface.output.name()) {
+                    let usable_zone = state.usable_zone_from_layer_map(&out_surface.output, &layer_map);
+                    let glass_ready = blur_pipeline
+                        .as_ref()
+                        .and_then(|b| b.lock().ok())
+                        .is_some_and(|b| b.has_control_center_glass());
+                    state.media_keys.prepare_frame(
+                        &mut renderer,
+                        &out_surface.output.name(),
+                        output_geo,
+                        usable_zone,
+                        scale,
+                        crate::media_keys::OsdLook::new(
+                            &state.control_center_cfg,
                             is_dark_theme,
-                            state.notifications_cfg.clamped_background_opacity(),
-                            state.notifications_cfg.effective_refraction_enabled(),
-                            now,
-                        )
-                    {
-                        let mask_vec = mask_opt.map(|s| s.to_vec());
-                        state
-                            .media_keys
-                            .create_render_element(&mut renderer, osd_rect.loc, osd_alpha)
-                            .map(|elem| (osd_rect, mask_vec, mask_sz, osd_alpha, elem))
-                    } else {
-                        None
-                    }
+                            glass_ready,
+                        ),
+                        now,
+                    )
                 } else {
                     None
                 };
@@ -6314,110 +6306,18 @@ pub fn run_drm() -> Result<()> {
                                 let _ =
                                     draw_render_elements(&mut frame, scale, &lock_elements, damage);
                             }
-                            if let Some((
-                                osd_rect,
-                                ref mask_vec,
-                                (mask_w, mask_h),
-                                osd_alpha,
-                                ref osd_elem,
-                            )) = media_osd_frame
-                            {
+                            if let Some(osd) = &media_osd_frame {
                                 let projection = *frame.projection();
-                                let osd_blur_enabled =
-                                    state.notifications_cfg.effective_blur_enabled();
-                                let osd_refract_enabled =
-                                    state.notifications_cfg.effective_refraction_enabled();
-                                let osd_refract_intensity =
-                                    state.control_center_cfg.clamped_refraction_intensity();
-                                if osd_refract_enabled {
-                                    if let Some(mut blur) =
-                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                    {
-                                        let pad = (32.0 * scale).round() as i32;
-                                        let x0 = (osd_rect.loc.x - pad).max(0);
-                                        let y0 = (osd_rect.loc.y - pad).max(0);
-                                        let x1 = (osd_rect.loc.x + osd_rect.size.w + pad)
-                                            .min(out_surface.size.w);
-                                        let y1 = (osd_rect.loc.y + osd_rect.size.h + pad)
-                                            .min(out_surface.size.h);
-                                        let cap_rect = Rectangle::new(
-                                            (x0, y0).into(),
-                                            ((x1 - x0).max(0), (y1 - y0).max(0)).into(),
-                                        );
-                                        let _ = frame.with_context(|gl| {
-                                            blur.capture_background_region(
-                                                gl,
-                                                &projection,
-                                                out_surface.size,
-                                                cap_rect,
-                                            );
-                                            // Brillo del fondo del OSD: ajusta su tinte de legibilidad.
-                                            if crate::backdrop_luma::due(crate::backdrop_luma::Glass::Osd) {
-                                                if let Some(luma) = blur.sample_luma(gl, &projection, out_surface.size, osd_rect) {
-                                                    crate::backdrop_luma::record(crate::backdrop_luma::Glass::Osd, luma);
-                                                }
-                                            }
-                                        });
-                                    }
-                                }
-                                if let Some(shadow) = shadow_pipeline.as_ref() {
-                                    let _ = frame.with_context(|gl| {
-                                        shadow.render_menu_shadow_alpha_with_exponent(
-                                            gl,
-                                            &projection,
-                                            osd_rect,
-                                            (crate::media_keys::OSD_CORNER_RADIUS * scale) as f32,
-                                            crate::media_keys::OSD_CORNER_EXPONENT as f32,
-                                            scale,
-                                            osd_alpha,
-                                        );
-                                    });
-                                }
-                                if osd_refract_enabled || osd_blur_enabled {
-                                    if let Some(mut blur) =
-                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                    {
-                                        let _ = frame.with_context(|gl| {
-                                            if osd_refract_enabled {
-                                                // Misma refracción que las tarjetas del Centro de Control: cuerpo esmerilado y lente de borde ancha.
-                                                blur.set_refract_frost(
-                                                    crate::blur::CC_TILE_BODY_BLUR_PT,
-                                                    crate::blur::CC_TILE_LENS_GAIN,
-                                                );
-                                                blur.render_refraction_blur_with_exponent_alpha(
-                                                    gl,
-                                                    &projection,
-                                                    out_surface.size,
-                                                    osd_rect,
-                                                    (crate::media_keys::OSD_CORNER_RADIUS * scale)
-                                                        as f32,
-                                                    crate::media_keys::OSD_CORNER_EXPONENT as f32,
-                                                    scale as f32,
-                                                    osd_refract_intensity,
-                                                    true,
-                                                    osd_alpha,
-                                                );
-                                                blur.set_refract_frost(0.0, 1.0);
-                                            } else {
-                                                blur.render_blur_masked(
-                                                    gl,
-                                                    &projection,
-                                                    out_surface.size,
-                                                    osd_rect,
-                                                    mask_vec.as_deref(),
-                                                    mask_w,
-                                                    mask_h,
-                                                    osd_alpha,
-                                                );
-                                            }
-                                        });
-                                    }
-                                }
-                                let _ = draw_render_elements(
+                                let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                crate::media_keys::render_osd_frame(
                                     &mut frame,
-                                    1.0,
-                                    std::slice::from_ref(osd_elem),
+                                    &projection,
+                                    out_surface.size,
+                                    scale,
                                     damage,
+                                    blur.as_deref_mut(),
+                                    shadow_pipeline.as_deref(),
+                                    osd,
                                 );
                             }
                         } else {
@@ -8602,109 +8502,17 @@ pub fn run_drm() -> Result<()> {
                                 );
                             }
 
-                            if let Some((
-                                osd_rect,
-                                ref mask_vec,
-                                (mask_w, mask_h),
-                                osd_alpha,
-                                ref osd_elem,
-                            )) = media_osd_frame
-                            {
-                                let osd_blur_enabled =
-                                    state.notifications_cfg.effective_blur_enabled();
-                                let osd_refract_enabled =
-                                    state.notifications_cfg.effective_refraction_enabled();
-                                let osd_refract_intensity =
-                                    state.control_center_cfg.clamped_refraction_intensity();
-                                if osd_refract_enabled {
-                                    if let Some(mut blur) =
-                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                    {
-                                        let pad = (32.0 * scale).round() as i32;
-                                        let x0 = (osd_rect.loc.x - pad).max(0);
-                                        let y0 = (osd_rect.loc.y - pad).max(0);
-                                        let x1 = (osd_rect.loc.x + osd_rect.size.w + pad)
-                                            .min(out_surface.size.w);
-                                        let y1 = (osd_rect.loc.y + osd_rect.size.h + pad)
-                                            .min(out_surface.size.h);
-                                        let cap_rect = Rectangle::new(
-                                            (x0, y0).into(),
-                                            ((x1 - x0).max(0), (y1 - y0).max(0)).into(),
-                                        );
-                                        let _ = frame.with_context(|gl| {
-                                            blur.capture_background_region(
-                                                gl,
-                                                &projection,
-                                                out_surface.size,
-                                                cap_rect,
-                                            );
-                                            // Brillo del fondo del OSD: ajusta su tinte de legibilidad.
-                                            if crate::backdrop_luma::due(crate::backdrop_luma::Glass::Osd) {
-                                                if let Some(luma) = blur.sample_luma(gl, &projection, out_surface.size, osd_rect) {
-                                                    crate::backdrop_luma::record(crate::backdrop_luma::Glass::Osd, luma);
-                                                }
-                                            }
-                                        });
-                                    }
-                                }
-                                if let Some(shadow) = shadow_pipeline.as_ref() {
-                                    let _ = frame.with_context(|gl| {
-                                        shadow.render_menu_shadow_alpha_with_exponent(
-                                            gl,
-                                            &projection,
-                                            osd_rect,
-                                            (crate::media_keys::OSD_CORNER_RADIUS * scale) as f32,
-                                            crate::media_keys::OSD_CORNER_EXPONENT as f32,
-                                            scale,
-                                            osd_alpha,
-                                        );
-                                    });
-                                }
-                                if osd_refract_enabled || osd_blur_enabled {
-                                    if let Some(mut blur) =
-                                        blur_pipeline.as_ref().and_then(|b| b.lock().ok())
-                                    {
-                                        let _ = frame.with_context(|gl| {
-                                            if osd_refract_enabled {
-                                                // Misma refracción que las tarjetas del Centro de Control: cuerpo esmerilado y lente de borde ancha.
-                                                blur.set_refract_frost(
-                                                    crate::blur::CC_TILE_BODY_BLUR_PT,
-                                                    crate::blur::CC_TILE_LENS_GAIN,
-                                                );
-                                                blur.render_refraction_blur_with_exponent_alpha(
-                                                    gl,
-                                                    &projection,
-                                                    out_surface.size,
-                                                    osd_rect,
-                                                    (crate::media_keys::OSD_CORNER_RADIUS * scale)
-                                                        as f32,
-                                                    crate::media_keys::OSD_CORNER_EXPONENT as f32,
-                                                    scale as f32,
-                                                    osd_refract_intensity,
-                                                    true,
-                                                    osd_alpha,
-                                                );
-                                                blur.set_refract_frost(0.0, 1.0);
-                                            } else {
-                                                blur.render_blur_masked(
-                                                    gl,
-                                                    &projection,
-                                                    out_surface.size,
-                                                    osd_rect,
-                                                    mask_vec.as_deref(),
-                                                    mask_w,
-                                                    mask_h,
-                                                    osd_alpha,
-                                                );
-                                            }
-                                        });
-                                    }
-                                }
-                                let _ = draw_render_elements(
+                            if let Some(osd) = &media_osd_frame {
+                                let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                crate::media_keys::render_osd_frame(
                                     &mut frame,
-                                    1.0,
-                                    std::slice::from_ref(osd_elem),
+                                    &projection,
+                                    out_surface.size,
+                                    scale,
                                     damage,
+                                    blur.as_deref_mut(),
+                                    shadow_pipeline.as_deref(),
+                                    osd,
                                 );
                             }
 

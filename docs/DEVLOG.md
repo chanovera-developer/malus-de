@@ -4,6 +4,29 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Los globos de volumen y brillo, como las tarjetas del Centro de Control
+
+El globo pasa a ser la misma tarjeta que «Pantalla» y «Sonido»: mismo cristal, misma forma, misma barra y mismo sitio.
+
+### Cambios Clave
+- **Cristal:** lo dibuja el shader del Centro de Control (`Scene::balloon` en [`cc_glass.rs`](../crates/compositor/src/cc_glass.rs)), con su lente, su esmerilado y su filo. El telón solo se ve a través del globo, para que el texto se lea; alrededor no se pinta nada.
+- **Contenido ([`media_keys.rs`](../crates/compositor/src/media_keys.rs)):**
+  - Volumen, brillo y luz de teclado: título y barra continua de 4 pt entre dos iconos. Desaparecen los 16 segmentos.
+  - Micrófono, trackpad, idioma y multimedia: círculo con icono y dos líneas, como «Wi-Fi». El círculo es blanco cuando algo queda activado. El micrófono ya no enseña una barra al 0 o al 100 %.
+  - Los tonos secundarios suman luz al cristal. Como aquí pinta el compositor, va directamente en el búfer (color sin alfa) y no hace falta el color clave.
+- **Tamaño y sitio:** 292 × 64 pt, a 14 pt del borde derecho y 10 pt de la barra superior (antes 264 × 56, a 48 y 12).
+- **Ajustes:** los globos siguen ahora la apariencia del Centro de Control y no la de Notificaciones, que les ponía un fondo gris al 47 %. Los textos de Ajustes lo reflejan.
+- El dibujo estaba repetido tres veces (DRM, DRM con la sesión bloqueada y winit) y queda en `render_osd_frame`.
+- Con «Reducir transparencia», con el esmerilado clásico o sin shaders se mantiene el camino anterior, con la forma nueva.
+
+### Verificación
+- El contenido real compuesto con los shaders reales sobre el fondo del vídeo, junto a «Pantalla» y «Sonido» de macOS. También sobre blanco, sobre texto, sobre negro y sin cristal.
+- 441 tests en verde (compositor, `common` y Ajustes) y compilación release sin avisos.
+- **Límite conocido:** sobre un fondo blanco liso el texto blanco contrasta poco.
+- Visto bueno del usuario en la sesión real (2026-12-21).
+
+---
+
 ## [2026-12-21] — Centro de Control calcado de macOS Tahoe
 
 El Centro de Control se rehace a partir de una grabación de macOS en modo claro. Las medidas, los colores, las curvas y los tiempos salen del vídeo, fotograma a fotograma.

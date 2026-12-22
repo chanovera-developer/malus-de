@@ -24,6 +24,9 @@ use crate::blur::{compile_shader, link_program};
 /// Cuánto se extiende el telón más allá de las tarjetas: izquierda y abajo (px lógicos).
 const VEIL_PAD_LEFT_PT: f64 = 142.0;
 const VEIL_PAD_BOTTOM_PT: f64 = 138.0;
+/// Margen que se lee alrededor de una tarjeta suelta: lo que alcanzan el esmerilado y el telón. La
+/// lente siempre mira hacia dentro.
+const BALLOON_READ_PAD_PT: f64 = 16.0;
 /// Margen del trazo exterior del filo (px lógicos).
 const RIM_OUTSET_PT: f32 = 1.5;
 
@@ -58,6 +61,9 @@ pub struct Scene {
     pub scale: f32,
     /// Fuerza de la lente del borde (`1` = macOS).
     pub lens: f32,
+    /// Tarjeta suelta (globos de volumen y brillo): solo se lee esta zona, y el telón se ve a través
+    /// del cristal pero no se pinta alrededor.
+    pub zone: Option<Rectangle<i32, Physical>>,
 }
 
 impl Scene {
@@ -109,11 +115,51 @@ impl Scene {
             tiles,
             scale: scale as f32,
             lens,
+            zone: None,
         })
+    }
+
+    /// Una tarjeta sola, sin el Centro de Control abierto. Se ve como la primera de la rejilla: con
+    /// el fondo un poco atenuado y desenfocado por el telón, que es lo que hace legible el texto.
+    pub fn balloon(
+        rect: Rectangle<i32, Physical>,
+        radius: f32,
+        exponent: f32,
+        alpha: f32,
+        scale: f64,
+        lens: f32,
+    ) -> Self {
+        let pt = |v: f64| (v * scale).ceil() as i32;
+        let pad = pt(BALLOON_READ_PAD_PT);
+        Self {
+            // Rejilla imaginaria del alto habitual: así el telón no se desvanece bajo la tarjeta.
+            anchor: Rectangle::new(rect.loc, rect.size + Size::from((0, pt(420.0)))),
+            menu_bar_h: 0,
+            veil: 1.0,
+            tiles: vec![Tile {
+                rect,
+                radius,
+                exponent,
+                alpha,
+                panel: 0.0,
+                hover: 0.0,
+                press: 0.0,
+                fill: 0.0,
+            }],
+            scale: scale as f32,
+            lens,
+            zone: Some(Rectangle::new(
+                rect.loc - Point::from((pad, pad)),
+                rect.size + Size::from((pad * 2, pad * 2)),
+            )),
+        }
     }
 
     /// Zona de pantalla que lee y repinta el telón.
     pub fn region(&self, screen: Size<i32, Physical>) -> Rectangle<i32, Physical> {
+        if let Some(zone) = self.zone {
+            return zone.intersection(Rectangle::from_size(screen)).unwrap_or_default();
+        }
         let s = self.scale as f64;
         let x0 = (self.anchor.loc.x - (VEIL_PAD_LEFT_PT * s).round() as i32).clamp(0, screen.w);
         let y1 = (self.anchor.loc.y
@@ -607,7 +653,7 @@ impl ControlCenterGlass {
         if region.size.w < 8 || region.size.h < 8 || backdrop.size != (screen.w, screen.h) {
             return;
         }
-        let has_veil = scene.veil > 0.002;
+        let has_veil = scene.veil > 0.002 && scene.zone.is_none();
         let has_tiles = scene.tiles.iter().any(|t| t.alpha > 0.002);
         if !has_veil && !has_tiles {
             return;
@@ -866,7 +912,19 @@ mod tests {
             tiles: Vec::new(),
             scale: 1.0,
             lens: 1.0,
+            zone: None,
         }
+    }
+
+    #[test]
+    fn balloon_reads_only_around_itself_and_stays_inside_the_screen() {
+        let rect = Rectangle::new(Point::from((3228, 76)), Size::from((584, 128)));
+        let s = Scene::balloon(rect, 64.0, 2.8, 0.5, 2.0, 1.0);
+        let region = s.region(Size::from((3840, 2160)));
+        assert_eq!(region.loc, Point::from((3196, 44)));
+        assert_eq!(region.size, Size::from((612 + 32, 192)));
+        assert!(region.contains_rect(s.tiles[0].rect));
+        assert_eq!(s.tiles[0].alpha, 0.5);
     }
 
     #[test]

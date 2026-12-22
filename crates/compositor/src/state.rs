@@ -14657,14 +14657,12 @@ mod tests {
         );
         let output_geo = state.space.output_geometry(&output).unwrap_or_default();
         let usable_zone = state.usable_zone_from_layer_map(&output, &held_layer_map);
-        let osd_prepared = state.media_keys.prepare_frame(
+        let osd_prepared = state.media_keys.prepare_content(
             "DP-1",
             output_geo,
             usable_zone,
             1.0,
-            false,
-            state.notifications_cfg.clamped_background_opacity(),
-            state.notifications_cfg.effective_refraction_enabled(),
+            crate::media_keys::OsdLook::new(&state.control_center_cfg, false, true),
             now,
         );
         assert!(osd_prepared.is_some());

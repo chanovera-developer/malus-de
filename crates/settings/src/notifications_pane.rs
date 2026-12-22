@@ -412,7 +412,7 @@ fn build_notifications_main_pane(
     center_card.append(&sum_row);
     pane.append(&surface::section_card(&center_card, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // 3b. Tarjeta: Apariencia aislada de Notificaciones y globos de volumen (Transparencia + Blur XOR Refracción)
+    // 3b. Tarjeta: Apariencia aislada de Notificaciones (Transparencia + Blur XOR Refracción)
     let syncing_appearance = Rc::new(Cell::new(false));
     pane.append(
         &Label::builder()
