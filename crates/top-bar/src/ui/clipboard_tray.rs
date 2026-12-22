@@ -119,14 +119,38 @@ fn fill_menu(content: &GtkBox, popover: &Popover) {
     content.append(&open_btn);
 }
 
-/// Fijados y copiados recientemente (menú de la barra y subvista del Centro de Control).
+/// Fijados y copiados recientemente, cada grupo con su título; sin los grupos vacíos.
+pub fn history_sections() -> Vec<(&'static str, Vec<HistoryEntry>)> {
+    let (mut pinned, mut recent): (Vec<_>, Vec<_>) =
+        clipboard::read_history(MENU_ITEMS).into_iter().partition(|e| e.pinned);
+    pinned.truncate(MENU_PINNED);
+    recent.truncate(MENU_RECENT);
+    [(t("clipboard.tray_pinned"), pinned), (t("clipboard.tray_recent"), recent)]
+        .into_iter()
+        .filter(|(_, list)| !list.is_empty())
+        .collect()
+}
+
+/// Clic en la fila de un elemento: lo pega en la ventana activa y llama a `on_restored`; arrastrarla
+/// lo suelta donde se quiera. Si el gestor no responde, lo dice en `status`.
+pub fn connect_entry(button: &Button, id: u64, on_restored: std::rc::Rc<dyn Fn()>, status: &Label) {
+    clipboard::drag::attach(button, id, Some(on_restored.clone()));
+    let status = status.clone();
+    button.connect_clicked(move |_| match clipboard::send(&ClipboardCommand::Paste { id }) {
+        Ok(()) => on_restored(),
+        Err(err) => {
+            warn!("No se pudo pedir el elemento {id} al portapapeles: {err}");
+            status.set_label(t("clipboard.tray_not_running"));
+            status.set_visible(true);
+        }
+    });
+}
+
+/// Fijados y copiados recientemente en el menú de la barra (el Centro de Control tiene sus filas).
 /// Clic: se pega en la ventana activa; arrastrar: se suelta donde se quiera. `on_restored`
 /// cierra el menú (al pegar, para devolver el foco a la ventana, y al empezar a arrastrar).
-pub fn append_history_sections(content: &GtkBox, on_restored: std::rc::Rc<dyn Fn()>) {
-    let entries = clipboard::read_history(MENU_ITEMS);
-    let pinned: Vec<&HistoryEntry> = entries.iter().filter(|e| e.pinned).take(MENU_PINNED).collect();
-    let recent: Vec<&HistoryEntry> = entries.iter().filter(|e| !e.pinned).take(MENU_RECENT).collect();
-
+fn append_history_sections(content: &GtkBox, on_restored: std::rc::Rc<dyn Fn()>) {
+    let sections = history_sections();
     let status = Label::builder()
         .css_classes(["cc-item-subtitle"])
         .xalign(0.0)
@@ -136,7 +160,7 @@ pub fn append_history_sections(content: &GtkBox, on_restored: std::rc::Rc<dyn Fn
         .visible(false)
         .build();
 
-    if entries.is_empty() {
+    if sections.is_empty() {
         content.append(
             &Label::builder()
                 .label(t("clipboard.tray_empty"))
@@ -149,13 +173,10 @@ pub fn append_history_sections(content: &GtkBox, on_restored: std::rc::Rc<dyn Fn
                 .build(),
         );
     }
-    for (title, list) in [(t("clipboard.tray_pinned"), &pinned), (t("clipboard.tray_recent"), &recent)] {
-        if list.is_empty() {
-            continue;
-        }
+    for (title, list) in &sections {
         content.append(
             &Label::builder()
-                .label(title)
+                .label(*title)
                 .css_classes(["sound-menu-section"])
                 .xalign(0.0)
                 .margin_start(6)
@@ -163,7 +184,7 @@ pub fn append_history_sections(content: &GtkBox, on_restored: std::rc::Rc<dyn Fn
                 .margin_top(4)
                 .build(),
         );
-        for entry in list.iter() {
+        for entry in list {
             content.append(&entry_row(entry, on_restored.clone(), &status));
         }
     }
@@ -215,16 +236,6 @@ fn entry_row(entry: &HistoryEntry, on_restored: std::rc::Rc<dyn Fn()>, status: &
     row_btn.set_child(Some(&row));
     crate::ui::system_menu::attach_tray_squircle_button(&row_btn, false, false, 2, 6);
 
-    let id = entry.id;
-    malus_de_common::clipboard::drag::attach(&row_btn, id, Some(on_restored.clone()));
-    let status = status.clone();
-    row_btn.connect_clicked(move |_| match clipboard::send(&ClipboardCommand::Paste { id }) {
-        Ok(()) => on_restored(),
-        Err(err) => {
-            warn!("No se pudo pedir el elemento {id} al portapapeles: {err}");
-            status.set_label(t("clipboard.tray_not_running"));
-            status.set_visible(true);
-        }
-    });
+    connect_entry(&row_btn, entry.id, on_restored, status);
     row_btn
 }

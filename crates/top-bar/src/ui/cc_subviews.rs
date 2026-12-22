@@ -25,6 +25,7 @@ use crate::ui::cc_panel::{
     circle, disclosure, list_box, note, row, section_label, separator, text_row, ListIcon, Panel,
 };
 use crate::ui::cc_tiles::{slider, slider_icon, volume_glyphs};
+use crate::ui::clipboard_tray;
 use crate::ui::control_center::{build_per_app_mixer_row, set_focus_mode_active, unix_now};
 use crate::ui::link_panel;
 
@@ -989,25 +990,33 @@ pub fn sound(stack: &Stack, popover: &Window, volume: &Scale, on_volume: Action)
 
 pub fn clipboard(popover: &Window) -> Subview {
     let mut panel = Panel::new(t("config_ui.widget_clipboard"));
-    let list = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(2)
-        .margin_start(6)
-        .margin_end(6)
-        .margin_top(5)
-        .margin_bottom(5)
-        .build();
+    let list = list_box();
     panel.body.append(&separator());
     panel.body.append(&scrolling(&list, 320));
-    panel.footer(t("clipboard.tray_open"), popover, crate::ui::clipboard_tray::open_clipboard_window);
+    panel.footer(t("clipboard.tray_open"), popover, clipboard_tray::open_clipboard_window);
     let pop = popover.clone();
     let refresh: Action = Rc::new(move || {
         clear(&list);
-        let pop = pop.clone();
-        crate::ui::clipboard_tray::append_history_sections(
-            &list,
-            Rc::new(move || pop.set_visible(false)),
-        );
+        let close: Action = {
+            let pop = pop.clone();
+            Rc::new(move || pop.set_visible(false))
+        };
+        let status = note("");
+        status.set_visible(false);
+        let sections = clipboard_tray::history_sections();
+        if sections.is_empty() {
+            list.append(&note(t("clipboard.tray_empty")));
+        }
+        for (title, entries) in &sections {
+            list.append(&section_label(title));
+            for entry in entries {
+                let r = row(ListIcon::Named(entry.kind.icon_name()), &entry.preview, false);
+                r.button.set_tooltip_text(Some(&entry.preview.chars().take(400).collect::<String>()));
+                clipboard_tray::connect_entry(&r.button, entry.id, close.clone(), &status);
+                list.append(&r.button);
+            }
+        }
+        list.append(&status);
     });
     Subview { panel, refresh }
 }

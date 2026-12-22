@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Panel del Portapapeles del Centro de Control: textos en blanco
+
+En modo claro la lista salía en negro. El panel reutilizaba las filas del menú de la barra, que en claro llevan texto oscuro.
+
+### Cambios Clave
+- **Filas ([`cc_subviews.rs`](../crates/top-bar/src/ui/cc_subviews.rs)):** el panel usa las piezas comunes de los demás (`row`, `section_label`, `note`): texto blanco, círculos translúcidos y el mismo resalte.
+- **Reparto ([`clipboard_tray.rs`](../crates/top-bar/src/ui/clipboard_tray.rs)):** el menú de la barra conserva sus filas. Los dos comparten la lectura del historial (`history_sections`) y el pegar y arrastrar (`connect_entry`).
+
+### Verificación
+- El panel real en una pantalla virtual, con un historial inventado: textos blancos y las direcciones largas, cortadas con puntos suspensivos.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-21] — Barra lateral: la fila elegida vuelve a verse como en Branches
 
 En Ajustes, Reporte del sistema y Portapapeles el fondo de la fila elegida era una franja estrecha pegada al texto. Venía de `ff29ed52` (2026-12-20), que pasó ese fondo de CSS a squircle.
