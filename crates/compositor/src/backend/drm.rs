@@ -4680,6 +4680,15 @@ pub fn run_drm() -> Result<()> {
                                 (win_screen_rect, None)
                             };
 
+                            let window_tone = super::window_glass_tone(
+                                win_screen_rect,
+                                is_translucent,
+                                is_branches,
+                                is_full_translucent,
+                                win_flags.is_terminal,
+                                is_dark_theme,
+                                scale,
+                            );
                             window_render_data.push((
                                 root_id,
                                 win_surfaces,
@@ -4698,7 +4707,8 @@ pub fn run_drm() -> Result<()> {
                                 is_branches,
                                 is_full_translucent,
                                 zoom_fx,
-                            ));
+                                window_tone,
+                                ));
                         }
                     }
                 }
@@ -5308,7 +5318,8 @@ pub fn run_drm() -> Result<()> {
                             is_branches,
                             is_full_translucent,
                             _,
-                        ) in window_render_data.iter().rev()
+                            _,
+                            ) in window_render_data.iter().rev()
                         {
                             for (popup_elems, popup_rect, popup_effects, popup_arrow) in
                                 popups.iter().rev()
@@ -5885,9 +5896,30 @@ pub fn run_drm() -> Result<()> {
                         } else {
                             None
                         };
+                        // Aquí no hay cristal: el papel de detrás evita que la barra lateral se apague.
+                        let flags = win.wl_surface().map(|surf| {
+                            crate::state::WindowRenderFlags::from_window(&win, surf.as_ref())
+                        });
+                        let paper = flags
+                            .and_then(|f| {
+                                super::window_glass_tone(
+                                    orig_rect.to_f64().to_physical(scale).to_i32_round(),
+                                    f.is_translucent,
+                                    f.is_branches,
+                                    f.is_full_translucent,
+                                    f.is_terminal,
+                                    is_dark_theme,
+                                    scale,
+                                )
+                            })
+                            .map(|tone| {
+                                let [r, g, b, a] = tone.paper();
+                                [r, g, b, a * alpha]
+                            });
                         cards.push((
                             idx == quick_look_idx.unwrap_or(usize::MAX),
                             is_dragged,
+                            paper,
                             card_phys,
                             scaled_elems,
                             highlight_elem,
@@ -6375,7 +6407,8 @@ pub fn run_drm() -> Result<()> {
                                         is_branches,
                                         is_full_translucent,
                                         _,
-                                    )) = window_render_data.first()
+                                        _,
+                                        )) = window_render_data.first()
                                     {
                                         let needs_transition_backdrop = transition_clip
                                             .is_some_and(|c| {
@@ -6523,6 +6556,7 @@ pub fn run_drm() -> Result<()> {
                                     for (
                                         _,
                                         _,
+                                        paper,
                                         card_phys,
                                         scaled_elems,
                                         highlight_elem,
@@ -6537,6 +6571,22 @@ pub fn run_drm() -> Result<()> {
                                                 std::slice::from_ref(hl),
                                                 damage,
                                             );
+                                        }
+                                        if let (Some(paper), Some(mut blur)) =
+                                            (*paper, blur_pipeline.as_ref().and_then(|b| b.lock().ok()))
+                                        {
+                                            let _ = frame.with_context(|gl| {
+                                                blur.render_squircle_tint(
+                                                    gl,
+                                                    &projection,
+                                                    out_surface.size,
+                                                    *card_phys,
+                                                    card_radius as f32,
+                                                    paper,
+                                                    0.0,
+                                                    [0.0; 4],
+                                                );
+                                            });
                                         }
                                         if let Some(ref shader) = window_squircle_shader.as_ref() {
                                             for (elem, tex_params) in scaled_elems.iter().rev() {
@@ -6651,7 +6701,8 @@ pub fn run_drm() -> Result<()> {
                                         is_branches,
                                         is_full_translucent,
                                         zoom_fx,
-                                    ),
+                                        window_tone,
+                                        ),
                                 ) in window_render_data.iter().enumerate()
                                 {
                                     if app_switcher_deck_frame.is_some() || win_elems.is_empty() {
@@ -6760,7 +6811,8 @@ pub fn run_drm() -> Result<()> {
                                     let win_is_damaged =
                                         damage.iter().any(|d| d.overlaps(*win_rect));
 
-                                    // 2.1.5. DESENFOQUE DE FONDO DUAL KAWASE (Branches y Ajustes del Sistema)
+                                    // 2.1.5. CRISTAL DE LAS BARRAS LATERALES Y LA TERMINAL; en Quick Look y los
+                                    // diálogos compactos, desenfoque Dual Kawase
                                     let blur_rect = super::translucent_window_blur_rect(
                                         *win_rect,
                                         *is_branches,
@@ -6780,6 +6832,14 @@ pub fn run_drm() -> Result<()> {
                                             } else {
                                                 0.0
                                             };
+                                            let glass = window_tone.map(|tone| crate::cc_glass::WindowGlass {
+                                                src: blur_rect,
+                                                dst: blur_rect,
+                                                radius: corner_radius,
+                                                scale: scale as f32,
+                                                tone,
+                                                alpha: zoom_alpha,
+                                            });
                                             let screen_size = out_surface.size;
                                             let _ = frame.with_context(|gl| {
                                                 // Si hay ventanas dibujadas debajo de esta ventana translúcida (idx > 0),
@@ -6793,7 +6853,9 @@ pub fn run_drm() -> Result<()> {
                                                         blur_rect,
                                                     );
                                                 }
-                                                if zoom_fx.is_some() {
+                                                if let Some(glass) = &glass {
+                                                    blur.render_window_glass(gl, &projection, screen_size, glass);
+                                                } else if zoom_fx.is_some() {
                                                     blur.render_captured_blur_alpha(
                                                         gl,
                                                         &projection,
@@ -6842,9 +6904,9 @@ pub fn run_drm() -> Result<()> {
                                             corner_radius,
                                             idx > 0,
                                             *is_translucent,
-                                            *is_branches,
+                                            super::glass_sidebar_width(*window_tone, scale),
                                             is_dark_theme,
-                                        );
+                                            );
                                     }
                                     if !is_body_occluded && win_is_damaged {
                                         crate::window_corners::render_window_elements(

@@ -18,6 +18,9 @@ pub enum FrostedHeaderKind {
     Sidebar,
     /// Barra de herramientas sobre área de contenido (`@view_bg_color`, degradado transparente → opaco hacia arriba).
     Content,
+    /// Como `Sidebar`, sobre cristal: además, el contenido se desvanece antes del borde inferior
+    /// para no pisar el filo que dibuja el compositor.
+    GlassSidebar,
 }
 
 const FROSTED_HEADER_CSS: &str = r#"
@@ -142,6 +145,19 @@ pub fn scroll_frost_strength(scroll_y: f64, ramp_px: f64) -> f32 {
     ((scroll_y - 0.5) / ramp_px).clamp(0.0, 1.0) as f32
 }
 
+/// Alto (px) del desvanecido inferior de una barra de cristal.
+const GLASS_FADE_PX: f32 = 16.0;
+
+/// Margen (px) que el contenido de una barra de cristal deja libre abajo: ahí va el filo del cristal.
+const GLASS_RIM_PX: f32 = 2.0;
+
+/// Tramo `(inicio, fin)` en el que el contenido pasa de opaco a invisible junto al borde inferior.
+/// `remaining` es lo que queda por desplazar: al final de la lista la última fila se ve entera.
+pub fn glass_bottom_fade_range(total_h: f32, remaining: f32) -> (f32, f32) {
+    let end = (total_h - GLASS_RIM_PX).max(0.0);
+    ((end - remaining.clamp(0.0, GLASS_FADE_PX)).max(0.0), end)
+}
+
 const SIDEBAR_SCROLL_RAMP_PX: f64 = 20.0;
 
 /// Desplazamiento (px) en el que el filete bajo la cabecera pasa de invisible a visible.
@@ -180,6 +196,8 @@ mod imp {
         pub on_footer_height: RefCell<Option<HeightChangedCb>>,
         /// Widgets de la cabecera con fondo esmerilado propio: `(widget, radio de esquina)`.
         pub backdrops: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, f32)>>,
+        /// Barra de cristal: el contenido se desvanece antes del borde inferior.
+        pub glass_fade: Cell<bool>,
         /// Recorte squircle (`n = 4.2`) opcional de las esquinas superiores de todo el widget.
         pub top_squircle: RefCell<Option<TopRadiusFn>>,
         /// Si el recorte squircle redondea también las esquinas inferiores.
@@ -204,6 +222,7 @@ mod imp {
                 on_header_height: RefCell::new(None),
                 on_footer_height: RefCell::new(None),
                 backdrops: RefCell::new(Vec::new()),
+                glass_fade: Cell::new(false),
                 top_squircle: RefCell::new(None),
                 squircle_bottom: Cell::new(false),
             }
@@ -389,6 +408,36 @@ mod imp {
         snapshot.pop();
     }
 
+    /// Contenido opaco hasta `start` que se desvanece hasta `end`.
+    fn append_bottom_fade(
+        snapshot: &gtk4::Snapshot,
+        content_node: &gtk4::gsk::RenderNode,
+        (start, end): (f32, f32),
+        w: f32,
+    ) {
+        use gtk4::graphene::{Point, Rect};
+        use gtk4::gsk::ColorStop;
+        snapshot.push_clip(&Rect::new(0.0, 0.0, w, start));
+        snapshot.append_node(content_node);
+        snapshot.pop();
+        if end - start < 0.5 {
+            return;
+        }
+        let band = Rect::new(0.0, start, w, end - start);
+        let stops = [
+            ColorStop::new(0.0, white(1.0)),
+            ColorStop::new(0.5, white(0.25)),
+            ColorStop::new(1.0, white(0.0)),
+        ];
+        snapshot.push_clip(&band);
+        snapshot.push_mask(gtk4::gsk::MaskMode::Alpha);
+        snapshot.append_linear_gradient(&band, &Point::new(0.0, start), &Point::new(0.0, end), &stops);
+        snapshot.pop();
+        snapshot.append_node(content_node);
+        snapshot.pop();
+        snapshot.pop();
+    }
+
     /// Busca el `ScrolledWindow` que hay bajo el centro del contenido y devuelve
     /// `(intensidad de scroll desde arriba [0..1], ¿queda contenido por debajo del borde inferior?)`.
     fn content_scroll_edges(obj: &super::FrostedHeaderOverlay, content: &gtk4::Widget) -> (f32, bool) {
@@ -539,6 +588,24 @@ mod imp {
     }
 
     impl FrostedHeaderOverlay {
+        /// Dibuja el contenido; en una barra de cristal, ya desvanecido por abajo.
+        fn snapshot_content(&self, content: &gtk4::Widget, snapshot: &gtk4::Snapshot, w: f32, h: f32) {
+            let obj = self.obj();
+            if !self.glass_fade.get() {
+                obj.snapshot_child(content, snapshot);
+                return;
+            }
+            let content_snap = gtk4::Snapshot::new();
+            obj.snapshot_child(content, &content_snap);
+            if let Some(node) = content_snap.to_node() {
+                let remaining = content
+                    .downcast_ref::<gtk4::ScrolledWindow>()
+                    .map(|sw| sw.vadjustment())
+                    .map_or(0.0, |a| a.upper() - a.value() - a.page_size());
+                append_bottom_fade(snapshot, &node, glass_bottom_fade_range(h, remaining as f32), w);
+            }
+        }
+
         fn snapshot_layers(&self, snapshot: &gtk4::Snapshot, w: f32, h: f32) {
             let obj = self.obj();
 
@@ -581,17 +648,17 @@ mod imp {
             let mut backdrop_source: Option<gtk4::gsk::RenderNode> = None;
             if let Some(content) = self.content.borrow().clone() {
                 if top.is_none() && bottom.is_none() && !has_backdrops {
-                    obj.snapshot_child(&content, snapshot);
+                    self.snapshot_content(&content, snapshot, w, h);
                 } else if top.is_none() && bottom.is_none() {
                     let content_snap = gtk4::Snapshot::new();
-                    obj.snapshot_child(&content, &content_snap);
+                    self.snapshot_content(&content, &content_snap, w, h);
                     if let Some(node) = content_snap.to_node() {
                         snapshot.append_node(&node);
                         backdrop_source = Some(node);
                     }
                 } else {
                     let content_snap = gtk4::Snapshot::new();
-                    obj.snapshot_child(&content, &content_snap);
+                    self.snapshot_content(&content, &content_snap, w, h);
                     if let Some(node) = content_snap.to_node() {
                         if has_backdrops {
                             backdrop_source = Some(node.clone());
@@ -753,6 +820,10 @@ impl FrostedHeaderOverlay {
         veil.add_css_class("malus-frosted-header-veil");
         match kind {
             FrostedHeaderKind::Sidebar => veil.add_css_class("malus-frosted-header-veil-sidebar"),
+            FrostedHeaderKind::GlassSidebar => {
+                veil.add_css_class("malus-frosted-header-veil-sidebar");
+                imp.glass_fade.set(true);
+            }
             FrostedHeaderKind::Content => veil.add_css_class("malus-frosted-header-veil-content"),
         }
 
@@ -767,7 +838,7 @@ impl FrostedHeaderOverlay {
 
         // En barras laterales (Ajustes y Branches), el fondo y el blur lineal permanecen
         // transparentes hasta que el usuario empieza a hacer scroll.
-        if kind == FrostedHeaderKind::Sidebar {
+        if kind != FrostedHeaderKind::Content {
             if let Some(sw) = content.as_ref().downcast_ref::<gtk4::ScrolledWindow>() {
                 obj.bind_scrolled_window(sw);
             }
@@ -939,5 +1010,13 @@ mod tests {
         assert_eq!(scroll_frost_strength(0.5, 20.0), 0.0);
         assert!(scroll_frost_strength(10.5, 20.0) > 0.45 && scroll_frost_strength(10.5, 20.0) < 0.55);
         assert_eq!(scroll_frost_strength(25.0, 20.0), 1.0);
+    }
+
+    #[test]
+    fn glass_fade_keeps_text_off_the_bottom_rim_and_spares_the_last_row() {
+        assert_eq!(glass_bottom_fade_range(600.0, 300.0), (582.0, 598.0));
+        assert_eq!(glass_bottom_fade_range(600.0, 5.0), (593.0, 598.0));
+        // Final de la lista, o lista que cabe entera: sin desvanecido.
+        assert_eq!(glass_bottom_fade_range(600.0, 0.0), (598.0, 598.0));
     }
 }

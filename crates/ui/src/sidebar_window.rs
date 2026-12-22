@@ -189,7 +189,7 @@ impl SidebarWindow {
             .vexpand(true)
             .build();
         let sidebar_frosted =
-            FrostedHeaderOverlay::new(&sidebar_scroll, &top_header, 24.0, 4.0, FrostedHeaderKind::Sidebar);
+            FrostedHeaderOverlay::new(&sidebar_scroll, &top_header, 24.0, 4.0, FrostedHeaderKind::GlassSidebar);
         {
             let body = sidebar_body.clone();
             sidebar_frosted.connect_header_height_changed(move |hh| {
@@ -630,7 +630,7 @@ pub fn install_css() {
     let Some(display) = gtk4::gdk::Display::default() else { return };
     let provider = gtk4::CssProvider::new();
     let scale = malus_de_common::config::liquid_glass_scale_for(malus_de_common::config::load_liquid_glass_opacity());
-    let side_a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.12, 0.96);
+    let side_a = malus_de_common::config::sidebar_glass_alpha(scale);
     let side_tint =
         malus_de_common::config::sidebar_tint_background_image_css(malus_de_common::config::load_tint_windows_with_wallpaper());
     let content_bg = malus_de_common::config::content_pane_split_background_image_css(

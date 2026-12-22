@@ -635,7 +635,7 @@ pub(crate) fn apply_branches_liquid_glass_opacity(opacity: f64) {
         std::sync::atomic::Ordering::Relaxed,
     );
     let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
-    let side_a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.12, 0.96);
+    let side_a = malus_de_common::config::sidebar_glass_alpha(scale);
     let pop_dark_a = malus_de_common::config::scaled_liquid_glass_alpha(0.78, scale, 0.14, 0.96);
     let pop_light_a = malus_de_common::config::scaled_liquid_glass_alpha(0.76, scale, 0.14, 0.96);
     let pop_a = if malus_de_common::config::is_dark_mode_active() {

@@ -4,6 +4,27 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — Barras laterales y Terminal: cristal propio
+
+Seguían con el desenfoque antiguo. macOS ya no tiene barras laterales translúcidas de las que medir, así que este material es diseño nuestro: parte del de los menús y se adapta a superficies grandes y fijas, con texto encima.
+
+### Cambios Clave
+- **Material ([`cc_glass.rs`](../crates/compositor/src/cc_glass.rs), `WindowGlass`):** dos esmerilados del fondo (σ = 14 y 44 pt), color realzado, una lente suave junto al borde y ruido de menos de un nivel para que el degradado no haga bandas.
+- **Brillo acotado (`WindowTone`):** en claro se levantan las sombras y en oscuro se bajan las luces. En la Terminal se acota por los dos lados, porque su paleta no depende del modo del sistema.
+- **El tinte sigue siendo de cada app:** en las barras laterales baja del 72 % al 50 % ([`sidebar_glass_alpha`](../crates/common/src/config.rs)). Se mantienen el deslizador de Liquid Glass, el tinte de énfasis y «Reducir transparencia».
+- **Terminal:** la opacidad predeterminada vuelve al 68 %. Con el 95 % que tenía, el cristal no se veía. Quien la haya guardado en `terminal.toml` conserva la suya.
+- **Borde inferior:** la lista llegaba nítida hasta el último píxel y pisaba el filo del cristal. Ahora se desvanece en 16 px antes de tocarlo, salvo al final de la lista ([`FrostedHeaderKind::GlassSidebar`](../crates/common/src/frosted_header.rs)). Arriba sigue el desenfoque progresivo de siempre.
+- **Dónde se aplica:** Branches y su selector de archivos, Ajustes, Portapapeles, Contraseñas y Terminal, también al minimizar, al cerrar, en la miniatura del Dock y en el selector de apps. En Exposé, sin cristal, llevan detrás el mismo papel. Quick Look y los diálogos compactos no cambian.
+- **Al maximizar o restaurar:** el respaldo opaco empieza a la derecha de la barra lateral y ya no la tapa.
+
+### Verificación
+- Código Rust real en la GPU, sin pantalla, a 3840 × 2160 y escala 1,5: sin errores GL. Una barra lateral cuesta 0,2 ms (antes 0,07) y una ventana a pantalla completa, 3,0 ms (antes 2,6).
+- Contraste mínimo del texto con la opacidad por defecto, sobre blanco, negro, el fondo de escritorio y ventanas detrás: 6,3:1 en las barras laterales y 6,9:1 en la Terminal. El texto secundario baja hasta 3,3:1 en el peor caso.
+- La captura en una textura aparte coincide con la de pantalla (1/255), en DRM y en `winit`.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-21] — Globos de notificación: el cristal del Centro de Notificaciones
 
 Los globos seguían pintando su relleno sobre el desenfoque antiguo. Ahora son del mismo material que las tarjetas de la lista.

@@ -42,7 +42,7 @@ window.branches-window popover.malus-popover-menu button:not(:hover):not(:active
 /* ========================================================= */
 
 .branches-sidebar-pane {
-    background-color: alpha(@window_bg_color, 0.72);
+    background-color: alpha(@window_bg_color, 0.50);
     border-right: 1px solid alpha(@borders, 0.28);
     min-width: 200px;
 }

@@ -1551,6 +1551,15 @@ pub fn run_winit() -> Result<()> {
                                 (win_screen_rect, None)
                             };
 
+                            let window_tone = super::window_glass_tone(
+                                win_screen_rect,
+                                is_translucent,
+                                is_branches,
+                                is_full_translucent,
+                                crate::state::is_terminal_window(&window),
+                                is_dark_theme,
+                                1.0,
+                            );
                             window_render_data.push((
                                 root_id,
                                 win_surfaces,
@@ -1568,7 +1577,8 @@ pub fn run_winit() -> Result<()> {
                                 is_maximized,
                                 is_branches,
                                 is_full_translucent,
-                            ));
+                                window_tone,
+                                ));
                         }
                     }
                 }
@@ -1964,7 +1974,8 @@ pub fn run_winit() -> Result<()> {
                                 is_maximized,
                                 is_branches,
                                 is_full_translucent,
-                            ),
+                                window_tone,
+                                ),
                         ) in window_render_data.iter().enumerate()
                         {
                             if app_switcher_deck_frame.is_some() || win_elems.is_empty() {
@@ -2042,7 +2053,8 @@ pub fn run_winit() -> Result<()> {
                                 }
                             }
 
-                            // 2.1.5. DESENFOQUE DE FONDO DUAL KAWASE (Branches y Ajustes del Sistema)
+                            // 2.1.5. CRISTAL DE LAS BARRAS LATERALES Y LA TERMINAL; en Quick Look y los
+                            // diálogos compactos, desenfoque Dual Kawase
                             if *is_translucent && !is_body_occluded {
                         if let Some(ref mut blur) = blur_pipeline {
                                     let corner_radius = if *should_round {
@@ -2058,15 +2070,27 @@ pub fn run_winit() -> Result<()> {
                                         win_phys_r,
                                         1.0,
                                     );
+                                    let glass = window_tone.map(|tone| crate::cc_glass::WindowGlass {
+                                        src: blur_rect,
+                                        dst: blur_rect,
+                                        radius: corner_radius,
+                                        scale: 1.0 as f32,
+                                        tone,
+                                        alpha: 1.0,
+                                    });
                                     let screen_size = size;
                                     let _ = frame.with_context(|gl| {
-                                        if idx > 0 {
+                                        if idx > 0 || glass.is_some() {
                                             blur.capture_background_region(
                                                 gl,
                                                 &projection,
                                                 screen_size,
                                                 blur_rect,
                                             );
+                                        }
+                                        if let Some(glass) = &glass {
+                                            blur.render_window_glass(gl, &projection, screen_size, glass);
+                                            return;
                                         }
                                         blur.render_blur(
                                             gl,
@@ -2099,9 +2123,9 @@ pub fn run_winit() -> Result<()> {
                                     corner_radius,
                                     idx > 0,
                                     *is_translucent,
-                                    *is_branches,
+                                    super::glass_sidebar_width(*window_tone, 1.0),
                                     is_dark_theme,
-                                );
+                                    );
                             }
                             if !is_body_occluded {
                                 crate::window_corners::render_window_elements(

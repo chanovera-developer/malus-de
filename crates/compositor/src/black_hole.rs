@@ -82,6 +82,7 @@ pub struct PendingBlackHoleClose {
     pub is_branches: bool,
     /// Terminal y Quick Look: se desenfoca la ventana entera.
     pub is_full_translucent: bool,
+    pub is_terminal: bool,
     /// Radio de esquina lógico personalizado (p. ej. `Some(22.0)` para globos de notificación).
     pub custom_corner_radius: Option<f32>,
     /// Márgenes lógicos `(left, top, right, bottom)` excluidos del blur offscreen (sombra/botón ✕).
@@ -564,6 +565,15 @@ pub fn capture_closing_window_texture(
                     scale,
                     effective_phys_r,
                     should_round,
+                    crate::backend::window_glass_tone(
+                        blur_screen_rect,
+                        pending.is_translucent,
+                        pending.is_branches,
+                        pending.is_full_translucent,
+                        pending.is_terminal,
+                        malus_de_common::config::is_dark_mode_active(),
+                        scale,
+                    ),
                 );
             }
         }

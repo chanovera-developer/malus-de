@@ -1946,6 +1946,47 @@ impl GaussianBlur {
         false
     }
 
+    /// Dibuja el cristal de una barra lateral o de la Terminal sobre el fondo recién capturado con
+    /// `capture_background_region`. `projection` es la del destino, que puede no ser la pantalla. Sin
+    /// los shaders, desenfoca como antes y le mezcla el mismo papel.
+    pub fn render_window_glass(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        glass: &crate::cc_glass::WindowGlass,
+    ) {
+        if reduce_transparency_active() {
+            return;
+        }
+        let backdrop = crate::cc_glass::Backdrop {
+            tex: self.snapshot_tex,
+            size: self.snapshot_size,
+            top_down: self.snapshot_is_drm,
+            valid_uv: self.snapshot_valid_uv,
+        };
+        if let Some(pipeline) = self.cc_glass.as_mut() {
+            pipeline.render_window(gl, projection, screen_size, backdrop, glass);
+            return;
+        }
+        if glass.src == glass.dst {
+            self.render_captured_blur_alpha(gl, projection, screen_size, glass.dst, glass.radius, glass.alpha);
+        } else {
+            self.render_captured_blur_to_offscreen(gl, projection, screen_size, glass.src, glass.dst, glass.radius);
+        }
+        let [r, g, b, a] = glass.tone.paper();
+        self.render_squircle_tint(
+            gl,
+            projection,
+            screen_size,
+            glass.dst,
+            glass.radius,
+            [r, g, b, a * glass.alpha],
+            0.0,
+            [0.0; 4],
+        );
+    }
+
     /// Atenúa la pantalla mientras se editan los controles; antes de capturar el fondo.
     pub fn render_control_center_edit_dim(
         &self,
@@ -2100,6 +2141,7 @@ impl GaussianBlur {
         scale: f64,
         win_phys_r: Option<i32>,
         should_round: bool,
+        tone: Option<crate::cc_glass::WindowTone>,
     ) {
         let blur_rect = |rect| {
             crate::backend::translucent_window_blur_rect(
@@ -2120,6 +2162,18 @@ impl GaussianBlur {
         };
         let offscreen_proj = *frame.projection();
         let _ = frame.with_context(|gl| {
+            if let Some(tone) = tone {
+                let glass = crate::cc_glass::WindowGlass {
+                    src: src_blur_rect,
+                    dst: dst_blur_rect,
+                    radius: corner_radius,
+                    scale: scale as f32,
+                    tone,
+                    alpha: 1.0,
+                };
+                self.render_window_glass(gl, &offscreen_proj, screen_size, &glass);
+                return;
+            }
             self.render_captured_blur_to_offscreen(
                 gl,
                 &offscreen_proj,
@@ -3110,6 +3164,7 @@ pub fn render_snap_preview_overlay(
 
 /// Dibuja un respaldo esmerilado con esquinas squircle detrás de una ventana en `SnapTransition`
 /// cuando su buffer 1:1 aún es menor que el rectángulo animado, evitando ampliar el semáforo CSD.
+/// Con `sidebar_w` > 0 (px físicos) empieza a la derecha de la barra lateral, que ya tiene su cristal.
 #[allow(clippy::too_many_arguments)]
 pub fn render_snap_transition_backdrop(
     frame: &mut GlesFrame<'_, '_>,
@@ -3120,14 +3175,20 @@ pub fn render_snap_transition_backdrop(
     corner_radius: f32,
     capture_below: bool,
     is_translucent: bool,
-    is_branches: bool,
+    sidebar_w: i32,
     is_dark_theme: bool,
 ) {
+    let win_rect = Rectangle::new(
+        win_rect.loc + Point::from((sidebar_w, 0)),
+        Size::from((win_rect.size.w - sidebar_w, win_rect.size.h)),
+    );
     if win_rect.size.w <= 0 || win_rect.size.h <= 0 {
         return;
     }
-    let needs_blur_capture = !is_translucent || is_branches;
-    let fill_rgba = match (is_translucent && !is_branches, is_dark_theme) {
+    // Junto a una barra lateral, el contenido es opaco.
+    let see_through = is_translucent && sidebar_w == 0;
+    let needs_blur_capture = !see_through;
+    let fill_rgba = match (see_through, is_dark_theme) {
         (true, true) => [0.09, 0.09, 0.11, 0.24],
         (true, false) => [0.96, 0.96, 0.98, 0.26],
         (false, true) => [0.11, 0.11, 0.13, 0.72],

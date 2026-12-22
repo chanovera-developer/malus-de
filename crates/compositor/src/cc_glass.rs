@@ -24,6 +24,11 @@
 //! Los **menús y globos** ([`MenuGlass`]) no llevan telón: mezclan dos esmerilados del fondo, uno
 //! corto que deja intuir lo que hay detrás y otro largo que reparte su color, y se aclaran mucho
 //! (error medio sobre una tercera grabación: 1,8/255). El pico forma parte del cristal.
+//!
+//! Las **barras laterales y la Terminal** ([`WindowGlass`]) son diseño propio: macOS no tiene ya barras
+//! translúcidas de las que medir. Parten de los menús, con esmerilados más largos (son superficies
+//! grandes y fijas, con texto encima) y sin sombra ni filo, que ya pone la ventana. El tinte es de la
+//! app: aquí solo se acota el brillo del fondo para que su texto se lea siempre.
 
 use smithay::{
     backend::renderer::gles::{ffi, GlesFrame, GlesRenderer, GlesTexProgram, UniformName},
@@ -119,6 +124,8 @@ const NOTIFICATIONS_VEIL: VeilLook = VeilLook {
 /// calcula.
 const FROST_SIGMA_PT: f32 = 14.74;
 const FROST_DOWNSCALE: i32 = 4;
+/// σ (px de la textura reducida) a partir del cual el esmerilado corto necesita una pasada previa.
+const FROST_PREFILTER_OVER: f32 = 4.0;
 /// Alcance de la sombra de las tarjetas de notificación (px lógicos).
 const CARD_SHADOW_PT: f32 = 22.0;
 /// Parte de la lista que hace falta ver para que el telón esté entero mientras se desliza.
@@ -139,6 +146,13 @@ const MENU_READ_PAD_PT: f64 = 48.0;
 const MENU_SHADOW_PT: [f32; 2] = [40.0, 16.0];
 /// Menús de distinto tamaño que conservan sus texturas a la vez (menú, submenús, globo).
 const MENU_TARGETS: usize = 4;
+/// Los dos esmerilados de las ventanas (σ, px lógicos).
+const WINDOW_FROST_PT: [f32; 2] = [14.0, 44.0];
+/// Lo que se recorta al fondo leído de una ventana (px físicos): justo fuera de su borde la captura
+/// puede ser de otro fotograma.
+const WINDOW_READ_INSET: i32 = 2;
+/// Ventanas de distinto tamaño que conservan sus texturas a la vez.
+const WINDOW_TARGETS: usize = 4;
 /// Negro que cubre toda la pantalla en «Editar controles».
 pub const EDIT_DIM: f32 = 0.115;
 /// Margen del trazo exterior del filo (px lógicos).
@@ -434,6 +448,55 @@ impl MenuGlass {
         Rectangle::new(
             self.rect.loc - Point::from((pad, pad)),
             self.rect.size + Size::from((pad * 2, pad * 2)),
+        )
+        .intersection(Rectangle::from_size(screen))
+        .unwrap_or_default()
+    }
+}
+
+/// Hacia dónde se acota el fondo de una ventana de cristal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowTone {
+    /// Barra lateral en modo claro: levanta las sombras, para el texto oscuro.
+    Light,
+    /// Barra lateral en modo oscuro: baja las luces, para el texto claro.
+    Dark,
+    /// Terminal: su paleta no depende del modo del sistema, así que se acota por los dos lados.
+    Neutral,
+}
+
+impl WindowTone {
+    /// Papel que se mezcla con el fondo: color y proporción.
+    pub fn paper(self) -> [f32; 4] {
+        match self {
+            Self::Light => [1.0, 1.0, 1.0, 0.44],
+            Self::Dark => [0.05, 0.05, 0.06, 0.44],
+            Self::Neutral => [0.42, 0.42, 0.44, 0.44],
+        }
+    }
+}
+
+/// Cristal de una barra lateral o de la Terminal, en píxeles físicos.
+#[derive(Debug, Clone, Copy)]
+pub struct WindowGlass {
+    /// Lo que hay detrás, en la pantalla capturada.
+    pub src: Rectangle<i32, Physical>,
+    /// Dónde se dibuja: lo mismo, salvo al capturar la ventana en una textura aparte.
+    pub dst: Rectangle<i32, Physical>,
+    pub radius: f32,
+    pub scale: f32,
+    pub tone: WindowTone,
+    pub alpha: f32,
+}
+
+impl WindowGlass {
+    /// Zona de pantalla que lee el esmerilado: nunca sale de la ventana, porque fuera están su propia
+    /// sombra y lo que no se ha capturado.
+    pub fn region(&self, screen: Size<i32, Physical>) -> Rectangle<i32, Physical> {
+        let i = WINDOW_READ_INSET;
+        Rectangle::new(
+            self.src.loc + Point::from((i, i)),
+            Size::from(((self.src.size.w - i * 2).max(0), (self.src.size.h - i * 2).max(0))),
         )
         .intersection(Rectangle::from_size(screen))
         .unwrap_or_default()
@@ -841,9 +904,34 @@ void main() {
 }
 "#;
 
+/// Distancia a un squircle y realce de color, comunes a los menús y a las ventanas.
+macro_rules! squircle_glsl {
+    () => {
+        r#"
+const float EXPONENT = 4.2;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+// Distancia (negativa dentro) y normal del cuerpo, un squircle.
+vec3 body(vec2 p, vec2 half_size, float r) {
+    vec2 sp = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    vec2 q = abs(p) - half_size + vec2(r);
+    vec2 c = max(q, vec2(0.0));
+    if (c.x > 0.0 && c.y > 0.0) {
+        float l = pow(pow(c.x, EXPONENT) + pow(c.y, EXPONENT), 1.0 / EXPONENT);
+        vec2 g = pow(c / l, vec2(EXPONENT - 1.0));
+        float gl = max(length(g), 1e-4);
+        return vec3((l - r) / gl, sp * g / gl);
+    }
+    return vec3(max(q.x, q.y) - r, (q.x > q.y) ? vec2(sp.x, 0.0) : vec2(0.0, sp.y));
+}
+"#
+    };
+}
+
 /// Menús y globos. `u_texture` es el esmerilado corto y `u_wide` el largo; `u_tip`, el contorno del
 /// pico (px, relativo a la esquina del cuerpo), que solo cuenta si `u_has_tip` es 1.
-const MENU_FRAG_SRC: &str = r#"#version 300 es
+const MENU_FRAG_SRC: &str = concat!(
+    r#"#version 300 es
 precision highp float;
 
 in vec2 v_px;
@@ -861,23 +949,9 @@ uniform float u_opacity;
 uniform float u_has_tip;
 uniform vec2 u_tip[19];
 
-const float EXPONENT = 4.2;
-const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-
-// Distancia (negativa dentro) y normal del cuerpo, un squircle.
-vec3 body(vec2 p, vec2 half_size, float r) {
-    vec2 sp = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
-    vec2 q = abs(p) - half_size + vec2(r);
-    vec2 c = max(q, vec2(0.0));
-    if (c.x > 0.0 && c.y > 0.0) {
-        float l = pow(pow(c.x, EXPONENT) + pow(c.y, EXPONENT), 1.0 / EXPONENT);
-        vec2 g = pow(c / l, vec2(EXPONENT - 1.0));
-        float gl = max(length(g), 1e-4);
-        return vec3((l - r) / gl, sp * g / gl);
-    }
-    return vec3(max(q.x, q.y) - r, (q.x > q.y) ? vec2(sp.x, 0.0) : vec2(0.0, sp.y));
-}
-
+"#,
+    squircle_glsl!(),
+    r#"
 // Cuerpo y pico como una sola silueta: bajo la base del pico el lado de arriba no cuenta como borde.
 vec3 bubble(vec2 p, vec2 half_size, float r) {
     vec3 b = body(p, half_size, r);
@@ -980,7 +1054,60 @@ void main() {
 
     frag_color = vec4(clamp(col, 0.0, 1.0) * cover, cover + shade * (1.0 - cover));
 }
-"#;
+"#
+);
+
+/// Barras laterales y Terminal. `u_texture` es el esmerilado corto y `u_wide` el largo; `u_shift` lleva
+/// de donde se dibuja a donde se leyó el fondo.
+const WINDOW_FRAG_SRC: &str = concat!(
+    r#"#version 300 es
+precision highp float;
+
+in vec2 v_px;
+out vec4 frag_color;
+
+uniform sampler2D u_texture;
+uniform sampler2D u_wide;
+uniform vec4 u_region;
+uniform float u_top_down;
+uniform vec4 u_tile;
+uniform vec2 u_shift;
+uniform float u_radius;
+uniform float u_scale;
+uniform vec4 u_paper;
+uniform float u_alpha;
+"#,
+    squircle_glsl!(),
+    r#"
+void main() {
+    vec2 half_size = u_tile.zw * 0.5;
+    vec2 p = v_px - (u_tile.xy + half_size);
+    float r = clamp(u_radius, 0.0, min(half_size.x, half_size.y));
+    vec3 s = body(p, half_size, r);
+    float cover = clamp(0.5 - s.x, 0.0, 1.0) * u_alpha;
+    if (cover <= 0.0) {
+        discard;
+    }
+
+    // Lente: junto al borde el fondo se dobla hacia dentro.
+    float d_pt = max(-s.x / u_scale, 0.0);
+    vec2 px = v_px + u_shift - s.yz * 22.0 * exp(-d_pt / 7.0) * u_scale;
+    vec2 t = (px - u_region.xy) / u_region.zw;
+    if (u_top_down < 0.5) {
+        t.y = 1.0 - t.y;
+    }
+    vec3 c = mix(texture(u_wide, t).rgb, texture(u_texture, t).rgb, 0.36);
+    // El papel apaga el color: se realza antes para que al final quede como el del fondo.
+    float luma = dot(c, LUMA);
+    c = clamp(vec3(luma) + (c - vec3(luma)) * 1.7, 0.0, 1.0);
+    vec3 col = mix(c, u_paper.rgb, u_paper.a);
+    // Ruido de menos de un nivel: en una superficie tan grande el degradado se vería a bandas.
+    float noise = fract(52.9829189 * fract(dot(floor(v_px), vec2(0.06711056, 0.00583715))));
+    col += vec3((noise - 0.5) * 1.5 / 255.0);
+    frag_color = vec4(clamp(col, 0.0, 1.0) * cover, cover);
+}
+"#
+);
 
 /// Convierte el color clave de los textos vibrantes en luz aditiva.
 ///
@@ -1094,6 +1221,10 @@ pub struct ControlCenterGlass {
     menu_targets: [[VeilTargets; 2]; MENU_TARGETS],
     /// El siguiente de `menu_targets` que se recicla.
     menu_next: usize,
+    window: Program,
+    /// Lo mismo para las ventanas de cristal.
+    window_targets: [[VeilTargets; 2]; WINDOW_TARGETS],
+    window_next: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1146,12 +1277,12 @@ impl ControlCenterGlass {
     pub fn new(gl: &ffi::Gles2) -> Option<Self> {
         unsafe {
             let sources =
-                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC, MENU_FRAG_SRC];
+                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC, FROST_FRAG_SRC, MENU_FRAG_SRC, WINDOW_FRAG_SRC];
             let programs: Vec<Program> = sources
                 .iter()
                 .map_while(|src| Program::new(gl, src))
                 .collect();
-            let [veil, dim, flat, copy, tile, frost, menu] = programs[..] else {
+            let [veil, dim, flat, copy, tile, frost, menu, window] = programs[..] else {
                 for p in programs {
                     gl.DeleteProgram(p.0);
                 }
@@ -1161,8 +1292,9 @@ impl ControlCenterGlass {
             let mut targets = [VeilTargets::default(); 3];
             let mut frost_targets = VeilTargets::default();
             let mut menu_targets = [[VeilTargets::default(); 2]; MENU_TARGETS];
-            let menus = menu_targets.iter_mut().flatten();
-            for t in targets.iter_mut().chain([&mut frost_targets]).chain(menus) {
+            let mut window_targets = [[VeilTargets::default(); 2]; WINDOW_TARGETS];
+            let pairs = menu_targets.iter_mut().chain(&mut window_targets).flatten();
+            for t in targets.iter_mut().chain([&mut frost_targets]).chain(pairs) {
                 gl.GenFramebuffers(2, t.fbos.as_mut_ptr());
                 gl.GenTextures(2, t.textures.as_mut_ptr());
             }
@@ -1179,6 +1311,9 @@ impl ControlCenterGlass {
                 menu,
                 menu_targets,
                 menu_next: 0,
+                window,
+                window_targets,
+                window_next: 0,
             })
         }
     }
@@ -1405,6 +1540,144 @@ impl ControlCenterGlass {
         }
     }
 
+    /// Reduce `region` del fondo a un cuarto de resolución y la esmerila con los dos σ de `frost` (px
+    /// lógicos), uno en cada destino: el largo parte del corto, que ya trae su parte del desenfoque.
+    /// Deja enlazado el último FBO.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn render_frost_pair(
+        &self,
+        gl: &ffi::Gles2,
+        screen: Size<i32, Physical>,
+        backdrop: Backdrop,
+        region: Rectangle<i32, Physical>,
+        [near, wide]: [VeilTargets; 2],
+        frost: [f32; 2],
+        scale: f32,
+    ) {
+        let (w, h) = near.size;
+        let p = self.frost;
+        gl.UseProgram(p.0);
+        gl.Viewport(0, 0, w, h);
+        gl.Uniform1i(p.loc(gl, c"u_texture"), 0);
+        p.f4(gl, c"u_rect", rect_f(region));
+        p.f1(gl, c"u_ndc", 1.0);
+        p.f1(gl, c"u_top_down", if backdrop.top_down { 1.0 } else { 0.0 });
+        let px = scale / FROST_DOWNSCALE as f32;
+        let [s0, s1] = frost;
+        let (short, long) = (s0 * px, (s1 * s1 - s0 * s0).sqrt() * px);
+        let (sx, sy) = (1.0 / w as f32, 1.0 / h as f32);
+        let full = [1.0 / screen.w as f32, 1.0 / screen.h as f32];
+        let whole = rect_f(Rectangle::from_size(screen));
+        let part = rect_f(region);
+        // Con un σ largo las muestras se separan más de un píxel y el texto nítido de detrás dejaría
+        // rayas: una pasada corta previa las quita. Los menús, de σ corto, no la necesitan.
+        let pre = if short > FROST_PREFILTER_OVER { short * 0.35 } else { 0.0 };
+        let rest = (short * short - pre * pre).sqrt();
+        for (src, area, dst, step, sigma) in [
+            (backdrop.tex, whole, near.fbos[0], full, 0.0),
+            (near.textures[0], part, near.fbos[1], [sx, 0.0], pre),
+            (near.textures[1], part, near.fbos[0], [0.0, sy], pre),
+            (near.textures[0], part, near.fbos[1], [sx, 0.0], rest),
+            (near.textures[1], part, near.fbos[0], [0.0, sy], rest),
+            (near.textures[0], part, wide.fbos[1], [sx, 0.0], long),
+            (wide.textures[1], part, wide.fbos[0], [0.0, sy], long),
+        ]
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| pre > 0.0 || !matches!(i, 1 | 2))
+        .map(|(_, pass)| pass)
+        {
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, dst);
+            gl.BindTexture(ffi::TEXTURE_2D, src);
+            p.f4(gl, c"u_region", area);
+            p.f2(gl, c"u_step", step);
+            p.f1(gl, c"u_sigma", sigma);
+            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+        }
+    }
+
+    /// Dibuja el cristal de una ventana sobre el framebuffer enlazado, que puede no ser la pantalla
+    /// (`projection` es la suya; `screen`, el tamaño de la capturada).
+    pub fn render_window(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen: Size<i32, Physical>,
+        backdrop: Backdrop,
+        glass: &WindowGlass,
+    ) {
+        let region = glass.region(screen);
+        if region.size.w < 8 || region.size.h < 8 || backdrop.size != (screen.w, screen.h) || glass.alpha <= 0.002 {
+            return;
+        }
+        let scale = glass.scale.max(0.1);
+        // Tamaños de 16 en 16: al redimensionar la ventana no se recrean las texturas en cada paso.
+        let side = |v: i32| (v / FROST_DOWNSCALE + 15) / 16 * 16;
+        let (w, h) = (side(region.size.w), side(region.size.h));
+        let slot = self
+            .window_targets
+            .iter()
+            .position(|t| t[0].size == (w, h))
+            .unwrap_or_else(|| {
+                let next = self.window_next;
+                self.window_next = (next + 1) % WINDOW_TARGETS;
+                next
+            });
+
+        unsafe {
+            let state = GlState::save(gl);
+            if gl.VertexAttribDivisor.is_loaded() {
+                gl.VertexAttribDivisor(0, 0);
+                gl.VertexAttribDivisor(1, 0);
+            }
+            gl.DisableVertexAttribArray(0);
+            gl.DisableVertexAttribArray(1);
+            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.Disable(ffi::CULL_FACE);
+            gl.Disable(ffi::BLEND);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            for t in &mut self.window_targets[slot] {
+                t.ensure_size(gl, w, h);
+            }
+            let [near, wide] = self.window_targets[slot];
+            self.render_frost_pair(gl, screen, backdrop, region, [near, wide], WINDOW_FROST_PT, scale);
+
+            state.bind_target(gl);
+            gl.Enable(ffi::BLEND);
+            // El alfa también se escribe: la captura de una ventana parte de una textura vacía.
+            gl.BlendFuncSeparate(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA, ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+            let p = self.window;
+            gl.UseProgram(p.0);
+            gl.ActiveTexture(ffi::TEXTURE1);
+            let mut prev_tex1 = 0;
+            gl.GetIntegerv(ffi::TEXTURE_BINDING_2D, &mut prev_tex1);
+            gl.BindTexture(ffi::TEXTURE_2D, wide.textures[0]);
+            gl.ActiveTexture(ffi::TEXTURE0);
+            gl.BindTexture(ffi::TEXTURE_2D, near.textures[0]);
+            gl.Uniform1i(p.loc(gl, c"u_texture"), 0);
+            gl.Uniform1i(p.loc(gl, c"u_wide"), 1);
+            gl.UniformMatrix3fv(p.loc(gl, c"u_matrix"), 1, ffi::FALSE, projection.as_ptr());
+            let shift = glass.src.loc - glass.dst.loc;
+            p.f4(gl, c"u_rect", rect_f(glass.dst));
+            p.f1(gl, c"u_ndc", 0.0);
+            p.f1(gl, c"u_top_down", if backdrop.top_down { 1.0 } else { 0.0 });
+            p.f4(gl, c"u_region", rect_f(region));
+            p.f4(gl, c"u_tile", rect_f(glass.dst));
+            p.f2(gl, c"u_shift", [shift.x as f32, shift.y as f32]);
+            p.f1(gl, c"u_radius", glass.radius);
+            p.f1(gl, c"u_scale", scale);
+            p.f4(gl, c"u_paper", glass.tone.paper());
+            p.f1(gl, c"u_alpha", glass.alpha.clamp(0.0, 1.0));
+            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
+
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            gl.ActiveTexture(ffi::TEXTURE1);
+            gl.BindTexture(ffi::TEXTURE_2D, prev_tex1 as u32);
+            state.restore(gl);
+        }
+    }
+
     /// Dibuja la sombra y el cristal de un menú sobre el framebuffer enlazado.
     pub fn render_menu(
         &mut self,
@@ -1452,36 +1725,9 @@ impl ControlCenterGlass {
             }
             let [near, wide] = self.menu_targets[slot];
 
-            // 1. Fondo a un cuarto de resolución, y de ahí los dos esmerilados: el largo parte del
-            // corto, que ya trae su parte del desenfoque.
-            let p = self.frost;
-            gl.UseProgram(p.0);
-            gl.Viewport(0, 0, w, h);
-            gl.Uniform1i(p.loc(gl, c"u_texture"), 0);
-            p.f4(gl, c"u_rect", rect_f(region));
-            p.f1(gl, c"u_ndc", 1.0);
-            p.f1(gl, c"u_top_down", top_down);
-            let px = scale / FROST_DOWNSCALE as f32;
-            let [s0, s1] = MENU_FROST_PT;
-            let (short, long) = (s0 * px, (s1 * s1 - s0 * s0).sqrt() * px);
-            let (sx, sy) = (1.0 / w as f32, 1.0 / h as f32);
-            let full = [1.0 / screen.w as f32, 1.0 / screen.h as f32];
-            let whole = rect_f(Rectangle::from_size(screen));
+            // 1. Los dos esmerilados del fondo.
+            self.render_frost_pair(gl, screen, backdrop, region, [near, wide], MENU_FROST_PT, scale);
             let part = rect_f(region);
-            for (src, area, dst, step, sigma) in [
-                (backdrop.tex, whole, near.fbos[0], full, 0.0),
-                (near.textures[0], part, near.fbos[1], [sx, 0.0], short),
-                (near.textures[1], part, near.fbos[0], [0.0, sy], short),
-                (near.textures[0], part, wide.fbos[1], [sx, 0.0], long),
-                (wide.textures[1], part, wide.fbos[0], [0.0, sy], long),
-            ] {
-                gl.BindFramebuffer(ffi::FRAMEBUFFER, dst);
-                gl.BindTexture(ffi::TEXTURE_2D, src);
-                p.f4(gl, c"u_region", area);
-                p.f2(gl, c"u_step", step);
-                p.f1(gl, c"u_sigma", sigma);
-                gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
-            }
 
             // 2. Sombra y cristal, con el pico si lo hay.
             state.bind_target(gl);
@@ -1858,6 +2104,26 @@ mod tests {
         // Fuera de la pantalla no hay nada que leer.
         menu.rect.loc.x = 5000;
         assert_eq!(menu.region(screen).size, Size::default());
+    }
+
+    #[test]
+    fn window_glass_only_reads_what_is_behind_the_window() {
+        let rect = |x, y, w, h| Rectangle::new(Point::from((x, y)), Size::from((w, h)));
+        let mut glass = WindowGlass {
+            src: rect(100, 50, 358, 900),
+            dst: rect(0, 0, 358, 900),
+            radius: 33.0,
+            scale: 1.5,
+            tone: WindowTone::Light,
+            alpha: 1.0,
+        };
+        let screen = Size::from((1920, 1080));
+        assert_eq!(glass.region(screen), rect(102, 52, 354, 896));
+        // A medias fuera de la pantalla, y fuera del todo.
+        glass.src = rect(-200, 700, 358, 900);
+        assert_eq!(glass.region(screen), rect(0, 702, 156, 378));
+        glass.src = rect(3000, 0, 358, 900);
+        assert_eq!(glass.region(screen).size, Size::from((0, 0)));
     }
 
     #[test]

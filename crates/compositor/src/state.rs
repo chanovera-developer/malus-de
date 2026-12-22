@@ -1421,6 +1421,14 @@ pub fn is_full_translucent_window(window: &smithay::desktop::Window) -> bool {
     false
 }
 
+/// Identifica si una ventana es de Malus Terminal.
+pub fn is_terminal_window(window: &smithay::desktop::Window) -> bool {
+    window
+        .wl_surface()
+        .and_then(|surface| toplevel_info(&surface).0)
+        .is_some_and(|app_id| is_malus_terminal_identifier(&app_id.to_lowercase()))
+}
+
 /// Identifica si una ventana corresponde al explorador nativo Branches (`malus-de-branches`).
 pub fn is_branches_window(window: &smithay::desktop::Window) -> bool {
     let check = |app_id: &Option<String>, title: &Option<String>| -> bool {
@@ -1521,6 +1529,7 @@ pub struct WindowRenderFlags {
     pub is_branches: bool,
     pub is_translucent: bool,
     pub is_full_translucent: bool,
+    pub is_terminal: bool,
     pub popup_effects_enabled: bool,
     pub uses_ssd: bool,
 }
@@ -1542,9 +1551,8 @@ impl WindowRenderFlags {
             .as_deref()
             .is_some_and(is_browser_identifier);
 
-        let is_full_translucent = id_lower
-            .as_deref()
-            .is_some_and(|lower| is_quicklook_identifier(lower) || is_malus_terminal_identifier(lower));
+        let is_terminal = id_lower.as_deref().is_some_and(is_malus_terminal_identifier);
+        let is_full_translucent = is_terminal || id_lower.as_deref().is_some_and(is_quicklook_identifier);
 
         let is_branches = !is_full_translucent
             && (id_lower.as_deref().is_some_and(|lower| {
@@ -1584,6 +1592,7 @@ impl WindowRenderFlags {
             is_branches,
             is_translucent,
             is_full_translucent,
+            is_terminal,
             popup_effects_enabled,
             uses_ssd,
         }
@@ -4685,6 +4694,7 @@ impl MalusState {
                         is_translucent: is_translucent_window(win),
                         is_branches: flags.is_branches,
                         is_full_translucent: flags.is_full_translucent,
+                        is_terminal: flags.is_terminal,
                         custom_corner_radius: None,
                         blur_insets: (0, 0, 0, 0),
                         title: window_title_for_ssd(win),
@@ -4757,6 +4767,7 @@ impl MalusState {
                 is_translucent: is_translucent_window(win),
                 is_branches: flags.is_branches,
                 is_full_translucent: flags.is_full_translucent,
+                        is_terminal: flags.is_terminal,
                 custom_corner_radius: None,
                 blur_insets: (0, 0, 0, 0),
                 title: window_title_for_ssd(win),
@@ -12815,6 +12826,7 @@ impl WlrLayerShellHandler for MalusState {
                         is_translucent: false,
                         is_branches: false,
                         is_full_translucent: false,
+                        is_terminal: false,
                         custom_corner_radius: Some(
                             crate::media_keys::NOTIFICATION_CORNER_RADIUS as f32,
                         ),

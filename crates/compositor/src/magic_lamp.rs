@@ -448,6 +448,7 @@ uniform int u_backdrop_top_down;
 uniform vec4 u_glass_rect;      // zona esmerilada (x, y, w, h) en píxeles de la captura
 uniform vec2 u_tex_size;
 uniform float u_glass_radius;
+uniform vec4 u_paper;           // papel del cristal de la ventana (ver `WindowTone`)
 
 float glass_mask() {
     vec2 b = u_glass_rect.zw * 0.5;
@@ -473,6 +474,11 @@ void main() {
             uv.y = 1.0 - uv.y;
         }
         vec3 back = texture(u_backdrop, uv).rgb;
+        if (u_paper.a > 0.0) {
+            // Mismo color que `WINDOW_FRAG_SRC`, para que no salte al empezar ni al acabar.
+            float luma = dot(back, vec3(0.2126, 0.7152, 0.0722));
+            back = mix(clamp(vec3(luma) + (back - vec3(luma)) * 1.7, 0.0, 1.0), u_paper.rgb, u_paper.a);
+        }
         tex += vec4(back * mask, mask) * (1.0 - tex.a);
     }
     if (tex.a <= 0.002) {
@@ -487,6 +493,8 @@ void main() {
 pub struct GenieGlass {
     pub rect: Rectangle<i32, Physical>,
     pub corner_radius: f32,
+    /// Tono del cristal de las barras laterales y la Terminal; `None`, solo el desenfoque.
+    pub tone: Option<crate::cc_glass::WindowTone>,
 }
 
 /// Región de pantalla que barre la malla: la unión de la ventana y su hueco del Dock. Es la misma
@@ -525,6 +533,7 @@ pub struct GeniePipeline {
     u_glass_rect: ffi::types::GLint,
     u_tex_size: ffi::types::GLint,
     u_glass_radius: ffi::types::GLint,
+    u_paper: ffi::types::GLint,
 }
 
 impl GeniePipeline {
@@ -554,6 +563,7 @@ impl GeniePipeline {
                 u_glass_rect: get_loc("u_glass_rect"),
                 u_tex_size: get_loc("u_tex_size"),
                 u_glass_radius: get_loc("u_glass_radius"),
+                u_paper: get_loc("u_paper"),
                 program,
             })
         }
@@ -679,6 +689,8 @@ impl GeniePipeline {
                 let tex_size = texture.size();
                 gl.Uniform2f(self.u_tex_size, tex_size.w as f32, tex_size.h as f32);
                 gl.Uniform1f(self.u_glass_radius, glass.corner_radius);
+                let [r, g, b, a] = glass.tone.map_or([0.0; 4], |t| t.paper());
+                gl.Uniform4f(self.u_paper, r, g, b, a);
             }
 
             gl.DrawArrays(ffi::TRIANGLES, 0, n_rows * 6);

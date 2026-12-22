@@ -1844,7 +1844,7 @@ impl BranchesWindow {
             &sidebar_top_handle,
             24.0,
             4.0,
-            malus_de_common::frosted_header::FrostedHeaderKind::Sidebar,
+            malus_de_common::frosted_header::FrostedHeaderKind::GlassSidebar,
         );
         left_pane.append(&sidebar_frosted);
 

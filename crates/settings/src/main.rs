@@ -454,7 +454,7 @@ pub(crate) fn apply_liquid_glass_opacity_css(opacity: f64) {
     );
     let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
     let pop_a = malus_de_common::config::scaled_liquid_glass_alpha(0.78, scale, 0.14, 0.96);
-    let side_a = malus_de_common::config::scaled_liquid_glass_alpha(0.72, scale, 0.12, 0.96);
+    let side_a = malus_de_common::config::sidebar_glass_alpha(scale);
     let side_tint = malus_de_common::config::sidebar_tint_background_image_css(
         malus_de_common::config::load_tint_windows_with_wallpaper(),
     );
@@ -898,7 +898,7 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         &sidebar_top_header,
         24.0,
         4.0,
-        malus_de_common::frosted_header::FrostedHeaderKind::Sidebar,
+        malus_de_common::frosted_header::FrostedHeaderKind::GlassSidebar,
     );
     {
         let body_sync = sidebar_body.clone();

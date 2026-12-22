@@ -665,6 +665,8 @@ pub struct PreparedDeckCard {
     pub card_radius_phys: i32,
     pub card_alpha: f32,
     pub blur_rect_phys: Option<Rectangle<i32, Physical>>,
+    /// Tono de su cristal, si es de las que lo llevan.
+    pub tone: Option<crate::cc_glass::WindowTone>,
     pub depth_dim: f32,
     pub is_front: bool,
     pub ssd_elem: Option<MemoryRenderBufferRenderElement<GlesRenderer>>,
@@ -749,6 +751,7 @@ pub fn prepare_deck_cards(
         let mut ssd_elem = None;
         let mut scaled_elems = Vec::new();
         let mut blur_rect_phys = None;
+        let mut tone = None;
 
         if card_alpha > 0.02 {
             if let Some((_, win, orig_total_sz, uses_ssd)) = win_entry {
@@ -759,6 +762,18 @@ pub fn prepare_deck_cards(
                 let tb_logical = if *uses_ssd { SSD_TITLEBAR_HEIGHT } else { 0 };
                 let scaled_tb_phys = ((tb_logical as f64 * k * scale).round() as i32).max(0);
 
+                if let Some(surf) = win.wl_surface() {
+                    let flags = crate::state::WindowRenderFlags::from_window(win, surf.as_ref());
+                    tone = crate::backend::window_glass_tone(
+                        win_geo.to_f64().to_physical(scale).to_i32_round(),
+                        flags.is_translucent,
+                        flags.is_branches,
+                        flags.is_full_translucent,
+                        flags.is_terminal,
+                        is_dark,
+                        scale,
+                    );
+                }
                 if crate::state::is_translucent_window(win) {
                     blur_rect_phys = Some(if crate::state::is_branches_window(win) {
                         let sb_w = ((212.0 * k * scale).round() as i32 + card_radius_phys + 4)
@@ -834,6 +849,7 @@ pub fn prepare_deck_cards(
             card_radius_phys,
             card_alpha,
             blur_rect_phys,
+            tone,
             depth_dim: layout.depth_dim * header_alpha,
             is_front,
             ssd_elem,
@@ -904,6 +920,18 @@ pub fn render_deck_frame(
             if let Some(ref mut b) = blur {
                 if let Some(blur_rect) = card.blur_rect_phys {
                     let _ = frame.with_context(|gl| {
+                        if let Some(tone) = card.tone {
+                            let glass = crate::cc_glass::WindowGlass {
+                                src: blur_rect,
+                                dst: blur_rect,
+                                radius: card.card_radius_phys as f32,
+                                scale: scale as f32,
+                                tone,
+                                alpha: card.card_alpha,
+                            };
+                            b.render_window_glass(gl, projection, screen_size, &glass);
+                            return;
+                        }
                         b.render_captured_blur_alpha(
                             gl,
                             projection,

@@ -130,7 +130,7 @@ impl Default for TerminalConfig {
             custom_bg: None,
             custom_fg: None,
             custom_cursor: None,
-            opacity: 0.95,
+            opacity: 0.68,
             blur_enabled: true,
             font_family: "JetBrains Mono".to_string(),
             font_size: 13.0,
@@ -486,7 +486,7 @@ mod tests {
         let mut cfg = TerminalConfig::default();
         let dark = cfg.resolve_theme(false, false);
         assert_eq!(dark.palette.id, "malus_glass_dark");
-        assert!((dark.bg_alpha - 0.95).abs() < 1e-6);
+        assert!((dark.bg_alpha - 0.68).abs() < 1e-6);
         assert!(dark.blur_active);
 
         // En modo Automático sigue el tema claro/oscuro del entorno

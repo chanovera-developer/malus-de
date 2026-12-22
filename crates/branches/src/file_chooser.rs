@@ -998,7 +998,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         &sidebar_top,
         24.0,
         4.0,
-        malus_de_common::frosted_header::FrostedHeaderKind::Sidebar,
+        malus_de_common::frosted_header::FrostedHeaderKind::GlassSidebar,
     );
     let left_pane = GtkBox::builder()
         .orientation(Orientation::Vertical)

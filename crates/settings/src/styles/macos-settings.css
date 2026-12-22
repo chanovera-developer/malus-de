@@ -107,7 +107,7 @@ paned.settings-main-paned > separator {
 }
 
 .macos-sidebar {
-    background-color: alpha(@window_bg_color, 0.72);
+    background-color: alpha(@window_bg_color, 0.50);
     border-right: 1px solid alpha(@borders, 0.28);
     min-width: 200px;
     padding: 0px;

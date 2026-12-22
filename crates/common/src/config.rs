@@ -732,6 +732,23 @@ pub fn scaled_liquid_glass_alpha(base_alpha: f64, scale: f64, min_a: f64, max_a:
     (base_alpha * scale).clamp(min_a, max_a)
 }
 
+/// Alfa del tinte `@window_bg_color` de las barras laterales. Es ligero porque el compositor ya acota
+/// el brillo de lo que hay detrás (`WindowGlass`); con la opacidad al máximo queda casi liso, y con
+/// «Reducir transparencia», opaco.
+pub fn sidebar_glass_alpha(scale: f64) -> f64 {
+    const BASE: f64 = 0.50;
+    const MAX: f64 = 0.96;
+    // El deslizador llega a 0,95 / 0,55 de la opacidad predeterminada.
+    const TOP: f64 = 0.95 / DEFAULT_LIQUID_GLASS_OPACITY;
+    if scale >= SOLID_GLASS_SCALE {
+        1.0
+    } else if scale <= 1.0 {
+        (BASE * scale).max(0.12)
+    } else {
+        BASE + (MAX - BASE) * ((scale - 1.0) / (TOP - 1.0)).min(1.0)
+    }
+}
+
 pub const MALUS_GTK_CSS_SIDEBAR_COMMON: &str = include_str!("styles/sidebar-common.css");
 
 pub const MALUS_GTK_CSS_SIDEBAR_LIGHT: &str = include_str!("styles/sidebar-light.css");
@@ -7861,6 +7878,15 @@ impl SoundConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_tint_follows_the_opacity_slider() {
+        assert_eq!(sidebar_glass_alpha(SOLID_GLASS_SCALE), 1.0);
+        assert!((sidebar_glass_alpha(1.0) - 0.50).abs() < 1e-9);
+        assert!((sidebar_glass_alpha(0.95 / DEFAULT_LIQUID_GLASS_OPACITY) - 0.96).abs() < 1e-9);
+        let steps: Vec<f64> = (3..=19).map(|i| sidebar_glass_alpha(i as f64 * 0.05 / DEFAULT_LIQUID_GLASS_OPACITY)).collect();
+        assert!(steps.windows(2).all(|w| w[0] < w[1]), "{steps:?}");
+    }
 
     static I18N_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
