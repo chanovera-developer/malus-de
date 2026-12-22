@@ -23,6 +23,7 @@ mod status_bar;
 mod terminal_drawer;
 mod terminal_emu;
 mod toolbar_customizer;
+mod toolbar_layout;
 mod view_options;
 mod views;
 

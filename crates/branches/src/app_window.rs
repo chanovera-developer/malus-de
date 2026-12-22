@@ -6,6 +6,7 @@ use crate::path_bar::PathBar;
 use crate::quick_look::QuickLook;
 use crate::sidebar::Sidebar;
 use crate::status_bar::StatusBar;
+use crate::toolbar_layout::Role;
 use crate::toolbar_customizer::{
     build_drag_icon_widget, build_item_preview, compute_drop_index, create_flexible_space_graphic,
     insert_or_move_item, move_item_index, remove_item_at, ToolbarCustomizerSheet,
@@ -29,10 +30,9 @@ const BRANCHES_SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH
 /// caja: a 18 px el trazo visible mide ~16 px, como los iconos de Finder (15–18 pt).
 const TOOLBAR_ICON_PX: i32 = 18;
 /// Cápsula de Finder: 37 pt de alto (botón de 29 + 4 de margen interior por lado).
-const BRANCHES_SEARCH_HEIGHT: i32 = malus_de_ui::glass::SEARCH_FIELD_HEIGHT;
-const BRANCHES_SEARCH_COLLAPSED_WIDTH: i32 = 37;
-const BRANCHES_SEARCH_EXPANDED_WIDTH: i32 = 196;
-const BRANCHES_SEARCH_ANIM_MS: f64 = 180.0;
+/// Lo que tarda la lupa en convertirse en campo de búsqueda y en volver, medido en Finder.
+const BRANCHES_SEARCH_OPEN_MS: f64 = 220.0;
+const BRANCHES_SEARCH_CLOSE_MS: f64 = 160.0;
 const SEARCH_SQUIRCLE_EXPONENT: f64 = 4.2;
 const SEARCH_SQUIRCLE_SEGMENTS: usize = 20;
 
@@ -354,11 +354,51 @@ pub(crate) fn show_branches_alert_modal(
     ok_btn.grab_focus();
 }
 
-/// Envuelve un `SearchEntry` en la misma cápsula squircle en Cairo que el filtro de Ajustes.
-fn create_squircle_search_shell(entry: &SearchEntry) -> Overlay {
-    let shell = malus_de_ui::glass::input_shell(entry, BRANCHES_SEARCH_HEIGHT, None);
-    shell.set_halign(Align::End);
-    shell
+/// Vistas de una carpeta, en el orden del selector: identificador, icono, texto del menú, atajo y nombre
+/// corto en español y en inglés.
+const VIEW_MODES: [(&str, &str, &str, &str, &str, &str); 4] = [
+    ("icons", "view-grid-symbolic", "branches_menu.view_as_icons", "Ctrl+1", "Iconos", "Icons"),
+    ("list", "view-list-symbolic", "branches_menu.view_as_list", "Ctrl+2", "Lista", "List"),
+    ("columns", "view-dual-symbolic", "branches_menu.view_as_columns", "Ctrl+3", "Columnas", "Columns"),
+    ("gallery", "view-paged-symbolic", "branches_menu.view_as_gallery", "Ctrl+4", "Galería", "Gallery"),
+];
+
+/// Primer `MenuButton` de un elemento de la barra.
+fn find_menu_button(widget: &gtk4::Widget) -> Option<MenuButton> {
+    if let Some(button) = widget.downcast_ref::<MenuButton>() {
+        return Some(button.clone());
+    }
+    std::iter::successors(widget.first_child(), |c| c.next_sibling()).find_map(|c| find_menu_button(&c))
+}
+
+/// Primer `Button` de un elemento de la barra.
+fn find_plain_button(widget: &gtk4::Widget) -> Option<Button> {
+    if let Some(button) = widget.downcast_ref::<Button>() {
+        return Some(button.clone());
+    }
+    std::iter::successors(widget.first_child(), |c| c.next_sibling()).find_map(|c| find_plain_button(&c))
+}
+
+/// Abre el menú de un botón de la barra que está recogido en `»`: se lo presta a `anchor` y se lo
+/// devuelve al cerrarse.
+fn open_borrowed_popover(button: &MenuButton, anchor: &gtk4::Widget) {
+    let Some(popover) = button.popover() else { return };
+    button.set_popover(None::<&Popover>);
+    popover.set_parent(anchor);
+    let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::new(RefCell::new(None));
+    let (button, handler_c) = (button.clone(), handler.clone());
+    let id = popover.connect_closed(move |popover| {
+        if let Some(id) = handler_c.borrow_mut().take() {
+            popover.disconnect(id);
+        }
+        let (popover, button) = (popover.clone(), button.clone());
+        glib::idle_add_local_once(move || {
+            popover.unparent();
+            button.set_popover(Some(&popover));
+        });
+    });
+    handler.replace(Some(id));
+    popover.popup();
 }
 
 struct BranchesTab {
@@ -497,7 +537,7 @@ struct ToolbarWidgetPool {
     nav_box: GtkBox,
     title_box: GtkBox,
     path_pill_box: GtkBox,
-    view_box: GtkBox,
+    view_box: crate::toolbar_layout::ViewSwitcher,
     sort_pill_box: GtkBox,
     split_pill_box: GtkBox,
     share_menu_btn: MenuButton,
@@ -705,7 +745,7 @@ pub struct BranchesWindow {
     header_slot: GtkBox,
     header_toolbar: GtkBox,
     header_handle: WindowHandle,
-    toolbar_items_box: GtkBox,
+    toolbar_items_box: crate::toolbar_layout::ToolbarRow,
     toolbar_drop_indicator: GtkBox,
     toolbar_slot_widgets: Rc<RefCell<Vec<Overlay>>>,
     toolbar_pool: Rc<ToolbarWidgetPool>,
@@ -744,14 +784,14 @@ pub struct BranchesWindow {
     title_label: Label,
     view_mode_icon: Image,
     view_mode_inline_label: Label,
-    view_mode_checks: Rc<Vec<(&'static str, Image)>>,
+    view_mode_segments: Rc<Vec<(&'static str, Button)>>,
     quick_look: Rc<QuickLook>,
     job_ui: Rc<JobUiController>,
     group_by_action: gio::SimpleAction,
     sort_by_action: gio::SimpleAction,
     sort_order_action: gio::SimpleAction,
     search_recursive_action: gio::SimpleAction,
-    search_shell: Overlay,
+    search_field: crate::toolbar_layout::SearchField,
     search_entry: SearchEntry,
     search_toggle_btn: Button,
     search_expanded: Rc<Cell<bool>>,
@@ -850,7 +890,6 @@ impl BranchesWindow {
             if show_chevron {
                 let chev = Image::from_icon_name("pan-down-symbolic");
                 chev.set_pixel_size(10);
-                chev.set_opacity(0.75);
                 icon_wrap.append(&chev);
             }
             let lbl = Label::builder()
@@ -987,35 +1026,57 @@ impl BranchesWindow {
             .build();
         title_box.append(&title_label);
 
-        // 3. Botón único de visualización con desplegable (el icono refleja la vista seleccionada)
-        let view_box = crate::glass_pill::GlassPill::new_box();
-        view_box.add_css_class("branches-toolbar-solo-pill");
+        // 3. Selector de vistas: una cápsula con un botón por vista o, si no cabe, un solo botón con el
+        // icono de la elegida, cuyo menú se abre encima de él.
+        let view_segments_pill = crate::glass_pill::GlassPill::new_box();
+        view_segments_pill.add_css_class("linked");
+        view_segments_pill.add_css_class("branches-view-segments");
+        let mut view_mode_segments: Vec<(&'static str, Button)> = Vec::new();
+        for (idx, (mode_id, icon_name, label_key, shortcut, es_name, en_name)) in VIEW_MODES.into_iter().enumerate() {
+            if idx > 0 {
+                let divider = GtkBox::new(Orientation::Vertical, 0);
+                divider.add_css_class("branches-pill-divider");
+                divider.set_valign(Align::Center);
+                view_segments_pill.append(&divider);
+            }
+            let btn = Button::builder()
+                .child(&make_dual_content(icon_name, if es_ui { es_name } else { en_name }, false))
+                .tooltip_text(format!("{} ({shortcut})", malus_de_common::i18n::t(label_key)))
+                .valign(Align::Center)
+                .css_classes(["branches-tool-btn"])
+                .build();
+            let bw_vm = win_weak_holder.clone();
+            btn.connect_clicked(move |_| {
+                if let Some(bw) = bw_vm.borrow().upgrade() {
+                    bw.set_active_view_mode(mode_id);
+                }
+            });
+            view_segments_pill.append(&btn);
+            view_mode_segments.push((mode_id, btn));
+        }
+        let view_mode_segments = Rc::new(view_mode_segments);
 
-        let view_btn_content = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(2)
-            .halign(Align::Center)
-            .valign(Align::Center)
-            .build();
         let view_icon_wrap = GtkBox::builder()
             .orientation(Orientation::Horizontal)
-            .spacing(1)
+            .spacing(4)
             .halign(Align::Center)
             .valign(Align::Center)
             .build();
         let view_mode_icon = Image::from_icon_name("view-grid-symbolic");
         view_mode_icon.set_pixel_size(TOOLBAR_ICON_PX);
-        let view_chev = Image::from_icon_name("pan-down-symbolic");
-        view_chev.set_pixel_size(10);
-        view_chev.set_opacity(0.75);
         view_icon_wrap.append(&view_mode_icon);
-        view_icon_wrap.append(&view_chev);
-
+        view_icon_wrap.append(&malus_de_ui::select::up_down());
         let view_mode_inline_label = Label::builder()
             .label(if es_ui { "Iconos" } else { "Icons" })
             .visible(false)
             .valign(Align::Center)
             .css_classes(["branches-tool-inline-label"])
+            .build();
+        let view_btn_content = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(2)
+            .halign(Align::Center)
+            .valign(Align::Center)
             .build();
         view_btn_content.append(&view_icon_wrap);
         view_btn_content.append(&view_mode_inline_label);
@@ -1023,94 +1084,25 @@ impl BranchesWindow {
             view_icon_wrap.upcast(),
             view_mode_inline_label.clone().upcast(),
         );
-
-        let view_popover = Popover::builder()
-            .css_classes(["malus-popover-menu"])
-            .build();
-        let view_pop_box = GtkBox::new(Orientation::Vertical, 1);
-        let mut view_mode_checks_vec: Vec<(&'static str, Image)> = Vec::new();
-        for (mode_id, icon_name, label_key, shortcut) in [
-            (
-                "icons",
-                "view-grid-symbolic",
-                "branches_menu.view_as_icons",
-                "Ctrl+1",
-            ),
-            (
-                "list",
-                "view-list-symbolic",
-                "branches_menu.view_as_list",
-                "Ctrl+2",
-            ),
-            (
-                "columns",
-                "view-dual-symbolic",
-                "branches_menu.view_as_columns",
-                "Ctrl+3",
-            ),
-            (
-                "gallery",
-                "view-paged-symbolic",
-                "branches_menu.view_as_gallery",
-                "Ctrl+4",
-            ),
-        ] {
-            let row = GtkBox::new(Orientation::Horizontal, 8);
-            let check = Image::builder()
-                .icon_name("object-select-symbolic")
-                .pixel_size(12)
-                .width_request(14)
-                .valign(Align::Center)
-                .opacity(if mode_id == "icons" { 1.0 } else { 0.0 })
-                .build();
-            let ic = Image::builder()
-                .icon_name(icon_name)
-                .pixel_size(14)
-                .valign(Align::Center)
-                .build();
-            let lbl = Label::builder()
-                .label(malus_de_common::i18n::t(label_key))
-                .xalign(0.0)
-                .hexpand(true)
-                .build();
-            let sc = Label::builder()
-                .label(shortcut)
-                .xalign(1.0)
-                .halign(Align::End)
-                .css_classes(["menu-shortcut-hint"])
-                .build();
-            row.append(&check);
-            row.append(&ic);
-            row.append(&lbl);
-            row.append(&sc);
-            let btn = Button::builder()
-                .child(&row)
-                .has_frame(false)
-                .css_classes(["popover-menu-item"])
-                .build();
-            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
-            let bw_vm = win_weak_holder.clone();
-            let pop_c = view_popover.clone();
-            btn.connect_clicked(move |_| {
-                pop_c.popdown();
-                if let Some(bw) = bw_vm.borrow().upgrade() {
-                    bw.set_active_view_mode(mode_id);
-                }
-            });
-            view_pop_box.append(&btn);
-            view_mode_checks_vec.push((mode_id, check));
-        }
-        malus_de_ui::popover::set_content(&view_popover, &view_pop_box);
-        let view_mode_checks = Rc::new(view_mode_checks_vec);
-
-        let view_menu_btn = MenuButton::builder()
+        let view_compact_btn = Button::builder()
             .child(&view_btn_content)
             .tooltip_text(ToolbarItemKind::View.label())
             .valign(Align::Center)
             .css_classes(["branches-tool-btn"])
-            .popover(&view_popover)
             .build();
-        view_box.append(&view_menu_btn);
+        {
+            let bw_vm = win_weak_holder.clone();
+            let icon = view_mode_icon.clone();
+            view_compact_btn.connect_clicked(move |btn| {
+                if let Some(bw) = bw_vm.borrow().upgrade() {
+                    bw.open_view_mode_menu(btn, &icon);
+                }
+            });
+        }
+        let view_compact_pill = crate::glass_pill::GlassPill::new_box();
+        view_compact_pill.add_css_class("branches-toolbar-solo-pill");
+        view_compact_pill.append(&view_compact_btn);
+        let view_box = crate::toolbar_layout::ViewSwitcher::new(&view_segments_pill, &view_compact_pill);
 
         // 3b. Cápsula de agrupación (menú «Grupo» estilo Finder: Ninguno / separador / criterios)
         let sort_pill_box = crate::glass_pill::GlassPill::new_box();
@@ -1348,14 +1340,9 @@ impl BranchesWindow {
             .width_chars(1)
             .hexpand(true)
             .halign(Align::Fill)
-            .height_request(BRANCHES_SEARCH_HEIGHT)
-            .valign(Align::Center)
             .vexpand(false)
-            .css_classes(["branches-search-entry"])
+            .css_classes(["branches-search-entry", "mui-glass-input"])
             .build();
-        let search_shell = create_squircle_search_shell(&search_entry);
-        search_shell.set_width_request(BRANCHES_SEARCH_COLLAPSED_WIDTH);
-        search_shell.set_visible(false);
 
         let search_toggle_btn = Button::builder()
             .child(&make_dual_content(
@@ -1369,17 +1356,11 @@ impl BranchesWindow {
             .css_classes(["branches-tool-btn", "branches-search-btn"])
             .build();
 
-        // El botón de búsqueda vive en su propia cápsula de cristal; la cápsula se oculta con él
-        // mientras el campo de búsqueda está desplegado.
+        // El botón y el campo comparten cápsula: al desplegarse es la misma, que se ensancha.
+        let search_field = crate::toolbar_layout::SearchField::new(&search_toggle_btn, &search_entry);
         let search_pill = crate::glass_pill::GlassPill::new_box();
         search_pill.add_css_class("branches-toolbar-solo-pill");
-        search_pill.append(&search_toggle_btn);
-        search_toggle_btn
-            .bind_property("visible", &search_pill, "visible")
-            .sync_create()
-            .build();
-
-        search_container.append(&search_shell);
+        search_pill.append(&search_field);
         search_container.append(&search_pill);
 
         // 8b. Herramientas personalizables adicionales (paleta «Personalizar barra de herramientas…»)
@@ -1904,14 +1885,32 @@ impl BranchesWindow {
             });
         }
 
-        // 7 pt entre cápsulas, medido en Finder.
-        let toolbar_items_box = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .spacing(7)
+        // Menú `»` con los botones que no caben.
+        let overflow_popover = Popover::builder().css_classes(["malus-popover-menu"]).build();
+        let overflow_btn = MenuButton::builder()
+            .child(&crate::toolbar_layout::overflow_glyph())
+            .tooltip_text(malus_de_common::i18n::t("branches.toolbar.more_tooltip"))
             .valign(Align::Center)
-            .hexpand(true)
-            .css_classes(["branches-toolbar-items-box"])
+            .css_classes(["branches-tool-btn"])
+            .popover(&overflow_popover)
             .build();
+        {
+            let bw_more = win_weak_holder.clone();
+            overflow_popover.connect_show(move |pop| {
+                if let Some(bw) = bw_more.borrow().upgrade() {
+                    bw.populate_toolbar_overflow(pop);
+                }
+            });
+        }
+        let overflow_pill = crate::glass_pill::GlassPill::new_box();
+        overflow_pill.add_css_class("branches-toolbar-solo-pill");
+        overflow_pill.add_css_class("branches-toolbar-overflow-pill");
+        overflow_pill.append(&overflow_btn);
+
+        let toolbar_items_box = crate::toolbar_layout::ToolbarRow::new(&overflow_pill);
+        toolbar_items_box.set_valign(Align::Center);
+        toolbar_items_box.set_hexpand(true);
+        toolbar_items_box.add_css_class("branches-toolbar-items-box");
 
         let toolbar_drop_indicator = GtkBox::builder()
             .orientation(Orientation::Vertical)
@@ -2337,14 +2336,14 @@ impl BranchesWindow {
             title_label,
             view_mode_icon,
             view_mode_inline_label,
-            view_mode_checks,
+            view_mode_segments,
             quick_look,
             job_ui,
             group_by_action,
             sort_by_action,
             sort_order_action,
             search_recursive_action,
-            search_shell: search_shell.clone(),
+            search_field: search_field.clone(),
             search_entry: search_entry.clone(),
             search_toggle_btn: search_toggle_btn.clone(),
             search_expanded: Rc::new(Cell::new(false)),
@@ -2460,8 +2459,8 @@ impl BranchesWindow {
             }
             if let Some(win_w) = g.widget() {
                 if let Some(picked) = win_w.pick(x, y, gtk4::PickFlags::DEFAULT) {
-                    let shell_w: &gtk4::Widget = bw_outside.search_shell.upcast_ref();
-                    if picked == *shell_w || picked.is_ancestor(shell_w) {
+                    let search_w: &gtk4::Widget = bw_outside.toolbar_pool.search_container.upcast_ref();
+                    if picked == *search_w || picked.is_ancestor(search_w) {
                         return;
                     }
                 }
@@ -2662,13 +2661,12 @@ impl BranchesWindow {
 
     fn rebuild_toolbar(&self) {
         self.toolbar_pool.detach_all();
-        while let Some(child) = self.toolbar_items_box.first_child() {
-            self.toolbar_items_box.remove(&child);
-        }
+        self.toolbar_items_box.clear();
         self.toolbar_slot_widgets.borrow_mut().clear();
 
         let mode = self.toolbar_display_mode.get();
         let customizing = self.toolbar_customizer.is_open();
+        self.toolbar_items_box.set_locked(customizing);
         self.toolbar_pool.apply_display_mode(mode);
 
         if mode == ToolbarDisplayMode::IconAndText {
@@ -2809,6 +2807,7 @@ impl BranchesWindow {
                 } else {
                     pill_box.add_css_class("branches-toolbar-solo-pill");
                 }
+                let mut kinds = Vec::new();
                 for item_idx in start..idx {
                     let Some(rk) = ToolbarItemKind::from_id(&items[item_idx]) else {
                         continue;
@@ -2821,8 +2820,9 @@ impl BranchesWindow {
                         .borrow_mut()
                         .push(slot_overlay.clone());
                     pill_box.append(&slot_overlay);
+                    kinds.push(rk);
                 }
-                self.toolbar_items_box.append(&pill_box);
+                self.toolbar_items_box.append(&pill_box, Role::Collapsible, kinds);
                 continue;
             }
 
@@ -2888,9 +2888,94 @@ impl BranchesWindow {
             self.toolbar_slot_widgets
                 .borrow_mut()
                 .push(slot_overlay.clone());
-            self.toolbar_items_box.append(&slot_overlay);
+            let role = match kind {
+                ToolbarItemKind::BackForward | ToolbarItemKind::Search => Role::Fixed,
+                ToolbarItemKind::Title => Role::Title,
+                ToolbarItemKind::FlexibleSpace => Role::Flexible,
+                ToolbarItemKind::Space => Role::Space,
+                ToolbarItemKind::View => Role::Compactable,
+                _ => Role::Collapsible,
+            };
+            self.toolbar_items_box.append(&slot_overlay, role, vec![kind]);
             idx += 1;
         }
+    }
+
+    /// Llena el menú `»` con los botones que ahora no caben en la barra.
+    fn populate_toolbar_overflow(self: &Rc<Self>, popover: &Popover) {
+        // El botón de dentro del `MenuButton`: colgado de este, el menú prestado se cerraría al abrirse.
+        let Some(anchor) = popover.parent().and_then(|p| find_plain_button(&p)) else { return };
+        let list = GtkBox::new(Orientation::Vertical, 1);
+        for kind in self.toolbar_items_box.hidden_kinds() {
+            let Some(widget) = self.toolbar_pool.widget_for(kind).cloned() else { continue };
+            let menu = find_menu_button(&widget);
+            let opens_menu = menu.is_some() || kind == ToolbarItemKind::View;
+            let row = GtkBox::new(Orientation::Horizontal, 8);
+            let icon = if kind == ToolbarItemKind::View {
+                self.view_mode_icon.icon_name().map(|n| n.to_string())
+            } else {
+                Some(kind.icon_name().to_string())
+            };
+            let image = Image::builder().pixel_size(14).valign(Align::Center).build();
+            image.set_icon_name(icon.as_deref());
+            row.append(&image);
+            row.append(&Label::builder().label(kind.label()).xalign(0.0).hexpand(true).build());
+            if opens_menu {
+                row.append(&Image::builder().icon_name("pan-end-symbolic").pixel_size(10).build());
+            }
+            let sensitive = menu.as_ref().map_or_else(|| widget.is_sensitive(), |m| m.is_sensitive());
+            let btn = Button::builder()
+                .child(&row)
+                .has_frame(false)
+                .sensitive(sensitive)
+                .css_classes(["popover-menu-item"])
+                .build();
+            malus_de_ui::button::style(&btn, malus_de_ui::button::Look::MenuRow, 8, 3);
+            let (bw, pop, anchor) = (Rc::downgrade(self), popover.clone(), anchor.clone());
+            btn.connect_clicked(move |_| {
+                pop.popdown();
+                let (bw, widget, menu, anchor) = (bw.clone(), widget.clone(), menu.clone(), anchor.clone());
+                // Ya cerrado este menú: el botón puede abrir otro.
+                glib::idle_add_local_once(move || {
+                    let Some(bw) = bw.upgrade() else { return };
+                    if kind == ToolbarItemKind::View {
+                        bw.open_view_mode_menu(&anchor, &anchor);
+                    } else if let Some(menu) = menu {
+                        open_borrowed_popover(&menu, anchor.upcast_ref());
+                    } else if let Some(button) = find_plain_button(&widget) {
+                        button.emit_clicked();
+                    }
+                });
+            });
+            list.append(&btn);
+        }
+        malus_de_ui::popover::set_content(popover, &list);
+    }
+
+    /// Menú del selector de vistas, encima de `anchor` y con la fila elegida sobre `icon`.
+    fn open_view_mode_menu(self: &Rc<Self>, anchor: &Button, icon: &impl IsA<gtk4::Widget>) {
+        let current = self.active_pane().view_mode();
+        let current = VIEW_MODES.iter().position(|m| m.0 == current).unwrap_or(0);
+        let menu = malus_de_ui::select::Menu::new(true);
+        for (idx, (mode_id, icon_name, label_key, ..)) in VIEW_MODES.into_iter().enumerate() {
+            let bw = Rc::downgrade(self);
+            menu.append_option(malus_de_common::i18n::t(label_key), Some(icon_name), idx == current, move || {
+                if let Some(bw) = bw.upgrade() {
+                    bw.set_active_view_mode(mode_id);
+                }
+            });
+        }
+        // La cápsula se ve elegida mientras el menú está abierto.
+        anchor.add_css_class("active");
+        anchor.queue_draw();
+        let button = anchor.downgrade();
+        menu.connect_closed(move || {
+            if let Some(button) = button.upgrade() {
+                button.remove_css_class("active");
+                button.queue_draw();
+            }
+        });
+        menu.popup_on_icon(anchor, icon);
     }
 
     /// Alterna el contenedor de la barra superior entre `WindowHandle` (modo normal, permite
@@ -5149,25 +5234,18 @@ impl BranchesWindow {
     }
 
     fn sync_view_mode_button(&self, mode: &str) {
-        let es = malus_de_common::is_spanish_locale();
-        let (canonical, icon_name, short_label) = match mode {
-            "list" => ("list", "view-list-symbolic", if es { "Lista" } else { "List" }),
-            "columns" => (
-                "columns",
-                "view-dual-symbolic",
-                if es { "Columnas" } else { "Columns" },
-            ),
-            "gallery" => (
-                "gallery",
-                "view-paged-symbolic",
-                if es { "Galería" } else { "Gallery" },
-            ),
-            _ => ("icons", "view-grid-symbolic", if es { "Iconos" } else { "Icons" }),
-        };
+        let (canonical, icon_name, _, _, es_name, en_name) =
+            VIEW_MODES.into_iter().find(|m| m.0 == mode).unwrap_or(VIEW_MODES[0]);
         self.view_mode_icon.set_icon_name(Some(icon_name));
-        self.view_mode_inline_label.set_label(short_label);
-        for (id, check) in self.view_mode_checks.iter() {
-            check.set_opacity(if *id == canonical { 1.0 } else { 0.0 });
+        self.view_mode_inline_label
+            .set_label(if malus_de_common::is_spanish_locale() { es_name } else { en_name });
+        for (id, segment) in self.view_mode_segments.iter() {
+            if *id == canonical {
+                segment.add_css_class("active");
+            } else {
+                segment.remove_css_class("active");
+            }
+            segment.queue_draw();
         }
     }
 
@@ -7232,60 +7310,10 @@ impl BranchesWindow {
         let next_gen = self.search_anim_gen.get().wrapping_add(1);
         self.search_anim_gen.set(next_gen);
 
-        // Medir la cápsula que envuelve al botón: el campo debe ocupar exactamente su lugar.
-        let search_btn_box = self
-            .search_toggle_btn
-            .parent()
-            .unwrap_or_else(|| self.search_toggle_btn.clone().upcast());
-        // `width()`/`height()` en GTK4 miden solo la caja de contenido (sin el relleno de 4 px de
-        // la cápsula): hay que usar la caja completa, o el campo queda 8 px más bajo que el botón.
-        let (btn_w, btn_h) = search_btn_box
-            .compute_bounds(&search_btn_box)
-            .map(|b| (b.width().round() as i32, b.height().round() as i32))
-            .unwrap_or((0, 0));
-        let target_h = if btn_h > 0 {
-            btn_h
-        } else {
-            BRANCHES_SEARCH_HEIGHT
-        };
-        let collapsed_w = if btn_w > 0 {
-            btn_w
-        } else {
-            BRANCHES_SEARCH_COLLAPSED_WIDTH
-        };
-        self.search_shell.set_height_request(target_h);
-        self.search_entry.set_height_request(target_h);
-
         let start_p = self.search_anim_progress.get();
         let target_p = if expand { 1.0 } else { 0.0 };
-        if (start_p - target_p).abs() < 0.005 {
-            self.search_anim_progress.set(target_p);
-            if expand {
-                self.search_toggle_btn.set_visible(false);
-                self.search_shell
-                    .set_width_request(BRANCHES_SEARCH_EXPANDED_WIDTH);
-                self.search_shell.set_visible(true);
-                self.search_entry.set_opacity(1.0);
-                self.search_entry.grab_focus();
-                if !self.search_entry.text().is_empty() {
-                    self.search_entry.select_region(0, -1);
-                }
-            } else {
-                self.search_shell.set_visible(false);
-                self.search_shell.set_width_request(collapsed_w);
-                self.search_toggle_btn.set_visible(true);
-            }
-            return;
-        }
-
+        self.search_field.set_progress(start_p, expand);
         if expand {
-            self.search_toggle_btn.set_visible(false);
-            let initial_w = (collapsed_w as f64
-                + (BRANCHES_SEARCH_EXPANDED_WIDTH - collapsed_w) as f64 * start_p)
-                .round() as i32;
-            self.search_shell.set_width_request(initial_w);
-            self.search_entry.set_opacity(start_p);
-            self.search_shell.set_visible(true);
             self.search_entry.grab_focus();
             if !self.search_entry.text().is_empty() {
                 self.search_entry.select_region(0, -1);
@@ -7293,14 +7321,13 @@ impl BranchesWindow {
         }
 
         let started_at = std::time::Instant::now();
-        let duration_ms = BRANCHES_SEARCH_ANIM_MS * (target_p - start_p).abs();
+        let full_ms = if expand { BRANCHES_SEARCH_OPEN_MS } else { BRANCHES_SEARCH_CLOSE_MS };
+        let animated = self.search_field.settings().is_gtk_enable_animations();
+        let duration_ms = if animated { full_ms * (target_p - start_p).abs() } else { 0.0 };
         let gen_ref = self.search_anim_gen.clone();
         let prog_ref = self.search_anim_progress.clone();
-        let shell = self.search_shell.clone();
-        let entry = self.search_entry.clone();
-        let btn = self.search_toggle_btn.clone();
 
-        self.search_shell.add_tick_callback(move |_, _| {
+        self.search_field.add_tick_callback(move |field, _| {
             if gen_ref.get() != next_gen {
                 return glib::ControlFlow::Break;
             }
@@ -7309,32 +7336,11 @@ impl BranchesWindow {
             } else {
                 (started_at.elapsed().as_secs_f64() * 1000.0 / duration_ms).clamp(0.0, 1.0)
             };
-            // Curva cúbica macOS (ease-out al expandir, suave al retraer)
             let eased = 1.0 - (1.0 - raw_t).powi(3);
-            let p = start_p + (target_p - start_p) * eased;
+            let p = if raw_t >= 1.0 { target_p } else { start_p + (target_p - start_p) * eased };
             prog_ref.set(p);
-
-            let width = (collapsed_w as f64
-                + (BRANCHES_SEARCH_EXPANDED_WIDTH - collapsed_w) as f64 * p)
-                .round() as i32;
-            shell.set_width_request(width);
-            shell.queue_draw();
-            entry.set_opacity(((p - 0.12) / 0.88).clamp(0.0, 1.0));
-
-            if raw_t >= 1.0 {
-                prog_ref.set(target_p);
-                if expand {
-                    entry.set_opacity(1.0);
-                    shell.set_width_request(BRANCHES_SEARCH_EXPANDED_WIDTH);
-                } else {
-                    shell.set_visible(false);
-                    shell.set_width_request(collapsed_w);
-                    btn.set_visible(true);
-                }
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
+            field.set_progress(p, expand);
+            if raw_t >= 1.0 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
         });
     }
 
@@ -8120,14 +8126,14 @@ impl BranchesWindow {
             title_label: self.title_label.clone(),
             view_mode_icon: self.view_mode_icon.clone(),
             view_mode_inline_label: self.view_mode_inline_label.clone(),
-            view_mode_checks: self.view_mode_checks.clone(),
+            view_mode_segments: self.view_mode_segments.clone(),
             quick_look: self.quick_look.clone(),
             job_ui: self.job_ui.clone(),
             group_by_action: self.group_by_action.clone(),
             sort_by_action: self.sort_by_action.clone(),
             sort_order_action: self.sort_order_action.clone(),
             search_recursive_action: self.search_recursive_action.clone(),
-            search_shell: self.search_shell.clone(),
+            search_field: self.search_field.clone(),
             search_entry: self.search_entry.clone(),
             search_toggle_btn: self.search_toggle_btn.clone(),
             search_expanded: self.search_expanded.clone(),
@@ -8281,12 +8287,9 @@ pub fn share_paths_via_malus_link(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn search_shell_matches_search_button_height() {
-        assert_eq!(BRANCHES_SEARCH_HEIGHT, BRANCHES_SEARCH_COLLAPSED_WIDTH);
-        assert_eq!(BRANCHES_SEARCH_HEIGHT, 37);
+    fn search_button_fills_a_37_px_pill() {
+        assert_eq!(malus_de_ui::glass::SEARCH_FIELD_HEIGHT, 37);
 
         let css = include_str!("styles/branches.css");
         let btn_block = css

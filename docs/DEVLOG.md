@@ -24,6 +24,26 @@ En una Fedora recién instalada, LocalSend no recibía nada: el cortafuegos cerr
 
 ---
 
+## [2026-12-22] — Branches: la barra se adapta al ancho y los globos se animan, como en Finder
+
+La barra tenía siempre un solo botón de vistas, no dejaba estrechar la ventana por debajo de lo que ocupaban los botones, y al buscar cambiaba la lupa por un campo aparte, de otro alto. Los globos aparecían y desaparecían de golpe. Todo está medido en el mismo vídeo de Finder.
+
+### Cambios Clave
+- **Barra adaptable ([`ToolbarRow`](../crates/branches/src/toolbar_layout.rs)):** al faltar sitio, primero las cuatro vistas pasan a un botón con `⌃⌄`, luego se acorta el título (hasta 110 px) y por último las cápsulas de la derecha pasan a un menú `»`. La navegación y la búsqueda no se esconden nunca. Al personalizar la barra se ve todo.
+- **Menú `»`:** ejecuta el botón recogido o abre su menú colgado del propio `»`.
+- **Selector de vistas:** el botón único muestra el icono de la vista elegida y abre un [`select::Menu`](../crates/ui/src/select.rs) encima de él, con la fila elegida sobre el icono (`popup_on_icon`).
+- **Búsqueda ([`SearchField`](../crates/branches/src/toolbar_layout.rs)):** el botón y el campo comparten cápsula, que se ensancha hacia la izquierda sin cambiar de alto (242 px; 220 ms al abrir y 160 al cerrar). La lupa se funde con la del campo y el aro de acento aparece al final.
+- **Globos y menús de las ventanas ([`popup_motion.rs`](../crates/compositor/src/popup_motion.rs)):** un globo con pico crece desde la punta en 220 ms y se encoge hacia ella en 120. Un menú sin pico aparece de golpe y se desvanece en 150 ms. Al cerrarse, el cliente ya ha retirado su superficie, así que el compositor sigue dibujando la última textura. Vale para todas las apps que anuncian su cristal con `PopupArrow`; no para los menús de la barra superior ni del Dock.
+
+### Verificación
+- Pruebas nuevas: el reparto del ancho (de lo mínimo a 1000 px, con la búsqueda cerrada y abierta), el fundido de la búsqueda, y la curva de apertura contra los anchos medidos en Finder.
+- Ventana real de Branches en una pantalla virtual, en claro y en oscuro: cinco anchos, apertura y cierre de la búsqueda, menú `»`, menús prestados y los tres modos de la barra.
+- Animación de los globos dibujada fuera de pantalla con la GPU y el código real del compositor.
+- Visto y aprobado en la sesión real (escala 1,32), con los binarios de publicación.
+- Límite: el modo anidado (`winit`) no anima los globos.
+
+---
+
 ## [2026-12-22] — Barras de herramientas: botones de cristal como los de Finder
 
 Las cápsulas de botones eran un relleno casi blanco con un trazo gris y se perdían sobre fondo claro. Ahora copian las del Finder de macOS Tahoe, con colores, líneas y tiempos medidos fotograma a fotograma en un vídeo, y conservan el squircle con el radio enlazado al de la ventana ([`toolbar_pill_radius`](../crates/ui/src/glass.rs)).

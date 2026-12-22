@@ -535,6 +535,16 @@ menubutton.branches-tool-btn:checked {
     padding: 0;
 }
 
+/* Selector de vistas desplegado: 4 × 37 + 3 separadores + 8 = 159, como en Finder. */
+.branches-view-segments.branches-toolbar-pill button.branches-tool-btn {
+    min-width: 37px;
+}
+
+/* Botón » con lo que no cabe en la barra. */
+.branches-toolbar-overflow-pill menubutton > button {
+    min-width: 29px;
+}
+
 /* El resaltado (hover / pulsado / activo) lo pinta la cápsula. */
 .branches-toolbar-pill button.branches-tool-btn:hover,
 .branches-toolbar-pill menubutton > button:hover,
@@ -593,6 +603,11 @@ searchentry.branches-search-entry,
     margin: 0;
     font-size: 12.5px;
     color: @window_fg_color;
+}
+
+/* Dentro de la cápsula de la barra, que ya trae 4 px de margen. */
+.branches-toolbar-pill searchentry.branches-search-entry {
+    padding: 0 7px;
 }
 
 .branches-icon-canvas,

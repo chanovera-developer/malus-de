@@ -160,9 +160,11 @@ pub fn paint_glass_rim(cr: &gtk4::cairo::Context, w: f64, h: f64, radius: f64, d
 
 /// Primer `Button` del subárbol (el propio widget, el botón interno de un `MenuButton` o el de
 /// una ranura personalizable de la barra).
+///
+/// No cuenta el botón que su contenedor ha retirado (la lupa cuando ya es un campo de búsqueda).
 fn find_button(widget: &gtk4::Widget) -> Option<gtk4::Widget> {
     if widget.is::<gtk4::Button>() {
-        return Some(widget.clone());
+        return widget.is_child_visible().then(|| widget.clone());
     }
     let mut child = widget.first_child();
     while let Some(c) = child {

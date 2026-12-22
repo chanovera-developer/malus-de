@@ -248,21 +248,32 @@ fn chevrons(diameter: i32) -> DrawingArea {
             }
             let _ = cr.fill();
         }
-        cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.85);
-        cr.set_line_width(1.5);
-        cr.set_line_cap(gtk4::cairo::LineCap::Round);
-        cr.set_line_join(gtk4::cairo::LineJoin::Round);
         // Las puntas, a la cuarta parte del diámetro del centro (5 px en el de 20).
-        let (cx, cy) = (w / 2.0, h / 2.0);
-        let (tip, base) = (w.min(h) / 4.0, w.min(h) / 10.0);
-        cr.move_to(cx - 3.0, cy - base);
-        cr.line_to(cx, cy - tip);
-        cr.line_to(cx + 3.0, cy - base);
-        cr.move_to(cx - 3.0, cy + base);
-        cr.line_to(cx, cy + tip);
-        cr.line_to(cx + 3.0, cy + base);
-        let _ = cr.stroke();
+        paint_up_down(cr, w, h, &fg, 0.85, w.min(h) / 4.0, w.min(h) / 10.0);
     });
+    area
+}
+
+/// `⌃⌄` centrado en `w` × `h`; `tip` y `base` son las distancias al centro de las puntas y las bases.
+fn paint_up_down(cr: &gtk4::cairo::Context, w: f64, h: f64, fg: &gdk::RGBA, alpha: f64, tip: f64, base: f64) {
+    cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, alpha);
+    cr.set_line_width(1.5);
+    cr.set_line_cap(gtk4::cairo::LineCap::Round);
+    cr.set_line_join(gtk4::cairo::LineJoin::Round);
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    cr.move_to(cx - 3.0, cy - base);
+    cr.line_to(cx, cy - tip);
+    cr.line_to(cx + 3.0, cy - base);
+    cr.move_to(cx - 3.0, cy + base);
+    cr.line_to(cx, cy + tip);
+    cr.line_to(cx + 3.0, cy + base);
+    let _ = cr.stroke();
+}
+
+/// El `⌃⌄` suelto, sin círculo: el de un selector dentro de una cápsula de barra de herramientas.
+pub fn up_down() -> DrawingArea {
+    let area = DrawingArea::builder().content_width(9).content_height(16).valign(Align::Center).build();
+    area.set_draw_func(|area, cr, w, h| paint_up_down(cr, w as f64, h as f64, &area.color(), 1.0, 5.5, 2.5));
     area
 }
 
@@ -345,8 +356,25 @@ impl Menu {
     /// Abre el menú sobre `anchor`, con su texto alineado con `value` y la opción marcada
     /// encima del botón. El menú se suelta del botón al cerrarse.
     pub fn popup(self, anchor: &Button, value: &impl IsA<gtk4::Widget>) {
+        let inset = self.text_inset();
+        self.popup_aligned(anchor, value.as_ref(), inset);
+    }
+
+    /// Como [`Menu::popup`], para un botón que solo muestra el icono de la opción elegida: el icono de
+    /// esa fila queda encima de `icon`.
+    pub fn popup_on_icon(self, anchor: &Button, icon: &impl IsA<gtk4::Widget>) {
+        let inset = bubble::BODY_PADDING as i32 + ROW_PAD_X + CHECK_WIDTH + ROW_SPACING;
+        self.popup_aligned(anchor, icon.as_ref(), inset);
+    }
+
+    /// Llama a `f` al cerrarse el menú.
+    pub fn connect_closed(&self, f: impl Fn() + 'static) {
+        self.popover.connect_closed(move |_| f());
+    }
+
+    /// Abre el menú con lo que está a `text_inset` de su borde justo encima de `value`.
+    fn popup_aligned(self, anchor: &Button, value: &gtk4::Widget, text_inset: i32) {
         let Self { popover, body, checked, .. } = &self;
-        let text_inset = self.text_inset();
         popover.set_parent(anchor);
         popover.connect_closed(|p| {
             let p = p.clone();
