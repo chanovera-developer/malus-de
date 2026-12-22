@@ -5,6 +5,7 @@ pub mod branches_menu;
 pub mod cc_canvas;
 pub mod cc_dnd;
 pub mod cc_glyphs;
+pub mod cc_grid;
 pub mod cc_panel;
 pub mod cc_subviews;
 pub mod cc_tiles;

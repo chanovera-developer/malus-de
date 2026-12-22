@@ -815,6 +815,8 @@ pub struct MalusState {
     pub dnd_drop_hold: Option<(WlSurface, Point<f64, Logical>, Instant)>,
     pub dnd_icon_cache: Option<CachedDndIcon>,
     pub dnd_icon_cache_dirty: bool,
+    /// Cristal que va debajo del icono cuando se arrastra un control del Centro de Control.
+    pub dnd_icon_glass: Option<malus_de_common::ipc::GlassRegion>,
     pub active_screen_recording: Option<crate::recording::ScreenRecordingSession>,
     pub screenshot_ui: crate::screenshot_ui::ScreenshotUiState,
     pub snap_layouts: crate::snap_layouts::SnapLayoutsState,
@@ -835,6 +837,8 @@ pub struct MalusState {
     pub control_center_cfg: malus_de_common::config::ControlCenterConfig,
     pub notifications_cfg: malus_de_common::config::NotificationsConfig,
     pub control_center_glass_regions: Vec<malus_de_common::ipc::GlassRegion>,
+    /// Presencia del modo «Editar controles»: atenúa toda la pantalla.
+    pub control_center_editing: f32,
     /// Animación por capas del Centro de Control (`SetControlCenterReveal`): opacidad del telón,
     /// opacidad de las tarjetas de cristal y fuerza de su lente.
     pub control_center_reveal: (f32, f32, f32),
@@ -2651,6 +2655,7 @@ impl MalusState {
             dnd_drop_hold: None,
             dnd_icon_cache: None,
             dnd_icon_cache_dirty: false,
+            dnd_icon_glass: None,
             active_screen_recording: None,
             screenshot_ui: crate::screenshot_ui::ScreenshotUiState::new(),
             snap_layouts: crate::snap_layouts::SnapLayoutsState::new(),
@@ -2673,6 +2678,7 @@ impl MalusState {
             control_center_cfg: malus_de_common::config::ControlCenterConfig::load(),
             notifications_cfg: malus_de_common::config::NotificationsConfig::load(),
             control_center_glass_regions: Vec::new(),
+            control_center_editing: 0.0,
             control_center_reveal: (1.0, 1.0, 1.0),
             cc_glass_ready: false,
             notification_center_glass_regions: Vec::new(),
@@ -4146,12 +4152,21 @@ impl MalusState {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::ReloadNotificationsConfig);
                 }
-                IpcMessage::SetControlCenterGlassRegions { regions } => {
+                IpcMessage::SetControlCenterGlassRegions { regions, editing } => {
                     // Lista vacía: la barra superior se presenta o acaba de cerrar el panel.
                     if regions.is_empty() {
                         self.announce_control_center_glass();
                     }
                     self.control_center_glass_regions = regions;
+                    self.control_center_editing = editing.clamp(0.0, 1.0);
+                    self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
+                }
+                IpcMessage::SetControlCenterDragGlass { region } => {
+                    // Ya soltado: el control está en su sitio y la copia sobra.
+                    if region.is_none() && self.dnd_drop_hold.is_some() {
+                        self.clear_dnd_icon();
+                    }
+                    self.dnd_icon_glass = region;
                     self.surface_commit_counter = self.surface_commit_counter.wrapping_add(1);
                 }
                 IpcMessage::SetControlCenterReveal { backdrop, tiles, lens } => {
@@ -11568,6 +11583,22 @@ impl MalusState {
         self.dnd_drop_hold = None;
         self.dnd_icon_cache = None;
         self.dnd_icon_cache_dirty = false;
+        self.dnd_icon_glass = None;
+    }
+
+    /// Cristal del control que se arrastra, con el icono en `loc` (px lógicos de la salida).
+    pub fn dnd_icon_glass_scene(
+        &self,
+        loc: Point<f64, Logical>,
+        scale: f64,
+    ) -> Option<crate::cc_glass::Scene> {
+        let region = self.dnd_icon_glass?;
+        if !self.cc_glass_ready || !self.control_center_cfg.effective_refraction_enabled() {
+            return None;
+        }
+        let at = (loc + self.dnd_icon_offset.to_f64()).to_physical(scale).to_i32_round();
+        let lens = self.control_center_cfg.clamped_refraction_intensity() / 0.65;
+        crate::cc_glass::Scene::dragged(at, region, scale, lens)
     }
 
     pub fn active_dnd_icon_draw_location(&mut self) -> Option<Point<f64, Logical>> {

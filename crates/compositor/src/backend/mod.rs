@@ -604,6 +604,51 @@ pub fn build_cached_dnd_fallback(
     .ok()
 }
 
+/// Dibuja el icono de arrastre y, si es un control del Centro de Control, su cristal debajo.
+#[allow(clippy::too_many_arguments)]
+pub fn render_dnd_icon(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    projection: &[f32; 9],
+    screen: smithay::utils::Size<i32, Physical>,
+    scale: f64,
+    damage: &[Rectangle<i32, Physical>],
+    blur: Option<&mut crate::blur::GaussianBlur>,
+    text_shader: Option<&crate::cc_glass::VibrantTextShader>,
+    glass: Option<&crate::cc_glass::Scene>,
+    elems: &[smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement<
+        smithay::backend::renderer::gles::GlesRenderer,
+    >],
+    fallback: Option<
+        &smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement<
+            smithay::backend::renderer::gles::GlesRenderer,
+        >,
+    >,
+) {
+    use smithay::backend::renderer::utils::draw_render_elements;
+
+    if elems.is_empty() && fallback.is_none() {
+        return;
+    }
+    if let (Some(scene), Some(blur)) = (glass, blur) {
+        let _ = frame.with_context(|gl| {
+            blur.capture_background_region(gl, projection, screen, scene.region(screen));
+            blur.render_control_center(gl, projection, screen, scene);
+        });
+    }
+    let vibrant = text_shader.filter(|_| glass.is_some());
+    if let Some(shader) = vibrant {
+        shader.apply(frame);
+    }
+    if !elems.is_empty() {
+        let _ = draw_render_elements(frame, scale, elems, damage);
+    } else if let Some(fallback) = fallback {
+        let _ = draw_render_elements(frame, 1.0, std::slice::from_ref(fallback), damage);
+    }
+    if vibrant.is_some() {
+        frame.clear_tex_program_override();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

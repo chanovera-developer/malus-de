@@ -56,6 +56,32 @@ pub struct GlassRegion {
     /// Relleno blanco de un botón activo (`0`–`1`).
     #[serde(default)]
     pub fill: f32,
+    #[serde(default)]
+    pub material: GlassMaterial,
+}
+
+impl GlassRegion {
+    /// Tarjeta de cristal visible, y no un hueco ni la región invisible que estira el telón: lo único
+    /// que sabe dibujar el compositor sin los shaders del Centro de Control.
+    pub fn is_plain_glass(&self) -> bool {
+        self.material == GlassMaterial::Glass
+            && self.fade < 0.5
+            && self.width >= 4
+            && self.height >= 4
+    }
+}
+
+/// De qué está hecha una [`GlassRegion`] del Centro de Control.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GlassMaterial {
+    /// Cristal con lente y filo.
+    #[default]
+    Glass,
+    /// Celda libre en «Editar controles»: disco mate, sin lente ni filo.
+    Slot,
+    /// Hueco que deja (o que ocupará) el control que se arrastra.
+    Vacancy,
 }
 
 /// Geometría lógica de una ventana relativa a la salida (monitor) donde está.
@@ -388,6 +414,14 @@ pub enum IpcMessage {
     /// Regiones individuales de cristal líquido con refracción GPU para el Centro de Control flotante
     SetControlCenterGlassRegions {
         regions: Vec<GlassRegion>,
+        /// Presencia del modo «Editar controles» (`0`–`1`): atenúa toda la pantalla.
+        #[serde(default)]
+        editing: f32,
+    },
+    /// Cristal del control del Centro de Control que se arrastra, relativo a la esquina del icono de
+    /// arrastre (`None` = el icono va sin cristal).
+    SetControlCenterDragGlass {
+        region: Option<GlassRegion>,
     },
     /// Progreso de la animación por capas de entrada/salida del Centro de Control (0 = oculto,
     /// 1 = visible): opacidad del telón desenfocado, opacidad de las tarjetas de cristal y fuerza
@@ -1314,18 +1348,30 @@ mod tests {
                     ..Default::default()
                 },
             ],
+            editing: 0.5,
         };
         let json = serde_json::to_string(&msg).expect("serializar SetControlCenterGlassRegions");
         let parsed: IpcMessage =
             serde_json::from_str(&json).expect("deserializar SetControlCenterGlassRegions");
         match parsed {
-            IpcMessage::SetControlCenterGlassRegions { regions } => {
-                assert_eq!(regions.len(), 2);
+            IpcMessage::SetControlCenterGlassRegions { regions, editing } => {
+                assert_eq!((regions.len(), editing), (2, 0.5));
                 assert!(regions[0].is_capsule);
                 assert!(!regions[1].is_capsule);
                 assert_eq!((regions[1].width, regions[1].height), (150, 150));
             }
             other => panic!("mensaje inesperado: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_visible_tiles_count_as_plain_glass() {
+        let tile = GlassRegion { width: 64, height: 64, ..Default::default() };
+        assert!(tile.is_plain_glass());
+        assert!(!GlassRegion { fade: 1.0, ..tile }.is_plain_glass());
+        assert!(!GlassRegion { height: 2, ..tile }.is_plain_glass());
+        for material in [GlassMaterial::Slot, GlassMaterial::Vacancy] {
+            assert!(!GlassRegion { material, ..tile }.is_plain_glass());
         }
     }
 

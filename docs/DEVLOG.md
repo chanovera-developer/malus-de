@@ -4,6 +4,28 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-21] — «Editar controles» como en macOS Tahoe
+
+El modo edición del Centro de Control se rehace a partir de una segunda grabación de macOS: huecos, cambio de tamaño y arrastre.
+
+### Cambios Clave
+- **Rejilla propia (nuevo [`cc_grid.rs`](../crates/top-bar/src/ui/cc_grid.rs)):** sustituye a `GtkGrid` y a las animaciones por CSS. Cada tarjeta va en un rectángulo movido por un muelle con amortiguamiento crítico (13,5 s⁻¹) que conserva la velocidad si cambia de destino. Al entrar y salir de la edición nada se mueve: los huecos y los «−» aparecen mientras se desvanece «Editar controles».
+- **Huecos:** discos mates de 64 pt que dibuja el compositor (`GlassMaterial::Slot`): el fondo muy desenfocado (σ = 16 pt), con la mitad de contraste y más luz, sin lente ni filo. El telón se estira hasta la última fila y toda la pantalla se atenúa un 11,5 % más.
+- **Cambiar de tamaño:** al pasar el ratón sale un arco blanco en la esquina. Al tirar de él la tarjeta salta entre los tamaños que admite (`ControlWidgetKind::sizes`) al pasar la mitad de la celda siguiente. El contenido se reparte de nuevo en cada fotograma: en 2×2 el texto baja al pie cruzando el icono, y en 1×1 queda solo el icono.
+  - Wi-Fi y Bluetooth: 1×1, 2×1 y 2×2. Reproducción: 2×2 y 4×2. Pantalla y Sonido: 2×1 y 4×1. El resto: 1×1 y 2×1.
+  - En el vídeo solo se ve el paso de 2×1 a 2×2; los demás tamaños siguen la misma lógica.
+- **Mover:** la tarjeta arrastrada lleva cristal de verdad, que deforma en vivo lo que tiene debajo (`SetControlCenterDragGlass` y `render_dnd_icon`). Su sitio queda marcado con una silueta tenue. Las demás se apartan tras 270 ms sobre la misma celda, y al soltar cae en el acto.
+- **Quién se aparta y adónde (`ControlCenterConfig::settle`):** al hueco contiguo; si no hay, al sitio que deja la arrastrada cuando son del mismo tamaño; y si tampoco, hacia abajo empujando las filas siguientes. Siempre se calcula desde la disposición inicial, así que al alejarse todo vuelve.
+- Los textos vibrantes se mantienen en modo edición, y la copia arrastrada ya no se convierte en GTK.
+
+### Verificación
+- El Centro de Control real en una pantalla virtual con ratón simulado (entrar, cambiar de tamaño, salir), compuesto con los shaders reales sobre el fondo del vídeo y puesto al lado de los fotogramas de macOS. Los huecos quedan a ~2 % del color de macOS.
+- La pantalla virtual no admite arrastrar y soltar: el reflujo y la caída se probaron con las señales de la rejilla, y el cristal de la copia arrastrada, con su shader fuera del compositor.
+- 502 tests en verde (compositor, `common`, barra superior, Ajustes y notificaciones) y compilación release sin avisos.
+- Visto bueno del usuario en la sesión real (2026-12-21).
+
+---
+
 ## [2026-12-21] — Los globos de volumen y brillo, como las tarjetas del Centro de Control
 
 El globo pasa a ser la misma tarjeta que «Pantalla» y «Sonido»: mismo cristal, misma forma, misma barra y mismo sitio.

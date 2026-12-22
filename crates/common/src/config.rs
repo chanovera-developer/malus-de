@@ -3443,6 +3443,22 @@ impl ControlWidgetKind {
             Self::Display | Self::Sound => (4, 1),
         }
     }
+
+    /// Tamaños (columnas × filas) entre los que se puede cambiar en «Editar controles».
+    pub fn sizes(self) -> &'static [(u8, u8)] {
+        match self {
+            Self::Wifi | Self::Bluetooth => &[(1, 1), (2, 1), (2, 2)],
+            Self::NowPlaying => &[(2, 2), (4, 2)],
+            Self::Display | Self::Sound => &[(2, 1), (4, 1)],
+            Self::AirDrop
+            | Self::Focus
+            | Self::Clipboard
+            | Self::StageManager
+            | Self::ScreenMirroring
+            | Self::DarkMode
+            | Self::DesktopFinder => &[(1, 1), (2, 1)],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -3452,6 +3468,15 @@ pub struct ControlWidgetEntry {
     pub row: u8,
     pub col_span: u8,
     pub row_span: u8,
+}
+
+impl ControlWidgetEntry {
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.col < other.col + other.col_span
+            && self.col + self.col_span > other.col
+            && self.row < other.row + other.row_span
+            && self.row + self.row_span > other.row
+    }
 }
 
 /// Opacidad de fondo predeterminada de los widgets del Centro de Control (independiente del deslizador global).
@@ -3749,105 +3774,79 @@ impl ControlCenterConfig {
         true
     }
 
-    /// Reubica o intercambia un widget hacia la posición `(target_col, target_row)` (o lo añade si no estaba),
-    /// preservando los huecos libres de la rejilla para permitir colocación libre estilo macOS Tahoe.
+    /// Pone `kind` con su esquina en `(target_col, target_row)` (o lo añade si no estaba) y aparta
+    /// lo que haya debajo, conservando los demás huecos de la rejilla.
     pub fn place_widget_at(&mut self, kind: ControlWidgetKind, target_col: u8, target_row: u8) -> bool {
-        let (col_span, row_span) = kind.default_span();
-        let max_col = Self::GRID_COLS.saturating_sub(col_span);
-        let clamped_col = target_col.min(max_col);
-
-        // 1. Si el widget ya existía y la celda destino contiene otro del mismo tamaño, intercambiar posiciones
-        if let Some(src_idx) = self.widgets.iter().position(|w| w.kind == kind) {
-            let src = self.widgets[src_idx];
-            if let Some(dst_idx) = self.widgets.iter().position(|w| {
-                w.kind != kind
-                    && target_col >= w.col
-                    && target_col < w.col + w.col_span
-                    && target_row >= w.row
-                    && target_row < w.row + w.row_span
-            }) {
-                let dst = self.widgets[dst_idx];
-                if src.col_span == dst.col_span && src.row_span == dst.row_span {
-                    self.widgets[src_idx].col = dst.col;
-                    self.widgets[src_idx].row = dst.row;
-                    self.widgets[dst_idx].col = src.col;
-                    self.widgets[dst_idx].row = src.row;
-                    return true;
-                }
-            }
-        }
-
-        // 2. Buscar una columna libre en `target_row` que cubra `target_col` (primero `clamped_col`,
-        // luego desplazando a la izquierda para que soltar un 2×1 en col 1 encaje en 0..2 si col 2 está ocupada).
-        let mut chosen_col = None;
-        for c in (0..=clamped_col).rev() {
-            if target_col < c + col_span && self.slot_free(c, target_row, col_span, row_span, Some(kind)) {
-                chosen_col = Some(c);
-                break;
-            }
-        }
-
-        if let Some(col) = chosen_col {
-            if let Some(existing) = self.widgets.iter_mut().find(|w| w.kind == kind) {
-                existing.col = col;
-                existing.row = target_row;
-            } else {
-                self.widgets.push(ControlWidgetEntry {
-                    kind,
-                    col,
-                    row: target_row,
-                    col_span,
-                    row_span,
-                });
-            }
-            return true;
-        }
-
-        // 3. Si la posición colisiona con widgets de distinto tamaño, colocar `kind` en `(clamped_col, target_row)`
-        // y reubicar limpiamente solo los widgets desplazados al hueco libre más cercano.
-        let mut displaced: Vec<ControlWidgetEntry> = Vec::new();
-        self.widgets.retain(|w| {
-            if w.kind == kind {
-                return false;
-            }
-            let x_overlap = clamped_col < w.col + w.col_span && clamped_col + col_span > w.col;
-            let y_overlap = target_row < w.row + w.row_span && target_row + row_span > w.row;
-            if x_overlap && y_overlap {
-                displaced.push(*w);
-                false
-            } else {
-                true
-            }
-        });
-        self.widgets.push(ControlWidgetEntry {
-            kind,
-            col: clamped_col,
-            row: target_row,
-            col_span,
-            row_span,
-        });
-        for mut item in displaced {
-            let mut placed = false;
-            let start_row = target_row.saturating_add(row_span);
-            for r in start_row..32u8 {
-                for c in 0..=Self::GRID_COLS.saturating_sub(item.col_span) {
-                    if self.slot_free(c, r, item.col_span, item.row_span, None) {
-                        item.col = c;
-                        item.row = r;
-                        self.widgets.push(item);
-                        placed = true;
-                        break;
-                    }
-                }
-                if placed {
-                    break;
-                }
-            }
-            if !placed {
-                let _ = self.add_widget(item.kind);
-            }
-        }
+        let before = self.widgets.iter().find(|w| w.kind == kind).copied();
+        let (col_span, row_span) =
+            before.map_or(kind.default_span(), |w| (w.col_span, w.row_span));
+        self.settle(
+            ControlWidgetEntry {
+                kind,
+                col: target_col.min(Self::GRID_COLS.saturating_sub(col_span)),
+                row: target_row,
+                col_span,
+                row_span,
+            },
+            before,
+        );
         true
+    }
+
+    /// Cambia el tamaño de `kind` a uno de [`ControlWidgetKind::sizes`], apartando lo que estorbe.
+    pub fn resize_widget(&mut self, kind: ControlWidgetKind, (col_span, row_span): (u8, u8)) -> bool {
+        let Some(before) = self.widgets.iter().find(|w| w.kind == kind).copied() else {
+            return false;
+        };
+        if (before.col_span, before.row_span) == (col_span, row_span)
+            || !kind.sizes().contains(&(col_span, row_span))
+        {
+            return false;
+        }
+        let col = before.col.min(Self::GRID_COLS.saturating_sub(col_span));
+        self.settle(ControlWidgetEntry { col, col_span, row_span, ..before }, None);
+        true
+    }
+
+    /// Fija `moved` donde está y recoloca lo que pisa, como macOS: al hueco contiguo si lo hay; si
+    /// no, al sitio que deja `moved` (`before`) cuando son del mismo tamaño; y si tampoco, hacia
+    /// abajo, empujando a su vez a lo que encuentre.
+    fn settle(&mut self, moved: ControlWidgetEntry, before: Option<ControlWidgetEntry>) {
+        self.widgets.retain(|w| w.kind != moved.kind);
+        let mut displaced: Vec<ControlWidgetEntry> =
+            self.widgets.iter().filter(|w| w.overlaps(&moved)).copied().collect();
+        displaced.sort_by_key(|w| (w.row, w.col));
+        self.widgets.retain(|w| !w.overlaps(&moved));
+        self.widgets.push(moved);
+        let mut fixed = vec![moved];
+        while !displaced.is_empty() {
+            let mut item = displaced.remove(0);
+            let free = |cfg: &Self, waiting: &[ControlWidgetEntry], col: u8, row: u8| {
+                let there = ControlWidgetEntry { col, row, ..item };
+                col + item.col_span <= Self::GRID_COLS
+                    && !cfg.widgets.iter().chain(waiting).any(|w| w.overlaps(&there))
+            };
+            let near = [(0i8, -1i8), (-1, 0), (1, 0), (0, 1)].into_iter().find_map(|(dc, dr)| {
+                let (c, r) = (item.col.checked_add_signed(dc)?, item.row.checked_add_signed(dr)?);
+                free(self, &displaced, c, r).then_some((c, r))
+            });
+            let swap = before
+                .filter(|b| (b.col_span, b.row_span) == (item.col_span, item.row_span))
+                .map(|b| (b.col, b.row))
+                .filter(|&(c, r)| free(self, &displaced, c, r));
+            if let Some((col, row)) = near.or(swap) {
+                (item.col, item.row) = (col, row);
+            } else {
+                while fixed.iter().any(|f| f.overlaps(&item)) {
+                    item.row += 1;
+                }
+                displaced.extend(self.widgets.iter().filter(|w| w.overlaps(&item)).copied());
+                displaced.sort_by_key(|w| (w.row, w.col));
+                self.widgets.retain(|w| !w.overlaps(&item));
+                fixed.push(item);
+            }
+            self.widgets.push(item);
+        }
     }
 
     pub fn max_row_end(&self) -> u8 {
@@ -9892,27 +9891,87 @@ apps = []
             }
         }
 
-        // Rejilla completa en modo edición: quitar o mover deja huecos editables y
-        // soltar un 2×1 en col 1 encaja automáticamente en col 0..2 si col 2 está ocupada.
+        // Rejilla completa en modo edición: quitar o mover deja huecos editables.
         let mut cc_edit = ControlCenterConfig::default();
         assert!(cc_edit.remove_widget_preserve_layout(ControlWidgetKind::Bluetooth));
         assert!(!cc_edit.is_cell_occupied(0, 1));
         assert!(!cc_edit.is_cell_occupied(1, 1));
         assert!(cc_edit.is_cell_occupied(2, 1)); // NowPlaying sigue en (2..4, 0..2)
-        // Soltar Bluetooth (2×1) en (col=1, row=1) debe encajar en (0, 1)
-        assert!(cc_edit.place_widget_at(ControlWidgetKind::Bluetooth, 1, 1));
-        let bt_entry = cc_edit
-            .widgets
-            .iter()
-            .find(|w| w.kind == ControlWidgetKind::Bluetooth)
-            .expect("Bluetooth reubicado");
-        assert_eq!((bt_entry.col, bt_entry.row), (0, 1));
+        assert!(cc_edit.place_widget_at(ControlWidgetKind::Bluetooth, 0, 1));
         // Mover Bluetooth a la fila 6 deja libres las celdas (0, 1) y (1, 1) sin colapsar
         assert!(cc_edit.place_widget_at(ControlWidgetKind::Bluetooth, 0, 6));
         assert!(!cc_edit.is_cell_occupied(0, 1));
         assert!(!cc_edit.is_cell_occupied(1, 1));
         assert!(cc_edit.is_cell_occupied(0, 6));
         assert!(cc_edit.is_cell_occupied(1, 6));
+    }
+
+    #[test]
+    fn control_center_moves_and_resizes_push_neighbours_like_macos() {
+        use ControlWidgetKind::*;
+        let at = |cfg: &ControlCenterConfig, kind| {
+            let w = cfg.widgets.iter().find(|w| w.kind == kind).expect("presente");
+            (w.col, w.row, w.col_span, w.row_span)
+        };
+        let no_overlap = |cfg: &ControlCenterConfig| {
+            for (i, a) in cfg.widgets.iter().enumerate() {
+                assert!(a.col + a.col_span <= ControlCenterConfig::GRID_COLS, "{a:?}");
+                for b in &cfg.widgets[i + 1..] {
+                    assert!(!a.overlaps(b), "{a:?} pisa {b:?}");
+                }
+            }
+        };
+        let base = ControlCenterConfig::default();
+
+        // El desplazado ocupa el hueco contiguo que deja el que se mueve.
+        let mut cfg = base.clone();
+        cfg.place_widget_at(Wifi, 0, 1);
+        assert_eq!((at(&cfg, Wifi), at(&cfg, Bluetooth)), ((0, 1, 2, 1), (0, 0, 2, 1)));
+        no_overlap(&cfg);
+
+        // Mismo tamaño y lejos: se intercambian.
+        let mut cfg = base.clone();
+        cfg.place_widget_at(Wifi, 2, 3);
+        assert_eq!((at(&cfg, Wifi), at(&cfg, Focus)), ((2, 3, 2, 1), (0, 0, 2, 1)));
+        no_overlap(&cfg);
+
+        // Sin hueco al lado: hacia abajo, empujando las filas siguientes.
+        let mut cfg = base.clone();
+        cfg.place_widget_at(Wifi, 0, 4);
+        assert_eq!((at(&cfg, Display), at(&cfg, Sound)), ((0, 5, 4, 1), (0, 6, 4, 1)));
+        no_overlap(&cfg);
+
+        // Crecer a 2×2 baja lo de debajo; volver a encoger no exige nada.
+        let mut cfg = base.clone();
+        assert!(cfg.resize_widget(Bluetooth, (2, 2)));
+        assert_eq!((at(&cfg, Bluetooth), at(&cfg, AirDrop)), ((0, 1, 2, 2), (0, 3, 2, 1)));
+        no_overlap(&cfg);
+        assert!(cfg.resize_widget(Bluetooth, (1, 1)));
+        assert!(!cfg.resize_widget(Bluetooth, (4, 1)), "tamaño no admitido");
+
+        // Una columna que no cabe se corrige hacia la izquierda.
+        let mut cfg = base.clone();
+        assert!(cfg.resize_widget(Display, (2, 1)));
+        cfg.place_widget_at(Display, 3, 7);
+        assert_eq!(at(&cfg, Display), (2, 7, 2, 1));
+        assert!(cfg.resize_widget(Display, (4, 1)));
+        assert_eq!(at(&cfg, Display), (0, 7, 4, 1));
+
+        // Cualquier movimiento desde la disposición de serie queda sin solapamientos.
+        for w in &base.widgets {
+            assert!(w.kind.sizes().contains(&w.kind.default_span()));
+            for (col, row) in (0..4).flat_map(|c| (0..8).map(move |r| (c, r))) {
+                let mut cfg = base.clone();
+                cfg.place_widget_at(w.kind, col, row);
+                no_overlap(&cfg);
+                assert_eq!(cfg.widgets.len(), base.widgets.len());
+                for &size in w.kind.sizes() {
+                    let mut sized = cfg.clone();
+                    sized.resize_widget(w.kind, size);
+                    no_overlap(&sized);
+                }
+            }
+        }
     }
 
     #[test]

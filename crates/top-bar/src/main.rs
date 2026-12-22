@@ -654,6 +654,7 @@ fn build_ui(app: &Application) {
                 let _ = malus_de_common::ipc::IpcClient::send_command(
                     malus_de_common::ipc::IpcMessage::SetControlCenterGlassRegions {
                         regions: Vec::new(),
+                        editing: 0.0,
                     },
                 );
                 let reader = std::io::BufReader::new(stream);

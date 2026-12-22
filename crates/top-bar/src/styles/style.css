@@ -1029,66 +1029,9 @@ window.cc-floating-window.light-mode .cc-pill-btn:hover {
 /* ======================================================== */
 /* Subvista Pantalla estilo macOS Tahoe (Liquid Glass)      */
 
-/* Modo edición en Centro de Control: botón circular "−" y huecos circulares vacíos */
-button.cc-edit-remove-badge {
-    min-width: 22px;
-    min-height: 22px;
-    padding: 0;
-    border-radius: 9999px;
-    background-color: rgba(235, 238, 245, 0.86);
-    border: 1px solid rgba(255, 255, 255, 0.75);
-    color: #1d1d1f;
-    font-size: 15px;
-    font-weight: 800;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
-}
-
-button.cc-edit-remove-badge:hover {
-    background-color: #ffffff;
-    color: #d70015;
-}
-
-.cc-tile-editing {
-    border-color: rgba(255, 255, 255, 0.44);
-}
-
 .cc-drop-hover {
     border-color: @accent_bg_color;
     background-color: alpha(@accent_bg_color, 0.22);
-}
-
-/* Hueco destino del tamaño exacto (1×1, 2×1, 2×2 o 4×1) del widget que se arrastra */
-.cc-drag-target-slot {
-    min-width: 0;
-    min-height: 0;
-    border: none;
-    border-radius: 24px;
-    background-color: rgba(255, 255, 255, 0.20);
-    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.36);
-}
-
-.cc-drag-target-slot.cc-drag-target-capsule {
-    border-radius: 9999px;
-}
-
-window.cc-floating-window.light-mode .cc-drag-target-slot {
-    background-color: rgba(0, 0, 0, 0.10);
-    box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.20);
-}
-
-.cc-edit-empty-slot {
-    min-width: 0;
-    min-height: 0;
-    border: none;
-    border-radius: 9999px;
-    background-color: rgba(255, 255, 255, 0.16);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-    transition: background-color 120ms ease, box-shadow 120ms ease;
-}
-
-window.cc-floating-window.light-mode .cc-edit-empty-slot {
-    background-color: rgba(0, 0, 0, 0.08);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07);
 }
 
 /* Ranura compacta [+] en la bandeja del sistema durante edición / arrastre */
@@ -1839,6 +1782,28 @@ window.cc-floating-window .cct-circle.cct-circle-on.cct-indigo {
     color: var(--cct-indigo);
 }
 
+/* 1×1: el círculo es la tarjeta entera, así que solo se ve el cristal salvo que esté activa. */
+window.cc-floating-window .cct-compact .cct-circle:not(.cct-circle-on),
+window.cc-floating-window .cct-compact button.cct-plain.cct-circle:not(.cct-circle-on),
+window.cc-floating-window .cct-compact button.cct-plain.cct-circle:not(.cct-circle-on):hover,
+window.cc-floating-window .cct-compact button.cct-plain.cct-circle:not(.cct-circle-on):active {
+    background: transparent;
+}
+
+/* El glifo acompaña al tamaño del círculo: los de las píldoras crecen en 1×1 y los de los botones
+   1×1 encogen en 2×1. */
+window.cc-floating-window .cct-circle > * {
+    transition: transform 260ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+window.cc-floating-window .cct-compact:not(.cct-toggle) .cct-circle > * {
+    transform: scale(1.35);
+}
+
+window.cc-floating-window .cct-toggle:not(.cct-compact) .cct-circle > * {
+    transform: scale(0.74);
+}
+
 /* Botones 1×1: el relleno blanco de «activo» lo pone el cristal. */
 window.cc-floating-window button.cct-plain.cct-round,
 window.cc-floating-window button.cct-plain.cct-round:hover,
@@ -1847,6 +1812,7 @@ window.cc-floating-window button.cct-plain.cct-round:active {
     transition: color 100ms linear;
 }
 
+window.cc-floating-window button.cct-plain.cct-round.cc-glass-circle-active .cct-circle,
 window.cc-floating-window button.cct-plain.cct-round.cc-glass-circle-active,
 window.cc-floating-window button.cct-plain.cct-round.cc-glass-circle-active:hover,
 window.cc-floating-window button.cct-plain.cct-round.cc-glass-circle-active:active {
@@ -1927,6 +1893,10 @@ window.cc-floating-window scale.cct-slider.cct-slider-panel > trough > slider {
     opacity: 1;
 }
 
+window.cc-floating-window .cct-slider-tile.cc-tile-editing scale.cct-slider > trough > slider {
+    opacity: 0;
+}
+
 window.cc-floating-window scale.cct-slider.cct-slider-panel > trough,
 window.cc-floating-window scale.cct-slider.cct-slider-panel > trough > highlight {
     min-height: 6px;
@@ -1934,12 +1904,4 @@ window.cc-floating-window scale.cct-slider.cct-slider-panel > trough > highlight
 
 window.cc-floating-window scale.cct-slider.cct-slider-panel > trough > slider {
     margin: -5px 0;
-}
-
-/* En modo edición las barras no se pueden mover, pero no se atenúan. */
-window.cc-floating-window scale.cct-slider:disabled,
-window.cc-floating-window scale.cct-slider:disabled > trough,
-window.cc-floating-window scale.cct-slider:disabled > trough > highlight {
-    opacity: 1;
-    filter: none;
 }

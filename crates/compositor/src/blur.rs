@@ -1898,6 +1898,19 @@ impl GaussianBlur {
         }
     }
 
+    /// Atenúa la pantalla mientras se editan los controles; antes de capturar el fondo.
+    pub fn render_control_center_edit_dim(
+        &self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        editing: f32,
+    ) {
+        if let Some(glass) = self.cc_glass.as_ref() {
+            glass.render_edit_dim(gl, projection, screen_size, editing);
+        }
+    }
+
     /// Atenúa la barra superior ya dibujada, a juego con el telón.
     pub fn render_control_center_menu_bar_dim(
         &self,

@@ -1131,7 +1131,9 @@ pub fn run_winit() -> Result<()> {
                         GlesRenderer,
                     >,
                 > = None;
+                let mut dnd_glass: Option<crate::cc_glass::Scene> = None;
                 if let Some(loc) = state.active_dnd_icon_draw_location() {
+                    dnd_glass = state.dnd_icon_glass_scene(loc, 1.0);
                     if let Some(dnd_surf) = state.dnd_icon.clone() {
                         if smithay::utils::IsAlive::alive(&dnd_surf) {
                             if state.dnd_icon_cache_dirty {
@@ -2246,7 +2248,7 @@ pub fn run_winit() -> Result<()> {
                                             }
                                             if visible_frac * cc_tiles_a > 0.01 {
                                                 for r in &state.control_center_glass_regions {
-                                                    if r.width < 4 || r.height < 4 {
+                                                    if !r.is_plain_glass() {
                                                         continue;
                                                     }
                                                     let rect = Rectangle::new(
@@ -2492,6 +2494,14 @@ pub fn run_winit() -> Result<()> {
                                         .into(),
                                 );
                                 let _ = frame.with_context(|gl| {
+                                    if cc_scene.is_some() {
+                                        blur.render_control_center_edit_dim(
+                                            gl,
+                                            &projection,
+                                            screen_size,
+                                            state.control_center_editing * state.control_center_reveal.0,
+                                        );
+                                    }
                                     blur.capture_background_region(
                                         gl,
                                         &projection,
@@ -3304,13 +3314,18 @@ pub fn run_winit() -> Result<()> {
                         }
 
                         // Dibujar el icono de Drag and Drop (dnd_icon) si hay una operación activa
-                        if !dnd_elems.is_empty() {
-                            let _ = draw_render_elements(&mut frame, 1.0, &dnd_elems, &[damage]);
-                        } else if let Some(ref fallback_elem) = dnd_fallback_elem {
-                            let fallback_slice = std::slice::from_ref(fallback_elem);
-                            let _ =
-                                draw_render_elements(&mut frame, 1.0, fallback_slice, &[damage]);
-                        }
+                        super::render_dnd_icon(
+                            &mut frame,
+                            &projection,
+                            size,
+                            1.0,
+                            &[damage],
+                            blur_pipeline.as_mut(),
+                            cc_text_shader.as_ref(),
+                            dnd_glass.as_ref(),
+                            &dnd_elems,
+                            dnd_fallback_elem.as_ref(),
+                        );
 
                         // Efecto Genie: malla GPU única sobre snapshot offscreen (incluyendo SSD y squircle).
                         if !active_genies.is_empty() {

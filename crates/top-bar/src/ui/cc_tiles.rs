@@ -6,13 +6,16 @@ use gtk4::{
     Align, Box as GtkBox, Button, Image, Label, Orientation, Overlay, Scale,
 };
 use malus_de_common::i18n::t;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::ui::cc_dnd::{
     apply_glass_fill_button, glass_anim, wrap_glass_container, GlassShape,
 };
 use crate::ui::cc_glyphs::{CcGlyph, Glyph};
+use crate::ui::cc_grid::TileBody;
 use crate::ui::cc_panel::circle;
-use crate::ui::control_center::{disable_scale_scroll, CC_CELL_SIZE, CC_FULL_WIDTH, CC_PILL_WIDTH};
+use crate::ui::control_center::disable_scale_scroll;
 
 /// Lado de los círculos de las tarjetas.
 const TILE_CIRCLE: i32 = 36;
@@ -156,9 +159,11 @@ fn follow_hover(surface: &impl IsA<gtk4::Widget>, chevron: &CcGlyph, text: Optio
     }
 }
 
-/// Tarjeta 2×1 con interruptor (el círculo) y submenú (el resto): Wi-Fi, Bluetooth, AirDrop.
+/// Tarjeta con interruptor (el círculo) y submenú (el resto): Wi-Fi, Bluetooth, AirDrop. En 1×1
+/// solo queda el interruptor.
 #[derive(Clone)]
 pub struct ConnTile {
+    pub body: TileBody,
     pub surface: Overlay,
     pub power: Button,
     pub nav: Button,
@@ -171,34 +176,20 @@ impl ConnTile {
             .css_classes(["cct-plain", "cct-circle", "cct-circle-btn"])
             .has_frame(false)
             .focus_on_click(false)
-            .width_request(TILE_CIRCLE)
-            .height_request(TILE_CIRCLE)
-            .halign(Align::Start)
-            .valign(Align::Center)
             .tooltip_text(title)
             .child(&CcGlyph::new(glyph, 1.0).area)
             .build();
         let text = tile_text(title, sub);
-        text.widget.set_margin_start(6);
-        text.widget.set_margin_end(11);
+        // Todo lo que no es el círculo abre el submenú; el texto va encima y no recibe clics.
         let nav = Button::builder()
             .css_classes(["cct-plain"])
             .has_frame(false)
             .focus_on_click(false)
-            .hexpand(true)
-            .child(&text.widget)
             .build();
-        let pill = GtkBox::builder()
-            .orientation(Orientation::Horizontal)
-            .width_request(CC_PILL_WIDTH)
-            .height_request(CC_CELL_SIZE)
-            .build();
-        power.set_margin_start(14);
-        pill.append(&power);
-        pill.append(&nav);
-        let surface = wrap_glass_container(&pill, GlassShape::CAPSULE);
+        let body = TileBody::icon(Some(nav.upcast_ref()), &power, &text.widget);
+        let surface = wrap_glass_container(&body, GlassShape::CAPSULE);
         follow_hover(&surface, &text.chevron, Some(&text.text));
-        Self { surface, power, nav, sub: text.sub }
+        Self { body, surface, power, nav, sub: text.sub }
     }
 
     pub fn set_state(&self, on: bool, sub: &str) {
@@ -211,9 +202,10 @@ impl ConnTile {
     }
 }
 
-/// Tarjeta 2×1 que es toda un botón: Enfoque y Portapapeles.
+/// Tarjeta que es toda un botón: Enfoque y Portapapeles.
 #[derive(Clone)]
 pub struct ButtonTile {
+    pub body: TileBody,
     pub button: Button,
     pub title: Label,
     pub sub: Label,
@@ -223,24 +215,17 @@ pub struct ButtonTile {
 impl ButtonTile {
     pub fn new(glyph: Glyph, title: &str, sub: &str) -> Self {
         let icon = circle(&CcGlyph::new(glyph, 1.0).area, TILE_CIRCLE, false);
-        icon.set_margin_start(14);
         let text = tile_text(title, sub);
-        text.widget.set_margin_start(6);
-        text.widget.set_margin_end(11);
-        let row = GtkBox::builder().orientation(Orientation::Horizontal).build();
-        row.append(&icon);
-        row.append(&text.widget);
+        let body = TileBody::icon(None, &icon, &text.widget);
         let button = Button::builder()
             .css_classes(["cct-plain"])
             .has_frame(false)
             .focus_on_click(false)
-            .width_request(CC_PILL_WIDTH)
-            .height_request(CC_CELL_SIZE)
-            .child(&row)
+            .child(&body)
             .build();
         apply_glass_fill_button(&button, GlassShape::CAPSULE);
         follow_hover(&button, &text.chevron, Some(&text.text));
-        Self { button, title: text.title, sub: text.sub, circle: icon }
+        Self { body, button, title: text.title, sub: text.sub, circle: icon }
     }
 
     /// Cambia el icono del círculo; `indigo` es el color de Enfoque.
@@ -275,33 +260,61 @@ impl ButtonTile {
     }
 }
 
-/// Botón 1×1. Activo, el círculo entero se vuelve blanco y el glifo, del color de acento.
+/// Botón de activar y desactivar. En 1×1 es solo el glifo y, activo, todo el cristal se vuelve
+/// blanco; en 2×1 lleva su nombre al lado, y lo que se vuelve blanco es el círculo.
 #[derive(Clone)]
 pub struct CircleTile {
+    pub body: TileBody,
     pub button: Button,
+    circle: GtkBox,
+    sub: Label,
+    active: Rc<Cell<bool>>,
 }
 
 impl CircleTile {
-    pub fn new(glyph: Glyph, tooltip: &str) -> Self {
+    pub fn new(glyph: Glyph, title: &str, tooltip: &str) -> Self {
+        let icon = circle(&CcGlyph::new(glyph, 1.0).area, TILE_CIRCLE, false);
+        let text = tile_text(title, "");
+        text.chevron.area.set_visible(false);
+        text.title.set_wrap(true);
+        text.title.set_lines(2);
+        text.sub.set_visible(false);
+        let body = TileBody::icon(None, &icon, &text.widget);
+        body.add_css_class("cct-toggle");
         let button = Button::builder()
             .css_classes(["cct-plain", "cct-round"])
             .has_frame(false)
             .focus_on_click(false)
-            .width_request(CC_CELL_SIZE)
-            .height_request(CC_CELL_SIZE)
             .tooltip_text(tooltip)
-            .child(&CcGlyph::new(glyph, 1.0).area)
+            .child(&body)
             .build();
         apply_glass_fill_button(&button, GlassShape::CAPSULE);
-        Self { button }
+        Self { body, button, circle: icon, sub: text.sub, active: Rc::default() }
     }
 
     pub fn set_active(&self, on: bool) {
-        if on {
-            self.button.add_css_class("cc-glass-circle-active");
-        } else {
-            self.button.remove_css_class("cc-glass-circle-active");
-        }
+        self.active.set(on);
+        self.sub.set_label(t(if on { "control_center.on" } else { "control_center.off" }));
+        self.sub.set_visible(true);
+        self.sync();
+    }
+
+    pub fn set_span(&self, span: (u8, u8)) {
+        self.body.set_span(span);
+        self.sync();
+    }
+
+    fn sync(&self) {
+        let (on, compact) = (self.active.get(), self.body.has_css_class("cct-compact"));
+        let set = |w: &gtk4::Widget, class: &str, on: bool| {
+            if on {
+                w.add_css_class(class);
+            } else {
+                w.remove_css_class(class);
+            }
+        };
+        set(self.button.upcast_ref(), "cc-glass-circle-active", on && compact);
+        set(self.circle.upcast_ref(), "cct-circle-on", on && !compact);
     }
 }
 
@@ -330,7 +343,7 @@ pub fn volume_glyphs(volume: f64, muted: bool) -> (Glyph, Glyph) {
     }
 }
 
-/// Tarjeta 4×1 con una barra: Pantalla y Sonido.
+/// Tarjeta con una barra, de 4×1 o 2×1: Pantalla y Sonido.
 #[derive(Clone)]
 pub struct SliderTile {
     pub surface: Overlay,
@@ -362,12 +375,10 @@ fn slider_tile(title: &str, row: &GtkBox, scale: &Scale) -> SliderTile {
     row.set_height_request(26);
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .width_request(CC_FULL_WIDTH)
-        .height_request(CC_CELL_SIZE)
         .build();
     card.append(&header);
     card.append(row);
-    let surface = wrap_glass_container(&card, GlassShape::SLIDER);
+    let surface = wrap_glass_container(&TileBody::fill(&card), GlassShape::SLIDER);
     surface.add_css_class("cct-slider-tile");
     follow_hover(&surface, &chevron, None);
     if let Some(anim) = glass_anim(surface.upcast_ref()) {
@@ -444,6 +455,12 @@ pub fn sound_tile() -> SoundTile {
 }
 
 impl SoundTile {
+    /// En 2×1 no queda sitio para el botón de salidas: se llega a ellas desde el título.
+    pub fn set_span(&self, (cols, _): (u8, u8)) {
+        self.output.set_visible(cols >= 4);
+        self.high.area.set_margin_end(if cols >= 4 { 10 } else { 2 });
+    }
+
     pub fn show_volume(&self, volume: f64, muted: bool) {
         let (low, high) = volume_glyphs(volume, muted);
         self.low.set(low);
@@ -515,7 +532,7 @@ pub fn recording_pill() -> Button {
     button
 }
 
-/// Tarjeta 2×2 de reproducción.
+/// Tarjeta de reproducción, de 2×2 o 4×2.
 pub struct MediaTile {
     pub surface: Overlay,
     pub art: Image,
@@ -530,8 +547,6 @@ pub struct MediaTile {
 pub fn media_tile() -> MediaTile {
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .width_request(CC_PILL_WIDTH)
-        .height_request(CC_PILL_WIDTH)
         .build();
     // Portada de 40 pt (un `Picture` pediría el tamaño de la imagen y ensancharía la tarjeta).
     let art_box = GtkBox::builder()
@@ -602,6 +617,6 @@ pub fn media_tile() -> MediaTile {
         controls.append(b);
     }
     card.append(&controls);
-    let surface = wrap_glass_container(&card, GlassShape::MEDIA);
+    let surface = wrap_glass_container(&TileBody::fill(&card), GlassShape::MEDIA);
     MediaTile { surface, art, title, artist, prev, play, play_glyph, next }
 }

@@ -6,7 +6,7 @@ use malus_de_common::config::{
     is_dark_mode_active, load_reduce_transparency, ControlCenterConfig, ControlWidgetKind,
     MenuBarConfig, DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY,
 };
-use malus_de_common::ipc::{IpcClient, IpcMessage};
+use malus_de_common::ipc::{GlassRegion, IpcClient, IpcMessage};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -36,10 +36,6 @@ impl GlassShape {
     pub const SLIDER: Self = Self { radius: 32.0, exponent: 2.8 };
     /// Paneles de submenú.
     pub const PANEL: Self = Self { radius: 30.0, exponent: 4.2 };
-
-    fn scaled(self, scale: f64) -> Self {
-        Self { radius: self.radius * scale, ..self }
-    }
 
     pub fn is_capsule(self) -> bool {
         self.exponent <= 2.0
@@ -73,8 +69,9 @@ pub struct GlassAnim {
     fill_target: Cell<f64>,
     pressed: Cell<bool>,
     press_strength: Cell<Option<f64>>,
-    /// Forma del cristal, para dibujarlo en la copia que se arrastra.
+    /// Forma del cristal: cambia con el tamaño de la tarjeta.
     shape: Cell<Option<GlassShape>>,
+    area: RefCell<glib::WeakRef<DrawingArea>>,
     ticking: Cell<bool>,
     last_us: Cell<i64>,
     hover_listeners: RefCell<Vec<Box<dyn Fn(f64)>>>,
@@ -100,6 +97,14 @@ impl GlassAnim {
         }
     }
 
+    pub fn shape(&self) -> GlassShape {
+        self.shape.get().unwrap_or(GlassShape::CAPSULE)
+    }
+
+    pub fn set_shape(&self, shape: GlassShape) {
+        self.shape.set(Some(shape));
+    }
+
     /// Cuánto se nota la pulsación (`1` = lo normal; menos, y además no crece).
     pub fn set_press_strength(&self, strength: f64) {
         self.press_strength.set(Some(strength));
@@ -116,8 +121,10 @@ impl GlassAnim {
     }
 
     fn set_state(self: &Rc<Self>, area: &DrawingArea, flags: gtk4::StateFlags) {
-        self.hover_target
-            .set(if flags.contains(gtk4::StateFlags::PRELIGHT) { 1.0 } else { 0.0 });
+        // Al editar, las tarjetas no reaccionan al ratón encima; a la pulsación, sí.
+        let hovered =
+            flags.contains(gtk4::StateFlags::PRELIGHT) && !CC_EDITING.with(Cell::get);
+        self.hover_target.set(if hovered { 1.0 } else { 0.0 });
         let pressed = flags.contains(gtk4::StateFlags::ACTIVE);
         if self.pressed.replace(pressed) != pressed {
             refresh_glass(area);
@@ -242,14 +249,20 @@ pub fn compositor_glass() -> bool {
 /// Los textos secundarios se pintan en el color clave que el compositor convierte en luz. Solo sin
 /// fondo propio: sobre un relleno opaco la luz no tendría dónde sumarse.
 fn vibrant_text() -> bool {
-    compositor_glass() && !CC_EDITING.with(Cell::get) && current_cc_appearance().0 <= 0.001
+    compositor_glass() && current_cc_appearance().0 <= 0.001
 }
 
-/// En modo edición hay cosas translúcidas encima de los textos (los botones «−» y su sombra), que
-/// estropearían el color clave: los tonos secundarios pasan a blanco translúcido.
+/// Modo «Editar controles»: las tarjetas dejan de iluminarse al pasar el ratón.
 pub fn set_cc_editing(editing: bool) {
-    if CC_EDITING.with(|c| c.replace(editing)) != editing {
-        reload_control_center_appearance();
+    if CC_EDITING.with(|c| c.replace(editing)) == editing {
+        return;
+    }
+    let anims: Vec<_> = GLASS_ANIMS.with(|c| c.borrow().clone());
+    for (widget, anim) in anims {
+        let area = anim.area.borrow().upgrade();
+        if let (Some(widget), Some(area)) = (widget.upgrade(), area) {
+            anim.set_state(&area, widget.state_flags());
+        }
     }
 }
 
@@ -265,6 +278,8 @@ pub fn vibrant_rgba(light: f64) -> (f64, f64, f64, f64) {
 
 thread_local! {
     static ACTIVE_DRAG_PAYLOAD: Cell<Option<DragPayload>> = const { Cell::new(None) };
+    /// Punto por el que se agarró la tarjeta del Centro de Control que se arrastra.
+    static ACTIVE_DRAG_HOTSPOT: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
     static CC_APPEARANCE_LOADED: Cell<bool> = const { Cell::new(false) };
     static CC_BG_OPACITY: Cell<f32> = const { Cell::new(DEFAULT_CONTROL_CENTER_BACKGROUND_OPACITY) };
     static CC_REFRACTION_ENABLED: Cell<bool> = const { Cell::new(false) };
@@ -371,6 +386,12 @@ fn current_cc_appearance() -> (f64, bool) {
 /// Devuelve el control que se está arrastrando actualmente dentro de `malus-de-top-bar` (si hay uno).
 pub fn active_drag_payload() -> Option<DragPayload> {
     ACTIVE_DRAG_PAYLOAD.with(|c| c.get())
+}
+
+/// Dónde está la esquina de lo que se arrastra respecto al puntero. Lo que viene de la barra es un
+/// icono pequeño: cuenta como una celda centrada en él.
+pub fn active_drag_hotspot() -> (f64, f64) {
+    ACTIVE_DRAG_HOTSPOT.with(Cell::get).unwrap_or((32.0, 32.0))
 }
 
 /// Actualiza el control actualmente arrastrado para permitir vista previa en vivo al mover el puntero.
@@ -703,10 +724,11 @@ pub fn wrap_glass_container<W: IsA<gtk4::Widget>>(inner: &W, shape: GlassShape) 
     register_cc_glass_area(&bg);
     let anim = Rc::new(GlassAnim::default());
     anim.settle_on_unmap(&bg);
-    anim.shape.set(Some(shape));
+    anim.set_shape(shape);
+    anim.area.replace(bg.downgrade());
     let anim_draw = anim.clone();
     bg.set_draw_func(move |_, cr, w, h| {
-        draw_glass_surface(cr, w, h, shape, anim_draw.hover(), false);
+        draw_glass_surface(cr, w, h, anim_draw.shape(), anim_draw.hover(), false);
     });
 
     let bg_weak = bg.downgrade();
@@ -918,10 +940,12 @@ pub fn apply_glass_fill_button(btn: &Button, shape: GlassShape) {
     let anim = Rc::new(GlassAnim::default());
     register_glass_anim(btn.upcast_ref(), &anim);
     anim.settle_on_unmap(&bg);
-    anim.shape.set(Some(shape));
+    anim.set_shape(shape);
+    anim.area.replace(bg.downgrade());
     let anim_draw = anim.clone();
     let btn_weak = btn.downgrade();
     bg.set_draw_func(move |_, cr, w, h| {
+        let shape = anim_draw.shape();
         let (pressed, drop_hover, active_border) = btn_weak
             .upgrade()
             .map(|b| {
@@ -1005,76 +1029,28 @@ pub fn attach_drag_source<W: IsA<gtk4::Widget>>(
     attach_drag_source_with_preview(widget, widget, payload, None, on_begin, on_end);
 }
 
+/// Manda al compositor el cristal que va debajo de la copia arrastrada de `widget`: el de su tarjeta,
+/// que deforma en vivo lo que tiene detrás. `false` si no es una tarjeta con cristal del compositor.
+fn send_drag_glass(widget: &gtk4::Widget, w: i32, h: i32) -> bool {
+    let Some(anim) = glass_anim(widget).filter(|_| compositor_glass()) else {
+        return false;
+    };
+    let shape = anim.shape();
+    let region = GlassRegion {
+        width: w,
+        height: h,
+        radius: shape.radius_for(w as f64, h as f64) as f32,
+        is_capsule: shape.is_capsule(),
+        exponent: Some(shape.exponent as f32),
+        fill: anim.fill() as f32,
+        ..Default::default()
+    };
+    IpcClient::send_command(IpcMessage::SetControlCenterDragGlass { region: Some(region) }).is_ok()
+}
+
 /// Variante de `attach_drag_source` que permite usar un widget distinto (`preview`) como imagen
 /// flotante bajo el cursor (p. ej. arrastrar desde la cabecera de Pantalla/Sonido mostrando toda la píldora)
 /// y opcionalmente condicionar el inicio del arrastre (`can_start`).
-/// Copia de una tarjeta para arrastrarla. Su superficie no pasa por el cristal del compositor, así
-/// que el cristal se dibuja aquí y los textos en color clave se convierten en blanco translúcido.
-fn drag_icon_texture(widget: &gtk4::Widget, content: &gdk::Paintable) -> Option<gdk::Texture> {
-    if !compositor_glass() {
-        return None;
-    }
-    let shape = glass_anim(widget)?.shape.get()?;
-    let scale = widget.scale_factor().max(1);
-    let (w, h) = (widget.width() * scale, widget.height() * scale);
-    let snapshot = gtk4::Snapshot::new();
-    snapshot.scale(scale as f32, scale as f32);
-    content.snapshot(&snapshot, widget.width() as f64, widget.height() as f64);
-    let area = gtk4::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
-    let texture = widget.native()?.renderer()?.render_texture(snapshot.to_node()?, Some(&area));
-
-    let format = gtk4::cairo::Format::ARgb32;
-    let stride = format.stride_for_width(w as u32).ok()?;
-    let mut pixels = vec![0u8; stride as usize * h as usize];
-    texture.download(&mut pixels, stride as usize);
-    for px in pixels.chunks_exact_mut(4) {
-        // ARGB32 premultiplicado en little-endian: B, G, R, A.
-        let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
-        if a > 0 && g <= 2 && b > g && a.abs_diff(r) <= 2 {
-            px.fill(b.saturating_add(a / 12).min(a));
-        }
-    }
-    let content =
-        gtk4::cairo::ImageSurface::create_for_data(pixels, format, w, h, stride).ok()?;
-    let mut icon = gtk4::cairo::ImageSurface::create(format, w, h).ok()?;
-    {
-        let cr = gtk4::cairo::Context::new(&icon).ok()?;
-        let (wf, hf) = (w as f64, h as f64);
-        shape.scaled(scale as f64).path(&cr, 0.0, 0.0, wf, hf);
-        let active = widget.has_css_class("cc-glass-circle-active");
-        cr.set_source_rgba(1.0, 1.0, 1.0, if active { 0.96 } else { 0.0 });
-        let _ = cr.fill_preserve();
-        cr.set_source_rgba(0.0, 0.0, 0.0, if active { 0.0 } else { 0.30 });
-        let _ = cr.fill();
-        let dark = is_dark_mode_active();
-        draw_crystal_glass_rim(
-            &cr, 0.0, 0.0, wf, hf, shape.scaled(scale as f64), dark, 0.0, true,
-        );
-        cr.set_source_surface(&content, 0.0, 0.0).ok()?;
-        cr.paint().ok()?;
-    }
-    icon.flush();
-    let bytes = glib::Bytes::from_owned(icon.data().ok()?.to_vec());
-    Some(
-        gdk::MemoryTexture::new(
-            w,
-            h,
-            gdk::MemoryFormat::B8g8r8a8Premultiplied,
-            &bytes,
-            stride as usize,
-        )
-        .upcast(),
-    )
-}
-
-/// Paintable que muestra `texture` con el tamaño lógico `w`×`h`.
-fn at_logical_size(texture: &gdk::Texture, w: i32, h: i32) -> Option<gdk::Paintable> {
-    let snapshot = gtk4::Snapshot::new();
-    let area = gtk4::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
-    snapshot.append_texture(texture, &area);
-    snapshot.to_paintable(Some(&gtk4::graphene::Size::new(w as f32, h as f32)))
-}
-
 pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget>>(
     trigger: &W,
     preview: &P,
@@ -1112,6 +1088,8 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
     }
 
     let icon_name = payload.kind().icon_name();
+    let has_glass = Rc::new(Cell::new(false));
+    let glass_b = has_glass.clone();
     source.connect_drag_begin(move |src, _| {
         set_active_drag_payload(Some(payload));
         // Capturar una instantánea estática al 100% de opacidad ANTES de que `on_begin`
@@ -1125,11 +1103,11 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
             let (hx, hy) = hotspot.get();
             let hot_x = if hx > 0 && hx < w { hx } else { w / 2 };
             let hot_y = if hy > 0 && hy < h { hy } else { h / 2 };
-            let glass = drag_icon_texture(&preview_ref, &frozen)
-                .and_then(|texture| at_logical_size(&texture, w, h));
-            if let Some(glass) = glass {
-                src.set_icon(Some(&glass), hot_x, hot_y);
-            } else if frozen.intrinsic_width() > 0 && frozen.intrinsic_height() > 0 {
+            if glass_anim(&preview_ref).is_some() {
+                ACTIVE_DRAG_HOTSPOT.with(|c| c.set(Some((hot_x as f64, hot_y as f64))));
+            }
+            glass_b.set(send_drag_glass(&preview_ref, w, h));
+            if frozen.intrinsic_width() > 0 && frozen.intrinsic_height() > 0 {
                 src.set_icon(Some(&frozen), hot_x, hot_y);
             } else {
                 src.set_icon(Some(&live), hot_x, hot_y);
@@ -1147,8 +1125,12 @@ pub fn attach_drag_source_with_preview<W: IsA<gtk4::Widget>, P: IsA<gtk4::Widget
 
     source.connect_drag_end(move |_, _, _| {
         set_active_drag_payload(None);
+        ACTIVE_DRAG_HOTSPOT.with(|c| c.set(None));
         if let Some(ref cb) = on_end {
             cb();
+        }
+        if has_glass.replace(false) {
+            let _ = IpcClient::send_command(IpcMessage::SetControlCenterDragGlass { region: None });
         }
     });
 

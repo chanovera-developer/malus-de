@@ -1,7 +1,7 @@
 use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, DropTarget, EventControllerKey, GestureClick, Grid, Image, Label,
+    Align, Box as GtkBox, Button, DropTarget, EventControllerKey, GestureClick, Image, Label,
     Orientation, Overlay, Scale, Stack, StackTransitionType, ToggleButton, Window,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -24,10 +24,11 @@ use crate::ui::cc_canvas::{
     MORPH_TOTAL_MS,
 };
 use crate::ui::cc_dnd::{
-    active_drag_payload, apply_glass_fill_button, attach_drag_source_with_preview, glass_anim,
+    active_drag_hotspot, active_drag_payload, apply_glass_fill_button, attach_drag_source_with_preview, glass_anim,
     set_glass_notify, unpin_widget_from_tray, DragPayload, GlassShape,
 };
 use crate::ui::cc_glyphs::Glyph;
+use crate::ui::cc_grid::{nearest_cell, CcGrid};
 use crate::ui::cc_subviews::{self as subviews, focus_icon, Subview};
 use crate::ui::cc_tiles::{
     display_tile, media_tile, recording_pill, sound_tile, ButtonTile, CircleTile, ConnTile, SoundTile,
@@ -329,7 +330,7 @@ pub fn create_control_center_widget() -> ToggleButton {
 /// Tamaño base (ancho = alto) de una celda 1×1 del Centro de Control (estilo macOS Tahoe).
 pub(super) const CC_CELL_SIZE: i32 = 64;
 /// Separación uniforme entre columnas y filas del Centro de Control.
-const CC_GRID_SPACING: i32 = 12;
+pub(super) const CC_GRID_SPACING: i32 = 12;
 /// Ancho de los módulos de 2 columnas (`2 × 64 + 12 = 140 px`).
 pub(super) const CC_PILL_WIDTH: i32 = CC_CELL_SIZE * 2 + CC_GRID_SPACING;
 /// Ancho total de los módulos de 4 columnas y la cuadrícula (`4 × 64 + 3 × 12 = 292 px`).
@@ -348,6 +349,8 @@ const CC_GRID_BOTTOM: i32 = 4;
 const CC_RIGHT_MARGIN: i32 = 8;
 /// Lo que crece una tarjeta por cada lado mientras se pulsa.
 const CC_PRESS_GROW: f64 = 1.5;
+/// Lo que hay que quedarse sobre una celda para que las demás tarjetas se aparten.
+const CC_DRAG_DWELL: Duration = Duration::from_millis(270);
 
 // Aparición, medida en macOS: el telón entra casi de golpe, el cristal 20 ms después con un muelle
 // de respuesta 0,25 s, el contenido otros 20 ms más tarde y «Editar controles» el último. Nada se
@@ -575,6 +578,7 @@ fn hide_control_center_animated() {
     } else {
         let _ = IpcClient::send_command(IpcMessage::SetControlCenterGlassRegions {
             regions: Vec::new(),
+            editing: 0.0,
         });
     }
 }
@@ -650,10 +654,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     let edit_mode = Rc::new(Cell::new(false));
     let is_dragging = Rc::new(Cell::new(false));
-    let cell_coords: Rc<RefCell<HashMap<ControlWidgetKind, (u8, u8)>>> =
-        Rc::new(RefCell::new(HashMap::new()));
-    let glass_targets: Rc<RefCell<Vec<(gtk4::Widget, GlassShape)>>> =
-        Rc::new(RefCell::new(Vec::new()));
     let editor_handle: Rc<RefCell<Option<ControlCenterEditorHandle>>> =
         Rc::new(RefCell::new(None));
 
@@ -670,11 +670,27 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     );
     let (media_surface, refresh_media) = create_now_playing_tile();
     let stage_tile =
-        CircleTile::new(Glyph::StageManager, t("control_center.stage_manager_tooltip"));
+        CircleTile::new(
+        Glyph::StageManager,
+        t("config_ui.widget_stage_manager"),
+        t("control_center.stage_manager_tooltip"),
+    );
     let mirror_tile =
-        CircleTile::new(Glyph::Mirror, t("control_center.screen_mirroring_tooltip"));
-    let dark_tile = CircleTile::new(Glyph::DarkMode, t("control_center.dark_mode_tooltip"));
-    let desktop_tile = CircleTile::new(Glyph::Desktop, t("control_center.desktop_finder_tooltip"));
+        CircleTile::new(
+        Glyph::Mirror,
+        t("config_ui.widget_screen_mirroring"),
+        t("control_center.screen_mirroring_tooltip"),
+    );
+    let dark_tile = CircleTile::new(
+        Glyph::DarkMode,
+        t("config_ui.widget_dark_mode"),
+        t("control_center.dark_mode_tooltip"),
+    );
+    let desktop_tile = CircleTile::new(
+        Glyph::Desktop,
+        t("config_ui.widget_desktop_finder"),
+        t("control_center.desktop_finder_tooltip"),
+    );
     let focus_tile = ButtonTile::new(
         Glyph::Moon,
         t("control_center.focus_title"),
@@ -701,14 +717,6 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         .margin_bottom(CC_GRID_BOTTOM)
         .build();
 
-    let grid = Grid::builder()
-        .column_homogeneous(true)
-        .column_spacing(CC_GRID_SPACING)
-        .row_spacing(CC_GRID_SPACING)
-        .width_request(CC_FULL_WIDTH)
-        .halign(Align::Center)
-        .build();
-
     let edit_controls_btn = Button::builder()
         .css_classes(["cct-plain"])
         .halign(Align::Center)
@@ -730,9 +738,8 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     let recording = recording_pill();
     main_box.append(&recording);
+    let grid = CcGrid::new(&edit_controls_btn);
     main_box.append(&grid);
-    edit_controls_btn.set_margin_top(16);
-    main_box.append(&edit_controls_btn);
     stack.add_named(&GtkBox::new(Orientation::Vertical, 0), Some("main"));
 
     // ==========================================
@@ -836,7 +843,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     }
     let morph: Rc<RefCell<Option<Morph>>> = Rc::new(RefCell::new(None));
     let subview_open = Rc::new(Cell::new(false));
-    let last_sent_glass: Rc<RefCell<Option<Vec<GlassRegion>>>> = Rc::new(RefCell::new(None));
+    let last_sent_glass: Rc<RefCell<Option<(Vec<GlassRegion>, f32)>>> = Rc::new(RefCell::new(None));
 
     let bounds_in_canvas: Rc<dyn Fn(&gtk4::Widget) -> Option<MorphRect>> = {
         let canvas = canvas.clone();
@@ -872,14 +879,15 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
 
     let send_glass_now: Rc<dyn Fn()> = {
         let win_c = cc_window.clone();
-        let targets_c = glass_targets.clone();
+        let grid = grid.clone();
         let last_sent_c = last_sent_glass.clone();
         let (morph, bounds, morph_glass) =
             (morph.clone(), bounds_in_canvas.clone(), morph_glass.clone());
         let edit_w: gtk4::Widget = edit_controls_btn.clone().upcast();
-        let recording_w = (recording.clone().upcast::<gtk4::Widget>(), GlassShape::CAPSULE);
+        let recording_w = recording.clone().upcast::<gtk4::Widget>();
         Rc::new(move || {
             let mut regions = Vec::new();
+            let mut editing = 0.0;
             if win_c.is_visible() {
                 let morph = morph.borrow();
                 let resting_panel = morph.as_ref().is_some_and(|m| m.start.is_none());
@@ -887,39 +895,52 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                     let (tiles, edit) = morph
                         .as_ref()
                         .map_or((1.0, 1.0), |m| (m.values.glass, m.values.edit));
-                    let recording = Some(&recording_w).filter(|(w, _)| w.is_visible());
-                    for (w, shape) in targets_c.borrow().iter().chain(recording) {
-                        let Some(rect) = bounds(w) else {
-                            continue;
-                        };
-                        let is_source = morph.as_ref().is_some_and(|m| m.source == *w);
-                        let alpha = if is_source {
-                            0.0
-                        } else if *w == edit_w {
-                            edit * CC_EDIT_REVEAL.with(Cell::get)
-                        } else {
-                            tiles
-                        };
-                        regions.extend(glass_region(w, rect, *shape, alpha, 0.0));
+                    editing = grid.edit_progress() as f32;
+                    if let Some(at) = bounds(grid.upcast_ref()) {
+                        for g in grid.glass() {
+                            let is_source =
+                                morph.as_ref().is_some_and(|m| Some(&m.source) == g.widget.as_ref());
+                            let alpha = if is_source { 0.0 } else { tiles * g.alpha };
+                            let rect =
+                                MorphRect { x: g.rect.x + at.x, y: g.rect.y + at.y, ..g.rect };
+                            regions.extend(
+                                glass_region(g.widget.as_ref(), rect, g.shape, alpha, 0.0)
+                                    .map(|r| GlassRegion { material: g.material, ..r }),
+                            );
+                        }
+                    }
+                    let edit = edit
+                        * CC_EDIT_REVEAL.with(Cell::get)
+                        * (1.0 - grid.edit_progress());
+                    let recording = Some((&recording_w, tiles)).filter(|(w, _)| w.is_visible());
+                    for (w, alpha) in [(&edit_w, edit)].into_iter().chain(recording) {
+                        regions.extend(bounds(w).and_then(|rect| {
+                            glass_region(Some(w), rect, GlassShape::CAPSULE, alpha, 0.0)
+                        }));
                     }
                 }
                 if let Some(m) = morph.as_ref() {
                     if let Some((rect, shape)) = morph_glass(m) {
                         let p = m.values.progress.max(0.001);
-                        regions.extend(glass_region(&m.source, rect, shape, 1.0, p));
+                        regions.extend(glass_region(Some(&m.source), rect, shape, 1.0, p));
                     }
                 }
             }
-            let unchanged = last_sent_c.borrow().as_ref() == Some(&regions);
-            if unchanged {
+            let state = Some((regions, editing));
+            if *last_sent_c.borrow() == state {
                 return;
             }
-            *last_sent_c.borrow_mut() = Some(regions.clone());
-            let _ = IpcClient::send_command(IpcMessage::SetControlCenterGlassRegions { regions });
+            *last_sent_c.borrow_mut() = state.clone();
+            let regions = state.map_or_else(Vec::new, |(regions, _)| regions);
+            let _ = IpcClient::send_command(IpcMessage::SetControlCenterGlassRegions {
+                regions,
+                editing,
+            });
         })
     };
     set_glass_notify(send_glass_now.clone());
     canvas.connect_panel_resized(send_glass_now.clone());
+    grid.connect_layout(send_glass_now.clone());
 
     let sync_glass: Rc<dyn Fn()> = {
         let send_now = send_glass_now.clone();
@@ -1039,15 +1060,15 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         })
     };
 
-    let origins: Rc<HashMap<&'static str, (gtk4::Widget, GlassShape)>> = Rc::new(HashMap::from([
-        ("wifi", (wifi_tile.surface.clone().upcast(), GlassShape::CAPSULE)),
-        ("bluetooth", (bt_tile.surface.clone().upcast(), GlassShape::CAPSULE)),
-        ("airdrop", (airdrop_tile.surface.clone().upcast(), GlassShape::CAPSULE)),
-        ("mirror", (mirror_tile.button.clone().upcast(), GlassShape::CAPSULE)),
-        ("focus", (focus_tile.button.clone().upcast(), GlassShape::CAPSULE)),
-        ("clipboard", (clipboard_tile.button.clone().upcast(), GlassShape::CAPSULE)),
-        ("display", (display_card.surface.clone().upcast(), GlassShape::SLIDER)),
-        ("sound", (sound_card.tile.surface.clone().upcast(), GlassShape::SLIDER)),
+    let origins: Rc<HashMap<&'static str, gtk4::Widget>> = Rc::new(HashMap::from([
+        ("wifi", wifi_tile.surface.clone().upcast()),
+        ("bluetooth", bt_tile.surface.clone().upcast()),
+        ("airdrop", airdrop_tile.surface.clone().upcast()),
+        ("mirror", mirror_tile.button.clone().upcast()),
+        ("focus", focus_tile.button.clone().upcast()),
+        ("clipboard", clipboard_tile.button.clone().upcast()),
+        ("display", display_card.surface.clone().upcast()),
+        ("sound", sound_card.tile.surface.clone().upcast()),
     ]));
 
     // Abre el panel `page` desde su tarjeta (nada en modo edición).
@@ -1059,9 +1080,10 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             if edit_mode.get() || open.get() {
                 return;
             }
-            let Some((source, source_shape)) = origins.get(page).cloned() else {
+            let Some(source) = origins.get(page).cloned() else {
                 return;
             };
+            let source_shape = glass_anim(&source).map_or(GlassShape::CAPSULE, |a| a.shape());
             if let Some(refresh) = refreshers.get(page) {
                 refresh();
             }
@@ -1097,58 +1119,107 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     };
 
     // ==========================================
-    // Envolver cada tarjeta con Overlay (badge "−" en edición + DnD)
+    // Tarjetas en la rejilla: quitar, arrastrar y cambiar de tamaño
     // ==========================================
-    struct TileEntry {
-        overlay: Overlay,
-        glass_widget: gtk4::Widget,
-        remove_btn: Button,
-        shape: GlassShape,
-    }
-
     let rebuild_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let mut tile_map: HashMap<ControlWidgetKind, TileEntry> = HashMap::new();
+    let apply_layout: Rc<dyn Fn(&ControlCenterConfig, Option<ControlWidgetKind>)> = {
+        let (grid, edit) = (grid.clone(), edit_mode.clone());
+        let sync = sync_glass.clone();
+        Rc::new(move |cfg, dragging| {
+            grid.set_layout(cfg, edit.get(), dragging);
+            sync();
+        })
+    };
 
-    // (tarjeta, widget del cristal, de dónde se arrastra, forma)
-    let whole = |w: gtk4::Widget, shape: GlassShape| (w.clone(), w, shape);
-    let all_specs: Vec<(ControlWidgetKind, (gtk4::Widget, gtk4::Widget, GlassShape))> = vec![
-        (ControlWidgetKind::Wifi, whole(wifi_tile.surface.clone().upcast(), GlassShape::CAPSULE)),
-        (
-            ControlWidgetKind::Bluetooth,
-            whole(bt_tile.surface.clone().upcast(), GlassShape::CAPSULE),
-        ),
-        (
-            ControlWidgetKind::AirDrop,
-            whole(airdrop_tile.surface.clone().upcast(), GlassShape::CAPSULE),
-        ),
-        (ControlWidgetKind::NowPlaying, whole(media_surface.upcast(), GlassShape::MEDIA)),
-        (
-            ControlWidgetKind::StageManager,
-            whole(stage_tile.button.clone().upcast(), GlassShape::CAPSULE),
-        ),
-        (
-            ControlWidgetKind::ScreenMirroring,
-            whole(mirror_tile.button.clone().upcast(), GlassShape::CAPSULE),
-        ),
-        (
-            ControlWidgetKind::DarkMode,
-            whole(dark_tile.button.clone().upcast(), GlassShape::CAPSULE),
-        ),
-        (
-            ControlWidgetKind::DesktopFinder,
-            whole(desktop_tile.button.clone().upcast(), GlassShape::CAPSULE),
-        ),
-        (ControlWidgetKind::Focus, whole(focus_tile.button.clone().upcast(), GlassShape::CAPSULE)),
-        (
-            ControlWidgetKind::Clipboard,
-            whole(clipboard_tile.button.clone().upcast(), GlassShape::CAPSULE),
-        ),
+    /// Arrastre en curso sobre la rejilla.
+    #[derive(Default)]
+    struct DragPreview {
+        /// Disposición al empezar: cada destino se calcula desde ella, así que al alejarse todo
+        /// vuelve a su sitio.
+        original: Option<ControlCenterConfig>,
+        /// Celda bajo la esquina de lo que se arrastra.
+        target: Option<(u8, u8)>,
+        /// Celda a la que ya se ha hecho sitio.
+        applied: Option<(u8, u8)>,
+        dwell: Option<glib::SourceId>,
+        committed: bool,
+    }
+    impl DragPreview {
+        fn stop_dwell(&mut self) {
+            if let Some(id) = self.dwell.take() {
+                id.remove();
+            }
+        }
+    }
+    let preview: Rc<RefCell<DragPreview>> = Rc::default();
+
+    let drag_begin: Rc<dyn Fn(ControlWidgetKind)> = {
+        let (flag, preview, apply) =
+            (is_dragging.clone(), preview.clone(), apply_layout.clone());
+        Rc::new(move |kind| {
+            flag.set(true);
+            let original = ControlCenterConfig::load();
+            let at = original.widgets.iter().find(|w| w.kind == kind).map(|w| (w.col, w.row));
+            apply(&original, Some(kind));
+            let mut p = preview.borrow_mut();
+            p.stop_dwell();
+            *p = DragPreview {
+                original: Some(original),
+                target: at,
+                applied: at,
+                ..Default::default()
+            };
+            crate::ui::status_tray::set_tray_drag_highlight(true);
+        })
+    };
+    let drag_end: Rc<dyn Fn()> = {
+        let (flag, preview, rebuild) =
+            (is_dragging.clone(), preview.clone(), rebuild_slot.clone());
+        Rc::new(move || {
+            flag.set(false);
+            crate::ui::status_tray::set_tray_drag_highlight(false);
+            preview.borrow_mut().stop_dwell();
+            if !preview.take().committed {
+                if let Some(ref f) = *rebuild.borrow() {
+                    f();
+                }
+            }
+        })
+    };
+
+    // (tarjeta, de dónde se arrastra fuera del modo edición, qué hacer al cambiar de tamaño)
+    type OnSpan = Rc<dyn Fn((u8, u8))>;
+    let conn = |t: &ConnTile| -> (gtk4::Widget, gtk4::Widget, OnSpan) {
+        let (w, body) = (t.surface.clone().upcast::<gtk4::Widget>(), t.body.clone());
+        (w.clone(), w, Rc::new(move |s| body.set_span(s)))
+    };
+    let button = |t: &ButtonTile| -> (gtk4::Widget, gtk4::Widget, OnSpan) {
+        let (w, body) = (t.button.clone().upcast::<gtk4::Widget>(), t.body.clone());
+        (w.clone(), w, Rc::new(move |s| body.set_span(s)))
+    };
+    let toggle = |t: &CircleTile| -> (gtk4::Widget, gtk4::Widget, OnSpan) {
+        let (w, tile) = (t.button.clone().upcast::<gtk4::Widget>(), t.clone());
+        (w.clone(), w, Rc::new(move |s| tile.set_span(s)))
+    };
+    let media: gtk4::Widget = media_surface.upcast();
+    let sound_span = sound_card.clone();
+    let all_tiles: Vec<(ControlWidgetKind, (gtk4::Widget, gtk4::Widget, OnSpan))> = vec![
+        (ControlWidgetKind::Wifi, conn(&wifi_tile)),
+        (ControlWidgetKind::Bluetooth, conn(&bt_tile)),
+        (ControlWidgetKind::AirDrop, conn(&airdrop_tile)),
+        (ControlWidgetKind::NowPlaying, (media.clone(), media, Rc::new(|_| {}))),
+        (ControlWidgetKind::StageManager, toggle(&stage_tile)),
+        (ControlWidgetKind::ScreenMirroring, toggle(&mirror_tile)),
+        (ControlWidgetKind::DarkMode, toggle(&dark_tile)),
+        (ControlWidgetKind::DesktopFinder, toggle(&desktop_tile)),
+        (ControlWidgetKind::Focus, button(&focus_tile)),
+        (ControlWidgetKind::Clipboard, button(&clipboard_tile)),
         (
             ControlWidgetKind::Display,
             (
                 display_card.surface.clone().upcast(),
                 display_card.header.clone().upcast(),
-                GlassShape::SLIDER,
+                Rc::new(|_| {}),
             ),
         ),
         (
@@ -1156,472 +1227,76 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             (
                 sound_card.tile.surface.clone().upcast(),
                 sound_card.tile.header.clone().upcast(),
-                GlassShape::SLIDER,
+                Rc::new(move |s| sound_span.set_span(s)),
             ),
         ),
     ];
+    let tile_surfaces: Vec<gtk4::Widget> =
+        all_tiles.iter().map(|(_, (surface, _, _))| surface.clone()).collect();
 
-    struct DragPreviewState {
-        original_cfg: Option<ControlCenterConfig>,
-        last_target: Option<(u8, u8)>,
-        preview_cfg: Option<ControlCenterConfig>,
-        committed: bool,
-        locked_total_rows: Option<u8>,
-    }
-
-    let drag_preview = Rc::new(RefCell::new(DragPreviewState {
-        original_cfg: None,
-        last_target: None,
-        preview_cfg: None,
-        committed: false,
-        locked_total_rows: None,
-    }));
-    let empty_slots: Rc<RefCell<Vec<GtkBox>>> = Rc::new(RefCell::new(Vec::new()));
-    let drag_placeholder: Rc<RefCell<Option<GtkBox>>> = Rc::new(RefCell::new(None));
-    let current_cell_size = Rc::new(Cell::new(CC_CELL_SIZE));
-    let current_total_rows = Rc::new(Cell::new(8u8));
-
-    // Proveedor CSS ligero y compartido para animar suavemente (FLIP 60fps) los desplazamientos
-    // e intercambios de controles dentro de la cuadrícula sin alterar el layout del `GtkGrid`.
-    let anim_provider = gtk4::CssProvider::new();
-    if let Some(display) = gdk::Display::default() {
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &anim_provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_USER + 1,
-        );
-    }
-    let active_tile_anims: Rc<RefCell<HashMap<ControlWidgetKind, TileSlideAnim>>> =
-        Rc::new(RefCell::new(HashMap::new()));
-    let anim_ticker_running = Rc::new(Cell::new(false));
-    let apply_layout_slot: Rc<
-        RefCell<Option<Rc<dyn Fn(&ControlCenterConfig, Option<ControlWidgetKind>)>>>,
-    > = Rc::new(RefCell::new(None));
-
-    for (kind, (glass_widget, drag_handle, shape)) in all_specs {
-        let overlay = Overlay::new();
-        overlay.add_css_class(&format!("cc-tile-anim-{}", kind.id()));
-        overlay.set_child(Some(&glass_widget));
-
-        let remove_btn = Button::builder()
-            .label("−")
-            .css_classes(["cc-edit-remove-badge"])
-            .halign(Align::Start)
-            .valign(Align::Start)
-            .has_frame(false)
-            .visible(false)
-            .tooltip_text(t("control_center.remove_from_cc"))
-            .build();
-        overlay.add_overlay(&remove_btn);
-
-        // Quitar control al pulsar el botón "−" (conservando los huecos de la rejilla durante edición)
-        {
-            let rb_slot = rebuild_slot.clone();
-            let ed_c = editor_handle.clone();
-            remove_btn.connect_clicked(move |_| {
-                let mut cfg = ControlCenterConfig::load();
-                if cfg.remove_widget_preserve_layout(kind) {
-                    let _ = cfg.save();
-                    if let Some(ref f) = *rb_slot.borrow() {
-                        f();
-                    }
-                    if let Some(ref ed) = *ed_c.borrow() {
-                        ed.refresh();
-                    }
+    for (kind, (surface, drag_from, on_span)) in all_tiles {
+        let (rebuild, editor) = (rebuild_slot.clone(), editor_handle.clone());
+        // Quitar deja su hueco: la rejilla no se compacta hasta salir de la edición.
+        grid.add_tile(kind, &surface, on_span, move || {
+            let mut cfg = ControlCenterConfig::load();
+            if cfg.remove_widget_preserve_layout(kind) {
+                let _ = cfg.save();
+                if let Some(ref f) = *rebuild.borrow() {
+                    f();
                 }
-            });
-        }
-
-        // DragSource bidireccional: el widget flotante se captura al 100% de opacidad y en la
-        // rejilla se muestra únicamente el hueco exacto del espacio a ocupar (1×1, 2×1, 2×2 o 4×1).
-        {
-            let make_begin = || -> Rc<dyn Fn()> {
-                let drag_flag_b = is_dragging.clone();
-                let preview_b = drag_preview.clone();
-                let rows_b = current_total_rows.clone();
-                let apply_slot_b = apply_layout_slot.clone();
-                Rc::new(move || {
-                    drag_flag_b.set(true);
-                    let orig = ControlCenterConfig::load();
-                    {
-                        let mut st = preview_b.borrow_mut();
-                        st.original_cfg = Some(orig.clone());
-                        st.last_target = None;
-                        st.preview_cfg = None;
-                        st.committed = false;
-                        st.locked_total_rows = Some(rows_b.get());
-                    }
-                    crate::ui::status_tray::set_tray_drag_highlight(true);
-                    if let Some(ref apply_fn) = *apply_slot_b.borrow() {
-                        apply_fn(&orig, Some(kind));
-                    }
-                })
-            };
-            let make_end = || -> Rc<dyn Fn()> {
-                let drag_flag_e = is_dragging.clone();
-                let preview_e = drag_preview.clone();
-                let rb_e = rebuild_slot.clone();
-                Rc::new(move || {
-                    drag_flag_e.set(false);
-                    crate::ui::status_tray::set_tray_drag_highlight(false);
-                    let was_committed = {
-                        let mut st = preview_e.borrow_mut();
-                        let c = st.committed;
-                        st.original_cfg = None;
-                        st.last_target = None;
-                        st.preview_cfg = None;
-                        st.committed = false;
-                        st.locked_total_rows = None;
-                        c
-                    };
-                    if !was_committed {
-                        if let Some(ref f) = *rb_e.borrow() {
-                            f();
-                        }
-                    }
-                })
-            };
-
+                if let Some(ref ed) = *editor.borrow() {
+                    ed.refresh();
+                }
+            }
+        });
+        let attach = |from: &gtk4::Widget, only_editing: bool| {
+            let (begin, edit) = (drag_begin.clone(), edit_mode.clone());
             attach_drag_source_with_preview(
-                &drag_handle,
-                &glass_widget,
+                from,
+                &surface,
                 DragPayload::FromControlCenter(kind),
-                None,
-                Some(make_begin()),
-                Some(make_end()),
+                only_editing.then(|| -> Rc<dyn Fn() -> bool> { Rc::new(move || edit.get()) }),
+                Some(Rc::new(move || begin(kind))),
+                Some(drag_end.clone()),
             );
-
-            // Para Pantalla y Sonido, en modo edición permitir arrastrar desde toda la tarjeta
-            // (los sliders ya están deshabilitados durante edición), manteniendo el arrastre desde
-            // la cabecera en modo normal.
-            if drag_handle != glass_widget {
-                let edit_allow = edit_mode.clone();
-                attach_drag_source_with_preview(
-                    &glass_widget,
-                    &glass_widget,
-                    DragPayload::FromControlCenter(kind),
-                    Some(Rc::new(move || edit_allow.get())),
-                    Some(make_begin()),
-                    Some(make_end()),
-                );
-            }
+        };
+        attach(&drag_from, false);
+        // Pantalla y Sonido se arrastran por el título; al editar, desde cualquier parte.
+        if drag_from != surface {
+            attach(&surface, true);
         }
-
-        tile_map.insert(
-            kind,
-            TileEntry {
-                overlay,
-                glass_widget,
-                remove_btn,
-                shape,
-            },
-        );
     }
 
-    let tile_map = Rc::new(tile_map);
-
-    // Helper que aplica una disposición `ControlCenterConfig` al `GtkGrid` IN-PLACE mediante
-    // `GridLayoutChild::set_column/set_row` sin desanclar ningún widget activo durante un arrastre,
-    // animando suavemente (FLIP) los controles que intercambian o ceden su posición.
-    let apply_grid_layout: Rc<dyn Fn(&ControlCenterConfig, Option<ControlWidgetKind>)> = {
-        let grid_c = grid.clone();
-        let tiles_c = tile_map.clone();
-        let coords_c = cell_coords.clone();
-        let targets_c = glass_targets.clone();
-        let slots_c = empty_slots.clone();
-        let placeholder_c = drag_placeholder.clone();
-        let edit_c = edit_mode.clone();
-        let edit_btn_c = edit_controls_btn.clone();
-        let br_scale_c = brightness_scale.clone();
-        let vol_scale_c = volume_scale.clone();
-        let cell_c = current_cell_size.clone();
-        let rows_c = current_total_rows.clone();
-        let preview_c = drag_preview.clone();
-        let anims_c = active_tile_anims.clone();
-        let anim_prov_c = anim_provider.clone();
-        let anim_tick_c = anim_ticker_running.clone();
-        let sync_c = sync_glass.clone();
-
-        Rc::new(move |cfg: &ControlCenterConfig, dragging_kind: Option<ControlWidgetKind>| {
-            let editing = edit_c.get();
-            let prev_coords = coords_c.borrow().clone();
-            coords_c.borrow_mut().clear();
-            targets_c.borrow_mut().clear();
-
-            br_scale_c.set_sensitive(!editing);
-            vol_scale_c.set_sensitive(!editing);
-
-            // Limpiar los huecos vacíos anteriores y el marcador de destino previo (no tienen DragSource).
-            for slot in slots_c.borrow_mut().drain(..) {
-                if slot.parent().as_ref() == Some(grid_c.upcast_ref::<gtk4::Widget>()) {
-                    grid_c.remove(&slot);
+    // Tirar de la esquina de una tarjeta: salta entre los tamaños que admite.
+    {
+        let original: Rc<RefCell<Option<ControlCenterConfig>>> = Rc::default();
+        let (apply, editor) = (apply_layout.clone(), editor_handle.clone());
+        grid.connect_resize(Rc::new(move |kind, size, done| {
+            let mut cfg =
+                original.borrow_mut().get_or_insert_with(ControlCenterConfig::load).clone();
+            let changed = cfg.resize_widget(kind, size);
+            if !done {
+                apply(&cfg, None);
+                return;
+            }
+            original.take();
+            if changed {
+                let _ = cfg.save();
+                if let Some(ref ed) = *editor.borrow() {
+                    ed.refresh();
                 }
             }
-            if let Some(prev_ph) = placeholder_c.borrow_mut().take() {
-                if prev_ph.parent().as_ref() == Some(grid_c.upcast_ref::<gtk4::Widget>()) {
-                    grid_c.remove(&prev_ph);
-                }
-            }
+        }));
+    }
 
-            // Quitar del Grid cualquier control que ya no pertenezca a `cfg`
-            // (nunca desanclamos el control activamente arrastrado para no cortar el DnD).
-            for (&kind, tile) in tiles_c.iter() {
-                let in_cfg = cfg.contains(kind);
-                let is_attached =
-                    tile.overlay.parent().as_ref() == Some(grid_c.upcast_ref::<gtk4::Widget>());
-                if !in_cfg && is_attached && Some(kind) != dragging_kind {
-                    grid_c.remove(&tile.overlay);
-                }
-                if Some(kind) == dragging_kind {
-                    // Ocultar el widget original en su celda para mostrar solo el hueco destino
-                    // con su tamaño exacto (1×1, 2×1, 2×2 o 4×1), sin duplicar vista previa.
-                    tile.overlay.set_opacity(0.0);
-                } else {
-                    tile.overlay.set_opacity(1.0);
-                }
-            }
-
-            let grid_layout = grid_c
-                .layout_manager()
-                .and_then(|lm| lm.downcast::<gtk4::GridLayout>().ok());
-
-            let mut dragged_entry_bounds: Option<(u8, u8, u8, u8)> = None;
-
-            for entry in &cfg.widgets {
-                if let Some(tile) = tiles_c.get(&entry.kind) {
-                    let is_dragged_tile = Some(entry.kind) == dragging_kind;
-                    tile.remove_btn.set_visible(editing && !is_dragged_tile);
-                    if editing {
-                        tile.glass_widget.add_css_class("cc-tile-editing");
-                    } else {
-                        tile.glass_widget.remove_css_class("cc-tile-editing");
-                    }
-                    let is_attached = tile.overlay.parent().as_ref()
-                        == Some(grid_c.upcast_ref::<gtk4::Widget>());
-                    if is_attached {
-                        if let Some(ref gl) = grid_layout {
-                            if let Ok(lc) = gl
-                                .layout_child(&tile.overlay)
-                                .downcast::<gtk4::GridLayoutChild>()
-                            {
-                                lc.set_column(entry.col as i32);
-                                lc.set_row(entry.row as i32);
-                                lc.set_column_span(entry.col_span as i32);
-                                lc.set_row_span(entry.row_span as i32);
-                            }
-                        }
-                    } else {
-                        grid_c.attach(
-                            &tile.overlay,
-                            entry.col as i32,
-                            entry.row as i32,
-                            entry.col_span as i32,
-                            entry.row_span as i32,
-                        );
-                    }
-                    coords_c
-                        .borrow_mut()
-                        .insert(entry.kind, (entry.col, entry.row));
-                    if is_dragged_tile {
-                        dragged_entry_bounds =
-                            Some((entry.col, entry.row, entry.col_span, entry.row_span));
-                    } else {
-                        targets_c.borrow_mut().push((tile.glass_widget.clone(), tile.shape));
-                    }
-                }
-            }
-
-            // Mantener los controles 1×1 exactamente cuadrados al ancho real de columna
-            // (sin re-medición durante arrastre para evitar saltos de tamaño en vivo).
-            let cell = if dragging_kind.is_some() {
-                cell_c.get()
-            } else {
-                for entry in &cfg.widgets {
-                    if entry.col_span == 1 && entry.row_span == 1 {
-                        if let Some(tile) = tiles_c.get(&entry.kind) {
-                            tile.overlay.set_width_request(-1);
-                            tile.overlay.set_height_request(-1);
-                        }
-                    }
-                }
-                let cols = ControlCenterConfig::GRID_COLS as i32;
-                let col_spacing = grid_c.column_spacing() as i32;
-                let natural_width = grid_c.measure(Orientation::Horizontal, -1).1;
-                let computed = ((natural_width - col_spacing * (cols - 1)) / cols).max(CC_CELL_SIZE);
-                cell_c.set(computed);
-                computed
-            };
-            for entry in &cfg.widgets {
-                if entry.col_span == 1 && entry.row_span == 1 {
-                    if let Some(tile) = tiles_c.get(&entry.kind) {
-                        tile.overlay.set_halign(Align::Center);
-                        tile.overlay.set_valign(Align::Center);
-                        tile.overlay.set_width_request(cell);
-                        tile.overlay.set_height_request(cell);
-                    }
-                }
-            }
-
-            // Mostrar únicamente el espacio que ocupará el widget arrastrado (simple 1×1,
-            // doble 2×1, cuádruple 2×2 o ancho 4×1) en la celda destino.
-            if let Some((col, row, col_span, row_span)) = dragged_entry_bounds {
-                let (ph_w, ph_h) =
-                    drag_target_span_size(col_span, row_span, cell, CC_GRID_SPACING);
-                let ph_is_circle = col_span == 1 && row_span == 1;
-                let ph = GtkBox::builder()
-                    .css_classes(if ph_is_circle {
-                        vec!["cc-drag-target-slot", "cc-drag-target-capsule"]
-                    } else {
-                        vec!["cc-drag-target-slot"]
-                    })
-                    .width_request(ph_w)
-                    .height_request(ph_h)
-                    .halign(Align::Fill)
-                    .valign(Align::Fill)
-                    .can_target(false)
-                    .build();
-                grid_c.attach(&ph, col as i32, row as i32, col_span as i32, row_span as i32);
-                *placeholder_c.borrow_mut() = Some(ph);
-            }
-
-            // Animación FLIP (220 ms cubic ease-out) para todos los widgets que cambiaron de celda
-            // al intercambiarse o apartarse durante el arrastre.
-            let stride = (cell + CC_GRID_SPACING) as f64;
-            let now = std::time::Instant::now();
-            let mut started_anim = false;
-            {
-                let mut anims = anims_c.borrow_mut();
-                if let Some(dk) = dragging_kind {
-                    anims.remove(&dk);
-                }
-                for entry in &cfg.widgets {
-                    if Some(entry.kind) == dragging_kind {
-                        continue;
-                    }
-                    if let Some(&(old_col, old_row)) = prev_coords.get(&entry.kind) {
-                        if (old_col, old_row) != (entry.col, entry.row) {
-                            let (cur_dx, cur_dy) = anims
-                                .get(&entry.kind)
-                                .and_then(|a| tile_slide_anim_offset(a, now))
-                                .unwrap_or((0.0, 0.0));
-                            let start_dx = (old_col as f64 - entry.col as f64) * stride + cur_dx;
-                            let start_dy = (old_row as f64 - entry.row as f64) * stride + cur_dy;
-                            anims.insert(
-                                entry.kind,
-                                TileSlideAnim {
-                                    start_dx,
-                                    start_dy,
-                                    started_at: now,
-                                    duration: std::time::Duration::from_millis(220),
-                                },
-                            );
-                            started_anim = true;
-                        }
-                    }
-                }
-                if started_anim {
-                    let css = build_tile_anims_css(&anims, now);
-                    anim_prov_c.load_from_string(&css);
-                }
-            }
-            if started_anim && !anim_tick_c.get() {
-                anim_tick_c.set(true);
-                let anims_t = anims_c.clone();
-                let prov_t = anim_prov_c.clone();
-                let tick_flag = anim_tick_c.clone();
-                let sync_t = sync_c.clone();
-                glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-                    let t_now = std::time::Instant::now();
-                    let (css, done) = {
-                        let mut anims = anims_t.borrow_mut();
-                        anims.retain(|_, a| tile_slide_anim_offset(a, t_now).is_some());
-                        if anims.is_empty() {
-                            (String::new(), true)
-                        } else {
-                            (build_tile_anims_css(&anims, t_now), false)
-                        }
-                    };
-                    prov_t.load_from_string(&css);
-                    sync_t();
-                    if done {
-                        tick_flag.set(false);
-                        glib::ControlFlow::Break
-                    } else {
-                        glib::ControlFlow::Continue
-                    }
-                });
-            }
-
-            if editing {
-                edit_btn_c.set_visible(false);
-                let min_rows = preview_c
-                    .borrow()
-                    .locked_total_rows
-                    .unwrap_or(8)
-                    .max(8);
-                let total_rows = cfg.max_row_end().saturating_add(1).max(min_rows);
-                rows_c.set(total_rows);
-                let mut slots_guard = slots_c.borrow_mut();
-                for target_row in 0..total_rows {
-                    for c in 0..ControlCenterConfig::GRID_COLS {
-                        if cfg.is_cell_occupied(c, target_row) {
-                            continue;
-                        }
-                        let slot = GtkBox::builder()
-                            .css_classes(["cc-edit-empty-slot"])
-                            .width_request(cell)
-                            .height_request(cell)
-                            .halign(Align::Center)
-                            .valign(Align::Center)
-                            .build();
-                        grid_c.attach(&slot, c as i32, target_row as i32, 1, 1);
-                        slots_guard.push(slot);
-                    }
-                }
-            } else {
-                rows_c.set(cfg.max_row_end().max(1));
-                // Rellenar los huecos con celdas invisibles del tamaño de una celda: GtkGrid deja las
-                // filas sin controles propios a 0 px, y un control de 2 filas (p. ej. Reproduciendo)
-                // estiraría al vecino de la otra fila (Wi-Fi al quitar Bluetooth).
-                let mut slots_guard = slots_c.borrow_mut();
-                for target_row in 0..cfg.max_row_end() {
-                    for c in 0..ControlCenterConfig::GRID_COLS {
-                        if cfg.is_cell_occupied(c, target_row) {
-                            continue;
-                        }
-                        let filler = GtkBox::builder()
-                            .width_request(cell)
-                            .height_request(cell)
-                            .halign(Align::Center)
-                            .valign(Align::Center)
-                            .can_target(false)
-                            .build();
-                        grid_c.attach(&filler, c as i32, target_row as i32, 1, 1);
-                        slots_guard.push(filler);
-                    }
-                }
-                drop(slots_guard);
-                edit_btn_c.set_visible(true);
-                targets_c
-                    .borrow_mut()
-                    .push((edit_btn_c.clone().upcast::<gtk4::Widget>(), GlassShape::CAPSULE));
-            }
-
-            sync_c();
-        })
-    };
-    *apply_layout_slot.borrow_mut() = Some(apply_grid_layout.clone());
-
-    // Función de reconstrucción del Grid (carga configuración persistida y aplica layout)
+    // Función de reconstrucción de la rejilla (carga la configuración guardada y la coloca)
     let rebuild_grid: Rc<dyn Fn()> = {
         let edit_c = edit_mode.clone();
-        let apply_c = apply_grid_layout.clone();
-
+        let apply_c = apply_layout.clone();
         Rc::new(move || {
             let mb_cfg = malus_de_common::config::MenuBarConfig::load();
             let mut cfg = ControlCenterConfig::load();
-            let editing = edit_c.get();
-            let synced = if editing {
+            let synced = if edit_c.get() {
                 cfg.sync_with_menubar_preserve_layout(&mb_cfg)
             } else {
                 cfg.sync_with_menubar(&mb_cfg)
@@ -1634,88 +1309,90 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     };
     *rebuild_slot.borrow_mut() = Some(rebuild_grid.clone());
 
-    // DropTarget único y persistente sobre el `Grid` para reordenar en vivo (los widgets se mueven
-    // en tiempo real al pasar el cursor por encima de cada celda sin desanclar el DragSource).
+    // Destino único sobre la rejilla: lo arrastrado cae en la celda más cercana a su esquina, y las
+    // demás tarjetas se apartan cuando se queda un momento sobre ella.
     {
         let grid_drop = DropTarget::new(
             glib::Type::STRING,
             gdk::DragAction::COPY | gdk::DragAction::MOVE,
         );
+        let cell_under: Rc<dyn Fn(f64, f64) -> (u8, u8)> = {
+            let grid = grid.clone();
+            Rc::new(move |x, y| {
+                let (hx, hy) = active_drag_hotspot();
+                nearest_cell(x - hx, y - hy, grid.rows())
+            })
+        };
+        // Disposición con `kind` en `cell`, a partir de la de antes de arrastrar.
+        let arranged = |p: &DragPreview, kind: ControlWidgetKind, cell: Option<(u8, u8)>| {
+            let mut cfg = p.original.clone().unwrap_or_else(ControlCenterConfig::load);
+            let home = cfg.widgets.iter().find(|w| w.kind == kind).map(|w| (w.col, w.row));
+            if let Some((col, row)) = cell.filter(|_| cell != home) {
+                cfg.place_widget_at(kind, col, row);
+            }
+            cfg
+        };
 
-        let update_live_preview: Rc<dyn Fn(f64, f64) -> gdk::DragAction> = {
-            let preview_m = drag_preview.clone();
-            let apply_m = apply_grid_layout.clone();
-            let cell_m = current_cell_size.clone();
-            let rows_m = current_total_rows.clone();
-            Rc::new(move |x: f64, y: f64| {
+        let hover: Rc<dyn Fn(f64, f64) -> gdk::DragAction> = {
+            let (preview, apply, cell_under) =
+                (preview.clone(), apply_layout.clone(), cell_under.clone());
+            Rc::new(move |x, y| {
                 let Some(payload) = active_drag_payload() else {
                     return gdk::DragAction::MOVE;
                 };
-                let (col, row) = grid_cell_from_point(
-                    x,
-                    y,
-                    cell_m.get(),
-                    CC_GRID_SPACING,
-                    rows_m.get(),
-                );
-                let next_cfg_opt = {
-                    let mut st = preview_m.borrow_mut();
-                    if st.last_target == Some((col, row)) {
-                        return gdk::DragAction::MOVE;
-                    }
-                    let base = st
-                        .original_cfg
-                        .get_or_insert_with(ControlCenterConfig::load)
-                        .clone();
-                    if st.locked_total_rows.is_none() {
-                        st.locked_total_rows = Some(rows_m.get());
-                    }
-                    let mut candidate = base;
-                    candidate.place_widget_at(payload.kind(), col, row);
-                    st.last_target = Some((col, row));
-                    st.preview_cfg = Some(candidate.clone());
-                    Some(candidate)
-                };
-                if let Some(next_cfg) = next_cfg_opt {
-                    apply_m(&next_cfg, Some(payload.kind()));
+                let cell = Some(cell_under(x, y));
+                let mut p = preview.borrow_mut();
+                if p.target == cell {
+                    return gdk::DragAction::MOVE;
+                }
+                p.target = cell;
+                p.stop_dwell();
+                if p.applied != cell {
+                    let (preview, apply) = (preview.clone(), apply.clone());
+                    p.dwell = Some(glib::timeout_add_local_once(CC_DRAG_DWELL, move || {
+                        let cfg = {
+                            let mut p = preview.borrow_mut();
+                            p.dwell = None;
+                            p.applied = p.target;
+                            arranged(&p, payload.kind(), p.target)
+                        };
+                        apply(&cfg, Some(payload.kind()));
+                    }));
                 }
                 gdk::DragAction::MOVE
             })
         };
-
+        let (enter, dragging, fresh) = (hover.clone(), is_dragging.clone(), preview.clone());
+        grid_drop.connect_enter(move |_, x, y| {
+            // Lo que llega de la barra de menús no pasa por `drag_begin`.
+            if !dragging.get() {
+                fresh.borrow_mut().stop_dwell();
+                fresh.take();
+            }
+            enter(x, y)
+        });
+        grid_drop.connect_motion(move |_, x, y| hover(x, y));
         {
-            let upd_enter = update_live_preview.clone();
-            grid_drop.connect_enter(move |_, x, y| upd_enter(x, y));
-        }
-        {
-            let upd_motion = update_live_preview.clone();
-            grid_drop.connect_motion(move |_, x, y| upd_motion(x, y));
-        }
-        {
-            let preview_l = drag_preview.clone();
-            let apply_l = apply_grid_layout.clone();
+            let (preview, apply) = (preview.clone(), apply_layout.clone());
             grid_drop.connect_leave(move |_| {
-                let restore = {
-                    let mut st = preview_l.borrow_mut();
-                    if st.committed {
+                let original = {
+                    let mut p = preview.borrow_mut();
+                    if p.committed {
                         return;
                     }
-                    st.last_target = None;
-                    st.preview_cfg = None;
-                    st.original_cfg.clone()
+                    p.stop_dwell();
+                    p.target = None;
+                    p.applied = None;
+                    p.original.clone()
                 };
-                if let Some(orig) = restore {
-                    let dragging = active_drag_payload().map(|p| p.kind());
-                    apply_l(&orig, dragging);
-                }
+                // Fuera de la rejilla, todo vuelve a como estaba.
+                let kind = active_drag_payload().map(|p| p.kind());
+                apply(&original.unwrap_or_else(ControlCenterConfig::load), kind);
             });
         }
         {
-            let preview_d = drag_preview.clone();
-            let rb_d = rebuild_slot.clone();
-            let ed_d = editor_handle.clone();
-            let cell_d = current_cell_size.clone();
-            let rows_d = current_total_rows.clone();
+            let (preview, rebuild, editor) =
+                (preview.clone(), rebuild_slot.clone(), editor_handle.clone());
             grid_drop.connect_drop(move |_, value, x, y| {
                 let payload = value
                     .get::<String>()
@@ -1725,85 +1402,57 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
                 let Some(payload) = payload else {
                     return false;
                 };
-                let (col, row) = grid_cell_from_point(
-                    x,
-                    y,
-                    cell_d.get(),
-                    CC_GRID_SPACING,
-                    rows_d.get(),
-                );
-                let dropped_kind = payload.kind();
-                let mut cfg = {
-                    let mut st = preview_d.borrow_mut();
-                    st.committed = true;
-                    st.last_target = None;
-                    let res = st
-                        .preview_cfg
-                        .take()
-                        .or_else(|| st.original_cfg.clone())
-                        .unwrap_or_else(ControlCenterConfig::load);
-                    st.original_cfg = None;
-                    st.locked_total_rows = None;
-                    res
+                let kind = payload.kind();
+                let cell = cell_under(x, y);
+                let cfg = {
+                    let mut p = preview.borrow_mut();
+                    p.committed = true;
+                    p.stop_dwell();
+                    arranged(&p, kind, Some(cell))
                 };
                 if matches!(payload, DragPayload::FromTray(_)) {
-                    unpin_widget_from_tray(dropped_kind);
-                }
-                if !cfg.contains(dropped_kind) {
-                    cfg.place_widget_at(dropped_kind, col, row);
+                    unpin_widget_from_tray(kind);
                 }
                 let _ = cfg.save();
-                if let Some(ref f) = *rb_d.borrow() {
+                if let Some(ref f) = *rebuild.borrow() {
                     f();
                 }
-                if let Some(ref ed) = *ed_d.borrow() {
+                if let Some(ref ed) = *editor.borrow() {
                     ed.refresh();
                 }
-                info!(
-                    "🎛 [ControlCenter] Soltado {:?} en ({}, {})",
-                    dropped_kind, col, row
-                );
+                info!("🎛 [ControlCenter] Soltado {:?} en {:?}", kind, cell);
                 true
             });
         }
-
         grid.add_controller(grid_drop);
     }
 
-    // DropTarget global sobre el contenedor exterior (respaldo si se suelta fuera del Grid)
+    // Respaldo si se suelta en el margen, fuera de la rejilla
     {
         let root_drop = DropTarget::new(
             glib::Type::STRING,
             gdk::DragAction::COPY | gdk::DragAction::MOVE,
         );
-        let rb_slot = rebuild_slot.clone();
-        let ed_c = editor_handle.clone();
-        let preview_r = drag_preview.clone();
+        let (preview, rebuild, editor) =
+            (preview.clone(), rebuild_slot.clone(), editor_handle.clone());
         root_drop.connect_drop(move |_, value, _, _| {
-            let Ok(raw) = value.get::<String>() else {
+            let Some(payload) =
+                value.get::<String>().ok().and_then(|raw| DragPayload::decode(&raw))
+            else {
                 return false;
             };
-            let Some(payload) = DragPayload::decode(&raw) else {
-                return false;
-            };
-            preview_r.borrow_mut().committed = true;
-            let mut cfg = ControlCenterConfig::load();
-            match payload {
-                DragPayload::FromTray(kind) => {
-                    unpin_widget_from_tray(kind);
-                    cfg.add_widget(kind);
-                    let _ = cfg.save();
-                }
-                DragPayload::FromControlCenter(kind) => {
-                    if cfg.add_widget(kind) {
-                        let _ = cfg.save();
-                    }
-                }
+            preview.borrow_mut().committed = true;
+            if let DragPayload::FromTray(kind) = payload {
+                unpin_widget_from_tray(kind);
             }
-            if let Some(ref f) = *rb_slot.borrow() {
+            let mut cfg = ControlCenterConfig::load();
+            if cfg.add_widget(payload.kind()) {
+                let _ = cfg.save();
+            }
+            if let Some(ref f) = *rebuild.borrow() {
                 f();
             }
-            if let Some(ref ed) = *ed_c.borrow() {
+            if let Some(ref ed) = *editor.borrow() {
                 ed.refresh();
             }
             true
@@ -1823,6 +1472,19 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         let f: Rc<dyn Fn(bool)> = Rc::new(move |active: bool| {
             edit_c.set(active);
             crate::ui::cc_dnd::set_cc_editing(active);
+            // Al editar, lo de dentro de las tarjetas no responde: solo se arrastran.
+            for surface in &tile_surfaces {
+                if active {
+                    surface.add_css_class("cc-tile-editing");
+                } else {
+                    surface.remove_css_class("cc-tile-editing");
+                }
+                if let Some(content) =
+                    surface.downcast_ref::<Overlay>().and_then(|o| o.last_child())
+                {
+                    content.set_can_target(!active);
+                }
+            }
             if !active {
                 // Al salir del modo edición, compactar únicamente filas horizontales
                 // completamente vacías, preservando la posición exacta del resto de controles.
@@ -1905,6 +1567,16 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
     on_click(&bt_tile.nav, opens("bluetooth"));
     on_click(&airdrop_tile.power, opens("airdrop"));
     on_click(&airdrop_tile.nav, opens("airdrop"));
+    // Con el botón derecho se llega al panel también en 1×1, donde solo queda el interruptor.
+    for (tile, page) in
+        [(&wifi_tile, "wifi"), (&bt_tile, "bluetooth"), (&airdrop_tile, "airdrop")]
+    {
+        let click = GestureClick::new();
+        click.set_button(3);
+        let open = opens(page);
+        click.connect_released(move |_, _, _, _| open());
+        tile.surface.add_controller(click);
+    }
     on_click(&mirror_tile.button, opens("mirror"));
     on_click(&focus_tile.button, opens("focus"));
     on_click(&clipboard_tile.button, opens("clipboard"));
@@ -2103,14 +1775,17 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         let tgl_h = toggle_btn.clone();
         let last_h = last_sent_glass;
         let cancel_h = cancel_morph.clone();
+        let grid_h = grid.clone();
         cc_window.connect_hide(move |_| {
             cancel_h();
+            grid_h.settle();
             if tgl_h.is_active() {
                 tgl_h.set_active(false);
             }
-            *last_h.borrow_mut() = Some(Vec::new());
+            *last_h.borrow_mut() = Some((Vec::new(), 0.0));
             let _ = IpcClient::send_command(IpcMessage::SetControlCenterGlassRegions {
                 regions: Vec::new(),
+                editing: 0.0,
             });
         });
     }
@@ -3093,9 +2768,9 @@ async fn refresh_volume_ui_async(card: &SoundTile, is_updating: &Rc<RefCell<bool
     card.show_volume(volume, muted);
 }
 
-/// Región de cristal de `w`, con su iluminación actual. `panel` = cuánto tiene de submenú.
+/// Región de cristal de `w` (o suelta), con su iluminación actual. `panel` = cuánto tiene de submenú.
 fn glass_region(
-    w: &gtk4::Widget,
+    w: Option<&gtk4::Widget>,
     rect: MorphRect,
     shape: GlassShape,
     alpha: f64,
@@ -3106,7 +2781,7 @@ fn glass_region(
     }
     // La luz del ratón es de la tarjeta: se va conforme el cristal se convierte en panel.
     let light = 1.0 - panel;
-    let (hover, press, fill, grows) = glass_anim(w).map_or((0.0, 0.0, 0.0, false), |a| {
+    let (hover, press, fill, grows) = w.and_then(glass_anim).map_or((0.0, 0.0, 0.0, false), |a| {
         (a.hover() * light, a.press() * light, a.fill() * light, a.grows())
     });
     let grow = if grows { CC_PRESS_GROW * press } else { 0.0 };
@@ -3126,118 +2801,8 @@ fn glass_region(
         hover: hover as f32,
         press: press as f32,
         fill: fill as f32,
+        ..Default::default()
     })
-}
-
-#[derive(Debug, Clone, Copy)]
-struct TileSlideAnim {
-    start_dx: f64,
-    start_dy: f64,
-    started_at: std::time::Instant,
-    duration: std::time::Duration,
-}
-
-/// Calcula el desplazamiento `(dx, dy)` actual de una animación FLIP (cubic ease-out)
-/// o devuelve `None` cuando la transición ya concluyó.
-fn tile_slide_anim_offset(anim: &TileSlideAnim, now: std::time::Instant) -> Option<(f64, f64)> {
-    let total = anim.duration.as_secs_f64();
-    if total <= 0.0 {
-        return None;
-    }
-    let t = (now.saturating_duration_since(anim.started_at).as_secs_f64() / total).clamp(0.0, 1.0);
-    if t >= 1.0 {
-        return None;
-    }
-    let ease = 1.0 - (1.0 - t).powi(3);
-    let rem = 1.0 - ease;
-    Some((anim.start_dx * rem, anim.start_dy * rem))
-}
-
-fn build_tile_anims_css(
-    anims: &HashMap<ControlWidgetKind, TileSlideAnim>,
-    now: std::time::Instant,
-) -> String {
-    let mut css = String::new();
-    for (&kind, anim) in anims {
-        if let Some((dx, dy)) = tile_slide_anim_offset(anim, now) {
-            use std::fmt::Write as _;
-            let _ = writeln!(
-                css,
-                ".cc-tile-anim-{} {{ transform: translate({:.2}px, {:.2}px); }}",
-                kind.id(),
-                dx,
-                dy
-            );
-        }
-    }
-    css
-}
-
-/// Calcula el tamaño en píxeles `(width, height)` del hueco destino de un control según su `col_span × row_span`.
-fn drag_target_span_size(col_span: u8, row_span: u8, cell: i32, spacing: i32) -> (i32, i32) {
-    let cs = col_span.max(1) as i32;
-    let rs = row_span.max(1) as i32;
-    let w = cs * cell + (cs - 1) * spacing;
-    let h = rs * cell + (rs - 1) * spacing;
-    (w, h)
-}
-
-/// Convierte coordenadas locales `(x, y)` dentro del `Grid` del Centro de Control
-/// en la celda `(col, row)` correspondiente, acotada al tamaño actual de la rejilla.
-fn grid_cell_from_point(x: f64, y: f64, cell: i32, spacing: i32, total_rows: u8) -> (u8, u8) {
-    let stride = (cell.max(1) + spacing.max(0)) as f64;
-    let max_col = ControlCenterConfig::GRID_COLS.saturating_sub(1) as i32;
-    let max_row = total_rows.saturating_sub(1) as i32;
-    let col = (x.max(0.0) / stride).floor() as i32;
-    let row = (y.max(0.0) / stride).floor() as i32;
-    (col.clamp(0, max_col) as u8, row.clamp(0, max_row) as u8)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn drag_target_span_size_matches_single_double_quad_and_full_footprints() {
-        assert_eq!(drag_target_span_size(1, 1, 64, 12), (64, 64));
-        assert_eq!(drag_target_span_size(2, 1, 64, 12), (140, 64));
-        assert_eq!(drag_target_span_size(2, 2, 64, 12), (140, 140));
-        assert_eq!(drag_target_span_size(4, 1, 64, 12), (292, 64));
-    }
-
-    #[test]
-    fn tile_slide_anim_eases_out_smoothly_and_finishes() {
-        let start = std::time::Instant::now();
-        let anim = TileSlideAnim {
-            start_dx: 76.0,
-            start_dy: -76.0,
-            started_at: start,
-            duration: std::time::Duration::from_millis(220),
-        };
-        let (dx0, dy0) = tile_slide_anim_offset(&anim, start).expect("activo en t=0");
-        assert!((dx0 - 76.0).abs() < 0.01);
-        assert!((dy0 + 76.0).abs() < 0.01);
-
-        let mid = start + std::time::Duration::from_millis(110);
-        let (dxm, dym) = tile_slide_anim_offset(&anim, mid).expect("activo en t=0.5");
-        assert!(dxm > 0.0 && dxm < 20.0, "ease-out cúbico debe estar cerca del destino: {dxm}");
-        assert!(dym < 0.0 && dym > -20.0);
-
-        let end = start + std::time::Duration::from_millis(220);
-        assert!(tile_slide_anim_offset(&anim, end).is_none());
-    }
-
-    #[test]
-    fn grid_cell_from_point_maps_coordinates_and_clamps_bounds() {
-        // cell = 64, spacing = 12 -> stride = 76
-        assert_eq!(grid_cell_from_point(10.0, 10.0, 64, 12, 8), (0, 0));
-        assert_eq!(grid_cell_from_point(80.0, 10.0, 64, 12, 8), (1, 0));
-        assert_eq!(grid_cell_from_point(160.0, 80.0, 64, 12, 8), (2, 1));
-        assert_eq!(grid_cell_from_point(240.0, 470.0, 64, 12, 8), (3, 6));
-        // Bordes negativos y fuera de rango se acotan con seguridad
-        assert_eq!(grid_cell_from_point(-20.0, -5.0, 64, 12, 8), (0, 0));
-        assert_eq!(grid_cell_from_point(999.0, 999.0, 64, 12, 8), (3, 7));
-    }
 }
 
 #[cfg(test)]

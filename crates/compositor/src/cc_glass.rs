@@ -1,6 +1,6 @@
 //! Cristal del Centro de Control, calcado de macOS Tahoe.
 //!
-//! Tres piezas, ajustadas por mínimos cuadrados sobre una grabación del Centro de Control de macOS
+//! Cuatro piezas, ajustadas por mínimos cuadrados sobre una grabación del Centro de Control de macOS
 //! (error medio: telón 1,1/255, tarjetas 1,3/255, paneles 1,4/255):
 //!
 //! 1. **Telón**: el fondo se desenfoca con un radio que varía por zonas (σ = 3 pt bajo las tarjetas,
@@ -8,7 +8,10 @@
 //!    crece poco a poco, y por eso no se nota dónde empieza.
 //! 2. **Tarjetas y paneles**: lente que dobla el fondo hacia dentro siguiendo la normal de una
 //!    cápsula, esmerilado ligero, saturación realzada y un filo de luz arriba y abajo.
-//! 3. **Texto vibrante**: GTK no puede sumar luz (sus colores son siempre alfa premultiplicado
+//! 3. **Huecos de «Editar controles»**: discos mates (el fondo muy desenfocado, con la mitad de
+//!    contraste) en las celdas libres, y una silueta apenas más clara donde va a caer el control que
+//!    se arrastra. Mientras se edita, toda la pantalla se atenúa un poco más.
+//! 4. **Texto vibrante**: GTK no puede sumar luz (sus colores son siempre alfa premultiplicado
 //!    válido), así que pinta los textos secundarios en un color clave y aquí se convierten en luz
 //!    aditiva sobre el cristal (ver `VIBRANT_FRAG_SRC`).
 
@@ -16,7 +19,10 @@ use smithay::{
     backend::renderer::gles::{ffi, GlesFrame, GlesRenderer, GlesTexProgram, UniformName},
     utils::{Physical, Point, Rectangle, Size},
 };
-use malus_de_common::{config::TOP_BAR_HEIGHT, ipc::GlassRegion};
+use malus_de_common::{
+    config::TOP_BAR_HEIGHT,
+    ipc::{GlassMaterial, GlassRegion},
+};
 use tracing::{error, info, warn};
 
 use crate::blur::{compile_shader, link_program};
@@ -27,6 +33,8 @@ const VEIL_PAD_BOTTOM_PT: f64 = 138.0;
 /// Margen que se lee alrededor de una tarjeta suelta: lo que alcanzan el esmerilado y el telón. La
 /// lente siempre mira hacia dentro.
 const BALLOON_READ_PAD_PT: f64 = 16.0;
+/// Negro que cubre toda la pantalla en «Editar controles».
+pub const EDIT_DIM: f32 = 0.115;
 /// Margen del trazo exterior del filo (px lógicos).
 const RIM_OUTSET_PT: f32 = 1.5;
 
@@ -46,6 +54,7 @@ pub struct Tile {
     pub press: f32,
     /// Relleno blanco (`0`–`1`) de los botones de una celda cuando están activos.
     pub fill: f32,
+    pub material: GlassMaterial,
 }
 
 /// Todo lo que hace falta para dibujar un fotograma del Centro de Control.
@@ -95,14 +104,16 @@ impl Scene {
                     hover: r.hover,
                     press: r.press,
                     fill: r.fill,
+                    material: r.material,
                 };
                 (r.panel, tile)
             })
             .collect();
-        // El telón sigue a la rejilla, no al panel que crece sobre ella.
+        // El telón sigue a la rejilla, no al panel que crece sobre ella ni a los huecos (en modo
+        // edición la barra superior manda una región invisible que lo estira poco a poco).
         let anchor = tiles
             .iter()
-            .filter(|(panel, _)| *panel <= 0.0)
+            .filter(|(panel, t)| *panel <= 0.0 && t.material == GlassMaterial::Glass)
             .map(|(_, t)| t.rect)
             .reduce(|a, b| a.merge(b))
             .unwrap_or(base);
@@ -145,6 +156,7 @@ impl Scene {
                 hover: 0.0,
                 press: 0.0,
                 fill: 0.0,
+                material: GlassMaterial::Glass,
             }],
             scale: scale as f32,
             lens,
@@ -153,6 +165,27 @@ impl Scene {
                 rect.size + Size::from((pad * 2, pad * 2)),
             )),
         }
+    }
+
+    /// El control que se arrastra: `region` relativa a la esquina del icono (`origin`, en px físicos).
+    /// Su cristal deforma lo que tiene debajo tal como está en pantalla, con las demás tarjetas y sus
+    /// textos ya dibujados, y por eso va sin telón.
+    pub fn dragged(
+        origin: Point<i32, Physical>,
+        region: GlassRegion,
+        scale: f64,
+        lens: f32,
+    ) -> Option<Self> {
+        let at_icon = Rectangle::new(origin, Size::from((1, 1)));
+        let mut scene = Self::build(at_icon, &[region], (0.0, 1.0, 1.0), 1.0, scale, lens)?;
+        let pad = (BALLOON_READ_PAD_PT * scale).ceil() as i32;
+        let rect = scene.tiles[0].rect;
+        scene.menu_bar_h = 0;
+        scene.zone = Some(Rectangle::new(
+            rect.loc - Point::from((pad, pad)),
+            rect.size + Size::from((pad * 2, pad * 2)),
+        ));
+        Some(scene)
     }
 
     /// Zona de pantalla que lee y repinta el telón.
@@ -304,6 +337,19 @@ void main() {
 "#
 );
 
+/// Negro uniforme con alfa `u_alpha`.
+const FLAT_FRAG_SRC: &str = r#"#version 300 es
+precision highp float;
+
+out vec4 frag_color;
+
+uniform float u_alpha;
+
+void main() {
+    frag_color = vec4(0.0, 0.0, 0.0, u_alpha);
+}
+"#;
+
 /// Copia el telón ya procesado a la pantalla.
 const COPY_FRAG_SRC: &str = r#"#version 300 es
 precision highp float;
@@ -343,6 +389,7 @@ uniform float u_hover;
 uniform float u_press;
 uniform float u_fill;
 uniform float u_lens;
+uniform float u_material;
 
 vec3 backdrop(vec2 px) {
     vec2 t = (px - u_region.xy) / u_region.zw;
@@ -402,6 +449,21 @@ void main() {
             * clamp((half_size.x / half_size.y - 1.0) * 2.0, 0.0, 1.0);
     }
     float cover = clamp(0.5 - dist, 0.0, 1.0);
+    if (u_material > 0.5) {
+        float a = cover * u_alpha;
+        if (a <= 0.002) {
+            discard;
+        }
+        if (u_material > 1.5) {
+            // Hueco del control arrastrado: el mismo fondo con un poco de luz.
+            frag_color = vec4(vec3(0.087 * a), 0.0);
+        } else {
+            vec3 bg = frosted(v_px, 16.0 * u_scale);
+            float l = dot(bg, vec3(0.2126, 0.7152, 0.0722));
+            frag_color = vec4(clamp(bg - vec3(0.54 * l) + vec3(0.297), 0.0, 1.0) * a, a);
+        }
+        return;
+    }
     float d_pt = -dist / u_scale;
     float half_px = 0.5 / u_scale;
 
@@ -548,45 +610,22 @@ fn rect_f(r: Rectangle<i32, Physical>) -> [f32; 4] {
 pub struct ControlCenterGlass {
     veil: Program,
     dim: Program,
+    flat: Program,
     copy: Program,
     tile: Program,
+    /// Destinos de las dos pasadas del telón: los del Centro de Control y los de las tarjetas
+    /// sueltas. Se usan a la vez al arrastrar un control, y así no se recrean en cada fotograma.
+    targets: [VeilTargets; 2],
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct VeilTargets {
     fbos: [ffi::types::GLuint; 2],
     textures: [ffi::types::GLuint; 2],
     size: (i32, i32),
 }
 
-impl ControlCenterGlass {
-    pub fn new(gl: &ffi::Gles2) -> Option<Self> {
-        unsafe {
-            let sources = [VEIL_FRAG_SRC, DIM_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC];
-            let programs: Vec<Program> = sources
-                .iter()
-                .map_while(|src| Program::new(gl, src))
-                .collect();
-            let [veil, dim, copy, tile] = programs[..] else {
-                for p in programs {
-                    gl.DeleteProgram(p.0);
-                }
-                warn!("⚠️ [CcGlass] Shaders del Centro de Control no disponibles; se dibujará sin cristal.");
-                return None;
-            };
-            let mut fbos = [0; 2];
-            let mut textures = [0; 2];
-            gl.GenFramebuffers(2, fbos.as_mut_ptr());
-            gl.GenTextures(2, textures.as_mut_ptr());
-            info!("✨ [CcGlass] Cristal del Centro de Control listo en GPU.");
-            Some(Self {
-                veil,
-                dim,
-                copy,
-                tile,
-                fbos,
-                textures,
-                size: (0, 0),
-            })
-        }
-    }
-
+impl VeilTargets {
     unsafe fn ensure_size(&mut self, gl: &ffi::Gles2, w: i32, h: i32) {
         if self.size == (w, h) {
             return;
@@ -622,6 +661,40 @@ impl ControlCenterGlass {
             );
         }
         self.size = (w, h);
+    }
+}
+
+impl ControlCenterGlass {
+    pub fn new(gl: &ffi::Gles2) -> Option<Self> {
+        unsafe {
+            let sources =
+                [VEIL_FRAG_SRC, DIM_FRAG_SRC, FLAT_FRAG_SRC, COPY_FRAG_SRC, TILE_FRAG_SRC];
+            let programs: Vec<Program> = sources
+                .iter()
+                .map_while(|src| Program::new(gl, src))
+                .collect();
+            let [veil, dim, flat, copy, tile] = programs[..] else {
+                for p in programs {
+                    gl.DeleteProgram(p.0);
+                }
+                warn!("⚠️ [CcGlass] Shaders del Centro de Control no disponibles; se dibujará sin cristal.");
+                return None;
+            };
+            let mut targets = [VeilTargets::default(); 2];
+            for t in &mut targets {
+                gl.GenFramebuffers(2, t.fbos.as_mut_ptr());
+                gl.GenTextures(2, t.textures.as_mut_ptr());
+            }
+            info!("✨ [CcGlass] Cristal del Centro de Control listo en GPU.");
+            Some(Self {
+                veil,
+                dim,
+                flat,
+                copy,
+                tile,
+                targets,
+            })
+        }
     }
 
     unsafe fn set_veil(&self, gl: &ffi::Gles2, p: Program, scene: &Scene, screen_w: i32) {
@@ -674,7 +747,9 @@ impl ControlCenterGlass {
             gl.Disable(ffi::CULL_FACE);
             gl.Disable(ffi::BLEND);
             gl.ActiveTexture(ffi::TEXTURE0);
-            self.ensure_size(gl, region.size.w, region.size.h);
+            let targets = &mut self.targets[usize::from(scene.zone.is_some())];
+            targets.ensure_size(gl, region.size.w, region.size.h);
+            let VeilTargets { fbos, textures, .. } = *targets;
 
             // 1. Telón: dos pasadas (horizontal y vertical) sobre los FBO propios.
             let p = self.veil;
@@ -687,7 +762,7 @@ impl ControlCenterGlass {
             p.f1(gl, c"u_menu_bar_h", scene.menu_bar_h as f32);
             self.set_veil(gl, p, scene, screen.w);
 
-            gl.BindFramebuffer(ffi::FRAMEBUFFER, self.fbos[0]);
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, fbos[0]);
             gl.BindTexture(ffi::TEXTURE_2D, backdrop.tex);
             p.f4(
                 gl,
@@ -698,8 +773,8 @@ impl ControlCenterGlass {
             p.f2(gl, c"u_dir", [1.0, 0.0]);
             gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
 
-            gl.BindFramebuffer(ffi::FRAMEBUFFER, self.fbos[1]);
-            gl.BindTexture(ffi::TEXTURE_2D, self.textures[0]);
+            gl.BindFramebuffer(ffi::FRAMEBUFFER, fbos[1]);
+            gl.BindTexture(ffi::TEXTURE_2D, textures[0]);
             p.f4(gl, c"u_src_region", region_f);
             p.f4(gl, c"u_src_bounds", [0.0, 0.0, 1.0, 1.0]);
             p.f2(gl, c"u_dir", [0.0, 1.0]);
@@ -707,7 +782,7 @@ impl ControlCenterGlass {
 
             // 2. A la pantalla. Fuera de las rampas el telón es idéntico al fondo: no hay costura.
             state.bind_target(gl);
-            gl.BindTexture(ffi::TEXTURE_2D, self.textures[1]);
+            gl.BindTexture(ffi::TEXTURE_2D, textures[1]);
             if has_veil {
                 let p = self.copy;
                 gl.UseProgram(p.0);
@@ -758,6 +833,15 @@ impl ControlCenterGlass {
                 p.f1(gl, c"u_hover", t.hover.clamp(0.0, 1.0));
                 p.f1(gl, c"u_press", t.press.clamp(0.0, 1.0));
                 p.f1(gl, c"u_fill", t.fill.clamp(0.0, 1.0));
+                p.f1(
+                    gl,
+                    c"u_material",
+                    match t.material {
+                        GlassMaterial::Glass => 0.0,
+                        GlassMaterial::Slot => 1.0,
+                        GlassMaterial::Vacancy => 2.0,
+                    },
+                );
                 gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
             }
             gl.BindTexture(ffi::TEXTURE_2D, 0);
@@ -781,6 +865,36 @@ impl ControlCenterGlass {
             region.loc,
             Size::from((region.size.w, scene.menu_bar_h.min(screen.h))),
         );
+        self.draw_black(gl, projection, strip, self.dim, |p| unsafe {
+            self.set_veil(gl, p, scene, screen.w)
+        });
+    }
+
+    /// Atenúa toda la pantalla en «Editar controles» (`editing`: `0`–`1`). Va antes de capturar el
+    /// fondo, para que el telón y los cristales lo recojan ya atenuado.
+    pub fn render_edit_dim(
+        &self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen: Size<i32, Physical>,
+        editing: f32,
+    ) {
+        if editing > 0.002 {
+            self.draw_black(gl, projection, Rectangle::from_size(screen), self.flat, |p| unsafe {
+                p.f1(gl, c"u_alpha", EDIT_DIM * editing.min(1.0))
+            });
+        }
+    }
+
+    /// Rellena `rect` con `program`, que devuelve negro translúcido.
+    fn draw_black(
+        &self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        rect: Rectangle<i32, Physical>,
+        program: Program,
+        set_uniforms: impl FnOnce(Program),
+    ) {
         unsafe {
             let state = GlState::save(gl);
             if gl.VertexAttribDivisor.is_loaded() {
@@ -799,13 +913,13 @@ impl ControlCenterGlass {
                 ffi::ZERO,
                 ffi::ONE,
             );
-            let p = self.dim;
+            let p = program;
             gl.UseProgram(p.0);
             gl.UniformMatrix3fv(p.loc(gl, c"u_matrix"), 1, ffi::FALSE, projection.as_ptr());
-            p.f4(gl, c"u_rect", rect_f(strip));
+            p.f4(gl, c"u_rect", rect_f(rect));
             p.f1(gl, c"u_ndc", 0.0);
             p.f1(gl, c"u_top_down", 1.0);
-            self.set_veil(gl, p, scene, screen.w);
+            set_uniforms(p);
             gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
             state.restore(gl);
         }
@@ -958,6 +1072,22 @@ mod tests {
         // La tarjeta oculta sigue contando para el telón; el panel no.
         assert_eq!(s.anchor.size, Size::from((280, 888)));
         assert!(Scene::build(base, &[tile], (0.0, 0.0, 1.0), 1.0, 2.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn slots_do_not_stretch_the_veil_and_the_dragged_tile_follows_its_icon() {
+        let base = Rectangle::new(Point::from((0, 0)), Size::from((308, 600)));
+        let tile = GlassRegion { width: 64, height: 64, radius: 32.0, ..Default::default() };
+        let slot = GlassRegion { y: 532, material: GlassMaterial::Slot, ..tile };
+        let s = Scene::build(base, &[slot, tile], (1.0, 1.0, 1.0), 1.0, 1.0, 1.0).unwrap();
+        assert_eq!(s.anchor.size, Size::from((64, 64)));
+        assert_eq!(s.tiles[0].material, GlassMaterial::Slot);
+
+        let d = Scene::dragged(Point::from((500, -20)), tile, 2.0, 1.0).unwrap();
+        assert_eq!(d.tiles[0].rect.loc, Point::from((500, -20)));
+        assert_eq!((d.tiles[0].alpha, d.veil), (1.0, 0.0));
+        let region = d.region(Size::from((3840, 2160)));
+        assert_eq!((region.loc, region.size), (Point::from((468, 0)), Size::from((192, 140))));
     }
 
     #[test]
