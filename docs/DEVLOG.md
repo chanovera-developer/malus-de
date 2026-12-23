@@ -4,6 +4,17 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Portapapeles: el contenido, alineado con su barra
+
+### Cambios Clave
+- **Márgenes:** la lista y los ajustes pasan a 8 px por lado, como la barra de herramientas ([`window.rs`](../crates/clipboard-ui/src/window.rs)). La estrella queda bajo la papelera; la miniatura y el pie, bajo el título. La lista empieza justo bajo la barra, sin los 10 px que sobraban.
+- **Filas descentradas:** el contenido de las filas de una línea quedaba 6 px más abajo que su fondo, porque el `Overlay` le daba la altura del título en dos líneas.
+
+### Verificación
+- Posiciones medidas y capturas aisladas en modo claro, con un historial de ejemplo.
+
+---
+
 ## [2026-12-23] — Contraseñas: todo alineado y sin redes abiertas
 
 ### Cambios Clave

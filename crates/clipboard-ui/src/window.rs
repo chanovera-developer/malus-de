@@ -159,6 +159,11 @@ pub struct HistoryWindow {
     inner: Rc<Inner>,
 }
 
+/// Margen lateral de la lista y los ajustes: el de la barra de herramientas
+/// (`.content-header-toolbar`), para que las filas acaben donde la cápsula de borrar. El relleno
+/// de la fila (`box.clip-row`) pone la miniatura bajo el título y la estrella bajo la papelera.
+const CONTENT_INSET: i32 = 8;
+
 impl HistoryWindow {
     pub fn new(app: &gtk4::Application, client: ClipboardClient) -> Self {
         install_css();
@@ -198,9 +203,8 @@ impl HistoryWindow {
         list_stack.add_named(&empty, Some("empty"));
         let list_page = GtkBox::builder()
             .orientation(Orientation::Vertical)
-            .margin_start(20)
-            .margin_end(20)
-            .margin_top(10)
+            .margin_start(CONTENT_INSET)
+            .margin_end(CONTENT_INSET)
             .margin_bottom(16)
             .build();
         list_page.append(&list_stack);
@@ -218,6 +222,7 @@ impl HistoryWindow {
             .build();
         footer.append(&count);
         footer.append(&status);
+        footer.add_css_class("malus-sw-footer-wide");
         sw.set_footer(&footer);
 
         // ---- Barra de herramientas: borrar el historial ----
@@ -366,6 +371,9 @@ impl HistoryWindow {
         let row_box = GtkBox::builder()
             .orientation(Orientation::Horizontal)
             .spacing(12)
+            // Sin esto, el Overlay de la fila le da la altura del título en dos líneas aunque
+            // quepa en una, y el contenido queda más abajo que su fondo.
+            .valign(Align::Start)
             .css_classes(["clip-row"])
             .build();
 
@@ -725,8 +733,8 @@ fn settings_page(client: &ClipboardClient) -> GtkBox {
     let page = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(8)
-        .margin_start(24)
-        .margin_end(24)
+        .margin_start(CONTENT_INSET)
+        .margin_end(CONTENT_INSET)
         .margin_top(16)
         .margin_bottom(20)
         .build();
