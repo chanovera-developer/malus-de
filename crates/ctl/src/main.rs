@@ -112,6 +112,35 @@ enum Commands {
         #[command(subcommand)]
         action: VpnAction,
     },
+
+    /// Publica o limpia actividades de continuidad Graft (incluye puente Native Messaging para navegadores)
+    Graft {
+        #[command(subcommand)]
+        action: GraftAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum GraftAction {
+    /// Publica la URL activa de un navegador (solo http/https) hacia malus-de-link
+    PublishUrl {
+        /// URL http:// o https:// de la pestaña activa
+        url: String,
+        /// Título opcional de la pestaña
+        #[arg(short, long, default_value = "")]
+        title: String,
+        /// Identificador de la app del navegador (ej. firefox, chromium)
+        #[arg(long, default_value = "web-browser")]
+        app_id: String,
+    },
+    /// Limpia la actividad de Graft de una app
+    Clear {
+        /// Identificador de la app a limpiar
+        #[arg(long, default_value = "web-browser")]
+        app_id: String,
+    },
+    /// Host Native Messaging de Chrome/Firefox (lee mensajes JSON con prefijo de 4 bytes LE en stdin)
+    NativeHost,
 }
 
 #[derive(Subcommand, Debug)]
@@ -403,6 +432,7 @@ fn main() -> Result<()> {
                 }
             }
         },
+        Commands::Graft { action } => handle_graft_command(action)?,
         Commands::Link { action } => match action {
             LinkAction::Status => {
                 println!("{}", t("ctl.link_status"));
@@ -1359,5 +1389,125 @@ fn main() -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn publish_graft_url_dbus(app_id: &str, url: &str, title: &str) -> Result<bool> {
+    if !malus_de_common::graft::is_valid_graft_url(url) {
+        anyhow::bail!("URL no permitida para Graft (solo http:// o https://)");
+    }
+    let clean_app = if app_id.trim().is_empty() {
+        "web-browser"
+    } else {
+        app_id.trim()
+    };
+    let clean_title: String = if title.trim().is_empty() {
+        url.chars().take(120).collect()
+    } else {
+        title.trim().chars().take(180).collect()
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let activity = malus_de_common::graft::GraftActivity {
+        activity_type: "malus.browser.url".to_string(),
+        app_id: clean_app.to_string(),
+        title: clean_title,
+        target: malus_de_common::graft::GraftTarget::Url {
+            url: url.to_string(),
+        },
+        state: serde_json::Value::Null,
+        updated_at: now,
+    };
+    let json = serde_json::to_string(&activity)?;
+    let conn = zbus::blocking::Connection::session()?;
+    let reply = conn.call_method(
+        Some("org.malus_de.Link"),
+        "/org/malus_de/Link",
+        Some("org.malus_de.Link"),
+        "PublishGraftActivity",
+        &(clean_app, json.as_str()),
+    )?;
+    let (ok, err): (bool, String) = reply.body().deserialize()?;
+    if !ok && !err.is_empty() {
+        anyhow::bail!("{}", err);
+    }
+    Ok(ok)
+}
+
+fn clear_graft_activity_dbus(app_id: &str) -> Result<bool> {
+    let clean_app = if app_id.trim().is_empty() {
+        "web-browser"
+    } else {
+        app_id.trim()
+    };
+    let conn = zbus::blocking::Connection::session()?;
+    let reply = conn.call_method(
+        Some("org.malus_de.Link"),
+        "/org/malus_de/Link",
+        Some("org.malus_de.Link"),
+        "ClearGraftActivity",
+        &(clean_app,),
+    )?;
+    let ok: bool = reply.body().deserialize()?;
+    Ok(ok)
+}
+
+fn handle_graft_command(action: GraftAction) -> Result<()> {
+    use std::io::{Read, Write};
+
+    match action {
+        GraftAction::PublishUrl { url, title, app_id } => {
+            publish_graft_url_dbus(&app_id, &url, &title)?;
+        }
+        GraftAction::Clear { app_id } => {
+            let _ = clear_graft_activity_dbus(&app_id)?;
+        }
+        GraftAction::NativeHost => {
+            // Protocolo estándar Native Messaging (Chrome / Firefox): prefijo u32 LE + JSON.
+            let mut stdin = std::io::stdin().lock();
+            let mut stdout = std::io::stdout().lock();
+            let mut len_buf = [0u8; 4];
+            while stdin.read_exact(&mut len_buf).is_ok() {
+                let msg_len = u32::from_le_bytes(len_buf) as usize;
+                if msg_len == 0 || msg_len > 32 * 1024 {
+                    break;
+                }
+                let mut payload = vec![0u8; msg_len];
+                if stdin.read_exact(&mut payload).is_err() {
+                    break;
+                }
+                let resp = match serde_json::from_slice::<serde_json::Value>(&payload) {
+                    Ok(v) => {
+                        let act = v.get("action").and_then(|x| x.as_str()).unwrap_or("");
+                        let app_id = v
+                            .get("app_id")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("web-browser");
+                        if act == "clear" {
+                            let ok = clear_graft_activity_dbus(app_id).unwrap_or(false);
+                            serde_json::json!({ "ok": ok })
+                        } else if act == "publish" {
+                            let url = v.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                            let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("");
+                            match publish_graft_url_dbus(app_id, url, title) {
+                                Ok(ok) => serde_json::json!({ "ok": ok }),
+                                Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
+                            }
+                        } else {
+                            serde_json::json!({ "ok": false, "error": "unknown action" })
+                        }
+                    }
+                    Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
+                };
+                if let Ok(out) = serde_json::to_vec(&resp) {
+                    let _ = stdout.write_all(&(out.len() as u32).to_le_bytes());
+                    let _ = stdout.write_all(&out);
+                    let _ = stdout.flush();
+                }
+            }
+        }
+    }
     Ok(())
 }

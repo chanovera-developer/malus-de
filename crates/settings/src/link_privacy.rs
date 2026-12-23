@@ -189,8 +189,15 @@ fn data_page() -> GtkBox {
         .margin_top(6)
         .build();
     let link = link_paragraphs();
-    let rows: [(&str, Vec<&str>); 3] = [
+    let rows: [(&str, Vec<&str>); 4] = [
         (t("settings_general.airdrop_section"), link[1..].to_vec()),
+        (
+            t("settings_general.data_privacy_graft_title"),
+            vec![
+                t("settings_general.data_privacy_graft_p1"),
+                t("settings_general.data_privacy_graft_p2"),
+            ],
+        ),
         (
             t("settings_general.data_privacy_crash_title"),
             vec![t("settings_general.data_privacy_crash_body")],

@@ -68,6 +68,10 @@ struct Args {
     #[arg(long = "settings")]
     settings: bool,
 
+    /// Archivo JSON temporal (0600) con actividad de continuidad Graft (ADR 0018)
+    #[arg(long = "graft", value_name = "ARCHIVO", hide = true)]
+    graft: Option<PathBuf>,
+
     /// Ejecutar como servicio D-Bus en segundo plano (activación org.freedesktop.FileManager1)
     #[arg(long = "gapplication-service", hide = true)]
     gapplication_service: bool,
@@ -409,7 +413,37 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("/"));
     let xdg_data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let requested_arg: Option<String> = if let Some(raw) = args.path.as_deref() {
+    let mut graft_view_mode: Option<String> = None;
+    let requested_arg: Option<String> = if let Some(graft_path) = args.graft.as_deref() {
+        let raw_json = std::fs::read_to_string(graft_path).ok();
+        let _ = std::fs::remove_file(graft_path);
+        raw_json
+            .and_then(|s| serde_json::from_str::<malus_de_common::graft::GraftActivity>(&s).ok())
+            .filter(|act| act.validate().is_ok())
+            .and_then(|act| {
+                if let Some(vm) = act.state.get("view_mode").and_then(|v| v.as_str()) {
+                    if matches!(vm, "icon" | "list" | "column" | "gallery") {
+                        graft_view_mode = Some(vm.to_string());
+                    }
+                }
+                match act.target {
+                    malus_de_common::graft::GraftTarget::File { path, is_dir, .. } => {
+                        let resolved = malus_de_common::graft::resolve_portable_path(&path)
+                            .unwrap_or_else(|| PathBuf::from(&path));
+                        let target_dir = if is_dir {
+                            resolved
+                        } else {
+                            resolved
+                                .parent()
+                                .map(Path::to_path_buf)
+                                .unwrap_or_else(|| home.clone())
+                        };
+                        Some(target_dir.to_string_lossy().to_string())
+                    }
+                    _ => None,
+                }
+            })
+    } else if let Some(raw) = args.path.as_deref() {
         if is_applications_uri(raw) {
             Some("applications://".to_string())
         } else if is_recents_uri(raw) {
@@ -480,8 +514,10 @@ fn main() {
 
     let open_home = home;
     let open_data_home = xdg_data_home;
+    let pending_graft_view = std::cell::RefCell::new(graft_view_mode);
     app.connect_open(move |app, files, _hint| {
         let open_in_tabs = malus_de_common::config::BranchesConfig::load().open_folders_in_tabs;
+        let apply_view_mode = pending_graft_view.borrow_mut().take();
         for file in files {
             let uri = file.uri();
             if is_applications_uri(uri.as_str()) {
@@ -542,11 +578,17 @@ fn main() {
             if open_in_tabs {
                 if let Some(existing) = app_window::active_open_window() {
                     existing.open_new_tab(Some(resolved));
+                    if let Some(ref vm) = apply_view_mode {
+                        existing.apply_graft_view_mode(vm);
+                    }
                     existing.present();
                     continue;
                 }
             }
             let window = BranchesWindow::new(app, resolved);
+            if let Some(ref vm) = apply_view_mode {
+                window.apply_graft_view_mode(vm);
+            }
             window.present();
         }
     });

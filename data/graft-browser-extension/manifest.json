@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Malus DE Graft",
+  "version": "0.1.0",
+  "description": "Continúa tu pestaña activa del navegador entre tus equipos Malus DE en la misma red local (sin nube ni ventanas privadas).",
+  "permissions": [
+    "tabs",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "graft@malus.dev",
+      "strict_min_version": "115.0"
+    }
+  }
+}

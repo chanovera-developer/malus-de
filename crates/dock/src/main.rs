@@ -40,6 +40,8 @@ struct DockLayoutRefs {
     apps_box: GtkBox,
     recent_apps_revealer: gtk4::Revealer,
     recent_apps_box: GtkBox,
+    graft_revealer: gtk4::Revealer,
+    graft_box: GtkBox,
     separator_hit: GtkBox,
     separator: Separator,
     folders_box: GtkBox,
@@ -544,6 +546,25 @@ fn sync_all_dock_items_geometry(refs: &DockLayoutRefs, position: DockPosition) {
         }
         recent_child = c.next_sibling();
     }
+    let mut graft_child = refs.graft_box.first_child();
+    while let Some(c) = graft_child {
+        if let Ok(item) = c.clone().downcast::<GtkBox>() {
+            apply_dock_item_geometry(&item, position);
+        } else if let Ok(sep) = c.clone().downcast::<Separator>() {
+            sep.set_orientation(if is_horizontal {
+                Orientation::Vertical
+            } else {
+                Orientation::Horizontal
+            });
+            sep.set_halign(gtk4::Align::Fill);
+            sep.set_valign(if is_horizontal {
+                gtk4::Align::End
+            } else {
+                gtk4::Align::Center
+            });
+        }
+        graft_child = c.next_sibling();
+    }
     let mut folder_child = refs.folders_box.first_child();
     while let Some(c) = folder_child {
         if let Ok(item) = c.clone().downcast::<GtkBox>() {
@@ -986,6 +1007,35 @@ fn apply_dock_layout_config(
         }
     }
 
+    refs.graft_revealer
+        .set_transition_type(recent_revealer_transition_for(cfg.position));
+    refs.graft_box.set_orientation(if is_horizontal {
+        Orientation::Horizontal
+    } else {
+        Orientation::Vertical
+    });
+    refs.graft_box.set_spacing(edge_pad);
+    match cfg.position {
+        DockPosition::Bottom => {
+            refs.graft_revealer.set_halign(gtk4::Align::Start);
+            refs.graft_revealer.set_valign(gtk4::Align::End);
+            refs.graft_box.set_halign(gtk4::Align::Start);
+            refs.graft_box.set_valign(gtk4::Align::End);
+        }
+        DockPosition::Left => {
+            refs.graft_revealer.set_halign(gtk4::Align::Start);
+            refs.graft_revealer.set_valign(gtk4::Align::Center);
+            refs.graft_box.set_halign(gtk4::Align::Start);
+            refs.graft_box.set_valign(gtk4::Align::Center);
+        }
+        DockPosition::Right => {
+            refs.graft_revealer.set_halign(gtk4::Align::End);
+            refs.graft_revealer.set_valign(gtk4::Align::Center);
+            refs.graft_box.set_halign(gtk4::Align::End);
+            refs.graft_box.set_valign(gtk4::Align::Center);
+        }
+    }
+
     refs.separator_hit.set_orientation(if is_horizontal {
         Orientation::Horizontal
     } else {
@@ -1162,6 +1212,11 @@ fn apply_dock_icons_size_in_place(
     while let Some(c) = recent_child {
         update_icon_size_recursive(&c, base_size, base_size, pos);
         recent_child = c.next_sibling();
+    }
+    let mut graft_child = refs.graft_box.first_child();
+    while let Some(c) = graft_child {
+        update_icon_size_recursive(&c, base_size, base_size, pos);
+        graft_child = c.next_sibling();
     }
     let mut folder_child = refs.folders_box.first_child();
     while let Some(c) = folder_child {
@@ -1654,7 +1709,8 @@ fn apply_dock_scale_css(cfg: &DockConfig) {
          .dock-separator-hit {{ {sep_hit_rule} }}\n\
          .dock-separator {{ {sep_rule} }}\n\
          .dock-indicator {{ {ind_rule} }}\n\
-         .dock-window-card {{ margin: {card_margin}; }}\n"
+         .dock-window-card {{ margin: {card_margin}; }}\n\
+         .dock-graft-badge {{ background-color: rgba(24, 26, 32, 0.88); color: #ffffff; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.35); padding: 3px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.38); }}\n"
     );
     DOCK_SCALE_PROVIDER.with(|cell| {
         if let Some(provider) = cell.borrow().as_ref() {
@@ -2604,6 +2660,23 @@ fn find_dock_button_at_point(
                 check_item(&c);
             }
             recent_child = c.next_sibling();
+        }
+    }
+    if let Some(next) = recent_apps_revealer.next_sibling() {
+        if next.widget_name() == "dock-graft-revealer" {
+            if let Ok(rev) = next.downcast::<gtk4::Revealer>() {
+                if rev.is_visible() && rev.reveals_child() {
+                    if let Some(graft_box) = rev.child().and_then(|c| c.downcast::<GtkBox>().ok()) {
+                        let mut graft_child = graft_box.first_child();
+                        while let Some(c) = graft_child {
+                            if !c.is::<Separator>() {
+                                check_item(&c);
+                            }
+                            graft_child = c.next_sibling();
+                        }
+                    }
+                }
+            }
         }
     }
     if folders_box.is_visible() {
@@ -4714,6 +4787,27 @@ fn build_dock_ui(app: &Application) {
 
     let recent_apps_state = Rc::new(RefCell::new(RecentAppsUiState::new()));
 
+    // Sección dedicada para continuidad Graft (ADR 0018, Fase 4): muestra el icono de la app
+    // activa en otro equipo de «Mis equipos» con un distintivo en la esquina.
+    let graft_box = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(2)
+        .valign(gtk4::Align::End)
+        .halign(gtk4::Align::Start)
+        .build();
+    graft_box.set_overflow(gtk4::Overflow::Visible);
+
+    let graft_revealer = gtk4::Revealer::new();
+    graft_revealer.set_widget_name("dock-graft-revealer");
+    graft_revealer.set_transition_type(recent_revealer_transition_for(initial_cfg.position));
+    graft_revealer.set_transition_duration(220);
+    graft_revealer.set_reveal_child(false);
+    graft_revealer.set_visible(false);
+    graft_revealer.set_halign(gtk4::Align::Start);
+    graft_revealer.set_valign(gtk4::Align::End);
+    graft_revealer.set_child(Some(&graft_box));
+    dock_content.append(&graft_revealer);
+
     let apps_placeholder = GtkBox::new(Orientation::Horizontal, 0);
 
     // Separador de cristal translúcido envuelto en un área amplia clicable para abrir
@@ -4781,6 +4875,8 @@ fn build_dock_ui(app: &Application) {
         apps_box: apps_box.clone(),
         recent_apps_revealer: recent_apps_revealer.clone(),
         recent_apps_box: recent_apps_box.clone(),
+        graft_revealer: graft_revealer.clone(),
+        graft_box: graft_box.clone(),
         separator_hit: separator_hit.clone(),
         separator: separator.clone(),
         folders_box: folders_box.clone(),
@@ -4796,6 +4892,15 @@ fn build_dock_ui(app: &Application) {
         auto_hide_revealed.get(),
         false,
         false,
+    );
+
+    start_graft_offer_listener(
+        graft_revealer.clone(),
+        graft_box.clone(),
+        dock_config.clone(),
+        window.clone(),
+        dock_root.clone(),
+        dock_bar.clone(),
     );
 
     // Controlador de teclado principal del Dock:
@@ -5305,6 +5410,8 @@ fn build_dock_ui(app: &Application) {
         let apps_box_ptr = apps_box.clone();
         let recent_rev_ptr = recent_apps_revealer.clone();
         let recent_box_ptr = recent_apps_box.clone();
+        let graft_rev_ptr = graft_revealer.clone();
+        let graft_box_ptr = graft_box.clone();
         let folders_box_ptr = folders_box.clone();
         let min_box_ptr = minimized_box.clone();
         let trash_widget_ptr = trash_widget.clone();
@@ -5414,6 +5521,20 @@ fn build_dock_ui(app: &Application) {
                         }
                     }
                     recent_child = c.next_sibling();
+                }
+            }
+
+            if graft_rev_ptr.is_visible() && graft_rev_ptr.reveals_child() {
+                let mut graft_child = graft_box_ptr.first_child();
+                while let Some(c) = graft_child {
+                    if c.is::<Separator>() {
+                        cursor_pos += sep_step;
+                    } else {
+                        let center = cursor_pos + base_size * 0.5;
+                        items.push((c.clone(), center));
+                        cursor_pos += item_step;
+                    }
+                    graft_child = c.next_sibling();
                 }
             }
 
@@ -9569,6 +9690,240 @@ fn register_minimized_dock_slot(
                 window_id, err
             );
         }
+    }
+}
+
+fn resolve_graft_app_icon_and_name(app_id: &str) -> (String, String) {
+    match app_id.trim() {
+        "dev.malus.Branches" => ("dev.malus.Branches".to_string(), "Branches".to_string()),
+        "dev.malus.Terminal" => ("dev.malus.Terminal".to_string(), "Terminal".to_string()),
+        "dev.malus.Settings" => (
+            "dev.malus.Settings".to_string(),
+            t("dock.app_system_settings").to_string(),
+        ),
+        "dev.malus.Passwords" => ("dev.malus.Passwords".to_string(), "Passwords".to_string()),
+        "firefox" => ("firefox".to_string(), "Firefox".to_string()),
+        "chromium" | "google-chrome" | "web-browser" => {
+            ("web-browser".to_string(), "Web".to_string())
+        }
+        other => {
+            let short = other
+                .rsplit('.')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("App");
+            (other.to_string(), short.to_string())
+        }
+    }
+}
+
+fn render_graft_offer_in_dock(
+    graft_revealer: &gtk4::Revealer,
+    graft_box: &GtkBox,
+    dock_config: &Rc<RefCell<DockConfig>>,
+    window: &ApplicationWindow,
+    dock_root: &GtkBox,
+    dock_bar: &Overlay,
+    offer: Option<malus_de_common::graft::RemoteGraftOffer>,
+) {
+    while let Some(child) = graft_box.first_child() {
+        graft_box.remove(&child);
+    }
+
+    let Some(offer) = offer else {
+        graft_revealer.set_reveal_child(false);
+        graft_revealer.set_visible(false);
+        queue_dock_resize(window, dock_root, dock_bar);
+        return;
+    };
+
+    let cfg = dock_config.borrow();
+    let icon_size = cfg.icon_size as i32;
+    let pos = cfg.position;
+    let is_horizontal = pos == DockPosition::Bottom;
+    drop(cfg);
+
+    let sep = Separator::new(if is_horizontal {
+        Orientation::Vertical
+    } else {
+        Orientation::Horizontal
+    });
+    sep.add_css_class("dock-separator");
+    sep.set_halign(gtk4::Align::Fill);
+    sep.set_valign(if is_horizontal {
+        gtk4::Align::End
+    } else {
+        gtk4::Align::Center
+    });
+    graft_box.append(&sep);
+
+    let item_container = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .css_classes(["dock-item-box"])
+        .spacing(0)
+        .valign(gtk4::Align::End)
+        .build();
+    item_container.set_overflow(gtk4::Overflow::Visible);
+
+    let btn = Button::builder()
+        .css_classes(["dock-item-btn", "dock-graft-btn"])
+        .focusable(false)
+        .valign(gtk4::Align::End)
+        .build();
+
+    let (icon_name, app_display) = resolve_graft_app_icon_and_name(&offer.activity.app_id);
+    let img = Image::builder()
+        .icon_name(&icon_name)
+        .pixel_size(icon_size)
+        .css_classes(["dock-primary-icon"])
+        .valign(gtk4::Align::End)
+        .build();
+    let icon_overlay = create_magnifiable_icon(&img, icon_size, DockIconRenderMode::RawNative);
+
+    // Distintivo de dispositivo origen en la esquina inferior derecha.
+    let badge_icon = if offer.device_type.eq_ignore_ascii_case("mobile") {
+        "phone-symbolic"
+    } else {
+        "computer-symbolic"
+    };
+    let badge = Image::builder()
+        .icon_name(badge_icon)
+        .pixel_size(13)
+        .css_classes(["dock-graft-badge"])
+        .halign(gtk4::Align::End)
+        .valign(gtk4::Align::End)
+        .margin_end(2)
+        .margin_bottom(2)
+        .build();
+    icon_overlay.add_overlay(&badge);
+    btn.set_child(Some(&icon_overlay));
+
+    let label_with_title = if offer.activity.title.trim().is_empty() {
+        app_display
+    } else {
+        let short_title: String = offer.activity.title.chars().take(36).collect();
+        format!("{app_display} · {short_title}")
+    };
+    let tooltip_text = malus_de_common::i18n::tf(
+        "dock.graft_from_fmt",
+        &[("app", &label_with_title), ("device", &offer.device_alias)],
+    );
+    let tip = attach_dock_hover_tooltip(&btn, &tooltip_text);
+    let fp = offer.device_fingerprint.clone();
+    btn.connect_clicked(move |_| {
+        tip.popdown();
+        let fp_call = fp.clone();
+        std::thread::spawn(move || {
+            if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+                let _ = conn.call_sync(
+                    Some("org.malus_de.Link"),
+                    "/org/malus_de/Link",
+                    "org.malus_de.Link",
+                    "ActivateRemoteGraft",
+                    Some(&(fp_call,).to_variant()),
+                    Some(glib::VariantTy::new("(bs)").unwrap()),
+                    gio::DBusCallFlags::NONE,
+                    15_000,
+                    gio::Cancellable::NONE,
+                );
+            }
+        });
+    });
+
+    item_container.append(&btn);
+    apply_dock_item_geometry(&item_container, pos);
+    graft_box.append(&item_container);
+
+    graft_revealer.set_visible(true);
+    graft_revealer.set_reveal_child(true);
+    queue_dock_resize(window, dock_root, dock_bar);
+}
+
+fn start_graft_offer_listener(
+    graft_revealer: gtk4::Revealer,
+    graft_box: GtkBox,
+    dock_config: Rc<RefCell<DockConfig>>,
+    window: ApplicationWindow,
+    dock_root: GtkBox,
+    dock_bar: Overlay,
+) {
+    let parse_offer = |json: &str| -> Option<malus_de_common::graft::RemoteGraftOffer> {
+        let trimmed = json.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let offer: malus_de_common::graft::RemoteGraftOffer = serde_json::from_str(trimmed).ok()?;
+        offer.activity.validate().ok()?;
+        Some(offer)
+    };
+
+    // 1. Consulta inicial sin bloquear el arranque del Dock.
+    {
+        let (tx, rx) = async_channel::bounded::<String>(1);
+        std::thread::spawn(move || {
+            let json = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+                .ok()
+                .and_then(|conn| {
+                    conn.call_sync(
+                        Some("org.malus_de.Link"),
+                        "/org/malus_de/Link",
+                        "org.malus_de.Link",
+                        "GetRemoteGraftOfferJson",
+                        None,
+                        Some(glib::VariantTy::new("(s)").unwrap()),
+                        gio::DBusCallFlags::NONE,
+                        2000,
+                        gio::Cancellable::NONE,
+                    )
+                    .ok()
+                })
+                .and_then(|v| v.get::<(String,)>())
+                .map(|(s,)| s)
+                .unwrap_or_default();
+            let _ = tx.send_blocking(json);
+        });
+        let (rev, gbox, cfg, win, root, bar) = (
+            graft_revealer.clone(),
+            graft_box.clone(),
+            dock_config.clone(),
+            window.clone(),
+            dock_root.clone(),
+            dock_bar.clone(),
+        );
+        glib::spawn_future_local(async move {
+            if let Ok(json) = rx.recv().await {
+                if let Some(offer) = parse_offer(&json) {
+                    render_graft_offer_in_dock(&rev, &gbox, &cfg, &win, &root, &bar, Some(offer));
+                }
+            }
+        });
+    }
+
+    // 2. Suscripción reactiva a la señal D-Bus `GraftOfferChanged` sobre el bucle principal GLib.
+    if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        let sub = conn.signal_subscribe(
+            Some("org.malus_de.Link"),
+            Some("org.malus_de.Link"),
+            Some("GraftOfferChanged"),
+            Some("/org/malus_de/Link"),
+            None,
+            gio::DBusSignalFlags::NONE,
+            move |_conn, _sender, _path, _iface, _signal, params| {
+                let json = params.get::<(String,)>().map(|(s,)| s).unwrap_or_default();
+                let offer = parse_offer(&json);
+                render_graft_offer_in_dock(
+                    &graft_revealer,
+                    &graft_box,
+                    &dock_config,
+                    &window,
+                    &dock_root,
+                    &dock_bar,
+                    offer,
+                );
+            },
+        );
+        // Mantener viva la suscripción durante toda la sesión del Dock.
+        std::mem::forget(sub);
     }
 }
 

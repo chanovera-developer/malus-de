@@ -42,6 +42,8 @@ mod sound_pane;
 mod system_report;
 mod trackpad_pane;
 mod users_pane;
+mod link_contacts;
+mod link_my_devices;
 mod link_privacy;
 mod mac_dialogs;
 mod storage_info;

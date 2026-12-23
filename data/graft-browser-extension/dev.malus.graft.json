@@ -1,0 +1,9 @@
+{
+  "name": "dev.malus.graft",
+  "description": "Malus DE Graft Native Messaging bridge",
+  "path": "/usr/local/bin/malus-graft-native-host",
+  "type": "stdio",
+  "allowed_extensions": [
+    "graft@malus.dev"
+  ]
+}

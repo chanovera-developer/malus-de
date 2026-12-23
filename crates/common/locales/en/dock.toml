@@ -16,6 +16,7 @@ action_new_empty_window = "New Empty Window"
 trash = "Trash"
 trash_open = "Open"
 trash_empty = "Empty Trash"
+graft_from_fmt = "{app} from {device}"
 
 menu_bring_to_front = "Bring to Front"
 menu_open = "Open"

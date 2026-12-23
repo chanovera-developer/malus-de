@@ -16,6 +16,7 @@ action_new_empty_window = "Abrir nueva ventana vacía"
 trash = "Basurero"
 trash_open = "Abrir"
 trash_empty = "Vaciar basurero"
+graft_from_fmt = "{app} desde {device}"
 
 menu_bring_to_front = "Traer al frente"
 menu_open = "Abrir"

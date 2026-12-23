@@ -491,6 +491,9 @@ impl TerminalWindow {
             for tab_widget in widgets {
                 tab_widget.set_window_focused(active);
             }
+            if active {
+                publish_terminal_graft_cwd(&tw_f.active_cwd());
+            }
         });
 
         let tw_c = self.clone();
@@ -952,6 +955,9 @@ impl TerminalWindow {
                 tab_widget.set_title(&title);
                 if update_window_title {
                     tw.window.set_title(Some(&format!("{title} — Terminal")));
+                    if tw.window.is_active() {
+                        publish_terminal_graft_cwd(&tw.active_cwd());
+                    }
                 }
             }
         });
@@ -1054,6 +1060,7 @@ impl TerminalWindow {
         }
         self.window.set_title(Some(&win_title));
         if let Some(p) = focus_pane {
+            publish_terminal_graft_cwd(&p.cwd());
             p.focus();
         }
     }
@@ -1263,6 +1270,7 @@ impl TerminalWindow {
     }
 
     fn shutdown_all_panes(&self) {
+        clear_terminal_graft_activity();
         let panes: Vec<Rc<TerminalPane>> = self
             .tabs
             .borrow()
@@ -1312,6 +1320,82 @@ fn send_command_notification(done: &CommandCompletion) {
                     hints,
                     4000i32,
                 ),
+            );
+        }
+    });
+}
+
+thread_local! {
+    static LAST_TERMINAL_GRAFT_CWD: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Publica solo el directorio de trabajo actual (`cwd`) de la Terminal hacia Graft (ADR 0018).
+/// Nunca se envían comandos, argumentos ni historial.
+fn publish_terminal_graft_cwd(cwd: &std::path::Path) {
+    if !cwd.is_dir() {
+        return;
+    }
+    let portable = malus_de_common::graft::to_portable_path(cwd);
+    let changed = LAST_TERMINAL_GRAFT_CWD.with(|cell| {
+        let mut prev = cell.borrow_mut();
+        if prev.as_deref() == Some(portable.as_str()) {
+            false
+        } else {
+            *prev = Some(portable.clone());
+            true
+        }
+    });
+    if !changed {
+        return;
+    }
+    let title = cwd
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&portable)
+        .to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let activity = malus_de_common::graft::GraftActivity {
+        activity_type: "malus.terminal.cwd".to_string(),
+        app_id: "dev.malus.Terminal".to_string(),
+        title,
+        target: malus_de_common::graft::GraftTarget::File {
+            path: portable,
+            size: 0,
+            mtime: 0,
+            is_dir: true,
+        },
+        state: serde_json::Value::Null,
+        updated_at: now,
+    };
+    if let Ok(json) = serde_json::to_string(&activity) {
+        std::thread::spawn(move || {
+            if let Ok(conn) = zbus::blocking::Connection::session() {
+                let _ = conn.call_method(
+                    Some("org.malus_de.Link"),
+                    "/org/malus_de/Link",
+                    Some("org.malus_de.Link"),
+                    "PublishGraftActivity",
+                    &("dev.malus.Terminal", json.as_str()),
+                );
+            }
+        });
+    }
+}
+
+fn clear_terminal_graft_activity() {
+    LAST_TERMINAL_GRAFT_CWD.with(|cell| *cell.borrow_mut() = None);
+    std::thread::spawn(|| {
+        if let Ok(conn) = zbus::blocking::Connection::session() {
+            let _ = conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "ClearGraftActivity",
+                &("dev.malus.Terminal",),
             );
         }
     });

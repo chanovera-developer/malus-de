@@ -147,6 +147,8 @@ struct CaptureHeader {
     size: usize,
     primary_selection: bool,
     sensitive_hint: bool,
+    #[serde(default)]
+    remote_origin: bool,
 }
 
 pub(crate) enum UiEvent {
@@ -625,6 +627,7 @@ fn start_clipboard_service(
                 captured.data,
                 captured.primary_selection,
                 captured.sensitive_hint,
+                false,
                 &history_for_wayland,
                 &history_path_for_wayland,
                 &event_tx_for_wayland,
@@ -1087,6 +1090,7 @@ fn send_capture(
             size: data.len(),
             primary_selection,
             sensitive_hint,
+            remote_origin: false,
         },
     )
     .context("No se pudo serializar el cambio del portapapeles")?;
@@ -1148,6 +1152,7 @@ fn handle_capture(
         data,
         header.primary_selection,
         header.sensitive_hint,
+        header.remote_origin,
         &history,
         &history_path,
         &event_tx,
@@ -1157,12 +1162,52 @@ fn handle_capture(
     )
 }
 
+fn should_publish_to_universal_clipboard(
+    remote_origin: bool,
+    primary_selection: bool,
+    sensitive_hint: bool,
+    mime_type: &str,
+    data: &[u8],
+) -> bool {
+    if remote_origin || primary_selection || sensitive_hint {
+        return false;
+    }
+    if data.is_empty() || data.len() > malus_de_common::graft::MAX_UNIVERSAL_CLIPBOARD_BYTES {
+        return false;
+    }
+    let mime_lower = mime_type.trim().to_ascii_lowercase();
+    if mime_lower.is_empty() || mime_lower.contains("svg") {
+        return false;
+    }
+    !is_sensitive_content(mime_type, data)
+}
+
+#[cfg(not(test))]
+fn publish_universal_clipboard_async(mime_type: String, data: Vec<u8>) {
+    std::thread::spawn(move || {
+        if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+            let _ = conn.call_sync(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                "org.malus_de.Link",
+                "PublishUniversalClipboard",
+                Some(&(mime_type, data).to_variant()),
+                Some(glib::VariantTy::new("(b)").unwrap()),
+                gio::DBusCallFlags::NONE,
+                2000,
+                gio::Cancellable::NONE,
+            );
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_captured_payload(
     mime_type: String,
     data: Vec<u8>,
     primary_selection: bool,
     sensitive_hint: bool,
+    remote_origin: bool,
     history: &Arc<Mutex<ClipboardHistory>>,
     history_path: &Path,
     event_tx: &Sender<UiEvent>,
@@ -1172,6 +1217,10 @@ fn process_captured_payload(
 ) -> Result<()> {
     let sync_primary = sync_primary_selection.load(Ordering::Relaxed);
     if primary_selection && !sync_primary {
+        return Ok(());
+    }
+
+    if remote_origin && mime_type.to_ascii_lowercase().contains("svg") {
         return Ok(());
     }
 
@@ -1192,6 +1241,14 @@ fn process_captured_payload(
         return Ok(());
     }
 
+    let eligible_for_graft = should_publish_to_universal_clipboard(
+        remote_origin,
+        primary_selection,
+        sensitive_hint,
+        &mime_type,
+        &data,
+    );
+
     let item = history
         .lock()
         .map_err(|_| anyhow::anyhow!("El historial del portapapeles está bloqueado"))?
@@ -1210,6 +1267,20 @@ fn process_captured_payload(
             .send_blocking(UiEvent::Refresh)
             .map_err(|_| anyhow::anyhow!("La interfaz del historial ya no está disponible"))?;
 
+        if remote_origin {
+            // Inyección de Portapapeles Universal (Graft, ADR 0018 Fase 5):
+            // se ofrece en la selección CLIPBOARD local sin re-publicar de vuelta a malus-de-link.
+            mark_manager_copy(history, &item)?;
+            if data_control.is_some() {
+                if let Err(error) =
+                    copy_to_selection(data_control, &item.mime_type, &item.data, false)
+                {
+                    error!("No se pudo activar el portapapeles universal recibido: {error:#}");
+                }
+            }
+            return Ok(());
+        }
+
         let target_selection = if sync_primary {
             Some(!primary_selection)
         } else if primary_selection {
@@ -1225,6 +1296,13 @@ fn process_captured_payload(
                 error!("No se pudo sincronizar la selección capturada: {error:#}");
             }
         }
+
+        #[cfg(not(test))]
+        if eligible_for_graft {
+            publish_universal_clipboard_async(item.mime_type.clone(), item.data.clone());
+        }
+        #[cfg(test)]
+        let _ = eligible_for_graft;
     }
     Ok(())
 }
@@ -1573,6 +1651,7 @@ mod tests {
             b"normal note".to_vec(),
             false,
             false,
+            false,
             &history,
             &path,
             &tx,
@@ -1621,6 +1700,7 @@ mod tests {
             b"password = \"super-secret-value\"".to_vec(),
             false,
             true,
+            false,
             &history,
             &path,
             &tx,
@@ -1634,6 +1714,112 @@ mod tests {
         let guard = history.lock().unwrap();
         assert!(guard.items.is_empty());
         assert!(guard.manager_copy.is_none());
+        drop(guard);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn universal_clipboard_anti_loop_and_filters_work() {
+        use super::{
+            process_captured_payload, should_publish_to_universal_clipboard, UiEvent,
+        };
+        use std::sync::atomic::AtomicBool;
+
+        assert!(should_publish_to_universal_clipboard(
+            false,
+            false,
+            false,
+            "text/plain",
+            b"hola mundo"
+        ));
+        assert!(!should_publish_to_universal_clipboard(
+            true,
+            false,
+            false,
+            "text/plain",
+            b"hola desde otro equipo"
+        ));
+        assert!(!should_publish_to_universal_clipboard(
+            false,
+            true,
+            false,
+            "text/plain",
+            b"seleccion primaria"
+        ));
+        assert!(!should_publish_to_universal_clipboard(
+            false,
+            false,
+            true,
+            "text/plain",
+            b"clave"
+        ));
+        assert!(!should_publish_to_universal_clipboard(
+            false,
+            false,
+            false,
+            "image/svg+xml",
+            b"<svg/>"
+        ));
+        assert!(!should_publish_to_universal_clipboard(
+            false,
+            false,
+            false,
+            "text/plain",
+            b"ghp_1234567890abcdef1234567890abcdef1234"
+        ));
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "malus-de-clipboard-graft-{}-{unique}",
+            std::process::id()
+        ));
+        let path = dir.join("history.dat");
+        let history = Arc::new(Mutex::new(ClipboardHistory::default()));
+        let (tx, rx) = async_channel::unbounded();
+        let sync_primary = Arc::new(AtomicBool::new(false));
+        let filter_sensitive = Arc::new(AtomicBool::new(true));
+
+        // SVG remoto se descarta sin entrar al historial.
+        process_captured_payload(
+            "image/svg+xml".to_string(),
+            b"<svg><script/></svg>".to_vec(),
+            false,
+            false,
+            true,
+            &history,
+            &path,
+            &tx,
+            &sync_primary,
+            &filter_sensitive,
+            None,
+        )
+        .unwrap();
+        assert!(history.lock().unwrap().items.is_empty());
+
+        // Texto remoto normal entra al historial y marca manager_copy para cortar bucles.
+        process_captured_payload(
+            "text/plain".to_string(),
+            b"copiado en equipo A".to_vec(),
+            false,
+            false,
+            true,
+            &history,
+            &path,
+            &tx,
+            &sync_primary,
+            &filter_sensitive,
+            None,
+        )
+        .unwrap();
+        assert!(matches!(rx.try_recv(), Ok(UiEvent::Refresh)));
+        let guard = history.lock().unwrap();
+        assert_eq!(guard.items.len(), 1);
+        assert!(guard.manager_copy.is_some());
         drop(guard);
 
         let _ = std::fs::remove_file(&path);

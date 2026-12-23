@@ -35,6 +35,8 @@ pub struct GeneralPreferences {
     pub optimize_storage: bool,
     pub airdrop_mode: usize, // 0 = Nadie, 1 = Sólo contactos, 2 = Todos
     pub handoff_enabled: bool,
+    #[serde(default = "default_true")]
+    pub universal_clipboard_enabled: bool,
     pub iphone_widgets_enabled: bool,
     pub autofill_passwords: bool,
     pub autofill_keyring_provider: bool,
@@ -56,6 +58,10 @@ pub struct GeneralPreferences {
     pub live_text_ocr: bool,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Default for GeneralPreferences {
     fn default() -> Self {
         Self {
@@ -64,6 +70,7 @@ impl Default for GeneralPreferences {
             optimize_storage: false,
             airdrop_mode: 2,
             handoff_enabled: true,
+            universal_clipboard_enabled: true,
             iphone_widgets_enabled: true,
             autofill_passwords: true,
             autofill_keyring_provider: true,
@@ -1864,11 +1871,14 @@ fn build_airdrop_subpane(
             .xalign(0.0)
             .build(),
     );
-    // La lista de contactos conocidos aún no existe en el demonio.
-    let kn_badge = make_pending_badge();
-    kn_badge.set_valign(Align::Center);
+    let (known_wrap, known_btn) = button::pill(t("settings_general.airdrop_known_btn"), surface::Pill::Soft);
+    known_wrap.set_valign(Align::Center);
+    {
+        let win = parent_window.clone();
+        known_btn.connect_clicked(move |_| crate::link_contacts::show_link_contacts(&win));
+    }
     r_known.append(&kn_col);
-    r_known.append(&kn_badge);
+    r_known.append(&known_wrap);
     c1.append(&r_known);
     c1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
     let r_privacy = GtkBox::builder()
@@ -1887,7 +1897,7 @@ fn build_airdrop_subpane(
     c1.append(&r_privacy);
     pane.append(&surface::section_card(&c1, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Continuidad
+    // Continuidad (Graft — ADR 0018)
     let hdr2 = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
@@ -1900,21 +1910,81 @@ fn build_airdrop_subpane(
             .xalign(0.0)
             .build(),
     );
-    hdr2.append(&make_pending_badge());
     pane.append(&hdr2);
     let c2 = GtkBox::builder().orientation(Orientation::Vertical).build();
     c2.append(&pref_switch_row(
         t("settings_general.continuity_graft"),
-        None,
+        Some(t("settings_general.continuity_graft_desc")),
         prefs.borrow().handoff_enabled,
         {
             let p = prefs.clone();
             move |val| {
                 p.borrow_mut().handoff_enabled = val;
                 p.borrow().save();
+                std::thread::spawn(move || {
+                    let _ = link_dbus_call("SetGraftEnabled", Some(&(val,).to_variant()), "(b)");
+                });
             }
         },
     ));
+    c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    c2.append(&pref_switch_row(
+        t("settings_general.continuity_universal_clipboard"),
+        Some(t("settings_general.continuity_universal_clipboard_desc")),
+        prefs.borrow().universal_clipboard_enabled,
+        {
+            let p = prefs.clone();
+            move |val| {
+                p.borrow_mut().universal_clipboard_enabled = val;
+                p.borrow().save();
+                std::thread::spawn(move || {
+                    let _ = link_dbus_call(
+                        "SetUniversalClipboardEnabled",
+                        Some(&(val,).to_variant()),
+                        "(b)",
+                    );
+                });
+            }
+        },
+    ));
+    c2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
+    let r_my_devs = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["wifi-pref-row"])
+        .build();
+    let md_col = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .hexpand(true)
+        .build();
+    md_col.append(
+        &Label::builder()
+            .label(t("settings_general.graft_my_devices_title"))
+            .css_classes(["wifi-row-title"])
+            .xalign(0.0)
+            .build(),
+    );
+    md_col.append(
+        &Label::builder()
+            .label(t("settings_general.graft_my_devices_desc"))
+            .css_classes(["card-section-sub"])
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+    );
+    let (my_devs_wrap, my_devs_btn) = button::pill(
+        t("settings_general.graft_my_devices_btn"),
+        surface::Pill::Soft,
+    );
+    my_devs_wrap.set_valign(Align::Center);
+    {
+        let win = parent_window.clone();
+        my_devs_btn.connect_clicked(move |_| crate::link_my_devices::show_my_devices(&win));
+    }
+    r_my_devs.append(&md_col);
+    r_my_devs.append(&my_devs_wrap);
+    c2.append(&r_my_devs);
     pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // Widgets y duplicación
@@ -3856,7 +3926,7 @@ pub(crate) fn airdrop_mode_index(mode: &str) -> usize {
     }
 }
 
-fn link_dbus_call(method: &str, args: Option<&glib::Variant>, reply: &str) -> Option<glib::Variant> {
+pub(crate) fn link_dbus_call(method: &str, args: Option<&glib::Variant>, reply: &str) -> Option<glib::Variant> {
     let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
     conn.call_sync(
         Some("org.malus_de.Link"),

@@ -417,6 +417,24 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
     static LAST_BRANCHES_MENU_STATE_JSON: RefCell<Option<String>> =
         const { RefCell::new(None) };
+    static LAST_BRANCHES_GRAFT_KEY: RefCell<Option<String>> =
+        const { RefCell::new(None) };
+}
+
+fn clear_branches_graft_activity() {
+    if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        let _ = conn.call_sync(
+            Some("org.malus_de.Link"),
+            "/org/malus_de/Link",
+            "org.malus_de.Link",
+            "ClearGraftActivity",
+            Some(&("dev.malus.Branches",).to_variant()),
+            Some(glib::VariantTy::new("(b)").unwrap()),
+            gio::DBusCallFlags::NONE,
+            1500,
+            gio::Cancellable::NONE,
+        );
+    }
 }
 
 pub fn active_open_window() -> Option<Rc<BranchesWindow>> {
@@ -2490,6 +2508,15 @@ impl BranchesWindow {
                 td_close.shutdown();
                 // El Quick Look es una ventana aparte: cerrarlo junto con su ventana de Branches.
                 ql_close.close();
+                let remaining = OPEN_BRANCHES_WINDOWS.with(|cell| {
+                    cell.borrow().iter().filter(|w| w.upgrade().is_some()).count()
+                });
+                if remaining <= 1 {
+                    LAST_BRANCHES_GRAFT_KEY.with(|c| *c.borrow_mut() = None);
+                    std::thread::spawn(|| {
+                        clear_branches_graft_activity();
+                    });
+                }
                 glib::Propagation::Proceed
             });
         }
@@ -2520,6 +2547,12 @@ impl BranchesWindow {
 
     pub fn present(&self) {
         self.window.present();
+    }
+
+    pub fn apply_graft_view_mode(&self, mode: &str) {
+        if matches!(mode, "icon" | "list" | "column" | "gallery") {
+            self.active_pane().set_view_mode(mode);
+        }
     }
 
     fn apply_sidebar_inset(&self, visible: bool) {
@@ -7416,6 +7449,69 @@ impl BranchesWindow {
         if should_send {
             std::thread::spawn(move || {
                 let _ = malus_de_common::ipc::send_ipc_message(&snapshot);
+            });
+        }
+        self.publish_graft_activity_if_changed(&pane);
+    }
+
+    fn publish_graft_activity_if_changed(&self, pane: &FolderPane) {
+        let dir = pane.current_path();
+        if !dir.is_dir() {
+            return;
+        }
+        let view_mode = pane.view_mode();
+        let portable = malus_de_common::graft::to_portable_path(&dir);
+        let dedup_key = format!("{portable}|{view_mode}");
+        let changed = LAST_BRANCHES_GRAFT_KEY.with(|cell| {
+            let mut prev = cell.borrow_mut();
+            if prev.as_deref() == Some(dedup_key.as_str()) {
+                false
+            } else {
+                *prev = Some(dedup_key);
+                true
+            }
+        });
+        if !changed {
+            return;
+        }
+        let title = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&portable)
+            .to_string();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let activity = malus_de_common::graft::GraftActivity {
+            activity_type: "malus.branches.folder".to_string(),
+            app_id: "dev.malus.Branches".to_string(),
+            title,
+            target: malus_de_common::graft::GraftTarget::File {
+                path: portable,
+                size: 0,
+                mtime: 0,
+                is_dir: true,
+            },
+            state: serde_json::json!({ "view_mode": view_mode }),
+            updated_at: now,
+        };
+        if let Ok(json) = serde_json::to_string(&activity) {
+            std::thread::spawn(move || {
+                if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+                    let _ = conn.call_sync(
+                        Some("org.malus_de.Link"),
+                        "/org/malus_de/Link",
+                        "org.malus_de.Link",
+                        "PublishGraftActivity",
+                        Some(&("dev.malus.Branches", json).to_variant()),
+                        Some(glib::VariantTy::new("(bs)").unwrap()),
+                        gio::DBusCallFlags::NONE,
+                        1500,
+                        gio::Cancellable::NONE,
+                    );
+                }
             });
         }
     }
