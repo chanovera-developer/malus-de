@@ -2103,7 +2103,7 @@ fn clamp_pointer_location(
     point
 }
 
-fn resolve_target_under(
+pub(crate) fn resolve_target_under(
     state: &MalusState,
     point: Point<f64, Logical>,
 ) -> (
@@ -2805,6 +2805,14 @@ pub fn run_drm() -> Result<()> {
                     let point = pointer.current_location();
                     state.last_pointer_location = Some(point);
                     let is_pressed = event.state() == ButtonState::Pressed;
+                    if state.hold_desktop_button(
+                        point,
+                        event.button_code(),
+                        is_pressed,
+                        event.time_msec(),
+                    ) {
+                        return;
+                    }
 
                     let (under_target, layer_info, regular_win, is_popup) = resolve_target_under(state, point);
 
@@ -3028,6 +3036,20 @@ pub fn run_drm() -> Result<()> {
                                 },
                             );
                             pointer.frame(state);
+                            return;
+                        }
+
+                        // Escritorio vacío sin su ventana: se pide y recibirá esta pulsación.
+                        if under_target.is_none()
+                            && layer_info.is_none()
+                            && regular_win.is_none()
+                            && !clicked_on_popup
+                            && state.hold_desktop_press(
+                                point,
+                                event.button_code(),
+                                event.time_msec(),
+                            )
+                        {
                             return;
                         }
 
@@ -3422,6 +3444,11 @@ pub fn run_drm() -> Result<()> {
                                     }
                                 }
                             }
+                        } else if under_target.is_none()
+                            && state.hold_desktop_press(point, 0x110, event.time_msec())
+                        {
+                            // El toque llega al escritorio vacío como un clic.
+                            state.hold_desktop_button(point, 0x110, false, event.time_msec());
                         }
 
                         touch.down(
@@ -3877,6 +3904,7 @@ pub fn run_drm() -> Result<()> {
         let loop_busy = compositor_anim_active
             || state.loop_last_activity.elapsed() < ACTIVE_LOOP_GRACE
             || state.pending_paste.is_some()
+            || state.desktop_on_demand.is_waiting()
             || state.hot_corner_hover.is_some()
             || state.dnd_drop_hold.is_some()
             || state.ssd.grab_active

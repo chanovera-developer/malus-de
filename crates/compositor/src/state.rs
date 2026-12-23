@@ -760,6 +760,8 @@ pub struct MalusState {
     /// Pegado pedido por el portapapeles (instante de la petición): se envía Ctrl+V cuando
     /// el foco de teclado vuelve a una ventana (al cerrarse el menú desde el que se pidió).
     pub pending_paste: Option<Instant>,
+    /// Ventana del escritorio pedida al shell solo cuando hace falta.
+    pub desktop_on_demand: crate::desktop_on_demand::DesktopOnDemand,
     /// Zoom de apertura/cierre de cada ventana de Quick Look (estilo macOS).
     pub quicklook_zooms: HashMap<WlSurface, crate::quicklook_zoom::QuickLookZoom>,
     /// Icono de origen anunciado por un cliente para la próxima ventana de Quick Look.
@@ -799,7 +801,7 @@ pub struct MalusState {
     /// Punto de anclaje (posición del puntero al invocarla) para ventanas secundarias
     /// que deben abrirse junto al elemento que las originó, como "Obtener información".
     pub secondary_window_anchors: HashMap<WlSurface, Point<i32, Logical>>,
-    pub toplevel_return_layer_focus: HashMap<WlSurface, WlSurface>,
+    pub toplevel_return_layer_focus: HashMap<WlSurface, crate::desktop_on_demand::DesktopFocus>,
     pub dock_blur_headroom: i32,
     pub dock_folder_popup_open: bool,
     pub dock_folder_popup_frameless: bool,
@@ -2626,6 +2628,7 @@ impl MalusState {
             snap_transitions: HashMap::new(),
             deferred_snap_configures: Vec::new(),
             pending_paste: None,
+            desktop_on_demand: Default::default(),
             quicklook_zooms: HashMap::new(),
             pending_quicklook_open: None,
             popup_arrow_shapes: HashMap::new(),
@@ -3801,6 +3804,7 @@ impl MalusState {
 
     pub fn process_ipc_messages(&mut self) {
         self.tick_pending_paste();
+        self.tick_desktop_on_demand();
         self.process_spatial_events();
         while let Some(msg) = self.ipc_broadcaster.try_recv() {
             self.loop_last_activity = Instant::now();
@@ -11715,6 +11719,7 @@ impl ClientDndGrabHandler for MalusState {
         _seat: Seat<Self>,
     ) {
         tracing::info!("✨ [DnD] Drag iniciado con icono: {}", icon.is_some());
+        self.desktop_drag_changed(true);
         self.dnd_drop_hold = None;
         self.dnd_icon = icon.clone();
         self.dnd_icon_offset = Point::from((0, 0));
@@ -11737,6 +11742,7 @@ impl ClientDndGrabHandler for MalusState {
 
     fn dropped(&mut self, target: Option<WlSurface>, validated: bool, _seat: Seat<Self>) {
         tracing::info!("✨ [DnD] Drag finalizado");
+        self.desktop_drag_changed(false);
         if validated {
             if let (Some(target_surf), true) = (target, self.dnd_icon.is_some()) {
                 // Smithay invoca `dropped` desde PointerGrab::button con PointerInternal bloqueado;
@@ -11909,7 +11915,7 @@ impl XdgShellHandler for MalusState {
             .seat
             .get_keyboard()
             .and_then(|kb| kb.current_focus())
-            .filter(|prev| self.is_desktop_focusable_layer_surface(prev));
+            .and_then(|prev| self.desktop_focus_of(&prev));
         if let Some(layer_surf) = prev_layer_focus {
             self.toplevel_return_layer_focus
                 .insert(surface.wl_surface().clone(), layer_surf);
@@ -12433,10 +12439,15 @@ impl XdgShellHandler for MalusState {
             tracing::warn!("⚠️ No se encontró la ventana en Space al destruir toplevel");
         }
 
-        let return_layer_focus = self
-            .toplevel_return_layer_focus
-            .remove(surf)
+        let return_desktop = self.toplevel_return_layer_focus.remove(surf);
+        let return_layer_focus = return_desktop
+            .as_ref()
+            .map(|d| d.surface.clone())
             .filter(|s| s.alive() && self.is_desktop_focusable_layer_surface(s));
+        // El escritorio tenía el foco, pero su ventana se ocultó por estar vacío.
+        let hidden_desktop = return_desktop
+            .filter(|_| return_layer_focus.is_none())
+            .map(|d| d.output);
         let destroyed_is_quicklook = app_id_for_surface(surf)
             .as_deref()
             .map(str::to_lowercase)
@@ -12451,6 +12462,8 @@ impl XdgShellHandler for MalusState {
         let (_next_win, next_surface) = if destroyed_is_quicklook {
             if let Some(layer_surf) = return_layer_focus {
                 (None, Some(layer_surf))
+            } else if hidden_desktop.is_some() {
+                (None, None)
             } else {
                 let next_win = self.space.elements().rev().next().cloned();
                 let next_surface = next_win
@@ -12467,7 +12480,11 @@ impl XdgShellHandler for MalusState {
                 .or(return_layer_focus);
             (next_win, next_surface)
         };
+        let nothing_focused = next_surface.is_none();
         self.set_keyboard_focus_with_sync(next_surface, serial);
+        if let (true, Some(output)) = (nothing_focused, hidden_desktop) {
+            self.focus_desktop_when_shown(output);
+        }
 
         if let Some(pointer) = self.seat.get_pointer() {
             if pointer.is_grabbed() {
@@ -12817,6 +12834,7 @@ impl WlrLayerShellHandler for MalusState {
         self.session_locked_flag
             .store(self.is_session_locked(), Ordering::SeqCst);
         let mut notif_black_hole_rect: Option<(Point<i32, Logical>, Size<i32, Logical>)> = None;
+        let was_desktop = self.desktop_focus_of(&destroyed_wl).is_some();
         for output in self.space.outputs() {
             let mut map = layer_map_for_output(output);
             let layer = map
@@ -12923,7 +12941,12 @@ impl WlrLayerShellHandler for MalusState {
         }
 
         if let Some(pointer) = self.seat.get_pointer() {
-            if pointer.is_grabbed() {
+            // El escritorio vacío se oculta solo: no debe cortar un gesto hecho en otra ventana.
+            let foreign_grab = was_desktop
+                && pointer
+                    .grab_start_data()
+                    .is_some_and(|d| d.focus.is_none_or(|(s, _)| s != destroyed_wl));
+            if pointer.is_grabbed() && !foreign_grab {
                 pointer.unset_grab(self, serial, 0);
             }
             if pointer.current_focus().as_ref() == Some(surface.wl_surface()) {

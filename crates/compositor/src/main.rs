@@ -6,6 +6,7 @@ pub mod blur;
 pub mod capture;
 pub mod cc_glass;
 mod cpu_priority;
+pub mod desktop_on_demand;
 pub mod expose;
 pub mod genie;
 pub mod grabs;

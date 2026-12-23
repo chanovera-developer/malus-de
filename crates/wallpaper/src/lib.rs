@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tracing::{info, warn};
 
+mod on_demand;
+
 const DEFAULT_GRADIENT_CSS: &str = include_str!("styles/default-gradient.css");
 
 /// Margen superior de la cuadrícula de iconos del escritorio para dejar respiración bajo la Top Bar (36px).
@@ -497,6 +499,15 @@ pub fn update_all_registered_popovers(is_dark: bool) {
     });
 }
 
+fn any_registered_popover_visible() -> bool {
+    REGISTERED_POPOVERS.with(|list| {
+        list.borrow()
+            .iter()
+            .filter_map(|w| w.upgrade())
+            .any(|p| p.is_visible())
+    })
+}
+
 fn close_all_registered_popovers() {
     REGISTERED_POPOVERS.with(|list| {
         let mut l = list.borrow_mut();
@@ -593,6 +604,8 @@ fn ensure_monitor_sync_hooks(
 struct WallpaperWindowSlot {
     monitor: Option<gtk4::gdk::Monitor>,
     window: ApplicationWindow,
+    /// Decide cuándo está en pantalla.
+    presence: Rc<on_demand::DesktopWindow>,
     role_host: Option<Overlay>,
     key_controller: Option<EventControllerKey>,
     desktop_w: i32,
@@ -5564,7 +5577,11 @@ impl DesktopIconContextMenu {
         register_wallpaper_popover(&popover);
 
         let pop_unroot = popover.downgrade();
-        parent_overlay.connect_unrealize(move |_| {
+        // Al quitar el overlay de su ventana, no al ocultarla (ver `on_demand`).
+        parent_overlay.connect_root_notify(move |w| {
+            if w.root().is_some() {
+                return;
+            }
             if let Some(pop) = pop_unroot.upgrade() {
                 pop.popdown();
                 if pop.parent().is_some() {
@@ -6575,7 +6592,8 @@ fn create_wallpaper_window(
 
     // El fondo de pantalla lo dibuja nativamente `malus-de-compositor` en GPU (ADR 0026).
     // Aquí solo montamos la capa Bottom transparente para iconos, pilas y menús del escritorio.
-    let window = if gtk4_layer_shell::is_supported() {
+    let is_layer = gtk4_layer_shell::is_supported();
+    let window = if is_layer {
         info!("Anclando Iconos del Escritorio en capa Bottom transparente dedicada...");
         create_desktop_icons_layer_window(application, monitor)
     } else {
@@ -6603,10 +6621,11 @@ fn create_wallpaper_window(
     );
 
     window.set_child(Some(&role_host));
-    window.present();
+    let presence = on_demand::DesktopWindow::new(&window, monitor, &role_host, is_layer);
     WallpaperWindowSlot {
         monitor: monitor.cloned(),
         window,
+        presence,
         role_host: Some(role_host),
         key_controller,
         desktop_w,
@@ -7431,7 +7450,10 @@ fn populate_wallpaper_role(
         register_wallpaper_popover(&bg_popover);
         {
             let pop_unroot = bg_popover.downgrade();
-            overlay.connect_unrealize(move |_| {
+            overlay.connect_root_notify(move |w| {
+                if w.root().is_some() {
+                    return;
+                }
                 if let Some(pop) = pop_unroot.upgrade() {
                     pop.popdown();
                     if pop.parent().is_some() {
@@ -8613,7 +8635,10 @@ fn populate_wallpaper_role(
         register_wallpaper_popover(&sec_popover);
         {
             let pop_unroot = sec_popover.downgrade();
-            overlay.connect_unrealize(move |_| {
+            overlay.connect_root_notify(move |w| {
+                if w.root().is_some() {
+                    return;
+                }
                 if let Some(pop) = pop_unroot.upgrade() {
                     pop.popdown();
                     if pop.parent().is_some() {
@@ -8743,6 +8768,9 @@ pub fn attach(application: &Application) {
                         refresh_cached_accent_color();
                         apply_wallpaper_liquid_glass_opacity(opacity);
                     }
+                    malus_de_common::ipc::IpcMessage::DesktopSurfaceNeeded { output, needed } => {
+                        on_demand::set_requested(output, needed);
+                    }
                     malus_de_common::ipc::IpcMessage::ReloadDesktopDockConfig => {
                         refresh_cached_desktop_dock_config();
                     }
@@ -8785,6 +8813,8 @@ pub fn attach(application: &Application) {
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
         });
+
+        on_demand::watch_compositor_support();
 
         // 2. Monitor fallback de GSettings (para sesiones GNOME estándar)
         let has_schema = gio::SettingsSchemaSource::default()
@@ -9051,7 +9081,8 @@ pub fn attach(application: &Application) {
                                 is_primary,
                             );
                             slot.window.set_child(Some(&new_host));
-                            slot.window.present();
+                            slot.presence.track(&new_host);
+                            slot.presence.update();
                             slot.role_host = Some(new_host);
                             slot.key_controller = new_kc;
                             slot.desktop_w = dw;

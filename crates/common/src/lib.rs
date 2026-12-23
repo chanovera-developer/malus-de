@@ -19,6 +19,7 @@ pub mod i18n;
 pub mod housekeeping;
 pub mod ipc;
 pub mod logging;
+pub mod memory;
 pub mod pam_auth;
 pub mod sandbox;
 pub mod popup_arrow;

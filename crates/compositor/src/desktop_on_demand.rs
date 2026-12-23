@@ -1,0 +1,692 @@
+//! Ventana del escritorio a demanda.
+//!
+//! El shell no mantiene la capa `malus-desktop-icons` de una pantalla sin iconos: a 4K son dos
+//! búferes de ~32 MB para una superficie transparente. Esa capa también recibe el clic derecho,
+//! los atajos y los archivos que se sueltan, así que el compositor la pide cuando hace falta:
+//!
+//! - **Pulsación sobre el escritorio vacío:** se retiene, se pide la ventana y se entrega cuando
+//!   está en pantalla. El shell recibe eventos de entrada normales.
+//! - **Arrastre:** se pide al empezar, para que esté lista al soltar.
+
+use std::time::{Duration, Instant};
+
+use malus_de_common::ipc::IpcMessage;
+use smithay::backend::input::ButtonState;
+use smithay::backend::renderer::utils::with_renderer_surface_state;
+use smithay::desktop::layer_map_for_output;
+use smithay::input::pointer::{ButtonEvent, MotionEvent};
+use smithay::output::Output;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+
+use crate::state::MalusState;
+
+const DESKTOP_ICONS_NAMESPACE: &str = "malus-desktop-icons";
+/// Espera máxima a la ventana. Si el shell no responde, la pulsación se descarta.
+const SURFACE_WAIT: Duration = Duration::from_millis(1500);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HeldButton {
+    button: u32,
+    pressed: bool,
+    time: u32,
+    location: Point<f64, Logical>,
+}
+
+#[derive(Debug)]
+struct HeldPress {
+    output: String,
+    since: Instant,
+    events: Vec<HeldButton>,
+}
+
+/// El escritorio que tenía el foco del teclado al abrirse una ventana.
+#[derive(Debug, Clone)]
+pub struct DesktopFocus {
+    pub surface: WlSurface,
+    pub output: String,
+}
+
+#[derive(Debug, Default)]
+pub struct DesktopOnDemand {
+    /// Pantalla cuyo escritorio recibirá el foco del teclado al aparecer su ventana.
+    focus: Option<(String, Instant)>,
+    held: Option<HeldPress>,
+    /// Hay un arrastre en curso cuyo destino hay que recalcular al aparecer la ventana.
+    retarget_drag: bool,
+}
+
+impl DesktopOnDemand {
+    /// Hay algo pendiente de que aparezca la ventana: el bucle no debe dormirse.
+    pub fn is_waiting(&self) -> bool {
+        self.held.is_some() || self.focus.is_some()
+    }
+}
+
+/// Mismo reloj que los eventos de libinput.
+fn monotonic_msec() -> u32 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    (now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1_000_000) as u32
+}
+
+impl MalusState {
+    fn output_at(&self, point: Point<f64, Logical>) -> Option<Output> {
+        self.space
+            .outputs()
+            .find(|o| {
+                self.space
+                    .output_geometry(o)
+                    .is_some_and(|geo| geo.to_f64().contains(point))
+            })
+            .cloned()
+    }
+
+    /// Superficie del escritorio de `output`, con contenido ya en pantalla, y su posición global.
+    fn mapped_desktop_surface(&self, output: &Output) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let output_loc = self.space.output_geometry(output)?.loc;
+        let map = layer_map_for_output(output);
+        let layer = map
+            .layers()
+            .find(|l| l.namespace() == DESKTOP_ICONS_NAMESPACE)?;
+        let loc = map.layer_geometry(layer)?.loc;
+        let surface = layer.wl_surface().clone();
+        with_renderer_surface_state(&surface, |s| s.buffer().is_some())
+            .unwrap_or(false)
+            .then(|| (surface, (output_loc + loc).to_f64()))
+    }
+
+    /// Si `surface` es la ventana del escritorio de una pantalla, sus datos.
+    pub fn desktop_focus_of(&self, surface: &WlSurface) -> Option<DesktopFocus> {
+        self.space
+            .outputs()
+            .find(|o| {
+                layer_map_for_output(o).layers().any(|l| {
+                    l.wl_surface() == surface
+                        && l.can_receive_keyboard_focus()
+                        && l.namespace() == DESKTOP_ICONS_NAMESPACE
+                })
+            })
+            .map(|o| DesktopFocus {
+                surface: surface.clone(),
+                output: o.name(),
+            })
+    }
+
+    /// Devuelve el foco del teclado al escritorio de `output`, cuya ventana está oculta.
+    pub fn focus_desktop_when_shown(&mut self, output: String) {
+        self.request_desktop_surface(Some(output.clone()), true);
+        self.desktop_on_demand.focus = Some((output, Instant::now()));
+    }
+
+    fn tick_desktop_focus(&mut self) {
+        let Some((output, since)) = self.desktop_on_demand.focus.clone() else {
+            return;
+        };
+        let target = self
+            .space
+            .outputs()
+            .find(|o| o.name() == output)
+            .and_then(|o| self.mapped_desktop_surface(o));
+        // Si mientras tanto otra ventana tomó el foco, se le respeta.
+        let taken = self
+            .seat
+            .get_keyboard()
+            .is_none_or(|kb| kb.current_focus().is_some());
+        if !taken && target.is_none() && since.elapsed() <= SURFACE_WAIT {
+            return;
+        }
+        self.desktop_on_demand.focus = None;
+        if let (false, Some((surface, _))) = (taken, target) {
+            self.set_keyboard_focus_with_sync(Some(surface), SERIAL_COUNTER.next_serial());
+        }
+        self.request_desktop_surface(Some(output), false);
+    }
+
+    fn request_desktop_surface(&self, output: Option<String>, needed: bool) {
+        self.ipc_broadcaster
+            .broadcast(&IpcMessage::DesktopSurfaceNeeded { output, needed });
+    }
+
+    /// Pulsación en un punto sin ninguna superficie debajo. Si es el escritorio sin su ventana,
+    /// la retiene, pide la ventana y devuelve `true`: no hay que procesarla más.
+    pub fn hold_desktop_press(
+        &mut self,
+        point: Point<f64, Logical>,
+        button: u32,
+        time: u32,
+    ) -> bool {
+        if self.is_session_locked() || self.greeter_mode {
+            return false;
+        }
+        let Some(output) = self.output_at(point) else {
+            return false;
+        };
+        if self.mapped_desktop_surface(&output).is_some() {
+            return false;
+        }
+        let output = output.name();
+        tracing::debug!("🖥️ [Desktop] Pulsación retenida; pidiendo la ventana de {output}");
+        self.request_desktop_surface(Some(output.clone()), true);
+        self.notify_active_app(None);
+        self.desktop_on_demand.held = Some(HeldPress {
+            output,
+            since: Instant::now(),
+            events: vec![HeldButton {
+                button,
+                pressed: true,
+                time,
+                location: point,
+            }],
+        });
+        true
+    }
+
+    /// Con una pulsación retenida, los botones que lleguen después esperan su turno.
+    pub fn hold_desktop_button(
+        &mut self,
+        point: Point<f64, Logical>,
+        button: u32,
+        pressed: bool,
+        time: u32,
+    ) -> bool {
+        let Some(held) = self.desktop_on_demand.held.as_mut() else {
+            return false;
+        };
+        if held.since.elapsed() > SURFACE_WAIT {
+            self.drop_held_desktop_press();
+            return false;
+        }
+        held.events.push(HeldButton {
+            button,
+            pressed,
+            time,
+            location: point,
+        });
+        true
+    }
+
+    fn drop_held_desktop_press(&mut self) {
+        if let Some(held) = self.desktop_on_demand.held.take() {
+            tracing::warn!(
+                "🖥️ [Desktop] La ventana de {} no apareció; pulsación descartada",
+                held.output
+            );
+            self.request_desktop_surface(Some(held.output), false);
+        }
+    }
+
+    /// Empieza o termina un arrastre. Smithay lo avisa con el puntero bloqueado: aquí no se toca.
+    pub fn desktop_drag_changed(&mut self, active: bool) {
+        self.desktop_on_demand.retarget_drag = active;
+        self.request_desktop_surface(None, active);
+    }
+
+    /// Entrega lo pendiente si la ventana ya está. Se llama en cada vuelta del bucle.
+    pub fn tick_desktop_on_demand(&mut self) {
+        if self.desktop_on_demand.retarget_drag {
+            self.retarget_drag_over_desktop();
+        }
+        self.tick_desktop_focus();
+        let Some(held) = self.desktop_on_demand.held.as_ref() else {
+            return;
+        };
+        let target = self
+            .space
+            .outputs()
+            .find(|o| o.name() == held.output)
+            .cloned()
+            .and_then(|o| self.mapped_desktop_surface(&o));
+        let expired = held.since.elapsed() > SURFACE_WAIT;
+        if self.is_session_locked() || (target.is_none() && expired) {
+            self.drop_held_desktop_press();
+            return;
+        }
+        let (Some((surface, loc)), Some(pointer)) = (target, self.seat.get_pointer()) else {
+            return;
+        };
+        let Some(held) = self.desktop_on_demand.held.take() else {
+            return;
+        };
+        tracing::debug!(
+            "🖥️ [Desktop] Ventana de {} lista en {:?}; entregando {} eventos",
+            held.output,
+            held.since.elapsed(),
+            held.events.len()
+        );
+
+        let resume_at = pointer.current_location();
+        let mut last_time = 0;
+        for ev in &held.events {
+            last_time = ev.time;
+            pointer.motion(
+                self,
+                Some((surface.clone(), loc)),
+                &MotionEvent {
+                    location: ev.location,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time: ev.time,
+                },
+            );
+            pointer.frame(self);
+            if ev.pressed {
+                self.set_keyboard_focus_with_sync(
+                    Some(surface.clone()),
+                    SERIAL_COUNTER.next_serial(),
+                );
+            }
+            let serial = SERIAL_COUNTER.next_serial();
+            pointer.button(
+                self,
+                &ButtonEvent {
+                    button: ev.button,
+                    state: if ev.pressed {
+                        ButtonState::Pressed
+                    } else {
+                        ButtonState::Released
+                    },
+                    serial,
+                    time: ev.time,
+                },
+            );
+            if ev.pressed {
+                self.rearm_popup_pointer_grab(serial);
+            }
+            pointer.frame(self);
+        }
+        // El cursor siguió moviéndose mientras tanto: el ratón parte siempre de esta posición.
+        let (under, ..) = crate::backend::drm::resolve_target_under(self, resume_at);
+        pointer.motion(
+            self,
+            under,
+            &MotionEvent {
+                location: resume_at,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: last_time,
+            },
+        );
+        pointer.frame(self);
+        self.request_desktop_surface(Some(held.output), false);
+    }
+
+    /// Con el puntero quieto no llega ningún movimiento que avise a la ventana recién aparecida
+    /// de que tiene el arrastre encima, y soltar no haría nada.
+    fn retarget_drag_over_desktop(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let location = pointer.current_location();
+        let Some(output) = self.output_at(location) else {
+            return;
+        };
+        if self.mapped_desktop_surface(&output).is_none() {
+            return;
+        }
+        self.desktop_on_demand.retarget_drag = false;
+        let (under, ..) = crate::backend::drm::resolve_target_under(self, location);
+        pointer.motion(
+            self,
+            under,
+            &MotionEvent {
+                location,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: monotonic_msec(),
+            },
+        );
+        pointer.frame(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Prueba completa con el shell real y sin pantalla. Necesita un entorno aislado (`HOME`,
+    //! `XDG_RUNTIME_DIR`) y los binarios, así que no corre por defecto:
+    //!
+    //! ```sh
+    //! MALUS_DE_BIN_DIR=$PWD/target/debug HOME=<vacío> XDG_RUNTIME_DIR=<0700> \
+    //!   cargo test -p malus-de-compositor desktop_on_demand -- --ignored --nocapture
+    //! ```
+    //! Con `MALUS_TEST_DRAG_SOURCE` (cliente que arrastra un archivo) prueba también a soltarlo.
+
+    use super::*;
+    use smithay::output::{Mode, PhysicalProperties, Scale, Subpixel};
+    use smithay::reexports::wayland_server::{Display, ListeningSocket};
+    use smithay::utils::{Rectangle, Transform};
+    use std::path::Path;
+    use std::process::{Child, Command};
+
+    const LEFT: u32 = 0x110;
+    const RIGHT: u32 = 0x111;
+
+    struct Killed(Child);
+    impl Drop for Killed {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    struct Rig {
+        display: Display<MalusState>,
+        socket: ListeningSocket,
+        state: MalusState,
+        started: Instant,
+    }
+
+    impl Rig {
+        fn new(outputs: &[(&str, i32)]) -> Self {
+            let display: Display<MalusState> = Display::new().unwrap();
+            let mut state = MalusState::new(&display);
+            // En las pruebas no arranca solo; aquí el directorio de ejecución es temporal.
+            state.ipc_broadcaster.start_server().unwrap();
+            state.seat.add_keyboard(Default::default(), 200, 200).unwrap();
+            state.seat.add_pointer();
+            for (name, x) in outputs {
+                let output = Output::new(
+                    name.to_string(),
+                    PhysicalProperties {
+                        size: (600, 340).into(),
+                        subpixel: Subpixel::Unknown,
+                        make: "Malus".into(),
+                        model: name.to_string(),
+                    },
+                );
+                let mode = Mode {
+                    size: (3840, 2160).into(),
+                    refresh: 60_000,
+                };
+                output.change_current_state(
+                    Some(mode),
+                    Some(Transform::Normal),
+                    Some(Scale::Fractional(1.75)),
+                    Some((*x, 0).into()),
+                );
+                output.set_preferred(mode);
+                output.create_global::<MalusState>(&display.handle());
+                state.space.map_output(&output, (*x, 0));
+            }
+            let socket = ListeningSocket::bind_auto("wayland", 1..33).unwrap();
+            state.socket_name = socket.socket_name().unwrap().to_string_lossy().into();
+            Self {
+                display,
+                socket,
+                state,
+                started: Instant::now(),
+            }
+        }
+
+        fn spawn(&self, program: &Path) -> Killed {
+            Killed(
+                Command::new(program)
+                    .env("WAYLAND_DISPLAY", &self.state.socket_name)
+                    .env_remove("DISPLAY")
+                    .env("GDK_BACKEND", "wayland")
+                    .env("GSK_RENDERER", "cairo")
+                    .spawn()
+                    .unwrap(),
+            )
+        }
+
+        fn step(&mut self) {
+            while let Ok(Some(stream)) = self.socket.accept() {
+                let data = crate::client_trust::client_state_for_stream(&stream);
+                self.display
+                    .handle()
+                    .insert_client(stream, std::sync::Arc::new(data))
+                    .unwrap();
+            }
+            self.display.dispatch_clients(&mut self.state).unwrap();
+            self.state.process_ipc_messages();
+            self.state.space.refresh();
+            self.state.popups.cleanup();
+            self.state.active_popups.retain(|p| p.alive());
+            for o in self.state.space.outputs() {
+                layer_map_for_output(o).cleanup();
+            }
+            let now = self.started.elapsed().as_millis() as u32;
+            let mut roots: Vec<WlSurface> = self
+                .state
+                .space
+                .elements()
+                .filter_map(|w| w.toplevel().map(|t| t.wl_surface().clone()))
+                .collect();
+            for o in self.state.space.outputs() {
+                roots.extend(layer_map_for_output(o).layers().map(|l| l.wl_surface().clone()));
+            }
+            roots.extend(self.state.active_popups.iter().map(|p| p.wl_surface().clone()));
+            for r in roots {
+                crate::backend::winit::send_frames_surface_tree(&r, now);
+            }
+            self.display.flush_clients().unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        fn run(&mut self, d: Duration) {
+            let t = Instant::now();
+            while t.elapsed() < d {
+                self.step();
+            }
+        }
+
+        /// Tiempo que tarda en cumplirse `cond`; falla pasado `max`.
+        fn until(&mut self, what: &str, max: u64, cond: impl Fn(&MalusState) -> bool) -> Duration {
+            let t = Instant::now();
+            while !cond(&self.state) {
+                assert!(t.elapsed() < Duration::from_secs(max), "no ocurrió: {what}");
+                self.step();
+            }
+            println!("  {what}: {} ms", t.elapsed().as_millis());
+            t.elapsed()
+        }
+
+        fn move_to(&mut self, p: (f64, f64)) {
+            let p = Point::from(p);
+            self.state.last_pointer_location = Some(p);
+            let (under, ..) = crate::backend::drm::resolve_target_under(&self.state, p);
+            let pointer = self.state.seat.get_pointer().unwrap();
+            pointer.motion(
+                &mut self.state,
+                under,
+                &MotionEvent {
+                    location: p,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time: monotonic_msec(),
+                },
+            );
+            pointer.frame(&mut self.state);
+        }
+
+        /// Lo que hacen los backends con un botón. Devuelve si quedó retenido.
+        fn button(&mut self, button: u32, pressed: bool) -> bool {
+            let pointer = self.state.seat.get_pointer().unwrap();
+            let p = pointer.current_location();
+            let time = monotonic_msec();
+            if self.state.hold_desktop_button(p, button, pressed, time) {
+                return true;
+            }
+            let (under, layer, win, _) = crate::backend::drm::resolve_target_under(&self.state, p);
+            if pressed && under.is_none() && layer.is_none() && win.is_none() {
+                return self.state.hold_desktop_press(p, button, time);
+            }
+            if pressed {
+                if let Some((s, ..)) = layer {
+                    self.state
+                        .set_keyboard_focus_with_sync(Some(s), SERIAL_COUNTER.next_serial());
+                }
+            }
+            pointer.button(
+                &mut self.state,
+                &ButtonEvent {
+                    button,
+                    state: if pressed { ButtonState::Pressed } else { ButtonState::Released },
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            pointer.frame(&mut self.state);
+            false
+        }
+
+        fn unfocus(&mut self) {
+            let serial = SERIAL_COUNTER.next_serial();
+            self.state.prepare_pointer_press_grabs(false, serial, monotonic_msec());
+            self.state.set_keyboard_focus_with_sync(None, serial);
+        }
+    }
+
+    fn shown(state: &MalusState, output: &str) -> bool {
+        state
+            .space
+            .outputs()
+            .find(|o| o.name() == output)
+            .is_some_and(|o| state.mapped_desktop_surface(o).is_some())
+    }
+
+    fn desktop_focused(state: &MalusState, output: &str) -> bool {
+        let focus = state.seat.get_keyboard().and_then(|k| k.current_focus());
+        focus.is_some_and(|s| {
+            state.desktop_focus_of(&s).is_some_and(|d| d.output == output) && shown(state, output)
+        })
+    }
+
+    fn popup_rect(state: &MalusState) -> Option<Rectangle<i32, Logical>> {
+        let popup = state.active_popups.iter().find(|p| {
+            with_renderer_surface_state(p.wl_surface(), |s| s.buffer().is_some()).unwrap_or(false)
+        })?;
+        Some(popup.with_pending_state(|s| s.geometry))
+    }
+
+    /// MB de búferes Wayland y memoria anónima del proceso.
+    fn memory(pid: u32) -> (f64, f64) {
+        let smaps = std::fs::read_to_string(format!("/proc/{pid}/smaps")).unwrap();
+        let (mut buffers, mut anon, mut is_buffer) = (0.0, 0.0, false);
+        for line in smaps.lines() {
+            let kb = || line.split_whitespace().nth(1).unwrap().parse::<f64>().unwrap() / 1024.0;
+            if line.starts_with("Rss:") && is_buffer {
+                buffers += kb();
+            } else if line.starts_with("Anonymous:") {
+                anon += kb();
+            } else if line.split_whitespace().next().is_some_and(|w| w.contains('-')) {
+                is_buffer = line.contains("gdk-wayland");
+            }
+        }
+        (buffers, anon)
+    }
+
+    #[test]
+    #[ignore = "necesita un entorno aislado y el binario del shell"]
+    fn empty_desktop_has_no_window_until_needed() {
+        let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+        let desktop = home.join("Escritorio");
+        assert_eq!(
+            std::fs::read_dir(&desktop).expect("falta ~/Escritorio").count(),
+            0,
+            "HOME no es el de pruebas"
+        );
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0), ("HDMI-A-1", 2194)]);
+        let shell = rig.spawn(&bin.join("malus-de-shell"));
+        let pid = shell.0.id();
+        let report = |what: &str| {
+            let (buffers, anon) = memory(pid);
+            println!("[{what}] búferes {buffers:.1} MB, anónima {anon:.1} MB");
+            buffers
+        };
+
+        println!("1. Arranque con el escritorio vacío");
+        rig.until("barra visible", 30, |s| !s.topbar_layer_surfaces.is_empty());
+        rig.run(Duration::from_secs(5));
+        assert!(!shown(&rig.state, "DP-1") && !shown(&rig.state, "HDMI-A-1"));
+        let empty = report("vacío");
+
+        for round in 1..=2 {
+            println!("2.{round} Clic derecho sobre el escritorio vacío");
+            rig.move_to((700.0, 600.0));
+            assert!(rig.button(RIGHT, true), "la pulsación no se retuvo");
+            rig.button(RIGHT, false);
+            rig.until("ventana", 2, |s| shown(s, "DP-1"));
+            rig.until("menú", 2, |s| popup_rect(s).is_some());
+            let rect = popup_rect(&rig.state).unwrap();
+            println!("  menú en {rect:?}");
+            assert!((rect.loc.x..rect.loc.x + rect.size.w).contains(&700));
+            assert!((rect.loc.y - 600).abs() < 20, "el menú sale donde se pulsó");
+            assert!(!shown(&rig.state, "HDMI-A-1"), "solo la pantalla pulsada");
+            rig.run(Duration::from_secs(if round == 1 { 7 } else { 1 }));
+            assert!(popup_rect(&rig.state).is_some(), "el menú abierto la mantiene");
+            report("menú abierto");
+            rig.unfocus();
+            rig.until("se oculta", 9, |s| !shown(s, "DP-1"));
+            rig.run(Duration::from_millis(300));
+            assert!(report("oculta de nuevo") < empty + 8.0, "búferes sin liberar");
+        }
+
+        println!("3. Aparece y desaparece un archivo");
+        std::fs::write(desktop.join("nota.txt"), "hola").unwrap();
+        rig.until("ventana", 3, |s| shown(s, "DP-1"));
+        rig.run(Duration::from_secs(7));
+        assert!(shown(&rig.state, "DP-1") && !shown(&rig.state, "HDMI-A-1"));
+        report("con un icono");
+        std::fs::remove_file(desktop.join("nota.txt")).unwrap();
+        rig.until("se oculta", 9, |s| !shown(s, "DP-1"));
+
+        if let Some(source) = std::env::var_os("MALUS_TEST_DRAG_SOURCE") {
+            println!("4. Soltar un archivo en la segunda pantalla");
+            let _source = rig.spawn(Path::new(&source));
+            rig.until("ventana de origen", 5, |s| s.space.elements().next().is_some());
+            rig.run(Duration::from_millis(500));
+            let win = rig.state.space.elements().next().unwrap().clone();
+            let loc = rig.state.space.element_location(&win).unwrap();
+            let from = (loc.x as f64 + 60.0, loc.y as f64 + 100.0);
+            rig.move_to(from);
+            assert!(!rig.button(LEFT, true));
+            for i in 1..=10 {
+                rig.move_to((from.0 + i as f64 * 6.0, from.1));
+                rig.run(Duration::from_millis(16));
+            }
+            rig.until("ventanas para el arrastre", 2, |s| {
+                shown(s, "DP-1") && shown(s, "HDMI-A-1")
+            });
+            for i in 1..=5 {
+                rig.move_to((3000.0 + i as f64, 500.0));
+                rig.run(Duration::from_millis(16));
+            }
+            rig.button(LEFT, false);
+            let dropped = desktop.join("arrastrado.txt");
+            rig.until("archivo en el escritorio", 5, |_| dropped.exists());
+            rig.run(Duration::from_secs(7));
+            println!(
+                "  ventanas: DP-1={} HDMI-A-1={}",
+                shown(&rig.state, "DP-1"),
+                shown(&rig.state, "HDMI-A-1")
+            );
+            assert!(shown(&rig.state, "DP-1") || shown(&rig.state, "HDMI-A-1"));
+            std::fs::remove_file(dropped).unwrap();
+            drop(_source);
+            rig.until("se ocultan", 12, |s| {
+                !shown(s, "DP-1") && !shown(s, "HDMI-A-1") && s.space.elements().next().is_none()
+            });
+
+            println!("5. El foco vuelve al escritorio al cerrar la ventana abierta desde él");
+            rig.move_to((1800.0, 1000.0));
+            assert!(rig.button(LEFT, true));
+            rig.button(LEFT, false);
+            rig.until("foco en el escritorio", 2, |s| desktop_focused(s, "DP-1"));
+            rig.run(Duration::from_secs(7));
+            assert!(shown(&rig.state, "DP-1"), "con el foco se mantiene");
+            let other = rig.spawn(Path::new(&source));
+            rig.until("otra ventana", 5, |s| s.space.elements().next().is_some());
+            rig.run(Duration::from_millis(500));
+            let win = rig.state.space.elements().next().unwrap().clone();
+            let loc = rig.state.space.element_location(&win).unwrap();
+            rig.move_to((loc.x as f64 + 60.0, loc.y as f64 + 100.0));
+            assert!(!rig.button(LEFT, true));
+            rig.until("se oculta", 9, |s| !shown(s, "DP-1"));
+            let pointer = rig.state.seat.get_pointer().unwrap();
+            assert!(pointer.is_grabbed(), "ocultarse cortó un gesto de otra ventana");
+            rig.button(LEFT, false);
+            drop(other);
+            rig.until("foco de vuelta", 3, |s| desktop_focused(s, "DP-1"));
+            rig.run(Duration::from_secs(7));
+            assert!(desktop_focused(&rig.state, "DP-1"));
+        }
+    }
+}

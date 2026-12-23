@@ -98,6 +98,10 @@ impl CompositorWallpaper {
                         });
                         flag.store(true, Ordering::Release);
                     }
+                    // Decodificar deja decenas de MB libres en el montón: devolverlos al sistema
+                    // cuando el fotograma siguiente ya haya subido la textura.
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    malus_de_common::memory::release_free_heap();
                 })
                 .ok();
         }

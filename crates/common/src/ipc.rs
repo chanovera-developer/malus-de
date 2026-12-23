@@ -451,6 +451,15 @@ pub enum IpcMessage {
     SetNotificationBannerGlass {
         banners: Vec<NotificationBannerGlass>,
     },
+    /// Compositor → shell: la ventana del escritorio (`malus-desktop-icons`) de `output` (todas si
+    /// es `None`) hace falta, o deja de hacer falta. El shell no la mantiene con el escritorio
+    /// vacío; se pide al pulsar sobre él o al empezar un arrastre. También se envía a cada
+    /// cliente al conectar, con `needed: false`: indica que este compositor sabe pedirla.
+    DesktopSurfaceNeeded {
+        #[serde(default)]
+        output: Option<String>,
+        needed: bool,
+    },
     /// Notificación de cambio de idioma activo del entorno (`"system"`, `"es"`, `"en"`)
     LanguageChanged { language: String },
     /// Animación de zoom de apertura/cierre de Quick Look (estilo macOS) dibujada por el compositor.
@@ -847,6 +856,13 @@ impl IpcBroadcaster {
                     };
 
                     let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(20)));
+                    // Este compositor pide la ventana del escritorio cuando la necesita
+                    if let Ok(json) = serde_json::to_string(&IpcMessage::DesktopSurfaceNeeded {
+                        output: None,
+                        needed: false,
+                    }) {
+                        let _ = stream.write_all(format!("{json}\n").as_bytes());
+                    }
                     // Enviar los últimos estados conocidos al nuevo cliente conectado
                     if let Some(ref act) = *last_active.lock().unwrap() {
                         let _ = stream.write_all(act.as_bytes());

@@ -4,6 +4,33 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Ventana del escritorio a demanda y memoria devuelta al sistema
+
+Con el escritorio vacío, el shell mantenía una ventana transparente a pantalla completa: a 4K, dos búferes de unos 32 MB por pantalla. Ahora esa ventana solo existe mientras hace falta, y cada pantalla va por separado.
+
+### Cambios Clave
+- **Shell ([`on_demand.rs`](../crates/wallpaper/src/on_demand.rs)):** la ventana aparece si hay iconos o la pide el compositor. Se retira tras 5 s sin iconos, petición, foco de teclado ni menú abierto. La rejilla, los menús y la vigilancia de la carpeta siguen vivos con la ventana oculta.
+- **Compositor ([`desktop_on_demand.rs`](../crates/compositor/src/desktop_on_demand.rs)):** retiene la pulsación sobre el escritorio vacío, pide la ventana con `DesktopSurfaceNeeded` y entrega el clic cuando está en pantalla. También la pide al empezar un arrastre.
+- **Foco y gestos ([`state.rs`](../crates/compositor/src/state.rs)):** al cerrar una ventana abierta desde el escritorio, el foco vuelve a él aunque estuviera oculto. Ocultarlo no corta un gesto en curso en otra ventana.
+- **Compatibilidad:** si el compositor no anuncia que sabe pedir la ventana, el shell la deja siempre visible, como antes.
+- **Memoria libre ([`memory.rs`](../crates/common/src/memory.rs)):** `malloc_trim` tras arrancar el shell, al ocultar el escritorio y, en el compositor, tras decodificar el fondo.
+
+### Mediciones (shell de depuración, escritorio vacío, pantalla 4K)
+
+| | Antes | Ahora |
+|---|---|---|
+| Búferes de ventana | 65,5 MB | 1,4 MB |
+| Memoria anónima | 30,6 MB | 24,9 MB |
+
+Con algún icono en el escritorio la ventana se queda, y solo se ahorra la segunda fila. El ahorro en el compositor no se ha medido.
+
+### Verificación
+- Prueba completa con el shell real y dos pantallas 4K simuladas (`empty_desktop_has_no_window_until_needed`, `#[ignore]`: necesita un entorno aislado). Cubre arranque, clic derecho dos veces, archivo que aparece y desaparece, soltar un archivo en la segunda pantalla y retorno del foco. La ventana tarda unos 35 ms en aparecer y el menú, unos 70 ms más.
+- `malus-de-common` 159/159 y `malus-de-compositor` 212/212.
+- Pendiente: probarlo en la sesión real (DRM), incluido Ctrl+V sobre el escritorio.
+
+---
+
 ## [2026-12-23] — Shell unificado: la hoja del escritorio ya no pisa a la barra, el Dock ni el Centro de Control
 
 Al pasar el escritorio a `malus-de-shell` ([ADR 0026](decisiones/0026-arquitectura-ligera-shell-unificado.md)), su hoja CSS empezó a aplicarse a todo el proceso, y con la prioridad más alta (`USER + 100`). Traía reglas genéricas y redefinía `window_bg_color` y `window_fg_color`.

@@ -470,6 +470,14 @@ pub fn run_winit() -> Result<()> {
                     let is_pressed = event.state() == ButtonState::Pressed;
                     let point = pointer.current_location();
                     state.last_pointer_location = Some(point);
+                    if state.hold_desktop_button(
+                        point,
+                        event.button_code(),
+                        is_pressed,
+                        event.time_msec(),
+                    ) {
+                        return;
+                    }
                     if state.handle_expose_pointer_button(point, event.button_code(), is_pressed) {
                         return;
                     }
@@ -911,6 +919,14 @@ pub fn run_winit() -> Result<()> {
                                     );
                                 pointer.set_grab(&mut state, grab, btn_serial, smithay::input::pointer::Focus::Clear);
                             }
+                        } else if !clicked_on_popup
+                            && state.hold_desktop_press(
+                                point,
+                                event.button_code(),
+                                event.time_msec(),
+                            )
+                        {
+                            return;
                         } else {
                             info!("🖱️ Clic en espacio libre del escritorio: button={:#x}, pos={:?}", event.button_code(), point);
                             state.notify_active_app(None);

@@ -119,6 +119,11 @@ fn main() {
         malus_de_notifications::attach(app);
 
         spawn_language_restart_watcher();
+
+        // Construir los paneles deja varios MB libres en el montón: devolverlos al sistema.
+        glib::timeout_add_local_once(Duration::from_secs(10), || {
+            malus_de_common::memory::release_free_heap();
+        });
     });
 
     let argv0 = std::env::args()
