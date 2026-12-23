@@ -243,6 +243,21 @@ pub(super) fn draw_glass_backdrop(
     });
 }
 
+/// El cristal de la interfaz de captura; lo demás va encima, con [`CaptureFrame::draw`].
+///
+/// [`CaptureFrame::draw`]: crate::screenshot_ui::CaptureFrame::draw
+pub(super) fn draw_capture_glass(
+    frame: &mut smithay::backend::renderer::gles::GlesFrame<'_, '_>,
+    blur: &mut crate::blur::GaussianBlur,
+    projection: &[f32; 9],
+    screen: Size<i32, Physical>,
+    ui: &crate::screenshot_ui::CaptureFrame,
+) {
+    let size = (ui.rect.size.w, ui.rect.size.h);
+    let mask = (ui.mask.as_deref(), size);
+    draw_glass_backdrop(frame, blur, projection, screen, ui.rect, mask, 1.0, &ui.glass);
+}
+
 /// Margen (px lógicos) que ocupa alrededor la sombra de «Editar controles».
 pub(super) const EDITOR_SHADOW_PAD: f64 = 56.0;
 

@@ -4,6 +4,32 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Captura y Canopy sin tirones
+
+Fase 3 del [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md). La barra de captura repintaba la pantalla entera por CPU con cada movimiento del ratón, y Canopy decodificaba los iconos dentro del fotograma.
+
+### Cambios Clave
+- **[`screenshot_ui.rs`](../crates/compositor/src/screenshot_ui.rs):** Cairo pinta solo las piezas y el marco de la selección, y únicamente lo que cambia. El oscurecido son rectángulos lisos de la GPU. Vale también con «Reducir transparencia».
+- **Memoria de la captura:** se libera al cerrarla. Antes quedaba retenida una imagen del tamaño de la pantalla (33 MB en 4K).
+- **[`canopy_loader.rs`](../crates/compositor/src/canopy_loader.rs):** un hilo lee los iconos, la configuración y el portapapeles. Mientras llega un icono se ve un hueco, u otro tamaño del mismo si ya está cargado.
+- **«Puff» del Dock:** el icono que se desvanece se lee una vez y se encoge. Antes se decodificaba de nuevo en cada tamaño.
+
+### Mediciones (Ryzen 5 5600G, release, 4K a escala 1,75, peor fotograma)
+
+| | Antes | Ahora |
+|---|---|---|
+| Captura: mover la selección | 24,4 ms | 1,4 ms |
+| Captura: abrirla por primera vez | 65,7 ms | 23,5 ms |
+| Canopy: ver las apps por primera vez | 70,1 ms | 9,7 ms |
+| Canopy: escribir una búsqueda | 33,8 ms | 7,8 ms |
+
+### Verificación
+- Juntar las piezas da lo mismo, byte a byte, que pintar la pantalla entera, en 39 casos (prueba permanente). También se compararon 120 imágenes completas con las de la versión anterior; el detalle está en el ADR.
+- `malus-de-compositor` 225/225.
+- Pendiente: la sesión real y el N5100.
+
+---
+
 ## [2026-12-23] — Cursor por hardware
 
 Fase 2 del [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md). Mover el ratón redibujaba la pantalla entera; ahora el puntero va en el plano de cursor de la gráfica y moverlo no dibuja nada.

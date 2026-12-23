@@ -8,7 +8,9 @@ use smithay::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 Kind,
             },
-            gles::GlesRenderer,
+            gles::{GlesFrame, GlesRenderer},
+            utils::draw_render_elements,
+            Color32F,
         },
     },
     input::keyboard::{keysyms, Keysym, ModifiersState},
@@ -31,6 +33,55 @@ const OPTIONS_MENU_RADIUS: f64 = 12.0;
 const TOOLBAR_GRIP_WIDTH: f64 = 20.0;
 const MIN_SELECTION_SIZE: f64 = 10.0;
 const MIN_RESIZE_HANDLE_SIZE: f64 = 24.0;
+const WINDOW_HIGHLIGHT_RADIUS: f64 = 14.0;
+const WINDOW_FILL_ALPHA: f64 = 0.14;
+const BADGE_PAD_X: f64 = 8.0;
+const BADGE_PAD_Y: f64 = 4.0;
+/// Hasta dónde llega [`draw_soft_shadow`] fuera de la pieza.
+const SOFT_SHADOW_EXTENT: f64 = 24.0;
+
+const FNV_OFFSET: u64 = 1469598103934665603;
+
+fn mix(signature: &mut u64, value: u64) {
+    *signature ^= value;
+    *signature = signature.wrapping_mul(1099511628211);
+}
+
+/// Etiqueta con las medidas de la selección, en coordenadas lógicas.
+struct Badge {
+    text: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+/// Píxeles que toca `rect` ampliado `margin` px lógicos por cada lado.
+fn covering_pixels(
+    (x, y, w, h): (f64, f64, f64, f64),
+    margin: f64,
+    scale: f64,
+) -> Rectangle<i32, Physical> {
+    let left = ((x - margin) * scale).floor() as i32 - 1;
+    let top = ((y - margin) * scale).floor() as i32 - 1;
+    let right = ((x + w + margin) * scale).ceil() as i32 + 1;
+    let bottom = ((y + h + margin) * scale).ceil() as i32 + 1;
+    Rectangle::new((left, top).into(), (right - left, bottom - top).into())
+}
+
+/// El color con el redondeo a 8 bits de Cairo, para que no se note dónde acaba lo que pinta cada uno.
+fn flat_color((r, g, b): (f64, f64, f64), alpha: f64) -> Option<Color32F> {
+    let mut surface = ImageSurface::create(Format::ARgb32, 1, 1).ok()?;
+    {
+        let ctx = Context::new(&surface).ok()?;
+        ctx.set_source_rgba(r, g, b, alpha);
+        ctx.paint().ok()?;
+    }
+    surface.flush();
+    let px = surface.data().ok()?;
+    let channel = |i: usize| f32::from(px[i]) / 255.0;
+    Some(Color32F::new(channel(2), channel(1), channel(0), channel(3)))
+}
 
 fn clamp_selection_to_bounds(area: SelectionArea, sw: f64, sh: f64) -> SelectionArea {
     let sw = if sw.is_finite() && sw > 0.0 { sw } else { 1.0 };
@@ -164,12 +215,49 @@ pub struct ScreenshotUiState {
     hovered_item: Option<u8>, // 0: Cerrar, 1..5: Modos, 6: Opciones, 7: Acción, 8: Sin pérdidas, 9: Agarre barra, 10: OCR
     hovered_menu_item: Option<usize>, // 0..10 para el menú emergente
 
-    // Buffers de renderizado del compositor
-    render_buffer: Option<MemoryRenderBuffer>,
-    render_buffer_size: (i32, i32),
+    /// Lo pintado con Cairo en el último fotograma (ver [`Self::prepare_frame`]).
+    tiles: Vec<Tile>,
+    /// Lo que rellena la GPU con un color liso.
+    solids: Vec<(Rectangle<i32, Physical>, Color32F)>,
     mask_buffer: Vec<u8>,
-    last_render_signature: u64,
-    last_render_rect: Rectangle<i32, Physical>,
+}
+
+/// Trozo de la interfaz pintado con Cairo. Los trozos no se solapan.
+struct Tile {
+    rect: Rectangle<i32, Physical>,
+    /// Huella de todo lo que se ve dentro: si no cambia, no se repinta.
+    signature: u64,
+    buffer: MemoryRenderBuffer,
+}
+
+/// La interfaz de captura, lista para dibujarse encima del cristal.
+pub struct CaptureFrame {
+    pub rect: Rectangle<i32, Physical>,
+    /// Silueta para el desenfoque; solo sin los shaders del cristal.
+    pub mask: Option<Vec<u8>>,
+    pub glass: Vec<Glass>,
+    solids: Vec<(Rectangle<i32, Physical>, Color32F)>,
+    tiles: Vec<MemoryRenderBufferRenderElement<GlesRenderer>>,
+}
+
+impl CaptureFrame {
+    pub fn draw(&self, frame: &mut GlesFrame<'_, '_>, damage: &[Rectangle<i32, Physical>]) {
+        for (rect, color) in &self.solids {
+            let _ = frame.draw_solid(*rect, &[Rectangle::from_size(rect.size)], *color);
+        }
+        let _ = draw_render_elements(frame, 1.0, &self.tiles, damage);
+    }
+}
+
+/// Qué parte de la pantalla ocupa el marco de la selección o de la ventana señalada.
+struct FrameArea {
+    /// Con el trazo y los tiradores.
+    outer: Rectangle<i32, Physical>,
+    /// Hueco del centro, de un solo color, si lo hay.
+    inner: Option<Rectangle<i32, Physical>>,
+    /// Color de ese hueco; sin él es transparente.
+    fill: Option<Color32F>,
+    signature: u64,
 }
 
 impl ScreenshotUiState {
@@ -209,11 +297,9 @@ impl ScreenshotUiState {
             drag_start_toolbar: (0.0, 0.0),
             hovered_item: None,
             hovered_menu_item: None,
-            render_buffer: None,
-            render_buffer_size: (0, 0),
+            tiles: Vec::new(),
+            solids: Vec::new(),
             mask_buffer: Vec::new(),
-            last_render_signature: 0,
-            last_render_rect: Rectangle::default(),
         }
     }
 
@@ -343,6 +429,9 @@ impl ScreenshotUiState {
         self.hovered_menu_item = None;
         self.hovered_window_rect = None;
         self.active_handle = HandleType::None;
+        self.tiles = Vec::new();
+        self.solids = Vec::new();
+        self.mask_buffer = Vec::new();
         info!("📸 Barra de captura cerrada");
     }
 
@@ -769,88 +858,193 @@ impl ScreenshotUiState {
         glass
     }
 
-    /// Renderiza la superficie visual nativa y genera la máscara de desenfoque Dual Kawase. Con
-    /// `gpu_glass`, el cuerpo de las piezas lo pone el shader (ver [`Self::glass`]) y no hay máscara.
-    pub fn prepare_frame(
+    /// Pinta lo que haya cambiado. Cairo solo pinta las piezas (barra, «Sin pérdidas» y menú), el marco
+    /// de la selección y su etiqueta; el oscurecido, casi toda la pantalla, son rectángulos lisos que
+    /// rellena la GPU. Pintar y subir la pantalla entera costaba decenas de milisegundos por cada
+    /// movimiento del ratón.
+    ///
+    /// Con `gpu_glass`, el cuerpo de las piezas lo pone el shader (ver [`Self::glass`]). Con
+    /// `needs_mask` se pinta la pantalla entera, junto con la silueta de las piezas.
+    fn prepare_frame(
         &mut self,
         output_geo: Rectangle<i32, Logical>,
         scale: f64,
         is_dark: bool,
         gpu_glass: bool,
-    ) -> Option<(Rectangle<i32, Physical>, Option<&[u8]>, (i32, i32), f32)> {
+        needs_mask: bool,
+    ) -> Option<Rectangle<i32, Physical>> {
         if !self.is_open {
             return None;
         }
 
         let sw = output_geo.size.w as f64;
         let sh = output_geo.size.h as f64;
-        let phys_w = (sw * scale).round() as i32;
-        let phys_h = (sh * scale).round() as i32;
-
-        if phys_w <= 0 || phys_h <= 0 {
+        let screen: Rectangle<i32, Physical> =
+            Rectangle::from_size(((sw * scale).round() as i32, (sh * scale).round() as i32).into());
+        if screen.is_empty() {
             return None;
         }
 
-        let phys_loc = Point::from((0, 0));
-        let glass_scale = malus_de_common::config::current_liquid_glass_scale();
-        let accent_idx = malus_de_common::config::load_accent_color_index() as u64;
+        let measure_surface = ImageSurface::create(Format::ARgb32, 1, 1).ok()?;
+        let measure = Context::new(&measure_surface).ok()?;
+        measure.scale(scale, scale);
 
-        let mut sig = 1469598103934665603u64;
-        let mix = |s: &mut u64, v: u64| {
-            *s ^= v;
-            *s = s.wrapping_mul(1099511628211);
-        };
+        let accent = malus_de_common::config::load_accent_color();
+        let mut under_sig = FNV_OFFSET;
+        mix(&mut under_sig, self.mode as u64);
+        mix(&mut under_sig, current_language() as u64);
+        mix(&mut under_sig, scale.to_bits());
+        for channel in [accent.0, accent.1, accent.2] {
+            mix(&mut under_sig, channel.to_bits());
+        }
+
+        let mut sig = under_sig;
         mix(&mut sig, u64::from(is_dark));
         mix(&mut sig, u64::from(gpu_glass));
-        mix(&mut sig, current_language() as u64);
-        mix(&mut sig, accent_idx);
-        mix(&mut sig, (scale * 1000.0).round() as u64);
-        mix(&mut sig, (glass_scale * 1000.0).round() as u64);
-        mix(&mut sig, phys_w as u64);
-        mix(&mut sig, phys_h as u64);
-        mix(&mut sig, self.hovered_item.unwrap_or(99) as u64);
-        mix(&mut sig, self.mode as u64);
+        mix(&mut sig, malus_de_common::config::current_liquid_glass_scale().to_bits());
+        mix(&mut sig, self.hovered_item.map_or(99, u64::from));
+        mix(&mut sig, u64::from(self.active_handle == HandleType::MoveToolbar));
         mix(&mut sig, u64::from(self.show_options_menu));
-        mix(&mut sig, self.hovered_menu_item.unwrap_or(999) as u64);
+        mix(&mut sig, self.hovered_menu_item.map_or(999, |i| i as u64));
         mix(&mut sig, self.options.save_to as u64);
         mix(&mut sig, u64::from(self.options.timer_seconds));
         mix(&mut sig, u64::from(self.options.remember_selection));
         mix(&mut sig, u64::from(self.options.include_audio));
         mix(&mut sig, u64::from(self.options.lossless));
         mix(&mut sig, u64::from(self.options.transparent_window_bg));
-        let (tb_x, tb_y, _, _) = self.toolbar_rect(sw, sh);
-        mix(&mut sig, (tb_x * 2.0).round() as i64 as u64);
-        mix(&mut sig, (tb_y * 2.0).round() as i64 as u64);
-        mix(&mut sig, (self.selection.x * 2.0).round() as i64 as u64);
-        mix(&mut sig, (self.selection.y * 2.0).round() as i64 as u64);
-        mix(&mut sig, (self.selection.width * 2.0).round() as i64 as u64);
-        mix(&mut sig, (self.selection.height * 2.0).round() as i64 as u64);
-        if let Some(wr) = self.hovered_window_rect {
-            mix(&mut sig, 1);
-            mix(&mut sig, wr.loc.x as i64 as u64);
-            mix(&mut sig, wr.loc.y as i64 as u64);
-            mix(&mut sig, wr.size.w as i64 as u64);
-            mix(&mut sig, wr.size.h as i64 as u64);
+
+        // Sin el cristal de la GPU, Cairo dibuja además la sombra de cada pieza.
+        let margin = if gpu_glass { 1.0 } else { SOFT_SHADOW_EXTENT };
+        let mut pieces = vec![self.toolbar_rect(sw, sh)];
+        if self.mode.is_video() {
+            pieces.push(self.lossless_pill_rect(sw, sh));
+        }
+        if self.show_options_menu {
+            pieces.push(self.options_menu_rect(sw, sh));
+        }
+        for (x, y, w, h) in &pieces {
+            for v in [x, y, w, h] {
+                mix(&mut sig, v.to_bits());
+            }
+        }
+        let pieces: Vec<_> = pieces
+            .into_iter()
+            .filter_map(|rect| covering_pixels(rect, margin, scale).intersection(screen))
+            .collect();
+
+        let area = self.frame_area(sw, sh, scale, accent);
+        let badge = self
+            .badge(&measure, sw, sh)
+            .and_then(|b| covering_pixels((b.x, b.y, b.w, b.h), 1.0, scale).intersection(screen));
+
+        // Repartir la pantalla en trozos de Cairo y rectángulos lisos, sin que nada se solape.
+        let mut rects: Vec<Rectangle<i32, Physical>> = Vec::new();
+        self.solids.clear();
+        if needs_mask {
+            rects.push(screen);
         } else {
-            mix(&mut sig, 0);
+            for piece in &pieces {
+                rects.extend(piece.subtract_rects(rects.iter().copied()));
+            }
+            if let Some(badge) = badge {
+                rects.extend(badge.subtract_rects(rects.iter().copied()));
+            }
+            let mut plain = vec![screen];
+            if let Some(area) = &area {
+                if let Some(outer) = area.outer.intersection(screen) {
+                    let strips = outer.subtract_rects(area.inner);
+                    let strips =
+                        Rectangle::subtract_rects_many(strips, rects.iter().copied());
+                    if let (Some(inner), Some(fill)) = (area.inner, area.fill) {
+                        let inside = inner
+                            .intersection(screen)
+                            .map(|inner| inner.subtract_rects(rects.iter().copied()));
+                        self.solids
+                            .extend(inside.into_iter().flatten().map(|rect| (rect, fill)));
+                    }
+                    rects.extend(strips);
+                    plain = screen.subtract_rects([outer]);
+                }
+            }
+            let scrim = flat_color((0.0, 0.0, 0.0), self.scrim_alpha())?;
+            let plain = Rectangle::subtract_rects_many(plain, rects.iter().copied());
+            self.solids.extend(plain.into_iter().map(|rect| (rect, scrim)));
         }
 
-        let rect = Rectangle::new(phys_loc, (phys_w, phys_h).into());
-        if sig == self.last_render_signature
-            && self.render_buffer.is_some()
-            && self.render_buffer_size == (phys_w, phys_h)
-            && self.last_render_rect == rect
-            && self.mask_buffer.is_empty() == gpu_glass
-        {
-            let mask = (!gpu_glass).then_some(self.mask_buffer.as_slice());
-            return Some((rect, mask, (phys_w, phys_h), 1.0));
+        let mut old = std::mem::take(&mut self.tiles);
+        let wanted: Vec<_> = rects
+            .into_iter()
+            .filter(|rect| !rect.is_empty())
+            .map(|rect| {
+                let over_piece = needs_mask || pieces.iter().any(|piece| piece.overlaps(rect));
+                let mut tile_sig = if over_piece { sig } else { under_sig };
+                // Lo que se ve de la selección en este trozo: nada, solo su hueco, o el trazo o la
+                // etiqueta, que cambian con cada movimiento.
+                let selection = match &area {
+                    None => 0,
+                    Some(area) if badge.is_some_and(|b| b.overlaps(rect)) => area.signature,
+                    Some(area) if !rect.overlaps(area.outer) => 1,
+                    Some(area) if area.inner.is_some_and(|inner| inner.contains_rect(rect)) => 2,
+                    Some(area) => area.signature,
+                };
+                mix(&mut tile_sig, selection);
+                (rect, tile_sig, over_piece)
+            })
+            .collect();
+        let mut kept: Vec<Option<Tile>> = wanted
+            .iter()
+            .map(|(rect, signature, _)| {
+                let i = old.iter().position(|t| t.rect == *rect && t.signature == *signature)?;
+                Some(old.swap_remove(i))
+            })
+            .collect();
+        for (slot, (rect, signature, over_piece)) in kept.iter_mut().zip(&wanted) {
+            if slot.is_some() && !(needs_mask && self.mask_buffer.is_empty()) {
+                continue;
+            }
+            let reuse = slot.take().or_else(|| {
+                let i = old.iter().position(|t| t.rect.size == rect.size)?;
+                Some(old.swap_remove(i))
+            });
+            let buffer = self.paint_tile(
+                *rect,
+                (sw, sh),
+                scale,
+                is_dark,
+                (*over_piece, needs_mask, gpu_glass),
+                reuse.map(|t| t.buffer),
+            )?;
+            *slot = Some(Tile { rect: *rect, signature: *signature, buffer });
         }
+        if !needs_mask {
+            self.mask_buffer = Vec::new();
+        }
+        self.tiles = kept.into_iter().flatten().collect();
+        Some(screen)
+    }
 
-        let mut surface = ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?;
-        let mut mask_surface = if gpu_glass {
-            None
-        } else {
-            Some(ImageSurface::create(Format::ARgb32, phys_w, phys_h).ok()?)
+    /// Pinta con Cairo lo que cae dentro de `rect`, en un búfer de ese tamaño.
+    fn paint_tile(
+        &mut self,
+        rect: Rectangle<i32, Physical>,
+        (sw, sh): (f64, f64),
+        scale: f64,
+        is_dark: bool,
+        (over_piece, needs_mask, gpu_glass): (bool, bool, bool),
+        reuse: Option<MemoryRenderBuffer>,
+    ) -> Option<MemoryRenderBuffer> {
+        let new_surface = || {
+            let surface = ImageSurface::create(Format::ARgb32, rect.size.w, rect.size.h).ok()?;
+            surface.set_device_offset(-rect.loc.x as f64, -rect.loc.y as f64);
+            Some(surface)
+        };
+        let mut surface = new_surface()?;
+        // Con `gpu_glass` no hay máscara y las piezas quedan huecas. Sin él, Cairo pinta el cuerpo y la
+        // máscara puede no hacer falta: se dibuja en un píxel que se tira.
+        let mut mask_surface = match (gpu_glass, needs_mask) {
+            (true, _) => None,
+            (false, true) => Some(new_surface()?),
+            (false, false) => Some(ImageSurface::create(Format::ARgb32, 1, 1).ok()?),
         };
 
         {
@@ -870,101 +1064,194 @@ impl ScreenshotUiState {
             // 1. Fondo oscurecido con recorte nítido para selección o ventana
             self.draw_scrim_and_selection(&ctx, sw, sh);
 
-            // 2. Barra de herramientas flotante squircle (border-radius 22 px)
-            self.draw_toolbar(&ctx, mask_ctx, sw, sh, is_dark);
+            if over_piece {
+                // 2. Barra de herramientas flotante squircle (border-radius 22 px)
+                self.draw_toolbar(&ctx, mask_ctx, sw, sh, is_dark);
 
-            // 2b. Botón auxiliar "Sin pérdidas" en modo de grabación de video
-            if self.mode.is_video() {
-                self.draw_lossless_pill(&ctx, mask_ctx, sw, sh, is_dark);
-            }
+                // 2b. Botón auxiliar "Sin pérdidas" en modo de grabación de video
+                if self.mode.is_video() {
+                    self.draw_lossless_pill(&ctx, mask_ctx, sw, sh, is_dark);
+                }
 
-            // 3. Menú de opciones emergente squircle si está abierto
-            if self.show_options_menu {
-                self.draw_options_menu(&ctx, mask_ctx, sw, sh, is_dark);
+                // 3. Menú de opciones emergente squircle si está abierto
+                if self.show_options_menu {
+                    self.draw_options_menu(&ctx, mask_ctx, sw, sh, is_dark);
+                }
             }
+        }
+
+        if let Some(mask) = mask_surface.as_mut().filter(|_| needs_mask) {
+            mask.flush();
+            self.mask_buffer.clear();
+            self.mask_buffer.extend_from_slice(&mask.data().ok()?);
         }
 
         surface.flush();
-
-        self.mask_buffer.clear();
-        if let Some(mask_surface) = mask_surface.as_mut() {
-            mask_surface.flush();
-            if let Ok(mask_data) = mask_surface.data() {
-                self.mask_buffer.extend_from_slice(&mask_data);
+        let data = surface.data().ok()?;
+        let size = Size::from((rect.size.w, rect.size.h));
+        let mut buffer = reuse.unwrap_or_else(|| {
+            MemoryRenderBuffer::new(
+                Fourcc::Argb8888,
+                size,
+                1,
+                smithay::utils::Transform::Normal,
+                None,
+            )
+        });
+        let _ = buffer.render().draw(|dst| {
+            if dst.len() == data.len() {
+                dst.copy_from_slice(&data);
             }
-        }
-
-        if let Ok(data) = surface.data() {
-            if self.render_buffer.is_none() || self.render_buffer_size != (phys_w, phys_h) {
-                self.render_buffer = Some(MemoryRenderBuffer::new(
-                    Fourcc::Argb8888,
-                    Size::from((phys_w, phys_h)),
-                    1,
-                    smithay::utils::Transform::Normal,
-                    None,
-                ));
-                self.render_buffer_size = (phys_w, phys_h);
-            }
-            if let Some(ref mut buf) = self.render_buffer {
-                let mut rctx = buf.render();
-                let _ = rctx.draw(|dst| {
-                    if dst.len() == data.len() {
-                        dst.copy_from_slice(&data);
-                    }
-                    Ok::<_, ()>(vec![Rectangle::from_size((phys_w, phys_h).into())])
-                });
-            }
-        }
-
-        self.last_render_signature = sig;
-        self.last_render_rect = rect;
-        let mask = (!gpu_glass).then_some(self.mask_buffer.as_slice());
-        Some((rect, mask, (phys_w, phys_h), 1.0))
+            Ok::<_, ()>(vec![Rectangle::from_size(size)])
+        });
+        Some(buffer)
     }
 
-    pub fn create_render_element(
-        &self,
+    /// Prepara la interfaz de captura para dibujarla con [`CaptureFrame::draw`], después del cristal.
+    pub fn render_frame(
+        &mut self,
         renderer: &mut GlesRenderer,
-        loc: Point<f64, Physical>,
-    ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
-        let buffer = self.render_buffer.as_ref()?;
-        MemoryRenderBufferRenderElement::from_buffer(
-            renderer,
-            loc,
-            buffer,
-            Some(1.0),
-            None,
-            None,
-            Kind::Unspecified,
-        )
-        .ok()
+        output_geo: Rectangle<i32, Logical>,
+        scale: f64,
+        is_dark: bool,
+        gpu_glass: bool,
+    ) -> Option<CaptureFrame> {
+        // Sin los shaders, el desenfoque necesita la silueta de las piezas. Con «Reducir
+        // transparencia» no hay desenfoque.
+        let needs_mask = !gpu_glass && !crate::blur::reduce_transparency_active();
+        let rect = self.prepare_frame(output_geo, scale, is_dark, gpu_glass, needs_mask)?;
+        let tiles = self
+            .tiles
+            .iter()
+            .filter_map(|tile| {
+                MemoryRenderBufferRenderElement::from_buffer(
+                    renderer,
+                    tile.rect.loc.to_f64(),
+                    &tile.buffer,
+                    Some(1.0),
+                    None,
+                    None,
+                    Kind::Unspecified,
+                )
+                .ok()
+            })
+            .collect();
+        Some(CaptureFrame {
+            rect,
+            mask: (!self.mask_buffer.is_empty()).then(|| self.mask_buffer.clone()),
+            glass: if gpu_glass {
+                self.glass(output_geo, scale, is_dark)
+            } else {
+                Vec::new()
+            },
+            solids: self.solids.clone(),
+            tiles,
+        })
+    }
+
+    /// Opacidad del oscurecido en cada modo.
+    fn scrim_alpha(&self) -> f64 {
+        match self.mode {
+            ScreenshotUiMode::CaptureFull | ScreenshotUiMode::RecordFull => 0.12,
+            ScreenshotUiMode::CaptureWindow => 0.28,
+            ScreenshotUiMode::CaptureArea
+            | ScreenshotUiMode::RecordArea
+            | ScreenshotUiMode::OcrArea => 0.38,
+        }
+    }
+
+    /// Ventana señalada, recortada a la pantalla, en el modo de capturar una ventana.
+    fn window_highlight(&self, sw: f64, sh: f64) -> Option<(f64, f64, f64, f64)> {
+        let wr = self
+            .hovered_window_rect
+            .filter(|_| self.mode == ScreenshotUiMode::CaptureWindow)?;
+        let min_w = 16.0_f64.min(sw).max(1.0);
+        let min_h = 16.0_f64.min(sh).max(1.0);
+        let rx = (wr.loc.x as f64).clamp(0.0, (sw - min_w).max(0.0));
+        let ry = (wr.loc.y as f64).clamp(0.0, (sh - min_h).max(0.0));
+        let rw = (wr.size.w as f64).clamp(min_w, (sw - rx).max(min_w));
+        let rh = (wr.size.h as f64).clamp(min_h, (sh - ry).max(min_h));
+        Some((rx, ry, rw, rh))
+    }
+
+    fn frame_area(&self, sw: f64, sh: f64, scale: f64, accent: (f64, f64, f64)) -> Option<FrameArea> {
+        // (rectángulo, cuánto sobresale el trazo, cuánto entra)
+        let (rect, out, into, fill) = if self.mode.is_area() {
+            let r = clamp_selection_to_bounds(self.selection, sw, sh);
+            // Los tiradores son círculos de 4,5 px con un trazo de 1,2 px.
+            ((r.x, r.y, r.width, r.height), 5.1, 5.1, None)
+        } else {
+            let rect = self.window_highlight(sw, sh)?;
+            let fill = flat_color(accent, WINDOW_FILL_ALPHA);
+            (rect, 1.25, WINDOW_HIGHLIGHT_RADIUS.max(1.25), fill)
+        };
+        let (x, y, w, h) = rect;
+        let mut signature = FNV_OFFSET;
+        for v in [x, y, w, h] {
+            mix(&mut signature, v.to_bits());
+        }
+        let left = ((x + into) * scale).ceil() as i32 + 1;
+        let top = ((y + into) * scale).ceil() as i32 + 1;
+        let right = ((x + w - into) * scale).floor() as i32 - 1;
+        let bottom = ((y + h - into) * scale).floor() as i32 - 1;
+        let inner = (right > left && bottom > top)
+            .then(|| Rectangle::new((left, top).into(), (right - left, bottom - top).into()));
+        Some(FrameArea {
+            outer: covering_pixels(rect, out, scale),
+            inner,
+            fill,
+            signature,
+        })
+    }
+
+    /// Etiqueta con las medidas de la selección. `ctx` solo se usa para medir el texto.
+    fn badge(&self, ctx: &Context, sw: f64, sh: f64) -> Option<Badge> {
+        if !self.mode.is_area() {
+            return None;
+        }
+        let r = clamp_selection_to_bounds(self.selection, sw, sh);
+        let (rx, ry, rw, rh) = (r.x, r.y, r.width, r.height);
+        let text = if self.mode.is_ocr() {
+            tf(
+                "compositor.screenshot.ocr_dimensions_badge",
+                &[
+                    ("width", &(rw.round() as i32).to_string()),
+                    ("height", &(rh.round() as i32).to_string()),
+                ],
+            )
+        } else {
+            format!("{} × {}", rw.round() as i32, rh.round() as i32)
+        };
+        ctx.set_font_size(11.5);
+        let ext = ctx.text_extents(&text).ok()?;
+        let w = ext.width() + BADGE_PAD_X * 2.0;
+        let h = ext.height() + BADGE_PAD_Y * 2.0;
+
+        let mut y = ry + rh + 8.0;
+        if y + h > sh - 90.0 {
+            y = (ry - h - 8.0).max(10.0);
+        }
+        let max_x = (sw - w - 10.0).max(10.0);
+        let x = (rx + (rw - w) * 0.5).clamp(10.0, max_x);
+        Some(Badge { text, x, y, w, h })
     }
 
     fn draw_scrim_and_selection(&self, ctx: &Context, sw: f64, sh: f64) {
+        // Fondo oscuro translúcido
+        ctx.set_source_rgba(0.0, 0.0, 0.0, self.scrim_alpha());
+        let _ = ctx.paint();
         match self.mode {
-            ScreenshotUiMode::CaptureFull | ScreenshotUiMode::RecordFull => {
-                ctx.set_source_rgba(0.0, 0.0, 0.0, 0.12);
-                let _ = ctx.paint();
-            }
+            ScreenshotUiMode::CaptureFull | ScreenshotUiMode::RecordFull => {}
             ScreenshotUiMode::CaptureWindow => {
-                ctx.set_source_rgba(0.0, 0.0, 0.0, 0.28);
-                let _ = ctx.paint();
-                if let Some(wr) = self.hovered_window_rect {
-                    let min_w = 16.0_f64.min(sw).max(1.0);
-                    let min_h = 16.0_f64.min(sh).max(1.0);
-                    let rx = (wr.loc.x as f64).clamp(0.0, (sw - min_w).max(0.0));
-                    let ry = (wr.loc.y as f64).clamp(0.0, (sh - min_h).max(0.0));
-                    let rw = (wr.size.w as f64).clamp(min_w, (sw - rx).max(min_w));
-                    let rh = (wr.size.h as f64).clamp(min_h, (sh - ry).max(min_h));
-
+                if let Some((rx, ry, rw, rh)) = self.window_highlight(sw, sh) {
                     ctx.set_operator(Operator::Clear);
-                    path_squircle_rect(ctx, rx, ry, rw, rh, 14.0);
+                    path_squircle_rect(ctx, rx, ry, rw, rh, WINDOW_HIGHLIGHT_RADIUS);
                     let _ = ctx.fill();
 
                     ctx.set_operator(Operator::Over);
                     let (ar, ag, ab) = malus_de_common::config::load_accent_color();
-                    path_squircle_rect(ctx, rx, ry, rw, rh, 14.0);
-                    ctx.set_source_rgba(ar, ag, ab, 0.14);
+                    path_squircle_rect(ctx, rx, ry, rw, rh, WINDOW_HIGHLIGHT_RADIUS);
+                    ctx.set_source_rgba(ar, ag, ab, WINDOW_FILL_ALPHA);
                     let _ = ctx.fill_preserve();
                     ctx.set_source_rgba(ar, ag, ab, 0.90);
                     ctx.set_line_width(2.5);
@@ -974,10 +1261,6 @@ impl ScreenshotUiState {
             ScreenshotUiMode::CaptureArea
             | ScreenshotUiMode::RecordArea
             | ScreenshotUiMode::OcrArea => {
-                // Fondo oscuro translúcido
-                ctx.set_source_rgba(0.0, 0.0, 0.0, 0.38);
-                let _ = ctx.paint();
-
                 let r = clamp_selection_to_bounds(self.selection, sw, sh);
                 let (rx, ry, rw, rh) = (r.x, r.y, r.width, r.height);
 
@@ -1026,38 +1309,14 @@ impl ScreenshotUiState {
                 }
 
                 // Etiqueta de dimensiones en píldora squircle
-                let badge_text = if self.mode.is_ocr() {
-                    tf(
-                        "compositor.screenshot.ocr_dimensions_badge",
-                        &[
-                            ("width", &(rw.round() as i32).to_string()),
-                            ("height", &(rh.round() as i32).to_string()),
-                        ],
-                    )
-                } else {
-                    format!("{} × {}", rw.round() as i32, rh.round() as i32)
-                };
-                ctx.set_font_size(11.5);
-                if let Ok(ext) = ctx.text_extents(&badge_text) {
-                    let pad_x = 8.0;
-                    let pad_y = 4.0;
-                    let bw = ext.width() + pad_x * 2.0;
-                    let bh = ext.height() + pad_y * 2.0;
-
-                    let mut by = ry + rh + 8.0;
-                    if by + bh > sh - 90.0 {
-                        by = (ry - bh - 8.0).max(10.0);
-                    }
-                    let max_bx = (sw - bw - 10.0).max(10.0);
-                    let bx = (rx + (rw - bw) * 0.5).clamp(10.0, max_bx);
-
-                    path_squircle_rect(ctx, bx, by, bw, bh, 6.0);
+                if let Some(badge) = self.badge(ctx, sw, sh) {
+                    path_squircle_rect(ctx, badge.x, badge.y, badge.w, badge.h, 6.0);
                     ctx.set_source_rgba(0.10, 0.10, 0.12, 0.88);
                     let _ = ctx.fill();
 
                     ctx.set_source_rgba(1.0, 1.0, 1.0, 0.96);
-                    ctx.move_to(bx + pad_x, by + bh - pad_y);
-                    let _ = ctx.show_text(&badge_text);
+                    ctx.move_to(badge.x + BADGE_PAD_X, badge.y + badge.h - BADGE_PAD_Y);
+                    let _ = ctx.show_text(&badge.text);
                 }
             }
         }
@@ -2031,7 +2290,7 @@ mod tests {
             ButtonState::Released,
         );
         assert_eq!(rel, ScreenshotPointerResult::Consumed);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
     }
 
     #[test]
@@ -2050,8 +2309,8 @@ mod tests {
         ui.open_with_mode(output_geo, "DP-1".to_string(), ScreenshotUiMode::OcrArea);
         assert!(ui.mode.is_ocr());
         assert!(ui.mode.is_area());
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
-        assert!(ui.prepare_frame(output_geo, 1.0, false, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, false, false, true).is_some());
     }
 
     #[test]
@@ -2067,7 +2326,7 @@ mod tests {
             ButtonState::Pressed,
         );
         assert_eq!(result, ScreenshotPointerResult::Ignored);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
     }
 
     #[test]
@@ -2084,11 +2343,11 @@ mod tests {
             ButtonState::Pressed,
         );
         assert_eq!(result, ScreenshotPointerResult::Consumed);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
 
         // Arrastre que sobresale hacia otro monitor a la derecha
         ui.update_pointer_motion(output_geo, Point::from((3679.0, 1800.0)));
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
 
         // Selección guardada fuera de rango (ej. al pasar de un monitor de 2899 px a uno de 2560 px)
         ui.selection = SelectionArea {
@@ -2097,13 +2356,13 @@ mod tests {
             width: 200.0,
             height: 200.0,
         };
-        assert!(ui.prepare_frame(output_geo, 1.0, false, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, false, false, true).is_some());
 
         // Reapertura con remember_selection activo en un monitor más pequeño
         ui.open(output_geo, "DP-1".to_string());
         assert!(ui.selection.x + ui.selection.width <= 2560.0);
         assert!(ui.selection.y + ui.selection.height <= 1440.0);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
     }
 
     #[test]
@@ -2194,8 +2453,8 @@ mod tests {
         let res = ui.handle_pointer_button(output_geo, pill_center, 0x110, ButtonState::Pressed);
         assert_eq!(res, ScreenshotPointerResult::Consumed);
         assert!(ui.options.lossless);
-        assert!(ui.prepare_frame(output_geo, 1.0, true, false).is_some());
-        assert!(ui.prepare_frame(output_geo, 1.0, false, false).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, true, false, true).is_some());
+        assert!(ui.prepare_frame(output_geo, 1.0, false, false, true).is_some());
 
         // Segundo clic lo desactiva
         let res = ui.handle_pointer_button(output_geo, pill_center, 0x110, ButtonState::Pressed);
@@ -2207,22 +2466,18 @@ mod tests {
         let mut ui = ScreenshotUiState::new();
         let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
         ui.open_with_mode(output_geo, "DP-1".to_string(), ScreenshotUiMode::CaptureFull);
-        let (_, mask, (w, _), _) = ui.prepare_frame(output_geo, 1.0, false, true).unwrap();
-        assert!(mask.is_none());
+        ui.prepare_frame(output_geo, 1.0, false, true, false).unwrap();
+        assert!(ui.mask_buffer.is_empty());
         assert_eq!(ui.glass(output_geo, 1.0, false).len(), 1);
 
         ui.mode = ScreenshotUiMode::RecordFull;
         ui.show_options_menu = true;
-        ui.prepare_frame(output_geo, 1.0, false, true).unwrap();
+        ui.prepare_frame(output_geo, 1.0, false, true, false).unwrap();
         let glass = ui.glass(output_geo, 1.0, false);
         assert!(matches!(glass[..], [Glass::Canopy(_), Glass::Canopy(_), Glass::Menu(_)]));
 
-        let mut px = Vec::new();
-        let _ = ui.render_buffer.as_mut().unwrap().render().draw(|data| {
-            px = data.to_vec();
-            Ok::<_, ()>(Vec::new())
-        });
-        let alpha = |x: f64, y: f64| px[((y as i32 * w + x as i32) * 4 + 3) as usize];
+        let px = composed(&mut ui, 1920, 1080);
+        let alpha = |x: f64, y: f64| px[(y as usize * 1920 + x as usize) * 4 + 3];
         for (x, y, _, _) in [
             ui.toolbar_rect(1920.0, 1080.0),
             ui.lossless_pill_rect(1920.0, 1080.0),
@@ -2234,7 +2489,92 @@ mod tests {
         }
 
         // Sin cristal vuelve la máscara, aunque nada más haya cambiado.
-        let (_, mask, ..) = ui.prepare_frame(output_geo, 1.0, false, false).unwrap();
-        assert!(mask.is_some_and(|m| m.iter().any(|v| *v == 255)));
+        ui.prepare_frame(output_geo, 1.0, false, false, true).unwrap();
+        assert!(ui.mask_buffer.iter().any(|v| *v == 255));
+
+        // Al cerrar no se queda con la memoria.
+        ui.close();
+        assert!(ui.tiles.is_empty() && ui.mask_buffer.is_empty());
+    }
+
+    /// Lo que se ve al juntar las piezas de Cairo y los rellenos lisos. Falla si algo se solapa.
+    fn composed(ui: &mut ScreenshotUiState, w: usize, h: usize) -> Vec<u8> {
+        let mut px = vec![0u8; w * h * 4];
+        let mut used = vec![false; w * h];
+        let mut put = |rect: Rectangle<i32, Physical>, color: &dyn Fn(usize) -> [u8; 4]| {
+            for i in 0..(rect.size.w * rect.size.h) as usize {
+                let x = rect.loc.x as usize + i % rect.size.w as usize;
+                let y = rect.loc.y as usize + i / rect.size.w as usize;
+                let at = y * w + x;
+                assert!(!std::mem::replace(&mut used[at], true), "se solapan en {x},{y}");
+                px[at * 4..at * 4 + 4].copy_from_slice(&color(i));
+            }
+        };
+        for tile in &mut ui.tiles {
+            let mut data = Vec::new();
+            let _ = tile.buffer.render().draw(|dst| {
+                data = dst.to_vec();
+                Ok::<_, ()>(Vec::new())
+            });
+            put(tile.rect, &|i| data[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        for (rect, color) in &ui.solids {
+            let c = [color.b(), color.g(), color.r(), color.a()].map(|v| (v * 255.0).round() as u8);
+            put(*rect, &|_| c);
+        }
+        px
+    }
+
+    #[test]
+    fn pieces_and_flat_fills_match_the_whole_screen_painted_at_once() {
+        use ScreenshotUiMode::*;
+        for (gpu_glass, scale) in [(true, 1.75), (true, 1.0), (false, 1.25)] {
+            let output_geo: Rectangle<i32, Logical> = Rectangle::new((0, 0).into(), (1200, 700).into());
+            let (w, h) = ((1200.0 * scale) as usize, (700.0 * scale) as usize);
+            // El mismo estado de un caso al siguiente: así también se prueba lo que se reaprovecha.
+            let mut ui = ScreenshotUiState::new();
+            ui.open_with_mode(output_geo, "X".to_string(), CaptureArea);
+            let area = |x, y, width, height| SelectionArea { x, y, width, height };
+            let window = |x: i32, y: i32, w: i32, h: i32| Some(Rectangle::new((x, y).into(), (w, h).into()));
+            for (mode, selection, menu, hovered) in [
+                (CaptureArea, area(200.0, 180.0, 500.0, 300.0), false, None),
+                (CaptureArea, area(203.4, 181.7, 500.0, 300.0), false, None),
+                (CaptureArea, area(300.37, 150.61, 420.2, 480.0), true, None),
+                (CaptureArea, area(0.0, 0.0, 1200.0, 700.0), true, None),
+                (CaptureArea, area(0.0, 0.0, 1100.0, 690.0), true, None),
+                (OcrArea, area(1190.0, 690.0, 10.0, 10.0), false, None),
+                (RecordArea, area(40.0, 60.0, 24.0, 31.0), true, None),
+                (RecordFull, area(40.0, 60.0, 24.0, 31.0), false, None),
+                (CaptureFull, area(40.0, 60.0, 24.0, 31.0), false, None),
+                (CaptureWindow, area(40.0, 60.0, 24.0, 31.0), false, None),
+                (CaptureWindow, area(40.0, 60.0, 24.0, 31.0), false, window(100, 90, 640, 480)),
+                (CaptureWindow, area(40.0, 60.0, 24.0, 31.0), true, window(-50, 300, 1400, 900)),
+                (CaptureWindow, area(40.0, 60.0, 24.0, 31.0), false, window(500, 300, 5, 5)),
+            ] {
+                ui.mode = mode;
+                ui.selection = selection;
+                ui.show_options_menu = menu;
+                ui.hovered_window_rect = hovered;
+                let screen = ui.prepare_frame(output_geo, scale, true, gpu_glass, false).unwrap();
+                let got = composed(&mut ui, w, h);
+                let painted: i32 = ui.tiles.iter().map(|t| t.rect.size.w * t.rect.size.h).sum();
+                assert!(painted < (w * h) as i32 / 3, "{mode:?}: Cairo pinta {painted} px");
+
+                let sizes = (output_geo.size.w as f64, output_geo.size.h as f64);
+                let flags = (true, false, gpu_glass);
+                let mut whole = ui.paint_tile(screen, sizes, scale, true, flags, None).unwrap();
+                let mut want = Vec::new();
+                let _ = whole.render().draw(|dst| {
+                    want = dst.to_vec();
+                    Ok::<_, ()>(Vec::new())
+                });
+                let differs = got.iter().zip(&want).position(|(a, b)| a != b);
+                assert_eq!(
+                    differs.map(|i| (i / 4 % w, i / 4 / w, got[i], want[i])),
+                    None,
+                    "{mode:?} a escala {scale}, cristal {gpu_glass}"
+                );
+            }
+        }
     }
 }

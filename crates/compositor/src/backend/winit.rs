@@ -1747,23 +1747,13 @@ pub fn run_winit() -> Result<()> {
 
                 let screenshot_ui_frame = if state.screenshot_ui.is_open() {
                     let gpu_glass = blur_pipeline.as_ref().is_some_and(|b| b.has_control_center_glass());
-                    if let Some((ui_rect, mask_opt, mask_sz, ui_alpha)) = state
-                        .screenshot_ui
-                        .prepare_frame(output_geo, 1.0, is_dark_theme, gpu_glass)
-                    {
-                        let mask_vec = mask_opt.map(|s| s.to_vec());
-                        let glass = if gpu_glass {
-                            state.screenshot_ui.glass(output_geo, 1.0, is_dark_theme)
-                        } else {
-                            Vec::new()
-                        };
-                        state
-                            .screenshot_ui
-                            .create_render_element(renderer, ui_rect.loc.to_f64())
-                            .map(|elem| (ui_rect, mask_vec, mask_sz, ui_alpha, glass, elem))
-                    } else {
-                        None
-                    }
+                    state.screenshot_ui.render_frame(
+                        renderer,
+                        output_geo,
+                        1.0,
+                        is_dark_theme,
+                        gpu_glass,
+                    )
                 } else {
                     None
                 };
@@ -3426,33 +3416,11 @@ pub fn run_winit() -> Result<()> {
                         }
 
                         // Renderizar Screenshot UI nativa con curvas squircle y Dual-Kawase blur
-                        if let Some((
-                            ui_rect,
-                            ref mask_vec,
-                            (mask_w, mask_h),
-                            ui_alpha,
-                            ref glass,
-                            ref ui_elem,
-                        )) = screenshot_ui_frame
-                        {
+                        if let Some(ui) = &screenshot_ui_frame {
                             if let Some(blur) = blur_pipeline.as_mut() {
-                                super::draw_glass_backdrop(
-                                    &mut frame,
-                                    blur,
-                                    &projection,
-                                    size,
-                                    ui_rect,
-                                    (mask_vec.as_deref(), (mask_w, mask_h)),
-                                    ui_alpha,
-                                    glass,
-                                );
+                                super::draw_capture_glass(&mut frame, blur, &projection, size, ui);
                             }
-                            let _ = draw_render_elements(
-                                &mut frame,
-                                1.0,
-                                std::slice::from_ref(ui_elem),
-                                &[damage],
-                            );
+                            ui.draw(&mut frame, &[damage]);
                         }
 
                         // Renderizar menú flotante Snap Layouts (hover sobre maximizar estilo Windows 11)

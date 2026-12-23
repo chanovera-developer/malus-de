@@ -22,6 +22,7 @@ pub mod shadow;
 pub mod shortcuts;
 pub mod snap_layouts;
 pub mod spatial;
+mod canopy_loader;
 pub mod canopy_motion;
 pub mod canopy_visual;
 pub mod client_trust;

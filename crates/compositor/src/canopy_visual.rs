@@ -33,6 +33,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+use crate::canopy_loader::{CanopyLoader, Icon, IconPixels, Settings};
 use crate::canopy_motion::{self, BubblePose, Bubbles, Spring};
 use crate::cc_glass::{CanopyGlass, CanopyLook, CanopyShape, Glass};
 
@@ -482,6 +483,8 @@ pub struct DockPoofAnimation {
 }
 
 const DOCK_POOF_DURATION: Duration = Duration::from_millis(380);
+/// Tamaño del icono al empezar el «puff»; encoge a partir de ahí.
+const POOF_ICON_SIZE: i32 = 52;
 
 /// Todo lo que se mueve en Canopy, en un instante.
 #[derive(Debug, Clone, Copy)]
@@ -531,7 +534,7 @@ pub struct CanopyState {
     applied_files_version: u64,
     pub clipboard_items: Vec<(String, String)>,
     pub canopy_cfg: malus_de_common::config::CanopyConfig,
-    icon_cache: HashMap<String, Option<ImageSurface>>,
+    loader: CanopyLoader,
     pending_drag: Option<PendingCanopyDrag>,
     last_dock_gap_preview: Option<i32>,
     dock_drag: Option<ActiveDockIconDrag>,
@@ -589,7 +592,7 @@ impl CanopyState {
             applied_files_version,
             clipboard_items,
             canopy_cfg,
-            icon_cache: HashMap::new(),
+            loader: CanopyLoader::new(),
             pending_drag: None,
             last_dock_gap_preview: None,
             dock_drag: None,
@@ -688,6 +691,8 @@ impl CanopyState {
 
     pub fn start_dock_icon_drag(&mut self, name: String, icon: String, loc: Point<f64, Logical>) {
         self.dock_poof = None;
+        // Si se suelta fuera del Dock hará falta enseguida.
+        self.loader.icon(&icon, POOF_ICON_SIZE);
         self.dock_drag = Some(ActiveDockIconDrag {
             name,
             icon,
@@ -754,25 +759,41 @@ impl CanopyState {
         self.active_template = None;
         self.pending_drag = None;
         self.last_dock_gap_preview = None;
-        self.canopy_cfg = malus_de_common::config::CanopyConfig::load();
-        self.clipboard_items = load_clipboard_items(&self.canopy_cfg);
-        // No conservar fallos previos (`None`) ni SVGs `dev.malus.*` desactualizados en caché.
-        self.icon_cache
-            .retain(|k, v| v.is_some() && !k.starts_with("dev.malus."));
+        self.request_settings();
+        // Volver a intentar los que fallaron y releer los SVG `dev.malus.*`, que cambian al actualizar.
+        self.loader
+            .mark_stale(|name, icon| matches!(icon, Icon::Missing) || name.starts_with("dev.malus."));
         self.poll_reactive_updates();
         self.mask_dirty = true;
         self.last_render_signature = 0;
     }
 
-    /// Aplica actualizaciones recibidas del hilo reactivo `inotify` sin bloquear el compositor.
+    /// Relee la configuración y el portapapeles en segundo plano; mientras, valen los que hay.
+    fn request_settings(&mut self) {
+        if let Some(settings) = self.loader.request_settings() {
+            self.apply_settings(settings);
+        }
+    }
+
+    fn apply_settings(&mut self, (config, clipboard): Settings) {
+        self.canopy_cfg = config;
+        self.clipboard_items = clipboard;
+    }
+
+    /// Aplica lo que hayan traído el hilo reactivo `inotify` y el de lecturas, sin bloquear el
+    /// compositor.
     pub fn poll_reactive_updates(&mut self) -> bool {
         let mut changed = false;
+        if let Some(settings) = self.loader.poll() {
+            self.apply_settings(settings);
+            changed = true;
+        }
         let latest_apps_ver = self.reactive_index.apps_version();
         if latest_apps_ver != self.applied_apps_version {
             let (ver, apps) = self.reactive_index.snapshot_apps();
             self.apps = apps;
             self.applied_apps_version = ver;
-            self.icon_cache.clear();
+            self.loader.mark_stale(|_, _| true);
             changed = true;
         }
         let latest_files_ver = self.reactive_index.files_version();
@@ -1316,8 +1337,7 @@ impl CanopyState {
         self.hovered_button = None;
         self.active_template = None;
         if mode == CanopyMode::Clipboard {
-            self.canopy_cfg = malus_de_common::config::CanopyConfig::load();
-            self.clipboard_items = load_clipboard_items(&self.canopy_cfg);
+            self.request_settings();
         } else if matches!(mode, CanopyMode::Files | CanopyMode::Applications) {
             self.poll_reactive_updates();
         }
@@ -2020,6 +2040,7 @@ impl CanopyState {
         mix(&mut sig, self.active_filter as u64);
         mix(&mut sig, self.applied_apps_version);
         mix(&mut sig, self.applied_files_version);
+        mix(&mut sig, self.loader.version());
         mix(&mut sig, u64::from(is_dark_theme));
         mix(&mut sig, u64::from(gpu_glass));
         mix(&mut sig, current_language() as u64);
@@ -2109,6 +2130,8 @@ impl CanopyState {
         is_dark: bool,
     ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
         let scale = scale.max(1.0);
+        // Con Canopy cerrado (iconos del Dock) nadie más recoge los que van llegando.
+        self.poll_reactive_updates();
 
         // 1. Si hay una animación Poof ("puff") activa tras soltar un icono fuera del Dock
         if let Some(poof) = self.dock_poof.clone() {
@@ -2140,7 +2163,7 @@ impl CanopyState {
                             &poof.name,
                             center,
                             center,
-                            52.0 * icon_scale,
+                            (POOF_ICON_SIZE, f64::from(POOF_ICON_SIZE) * icon_scale),
                             icon_alpha,
                         );
                     }
@@ -2217,6 +2240,7 @@ impl CanopyState {
             sig = sig.wrapping_mul(1099511628211);
         }
         sig ^= phys_sz as u64;
+        sig ^= self.loader.version() << 32;
         sig ^= u64::from(is_dark) << 16;
         sig ^= u64::from(from_dock) << 24;
 
@@ -2254,7 +2278,7 @@ impl CanopyState {
                     ctx.set_source_rgba(1.0, 1.0, 1.0, if is_dark { 0.25 } else { 0.65 });
                     let _ = ctx.stroke();
 
-                    self.draw_app_icon(&ctx, &app_icon, &app_name, center, center, 44.0, 0.98);
+                    self.draw_app_icon(&ctx, &app_icon, &app_name, center, center, (44, 44.0), 0.98);
                 }
                 surface.flush();
                 if let Ok(data) = surface.data() {
@@ -2792,7 +2816,7 @@ impl CanopyState {
 
                     let icon_cx = cell_x + col_w * 0.5;
                     let icon_cy = cell_y + 34.0;
-                    self.draw_app_icon(ctx, &app.icon, &app.name, icon_cx, icon_cy, 48.0, alpha);
+                    self.draw_app_icon(ctx, &app.icon, &app.name, icon_cx, icon_cy, (48, 48.0), alpha);
 
                     ctx.select_font_face(
                         "Inter",
@@ -2845,7 +2869,7 @@ impl CanopyState {
                     match &row.icon_kind {
                         RowIconKind::App(icon_name) => {
                             self.draw_app_icon(
-                                ctx, icon_name, &row.title, icon_cx, icon_cy, 34.0, alpha,
+                                ctx, icon_name, &row.title, icon_cx, icon_cy, (34, 34.0), alpha,
                             );
                         }
                         RowIconKind::Calculator => {
@@ -2938,6 +2962,7 @@ impl CanopyState {
         ctx.restore().ok();
     }
 
+    /// Dibuja el icono a tamaño `size` a partir de su versión de `load_size` px.
     #[allow(clippy::too_many_arguments)]
     fn draw_app_icon(
         &mut self,
@@ -2946,15 +2971,15 @@ impl CanopyState {
         app_name: &str,
         cx: f64,
         cy: f64,
-        size: f64,
+        (load_size, size): (i32, f64),
         alpha: f64,
     ) {
-        let key = format!("{icon_name}@{}", size.round() as i32);
-        if !self.icon_cache.contains_key(&key) {
-            let loaded = load_icon_surface(icon_name, size.round() as i32);
-            self.icon_cache.insert(key.clone(), loaded);
+        let icon = self.loader.icon(icon_name, load_size);
+        if matches!(icon, Icon::Pending) {
+            // Un hueco hasta que llegue: las iniciales de abajo son para las apps sin icono.
+            return;
         }
-        if let Some(Some(ref surf)) = self.icon_cache.get(&key) {
+        if let Icon::Ready(surf) = &icon {
             let sw = surf.width() as f64;
             let sh = surf.height() as f64;
             if sw > 0.0 && sh > 0.0 {
@@ -3454,6 +3479,10 @@ fn truncate_str(s: &str, max_chars: usize) -> String {
 }
 
 pub(crate) fn load_icon_surface(icon_name: &str, target_size: i32) -> Option<ImageSurface> {
+    load_icon_pixels(icon_name, target_size)?.into_surface()
+}
+
+pub(crate) fn load_icon_pixels(icon_name: &str, target_size: i32) -> Option<IconPixels> {
     if icon_name.is_empty() {
         return None;
     }
@@ -3486,10 +3515,9 @@ pub(crate) fn load_icon_surface(icon_name: &str, target_size: i32) -> Option<Ima
     let n_channels = pixbuf.n_channels() as usize;
     let pixels = unsafe { pixbuf.pixels() };
 
-    let mut surface = ImageSurface::create(Format::ARgb32, w, h).ok()?;
-    let dst_stride = surface.stride() as usize;
+    let dst_stride = Format::ARgb32.stride_for_width(w as u32).ok()? as usize;
+    let mut dst = vec![0u8; dst_stride * h as usize];
     {
-        let mut dst = surface.data().ok()?;
         for y in 0..h as usize {
             let src_row = &pixels[y * stride..];
             let dst_row = &mut dst[y * dst_stride..];
@@ -3513,8 +3541,7 @@ pub(crate) fn load_icon_surface(icon_name: &str, target_size: i32) -> Option<Ima
             }
         }
     }
-    surface.flush();
-    Some(surface)
+    Some(IconPixels { data: dst, width: w, height: h, stride: dst_stride as i32 })
 }
 
 fn resolve_icon_candidates(icon_name: &str) -> Vec<PathBuf> {
@@ -4509,7 +4536,7 @@ fn index_files_in_dirs(candidate_dirs: &[PathBuf]) -> Vec<FileEntry> {
     files
 }
 
-fn load_clipboard_items(cfg: &malus_de_common::config::CanopyConfig) -> Vec<(String, String)> {
+pub(crate) fn load_clipboard_items(cfg: &malus_de_common::config::CanopyConfig) -> Vec<(String, String)> {
     if !cfg.show_clipboard {
         return Vec::new();
     }

@@ -81,9 +81,23 @@ Antes, cada movimiento del ratón redibujaba la pantalla entera. Con el plano de
 
 De los 187 avisos, 44 salen justo después de abrir la barra de captura y 16 después de abrir Canopy.
 
-- [ ] **Medir** con la fase 0 cuánto bloquea cada apertura, antes de cambiar nada.
-- [ ] **Captura.** `prepare_frame` ([`screenshot_ui.rs:849`](../../crates/compositor/src/screenshot_ui.rs#L849)) pinta por CPU una imagen del tamaño de la pantalla, y la repite entera al mover la selección. Separar la barra y el menú (superficies pequeñas) del oscurecido y el marco de selección, que puede dibujar la GPU.
-- [ ] **Canopy.** Los iconos se leen y decodifican dentro del fotograma ([`canopy_visual.rs:2953`](../../crates/compositor/src/canopy_visual.rs#L2953)), los de `dev.malus.*` se descartan en cada apertura, y `open()` lee la configuración y el portapapeles del disco. Pasar esas lecturas a un hilo y mostrar un hueco hasta que llegue cada icono.
+- [x] **Medir** antes de cambiar nada. Se hizo fuera de la sesión, con la GPU real y una pantalla 4K simulada: el registro solo dice que hubo un tirón, no dónde. En la captura el problema no era tanto abrirla como usarla, porque cada movimiento del ratón repintaba la pantalla entera.
+- [x] **Captura** ([`screenshot_ui.rs`](../../crates/compositor/src/screenshot_ui.rs)). Cairo pinta solo la barra, el menú, el marco de la selección y su etiqueta, cada uno en su propia imagen y solo si cambia. El oscurecido lo rellena la GPU con rectángulos lisos. Al cerrar se libera la memoria. Si no hay shaders de cristal, se sigue pintando la pantalla entera.
+- [x] **Canopy** ([`canopy_loader.rs`](../../crates/compositor/src/canopy_loader.rs)). Un hilo lee los iconos, la configuración y el portapapeles. Un icono nuevo deja un hueco hasta que llega; los `dev.malus.*` se releen en cada apertura sin dejar de verse.
+
+| Peor fotograma en 4K, CPU (Ryzen) | Antes | Ahora |
+|---|---|---|
+| Captura: mover la selección | 24,4 ms | 1,4 ms |
+| Captura: mover la selección, con «Reducir transparencia» | 34,2 ms | 1,2 ms |
+| Captura: pasar por los botones | 28,1 ms | 1,4 ms |
+| Captura: abrirla por primera vez | 65,7 ms | 23,5 ms |
+| Canopy: ver las apps por primera vez | 70,1 ms | 9,7 ms |
+| Canopy: ver las apps en las siguientes aperturas | 21,9 ms | 6,2 ms |
+| Canopy: escribir una búsqueda | 33,8 ms | 7,8 ms |
+
+**Imágenes:** la captura con cristal es idéntica en los 44 casos comparados. Con «Reducir transparencia», 6 de 44 cambian en unos pocos píxeles donde se tocan dos letras. En Canopy solo hay las diferencias que ya da la versión anterior consigo misma, por su animación.
+
+**Falta:** confirmarlo en la sesión real con `malus-de-ctl frame-stats`. Alt+Tab también lee sus iconos dentro del fotograma; no se ha tocado.
 
 **Listo cuando:** abrir cualquiera de las dos no bloquea el bucle más de 16 ms en el Ryzen, sin contar la primera vez, y las capturas de ambas son iguales a las de ahora.
 
