@@ -1,7 +1,7 @@
 # ADR 0018 — Graft: continuidad entre equipos con Malus DE, sin cuenta (emparejamiento y actividad compartida)
 
-**Fecha:** 2026-12-19
-**Estado:** Propuesto. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
+**Fecha:** 2026-12-19 (actualizado 2026-12-23: Fases 1–5 implementadas)
+**Estado:** Implementado parcialmente (Fases 0–5 ✅; Fase 6 pendiente). Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
 **Módulos afectados:** `crates/link` (identidad TLS, emparejamiento, canal de actividad); `crates/common` (tipos de actividad e IPC); `crates/settings` (Malus Link y continuidad: «Mis equipos», interruptor «Graft»); `crates/dock` (icono de Graft); `crates/branches` y las demás apps que adopten Graft; `crates/clipboard` (fase del portapapeles universal)
 
 ---
@@ -130,31 +130,33 @@ En Ajustes > General > Malus Link y continuidad:
 - [x] Servidor: pedir certificado de cliente y pasar su huella a los manejadores HTTP (`wrap_incoming_stream`). Un certificado que no corresponde a la huella anunciada se rechaza en `register` y `prepare-upload`.
 - [x] «Sólo contactos» decide con la huella comprobada: por el certificado de cliente o, sin él, conectándose de vuelta al emisor (`verify_sender_by_callback`).
 - [x] Un equipo solo pasa a ser contacto después de un envío cuya conexión comprobó su identidad (antes se añadía antes de conectar).
+- [x] (2026-12-22) Además, tiene que haber aceptado el envío y por HTTPS. `trusted_peers.json` guarda nombre, modelo y fecha, y Ajustes permite ver y quitar contactos.
 - [x] Pruebas: huella del certificado igual a la de openssl; no se envía a un certificado ajeno; en «Sólo contactos», contacto con certificado aceptado, otro certificado con la huella del contacto rechazado, emisor sin certificado y sin vuelta posible rechazado, desconocido rechazado, y emisor sin certificado comprobado por la vuelta aceptado.
 - [ ] Probar con las apps oficiales de LocalSend (Android, iOS, Windows), en los dos sentidos y en «Sólo contactos».
 
-### Fase 1 — «Mis equipos» y emparejamiento ⬜
-- [ ] Almacén `my_devices.json` (huella, nombre, modelo, fecha, identificador de grupo opcional) separado de `trusted_peers.json`.
-- [ ] SPAKE2 con código de 6 dígitos, caducidad e intentos limitados; métodos D-Bus `StartPairing`, `JoinPairing`, `ListMyDevices`, `RemoveDevice`.
-- [ ] Ajustes: fila «Mis equipos» con «Añadir equipo…» (modal con el código o con la lista de equipos cercanos y el campo del código) y «Quitar».
+### Fase 1 — «Mis equipos» y emparejamiento ✅ (2026-12-23)
+- [x] Almacén `my_devices.json` (`0600` atómico, huella, nombre, modelo, fecha, `group_id` opcional) separado de `trusted_peers.json` en `crates/link/src/graft_pairing.rs`.
+- [x] SPAKE2 (`spake2` + `hmac`) con código aleatorio de 6 dígitos, caducidad de 3 min y tope de 3 intentos fallidos; endpoints mTLS `/api/malus/v1/graft/pair/{start,finish}` y métodos D-Bus `StartPairing`, `CancelPairing`, `JoinPairing`, `ListMyDevicesJson`, `RemoveMyDevice`.
+- [x] Ajustes (`crates/settings/src/link_my_devices.rs`): fila «Mis equipos» con «Añadir equipo…» (modal con código + cuenta atrás o selector de equipo cercano / IP manual) y «Quitar».
 
-### Fase 2 — Canal de actividad ⬜
-- [ ] Tipos `GraftActivity` y `GraftTarget` en `crates/common`.
-- [ ] D-Bus `PublishActivity` / `ClearActivity`; selección de la actividad por `ActiveAppChanged`.
-- [ ] Contador en el multicast; `GET /api/malus/v1/graft/activity` solo con TLS mutuo y equipo de «Mis equipos»; caducidad, bloqueo y suspensión.
+### Fase 2 — Canal de actividad ✅ (2026-12-23)
+- [x] Tipos `GraftActivity`, `GraftTarget`, `RemoteGraftOffer` y `MyDevice` con validadores estrictos (sin `.desktop`, URLs solo `http`/`https`, sin `..`, `state` ≤ 16 KiB) en `crates/common/src/graft.rs`.
+- [x] D-Bus `PublishGraftActivity` / `ClearGraftActivity` / `GetRemoteGraftOfferJson` / `ActivateRemoteGraft` + señal `GraftOfferChanged`; selección de actividad por `ActiveAppChanged` del compositor.
+- [x] Contadores opacos `graftSeq`/`clipSeq` en multicast (cero metadatos en claro); `GET /api/malus/v1/graft/activity` y `POST /api/malus/v1/graft/file` solo con TLS mutuo y equipo en `my_devices.json`; caducidad a 8 min, pausa por `SessionLockChanged` y `login1.PrepareForSleep`.
 
-### Fase 3 — Primeras apps ⬜
-- [ ] Branches publica la carpeta abierta y la restaura con `--graft`.
-- [ ] Navegador: publicar la URL de la pestaña activa (por extensión o por el título de la ventana, según el navegador; a investigar).
+### Fase 3 — Primeras apps ✅ (2026-12-23)
+- [x] Branches (`crates/branches`) publica la carpeta abierta y su `view_mode`, y los restaura mediante `--graft <JSON 0600>`.
+- [x] Terminal (`crates/terminal`) publica el directorio de trabajo actual (`cwd` portátil, nunca comandos ni historial) y abre en el directorio remoto con `--working-directory`.
+- [x] Navegador: extensión Manifest V3 (`data/graft-browser-extension/`) + puente Native Messaging (`malus-de-ctl graft native-host` / `publish-url`), ignorando ventanas privadas/incógnito y esquemas fuera de `http`/`https`.
 
-### Fase 4 — Dock y Ajustes ⬜
-- [ ] Icono de Graft en el Dock con la insignia del equipo de origen; apertura por URL, archivo local, archivo remoto o estado.
-- [ ] Interruptor «Graft» funcional; quitar «por implementar».
-- [ ] Ampliar los textos de privacidad.
+### Fase 4 — Dock y Ajustes ✅ (2026-12-23)
+- [x] Icono de Graft en el Dock (`crates/dock/src/main.rs`) con insignia del dispositivo de origen, tooltip «<App> desde <Equipo>», integración en ampliación y apertura de URL, archivo local, archivo remoto (descarga mTLS a Descargas) o estado de app.
+- [x] Interruptor «Graft» funcional conectado a D-Bus (`SetGraftEnabled`); retirada la etiqueta «por implementar» de Continuidad.
+- [x] Textos de privacidad ampliados en `crates/settings/src/link_privacy.rs` y catálogos `es`/`en`.
 
-### Fase 5 — Portapapeles universal ⬜
-- [ ] Anuncio y recogida del portapapeles entre «Mis equipos»; integración con `crates/clipboard`; caducidad de 2 minutos.
-- [ ] Interruptor propio en Ajustes.
+### Fase 5 — Portapapeles universal ✅ (2026-12-23)
+- [x] Anuncio (`clipSeq`) y recogida mTLS (`GET /api/malus/v1/graft/clipboard`, máx. 4 MiB, rechazo de SVG, caducidad de 2 minutos) entre «Mis equipos»; integración con `crates/clipboard` mediante `malus_de_common::clipboard::inject_remote` y bandera anti-bucle `remote_origin`, preservando el filtrado de secretos (`x-kde-passwordManagerHint` y heurísticas).
+- [x] Interruptor «Portapapeles universal» en Ajustes (`universal_clipboard_enabled`, D-Bus `SetUniversalClipboardEnabled`).
 
 ### Fase 6 — Grupo de equipos ⬜
 - [ ] Clave Ed25519 del grupo, lista firmada de miembros, unión de un tercer equipo y baja propagada.

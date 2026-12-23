@@ -4,6 +4,39 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Graft: continuidad entre equipos sin cuenta y Portapapeles Universal (Fases 1–5)
+
+Se implementa el núcleo completo de **Graft** ([ADR 0018](decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md), Fases 1–5): emparejamiento seguro entre equipos propios en la misma red local, canal privado de actividad con icono en el Dock, integración con Branches, Terminal y navegadores, y Portapapeles Universal con filtrado estricto de secretos.
+
+### Cambios Clave
+- **Tipos y validadores ([`crates/common/src/graft.rs`](../crates/common/src/graft.rs), [`clipboard.rs`](../crates/common/src/clipboard.rs)):** `GraftActivity`, `GraftTarget`, `RemoteGraftOffer`, `MyDevice`, rutas portátiles `~`, validación estricta (solo `http`/`https`, bloqueo de `.desktop`, `state` ≤ 16 KiB, archivo de traspaso `0600`) e inyección remota `inject_remote` sobre el socket `SO_PEERCRED` del portapapeles.
+- **Emparejamiento SPAKE2 y motor mTLS ([`crates/link/src/graft_pairing.rs`](../crates/link/src/graft_pairing.rs), [`graft.rs`](../crates/link/src/graft.rs), [`localsend.rs`](../crates/link/src/localsend.rs), [`main.rs`](../crates/link/src/main.rs)):** almacén `my_devices.json` (`0600`) separado de `trusted_peers.json`, código aleatorio de 6 dígitos con caducidad de 3 min y 3 intentos máximo, SPAKE2 (`spake2` + `hmac`) atado a ambas huellas TLS, contadores opacos `graftSeq`/`clipSeq` en multicast (cero metadatos en claro), endpoints `/api/malus/v1/graft/*` estrictamente mTLS, caducidad (8 min actividad / 2 min portapapeles) y pausa automática por foco (`ActiveAppChanged`), bloqueo (`SessionLockChanged`) y suspensión (`login1.PrepareForSleep`).
+- **Ajustes y privacidad ([`link_my_devices.rs`](../crates/settings/src/link_my_devices.rs), [`general_pane.rs`](../crates/settings/src/general_pane.rs), [`link_privacy.rs`](../crates/settings/src/link_privacy.rs)):** modal «Mis equipos» con pestañas *Mostrar código* e *Introducir código* (pares cercanos o IP manual), interruptores activos de *Graft* y *Portapapeles universal*, retirada de «por implementar» y textos de privacidad `es`/`en`.
+- **Apps, Dock y Portapapeles Universal ([`crates/branches`](../crates/branches/src/app_window.rs), [`crates/terminal`](../crates/terminal/src/app/window.rs), [`crates/ctl`](../crates/ctl/src/main.rs), [`data/graft-browser-extension/`](../data/graft-browser-extension/README.md), [`crates/dock`](../crates/dock/src/main.rs), [`crates/clipboard`](../crates/clipboard/src/main.rs)):** publicación y restauración (`--graft` en Branches, `cwd` en Terminal, extensión Manifest V3 + `malus-de-ctl graft native-host` sin ventanas privadas), icono de Graft en el Dock con insignia del equipo origen y Portapapeles Universal (≤ 4 MiB, rechazo de SVG, exclusión de secretos y anti-bucle `remote_origin`).
+
+### Verificación
+- Suite offline completa: `malus-de-common` (2/2), `malus-de-link` (38/38 incluyendo loopback mTLS SPAKE2 + `403` para contactos + `204` al bloquear + descarga limitada al archivo ofrecido + portapapeles), `malus-de-clipboard` (12/12 incluyendo anti-bucle, rechazo de SVG y secretos), `malus-de-terminal` (15/15) y `cargo check` limpio en `settings`, `dock`, `branches` y `ctl`.
+- Compilados en `--release` e instalados los 7 binarios en `/usr/local/bin/` (y `~/.local/bin/malus-de-terminal`).
+
+---
+
+## [2026-12-22] — Malus Link: lista de contactos en Ajustes
+
+La fila «Contactos de Malus Link conocidos» era solo un texto pendiente y prometía un código de un solo uso que no existe. Ahora abre la lista real de «Sólo contactos».
+
+### Cambios Clave
+- **Lista ([`link_contacts.rs`](../crates/settings/src/link_contacts.rs)):** nombre, modelo y fecha de cada equipo, con un botón para quitarlo. La sirve `malus-de-link` por D-Bus (`GetContactsJson`, `RemoveContact`).
+- **`trusted_peers.json`:** guarda nombre, modelo, tipo y fecha además de la huella. Los archivos antiguos se siguen leyendo; esos contactos reciben su nombre la próxima vez que se les vea con su certificado (un anuncio suelto no basta, lo puede enviar cualquiera).
+- **Quién pasa a ser contacto:** solo quien acepta el envío, y por HTTPS. Antes también contaba quien lo rechazaba. Un equipo con el cifrado de LocalSend desactivado quedaba apuntado y, como a los contactos se les exige HTTPS, el segundo envío fallaba con «El equipo no es quien dice ser…».
+- **Las pruebas borraban los contactos del usuario:** `cargo test -p malus-de-link` escribía en `~/.local/share/malus-de/link/trusted_peers.json`. La carpeta de datos va ahora en el motor y cada prueba usa la suya.
+
+### Verificación
+- Pruebas nuevas: rechazo, envío por HTTP dos veces, aceptación por HTTPS, guardado, borrado y lectura del formato antiguo. La lista real no cambia al ejecutar las pruebas.
+- El servicio real en una sesión D-Bus aislada y sin red, y la ventana dibujada fuera de pantalla: con contactos (claro y oscuro), vacía y sin servicio.
+- Pendiente: probarlo en la sesión real con otro equipo.
+
+---
+
 ## [2026-12-22] — Iconos: todos los glifos son de Phosphor
 
 El tema `Malus` solo había sustituido una parte: 148 glifos de los que usa el sistema seguían siendo de Colloid. Y los que sí eran de Phosphor se perdían a 18 px, el tamaño de las barras: GTK prefería la copia de 22 px de Colloid. Por eso los botones de vistas de Branches no parecían del sistema.
