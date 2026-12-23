@@ -1833,6 +1833,13 @@ pub(crate) fn close_attached_modal(dialog: &gtk4::Window) {
     }
 }
 
+/// Si el modal sigue abierto. La ventana de un modal anclado nunca llega a mostrarse (solo se usa su
+/// contenido), así que `is_visible()` no sirve para saberlo.
+pub(crate) fn attached_modal_is_open(dialog: &gtk4::Window) -> bool {
+    dialog.is_visible()
+        || SETTINGS_MODAL_STACK.with(|stack| stack.borrow().iter().any(|(w, _, _)| w == dialog))
+}
+
 /// Duración de la entrada y la salida de los modales (igual que la transición del CSS).
 const MODAL_TRANSITION_MS: u64 = 200;
 

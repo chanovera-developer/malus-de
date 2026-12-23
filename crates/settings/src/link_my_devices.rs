@@ -631,15 +631,12 @@ fn show_add_device_modal(
         let on_paired = on_paired.clone();
         let tick = tick_counter.clone();
         glib::timeout_add_local(Duration::from_secs(1), move || {
-            let Some(dlg) = dialog_weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if !dlg.is_visible() {
+            let Some(dlg) = dialog_weak.upgrade().filter(crate::attached_modal_is_open) else {
                 if pairing_active.replace(false) {
                     std::thread::spawn(cancel_pairing_dbus);
                 }
                 return glib::ControlFlow::Break;
-            }
+            };
             if pairing_active.get() {
                 let rem = remaining_secs.get().saturating_sub(1);
                 remaining_secs.set(rem);

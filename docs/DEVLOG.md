@@ -4,6 +4,20 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Graft: el código para emparejar ya no se cancela solo
+
+Al emparejar dos equipos, el que introducía el código recibía siempre «Emparejamiento no activo».
+
+### Cambios Clave
+- **Causa:** Ajustes cancelaba el código un segundo después de mostrarlo. El modal comprobaba si su ventana era visible, y la de un modal anclado nunca lo es: solo se usa su contenido.
+- **[`link_my_devices.rs`](../crates/settings/src/link_my_devices.rs):** consulta ahora si el modal sigue abierto (`attached_modal_is_open`). También cancela el código si se cierra de otra forma que con «Cancelar».
+
+### Verificación
+- Con el modal real y un servicio D-Bus simulado: antes, `CancelPairing` llegaba al segundo; ahora, solo al cerrarlo.
+- Pendiente: emparejar dos equipos reales.
+
+---
+
 ## [2026-12-23] — Se elimina `crates/render` y su barra de prueba
 
 El prototipo de barra superior en `wgpu` (`malus-wgpu-topbar`) y la biblioteca `malus-de-render` no los usaba ningún otro programa. El [ADR 0001](decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md) pasa a «Descartado»: el shell sigue en GTK4.
