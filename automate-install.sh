@@ -155,6 +155,7 @@ PKGS_FEDORA=(
     xdg-desktop-portal xdg-desktop-portal-gtk wl-clipboard libnotify pam ffmpeg-free bubblewrap poppler-utils openssl
     qt5-qtwayland qt6-qtwayland
     tesseract tesseract-langpack-spa tesseract-langpack-eng
+    android-tools scrcpy
     dnf5-plugin-automatic
     rust cargo gcc pkgconf-pkg-config git curl
     gtk4-devel libadwaita-devel gtk4-layer-shell-devel gdk-pixbuf2-devel
@@ -171,6 +172,7 @@ PKGS_ARCH=(
     ffmpeg bubblewrap poppler openssl gvfs udisks2 inter-font adwaita-icon-theme gsettings-desktop-schemas
     qt5-wayland qt6-wayland
     tesseract tesseract-data-spa tesseract-data-eng
+    android-tools scrcpy
     pacman-contrib
     base-devel rust git curl pkgconf
     libdrm wayland libinput libxkbcommon dbus systemd-libs pam
@@ -185,6 +187,7 @@ PKGS_DEBIAN=(
     libnotify-bin ffmpeg bubblewrap poppler-utils openssl gvfs gvfs-backends udisks2 fonts-inter
     adwaita-icon-theme gsettings-desktop-schemas qtwayland5 qt6-wayland
     tesseract-ocr tesseract-ocr-spa
+    adb scrcpy
     build-essential cargo rustc pkg-config git curl ca-certificates
     libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev libgdk-pixbuf-2.0-dev
     libgbm-dev libdrm-dev libwayland-dev libinput-dev libseat-dev libudev-dev
@@ -222,7 +225,16 @@ pkg_install() {
 echo ""
 echo "📦 [1/5] Instalando dependencias ($FAMILY)..."
 case "$FAMILY" in
-    fedora) PKGS=("${PKGS_FEDORA[@]}") ;;
+    fedora)
+        PKGS=("${PKGS_FEDORA[@]}")
+        # scrcpy no está en los repos oficiales de Fedora; se habilita el COPR (zeno/scrcpy)
+        # salvo que ya esté disponible o se indique otro con MALUS_SCRCPY_COPR.
+        if ! dnf info scrcpy >/dev/null 2>&1; then
+            echo "📱 Habilitando repositorio COPR (${MALUS_SCRCPY_COPR:-zeno/scrcpy}) para scrcpy..."
+            $SUDO dnf copr enable -y "${MALUS_SCRCPY_COPR:-zeno/scrcpy}" >/dev/null 2>&1 \
+                || echo "   ⚠ No se pudo habilitar el COPR de scrcpy; la duplicación Android quedará opcional."
+        fi
+        ;;
     arch)
         PKGS=("${PKGS_ARCH[@]}")
         $SUDO pacman -Sy --noconfirm >/dev/null 2>&1 || true

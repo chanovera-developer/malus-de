@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Teléfono Android: duplicación de pantalla, cámara webcam y continuidad KDE Connect (Fases 1–5)
+
+Se implementa la integración de **Teléfono Android** ([ADR 0019](decisiones/0019-telefono-android-duplicacion-y-continuidad.md), Fases 1–5) con duplicación de pantalla vía ADB/`scrcpy`, cámara del teléfono como webcam virtual (`v4l2loopback` con respaldo PipeWire/GStreamer) y protocolo KDE Connect nativo en Rust dentro de `malus-de-link`.
+
+### Cambios Clave
+- **Tipos compartidos y preferencias ([`crates/common/src/phone.rs`](../crates/common/src/phone.rs)):** estructuras para dispositivos ADB, cámara y KDE Connect, validadores estrictos de seriales/`host:puerto`/IDs y almacenamiento atómico `0600` en `~/.config/malus-de/phone-settings.toml`.
+- **Duplicación de pantalla y cámara webcam ([`phone_mirror.rs`](../crates/link/src/phone_mirror.rs), [`phone_camera.rs`](../crates/link/src/phone_camera.rs), [`malus-de-phone-camera-setup.sh`](../scripts/malus-de-phone-camera-setup.sh)):**
+  - Sondeo ADB (USB/Wi-Fi), emparejamiento inalámbrico por código QR (`WIFI:T:ADB;S:...;P:...;;`) con descubrimiento mDNS (`_adb-tls-pairing._tcp`/`_adb-tls-connect._tcp`), emparejamiento manual por código de 6 dígitos y lanzamiento de `scrcpy --keyboard=uhid --mouse=uhid --stay-awake [--turn-screen-off]`.
+  - Cámara virtual mediante `scrcpy --video-source=camera` sobre `v4l2loopback` («Cámara del teléfono», detección sysfs y comprobación Secure Boot), respaldo automático PipeWire/GStreamer (`gst-launch-1.0 ... ! pipewiresink`), micrófono virtual opcional con `pactl` y parada automática al bloquear o suspender la sesión.
+- **Motor nativo KDE Connect en `malus-de-link` ([`kdeconnect.rs`](../crates/link/src/kdeconnect.rs), [`protocol.rs`](../crates/link/src/protocol.rs), [`main.rs`](../crates/link/src/main.rs)):** identidad TLS independiente (`0600`, `CN=<device_id>`), almacén `kdeconnect_devices.json` (`0600`), detección de conflicto con `org.kde.kdeconnect` / UDP `1716`, descubrimiento UDP `1716`, handshake TCP `1714–1764` con verificación estricta de huella y clave simétrica, y plugins `battery` (con aviso de batería baja), `findmyphone`, `clipboard` (anti-bucle y filtrado de secretos), `notification` (con `inline-reply` conectado a `NotificationReplied`/`NotificationClosed`), `share.request` (archivos TLS y URLs) y `mpris`.
+- **Ajustes, Centro de Control y CLI ([`link_phone.rs`](../crates/settings/src/link_phone.rs), [`general_pane.rs`](../crates/settings/src/general_pane.rs), [`link_privacy.rs`](../crates/settings/src/link_privacy.rs), [`link_panel.rs`](../crates/top-bar/src/ui/link_panel.rs), [`crates/ctl`](../crates/ctl/src/main.rs)):** nueva sección «Teléfono Android» con modal QR (`qrcode` en `DrawingArea`), cámara webcam y continuidad KDE Connect; widget reactivo «Teléfono Android» en el Centro de Control (batería, Duplicar, Cámara, Buscar) y subcomandos `malus-de-ctl link {status,ring,share,pair-code,mirror,camera}`.
+- **Instalador y cortafuegos ([`automate-install.sh`](../automate-install.sh), [`install-session.sh`](../scripts/install-session.sh), [`malus-de-link-firewall.sh`](../scripts/malus-de-link-firewall.sh), [`PACKAGE_MANIFEST.md`](PACKAGE_MANIFEST.md)):** añadidos `android-tools`/`adb` y `scrcpy` (habilitando COPR `zeno/scrcpy` en Fedora), instalación de `/usr/local/libexec/malus-de-phone-camera-setup.sh` y apertura automática de los puertos `53317` y `1714–1764` TCP/UDP (`--with-kdeconnect`).
+
+### Verificación
+- Suite offline: `malus-de-common phone` (2/2), `malus-de-link` (45/45 incluyendo parseo ADB/QR, sysfs `v4l2loopback`, clave simétrica y loopback TLS E2E de KDE Connect con rechazo de suplantación), y `cargo check` limpio en `settings`, `top-bar` y `ctl` (0 errores, 0 advertencias).
+- Instalados `android-tools 37.0.1` y `scrcpy 5.1` (COPR `zeno/scrcpy`), habilitados los puertos `1714-1764/tcp` y `udp` en `firewalld` (`public`), y compilados e instalados en `--release` `malus-de-link`, `malus-de-settings`, `malus-de-top-bar` y `malus-de-ctl`.
+
+---
+
 ## [2026-12-23] — Continuidad Espacial sobre Graft: Control Universal, Pantalla Externa Virtual y Ventana Remota Individual
 
 Sobre la confianza mTLS de «Mis equipos» (Graft, ADR 0018), se implementa la **Continuidad Espacial** ([ADR 0025](decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)) con tres modos de operación unificados en el puerto `53317/TCP`:

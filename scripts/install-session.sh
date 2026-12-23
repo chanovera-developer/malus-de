@@ -273,6 +273,12 @@ fi
 cp -f "$SCRIPT_DIR/update_user_dirs.py" "/usr/local/bin/malus-user-dirs"
 chmod 755 "/usr/local/bin/malus-user-dirs"
 echo "   ✔ /usr/local/bin/malus-user-dirs"
+if [ -f "$SCRIPT_DIR/malus-de-phone-camera-setup.sh" ]; then
+    mkdir -p /usr/local/libexec
+    cp -f "$SCRIPT_DIR/malus-de-phone-camera-setup.sh" "/usr/local/libexec/malus-de-phone-camera-setup.sh"
+    chmod 755 "/usr/local/libexec/malus-de-phone-camera-setup.sh"
+    echo "   ✔ /usr/local/libexec/malus-de-phone-camera-setup.sh"
+fi
 
 # Instalar wrapper universal para editores Electron (Antigravity IDE, VS Code, etc.)
 if [ -f "$SCRIPT_DIR/malus-ide-wrapper" ]; then
@@ -405,10 +411,10 @@ if ! command -v openssl >/dev/null 2>&1; then
         pacman -S --noconfirm --needed openssl
     fi || echo "   ⚠ No se pudo instalar openssl; Malus Link funcionará sin cifrar"
 fi
-if LINK_FIREWALL="$(sh "$SCRIPT_DIR/malus-de-link-firewall.sh")"; then
-    echo "   ✔ Malus Link: puerto 53317 TCP/UDP ($LINK_FIREWALL)"
+if LINK_FIREWALL="$(sh "$SCRIPT_DIR/malus-de-link-firewall.sh" --with-kdeconnect)"; then
+    echo "   ✔ Malus Link: puertos 53317 y 1714–1764 TCP/UDP ($LINK_FIREWALL)"
 else
-    echo "   ⚠ No se pudo abrir el puerto 53317; otros equipos no podrán enviarte archivos"
+    echo "   ⚠ No se pudieron abrir los puertos 53317 y 1714–1764; otros equipos o teléfonos podrían no conectar"
 fi
 
 # Servicio PAM propio para la pantalla de bloqueo y las contraseñas de Malus (ADR 0024, B4).

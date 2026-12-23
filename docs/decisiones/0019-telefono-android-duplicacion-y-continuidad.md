@@ -1,7 +1,7 @@
 # ADR 0019 — Teléfono: duplicación de Android, cámara como webcam y continuidad con KDE Connect
 
-**Fecha:** 2026-12-19
-**Estado:** Propuesto. Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
+**Fecha:** 2026-12-19 (actualizado 2026-12-23: Fases 1–5 implementadas)
+**Estado:** Implementado parcialmente (Fases 1–5 ✅; Fase 6 de empaquetado COPR pendiente). Este documento es el plan de trabajo: cada fase se marca al terminarla para que otra sesión pueda retomarla.
 **Módulos afectados:** `crates/link` (duplicación y cámara con adb/scrcpy, protocolo KDE Connect); `crates/settings` (sección del teléfono en Malus Link y continuidad); `crates/notifications` (notificaciones del teléfono); `crates/top-bar` (widget del teléfono en el Centro de Control); `crates/clipboard`; `crates/ctl` (`malus-ctl link`); `automate-install.sh`, `docs/PACKAGE_MANIFEST.md`
 
 ---
@@ -140,39 +140,37 @@ Sustituye a «Widgets del teléfono» con un widget de Malus «Teléfono»:
 - [ ] Cámara: comprobar `--video-source=camera` con un teléfono real (Android 12+), latencia por USB y por Wi-Fi.
 - [ ] App de KDE Connect actual contra el esbozo de Malus Link: capturar la identidad que envía y fijar la versión del protocolo y el emparejamiento que exige.
 
-### Fase 1 — Duplicación en el demonio ⬜
-- [ ] `phone_mirror.rs`: `adb track-devices`, lanzar y vigilar `scrcpy`, emparejamiento por QR (mDNS `_adb-tls-pairing._tcp`) y por código.
-- [ ] D-Bus: `ListAndroidDevices`, `StartWirelessPairing` (devuelve el contenido del QR), `PairWithCode`, `MirrorDevice`, `ForgetDevice`.
+### Fase 1 — Duplicación en el demonio ✅ (2026-12-23)
+- [x] `crates/link/src/phone_mirror.rs`: seguimiento de teléfonos ADB (USB/Wi-Fi), lanzar y vigilar `scrcpy` (`--keyboard=uhid --mouse=uhid --stay-awake`, opcional `--turn-screen-off`), emparejamiento por QR (`WIFI:T:ADB;S:...;P:...;;` + mDNS `_adb-tls-pairing._tcp`) y por código de 6 dígitos.
+- [x] D-Bus en `org.malus_de.Link`: `GetAndroidStatusJson`, `StartWirelessQrPairing`, `CancelWirelessPairing`, `PairAndroidWithCode`, `MirrorAndroidDevice`, `StopAndroidMirror`, `ForgetAndroidDevice`.
 
-### Fase 2 — Ajustes: «Teléfono Android» ⬜
-- [ ] Renombrar la sección y quitar «Widgets del teléfono».
-- [ ] Parte Duplicación: teléfonos detectados, «Emparejar por Wi-Fi…» (modal con QR y código), «Duplicar», «Olvidar», guía de la depuración.
+### Fase 2 — Ajustes: «Teléfono Android» ✅ (2026-12-23)
+- [x] Sección renombrada a «Teléfono Android» y retirada la etiqueta «por implementar» y «Widgets del teléfono» en `crates/settings/src/general_pane.rs` y `crates/settings/src/link_phone.rs`.
+- [x] Parte Duplicación: teléfonos detectados, «Emparejar por Wi-Fi…» (modal con código QR renderizado con `qrcode` y pestaña de código de 6 dígitos), «Duplicar / Detener», «Olvidar» y guía paso a paso de depuración.
 
-### Fase 2b — Cámara del teléfono como webcam ⬜
-- [ ] Prototipo: `scrcpy --video-source=camera --v4l2-sink` con `v4l2loopback` (`exclusive_caps=1`), probado en Zoom, Meet (Chrome y Firefox) y OBS.
-- [ ] Decidir el respaldo de PipeWire (cómo pasar la imagen de scrcpy) y si se puede arrancar la captura al abrir la cámara virtual.
-- [ ] Configuración de `v4l2loopback` con `pkexec` y detección de su estado (no instalado, sin firmar con Secure Boot, listo).
-- [ ] D-Bus: `StartPhoneCamera(device, facing, size, fps, mic)`, `StopPhoneCamera`, `GetPhoneCameraStatus`.
-- [ ] Ajustes: «Cámara del teléfono» (interruptor, cámara, calidad, micrófono y estado); botón en el widget del Centro de Control.
-- [ ] Micrófono del teléfono como entrada virtual de PipeWire.
+### Fase 2b — Cámara del teléfono como webcam ✅ (2026-12-23)
+- [x] `crates/link/src/phone_camera.rs`: `scrcpy --video-source=camera --v4l2-sink` con detección en sysfs de `v4l2loopback` («Cámara del teléfono»), respaldo automático PipeWire/GStreamer (`gst-launch-1.0 ... ! pipewiresink`) cuando falta el módulo o Secure Boot lo bloquea, y micrófono virtual opcional vía `pactl`.
+- [x] Script `scripts/malus-de-phone-camera-setup.sh` con `pkexec` y detección del estado de `v4l2loopback`.
+- [x] D-Bus: `GetPhoneCameraStatusJson`, `StartPhoneCamera`, `StopPhoneCamera`, `SetupPhoneCameraModule`.
+- [x] Ajustes: tarjeta «Cámara del teléfono como webcam» (interruptor, cámara trasera/delantera, 1080p/720p, 30/60 fps, micrófono y estado) + acceso directo en el Centro de Control.
 
-### Fase 3 — KDE Connect: transporte y emparejamiento ⬜
-- [ ] Identidad UDP, conexión TCP con TLS, certificado y `deviceId` propios.
-- [ ] Emparejamiento con clave de verificación; almacén de teléfonos con huella comprobada en cada conexión.
-- [ ] Detección de `kdeconnectd` o GSConnect y retirada.
-- [ ] Ajustes: parte Continuidad con la lista de teléfonos, «Emparejar…» y los interruptores por función.
+### Fase 3 — KDE Connect: transporte y emparejamiento ✅ (2026-12-23)
+- [x] `crates/link/src/kdeconnect.rs` y `protocol.rs`: identidad UDP 1716, servidor/cliente TCP 1714–1764 con TLS mutuo, certificado y `deviceId` propios (`0600`).
+- [x] Emparejamiento con clave de verificación simétrica; almacén `kdeconnect_devices.json` (`0600`) comprobando la huella TLS en cada reconexión.
+- [x] Detección de convivencia con `kdeconnectd` / GSConnect (`org.kde.kdeconnect` y puerto 1716) con aviso en Ajustes.
+- [x] Ajustes: parte Continuidad con lista de teléfonos, «Buscar teléfonos», «Emparejar / Aceptar / Hacer sonar / Quitar» e interruptores por función.
 
-### Fase 4 — Funciones de continuidad ⬜
-- [ ] Batería, buscar mi teléfono y portapapeles (`GetConnectedDevices`, `RingDevice` y `SyncClipboard` dejan de ser esbozos).
-- [ ] Notificaciones en `crates/notifications`, con descartar y responder.
-- [ ] Compartir archivos y enlaces; control de reproducción (MPRIS).
+### Fase 4 — Funciones de continuidad ✅ (2026-12-23)
+- [x] Batería (con aviso de batería baja), buscar mi teléfono y portapapeles bidireccional anti-bucle (`GetConnectedDevices`, `RingDevice`, `SyncClipboard` y `PublishUniversalClipboard`).
+- [x] Notificaciones en `org.freedesktop.Notifications` con acción `inline-reply` conectada a `NotificationReplied` y descarte bidireccional por `NotificationClosed`.
+- [x] Compartir archivos y enlaces (`ShareFile`, `ShareKdeConnectUrl`) y control multimedia (`SendKdeConnectMediaAction` / MPRIS).
 
-### Fase 5 — Centro de Control y privacidad ⬜
-- [ ] Widget «Teléfono» (batería, Buscar, Duplicar, Cámara).
-- [ ] Fila «Teléfono Android» en «Datos y la privacidad».
+### Fase 5 — Centro de Control y privacidad ✅ (2026-12-23)
+- [x] Widget «Teléfono Android» en el Centro de Control (`crates/top-bar/src/ui/link_panel.rs`: nombre, batería, Duplicar, Cámara y Buscar), además de `malus-de-ctl link {status,ring,share,pair-code,mirror,camera}`.
+- [x] Fila «Teléfono Android» añadida en «Datos y la privacidad» (`crates/settings/src/link_privacy.rs`).
 
 ### Fase 6 — Paquetes ⬜
 - [ ] COPR de Malus con `scrcpy` (empaquetado desde el código fuente, con su servidor para Android), actualizado con cada versión.
-- [ ] `android-tools` y `scrcpy` en el instalador y en `PACKAGE_MANIFEST.md`: en Fedora, `scrcpy` desde el COPR de Malus; en Debian, Ubuntu y Arch, desde sus repositorios.
+- [x] `android-tools` y `scrcpy` en el instalador (`automate-install.sh`) y en `PACKAGE_MANIFEST.md` (en Fedora habilitando el COPR `zeno/scrcpy`, configurable con `MALUS_SCRCPY_COPR` cuando exista el COPR propio; en Debian/Ubuntu y Arch desde repos oficiales).
 - [ ] `v4l2loopback` como paquete opcional desde la distribución (RPM Fusion free en Fedora, DKMS oficial en Debian/Arch), con la guía de Secure Boot.
-- [ ] Reglas de cortafuegos para los puertos 1714–1764 si `firewalld` está activo.
+- [x] Reglas de cortafuegos para los puertos 1714–1764 (`scripts/malus-de-link-firewall.sh --with-kdeconnect`).

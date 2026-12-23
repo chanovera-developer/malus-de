@@ -100,10 +100,14 @@ sudo dnf install -y \
     qt5-qtwayland \
     qt6-qtwayland \
     xorg-x11-server-Xwayland \
+    android-tools \
+    scrcpy \
     dnf5-plugin-automatic
 ```
 
-> **Malus Link (LocalSend):** `openssl` crea el certificado con el que se cifran las transferencias. Además hay que abrir el puerto 53317 (TCP y UDP) en el cortafuegos; [`scripts/install-session.sh`](../scripts/install-session.sh) lo hace con [`scripts/malus-de-link-firewall.sh`](../scripts/malus-de-link-firewall.sh) en firewalld (zona predeterminada) y en ufw. Si al activar la recepción sigue cerrado, Malus Link ofrece abrirlo.
+> **Teléfono Android (`scrcpy` en Fedora):** `scrcpy` no está en los repositorios oficiales de Fedora; `automate-install.sh` habilita el COPR `zeno/scrcpy` (configurable con `MALUS_SCRCPY_COPR`) antes de instalarlo (`sudo dnf copr enable -y zeno/scrcpy`).
+
+> **Malus Link (LocalSend, Graft y KDE Connect):** `openssl` crea el certificado con el que se cifran las transferencias. Además hay que abrir los puertos `53317` (LocalSend/Graft) y `1714–1764` (KDE Connect) por TCP y UDP en el cortafuegos; [`scripts/install-session.sh`](../scripts/install-session.sh) lo hace con [`scripts/malus-de-link-firewall.sh --with-kdeconnect`](../scripts/malus-de-link-firewall.sh) en firewalld (zona predeterminada) y en ufw. Si al activar la recepción sigue cerrado, Malus Link ofrece abrirlo.
 
 > **Actualizaciones automáticas:** `automate-install.sh` las activa con [`scripts/malus-de-auto-updates.sh`](../scripts/malus-de-auto-updates.sh): buscar y descargar a diario, sin instalar. En Fedora usa `dnf5-automatic.timer`, en Debian `apt-daily.timer` y en Arch `checkupdates --download` (`pacman-contrib`). Ajustes > General > Actualización de software las activa o desactiva después.
 
@@ -171,7 +175,9 @@ sudo apt install -y \
     fonts-inter \
     qtwayland5 \
     qt6-wayland \
-    xwayland
+    xwayland \
+    adb \
+    scrcpy
 ```
 
 ### B. Dependencias de Compilación (`apt` para desarrolladores)
@@ -236,6 +242,8 @@ sudo pacman -S --needed \
     qt5-wayland \
     qt6-wayland \
     xorg-xwayland \
+    android-tools \
+    scrcpy \
     pacman-contrib
 ```
 
