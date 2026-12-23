@@ -18,17 +18,20 @@ mod localsend;
 // Paquetes de KDE Connect (ADR 0019), para cuando se implemente.
 #[allow(dead_code)]
 mod protocol;
+mod spatial;
 
 use airdrop::{
     scan_airdrop_peers, send_airdrop_file, send_airdrop_url, set_airdrop_mode, AirDropEngine,
     AirDropMode, AirDropPeer,
 };
 use localsend::{LocalSendEngine, LOCALSEND_PEER_PREFIX};
+use spatial::SpatialManager;
 
 #[derive(Clone)]
 pub struct LinkServer {
     pub airdrop: Arc<Mutex<AirDropEngine>>,
     pub localsend: Arc<LocalSendEngine>,
+    pub spatial: Arc<SpatialManager>,
     pub awdl_enabled: Arc<AtomicBool>,
     #[allow(dead_code)]
     pub is_running: Arc<AtomicBool>,
@@ -476,6 +479,90 @@ impl LinkServer {
         signal_ctxt: &zbus::SignalContext<'_>,
         offer_json: &str,
     ) -> zbus::Result<()>;
+
+    // =====================================================================
+    // Continuidad Espacial (ADR 0025): Control Universal, Pantalla Virtual y Ventana Remota
+    // =====================================================================
+
+    #[zbus(name = "GetSpatialStatusJson")]
+    async fn get_spatial_status_json(&self) -> String {
+        serde_json::to_string(&self.spatial.status_snapshot()).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    #[zbus(name = "SetUniversalControlConfig")]
+    async fn set_universal_control_config(
+        &self,
+        enabled: bool,
+        push_through_edge: bool,
+        auto_reconnect: bool,
+        left_edge_device: String,
+        right_edge_device: String,
+    ) -> bool {
+        self.spatial.set_universal_control_config(
+            enabled,
+            push_through_edge,
+            auto_reconnect,
+            left_edge_device,
+            right_edge_device,
+        )
+    }
+
+    #[zbus(name = "StartVirtualDisplay")]
+    async fn start_virtual_display(
+        &self,
+        target: String,
+        width: u32,
+        height: u32,
+        fps: u32,
+        side: String,
+    ) -> (bool, String) {
+        let sp = Arc::clone(&self.spatial);
+        let edge = malus_de_common::spatial::SpatialEdge::from_str_opt(&side)
+            .unwrap_or(malus_de_common::spatial::SpatialEdge::Right);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let res = match sp.start_virtual_display(&target, width, height, fps, edge) {
+                Ok(sid) => (true, sid),
+                Err(err) => (false, err),
+            };
+            let _ = tx.send_blocking(res);
+        });
+        rx.recv()
+            .await
+            .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
+    }
+
+    #[zbus(name = "StopVirtualDisplay")]
+    async fn stop_virtual_display(&self) -> bool {
+        self.spatial.stop_virtual_display()
+    }
+
+    #[zbus(name = "StartRemoteWindow")]
+    async fn start_remote_window(
+        &self,
+        target: String,
+        window_id: u64,
+        fps: u32,
+    ) -> (bool, String) {
+        let sp = Arc::clone(&self.spatial);
+        let win_opt = (window_id > 0).then_some(window_id);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let res = match sp.start_remote_window(&target, win_opt, fps) {
+                Ok(sid) => (true, sid),
+                Err(err) => (false, err),
+            };
+            let _ = tx.send_blocking(res);
+        });
+        rx.recv()
+            .await
+            .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
+    }
+
+    #[zbus(name = "StopRemoteWindow")]
+    async fn stop_remote_window(&self) -> bool {
+        self.spatial.stop_remote_window()
+    }
 }
 
 fn main() -> Result<()> {
@@ -497,10 +584,20 @@ fn main() -> Result<()> {
     let (offer_tx, offer_rx) = async_channel::bounded::<String>(32);
     localsend_engine.set_graft_offer_notifier(offer_tx);
 
-    // Suscribirse al IPC del compositor para idioma, foco de ventanas (Graft) y bloqueo de pantalla.
+    let spatial_manager = SpatialManager::new(Arc::clone(&localsend_engine));
+    {
+        let sp_handler = Arc::clone(&spatial_manager);
+        localsend_engine.set_spatial_tunnel_handler(Arc::new(move |stream, leftover, client_fp| {
+            sp_handler.handle_incoming_tunnel(stream, leftover, client_fp);
+        }));
+    }
+
+    // Suscribirse al IPC del compositor para idioma, foco de ventanas (Graft), bloqueo y bordes de Control Universal.
     let ls_ipc = Arc::clone(&localsend_engine);
+    let sp_ipc = Arc::clone(&spatial_manager);
     std::thread::spawn(move || loop {
         if let Ok(stream) = connect_ipc_socket() {
+            sp_ipc.push_universal_control_config_to_compositor();
             let reader = BufReader::new(stream);
             for line in reader.lines().map_while(Result::ok) {
                 match serde_json::from_str::<IpcMessage>(&line) {
@@ -513,6 +610,21 @@ fn main() -> Result<()> {
                     }
                     Ok(IpcMessage::SessionLockChanged { locked }) => {
                         ls_ipc.set_session_locked(locked);
+                        sp_ipc.set_session_locked(locked);
+                    }
+                    Ok(IpcMessage::UniversalControlEdgeTriggered {
+                        edge,
+                        target_fingerprint,
+                        normalized_y,
+                    }) => {
+                        sp_ipc.trigger_universal_control_edge(
+                            edge,
+                            target_fingerprint,
+                            normalized_y,
+                        );
+                    }
+                    Ok(IpcMessage::UniversalControlReleased) => {
+                        sp_ipc.release_universal_control();
                     }
                     _ => {}
                 }
@@ -528,12 +640,14 @@ fn main() -> Result<()> {
     let s_server = LinkServer {
         airdrop: airdrop_engine.clone(),
         localsend: Arc::clone(&localsend_engine),
+        spatial: Arc::clone(&spatial_manager),
         awdl_enabled: Arc::new(AtomicBool::new(false)),
         is_running: is_running.clone(),
     };
 
-    // Escuchar suspensión del sistema (`PrepareForSleep`) en segundo plano para pausar Graft al dormir.
+    // Escuchar suspensión del sistema (`PrepareForSleep`) en segundo plano para pausar Graft y Continuidad Espacial al dormir.
     let ls_sleep = Arc::clone(&localsend_engine);
+    let sp_sleep = Arc::clone(&spatial_manager);
     std::thread::spawn(move || {
         let Ok(sys_conn) = zbus::blocking::Connection::system() else {
             return;
@@ -553,6 +667,7 @@ fn main() -> Result<()> {
             if let Ok(going_to_sleep) = msg.body().deserialize::<bool>() {
                 if going_to_sleep {
                     ls_sleep.set_session_locked(true);
+                    sp_sleep.set_session_locked(true);
                 }
             }
         }

@@ -181,6 +181,8 @@ struct IncomingSession {
     files: HashMap<String, PendingFile>,
 }
 
+type SpatialTunnelHandler = Arc<dyn Fn(LinkStream, Vec<u8>, &str) + Send + Sync>;
+
 struct LocalSendShared {
     mode: AirDropMode,
     /// Expiración automática de 10 minutos del modo «Todos» (ADR 0024, A7).
@@ -215,6 +217,8 @@ struct LocalSendShared {
     pairing: Option<PairingWindow>,
     /// Estado de actividad y Portapapeles Universal de Graft (ADR 0018).
     graft: GraftState,
+    /// Manejador de túneles de Continuidad Espacial (`/api/malus/v1/graft/spatial`, ADR 0025).
+    spatial_handler: Option<SpatialTunnelHandler>,
     last_received_files: Vec<String>,
     last_error: Option<String>,
 }
@@ -436,6 +440,7 @@ impl LocalSendEngine {
             my_devices,
             pairing: None,
             graft: GraftState::default(),
+            spatial_handler: None,
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -663,6 +668,65 @@ impl LocalSendEngine {
     pub fn set_graft_offer_notifier(&self, tx: async_channel::Sender<String>) {
         let mut st = self.shared.lock().unwrap();
         st.graft.offer_changed_tx = Some(tx);
+    }
+
+    pub(crate) fn set_spatial_tunnel_handler(&self, handler: SpatialTunnelHandler) {
+        self.shared.lock().unwrap().spatial_handler = Some(handler);
+    }
+
+    pub fn our_alias(&self) -> String {
+        self.shared.lock().unwrap().alias.clone()
+    }
+
+    /// Abre un túnel mTLS autenticado (`POST /api/malus/v1/graft/spatial` -> `101 Switching Protocols`)
+    /// hacia un equipo que pertenezca a «Mis equipos» (`my_devices.json`).
+    pub(crate) fn open_spatial_tunnel(&self, target: &str) -> Result<(String, LinkStream), String> {
+        let peer = self.resolve_target_peer(target)?;
+        if !peer.protocol.eq_ignore_ascii_case("https") {
+            return Err("La continuidad espacial requiere HTTPS (TLS mutuo)".to_string());
+        }
+        {
+            let st = self.shared.lock().unwrap();
+            if !st.is_my_device(&peer.fingerprint) {
+                return Err("El equipo destino no está emparejado en «Mis equipos»".to_string());
+            }
+        }
+        let auth = PeerAuth::for_peer(&self.shared, &peer);
+        let mut stream = connect_peer_stream(peer.ip, peer.port, "https", &auth)?;
+        let req = format!(
+            "POST /api/malus/v1/graft/spatial HTTP/1.1\r\nHost: {}:{}\r\nConnection: Upgrade\r\nUpgrade: {}\r\nContent-Length: 0\r\n\r\n",
+            peer.ip,
+            peer.port,
+            malus_de_common::spatial::SPATIAL_UPGRADE_PROTOCOL,
+        );
+        stream
+            .write_all(req.as_bytes())
+            .map_err(|e| format!("Error enviando upgrade espacial: {}", e))?;
+        stream.flush().ok();
+
+        let mut reader = BufReader::new(stream);
+        let status_line = read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES)
+            .map_err(|e| format!("Error leyendo respuesta espacial: {}", e))?
+            .ok_or_else(|| "Respuesta vacía al abrir túnel espacial".to_string())?;
+        let status = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(500);
+        while let Some(line) = read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES)
+            .map_err(|e| format!("Error leyendo cabeceras espaciales: {}", e))?
+        {
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        if status != 101 {
+            return Err(format!(
+                "El equipo remoto rechazó el túnel espacial (HTTP {})",
+                status
+            ));
+        }
+        Ok((peer.fingerprint, reader.into_inner()))
     }
 
     pub fn publish_graft_activity(&self, activity: GraftActivity) -> Result<(), String> {
@@ -1074,9 +1138,74 @@ impl LocalSendEngine {
 // Capa de transporte dual (HTTP plano + HTTPS vía GIO/GnuTLS)
 // =========================================================================
 
-enum LinkStream {
+pub(crate) enum LinkStream {
     Plain(TcpStream),
     Tls(gio::TlsConnection),
+}
+
+// SAFETY: `LinkStream` se transfiere con propiedad exclusiva a un único hilo (o se divide en
+// `GioReadHalf` y `GioWriteHalf`, cuyos `GInputStream`/`GOutputStream` son independientes en GIO).
+unsafe impl Send for LinkStream {}
+
+struct GioReadHalf {
+    input: gio::InputStream,
+    _conn: gio::TlsConnection,
+}
+
+unsafe impl Send for GioReadHalf {}
+
+impl Read for GioReadHalf {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.input
+            .read(buf, gio::Cancellable::NONE)
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))
+    }
+}
+
+struct GioWriteHalf {
+    output: gio::OutputStream,
+    _conn: gio::TlsConnection,
+}
+
+unsafe impl Send for GioWriteHalf {}
+
+impl Write for GioWriteHalf {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.output
+            .write(buf, gio::Cancellable::NONE)
+            .map(|n| n.max(0) as usize)
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output
+            .flush(gio::Cancellable::NONE)
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))
+    }
+}
+
+impl LinkStream {
+    pub(crate) fn split_io(
+        self,
+    ) -> io::Result<(Box<dyn Read + Send>, Box<dyn Write + Send>)> {
+        match self {
+            LinkStream::Plain(s) => {
+                let r = s.try_clone()?;
+                Ok((Box::new(r), Box::new(s)))
+            }
+            LinkStream::Tls(t) => {
+                let input = t.input_stream();
+                let output = t.output_stream();
+                Ok((
+                    Box::new(GioReadHalf {
+                        input,
+                        _conn: t.clone(),
+                    }),
+                    Box::new(GioWriteHalf { output, _conn: t }),
+                ))
+            }
+        }
+    }
 }
 
 impl Read for LinkStream {
@@ -1988,6 +2117,32 @@ fn handle_http_connection(
         }
         ("GET", "/api/malus/v1/graft/clipboard") => {
             handle_graft_get_clipboard(reader.get_mut(), shared, client_fp);
+        }
+        ("POST", "/api/malus/v1/graft/spatial") => {
+            if let Some(fp) = require_my_device_fp(reader.get_mut(), shared, client_fp) {
+                let handler = shared.lock().unwrap().spatial_handler.clone();
+                if let Some(handler) = handler {
+                    let upgrade_resp = format!(
+                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: {}\r\nConnection: Upgrade\r\n\r\n",
+                        malus_de_common::spatial::SPATIAL_UPGRADE_PROTOCOL,
+                    );
+                    if reader.get_mut().write_all(upgrade_resp.as_bytes()).is_ok()
+                        && reader.get_mut().flush().is_ok()
+                    {
+                        let leftover = reader.buffer().to_vec();
+                        let stream = reader.into_inner();
+                        handler(stream, leftover, fp);
+                    }
+                } else {
+                    let _ = write_http_response(
+                        reader.get_mut(),
+                        503,
+                        "Service Unavailable",
+                        "text/plain",
+                        b"Spatial handler unavailable",
+                    );
+                }
+            }
         }
         _ => {
             let _ = write_http_response(reader.get_mut(), 404, "Not Found", "text/plain", b"");
@@ -4027,6 +4182,7 @@ mod tests {
             my_devices: HashMap::new(),
             pairing: None,
             graft: GraftState::default(),
+            spatial_handler: None,
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -4073,6 +4229,7 @@ mod tests {
             my_devices: HashMap::new(),
             pairing: None,
             graft: GraftState::default(),
+            spatial_handler: None,
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -4132,6 +4289,7 @@ mod tests {
             my_devices: HashMap::new(),
             pairing: None,
             graft: GraftState::default(),
+            spatial_handler: None,
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -4178,6 +4336,7 @@ mod tests {
             my_devices: HashMap::new(),
             pairing: None,
             graft: GraftState::default(),
+            spatial_handler: None,
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -4241,6 +4400,7 @@ mod tests {
             my_devices: HashMap::new(),
             pairing: None,
             graft: GraftState::default(),
+            spatial_handler: None,
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -4287,6 +4447,7 @@ mod tests {
             my_devices: HashMap::new(),
             pairing: None,
             graft: GraftState::default(),
+            spatial_handler: None,
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -4374,6 +4535,7 @@ mod tests {
             my_devices: HashMap::new(),
             pairing: None,
             graft: GraftState::default(),
+            spatial_handler: None,
             last_received_files: Vec::new(),
             last_error: None,
         }))
@@ -5366,6 +5528,153 @@ mod tests {
             .0,
             403
         );
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle_a.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn spatial_mtls_tunnel_upgrades_for_my_devices_and_rejects_contacts() {
+        use malus_de_common::spatial::{
+            read_spatial_packet, write_spatial_packet, SpatialPacket, SpatialRole, VideoCodec,
+        };
+
+        let tmp = scratch("spatial-mtls");
+        let id_a = make_identity(&tmp.join("a"));
+        let id_b = make_identity(&tmp.join("b"));
+        let id_contact = make_identity(&tmp.join("contact"));
+        let dl_a = tmp.join("dl_a");
+        let dl_b = tmp.join("dl_b");
+        fs::create_dir_all(&dl_a).unwrap();
+        fs::create_dir_all(&dl_b).unwrap();
+
+        let running = Arc::new(AtomicBool::new(true));
+        let shared_a = engine_state(
+            AirDropMode::ContactsOnly,
+            "Equipo A",
+            &id_a.fp,
+            0,
+            Some(&id_a),
+            &dl_a,
+            &[id_contact.fp.as_str()],
+        );
+        // Emparejar B en `my_devices` de A, y A en `my_devices` de B.
+        shared_a.lock().unwrap().store_my_device(MyDevice {
+            fingerprint: id_b.fp.clone(),
+            alias: "Equipo B".into(),
+            device_model: "Malus DE".into(),
+            device_type: "desktop".into(),
+            added: 1,
+            group_id: None,
+        });
+        shared_a.lock().unwrap().spatial_handler = Some(Arc::new(|mut stream, _leftover, _fp| {
+            if let Ok(SpatialPacket::Hello { session_id, .. }) = read_spatial_packet(&mut stream) {
+                let _ = write_spatial_packet(
+                    &mut stream,
+                    &SpatialPacket::Ack {
+                        accepted: true,
+                        session_id: session_id.clone(),
+                        reason: String::new(),
+                        actual_width: 1280,
+                        actual_height: 720,
+                    },
+                );
+                let _ = write_spatial_packet(
+                    &mut stream,
+                    &SpatialPacket::VideoFrame {
+                        session_id,
+                        width: 2,
+                        height: 2,
+                        stride: 8,
+                        codec: VideoCodec::RawRgba,
+                        seq: 1,
+                        payload: vec![255; 16],
+                    },
+                );
+            }
+        }));
+        let (port_a, handle_a) = spawn_receiver(&shared_a, &running);
+
+        // 1. Contacto LocalSend (no en my_devices) recibe 403 en /api/malus/v1/graft/spatial.
+        let auth_contact = PeerAuth {
+            expected_fingerprint: Some(id_a.fp.clone()),
+            client_identity: Some((id_contact.cert.clone(), id_contact.key.clone())),
+        };
+        let (st_contact, _) = http_post_json(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port_a,
+            "https",
+            &auth_contact,
+            "/api/malus/v1/graft/spatial",
+            b"",
+        )
+        .unwrap();
+        assert_eq!(st_contact, 403);
+
+        // 2. Equipo B (en my_devices) abre túnel 101 mTLS e intercambia paquetes binarios.
+        let shared_b = engine_state(
+            AirDropMode::Off,
+            "Equipo B",
+            &id_b.fp,
+            0,
+            Some(&id_b),
+            &dl_b,
+            &[],
+        );
+        shared_b.lock().unwrap().store_my_device(MyDevice {
+            fingerprint: id_a.fp.clone(),
+            alias: "Equipo A".into(),
+            device_model: "Malus DE".into(),
+            device_type: "desktop".into(),
+            added: 1,
+            group_id: None,
+        });
+        let peer_id_a = add_peer(&shared_b, &id_a.fp, port_a);
+        let engine_b = LocalSendEngine {
+            shared: Arc::clone(&shared_b),
+            running: Arc::clone(&running),
+        };
+        let (fp_got, mut tunnel) = engine_b
+            .open_spatial_tunnel(&peer_id_a)
+            .expect("túnel mTLS espacial debe abrir con 101");
+        assert_eq!(fp_got, id_a.fp);
+
+        write_spatial_packet(
+            &mut tunnel,
+            &SpatialPacket::Hello {
+                role: SpatialRole::VirtualDisplay,
+                session_id: "s-test".into(),
+                device_alias: "Equipo B".into(),
+                width: 1280,
+                height: 720,
+                scale: 1.0,
+                fps: 30,
+                window_id: None,
+                title: "Test".into(),
+                app_id: String::new(),
+            },
+        )
+        .unwrap();
+        match read_spatial_packet(&mut tunnel).unwrap() {
+            SpatialPacket::Ack {
+                accepted: true,
+                actual_width: 1280,
+                actual_height: 720,
+                ..
+            } => {}
+            other => panic!("Ack inesperado: {:?}", other),
+        }
+        match read_spatial_packet(&mut tunnel).unwrap() {
+            SpatialPacket::VideoFrame {
+                width: 2,
+                height: 2,
+                seq: 1,
+                payload,
+                ..
+            } => assert_eq!(payload.len(), 16),
+            other => panic!("VideoFrame inesperado: {:?}", other),
+        }
 
         running.store(false, Ordering::SeqCst);
         let _ = handle_a.join();

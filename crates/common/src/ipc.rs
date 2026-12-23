@@ -525,6 +525,55 @@ pub enum IpcMessage {
         #[serde(default)]
         view_options_visible: bool,
     },
+    /// Actualiza la configuración de Control Universal en el compositor (ADR 0025).
+    ConfigureUniversalControl {
+        enabled: bool,
+        push_through_edge: bool,
+        left_edge_device: Option<String>,
+        right_edge_device: Option<String>,
+    },
+    /// Crea o actualiza la Pantalla Externa Virtual (`VIRTUAL-GRAFT-1`) en el compositor (ADR 0025).
+    CreateVirtualDisplay {
+        session_id: String,
+        target_fingerprint: String,
+        width: u32,
+        height: u32,
+        scale: f64,
+        fps: u32,
+        side: crate::spatial::SpatialEdge,
+        #[serde(default = "default_spatial_quality")]
+        jpeg_quality: u8,
+    },
+    /// Destruye la Pantalla Externa Virtual activa en el compositor (ADR 0025).
+    DestroyVirtualDisplay,
+    /// Inicia el streaming de una ventana toplevel individual hacia otro equipo (ADR 0025).
+    /// Si `window_id` es `None`, exporta la ventana actualmente enfocada.
+    StartRemoteWindowStream {
+        session_id: String,
+        target_fingerprint: String,
+        #[serde(default)]
+        window_id: Option<u64>,
+        fps: u32,
+        #[serde(default = "default_spatial_quality")]
+        jpeg_quality: u8,
+    },
+    /// Detiene el streaming de una ventana remota individual (o de todas si `session_id` es vacío).
+    StopRemoteWindowStream {
+        #[serde(default)]
+        session_id: String,
+    },
+    /// Notificación del compositor a `malus-de-link`: el puntero cruzó el borde configurado para Control Universal.
+    UniversalControlEdgeTriggered {
+        edge: crate::spatial::SpatialEdge,
+        target_fingerprint: String,
+        normalized_y: f64,
+    },
+    /// Notificación del compositor a `malus-de-link`: el usuario liberó Control Universal localmente (`Ctrl+Alt+Esc`).
+    UniversalControlReleased,
+}
+
+fn default_spatial_quality() -> u8 {
+    80
 }
 
 /// Asegura que `dir` exista como directorio real propiedad de `uid` con permisos `0700`.

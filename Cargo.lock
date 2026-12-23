@@ -2385,6 +2385,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-spatial-viewer"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "clap",
+ "gdk-pixbuf",
+ "gio",
+ "glib",
+ "gtk4",
+ "malus-de-common",
+ "tracing",
+]
+
+[[package]]
 name = "malus-de-terminal"
 version = "0.1.0"
 dependencies = [
