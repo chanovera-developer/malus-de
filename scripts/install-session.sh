@@ -65,6 +65,7 @@ BINARIES=(
     "malus-de-crash-reporter"
     "malus-de-passwords"
     "malus-de-terminal"
+    "malus-de-spatial-viewer"
 )
 
 for bin in "${BINARIES[@]}"; do

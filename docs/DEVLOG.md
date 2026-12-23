@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Continuidad Espacial sobre Graft: Control Universal, Pantalla Externa Virtual y Ventana Remota Individual
+
+Sobre la confianza mTLS de «Mis equipos» (Graft, ADR 0018), se implementa la **Continuidad Espacial** ([ADR 0025](decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)) con tres modos de operación unificados en el puerto `53317/TCP`:
+
+### Cambios Clave
+- **Protocolo binario y configuración ([`crates/common/src/spatial.rs`](../crates/common/src/spatial.rs), [`ipc.rs`](../crates/common/src/ipc.rs)):** `SpatialPacket` con enmarcado binario acotado (`MAX_SPATIAL_FRAME_BYTES = 16 MiB`, validación de coordenadas y resoluciones), `SpatialConfig` (`0600`) en `spatial-continuity.toml` y socket Unix privado `$XDG_RUNTIME_DIR/malus-spatial.sock` (`0600`, verificación `SO_PEERCRED`).
+- **Túnel mTLS y orquestación ([`crates/link/src/spatial.rs`](../crates/link/src/spatial.rs), [`localsend.rs`](../crates/link/src/localsend.rs), [`main.rs`](../crates/link/src/main.rs)):** upgrade `HTTP/1.1 101 Switching Protocols` (`Upgrade: malus-spatial-v1`) en `POST /api/malus/v1/graft/spatial` restringido estrictamente a `my_devices.json`, puente full-duplex hacia el compositor o visor local y API D-Bus (`GetSpatialStatusJson`, `SetUniversalControlConfig`, `StartVirtualDisplay`/`StopVirtualDisplay`, `StartRemoteWindow`/`StopRemoteWindow`).
+- **Motor del compositor ([`crates/compositor/src/spatial.rs`](../crates/compositor/src/spatial.rs), [`capture.rs`](../crates/compositor/src/capture.rs), [`state.rs`](../crates/compositor/src/state.rs), [`drm.rs`](../crates/compositor/src/backend/drm.rs), [`winit.rs`](../crates/compositor/src/backend/winit.rs)):**
+  - **Control Universal:** cruce por borde izquierdo/derecho configurable con empuje opcional, reenvío de puntero/rueda/teclado, retorno automático por el borde opuesto y escape local garantizado `Ctrl+Alt+Esc`.
+  - **Pantalla Externa Virtual (`VIRTUAL-GRAFT-1`):** `Output` virtual mapeado en `Space`, renderizado offscreen GPU + codificación JPEG en hilo dedicado (`gdk-pixbuf`) con puntero dibujado y retorno de input absoluto.
+  - **Ventana Remota Individual:** asignación eager de `window_id` en `new_toplevel`, captura aislada en memoria (`capture_isolated_window_rgba`), sincronización de título (`WindowMeta`), redimensionamiento remoto (`ResizeRequest`) y retorno de foco/input hacia la ventana exacta.
+- **Visor nativo, Ajustes y CLI ([`crates/spatial-viewer`](../crates/spatial-viewer/src/main.rs), [`displays_pane.rs`](../crates/settings/src/displays_pane.rs), [`crates/ctl`](../crates/ctl/src/main.rs), [`install-session.sh`](../scripts/install-session.sh)):** nuevo binario `malus-de-spatial-viewer` (pantalla completa con barra flotante para Pantalla Virtual y ventana redimensionable para Ventana Remota), tarjeta *Continuidad entre equipos (Graft)* + activación de los 3 controles de *Avanzado…* en *Ajustes › Pantallas*, y subcomandos `malus-de-ctl spatial {status,control,extend,disconnect-display,send-window,stop-window}`.
+
+### Verificación
+- Suite offline: `malus-de-common spatial` (3/3), `malus-de-link` (39/39 incluyendo upgrade mTLS `101` + `403` para contactos LocalSend), `malus-de-compositor spatial` (2/2 incluyendo cruce de borde, `Ctrl+Alt+Esc` y codificación JPEG), y `cargo check` limpio en `spatial-viewer`, `settings` y `ctl`.
+
+---
+
 ## [2026-12-23] — Graft: continuidad entre equipos sin cuenta y Portapapeles Universal (Fases 1–5)
 
 Se implementa el núcleo completo de **Graft** ([ADR 0018](decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md), Fases 1–5): emparejamiento seguro entre equipos propios en la misma red local, canal privado de actividad con icono en el Dock, integración con Branches, Terminal y navegadores, y Portapapeles Universal con filtrado estricto de secretos.

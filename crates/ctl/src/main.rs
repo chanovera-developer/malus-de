@@ -118,6 +118,61 @@ enum Commands {
         #[command(subcommand)]
         action: GraftAction,
     },
+
+    /// Controla Continuidad Espacial: Control Universal, Pantalla Externa Virtual y Ventana Remota Individual (ADR 0025)
+    Spatial {
+        #[command(subcommand)]
+        action: SpatialAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SpatialAction {
+    /// Muestra el estado actual de Control Universal, Pantalla Virtual y Ventana Remota
+    Status,
+    /// Configura Control Universal (bordes izquierdo/derecho enlazados a equipos de «Mis equipos»)
+    Control {
+        /// Activa o desactiva Control Universal
+        #[arg(long, default_value_t = true)]
+        enabled: bool,
+        /// Exigir empuje en el borde antes de cruzar
+        #[arg(long, default_value_t = true)]
+        push_edge: bool,
+        /// Huella del equipo en el borde izquierdo (o vacío/off para desactivar)
+        #[arg(long, default_value = "")]
+        left: String,
+        /// Huella del equipo en el borde derecho (o vacío/off para desactivar)
+        #[arg(long, default_value = "")]
+        right: String,
+    },
+    /// Extiende el escritorio creando una Pantalla Externa Virtual hacia un equipo emparejado
+    Extend {
+        /// Alias, ID o huella del equipo en «Mis equipos»
+        target: String,
+        #[arg(long, default_value_t = 1920)]
+        width: u32,
+        #[arg(long, default_value_t = 1080)]
+        height: u32,
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+        /// Posición del monitor virtual (`left` o `right`)
+        #[arg(long, default_value = "right")]
+        side: String,
+    },
+    /// Desconecta la Pantalla Externa Virtual activa
+    DisconnectDisplay,
+    /// Envía la ventana activa (o `--window-id`) como Ventana Remota Individual hacia un equipo emparejado
+    SendWindow {
+        /// Alias, ID o huella del equipo en «Mis equipos»
+        target: String,
+        /// ID de ventana opcional (0 = ventana enfocada actual)
+        #[arg(long, default_value_t = 0)]
+        window_id: u64,
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+    },
+    /// Detiene la Ventana Remota Individual activa
+    StopWindow,
 }
 
 #[derive(Subcommand, Debug)]
@@ -433,6 +488,7 @@ fn main() -> Result<()> {
             }
         },
         Commands::Graft { action } => handle_graft_command(action)?,
+        Commands::Spatial { action } => handle_spatial_command(action)?,
         Commands::Link { action } => match action {
             LinkAction::Status => {
                 println!("{}", t("ctl.link_status"));
@@ -1507,6 +1563,130 @@ fn handle_graft_command(action: GraftAction) -> Result<()> {
                     let _ = stdout.flush();
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+fn handle_spatial_command(action: SpatialAction) -> Result<()> {
+    let conn = zbus::blocking::Connection::session()?;
+    match action {
+        SpatialAction::Status => {
+            let reply = conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "GetSpatialStatusJson",
+                &(),
+            )?;
+            let json: String = reply.body().deserialize()?;
+            if let Ok(st) =
+                serde_json::from_str::<malus_de_common::spatial::SpatialStatusSnapshot>(&json)
+            {
+                println!("Control Universal: {}", if st.universal_control_enabled { "activo" } else { "desactivado" });
+                println!("  Borde izquierdo: {}", st.left_edge_device.as_deref().unwrap_or("desactivado"));
+                println!("  Borde derecho:   {}", st.right_edge_device.as_deref().unwrap_or("desactivado"));
+                println!(
+                    "Pantalla externa virtual: {}",
+                    st.active_virtual_display_peer
+                        .as_deref()
+                        .unwrap_or("inactiva")
+                );
+                println!(
+                    "Ventana remota individual: {}",
+                    st.active_remote_window_peer
+                        .as_deref()
+                        .unwrap_or("inactiva")
+                );
+            } else {
+                println!("{json}");
+            }
+        }
+        SpatialAction::Control {
+            enabled,
+            push_edge,
+            left,
+            right,
+        } => {
+            let norm = |s: String| {
+                let t = s.trim();
+                if t.is_empty() || t.eq_ignore_ascii_case("off") || t.eq_ignore_ascii_case("none") {
+                    String::new()
+                } else {
+                    t.to_string()
+                }
+            };
+            let reply = conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "SetUniversalControlConfig",
+                &(enabled, push_edge, true, norm(left), norm(right)),
+            )?;
+            let ok: bool = reply.body().deserialize()?;
+            println!("Control Universal actualizado: {ok}");
+        }
+        SpatialAction::Extend {
+            target,
+            width,
+            height,
+            fps,
+            side,
+        } => {
+            let reply = conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "StartVirtualDisplay",
+                &(target.as_str(), width, height, fps, side.as_str()),
+            )?;
+            let (ok, msg): (bool, String) = reply.body().deserialize()?;
+            if ok {
+                println!("Pantalla externa virtual activa (sesión: {msg})");
+            } else {
+                anyhow::bail!("No se pudo extender la pantalla: {msg}");
+            }
+        }
+        SpatialAction::DisconnectDisplay => {
+            let reply = conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "StopVirtualDisplay",
+                &(),
+            )?;
+            let ok: bool = reply.body().deserialize()?;
+            println!("Pantalla externa virtual desconectada: {ok}");
+        }
+        SpatialAction::SendWindow {
+            target,
+            window_id,
+            fps,
+        } => {
+            let reply = conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "StartRemoteWindow",
+                &(target.as_str(), window_id, fps),
+            )?;
+            let (ok, msg): (bool, String) = reply.body().deserialize()?;
+            if ok {
+                println!("Ventana remota individual activa (sesión: {msg})");
+            } else {
+                anyhow::bail!("No se pudo enviar la ventana: {msg}");
+            }
+        }
+        SpatialAction::StopWindow => {
+            let reply = conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "StopRemoteWindow",
+                &(),
+            )?;
+            let ok: bool = reply.body().deserialize()?;
+            println!("Ventana remota individual detenida: {ok}");
         }
     }
     Ok(())

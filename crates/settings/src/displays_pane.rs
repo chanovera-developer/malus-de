@@ -1145,26 +1145,60 @@ fn show_advanced_modal(
     );
 
     let link_card = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let sp_cfg = Rc::new(RefCell::new(malus_de_common::spatial::SpatialConfig::load()));
+    let push_uc_cfg = |cfg: &malus_de_common::spatial::SpatialConfig| {
+        let _ = cfg.save();
+        let enabled = cfg.universal_control_enabled;
+        let push = cfg.push_through_edge;
+        let auto_rec = cfg.auto_reconnect;
+        let left = cfg.left_edge_device.clone().unwrap_or_default();
+        let right = cfg.right_edge_device.clone().unwrap_or_default();
+        std::thread::spawn(move || {
+            let _ = crate::general_pane::link_dbus_call(
+                "SetUniversalControlConfig",
+                Some(&(enabled, push, auto_rec, left, right).to_variant()),
+                "(b)",
+            );
+        });
+    };
     let (r1, _) = build_switch_row(
         t("settings_displays.link_share_pointer_title"),
         Some(t("settings_displays.link_share_pointer_desc")),
-        true,
-        true,
-        |_| {},
+        sp_cfg.borrow().universal_control_enabled,
+        false,
+        {
+            let cfg_c = sp_cfg.clone();
+            move |val| {
+                cfg_c.borrow_mut().universal_control_enabled = val;
+                push_uc_cfg(&cfg_c.borrow());
+            }
+        },
     );
     let (r2, _) = build_switch_row(
         t("settings_displays.link_push_edge_title"),
         Some(t("settings_displays.link_push_edge_desc")),
-        true,
-        true,
-        |_| {},
+        sp_cfg.borrow().push_through_edge,
+        false,
+        {
+            let cfg_c = sp_cfg.clone();
+            move |val| {
+                cfg_c.borrow_mut().push_through_edge = val;
+                push_uc_cfg(&cfg_c.borrow());
+            }
+        },
     );
     let (r3, _) = build_switch_row(
         t("settings_displays.link_auto_reconnect_title"),
         Some(t("settings_displays.link_auto_reconnect_desc")),
+        sp_cfg.borrow().auto_reconnect,
         false,
-        true,
-        |_| {},
+        {
+            let cfg_c = sp_cfg.clone();
+            move |val| {
+                cfg_c.borrow_mut().auto_reconnect = val;
+                push_uc_cfg(&cfg_c.borrow());
+            }
+        },
     );
     link_card.append(&r1);
     link_card.append(&make_card_separator());
@@ -2079,6 +2113,11 @@ pub fn create_displays_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<d
     cards_col.append(&surface::section_card(&tv_row, WIFI_CARD_SQUIRCLE_RADIUS));
 
     // ========================================================================
+    // 7b. Tarjeta 7: Continuidad espacial (Control Universal, Pantalla Virtual y Ventana Remota)
+    // ========================================================================
+    cards_col.append(&build_spatial_continuity_section(window));
+
+    // ========================================================================
     // 8. Barra inferior derecha: Avanzado... | Night Shift... | ?
     // ========================================================================
     let bottom_actions = GtkBox::builder()
@@ -2830,6 +2869,413 @@ fn make_resolution_list_row(label: &str, active: bool) -> Button {
         .has_frame(false)
         .hexpand(true)
         .build()
+}
+
+/// Tarjeta de Continuidad Espacial (ADR 0025): Control Universal (bordes izquierdo/derecho),
+/// Pantalla Externa Virtual (extender escritorio) y Ventana Remota Individual.
+fn build_spatial_continuity_section(parent_window: &ApplicationWindow) -> GtkBox {
+    use malus_de_common::graft::MyDevice;
+    use malus_de_common::spatial::{SpatialConfig, SpatialStatusSnapshot};
+    use malus_de_ui::select::Select;
+
+    let wrap = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .margin_top(6)
+        .build();
+
+    let hdr = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    hdr.append(
+        &Label::builder()
+            .label(t("settings_displays.spatial_section_title"))
+            .css_classes(["wifi-section-title"])
+            .xalign(0.0)
+            .hexpand(true)
+            .build(),
+    );
+    let (manage_wrap, manage_btn) = button::pill(
+        t("settings_displays.spatial_manage_devices_btn"),
+        surface::Pill::Soft,
+    );
+    {
+        let win = parent_window.clone();
+        manage_btn.connect_clicked(move |_| crate::link_my_devices::show_my_devices(&win));
+    }
+    hdr.append(&manage_wrap);
+    wrap.append(&hdr);
+
+    let card = GtkBox::builder().orientation(Orientation::Vertical).build();
+    let devices_state: Rc<RefCell<Vec<MyDevice>>> = Rc::new(RefCell::new(Vec::new()));
+    let sp_cfg = Rc::new(RefCell::new(SpatialConfig::load()));
+    let vd_active = Rc::new(Cell::new(false));
+    let rw_active = Rc::new(Cell::new(false));
+
+    let make_select_row = |label: &str, select: &Select| -> GtkBox {
+        let row = GtkBox::builder()
+            .orientation(Orientation::Horizontal)
+            .spacing(12)
+            .css_classes(["wifi-pref-row"])
+            .build();
+        row.append(
+            &Label::builder()
+                .label(label)
+                .css_classes(["wifi-row-title"])
+                .xalign(0.0)
+                .hexpand(true)
+                .valign(Align::Center)
+                .build(),
+        );
+        select.widget().set_valign(Align::Center);
+        row.append(select.widget());
+        row
+    };
+
+    let none_lbl = t("settings_displays.spatial_none_opt");
+    let left_select = Select::new(&[none_lbl], 0);
+    let right_select = Select::new(&[none_lbl], 0);
+    let target_select = Select::new(&[t("settings_displays.spatial_no_devices")], 0);
+    let res_options = ["1920 × 1080", "2560 × 1440", "1600 × 900", "1280 × 720"];
+    let res_select = Select::new(&res_options, 0);
+    let side_options = [
+        t("settings_displays.spatial_side_right"),
+        t("settings_displays.spatial_side_left"),
+    ];
+    let side_select = Select::new(&side_options, 0);
+
+    card.append(&make_select_row(
+        t("settings_displays.spatial_uc_left"),
+        &left_select,
+    ));
+    card.append(&make_card_separator());
+    card.append(&make_select_row(
+        t("settings_displays.spatial_uc_right"),
+        &right_select,
+    ));
+    card.append(&make_card_separator());
+    card.append(&make_select_row(
+        t("settings_displays.spatial_target_device"),
+        &target_select,
+    ));
+    card.append(&make_card_separator());
+    card.append(&make_select_row(
+        t("settings_displays.spatial_resolution"),
+        &res_select,
+    ));
+    card.append(&make_card_separator());
+    card.append(&make_select_row(
+        t("settings_displays.spatial_side"),
+        &side_select,
+    ));
+    card.append(&make_card_separator());
+
+    let actions_row = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(10)
+        .css_classes(["wifi-pref-row"])
+        .build();
+    let status_lbl = Label::builder()
+        .label(t("settings_displays.spatial_status_idle"))
+        .css_classes(["card-section-sub"])
+        .xalign(0.0)
+        .hexpand(true)
+        .wrap(true)
+        .build();
+    let (extend_wrap, extend_btn) = button::pill(
+        t("settings_displays.spatial_extend_btn"),
+        surface::Pill::Accent,
+    );
+    extend_wrap.set_valign(Align::Center);
+    let (send_win_wrap, send_win_btn) = button::pill(
+        t("settings_displays.spatial_send_win_btn"),
+        surface::Pill::Soft,
+    );
+    send_win_wrap.set_valign(Align::Center);
+    actions_row.append(&status_lbl);
+    actions_row.append(&send_win_wrap);
+    actions_row.append(&extend_wrap);
+    card.append(&actions_row);
+
+    let push_uc_cfg = |cfg: &SpatialConfig| {
+        let _ = cfg.save();
+        let enabled = cfg.universal_control_enabled;
+        let push = cfg.push_through_edge;
+        let auto_rec = cfg.auto_reconnect;
+        let left = cfg.left_edge_device.clone().unwrap_or_default();
+        let right = cfg.right_edge_device.clone().unwrap_or_default();
+        std::thread::spawn(move || {
+            let _ = crate::general_pane::link_dbus_call(
+                "SetUniversalControlConfig",
+                Some(&(enabled, push, auto_rec, left, right).to_variant()),
+                "(b)",
+            );
+        });
+    };
+
+    // Cambio de borde izquierdo / derecho (Control Universal).
+    {
+        let devs = devices_state.clone();
+        let cfg_c = sp_cfg.clone();
+        left_select.connect_changed(move |idx| {
+            let fp = if idx == 0 {
+                None
+            } else {
+                devs.borrow()
+                    .get((idx - 1) as usize)
+                    .map(|d| d.fingerprint.clone())
+            };
+            cfg_c.borrow_mut().left_edge_device = fp;
+            push_uc_cfg(&cfg_c.borrow());
+        });
+    }
+    {
+        let devs = devices_state.clone();
+        let cfg_c = sp_cfg.clone();
+        right_select.connect_changed(move |idx| {
+            let fp = if idx == 0 {
+                None
+            } else {
+                devs.borrow()
+                    .get((idx - 1) as usize)
+                    .map(|d| d.fingerprint.clone())
+            };
+            cfg_c.borrow_mut().right_edge_device = fp;
+            push_uc_cfg(&cfg_c.borrow());
+        });
+    }
+
+    // Botón Extender pantalla / Desconectar pantalla virtual.
+    {
+        let devs = devices_state.clone();
+        let target_sel = target_select.clone();
+        let res_sel = res_select.clone();
+        let side_sel = side_select.clone();
+        let vd_flag = vd_active.clone();
+        let status_c = status_lbl.clone();
+        extend_btn.connect_clicked(move |btn| {
+            if vd_flag.get() {
+                btn.set_sensitive(false);
+                let (tx, rx) = async_channel::bounded::<bool>(1);
+                std::thread::spawn(move || {
+                    let ok = crate::general_pane::link_dbus_call("StopVirtualDisplay", None, "(b)")
+                        .and_then(|v| v.get::<(bool,)>())
+                        .map(|(b,)| b)
+                        .unwrap_or(false);
+                    let _ = tx.send_blocking(ok);
+                });
+                let btn = btn.clone();
+                let vd_flag = vd_flag.clone();
+                let status_c = status_c.clone();
+                glib::spawn_future_local(async move {
+                    let _ = rx.recv().await;
+                    vd_flag.set(false);
+                    btn.set_label(t("settings_displays.spatial_extend_btn"));
+                    status_c.set_label(t("settings_displays.spatial_status_idle"));
+                    btn.set_sensitive(true);
+                });
+                return;
+            }
+            let idx = target_sel.selected() as usize;
+            let Some(fp) = devs.borrow().get(idx).map(|d| d.fingerprint.clone()) else {
+                status_c.set_label(t("settings_displays.spatial_no_devices"));
+                return;
+            };
+            let (w, h): (u32, u32) = match res_sel.selected() {
+                1 => (2560, 1440),
+                2 => (1600, 900),
+                3 => (1280, 720),
+                _ => (1920, 1080),
+            };
+            let side = if side_sel.selected() == 1 {
+                "left"
+            } else {
+                "right"
+            };
+            btn.set_sensitive(false);
+            let (tx, rx) = async_channel::bounded::<(bool, String)>(1);
+            std::thread::spawn(move || {
+                let res = crate::general_pane::link_dbus_call(
+                    "StartVirtualDisplay",
+                    Some(&(fp, w, h, 30u32, side).to_variant()),
+                    "(bs)",
+                )
+                .and_then(|v| v.get::<(bool, String)>())
+                .unwrap_or_else(|| {
+                    (
+                        false,
+                        t("settings_general.airdrop_link_unavailable").to_string(),
+                    )
+                });
+                let _ = tx.send_blocking(res);
+            });
+            let btn = btn.clone();
+            let vd_flag = vd_flag.clone();
+            let status_c = status_c.clone();
+            glib::spawn_future_local(async move {
+                match rx.recv().await {
+                    Ok((true, _)) => {
+                        vd_flag.set(true);
+                        btn.set_label(t("settings_displays.spatial_disconnect_btn"));
+                        status_c.set_label(t("settings_displays.spatial_status_extended"));
+                    }
+                    Ok((false, msg)) => {
+                        status_c.set_label(&msg);
+                    }
+                    Err(_) => {}
+                }
+                btn.set_sensitive(true);
+            });
+        });
+    }
+
+    // Botón Enviar ventana activa / Detener ventana remota individual.
+    {
+        let devs = devices_state.clone();
+        let target_sel = target_select.clone();
+        let rw_flag = rw_active.clone();
+        let status_c = status_lbl.clone();
+        send_win_btn.connect_clicked(move |btn| {
+            if rw_flag.get() {
+                btn.set_sensitive(false);
+                let (tx, rx) = async_channel::bounded::<bool>(1);
+                std::thread::spawn(move || {
+                    let ok = crate::general_pane::link_dbus_call("StopRemoteWindow", None, "(b)")
+                        .and_then(|v| v.get::<(bool,)>())
+                        .map(|(b,)| b)
+                        .unwrap_or(false);
+                    let _ = tx.send_blocking(ok);
+                });
+                let btn = btn.clone();
+                let rw_flag = rw_flag.clone();
+                let status_c = status_c.clone();
+                glib::spawn_future_local(async move {
+                    let _ = rx.recv().await;
+                    rw_flag.set(false);
+                    btn.set_label(t("settings_displays.spatial_send_win_btn"));
+                    status_c.set_label(t("settings_displays.spatial_status_idle"));
+                    btn.set_sensitive(true);
+                });
+                return;
+            }
+            let idx = target_sel.selected() as usize;
+            let Some(fp) = devs.borrow().get(idx).map(|d| d.fingerprint.clone()) else {
+                status_c.set_label(t("settings_displays.spatial_no_devices"));
+                return;
+            };
+            btn.set_sensitive(false);
+            let (tx, rx) = async_channel::bounded::<(bool, String)>(1);
+            std::thread::spawn(move || {
+                let res = crate::general_pane::link_dbus_call(
+                    "StartRemoteWindow",
+                    Some(&(fp, 0u64, 30u32).to_variant()),
+                    "(bs)",
+                )
+                .and_then(|v| v.get::<(bool, String)>())
+                .unwrap_or_else(|| {
+                    (
+                        false,
+                        t("settings_general.airdrop_link_unavailable").to_string(),
+                    )
+                });
+                let _ = tx.send_blocking(res);
+            });
+            let btn = btn.clone();
+            let rw_flag = rw_flag.clone();
+            let status_c = status_c.clone();
+            glib::spawn_future_local(async move {
+                match rx.recv().await {
+                    Ok((true, _)) => {
+                        rw_flag.set(true);
+                        btn.set_label(t("settings_displays.spatial_stop_win_btn"));
+                        status_c.set_label(t("settings_displays.spatial_status_window"));
+                    }
+                    Ok((false, msg)) => {
+                        status_c.set_label(&msg);
+                    }
+                    Err(_) => {}
+                }
+                btn.set_sensitive(true);
+            });
+        });
+    }
+
+    // Carga inicial asíncrona de «Mis equipos» y estado espacial desde malus-de-link.
+    {
+        let (tx, rx) = async_channel::bounded::<(Vec<MyDevice>, Option<SpatialStatusSnapshot>)>(1);
+        std::thread::spawn(move || {
+            let devs = crate::general_pane::link_dbus_call("ListMyDevicesJson", None, "(s)")
+                .and_then(|v| v.get::<(String,)>())
+                .and_then(|(j,)| serde_json::from_str::<Vec<MyDevice>>(&j).ok())
+                .unwrap_or_default();
+            let status = crate::general_pane::link_dbus_call("GetSpatialStatusJson", None, "(s)")
+                .and_then(|v| v.get::<(String,)>())
+                .and_then(|(j,)| serde_json::from_str::<SpatialStatusSnapshot>(&j).ok());
+            let _ = tx.send_blocking((devs, status));
+        });
+        let devs_state = devices_state.clone();
+        let cfg_c = sp_cfg.clone();
+        let left_s = left_select.clone();
+        let right_s = right_select.clone();
+        let target_s = target_select.clone();
+        let vd_f = vd_active.clone();
+        let rw_f = rw_active.clone();
+        let ext_b = extend_btn.clone();
+        let win_b = send_win_btn.clone();
+        let st_lbl = status_lbl.clone();
+        glib::spawn_future_local(async move {
+            if let Ok((devs, status_opt)) = rx.recv().await {
+                let mut edge_labels = vec![t("settings_displays.spatial_none_opt").to_string()];
+                let mut target_labels = Vec::new();
+                for d in &devs {
+                    let name = if d.alias.is_empty() {
+                        d.fingerprint.chars().take(12).collect::<String>()
+                    } else {
+                        d.alias.clone()
+                    };
+                    edge_labels.push(name.clone());
+                    target_labels.push(name);
+                }
+                if target_labels.is_empty() {
+                    target_labels.push(t("settings_displays.spatial_no_devices").to_string());
+                }
+                let cfg = cfg_c.borrow();
+                let left_idx = cfg
+                    .left_edge_device
+                    .as_deref()
+                    .and_then(|fp| devs.iter().position(|d| d.fingerprint.eq_ignore_ascii_case(fp)))
+                    .map(|i| (i + 1) as u32)
+                    .unwrap_or(0);
+                let right_idx = cfg
+                    .right_edge_device
+                    .as_deref()
+                    .and_then(|fp| devs.iter().position(|d| d.fingerprint.eq_ignore_ascii_case(fp)))
+                    .map(|i| (i + 1) as u32)
+                    .unwrap_or(0);
+                *devs_state.borrow_mut() = devs;
+                left_s.set_items(edge_labels.clone(), left_idx);
+                right_s.set_items(edge_labels, right_idx);
+                target_s.set_items(target_labels, 0);
+
+                if let Some(st) = status_opt {
+                    if st.active_virtual_display_session.is_some() {
+                        vd_f.set(true);
+                        ext_b.set_label(t("settings_displays.spatial_disconnect_btn"));
+                        st_lbl.set_label(t("settings_displays.spatial_status_extended"));
+                    }
+                    if st.active_remote_window_session.is_some() {
+                        rw_f.set(true);
+                        win_b.set_label(t("settings_displays.spatial_stop_win_btn"));
+                        st_lbl.set_label(t("settings_displays.spatial_status_window"));
+                    }
+                }
+            }
+        });
+    }
+
+    wrap.append(&surface::section_card(&card, WIFI_CARD_SQUIRCLE_RADIUS));
+    wrap
 }
 
 #[cfg(test)]
