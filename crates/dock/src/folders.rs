@@ -342,11 +342,11 @@ impl DecodedThumbBytes {
 fn decode_thumb_bytes(path: &Path, target_px: i32) -> Option<DecodedThumbBytes> {
     // Decodificación rasterizada acotada en tamaño y dimensiones; excluye SVG/XML no confiable
     // y dispositivos especiales (ADR 0024, M8).
-    let (pb, _, _) = malus_de_common::sandbox::decode_untrusted_image_file(
+    let (pb, _, _) = malus_de_ui::image_decode::decode_untrusted_image_file(
         path,
         target_px * 2,
         malus_de_common::sandbox::MAX_UNTRUSTED_IMAGE_BYTES,
-        malus_de_common::sandbox::ThumbnailFit::FitInside,
+        malus_de_ui::image_decode::ThumbnailFit::FitInside,
     )?;
     if pb.colorspace() != gdk_pixbuf::Colorspace::Rgb {
         return None;
@@ -1694,7 +1694,7 @@ fn attach_frosted_tree_header(
     fade_below: f32,
     tint: StackVeilTint,
 ) -> Rc<Cell<i32>> {
-    use malus_de_common::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
+    use malus_de_ui::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
 
     // La barra de título va pegada al borde superior y a los laterales de la burbuja.
     set_bubble_box_flush(bubble_box, true);
@@ -3207,7 +3207,7 @@ fn attach_stack_options_submenu(
     close_stack: Rc<dyn Fn()>,
 ) -> Rc<dyn Fn()> {
     let sub_popover = Popover::builder()
-        .css_classes(["malus-popover-menu"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover"])
         .has_arrow(false)
         .autohide(false)
         .position(gtk4::PositionType::Right)
@@ -3533,7 +3533,7 @@ fn build_folder_context_menu(
 ) -> (Popover, Rc<Cell<crate::DockPopoverTailAnchor>>) {
     let es = malus_de_common::is_spanish_locale();
     let popover = Popover::builder()
-        .css_classes(["malus-popover-menu"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover"])
         .has_arrow(false)
         .position(gtk4::PositionType::Top)
         .build();
@@ -3592,7 +3592,7 @@ fn build_folder_context_menu(
     crate::attach_squircle_menu_hover_for_folder(&options_btn);
 
     let sub_popover = Popover::builder()
-        .css_classes(["malus-popover-menu"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover"])
         .has_arrow(false)
         .autohide(false)
         .position(gtk4::PositionType::Right)
@@ -3948,7 +3948,7 @@ pub(crate) fn create_folder_dock_item(
     // `autohide(false)` evita que GTK4 cierre de golpe antes de la animación inversa; el cierre al
     // hacer clic fuera lo coordina el compositor vía `DismissDockFolderPopup`.
     let stack_popover = Popover::builder()
-        .css_classes(["malus-popover-menu", "dock-folder-stack-popover"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover", "dock-folder-stack-popover"])
         .has_arrow(false)
         .autohide(false)
         .position(gtk4::PositionType::Top)

@@ -1,12 +1,8 @@
 mod data_control;
-mod window;
 
 use anyhow::{bail, Context, Result};
 use async_channel::{Receiver, Sender};
 use data_control::{try_start_data_control, CapturedSelection, DataControlHandle};
-use gio::prelude::*;
-use gtk4::prelude::*;
-use gtk4::Application;
 use malus_de_common::clipboard::ClipboardCommand;
 use malus_de_common::{
     i18n::{t, tf},
@@ -17,7 +13,6 @@ use malus_de_common::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    cell::RefCell,
     collections::VecDeque,
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -26,8 +21,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    rc::Rc,
+    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
@@ -270,6 +264,16 @@ impl Manager {
             ClipboardCommand::TogglePin { id } => self.toggle_pin(id),
             ClipboardCommand::Remove { id } => self.remove(id),
             ClipboardCommand::Clear => self.clear(),
+            ClipboardCommand::SetSettings {
+                sync_primary_selection,
+                filter_sensitive_content,
+            } => {
+                self.sync_primary_selection
+                    .store(sync_primary_selection, Ordering::Relaxed);
+                self.filter_sensitive_content
+                    .store(filter_sensitive_content, Ordering::Relaxed);
+                self.save_settings()
+            }
         }
     }
 }
@@ -311,6 +315,74 @@ fn send_to_manager(command: ClipboardCommand) -> Result<()> {
         .context("El gestor de portapapeles no está en marcha")
 }
 
+fn resolve_ui_binary() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("malus-de-clipboard-ui");
+            if sibling.is_file() {
+                return sibling;
+            }
+        }
+    }
+    let system = PathBuf::from("/usr/local/bin/malus-de-clipboard-ui");
+    if system.is_file() {
+        return system;
+    }
+    PathBuf::from("malus-de-clipboard-ui")
+}
+
+fn reap_ui(slot: &mut Option<Child>) -> bool {
+    if let Some(child) = slot.as_mut() {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                *slot = None;
+                false
+            }
+            Ok(None) => true,
+            Err(_) => {
+                *slot = None;
+                false
+            }
+        }
+    } else {
+        false
+    }
+}
+
+fn show_ui(slot: &mut Option<Child>) {
+    let bin = resolve_ui_binary();
+    if reap_ui(slot) {
+        // La instancia única `dev.malus.Clipboard` trae al frente la ventana ya abierta.
+        let _ = Command::new(&bin)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        return;
+    }
+    match Command::new(&bin)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => *slot = Some(child),
+        Err(err) => error!("No se pudo abrir {:?}: {err}", bin),
+    }
+}
+
+fn toggle_ui(slot: &mut Option<Child>) {
+    if reap_ui(slot) {
+        if let Some(mut child) = slot.take() {
+            unsafe {
+                libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+            }
+            let _ = child.wait();
+        }
+    } else {
+        show_ui(slot);
+    }
+}
+
 fn run_manager(show_on_start: bool) -> Result<()> {
     let history_path = history_path()?;
     let history = Arc::new(Mutex::new(load_history(&history_path)?));
@@ -319,19 +391,6 @@ fn run_manager(show_on_start: bool) -> Result<()> {
     let sync_primary_selection = Arc::new(AtomicBool::new(settings.sync_primary_selection));
     let filter_sensitive_content = Arc::new(AtomicBool::new(settings.filter_sensitive_content));
     let (event_tx, event_rx) = async_channel::unbounded();
-
-    let app = Application::builder()
-        .application_id(window::APP_ID)
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
-        .build();
-    let _hold_guard = app.hold();
-    // Colores con nombre de libadwaita (`@view_bg_color`…) que usa la plantilla de la ventana.
-    if gtk4::init().is_ok() {
-        if let Err(err) = libadwaita::init() {
-            warn!("No se pudo iniciar libadwaita: {err}");
-        }
-        gtk4::Window::set_default_icon_name(window::APP_ID);
-    }
 
     let manager_slot: Arc<Mutex<Option<Manager>>> = Arc::new(Mutex::new(None));
     let data_control = start_clipboard_service(
@@ -351,28 +410,16 @@ fn run_manager(show_on_start: bool) -> Result<()> {
         data_control,
         event_tx: event_tx.clone(),
     };
-    *manager_slot.lock().unwrap() = Some(manager.clone());
-
-    let ui: Rc<RefCell<Option<window::HistoryWindow>>> = Rc::new(RefCell::new(None));
-    {
-        let ui = ui.clone();
-        let manager = manager.clone();
-        app.connect_activate(move |application| {
-            if ui.borrow().is_none() {
-                let win = window::HistoryWindow::new(application, manager.clone());
-                if show_on_start {
-                    win.show();
-                }
-                *ui.borrow_mut() = Some(win);
-            }
-        });
-    }
+    *manager_slot.lock().unwrap() = Some(manager);
 
     start_compositor_listener(event_tx)?;
-    poll_ui_events(event_rx, ui);
+    info!("Gestor de portapapeles headless iniciado; historial persistente de hasta {MAX_HISTORY_ITEMS} elementos.");
 
-    info!("Gestor de portapapeles iniciado; historial persistente de hasta {MAX_HISTORY_ITEMS} elementos.");
-    app.run_with_args::<&str>(&[]);
+    let mut ui_child: Option<Child> = None;
+    if show_on_start {
+        show_ui(&mut ui_child);
+    }
+    run_headless_event_loop(event_rx, &mut ui_child);
     Ok(())
 }
 
@@ -1182,20 +1229,16 @@ fn should_publish_to_universal_clipboard(
     !is_sensitive_content(mime_type, data)
 }
 
-#[cfg(not(test))]
+#[allow(dead_code)]
 fn publish_universal_clipboard_async(mime_type: String, data: Vec<u8>) {
     std::thread::spawn(move || {
-        if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
-            let _ = conn.call_sync(
+        if let Ok(conn) = zbus::blocking::Connection::session() {
+            let _ = conn.call_method(
                 Some("org.malus_de.Link"),
                 "/org/malus_de/Link",
-                "org.malus_de.Link",
+                Some("org.malus_de.Link"),
                 "PublishUniversalClipboard",
-                Some(&(mime_type, data).to_variant()),
-                Some(glib::VariantTy::new("(b)").unwrap()),
-                gio::DBusCallFlags::NONE,
-                2000,
-                gio::Cancellable::NONE,
+                &(mime_type, data),
             );
         }
     });
@@ -1421,47 +1464,28 @@ fn start_compositor_listener(event_tx: Sender<UiEvent>) -> Result<()> {
     Ok(())
 }
 
-fn poll_ui_events(receiver: Receiver<UiEvent>, ui: Rc<RefCell<Option<window::HistoryWindow>>>) {
-    glib::MainContext::default().spawn_local(async move {
-        while let Ok(event) = receiver.recv().await {
-            if matches!(event, UiEvent::LanguageChanged) {
+fn run_headless_event_loop(receiver: Receiver<UiEvent>, ui_child: &mut Option<Child>) {
+    while let Ok(event) = receiver.recv_blocking() {
+        match event {
+            UiEvent::ShowWindow => show_ui(ui_child),
+            UiEvent::ToggleWindow => toggle_ui(ui_child),
+            UiEvent::LanguageChanged => {
                 malus_de_common::i18n::reload_from_disk();
-                let visible = ui
-                    .borrow()
-                    .as_ref()
-                    .map(|w| w.gtk_window())
-                    .filter(|w| w.is_visible() && w.opacity() > 0.05);
-                if let Some(win) = visible {
-                    // Fundido antes de reiniciarse con el idioma nuevo.
-                    let start_op = win.opacity();
-                    let started = Instant::now();
-                    glib::timeout_add_local(Duration::from_millis(16), move || {
-                        let t = (started.elapsed().as_secs_f64() * 1000.0 / 165.0).clamp(0.0, 1.0);
-                        win.set_opacity((start_op * (1.0 - t * t * t)).clamp(0.0, 1.0));
-                        if t >= 1.0 {
-                            malus_de_common::i18n::exec_restart_self();
+                if reap_ui(ui_child) {
+                    if let Some(mut child) = ui_child.take() {
+                        unsafe {
+                            libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
                         }
-                        glib::ControlFlow::Continue
-                    });
-                } else {
-                    glib::idle_add_local_once(|| {
-                        malus_de_common::i18n::exec_restart_self();
-                    });
+                        let _ = child.wait();
+                    }
+                    show_ui(ui_child);
                 }
-                return;
             }
-            let guard = ui.borrow();
-            let Some(win) = guard.as_ref() else { continue };
-            match event {
-                UiEvent::Refresh => win.refresh(),
-                UiEvent::ShowWindow => win.show(),
-                UiEvent::ToggleWindow => win.toggle(),
-                UiEvent::SensitiveSkipped => win.set_status(t("clipboard.status_sensitive_skipped")),
-                UiEvent::Copied => win.set_status(t("clipboard.status_copied")),
-                UiEvent::LanguageChanged => {}
+            UiEvent::Refresh | UiEvent::SensitiveSkipped | UiEvent::Copied => {
+                let _ = reap_ui(ui_child);
             }
         }
-    });
+    }
 }
 
 #[cfg(test)]

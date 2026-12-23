@@ -1124,7 +1124,7 @@ struct ImageViewSlot {
     picture: Picture,
     img_frame: Overlay,
     size_spacer: GtkBox,
-    live_text: Option<malus_de_common::live_text::LiveTextController>,
+    live_text: Option<malus_de_ui::live_text::LiveTextController>,
 }
 
 pub struct QuickLook {
@@ -1285,7 +1285,7 @@ impl QuickLook {
             // El escritorio no siempre conoce el icono del elemento actual: entonces se vuelve
             // al icono desde el que se abrió.
             let use_origin = !has_provider || (space == QuickLookZoomSpace::DesktopIcons && rect.is_none());
-            malus_de_common::quicklook_zoom::notify_close(space, rect, use_origin)
+            malus_de_ui::quicklook_zoom::notify_close(space, rect, use_origin)
         };
 
         let anim_card_opt = self.anim_card.borrow().clone();
@@ -1302,7 +1302,7 @@ impl QuickLook {
         // Fin del zoom del compositor, o respaldo por si el frame clock no dispara
         // (ventana oculta/minimizada).
         let finish_ms = if zoomed_close {
-            malus_de_common::quicklook_zoom::QUICKLOOK_ZOOM_CLOSE_MS + 40
+            malus_de_ui::quicklook_zoom::QUICKLOOK_ZOOM_CLOSE_MS + 40
         } else {
             260
         };
@@ -1705,7 +1705,7 @@ impl QuickLook {
         let idx = items.iter().position(|it| it.path == item.path).unwrap_or(0);
         let list = if items.is_empty() { vec![item.clone()] } else { items };
         let rect = self.zoom_source_rect(&item);
-        self.compositor_zoom.set(malus_de_common::quicklook_zoom::notify_open(
+        self.compositor_zoom.set(malus_de_ui::quicklook_zoom::notify_open(
             std::process::id(),
             malus_de_common::ipc::QuickLookZoomSpace::ClientWindow,
             rect,
@@ -2762,7 +2762,7 @@ fn create_image_preview_from_frame(
     img_frame.set_measure_overlay(&picture, false);
     let live_text = dims.and_then(|(w, h)| {
         if w > 0 && h > 0 {
-            Some(malus_de_common::live_text::LiveTextController::attach(
+            Some(malus_de_ui::live_text::LiveTextController::attach(
                 &img_frame,
                 path,
                 w,

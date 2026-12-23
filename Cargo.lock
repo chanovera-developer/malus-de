@@ -2115,6 +2115,22 @@ dependencies = [
  "async-channel",
  "calloop 0.13.0",
  "calloop-wayland-source",
+ "libc",
+ "malus-de-common",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+ "tracing",
+ "wayland-client",
+ "wayland-protocols-wlr",
+ "zbus",
+]
+
+[[package]]
+name = "malus-de-clipboard-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "gio",
  "glib",
  "gtk4",
@@ -2127,8 +2143,6 @@ dependencies = [
  "serde_json",
  "toml 0.8.23",
  "tracing",
- "wayland-client",
- "wayland-protocols-wlr",
 ]
 
 [[package]]
@@ -2136,11 +2150,9 @@ name = "malus-de-common"
 version = "0.1.0"
 dependencies = [
  "async-channel",
- "gtk4",
  "libc",
  "serde",
  "serde_json",
- "sha2",
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
@@ -2278,12 +2290,27 @@ name = "malus-de-polkit-agent"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "libc",
+ "malus-de-common",
+ "serde",
+ "serde_json",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
+name = "malus-de-polkit-dialog"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
  "gio",
  "glib",
  "gtk4",
  "gtk4-layer-shell",
  "libc",
  "malus-de-common",
+ "serde",
+ "serde_json",
  "tracing",
  "zbus",
 ]
@@ -2386,6 +2413,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "malus-de-shell"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "gio",
+ "glib",
+ "gtk4",
+ "libadwaita",
+ "malus-de-common",
+ "malus-de-dock",
+ "malus-de-notifications",
+ "malus-de-top-bar",
+ "malus-de-ui",
+ "malus-de-wallpaper",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "malus-de-spatial-viewer"
 version = "0.1.0"
 dependencies = [
@@ -2447,6 +2493,10 @@ dependencies = [
  "gtk4",
  "libc",
  "malus-de-common",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tracing",
 ]
 
 [[package]]
@@ -2463,9 +2513,7 @@ dependencies = [
 name = "malus-de-wallpaper"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "async-channel",
- "clap",
  "gdk-pixbuf",
  "gio",
  "glib",

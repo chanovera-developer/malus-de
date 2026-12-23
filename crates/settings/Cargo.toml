@@ -12,7 +12,7 @@ name = "malus-de-settings"
 path = "src/main.rs"
 
 [dependencies]
-malus-de-common = { workspace = true, features = ["gtk-ui", "dbus"] }
+malus-de-common = { workspace = true, features = ["dbus"] }
 malus-de-ui.workspace = true
 gtk4 = { workspace = true }
 libadwaita = { workspace = true }

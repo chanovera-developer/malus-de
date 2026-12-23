@@ -576,7 +576,7 @@ fn load_macos_settings_css() {
         *cell.borrow_mut() = Some(accent_provider);
     });
     if let Some(display) = gtk4::gdk::Display::default() {
-        malus_de_common::sidebar_style::install_sidebar_size_sync(&display);
+        malus_de_ui::sidebar_style::install_sidebar_size_sync(&display);
     }
     apply_liquid_glass_opacity_css(malus_de_common::config::load_liquid_glass_opacity());
 }
@@ -918,12 +918,12 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .hexpand(true)
         .vexpand(true)
         .build();
-    let sidebar_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+    let sidebar_frosted = malus_de_ui::frosted_header::FrostedHeaderOverlay::new(
         &sidebar_scroll,
         &sidebar_top_header,
         24.0,
         4.0,
-        malus_de_common::frosted_header::FrostedHeaderKind::GlassSidebar,
+        malus_de_ui::frosted_header::FrostedHeaderKind::GlassSidebar,
     );
     {
         let body_sync = sidebar_body.clone();
@@ -1383,12 +1383,12 @@ fn build_settings_window(app: &Application, initial_panel: &str) {
         .child(&header_toolbar)
         .hexpand(true)
         .build();
-    let content_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+    let content_frosted = malus_de_ui::frosted_header::FrostedHeaderOverlay::new(
         &stack,
         &header_handle,
         24.0,
         6.0,
-        malus_de_common::frosted_header::FrostedHeaderKind::Content,
+        malus_de_ui::frosted_header::FrostedHeaderKind::Content,
     );
     // Igual que la barra de Branches (Finder en macOS Tahoe): desenfoque parejo con velo
     // uniforme y borde recto, y filete de 1 px que sólo aparece al desplazar el contenido.

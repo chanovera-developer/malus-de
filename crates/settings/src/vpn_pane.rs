@@ -717,7 +717,7 @@ fn prompt_import_vpn_file(
 
     let b = banner.clone();
     let r = trigger_reload.clone();
-    malus_de_common::file_chooser::choose(Some(parent.upcast_ref()), request, move |paths| {
+    malus_de_ui::file_chooser::choose(Some(parent.upcast_ref()), request, move |paths| {
         if let Some(path) = paths.into_iter().next() {
             let path_str = path.to_string_lossy().to_string();
             let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);

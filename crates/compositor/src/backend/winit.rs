@@ -283,6 +283,7 @@ pub fn run_winit() -> Result<()> {
         crate::workspace_transition::WorkspaceTransitionPipeline,
     > = None;
     let mut workspace_transition_init_attempted = false;
+    let mut wallpaper_gpu = crate::wallpaper::CompositorWallpaper::new();
 
     while state.is_running {
         if greeter_supervisor
@@ -1043,6 +1044,11 @@ pub fn run_winit() -> Result<()> {
         let mut visible_surface_ids = std::collections::HashSet::new();
         {
             if let Ok((renderer, mut framebuffer)) = backend.bind() {
+                wallpaper_gpu.sync(
+                    renderer,
+                    state.wallpaper_revision,
+                    crate::state::is_dark_color_scheme(),
+                );
                 let now = Instant::now();
                 state.sync_popup_arrow_shapes(now);
                 let active_genies: Vec<crate::state::GenieAnimation> = state
@@ -1434,6 +1440,8 @@ pub fn run_winit() -> Result<()> {
                                     .map(|app_id| {
                                         !app_id.contains("org.malus_de.dock")
                                             && !app_id.contains("malus-de-dock")
+                                            && !app_id.contains("org.malus_de.shell")
+                                            && !app_id.contains("malus-de-shell")
                                             && !crate::state::is_browser_identifier(&app_id)
                                     })
                                     .unwrap_or(true)
@@ -1901,10 +1909,13 @@ pub fn run_winit() -> Result<()> {
                                 draw_render_elements(&mut frame, 1.0, &lock_elements, &[damage]);
                         }
                     } else {
-                        // 1. Renderizar fondo (wallpaper y capas inferiores) solo si no está 100% ocluido por una ventana pantalla completa
-                        if !wallpaper_occluded && !lower_elements.is_empty() {
-                            let _ =
-                                draw_render_elements(&mut frame, 1.0, &lower_elements, &[damage]);
+                        // 1. Renderizar fondo (wallpaper GPU nativo y capas inferiores) solo si no está 100% ocluido por una ventana pantalla completa
+                        if !wallpaper_occluded {
+                            wallpaper_gpu.render(&mut frame, size, &[damage]);
+                            if !lower_elements.is_empty() {
+                                let _ =
+                                    draw_render_elements(&mut frame, 1.0, &lower_elements, &[damage]);
+                            }
                         }
 
                         // Inicializar pipeline de sombras squircle si aún no se intentó

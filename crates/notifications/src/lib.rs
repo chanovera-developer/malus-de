@@ -4,7 +4,6 @@ mod history;
 mod stage;
 
 use anyhow::Result;
-use gio::prelude::ApplicationExtManual;
 use glib::ControlFlow;
 use gtk4::prelude::*;
 use gtk4::{
@@ -24,7 +23,6 @@ use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{
     connect_ipc_socket, send_ipc_message, GlassMaterial, GlassRegion, IpcMessage, NotificationBannerGlass,
 };
-use malus_de_common::logging::init_logging;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -890,6 +888,7 @@ fn should_skip_dock_push_badge(
         || name_low == "malus-de"
         || entry_low == "malus-de-dock"
         || entry_low == "malus-de-top-bar"
+        || entry_low == "malus-de-shell"
     {
         return true;
     }
@@ -1062,17 +1061,10 @@ impl NotificationServer {
     }
 }
 
-fn main() -> Result<()> {
-    init_logging("malus_de_notifications");
-    let _ = malus_de_common::i18n::init();
-    let _ = malus_de_common::config::setup_isolated_session_environment();
-    info!("Iniciando Malus DE Notification Daemon (D-Bus / GTK4 Layer Shell)...");
-
-    malus_de_common::wayland::wait_for_wayland(10);
-
-    if let Err(err) = adw::init() {
-        tracing::warn!("Aviso al inicializar libadwaita: {:?}", err);
-    }
+/// Adjunta el demonio D-Bus `org.freedesktop.Notifications`, los avisos flotantes y el
+/// Centro de Notificaciones a la instancia compartida de `malus-de-shell`.
+pub fn attach(app: &Application) {
+    info!("Iniciando módulo Notifications dentro de Malus DE Shell...");
 
     let (sender, receiver) = async_channel::unbounded::<NotificationEvent>();
     let (dbus_sig_tx, dbus_sig_rx) = async_channel::unbounded::<DbusSignalCmd>();
@@ -1191,62 +1183,50 @@ fn main() -> Result<()> {
         std::thread::sleep(Duration::from_secs(2));
     });
 
-    let app = Application::builder()
-        .application_id("org.malus.de.Notifications")
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
-        .build();
-
-    app.connect_startup(|app| {
-        NOTIF_HOLD_GUARD.with(|cell| {
-            *cell.borrow_mut() = Some(app.hold());
-        });
-        let provider = CssProvider::new();
-        provider.load_from_string(include_str!("styles/banner.css"));
-        let theme_provider = CssProvider::new();
-        if let Some(display) = gtk4::gdk::Display::default() {
-            let icon_theme = gtk4::IconTheme::for_display(&display);
-            for icon_dir in malus_de_common::apps::extra_icon_search_paths() {
-                if icon_dir.is_dir() {
-                    icon_theme.add_search_path(&icon_dir);
-                }
+    let provider = CssProvider::new();
+    provider.load_from_string(include_str!("styles/banner.css"));
+    let theme_provider = CssProvider::new();
+    if let Some(display) = gtk4::gdk::Display::default() {
+        let icon_theme = gtk4::IconTheme::for_display(&display);
+        for icon_dir in malus_de_common::apps::extra_icon_search_paths() {
+            if icon_dir.is_dir() {
+                icon_theme.add_search_path(&icon_dir);
             }
-            gtk4::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk4::STYLE_PROVIDER_PRIORITY_USER + 1,
-            );
-            gtk4::style_context_add_provider_for_display(
-                &display,
-                &theme_provider,
-                gtk4::STYLE_PROVIDER_PRIORITY_USER + 2,
-            );
         }
-        NOTIF_THEME_PROVIDER.with(|cell| {
-            *cell.borrow_mut() = Some(theme_provider);
-        });
-        apply_notification_theme_now(None);
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 1,
+        );
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &theme_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 2,
+        );
+    }
+    NOTIF_THEME_PROVIDER.with(|cell| {
+        *cell.borrow_mut() = Some(theme_provider);
+    });
+    apply_notification_theme_now(None);
 
-        adw::StyleManager::default().connect_dark_notify(|mgr| {
-            apply_notification_theme_now(Some(mgr.is_dark()));
-        });
-
-        let cfg_file =
-            gtk4::gio::File::for_path(malus_de_common::config::appearance_settings_path());
-        if let Ok(monitor) = cfg_file.monitor_file(
-            gtk4::gio::FileMonitorFlags::NONE,
-            gtk4::gio::Cancellable::NONE,
-        ) {
-            monitor.connect_changed(|_, _, _, _| {
-                malus_de_common::config::invalidate_appearance_settings_cache();
-                apply_notification_theme_now(None);
-            });
-            NOTIF_GLASS_MONITOR.with(|cell| {
-                *cell.borrow_mut() = Some(monitor);
-            });
-        }
+    adw::StyleManager::default().connect_dark_notify(|mgr| {
+        apply_notification_theme_now(Some(mgr.is_dark()));
     });
 
-    app.connect_activate(|_| {});
+    let cfg_file =
+        gtk4::gio::File::for_path(malus_de_common::config::appearance_settings_path());
+    if let Ok(monitor) = cfg_file.monitor_file(
+        gtk4::gio::FileMonitorFlags::NONE,
+        gtk4::gio::Cancellable::NONE,
+    ) {
+        monitor.connect_changed(|_, _, _, _| {
+            malus_de_common::config::invalidate_appearance_settings_cache();
+            apply_notification_theme_now(None);
+        });
+        NOTIF_GLASS_MONITOR.with(|cell| {
+            *cell.borrow_mut() = Some(monitor);
+        });
+    }
 
     let app_handle = app.clone();
     glib::MainContext::default().spawn_local(async move {
@@ -1316,11 +1296,7 @@ fn main() -> Result<()> {
                             }
                         }
                     });
-                    if visible_windows.is_empty() {
-                        glib::idle_add_local_once(|| {
-                            malus_de_common::i18n::exec_restart_self();
-                        });
-                    } else {
+                    if !visible_windows.is_empty() {
                         let started = Instant::now();
                         let duration_ms = 165.0_f64;
                         glib::timeout_add_local(Duration::from_millis(16), move || {
@@ -1333,7 +1309,7 @@ fn main() -> Result<()> {
                             }
                             sync_banner_glass();
                             if t >= 1.0 {
-                                malus_de_common::i18n::exec_restart_self();
+                                return glib::ControlFlow::Break;
                             }
                             glib::ControlFlow::Continue
                         });
@@ -1342,9 +1318,6 @@ fn main() -> Result<()> {
             }
         }
     });
-
-    app.run_with_args(&["malus-de-notifications"]);
-    Ok(())
 }
 
 fn resolve_notification_icon(app_icon: &str, app_name: &str, pixel_size: i32) -> Image {
@@ -1398,11 +1371,11 @@ fn load_notification_image_pixbuf(image: &NotificationImage) -> Option<gtk4::gdk
             }
             // Cualquier ruta proporcionada por un emisor D-Bus se decodifica solo como raster
             // acotado (máx. 16 MiB y dimensiones acotadas, sin SVG/librsvg; ADR 0024, M8).
-            malus_de_common::sandbox::decode_untrusted_image_file(
+            malus_de_ui::image_decode::decode_untrusted_image_file(
                 path,
                 96,
                 16 * 1024 * 1024,
-                malus_de_common::sandbox::ThumbnailFit::FitInside,
+                malus_de_ui::image_decode::ThumbnailFit::FitInside,
             )
             .map(|(pb, _, _)| pb)
         }

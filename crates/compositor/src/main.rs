@@ -25,6 +25,7 @@ pub mod client_trust;
 pub mod ssd;
 pub mod state;
 pub mod theme_transition;
+pub mod wallpaper;
 pub mod window_corners;
 pub mod workspace_transition;
 pub mod workspaces;

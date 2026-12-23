@@ -670,7 +670,7 @@ mod imp {
 
             let max_r = self.max_blur_radius.get();
             let strength = self.effect_strength.get().clamp(0.0, 1.0);
-            let reduce = crate::config::load_reduce_transparency();
+            let reduce = malus_de_common::config::load_reduce_transparency();
             let uniform = self.uniform.get();
             let feather = if uniform { 0.0 } else { self.feather_below.get() };
             let effects_on = !reduce && max_r > 0.5;

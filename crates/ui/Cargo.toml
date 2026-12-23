@@ -14,4 +14,8 @@ path = "src/lib.rs"
 [dependencies]
 gtk4.workspace = true
 libc = "0.2"
-malus-de-common = { workspace = true, features = ["gtk-ui"] }
+sha2 = "0.10"
+malus-de-common.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

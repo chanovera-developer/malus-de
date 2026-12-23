@@ -218,70 +218,38 @@ pub fn vpns_to_disconnect_on_session_end(prefs: &VpnPreferences, active: &[Strin
 }
 
 /// Copia de la configuración de proxy del sistema antes de aplicar la de una VPN.
-#[cfg(feature = "gtk-ui")]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct ProxyBackup {
+pub struct ProxyBackup {
     /// VPN cuyos proxies están aplicados.
-    uuid: String,
-    previous: crate::system_proxy::GnomeProxy,
+    pub uuid: String,
+    pub previous: crate::system_proxy::GnomeProxy,
 }
 
-#[cfg(feature = "gtk-ui")]
 fn backup_path() -> PathBuf {
     config_dir().join("vpn-proxy-backup.toml")
 }
 
-/// Aplica los proxies de la VPN conectada (la primera de `active` que los tenga) o, si no hay
-/// ninguna, restaura la configuración que había antes. Lee el llavero y escribe en GSettings:
-/// conviene llamarla fuera del hilo de la interfaz.
-#[cfg(feature = "gtk-ui")]
-pub fn sync_vpn_proxy(active: &[String]) -> Result<(), String> {
-    use crate::system_proxy::{proxy_settings_to_gnome, GnomeProxy};
-
-    let prefs = VpnPreferences::load();
-    let target = active.iter().find_map(|uuid| {
-        prefs
-            .profiles
-            .get(uuid)
-            .filter(|p| proxy_is_configured(&p.proxy))
-            .map(|p| (uuid.clone(), p.proxy.clone()))
-    });
-    let backup: Option<ProxyBackup> = std::fs::read_to_string(backup_path())
+pub fn load_proxy_backup() -> Option<ProxyBackup> {
+    std::fs::read_to_string(backup_path())
         .ok()
-        .and_then(|raw| toml::from_str(&raw).ok());
+        .and_then(|raw| toml::from_str(&raw).ok())
+}
 
-    match (target, backup) {
-        (Some((uuid, mut proxy)), backup) => {
-            if proxy.http.enabled && proxy.http.auth {
-                if let Some((user, pass)) = read_vpn_proxy_secret(&uuid, "http") {
-                    proxy.http.user = user;
-                    proxy.http.password = pass;
-                }
-            }
-            let wanted = proxy_settings_to_gnome(&proxy);
-            let current = GnomeProxy::read().ok_or("org.gnome.system.proxy no disponible")?;
-            let previous = match backup {
-                Some(b) => b.previous,
-                None => current.clone(),
-            };
-            let raw = toml::to_string_pretty(&ProxyBackup { uuid, previous })
-                .map_err(|e| e.to_string())?;
-            // La copia se guarda antes de tocar nada: si algo falla después, se restaura igual.
-            write_private(&backup_path(), &raw)?;
-            if current != wanted {
-                wanted.write()?;
-            }
-            Ok(())
-        }
-        (None, Some(b)) => {
-            if GnomeProxy::read().as_ref() != Some(&b.previous) {
-                b.previous.write()?;
-            }
-            std::fs::remove_file(backup_path()).map_err(|e| e.to_string())
-        }
-        (None, None) => Ok(()),
-    }
+pub fn save_proxy_backup(
+    uuid: &str,
+    previous: &crate::system_proxy::GnomeProxy,
+) -> Result<(), String> {
+    let raw = toml::to_string_pretty(&ProxyBackup {
+        uuid: uuid.to_string(),
+        previous: previous.clone(),
+    })
+    .map_err(|e| e.to_string())?;
+    write_private(&backup_path(), &raw)
+}
+
+pub fn remove_proxy_backup() -> Result<(), String> {
+    std::fs::remove_file(backup_path()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

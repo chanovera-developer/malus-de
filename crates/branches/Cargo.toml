@@ -12,7 +12,7 @@ name = "malus-de-branches"
 path = "src/main.rs"
 
 [dependencies]
-malus-de-common = { workspace = true, features = ["gtk-ui"] }
+malus-de-common.workspace = true
 malus-de-ui.workspace = true
 malus-de-dialogs.workspace = true
 gtk4 = { workspace = true }

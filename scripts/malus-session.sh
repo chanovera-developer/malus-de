@@ -331,7 +331,7 @@ echo "🍎 INICIANDO SESIÓN COMPLETA DE MALUS DE (MODO ANIDADO WINIT)"
 echo "============================================================"
 
 # Limpiar procesos previos si existieran
-killall malus-de-compositor malus-de-top-bar malus-de-dock malus-de-canopy malus-de-wallpaper malus-de-notifications malus-de-link malus-de-session-lock malus-de-polkit-agent gnome-calculator 2>/dev/null || true
+killall malus-de-compositor malus-de-shell malus-de-top-bar malus-de-dock malus-de-canopy malus-de-wallpaper malus-de-notifications malus-de-link malus-de-session-lock malus-de-polkit-agent gnome-calculator 2>/dev/null || true
 
 # 1. Iniciar Compositor Wayland Smithay
 echo "🚀 [1/5] Iniciando Compositor Wayland..."
@@ -357,6 +357,7 @@ fi
 # Inicializar el agente de autenticación Polkit (para pedir contraseña gráfica al instalar software y paquetes)
 POLKIT_AGENT_PID=""
 for agent_bin in \
+    "$BIN_DIR/malus-de-polkit-agent" \
     "/usr/local/bin/malus-de-polkit-agent" \
     "/usr/libexec/polkit-gnome-authentication-agent-1" \
     "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1" \
@@ -383,28 +384,13 @@ if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
 fi
 
 
-# 2. Iniciar Demonio de Fondo de Pantalla (Layer Background)
-echo "🎨 [2/5] Iniciando Fondo de Pantalla..."
-"$BIN_DIR/malus-de-wallpaper" &
-WALLPAPER_PID=$!
+# 2. Iniciar Shell Unificado (Barra, Dock, Notificaciones e Iconos del Escritorio)
+echo "🍏 [2/3] Iniciando Shell Unificado (malus-de-shell)..."
+"$BIN_DIR/malus-de-shell" &
+SHELL_PID=$!
 
-# 3. Iniciar Top Bar (Layer Top)
-echo "🍏 [3/5] Iniciando Top Bar (macOS Menubar & Control Center)..."
-"$BIN_DIR/malus-de-top-bar" &
-TOPBAR_PID=$!
-
-# 4. Iniciar Dock (Layer Top / Bottom)
-echo "🛳  [4/5] Iniciando Floating Dock..."
-"$BIN_DIR/malus-de-dock" &
-DOCK_PID=$!
-
-# 5. Iniciar Demonio de Notificaciones (Layer Overlay)
-echo "🔔 [5/5] Iniciando Servidor de Notificaciones D-Bus..."
-"$BIN_DIR/malus-de-notifications" &
-NOTIF_PID=$!
-
-# 6. Iniciar Demonio Malus Link & AirDrop (D-Bus org.malus_de.Link)
-echo "📡 [6/6] Iniciando Demonio de Enlace y AirDrop (malus-de-link)..."
+# 3. Iniciar Demonio Malus Link & AirDrop (D-Bus org.malus_de.Link)
+echo "📡 [3/3] Iniciando Demonio de Enlace y AirDrop (malus-de-link)..."
 "$BIN_DIR/malus-de-link" &
 LINK_PID=$!
 
@@ -434,10 +420,7 @@ cleanup() {
     [ -n "$POLKIT_AGENT_PID" ] && kill "$POLKIT_AGENT_PID" 2>/dev/null || true
     kill "$CALC_PID" 2>/dev/null || true
     kill "$LINK_PID" 2>/dev/null || true
-    kill "$NOTIF_PID" 2>/dev/null || true
-    kill "$DOCK_PID" 2>/dev/null || true
-    kill "$TOPBAR_PID" 2>/dev/null || true
-    kill "$WALLPAPER_PID" 2>/dev/null || true
+    kill "$SHELL_PID" 2>/dev/null || true
     kill "$COMPOSITOR_PID" 2>/dev/null || true
     echo "Sesión finalizada limpiamente."
 }

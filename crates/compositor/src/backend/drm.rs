@@ -3552,6 +3552,7 @@ pub fn run_drm() -> Result<()> {
         crate::workspace_transition::WorkspaceTransitionPipeline,
     > = None;
     let mut workspace_transition_init_attempted = false;
+    let mut wallpaper_gpu = crate::wallpaper::CompositorWallpaper::new();
     let mut was_session_locked = false;
     let mut last_seen_commit_counter = state.surface_commit_counter;
 
@@ -3941,6 +3942,17 @@ pub fn run_drm() -> Result<()> {
         let mut visible_surface_ids = std::collections::HashSet::new();
         let mut rendered_outputs = std::collections::HashSet::new();
         if let Ok(mut surfs) = shared_surfaces.lock() {
+            if wallpaper_gpu.sync(
+                &mut renderer,
+                state.wallpaper_revision,
+                crate::state::is_dark_color_scheme(),
+            ) {
+                for s in surfs.iter_mut() {
+                    s.background_dirty = true;
+                    s.full_damage_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
+                    s.pending_damage_buffers = 1;
+                }
+            }
             let theme_capture_request = state.pending_theme_transition_capture.clone();
             let mut theme_capture_succeeded = theme_capture_request.is_some();
             let mut theme_capture_outputs = 0usize;
@@ -6428,14 +6440,17 @@ pub fn run_drm() -> Result<()> {
                                 );
                             }
                         } else {
-                            // 1. Renderizar fondo (wallpaper y capas inferiores) solo si no está 100% ocluido por una ventana pantalla completa
-                            if !wallpaper_occluded && !lower_elements.is_empty() {
-                                let _ = draw_render_elements(
-                                    &mut frame,
-                                    scale,
-                                    &lower_elements,
-                                    damage,
-                                );
+                            // 1. Renderizar fondo (wallpaper GPU nativo y capas inferiores) solo si no está 100% ocluido por una ventana pantalla completa
+                            if !wallpaper_occluded {
+                                wallpaper_gpu.render(&mut frame, out_surface.size, damage);
+                                if !lower_elements.is_empty() {
+                                    let _ = draw_render_elements(
+                                        &mut frame,
+                                        scale,
+                                        &lower_elements,
+                                        damage,
+                                    );
+                                }
                             }
 
                             // Inicializar pipeline de sombras squircle si aún no se intentó

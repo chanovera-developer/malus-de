@@ -1572,7 +1572,7 @@ impl IconView {
                 if size_changed {
                     d.image
                         .set_size_request(metrics.icon_size, metrics.icon_size);
-                    malus_de_common::icon_selection::update_icon_slot_size(
+                    malus_de_ui::icon_selection::update_icon_slot_size(
                         &d.widget,
                         metrics.icon_size,
                     );
@@ -1609,7 +1609,7 @@ impl IconView {
             if size_changed {
                 d.image
                     .set_size_request(metrics.icon_size, metrics.icon_size);
-                malus_de_common::icon_selection::update_icon_slot_size(&d.widget, metrics.icon_size);
+                malus_de_ui::icon_selection::update_icon_slot_size(&d.widget, metrics.icon_size);
                 d.image.set_widget_name("");
                 d.image.set_pixel_size(metrics.icon_size);
                 d.image.set_from_gicon(&d.item.gicon);
@@ -2277,13 +2277,13 @@ impl IconView {
             vbox.append(&icon_col);
             vbox.append(&text_col);
         } else {
-            malus_de_common::icon_selection::populate_icon_with_macos_selection(
+            malus_de_ui::icon_selection::populate_icon_with_macos_selection(
                 &vbox,
                 &media_widget,
                 metrics.icon_size,
                 &label,
                 Some(extra_box.upcast_ref()),
-                malus_de_common::icon_selection::IconSelectionTheme::WindowCanvas,
+                malus_de_ui::icon_selection::IconSelectionTheme::WindowCanvas,
             );
         }
 

@@ -15,19 +15,9 @@ pub mod file_chooser;
 pub mod graft;
 pub mod phone;
 pub mod spatial;
-#[cfg(feature = "gtk-ui")]
-pub mod folder_icon;
-#[cfg(feature = "gtk-ui")]
-pub mod frosted_header;
 pub mod i18n;
 pub mod housekeeping;
-#[cfg(feature = "gtk-ui")]
-pub mod icon_selection;
 pub mod ipc;
-#[cfg(feature = "gtk-ui")]
-pub mod live_text;
-#[cfg(feature = "gtk-ui")]
-pub mod quicklook_zoom;
 pub mod logging;
 pub mod pam_auth;
 pub mod sandbox;
@@ -35,13 +25,7 @@ pub mod popup_arrow;
 pub mod session_restore;
 pub mod system_proxy;
 pub mod vpn_prefs;
-#[cfg(feature = "gtk-ui")]
-pub mod sidebar_style;
 pub mod theme;
-#[cfg(feature = "gtk-ui")]
-pub mod toolbar_glass;
-#[cfg(feature = "gtk-ui")]
-pub mod video_thumb;
 pub mod wayland;
 
 /// Versión actual de Branches (compartida con el cuadro «Acerca de Branches» en la barra superior).

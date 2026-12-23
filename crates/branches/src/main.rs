@@ -794,7 +794,7 @@ fn load_custom_css() {
             &folder_provider,
             gtk4::STYLE_PROVIDER_PRIORITY_USER + 2,
         );
-        malus_de_common::sidebar_style::install_sidebar_size_sync(&display);
+        malus_de_ui::sidebar_style::install_sidebar_size_sync(&display);
     }
 
     BRANCHES_ACCENT_PROVIDER.with(|cell| {
@@ -861,12 +861,12 @@ fn load_custom_css() {
         }
     }
 
-    let styles_file = gio::File::for_path(malus_de_common::folder_icon::folder_custom_styles_path());
+    let styles_file = gio::File::for_path(malus_de_ui::folder_icon::folder_custom_styles_path());
     if let Ok(styles_monitor) =
         styles_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
     {
         styles_monitor.connect_changed(|_, _, _, _| {
-            malus_de_common::folder_icon::invalidate_folder_custom_styles_cache();
+            malus_de_ui::folder_icon::invalidate_folder_custom_styles_cache();
             app_window::reload_all_open_windows();
         });
         BRANCHES_FOLDER_STYLES_MONITOR.with(|cell| {

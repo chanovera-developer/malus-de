@@ -835,6 +835,7 @@ pub struct MalusState {
     pub expose: crate::expose::ExposeState,
     pub workspaces: crate::workspaces::WorkspaceManager,
     pub workspace_revision: u64,
+    pub wallpaper_revision: u64,
     pub swipe_gesture: SwipeGestureState,
     pub pinch_gesture: PinchGestureState,
     pub shake_cursor: ShakeCursorState,
@@ -1569,7 +1570,10 @@ impl WindowRenderFlags {
 
         let popup_effects_enabled = !is_browser
             && app_id.as_deref().map_or(true, |id| {
-                !id.contains("org.malus_de.dock") && !id.contains("malus-de-dock")
+                !id.contains("org.malus_de.dock")
+                    && !id.contains("malus-de-dock")
+                    && !id.contains("org.malus_de.shell")
+                    && !id.contains("malus-de-shell")
             });
 
         let uses_ssd = window_uses_ssd(window);
@@ -2676,6 +2680,7 @@ impl MalusState {
             expose: crate::expose::ExposeState::default(),
             workspaces: crate::workspaces::WorkspaceManager::default(),
             workspace_revision: 0,
+            wallpaper_revision: 0,
             swipe_gesture: SwipeGestureState::default(),
             pinch_gesture: PinchGestureState::default(),
             shake_cursor: ShakeCursorState::default(),
@@ -3936,6 +3941,7 @@ impl MalusState {
                         theme_name,
                         is_dark
                     );
+                    self.wallpaper_revision = self.wallpaper_revision.wrapping_add(1);
                     self.theme_transition_started_at = Some(Instant::now());
                     self.ipc_broadcaster.broadcast(&IpcMessage::ThemeChanged {
                         theme_name,
@@ -4247,8 +4253,9 @@ impl MalusState {
                 }
                 IpcMessage::ReloadWallpaperConfig => {
                     tracing::info!(
-                        "📥 IPC ReloadWallpaperConfig recibido — retransmitiendo a clientes shell"
+                        "📥 IPC ReloadWallpaperConfig recibido — recargando fondo GPU y notificando clientes"
                     );
+                    self.wallpaper_revision = self.wallpaper_revision.wrapping_add(1);
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::ReloadWallpaperConfig);
                 }

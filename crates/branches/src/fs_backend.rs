@@ -1125,7 +1125,7 @@ fn resolve_kind_and_icon(path: &Path, is_dir: bool, name: &str) -> (String, gio:
             let kind = t("branches.views.kind_application").to_string();
             // Uno sin confianza no se viste con el icono que declara: «Factura.pdf.desktop»
             // con el icono de un PDF es justo el engaño (ADR 0024, A1).
-            let trust = malus_de_common::apps::desktop_entry_trust(path);
+            let trust = malus_de_ui::desktop_trust::desktop_entry_trust(path);
             if trust == malus_de_common::apps::DesktopTrust::Untrusted {
                 return (kind, gio::ThemedIcon::new("application-x-executable").upcast());
             }

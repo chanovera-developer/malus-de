@@ -1838,12 +1838,12 @@ impl BranchesWindow {
 
         sidebar.widget().set_vexpand(true);
         sidebar.widget().set_hexpand(true);
-        let sidebar_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+        let sidebar_frosted = malus_de_ui::frosted_header::FrostedHeaderOverlay::new(
             sidebar.widget(),
             &sidebar_top_handle,
             24.0,
             4.0,
-            malus_de_common::frosted_header::FrostedHeaderKind::GlassSidebar,
+            malus_de_ui::frosted_header::FrostedHeaderKind::GlassSidebar,
         );
         left_pane.append(&sidebar_frosted);
 
@@ -2152,12 +2152,12 @@ impl BranchesWindow {
         right_top_chrome.append(&search_criteria_bar);
 
         let current_top_inset = Rc::new(Cell::new(52i32));
-        let right_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+        let right_frosted = malus_de_ui::frosted_header::FrostedHeaderOverlay::new(
             &tab_stack,
             &right_top_chrome,
             24.0,
             6.0,
-            malus_de_common::frosted_header::FrostedHeaderKind::Content,
+            malus_de_ui::frosted_header::FrostedHeaderKind::Content,
         );
         {
             let bw_inset = win_weak_holder.clone();

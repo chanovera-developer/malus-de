@@ -201,8 +201,7 @@ popover.desktop-popover-menu > contents.background {
 /* Modo Claro (vía clase .light-popover en Popover) */
 popover.desktop-popover-menu.light-popover > contents,
 popover.desktop-popover-menu.light-popover > contents.background,
-popover.light-popover.desktop-popover-menu > contents,
-popover.light-popover > contents {
+popover.light-popover.desktop-popover-menu > contents {
     background-color: rgba(244, 246, 250, 0.76);
     border: none;
     border-radius: 0;

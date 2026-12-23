@@ -20,10 +20,9 @@ use malus_de_ui::tokens::radius;
 use malus_de_ui::sidebar_window::{SidebarWindow, SidebarWindowSpec};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 use tracing::error;
 
-use crate::{ClipboardItem, Manager};
+use crate::{load_full_history, load_settings, ClipboardClient, ClipboardItem, ClipboardSettings};
 
 pub const APP_ID: &str = "dev.malus.Clipboard";
 
@@ -73,7 +72,7 @@ const THUMB_SIZE: i32 = 40;
 /// seguros (nunca SVG/XML) acotando dimensiones antes de asignar el búfer (ADR 0024, M8).
 fn thumbnail(data: &[u8]) -> Option<(gdk::Texture, i32, i32)> {
     use gtk4::gdk_pixbuf::InterpType;
-    use malus_de_common::sandbox::{decode_untrusted_image_bytes, ThumbnailFit};
+    use malus_de_ui::image_decode::{decode_untrusted_image_bytes, ThumbnailFit};
 
     let side = THUMB_SIZE * 2;
     let (pixbuf, ow, oh) = decode_untrusted_image_bytes(data, side, ThumbnailFit::CoverShortSide)?;
@@ -139,7 +138,7 @@ impl Entry {
 
 struct Inner {
     sw: SidebarWindow,
-    manager: Manager,
+    client: ClipboardClient,
     filter: Cell<Filter>,
     list: ListBox,
     list_stack: Stack,
@@ -154,14 +153,14 @@ struct Inner {
     status_timer: RefCell<Option<glib::SourceId>>,
 }
 
-/// La ventana vive mientras el gestor: cerrarla la oculta.
+/// La ventana se lanza bajo demanda y sale al cerrarse (ADR 0026).
 #[derive(Clone)]
 pub struct HistoryWindow {
     inner: Rc<Inner>,
 }
 
 impl HistoryWindow {
-    pub fn new(app: &gtk4::Application, manager: Manager) -> Self {
+    pub fn new(app: &gtk4::Application, client: ClipboardClient) -> Self {
         install_css();
         let sw = SidebarWindow::new(
             app,
@@ -175,10 +174,6 @@ impl HistoryWindow {
             },
         );
         sw.window().add_css_class("malus-clipboard-window");
-        sw.window().connect_close_request(|w| {
-            w.set_visible(false);
-            glib::Propagation::Stop
-        });
 
         // ---- Barra lateral ----
         let history = sw.add_group(t("clipboard.group_history"));
@@ -210,7 +205,7 @@ impl HistoryWindow {
             .build();
         list_page.append(&list_stack);
         sw.add_page("list", &SidebarWindow::scrolled_page(&list_page));
-        sw.add_page("settings", &SidebarWindow::scrolled_page(&settings_page(&manager)));
+        sw.add_page("settings", &SidebarWindow::scrolled_page(&settings_page(&client)));
 
         // ---- Pie: número de elementos y avisos ----
         let footer = GtkBox::builder().orientation(Orientation::Horizontal).spacing(12).build();
@@ -243,7 +238,7 @@ impl HistoryWindow {
         let this = Self {
             inner: Rc::new(Inner {
                 sw,
-                manager,
+                client,
                 filter: Cell::new(Filter::All),
                 list,
                 list_stack,
@@ -263,24 +258,12 @@ impl HistoryWindow {
         this
     }
 
-    pub fn gtk_window(&self) -> gtk4::ApplicationWindow {
-        self.inner.sw.window().clone()
-    }
-
     pub fn show(&self) {
         self.refresh();
         let win = self.inner.sw.window();
         win.present();
         if let Some(entry) = self.inner.sw.search_entry() {
             entry.grab_focus();
-        }
-    }
-
-    pub fn toggle(&self) {
-        if self.inner.sw.window().is_visible() {
-            self.inner.sw.window().set_visible(false);
-        } else {
-            self.show();
         }
     }
 
@@ -313,13 +296,11 @@ impl HistoryWindow {
     pub fn refresh(&self) {
         let inner = &self.inner;
         let selected = self.selected_id();
-        let entries: Vec<Entry> = match inner.manager.history.lock() {
-            Ok(history) => {
-                let mut thumbs = inner.thumbs.borrow_mut();
-                thumbs.retain(|id, _| history.items.iter().any(|it| it.id == *id));
-                history.items.iter().map(|it| Entry::from_item(it, &mut thumbs)).collect()
-            }
-            Err(_) => Vec::new(),
+        let items = load_full_history();
+        let entries: Vec<Entry> = {
+            let mut thumbs = inner.thumbs.borrow_mut();
+            thumbs.retain(|id, _| items.iter().any(|it| it.id == *id));
+            items.iter().map(|it| Entry::from_item(it, &mut thumbs)).collect()
         };
         let total = entries.len();
         let pinned = entries.iter().filter(|e| e.pinned).count();
@@ -471,7 +452,7 @@ impl HistoryWindow {
         let row = malus_de_ui::list::selectable_row(&row_box);
         row.set_tooltip_text(Some(&entry.title.chars().take(600).collect::<String>()));
         // Arrastrar la fila la suelta en otra app (texto, imagen o archivos).
-        malus_de_common::clipboard::drag::attach(&row, entry.id, None);
+        malus_de_ui::clipboard_drag::attach(&row, entry.id, None);
 
         // Menú del elemento con el clic derecho.
         let menu_click = GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
@@ -505,9 +486,22 @@ impl HistoryWindow {
             });
             group.add_action(&action);
         };
-        add("copy", Rc::new(|w, id| w.inner.manager.restore(id)));
-        add("pin", Rc::new(|w, id| w.inner.manager.toggle_pin(id)));
-        add("remove", Rc::new(|w, id| w.inner.manager.remove(id)));
+        add("copy", Rc::new(|w, id| {
+            w.inner.client.restore(id)?;
+            w.set_status(t("clipboard.status_copied"));
+            w.refresh();
+            Ok(())
+        }));
+        add("pin", Rc::new(|w, id| {
+            w.inner.client.toggle_pin(id)?;
+            w.refresh();
+            Ok(())
+        }));
+        add("remove", Rc::new(|w, id| {
+            w.inner.client.remove(id)?;
+            w.refresh();
+            Ok(())
+        }));
         self.inner.sw.window().insert_action_group("clip", Some(&group));
     }
 
@@ -578,19 +572,21 @@ impl HistoryWindow {
                         glib::Propagation::Stop
                     }
                     gdk::Key::w if cmd => {
-                        this.inner.sw.window().set_visible(false);
+                        this.inner.sw.window().close();
                         glib::Propagation::Stop
                     }
                     gdk::Key::Escape => {
                         match search.filter(|s| !s.text().is_empty()) {
                             Some(s) => s.set_text(""),
-                            None => this.inner.sw.window().set_visible(false),
+                            None => this.inner.sw.window().close(),
                         }
                         glib::Propagation::Stop
                     }
                     gdk::Key::Delete | gdk::Key::KP_Delete if !in_search => {
                         if let Some(id) = this.selected_id() {
-                            let _ = this.inner.manager.remove(id);
+                            if this.inner.client.remove(id).is_ok() {
+                                this.refresh();
+                            }
                         }
                         glib::Propagation::Stop
                     }
@@ -609,9 +605,15 @@ impl HistoryWindow {
     }
 
     fn copy(&self, id: u64) {
-        if let Err(err) = self.inner.manager.restore(id) {
-            error!("No se pudo copiar un elemento del historial: {err:#}");
-            self.set_status(&tf("clipboard.error_copy", &[("error", &format!("{err:#}"))]));
+        match self.inner.client.restore(id) {
+            Ok(()) => {
+                self.set_status(t("clipboard.status_copied"));
+                self.refresh();
+            }
+            Err(err) => {
+                error!("No se pudo copiar un elemento del historial: {err:#}");
+                self.set_status(&tf("clipboard.error_copy", &[("error", &format!("{err:#}"))]));
+            }
         }
     }
 
@@ -625,8 +627,11 @@ impl HistoryWindow {
             t("clipboard.clear_confirm_title"),
             t("clipboard.clear_confirm_detail"),
             t("clipboard.clear_confirm_button"),
-            move || match this.inner.manager.clear() {
-                Ok(()) => this.set_status(t("clipboard.status_cleared")),
+            move || match this.inner.client.clear() {
+                Ok(()) => {
+                    this.set_status(t("clipboard.status_cleared"));
+                    this.refresh();
+                }
                 Err(err) => {
                     error!("No se pudo persistir el borrado del historial: {err:#}");
                     this.set_status(&tf("clipboard.error_save_empty", &[("error", &format!("{err:#}"))]));
@@ -716,7 +721,7 @@ fn empty_state() -> (GtkBox, Label, Label) {
     (page, title, detail)
 }
 
-fn settings_page(manager: &Manager) -> GtkBox {
+fn settings_page(client: &ClipboardClient) -> GtkBox {
     let page = GtkBox::builder()
         .orientation(Orientation::Vertical)
         .spacing(8)
@@ -725,29 +730,49 @@ fn settings_page(manager: &Manager) -> GtkBox {
         .margin_top(16)
         .margin_bottom(20)
         .build();
-    let switch_row = |title: &str, detail: &str, flag: &std::sync::Arc<std::sync::atomic::AtomicBool>| {
-        let switch = MacSwitch::new(flag.load(Ordering::Relaxed));
-        let row = malus_de_ui::list::row(title, Some(detail), switch.widget());
-        let flag = flag.clone();
-        let manager = manager.clone();
-        switch.connect_state_set(move |_, active| {
-            flag.store(active, Ordering::Relaxed);
-            if let Err(err) = manager.save_settings() {
+    let state = Rc::new(RefCell::new(load_settings()));
+
+    let filter_switch = MacSwitch::new(state.borrow().filter_sensitive_content);
+    {
+        let state = state.clone();
+        let client = client.clone();
+        filter_switch.connect_state_set(move |_, active| {
+            let mut s: ClipboardSettings = state.borrow().clone();
+            s.filter_sensitive_content = active;
+            *state.borrow_mut() = s.clone();
+            if let Err(err) = client.update_settings(&s) {
                 error!("No se pudo guardar la preferencia del portapapeles: {err:#}");
             }
             glib::Propagation::Proceed
         });
-        row
-    };
+    }
+    let sync_switch = MacSwitch::new(state.borrow().sync_primary_selection);
+    {
+        let state = state.clone();
+        let client = client.clone();
+        sync_switch.connect_state_set(move |_, active| {
+            let mut s: ClipboardSettings = state.borrow().clone();
+            s.sync_primary_selection = active;
+            *state.borrow_mut() = s.clone();
+            if let Err(err) = client.update_settings(&s) {
+                error!("No se pudo guardar la preferencia del portapapeles: {err:#}");
+            }
+            glib::Propagation::Proceed
+        });
+    }
     let card = malus_de_ui::list::section(
         radius::CARD,
         &[
-            switch_row(
+            malus_de_ui::list::row(
                 t("clipboard.filter_sensitive"),
-                t("clipboard.filter_sensitive_detail"),
-                &manager.filter_sensitive_content,
+                Some(t("clipboard.filter_sensitive_detail")),
+                filter_switch.widget(),
             ),
-            switch_row(t("clipboard.sync_primary"), t("clipboard.sync_primary_detail"), &manager.sync_primary_selection),
+            malus_de_ui::list::row(
+                t("clipboard.sync_primary"),
+                Some(t("clipboard.sync_primary_detail")),
+                sync_switch.widget(),
+            ),
         ],
     );
     page.append(&card);

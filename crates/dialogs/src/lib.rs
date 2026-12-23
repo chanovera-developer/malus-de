@@ -479,7 +479,7 @@ pub fn open_desktop_launcher(
     parent: Option<&Window>,
     launch: impl FnOnce() + 'static,
 ) -> bool {
-    use malus_de_common::apps::{desktop_entry_trust, mark_desktop_entry_trusted, DesktopTrust};
+    use malus_de_ui::desktop_trust::{desktop_entry_trust, mark_desktop_entry_trusted, DesktopTrust};
 
     if desktop_entry_trust(path) != DesktopTrust::Untrusted {
         launch();
@@ -877,7 +877,7 @@ pub fn show_crash_report_dialog(
         let text_to_write = report_for_save.clone();
         let status_done = status_for_save.clone();
         let parent = dialog_for_save.clone().upcast::<gtk4::Window>();
-        malus_de_common::file_chooser::choose(Some(&parent), request, move |paths| {
+        malus_de_ui::file_chooser::choose(Some(&parent), request, move |paths| {
             if let Some(dest_path) = paths.into_iter().next() {
                 status_done.set_visible(true);
                 match std::fs::write(&dest_path, text_to_write.as_bytes()) {

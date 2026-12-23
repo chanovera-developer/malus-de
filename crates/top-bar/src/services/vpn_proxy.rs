@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use gtk4::gio;
 use gtk4::prelude::*;
-use malus_de_common::vpn_prefs::{active_vpn_uuids, sync_vpn_proxy, VpnPreferences};
+use malus_de_common::vpn_prefs::{active_vpn_uuids, VpnPreferences};
+use malus_de_ui::system_proxy::sync_vpn_proxy;
 use tracing::warn;
 
 /// Espera tras el último cambio antes de sincronizar (NetworkManager emite varias señales

@@ -9,7 +9,7 @@ use gtk4::{
     Picture, PolicyType, Popover, Revealer, RevealerTransitionType, ScrolledWindow, SelectionMode,
     StringList, TextView, Window, WindowControls, WindowHandle,
 };
-use malus_de_common::folder_icon::{
+use malus_de_ui::folder_icon::{
     self, FolderCustomStyle, FOLDER_COLOR_PRESETS, FOLDER_GLYPH_CATALOG,
 };
 use malus_de_common::i18n::{t, tf};

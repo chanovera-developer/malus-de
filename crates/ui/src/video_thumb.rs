@@ -228,7 +228,7 @@ pub fn video_thumb_cache_dir() -> PathBuf {
     static PRIVATE_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PRIVATE_CACHE
         .get_or_init(|| {
-            crate::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_vthumbs")
+            malus_de_common::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_vthumbs")
                 .unwrap_or_else(|_| PathBuf::from("/nonexistent-malus-vthumbs"))
         })
         .clone()
@@ -292,14 +292,14 @@ fn run_ffmpeg_extract_frame(
     // Aislado (ADR 0024, M3): solo lee el vídeo y solo escribe `out_png`, que se crea vacío
     // antes (el intento anterior pudo dejarlo).
     let _ = fs::remove_file(out_png);
-    if crate::sandbox::create_output_file(out_png).is_err() {
+    if malus_de_common::sandbox::create_output_file(out_png).is_err() {
         return false;
     }
-    let mut cmd = crate::sandbox::decoder_command(
+    let mut cmd = malus_de_common::sandbox::decoder_command(
         "ffmpeg",
         video_path,
         Some(out_png),
-        crate::sandbox::DecoderLimits::ONE_SHOT,
+        malus_de_common::sandbox::DecoderLimits::ONE_SHOT,
     );
     let status = cmd
         .args(["-y", "-loglevel", "error", "-ss", seek_secs, "-i"])
@@ -436,11 +436,11 @@ pub fn fit_even_dimensions(src_w: i32, src_h: i32, max_w: i32, max_h: i32) -> (i
 }
 
 fn probe_video_dimensions(path: &Path) -> Option<(i32, i32)> {
-    let mut cmd = crate::sandbox::decoder_command(
+    let mut cmd = malus_de_common::sandbox::decoder_command(
         "ffprobe",
         path,
         None,
-        crate::sandbox::DecoderLimits::ONE_SHOT,
+        malus_de_common::sandbox::DecoderLimits::ONE_SHOT,
     );
     let out = cmd
         .args([
@@ -653,11 +653,11 @@ fn start_inline_video_playback(
             let corner_mask = precompute_squircle_corner_mask(play_w as usize, play_h as usize);
             let scale_filter = format!("scale={play_w}:{play_h}:flags=fast_bilinear,fps=24");
 
-            let mut cmd = crate::sandbox::decoder_command(
+            let mut cmd = malus_de_common::sandbox::decoder_command(
                 "ffmpeg",
                 &path_owned,
                 None,
-                crate::sandbox::DecoderLimits::STREAM,
+                malus_de_common::sandbox::DecoderLimits::STREAM,
             );
             let child_video = cmd
                 .args(["-re", "-loglevel", "error", "-i"])
@@ -822,7 +822,7 @@ pub fn wrap_video_thumbnail_with_play_button(
         .width_request(btn_px)
         .height_request(btn_px)
         .css_classes(["malus-video-play-btn"])
-        .tooltip_text(crate::i18n::t("video_thumb.play_pause_tooltip"))
+        .tooltip_text(malus_de_common::i18n::t("video_thumb.play_pause_tooltip"))
         .build();
 
     let ov_click = overlay.downgrade();

@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-malus-de-common = { workspace = true, features = ["gtk-ui"] }
+malus-de-common.workspace = true
 malus-de-ui.workspace = true
 clap.workspace = true
 gtk4.workspace = true

@@ -6,8 +6,8 @@
 //! `#60c0f0` por el color global o el color personalizado de la carpeta, todas las carpetas
 //! conservan sus relieves, transparencias y detalles vectoriales a resolución 2x.
 
-use crate::apps::resolve_icon_file_path;
-use crate::config::load_folder_tint_hex;
+use malus_de_common::apps::resolve_icon_file_path;
+use malus_de_common::config::load_folder_tint_hex;
 use gtk4::gdk;
 use gtk4::gdk_pixbuf;
 use gtk4::gio;

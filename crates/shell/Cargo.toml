@@ -1,0 +1,22 @@
+[package]
+name = "malus-de-shell"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+malus-de-common.workspace = true
+malus-de-ui.workspace = true
+malus-de-top-bar = { path = "../top-bar" }
+malus-de-dock = { path = "../dock" }
+malus-de-notifications = { path = "../notifications" }
+malus-de-wallpaper = { path = "../wallpaper" }
+gtk4.workspace = true
+libadwaita.workspace = true
+gio.workspace = true
+glib.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

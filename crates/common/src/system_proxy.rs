@@ -6,8 +6,6 @@
 //! La usan Ajustes (Wi-Fi > Detalles > Proxies y VPN > Proxies) y la barra superior, que aplica
 //! los proxies de una VPN mientras está conectada (ver `vpn_prefs`).
 
-#[cfg(feature = "gtk-ui")]
-use gtk4::gio::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub const PROXY_SCHEMA: &str = "org.gnome.system.proxy";
@@ -60,85 +58,6 @@ pub struct GnomeProxy {
     pub https_port: i32,
     pub socks_host: String,
     pub socks_port: i32,
-}
-
-#[cfg(feature = "gtk-ui")]
-impl GnomeProxy {
-    pub fn available() -> bool {
-        let Some(source) = gtk4::gio::SettingsSchemaSource::default() else {
-            return false;
-        };
-        ["", ".http", ".https", ".socks"]
-            .iter()
-            .all(|sub| source.lookup(&format!("{PROXY_SCHEMA}{sub}"), true).is_some())
-    }
-
-    pub fn read() -> Option<Self> {
-        if !Self::available() {
-            return None;
-        }
-        use gtk4::gio::Settings;
-        let root = Settings::new(PROXY_SCHEMA);
-        let http = Settings::new(&format!("{PROXY_SCHEMA}.http"));
-        let https = Settings::new(&format!("{PROXY_SCHEMA}.https"));
-        let socks = Settings::new(&format!("{PROXY_SCHEMA}.socks"));
-        Some(Self {
-            mode: root.string("mode").to_string(),
-            autoconfig_url: root.string("autoconfig-url").to_string(),
-            ignore_hosts: root.strv("ignore-hosts").iter().map(|s| s.to_string()).collect(),
-            http_host: http.string("host").to_string(),
-            http_port: http.int("port"),
-            http_enabled: http.boolean("enabled"),
-            http_use_auth: http.boolean("use-authentication"),
-            http_user: http.string("authentication-user").to_string(),
-            http_password: http.string("authentication-password").to_string(),
-            https_host: https.string("host").to_string(),
-            https_port: https.int("port"),
-            socks_host: socks.string("host").to_string(),
-            socks_port: socks.int("port"),
-        })
-    }
-
-    pub fn write(&self) -> Result<(), String> {
-        use gtk4::gio::Settings;
-        let root = Settings::new(PROXY_SCHEMA);
-        let http = Settings::new(&format!("{PROXY_SCHEMA}.http"));
-        let https = Settings::new(&format!("{PROXY_SCHEMA}.https"));
-        let socks = Settings::new(&format!("{PROXY_SCHEMA}.socks"));
-        // Los servidores primero y el modo al final: las apps reaccionan al cambio de modo.
-        for s in [&http, &https, &socks, &root] {
-            s.delay();
-        }
-        let hosts: Vec<&str> = self.ignore_hosts.iter().map(String::as_str).collect();
-        let results = [
-            http.set_string("host", &self.http_host),
-            http.set_int("port", self.http_port),
-            http.set_boolean("enabled", self.http_enabled),
-            http.set_boolean("use-authentication", self.http_use_auth),
-            http.set_string("authentication-user", &self.http_user),
-            http.set_string("authentication-password", &self.http_password),
-            https.set_string("host", &self.https_host),
-            https.set_int("port", self.https_port),
-            socks.set_string("host", &self.socks_host),
-            socks.set_int("port", self.socks_port),
-            root.set_boolean("use-same-proxy", false),
-            root.set_strv("ignore-hosts", hosts.as_slice()),
-            root.set_string("autoconfig-url", &self.autoconfig_url),
-            root.set_string("mode", &self.mode),
-        ];
-        let failed = results.iter().find_map(|r| r.as_ref().err().map(|e| e.to_string()));
-        if let Some(err) = failed {
-            for s in [&http, &https, &socks, &root] {
-                s.revert();
-            }
-            return Err(err);
-        }
-        for s in [&http, &https, &socks, &root] {
-            s.apply();
-        }
-        Settings::sync();
-        Ok(())
-    }
 }
 
 /// Interpreta la configuración del sistema como los interruptores de macOS.

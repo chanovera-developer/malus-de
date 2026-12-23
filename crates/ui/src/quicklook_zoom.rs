@@ -5,7 +5,7 @@
 //! sombra y sus esquinas). Los clientes solo le dicen dónde está el icono, en coordenadas de su
 //! propia superficie, mediante `IpcMessage::QuickLookZoom`.
 
-use crate::ipc::{IpcClient, IpcMessage, QuickLookZoomPhase, QuickLookZoomSource, QuickLookZoomSpace};
+use malus_de_common::ipc::{IpcClient, IpcMessage, QuickLookZoomPhase, QuickLookZoomSource, QuickLookZoomSpace};
 use gtk4::prelude::*;
 
 /// Duración del zoom de apertura que dibuja el compositor (ms).

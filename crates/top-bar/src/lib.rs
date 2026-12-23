@@ -2,7 +2,6 @@ use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow, Box as GtkBox, CssProvider, Orientation};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use libadwaita as adw;
-use malus_de_common::logging::init_logging;
 use tracing::info;
 
 pub mod services;
@@ -10,39 +9,11 @@ mod ui;
 
 const STYLE_CSS: &str = include_str!("styles/style.css");
 
-fn main() {
-    init_logging("malus_de_top_bar");
-    let _ = malus_de_common::i18n::init();
-    info!("Iniciando Malus DE Top Bar (GTK4 / Layer Shell)...");
-
-    // Inicializar entorno aislado de Malus DE y limpiar variables residuales
-    let _ = malus_de_common::config::setup_isolated_session_environment();
-
-    // Esperar de forma activa a que el compositor esté listo y aceptando conexiones
-    malus_de_common::wayland::wait_for_wayland(10);
-
-    if let Err(err) = adw::init() {
-        tracing::warn!("Aviso al inicializar libadwaita: {:?}", err);
-    }
-    adw::StyleManager::default().set_color_scheme(
-        if malus_de_common::config::is_dark_mode_active() {
-            adw::ColorScheme::ForceDark
-        } else {
-            adw::ColorScheme::ForceLight
-        },
-    );
-
-    let app = Application::builder()
-        .application_id("org.malus_de.TopBar")
-        .build();
-
-    app.connect_startup(|_| {
-        load_css();
-    });
-
-    app.connect_activate(build_ui);
-
-    app.run();
+/// Adjunta la Barra Superior y el Centro de Control a la instancia compartida de `malus-de-shell`.
+pub fn attach(app: &Application) {
+    info!("Iniciando módulo Top Bar dentro de Malus DE Shell...");
+    load_css();
+    build_ui(app);
 }
 
 thread_local! {
@@ -626,7 +597,7 @@ fn build_ui(app: &Application) {
                             win.queue_draw();
                         }
                         if t >= 1.0 {
-                            malus_de_common::i18n::exec_restart_self();
+                            return glib::ControlFlow::Break;
                         }
                         glib::ControlFlow::Continue
                     });

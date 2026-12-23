@@ -48,15 +48,14 @@ mkdir -p /usr/local/bin
 
 BINARIES=(
     "malus-de-compositor"
-    "malus-de-top-bar"
-    "malus-de-dock"
+    "malus-de-shell"
     "malus-de-canopy"
-    "malus-de-wallpaper"
-    "malus-de-notifications"
     "malus-de-screenshot"
     "malus-de-clipboard"
+    "malus-de-clipboard-ui"
     "malus-de-session-lock"
     "malus-de-polkit-agent"
+    "malus-de-polkit-dialog"
     "malus-de-link"
     "malus-de-ctl"
     "malus-de-settings"
@@ -71,11 +70,18 @@ BINARIES=(
 for bin in "${BINARIES[@]}"; do
     SRC="$PROJECT_DIR/target/release/$bin"
     if [ -f "$SRC" ]; then
-        cp -f "$SRC" "/usr/local/bin/$bin"
-        chmod 755 "/usr/local/bin/$bin"
+        install -m 755 "$SRC" "/usr/local/bin/$bin"
         echo "   ✔ /usr/local/bin/$bin"
     else
         echo "   ⚠ No encontrado: $SRC"
+    fi
+done
+
+# Retirar binarios separados del shell ya consolidados en malus-de-shell (ADR 0026)
+for obsolete in malus-de-top-bar malus-de-dock malus-de-notifications malus-de-wallpaper; do
+    if [ -e "/usr/local/bin/$obsolete" ]; then
+        rm -f "/usr/local/bin/$obsolete"
+        echo "   🧹 Retirado binario obsoleto /usr/local/bin/$obsolete"
     fi
 done
 

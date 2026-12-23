@@ -383,7 +383,7 @@ pub fn populate_icon_with_macos_selection<W: IsA<gtk4::Widget>>(
             }
 
             if !line_rects.is_empty() {
-                let accent = crate::config::load_accent_color();
+                let accent = malus_de_common::config::load_accent_color();
                 let _ = cr.save();
                 draw_multiline_squircle_highlight(cr, &line_rects, accent);
                 let _ = cr.restore();

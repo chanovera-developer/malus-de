@@ -5,7 +5,7 @@
 //! widgets con [`register_sidebar_icon`] / [`register_sidebar_row`]) obtienen escalado
 //! consistente y actualización en vivo al cambiar «Íconos de la barra lateral» en Aspecto.
 
-use crate::config::{
+use malus_de_common::config::{
     appearance_settings_path, invalidate_appearance_settings_cache, load_sidebar_icon_size_index,
     load_tint_content_pane, load_tint_windows_with_wallpaper, load_window_buttons_right,
     sidebar_icon_metrics, sidebar_icon_size_css, window_decoration_layout_for,

@@ -1450,6 +1450,7 @@ fn dock_secondary_output() -> Option<&'static str> {
     DOCK_SECONDARY_OUTPUT.get().and_then(|o| o.as_deref())
 }
 
+#[allow(dead_code)]
 fn parse_secondary_output_arg() -> Option<String> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -1591,15 +1592,23 @@ fn watch_secondary_docks() {
     schedule_secondary_docks_sync();
 }
 
-fn main() {
-    init_logging("malus_de_dock");
-    info!("Iniciando Malus DE Floating Dock (GTK4 / Layer Shell)...");
+/// Adjunta el Dock principal y el conmutador de apps a `malus-de-shell`.
+pub fn attach(app: &Application) {
+    info!("Iniciando módulo Floating Dock dentro de Malus DE Shell...");
+    let _ = DOCK_SECONDARY_OUTPUT.set(None);
+    load_css();
+    if DOCK_UI_BUILT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    build_dock_ui(app);
+    watch_secondary_docks();
+}
 
-    // Inicializar entorno aislado de Malus DE y limpiar variables residuales
+/// Ejecuta un Dock ligero dedicado para una pantalla secundaria (`malus-de-shell --secondary-output <connector>`).
+pub fn run_secondary(connector: &str) {
+    init_logging("malus_de_dock_secondary");
     let _ = malus_de_common::config::setup_isolated_session_environment();
     let _ = malus_de_common::i18n::init();
-
-    // Esperar de forma activa a que el compositor esté listo y aceptando conexiones
     malus_de_common::wayland::wait_for_wayland(10);
 
     if let Err(err) = adw::init() {
@@ -1613,34 +1622,22 @@ fn main() {
         },
     );
 
-    let secondary = parse_secondary_output_arg();
-    if let Some(ref connector) = secondary {
-        if !acquire_secondary_dock_lock(connector) {
-            info!("Ya hay un Dock en la pantalla {connector}; saliendo.");
-            return;
-        }
-        info!("Dock de la pantalla secundaria {connector}");
+    if !acquire_secondary_dock_lock(connector) {
+        info!("Ya hay un Dock en la pantalla {connector}; saliendo.");
+        return;
     }
-    let _ = DOCK_SECONDARY_OUTPUT.set(secondary.clone());
+    info!("Dock de la pantalla secundaria {connector}");
+    let _ = DOCK_SECONDARY_OUTPUT.set(Some(connector.to_string()));
 
-    let app = if secondary.is_some() {
-        // Uno por pantalla secundaria (el cerrojo evita duplicados en la misma).
-        Application::builder()
-            .application_id("org.malus_de.Dock.Secondary")
-            .flags(gio::ApplicationFlags::NON_UNIQUE)
-            .build()
-    } else {
-        Application::builder()
-            .application_id("org.malus_de.Dock")
-            .build()
-    };
+    let app = Application::builder()
+        .application_id("org.malus_de.Dock.Secondary")
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
 
     app.connect_startup(|_| {
         load_css();
     });
-
     app.connect_activate(|app| {
-        // Una segunda activación (otra instancia que se reenvía aquí) no crea otro Dock.
         if DOCK_UI_BUILT.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
@@ -1648,8 +1645,7 @@ fn main() {
         watch_secondary_docks();
     });
 
-    // Los argumentos son del Dock, no de GTK.
-    let argv0 = std::env::args().next().unwrap_or_else(|| "malus-de-dock".to_string());
+    let argv0 = std::env::args().next().unwrap_or_else(|| "malus-de-shell".to_string());
     app.run_with_args(&[argv0]);
 }
 
@@ -3454,7 +3450,7 @@ fn apply_empty_popover_input_region(popover: &Popover) {
 /// Crea y adjunta un popover píldora con cola curva estilo macOS Tahoe para el nombre de la app al pasar el cursor.
 fn attach_dock_hover_tooltip(anchor: &Button, label_text: &str) -> Popover {
     let tooltip = Popover::builder()
-        .css_classes(["malus-popover-menu", "dock-hover-tooltip"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover", "dock-hover-tooltip"])
         .has_arrow(false)
         .autohide(false)
         .focusable(false)
@@ -3969,6 +3965,8 @@ fn should_ignore_app(identifier: &str) -> bool {
         "wireplumber",
         "gnome-shell",
         "unknown",
+        "malus-de-shell",
+        "org.malus_de.shell",
         "malus-de-top-bar",
         "malus-de-dock",
         "malus-de-wallpaper",
@@ -6260,11 +6258,14 @@ fn build_dock_ui(app: &Application) {
                         language
                     );
                     malus_de_common::i18n::reload_from_disk();
+                    let is_secondary = dock_secondary_output().is_some();
                     let start_opacity = win_ref.opacity();
                     if start_opacity <= 0.05 {
-                        glib::idle_add_local_once(|| {
-                            malus_de_common::i18n::exec_restart_self();
-                        });
+                        if is_secondary {
+                            glib::idle_add_local_once(|| {
+                                malus_de_common::i18n::exec_restart_self();
+                            });
+                        }
                     } else {
                         let out_class = match DOCK_CURRENT_POSITION.get() {
                             DockPosition::Bottom => "dock-lang-out-bottom",
@@ -6284,7 +6285,10 @@ fn build_dock_ui(app: &Application) {
                             root_fade.queue_draw();
                             win_fade.queue_draw();
                             if t >= 1.0 {
-                                malus_de_common::i18n::exec_restart_self();
+                                if is_secondary {
+                                    malus_de_common::i18n::exec_restart_self();
+                                }
+                                return glib::ControlFlow::Break;
                             }
                             glib::ControlFlow::Continue
                         });
@@ -6527,7 +6531,7 @@ fn extract_dropped_desktop_apps(file_list: &gdk::FileList) -> Vec<DockAppConfig>
         .files()
         .into_iter()
         .filter_map(|file| file.path())
-        .filter_map(|path| malus_de_common::apps::desktop_file_to_dock_app(&path))
+        .filter_map(|path| malus_de_ui::desktop_trust::desktop_file_to_dock_app(&path))
         .collect()
 }
 
@@ -6538,7 +6542,7 @@ fn drop_has_desktop_file(target: &gtk4::DropTarget) -> Option<bool> {
         f.path()
             .map(|p| {
                 p.extension().and_then(|e| e.to_str()) == Some("desktop")
-                    && malus_de_common::apps::desktop_entry_trust(&p)
+                    && malus_de_ui::desktop_trust::desktop_entry_trust(&p)
                         != malus_de_common::apps::DesktopTrust::Untrusted
             })
             .unwrap_or(false)
@@ -9967,7 +9971,7 @@ fn create_trash_item(icon_size: i32) -> (GtkBox, Image) {
 
     // Menú Popover de Clic Derecho para la Papelera (estilo macOS Tahoe)
     let popover = Popover::builder()
-        .css_classes(["malus-popover-menu"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover"])
         .has_arrow(false)
         .position(gtk4::PositionType::Top)
         .build();
@@ -10206,7 +10210,7 @@ fn attach_dock_separator_context_menu(
     dock_config: Rc<RefCell<DockConfig>>,
 ) {
     let popover = Popover::builder()
-        .css_classes(["malus-popover-menu"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover"])
         .has_arrow(false)
         .position(gtk4::PositionType::Top)
         .build();
@@ -10332,7 +10336,7 @@ fn attach_dock_separator_context_menu(
             // 3. Posición en la pantalla › (Izquierda / Abajo / Derecha)
             let pos_btn = make_dock_submenu_trigger_button(t("dock.sep_position"));
             let pos_sub = Popover::builder()
-                .css_classes(["malus-popover-menu"])
+                .css_classes(["malus-popover-menu", "malus-dock-popover"])
                 .has_arrow(false)
                 .autohide(false)
                 .position(sub_side)
@@ -10387,7 +10391,7 @@ fn attach_dock_separator_context_menu(
             // 4. Minimizar usando › (Efecto Aladino / Efecto Escala)
             let min_btn = make_dock_submenu_trigger_button(t("dock.sep_minimize_using"));
             let min_sub = Popover::builder()
-                .css_classes(["malus-popover-menu"])
+                .css_classes(["malus-popover-menu", "malus-dock-popover"])
                 .has_arrow(false)
                 .autohide(false)
                 .position(sub_side)
@@ -11072,7 +11076,7 @@ fn populate_dock_app_menu_box(
 
     let options_btn = make_dock_submenu_trigger_button(t("dock.menu_options"));
     let options_sub = Popover::builder()
-        .css_classes(["malus-popover-menu"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover"])
         .has_arrow(false)
         .autohide(false)
         .position(sub_side)
@@ -11515,7 +11519,7 @@ fn create_dock_item(
 
     // Menú Popover de Clic Derecho (macOS Tahoe Context Menu)
     let popover = Popover::builder()
-        .css_classes(["malus-popover-menu"])
+        .css_classes(["malus-popover-menu", "malus-dock-popover"])
         .has_arrow(false)
         .position(gtk4::PositionType::Top)
         .build();

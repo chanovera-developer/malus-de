@@ -1308,7 +1308,7 @@ pub fn rename_item_metadata(
 
     tx.commit()?;
     if is_dir && old_str != new_str {
-        malus_de_common::folder_icon::rename_folder_custom_style(old_path, new_path);
+        malus_de_ui::folder_icon::rename_folder_custom_style(old_path, new_path);
     }
     Ok(())
 }

@@ -24,7 +24,7 @@ glib.workspace = true
 gio.workspace = true
 libadwaita.workspace = true
 libc = "0.2"
-malus-de-common = { workspace = true, features = ["gtk-ui"] }
+malus-de-common.workspace = true
 malus-de-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

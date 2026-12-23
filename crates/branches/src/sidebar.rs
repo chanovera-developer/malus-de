@@ -1993,7 +1993,7 @@ fn sidebar_row_content_box(row: &ListBoxRow) -> Option<GtkBox> {
 
 fn wrap_row_in_revealer(hbox: &GtkBox) -> gtk4::Revealer {
     hbox.add_css_class("branches-sidebar-row-content");
-    malus_de_common::sidebar_style::register_sidebar_row(hbox);
+    malus_de_ui::sidebar_style::register_sidebar_row(hbox);
     gtk4::Revealer::builder()
         .transition_type(gtk4::RevealerTransitionType::SlideDown)
         .transition_duration(190)
@@ -2075,7 +2075,7 @@ fn show_add_bookmark_popover(
         let win = parent_for_dialog
             .root()
             .and_then(|r| r.downcast::<gtk4::Window>().ok());
-        malus_de_common::file_chooser::choose(win.as_ref(), request, |paths| {
+        malus_de_ui::file_chooser::choose(win.as_ref(), request, |paths| {
             if let Some(path) = paths.into_iter().next() {
                 if can_bookmark_path(&path) {
                     if let Ok(conn) = crate::db::open_db() {
@@ -2894,7 +2894,7 @@ fn create_drag_ghost_widget(
 
     let icon = Image::from_icon_name(icon_name);
     icon.add_css_class("branches-sidebar-icon");
-    malus_de_common::sidebar_style::register_sidebar_icon(&icon);
+    malus_de_ui::sidebar_style::register_sidebar_icon(&icon);
 
     let label = Label::builder()
         .label(title)
@@ -3662,7 +3662,7 @@ fn create_virtual_row(title: &str, icon_name: &str, data_key: &'static str) -> L
 
     let icon = Image::from_icon_name(icon_name);
     icon.add_css_class("branches-sidebar-icon");
-    malus_de_common::sidebar_style::register_sidebar_icon(&icon);
+    malus_de_ui::sidebar_style::register_sidebar_icon(&icon);
 
     let label = Label::builder()
         .label(title)
@@ -3702,7 +3702,7 @@ fn create_sidebar_row(
 
     let icon = Image::from_icon_name(icon_name);
     icon.add_css_class("branches-sidebar-icon");
-    malus_de_common::sidebar_style::register_sidebar_icon(&icon);
+    malus_de_ui::sidebar_style::register_sidebar_icon(&icon);
 
     let label = Label::builder()
         .label(title)

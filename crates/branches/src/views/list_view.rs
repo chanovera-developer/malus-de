@@ -1410,12 +1410,12 @@ impl ListView {
         body.set_child(Some(&zebra_bg));
         body.add_overlay(&scrolled);
         body.add_overlay(&marquee_layer);
-        let frosted_list = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+        let frosted_list = malus_de_ui::frosted_header::FrostedHeaderOverlay::new(
             &body,
             &header_scroll,
             20.0,
             4.0,
-            malus_de_common::frosted_header::FrostedHeaderKind::Content,
+            malus_de_ui::frosted_header::FrostedHeaderKind::Content,
         );
         frosted_list.set_uniform(true);
         {

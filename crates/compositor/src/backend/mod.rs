@@ -149,7 +149,7 @@ pub(super) fn topbar_popup_radius(
 /// Pico de un popover de Malus ya colocado, en px físicos: franja que ocupa sobre el cuerpo, radio
 /// del cuerpo y contorno del pico, si el cliente anunció dónde cae.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct PopupArrowDraw {
+pub struct PopupArrowDraw {
     pub strip: Rectangle<i32, Physical>,
     pub radius: f32,
     pub outline: Option<crate::state::ArrowOutline>,

@@ -8,7 +8,6 @@ publish.workspace = true
 
 [features]
 default = []
-gtk-ui = ["dep:gtk4"]
 dbus = ["dep:zbus", "dep:async-channel"]
 
 [dependencies]
@@ -18,7 +17,5 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 libc = "0.2"
-sha2 = "0.10"
-gtk4 = { workspace = true, optional = true }
 zbus = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }

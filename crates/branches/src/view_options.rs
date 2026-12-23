@@ -824,7 +824,7 @@ impl ViewOptionsWindow {
                 );
                 let this2 = this.clone();
                 let def_c2 = def_c.clone();
-                malus_de_common::file_chooser::choose(Some(this.window.upcast_ref()), request, move |paths| {
+                malus_de_ui::file_chooser::choose(Some(this.window.upcast_ref()), request, move |paths| {
                     if let Some(path) = paths.into_iter().next() {
                         let p_str = path.to_string_lossy().to_string();
                         this2.apply_cfg_change(false, Some(&def_c2), move |c| {

@@ -217,38 +217,6 @@ fn sync_legacy_wallpaper_files(
     }
 }
 
-fn ensure_wallpaper_daemon_running() {
-    let already_running = Command::new("pgrep")
-        .args(["-x", "malus-de-wallpaper"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if already_running {
-        return;
-    }
-
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let wayland_disp = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".to_string());
-    let bin_candidates = [
-        std::env::var_os("MALUS_DE_BIN_DIR")
-            .map(|dir| PathBuf::from(dir).join("malus-de-wallpaper")),
-        Some(PathBuf::from(&home).join("Proyectos/malus-de/target/release/malus-de-wallpaper")),
-        Some(PathBuf::from(&home).join("Apps/malus-de/target/release/malus-de-wallpaper")),
-        Some(PathBuf::from("/usr/local/bin/malus-de-wallpaper")),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|p| p.exists())
-    .map(|p| p.to_string_lossy().to_string())
-    .unwrap_or_else(|| "malus-de-wallpaper".to_string());
-
-    let mut cmd = Command::new(&bin_candidates);
-    cmd.env("WAYLAND_DISPLAY", &wayland_disp);
-    cmd.env("GDK_BACKEND", "wayland");
-    cmd.env("XDG_CONFIG_HOME", format!("{}/.config/malus-de", home));
-    let _ = cmd.spawn();
-}
-
 fn save_and_apply_wallpaper_config(cfg: &WallpaperConfig) {
     let malus_dir = malus_wallpaper_config_dir();
     let _ = cfg.save_in(&malus_dir);
@@ -280,7 +248,6 @@ fn save_and_apply_wallpaper_config(cfg: &WallpaperConfig) {
     }
 
     let _ = IpcClient::send_command(IpcMessage::ReloadWallpaperConfig);
-    ensure_wallpaper_daemon_running();
 }
 
 fn discover_dynamic_wallpapers() -> Vec<WallpaperItem> {
@@ -2107,7 +2074,7 @@ pub fn create_wallpaper_pane(window: &ApplicationWindow) -> (ScrolledWindow, Rc<
             let photos_sub = photos_c.clone();
             let rebuild_sub = rebuild_p.clone();
             let sync_sub = sync_c.clone();
-            malus_de_common::file_chooser::choose(Some(win_c.upcast_ref()), request, move |paths| {
+            malus_de_ui::file_chooser::choose(Some(win_c.upcast_ref()), request, move |paths| {
                 if let Some(path) = paths.into_iter().next() {
                     if let Some(path_str) = path.to_str().map(str::to_string) {
                         let stem = path

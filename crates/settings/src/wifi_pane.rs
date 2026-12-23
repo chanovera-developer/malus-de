@@ -3095,7 +3095,7 @@ impl WifiProxyPage {
             new.http_password = self.loaded.http_password.clone();
         }
         if new != self.loaded {
-            new.write()?;
+            malus_de_ui::system_proxy::write_gnome_proxy(&new)?;
         }
         let wanted = [self.https.credentials(), self.socks.credentials()];
         let before = self.secrets.borrow().clone();
@@ -4151,7 +4151,7 @@ fn show_network_details_dialog(
     }
 
     // ---------- Proxies (configuración de proxy del sistema) ----------
-    let proxy = GnomeProxy::read().map(WifiProxyPage::new);
+    let proxy = malus_de_ui::system_proxy::read_gnome_proxy().map(WifiProxyPage::new);
     match &proxy {
         Some(p) => stack.add_named(&p.page, Some("proxies")),
         None => stack.add_named(&details_empty_page(t("settings_wifi.proxy_unavailable")), Some("proxies")),

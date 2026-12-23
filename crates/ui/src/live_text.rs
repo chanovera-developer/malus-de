@@ -246,12 +246,12 @@ fn create_livetext_staging_dir() -> std::io::Result<PathBuf> {
         if std::fs::symlink_metadata(&runtime_dir)
             .is_ok_and(|m| m.file_type().is_dir() && m.uid() == uid)
         {
-            if let Ok(dir) = crate::sandbox::create_staging_dir(&runtime_dir, "malus_livetext") {
+            if let Ok(dir) = malus_de_common::sandbox::create_staging_dir(&runtime_dir, "malus_livetext") {
                 return Ok(dir);
             }
         }
     }
-    crate::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_livetext")
+    malus_de_common::sandbox::create_staging_dir(&std::env::temp_dir(), "malus_livetext")
 }
 
 /// Ejecuta Tesseract TSV sobre un archivo de imagen dentro de `bwrap` (ADR 0024, M8),
@@ -267,11 +267,11 @@ fn run_tesseract_tsv_for_file(path: &Path, img_w: i32, img_h: i32) -> Option<Liv
     // Si la imagen es pequeña (< 1000 px), escalarla 2× mejora notablemente la precisión en fuentes UI.
     let mut temp_dir: Option<PathBuf> = None;
     let (ocr_path, eff_w, eff_h) = if img_w < 1000 && img_h < 1000 {
-        if let Some((pb, _, _)) = crate::sandbox::decode_untrusted_image_file(
+        if let Some((pb, _, _)) = crate::image_decode::decode_untrusted_image_file(
             path,
             0,
-            crate::sandbox::MAX_UNTRUSTED_IMAGE_BYTES,
-            crate::sandbox::ThumbnailFit::Original,
+            malus_de_common::sandbox::MAX_UNTRUSTED_IMAGE_BYTES,
+            crate::image_decode::ThumbnailFit::Original,
         ) {
             if let Some(scaled) =
                 pb.scale_simple(img_w * 2, img_h * 2, gtk4::gdk_pixbuf::InterpType::Bilinear)
@@ -316,11 +316,11 @@ fn run_tesseract_tsv_for_file(path: &Path, img_w: i32, img_h: i32) -> Option<Liv
             .unwrap_or_else(|_| ocr_path.clone())
     };
 
-    let output = crate::sandbox::decoder_command(
+    let output = malus_de_common::sandbox::decoder_command(
         "tesseract",
         &abs_ocr_path,
         None,
-        crate::sandbox::DecoderLimits::ONE_SHOT,
+        malus_de_common::sandbox::DecoderLimits::ONE_SHOT,
     )
     .arg(&abs_ocr_path)
     .arg("stdout")
@@ -460,7 +460,7 @@ impl LiveTextController {
                 let turns = rot_d.get();
                 let (ox, oy, rw, rh) =
                     fitted_image_rect(cw as f64, ch as f64, base_dims.0, base_dims.1, turns);
-                let (ar, ag, ab) = crate::config::load_accent_color();
+                let (ar, ag, ab) = malus_de_common::config::load_accent_color();
 
                 // 1. Si el usuario pulsó el botón Live Text, resaltar suavemente cada línea detectada
                 if hi_d.get() {
@@ -552,7 +552,7 @@ impl LiveTextController {
             .build();
 
         let copy_pill_btn = Button::builder()
-            .label(crate::i18n::t("live_text.copy_all"))
+            .label(malus_de_common::i18n::t("live_text.copy_all"))
             .has_frame(false)
             .can_focus(false)
             .visible(false)
@@ -605,7 +605,7 @@ impl LiveTextController {
             .child(&live_icon)
             .has_frame(false)
             .can_focus(false)
-            .tooltip_text(crate::i18n::t("live_text.tooltip"))
+            .tooltip_text(malus_de_common::i18n::t("live_text.tooltip"))
             .build();
         live_btn.set_size_request(30, 30);
         live_btn.set_cursor_from_name(Some("pointer"));
@@ -616,7 +616,7 @@ impl LiveTextController {
 
         // Toast discreto «Texto copiado» en la parte inferior central de la imagen
         let toast_label = Label::builder()
-            .label(crate::i18n::t("live_text.text_copied"))
+            .label(malus_de_common::i18n::t("live_text.text_copied"))
             .halign(Align::Center)
             .valign(Align::End)
             .margin_bottom(14)
@@ -810,9 +810,9 @@ impl LiveTextController {
 
                 let copy_btn = Button::builder()
                     .label(if sel_r.get().is_some() {
-                        crate::i18n::t("live_text.copy_text")
+                        malus_de_common::i18n::t("live_text.copy_text")
                     } else {
-                        crate::i18n::t("live_text.copy_all_text")
+                        malus_de_common::i18n::t("live_text.copy_all_text")
                     })
                     .has_frame(false)
                     .build();
@@ -827,7 +827,7 @@ impl LiveTextController {
                 menu_box.append(&copy_btn);
 
                 let sel_all_btn = Button::builder()
-                    .label(crate::i18n::t("live_text.select_all"))
+                    .label(malus_de_common::i18n::t("live_text.select_all"))
                     .has_frame(false)
                     .build();
                 {
@@ -1002,9 +1002,9 @@ impl LiveTextController {
         let show = has_sel || self.highlight_all.get();
         self.copy_pill_btn.set_visible(show);
         self.copy_pill_btn.set_label(if has_sel {
-            crate::i18n::t("live_text.copy")
+            malus_de_common::i18n::t("live_text.copy")
         } else {
-            crate::i18n::t("live_text.copy_all")
+            malus_de_common::i18n::t("live_text.copy_all")
         });
     }
 
@@ -1026,7 +1026,7 @@ impl LiveTextController {
 
 fn apply_inline_hud_pill_css(btn: &Button, active: bool) {
     let provider = gtk4::CssProvider::new();
-    let (ar, ag, ab) = crate::config::load_accent_color();
+    let (ar, ag, ab) = malus_de_common::config::load_accent_color();
     let r = (ar * 255.0).round() as u8;
     let g = (ag * 255.0).round() as u8;
     let b = (ab * 255.0).round() as u8;

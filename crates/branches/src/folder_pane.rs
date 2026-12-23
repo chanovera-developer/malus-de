@@ -1592,7 +1592,7 @@ impl FolderPane {
         if selected.path != item.path {
             return None;
         }
-        malus_de_common::quicklook_zoom::source_rect_for_widget(&widget)
+        malus_de_ui::quicklook_zoom::source_rect_for_widget(&widget)
     }
 
     pub fn get_selected_item(&self) -> Option<FileItem> {

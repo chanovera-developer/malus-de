@@ -12,7 +12,7 @@ name = "malus-de-spatial-viewer"
 path = "src/main.rs"
 
 [dependencies]
-malus-de-common = { workspace = true, features = ["gtk-ui"] }
+malus-de-common.workspace = true
 async-channel.workspace = true
 clap.workspace = true
 gdk-pixbuf.workspace = true

@@ -1987,14 +1987,14 @@ fn render_cover_surface(item: &FileItem, show_icon_preview: bool) -> Option<Cove
     }
 
     // Miniatura de video si ya existe en caché (sin bloquear el hilo UI)
-    if show_icon_preview && !item.is_dir && malus_de_common::video_thumb::is_video_path(&item.path) {
+    if show_icon_preview && !item.is_dir && malus_de_ui::video_thumb::is_video_path(&item.path) {
         let mod_secs = item
             .modified
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
         for bucket in [512, 256, 128] {
-            let cache_path = malus_de_common::video_thumb::video_thumb_cache_path(
+            let cache_path = malus_de_ui::video_thumb::video_thumb_cache_path(
                 &item.path,
                 mod_secs,
                 item.size,

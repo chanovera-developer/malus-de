@@ -921,7 +921,7 @@ fn build_appearance_main_pane(
             move |idx| {
                 p.borrow_mut().sidebar_icon_size_idx = idx;
                 p.borrow().save();
-                malus_de_common::sidebar_style::apply_sidebar_size_index(idx);
+                malus_de_ui::sidebar_style::apply_sidebar_size_index(idx);
             }
         },
     ));
@@ -952,7 +952,7 @@ fn build_appearance_main_pane(
             p.borrow_mut().tint_windows_with_wallpaper = active;
             p.borrow().save();
             crate::apply_liquid_glass_opacity_css(p.borrow().liquid_glass_opacity);
-            malus_de_common::sidebar_style::apply_sidebar_size_now();
+            malus_de_ui::sidebar_style::apply_sidebar_size_now();
             glib::Propagation::Proceed
         });
     }
@@ -985,7 +985,7 @@ fn build_appearance_main_pane(
             p.borrow_mut().tint_content_pane = active;
             p.borrow().save();
             crate::apply_liquid_glass_opacity_css(p.borrow().liquid_glass_opacity);
-            malus_de_common::sidebar_style::apply_sidebar_size_now();
+            malus_de_ui::sidebar_style::apply_sidebar_size_now();
             glib::Propagation::Proceed
         });
     }
@@ -1018,7 +1018,7 @@ fn build_appearance_main_pane(
             p.borrow_mut().window_buttons_right = active;
             p.borrow().save();
             malus_de_common::config::apply_window_buttons_layout(active);
-            malus_de_common::sidebar_style::apply_window_buttons_layout_now();
+            malus_de_ui::sidebar_style::apply_window_buttons_layout_now();
             let _ = IpcClient::send_command(IpcMessage::WindowButtonsLayoutChanged {
                 right: active,
             });

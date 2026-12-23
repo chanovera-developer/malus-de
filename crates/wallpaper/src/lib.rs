@@ -1,5 +1,3 @@
-use anyhow::Result;
-use clap::Parser;
 use gio::prelude::*;
 use gtk4::gdk::prelude::{DisplayExt, MonitorExt};
 use gtk4::gdk::Key;
@@ -11,12 +9,8 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use malus_de_common::{
-    config::{
-        parse_wallpaper_hex_color, DesktopIconsConfig, DisplaysConfig, WallpaperConfig,
-        WallpaperFitMode, WallpaperMode,
-    },
+    config::{DesktopIconsConfig, DisplaysConfig, WallpaperConfig},
     i18n::{t, tf},
-    logging::init_logging,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -24,17 +18,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tracing::{info, warn};
-
-#[derive(Parser, Debug)]
-#[command(name = "malus-de-wallpaper")]
-#[command(
-    about = "Demonio de Fondo de Pantalla y Superficie de Escritorio de Malus DE (Layer Shell)"
-)]
-struct Args {
-    /// Ruta a la imagen de fondo de pantalla
-    #[arg(short, long)]
-    image: Option<PathBuf>,
-}
 
 const DEFAULT_GRADIENT_CSS: &str = include_str!("styles/default-gradient.css");
 
@@ -63,212 +46,6 @@ pub fn compute_cover_crop_geometry(
     let crop_x = ((scaled_w - target_w) / 2).max(0);
     let crop_y = ((scaled_h - target_h) / 2).max(0);
     (scaled_w, scaled_h, crop_x, crop_y)
-}
-
-const WALLPAPER_CACHE_MAGIC: &[u8; 4] = b"MLWP";
-const WALLPAPER_CACHE_VERSION: u32 = 1;
-const WALLPAPER_CACHE_HEADER_LEN: usize = 16;
-const WALLPAPER_CACHE_MAX_ENTRIES: usize = 6;
-
-fn wallpaper_cache_dir() -> PathBuf {
-    if let Ok(xdg_cache) = std::env::var("XDG_CACHE_HOME") {
-        if !xdg_cache.trim().is_empty() {
-            return PathBuf::from(xdg_cache).join("malus-de/wallpaper-cache");
-        }
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".cache/malus-de/wallpaper-cache")
-}
-
-fn wallpaper_cache_filename(
-    path: &Path,
-    mtime_secs: u64,
-    mtime_nanos: u32,
-    file_len: u64,
-    target_w: i32,
-    target_h: i32,
-    fit_tag: &str,
-) -> String {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    let mut feed = |bytes: &[u8]| {
-        for &b in bytes {
-            hash ^= b as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
-    };
-    feed(path.to_string_lossy().as_bytes());
-    feed(b"|");
-    feed(fit_tag.as_bytes());
-    feed(&mtime_secs.to_le_bytes());
-    feed(&mtime_nanos.to_le_bytes());
-    feed(&file_len.to_le_bytes());
-    feed(&target_w.to_le_bytes());
-    feed(&target_h.to_le_bytes());
-    format!("{:016x}_{}x{}_{}.bin", hash, target_w, target_h, fit_tag)
-}
-
-fn wallpaper_cache_path_for(
-    cache_dir: &Path,
-    img_path: &Path,
-    target_w: i32,
-    target_h: i32,
-    fit_tag: &str,
-) -> Option<PathBuf> {
-    let meta = fs::metadata(img_path).ok()?;
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .unwrap_or_default();
-    let name = wallpaper_cache_filename(
-        img_path,
-        modified.as_secs(),
-        modified.subsec_nanos(),
-        meta.len(),
-        target_w,
-        target_h,
-        fit_tag,
-    );
-    Some(cache_dir.join(name))
-}
-
-fn load_cached_wallpaper_bytes(cache_path: &Path) -> Option<(i32, i32, Vec<u8>)> {
-    let data = fs::read(cache_path).ok()?;
-    if data.len() < WALLPAPER_CACHE_HEADER_LEN || &data[0..4] != WALLPAPER_CACHE_MAGIC {
-        return None;
-    }
-    let version = u32::from_le_bytes(data[4..8].try_into().ok()?);
-    if version != WALLPAPER_CACHE_VERSION {
-        return None;
-    }
-    let w = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-    let h = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
-    let expected = w.checked_mul(h)?.checked_mul(4)?;
-    if w == 0 || h == 0 || data.len() != WALLPAPER_CACHE_HEADER_LEN + expected {
-        return None;
-    }
-    Some((w as i32, h as i32, data[WALLPAPER_CACHE_HEADER_LEN..].to_vec()))
-}
-
-fn save_cached_wallpaper_bytes(cache_path: &Path, w: i32, h: i32, bgra: &[u8]) {
-    if w <= 0 || h <= 0 || bgra.len() != (w as usize) * (h as usize) * 4 {
-        return;
-    }
-    let Some(parent) = cache_path.parent() else {
-        return;
-    };
-    if fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    let mut out = Vec::with_capacity(WALLPAPER_CACHE_HEADER_LEN + bgra.len());
-    out.extend_from_slice(WALLPAPER_CACHE_MAGIC);
-    out.extend_from_slice(&WALLPAPER_CACHE_VERSION.to_le_bytes());
-    out.extend_from_slice(&(w as u32).to_le_bytes());
-    out.extend_from_slice(&(h as u32).to_le_bytes());
-    out.extend_from_slice(bgra);
-
-    let tmp_path = cache_path.with_extension(format!("tmp-{}", std::process::id()));
-    if fs::write(&tmp_path, &out).is_ok() {
-        if fs::rename(&tmp_path, cache_path).is_err() {
-            let _ = fs::remove_file(&tmp_path);
-        }
-    }
-
-    if let Ok(entries) = fs::read_dir(parent) {
-        let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) != Some("bin") {
-                    return None;
-                }
-                let mtime = entry
-                    .metadata()
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .unwrap_or(std::time::UNIX_EPOCH);
-                Some((mtime, p))
-            })
-            .collect();
-        if files.len() > WALLPAPER_CACHE_MAX_ENTRIES {
-            files.sort_by(|a, b| b.0.cmp(&a.0));
-            for (_, old_path) in files.into_iter().skip(WALLPAPER_CACHE_MAX_ENTRIES) {
-                let _ = fs::remove_file(old_path);
-            }
-        }
-    }
-}
-
-fn memory_texture_from_bgra(w: i32, h: i32, bgra: Vec<u8>) -> Option<gtk4::gdk::Texture> {
-    if w <= 0 || h <= 0 || bgra.len() != (w as usize) * (h as usize) * 4 {
-        return None;
-    }
-    let bytes = glib::Bytes::from_owned(bgra);
-    let tex = gtk4::gdk::MemoryTexture::new(
-        w,
-        h,
-        gtk4::gdk::MemoryFormat::B8g8r8a8Premultiplied,
-        &bytes,
-        (w as usize) * 4,
-    );
-    Some(tex.upcast())
-}
-
-fn build_scaled_wallpaper_bytes(
-    path: &Path,
-    target_w: i32,
-    target_h: i32,
-) -> Option<(i32, i32, Vec<u8>)> {
-    let target_w = target_w.max(1);
-    let target_h = target_h.max(1);
-    let loaded = gdk_pixbuf::Pixbuf::from_file(path).ok()?;
-    let pixbuf = loaded.apply_embedded_orientation().unwrap_or(loaded);
-    let src_w = pixbuf.width();
-    let src_h = pixbuf.height();
-    let final_pixbuf = if src_w == target_w && src_h == target_h {
-        pixbuf
-    } else {
-        let (scaled_w, scaled_h, crop_x, crop_y) =
-            compute_cover_crop_geometry(src_w, src_h, target_w, target_h);
-        let scaled = if src_w == scaled_w && src_h == scaled_h {
-            pixbuf
-        } else {
-            pixbuf.scale_simple(scaled_w, scaled_h, gdk_pixbuf::InterpType::Bilinear)?
-        };
-        if scaled.width() == target_w && scaled.height() == target_h {
-            scaled
-        } else {
-            let sub = scaled.new_subpixbuf(crop_x, crop_y, target_w, target_h);
-            sub.copy()?
-        }
-    };
-    let w = final_pixbuf.width() as usize;
-    let h = final_pixbuf.height() as usize;
-    let stride = final_pixbuf.rowstride() as usize;
-    let channels = final_pixbuf.n_channels() as usize;
-    if w == 0 || h == 0 || channels < 3 {
-        return None;
-    }
-    let src_bytes = final_pixbuf.read_pixel_bytes();
-    let src = src_bytes.as_ref();
-    let mut bgrx = vec![255u8; w * h * 4];
-    for y in 0..h {
-        let row_src = y * stride;
-        let row_dst = y * w * 4;
-        for x in 0..w {
-            let s = row_src + x * channels;
-            let d = row_dst + x * 4;
-            if s + 3 > src.len() {
-                return None;
-            }
-            // Formato nativo Cairo RGB24 / GDK B8g8r8x8 (little-endian: B, G, R, 0xFF)
-            bgrx[d] = src[s + 2];
-            bgrx[d + 1] = src[s + 1];
-            bgrx[d + 2] = src[s];
-            bgrx[d + 3] = 255;
-        }
-    }
-    Some((w as i32, h as i32, bgrx))
 }
 
 const THUMB_SQUIRCLE_EXPONENT: f32 = 4.2;
@@ -432,8 +209,8 @@ thread_local! {
 }
 
 fn decode_desktop_thumb_rgba(path: &Path, decode_px: i32) -> Option<DecodedDesktopThumb> {
-    if malus_de_common::video_thumb::is_video_path(path) {
-        let video = malus_de_common::video_thumb::extract_video_thumbnail_rgba(path, decode_px)?;
+    if malus_de_ui::video_thumb::is_video_path(path) {
+        let video = malus_de_ui::video_thumb::extract_video_thumbnail_rgba(path, decode_px)?;
         return Some(DecodedDesktopThumb {
             width: video.width,
             height: video.height,
@@ -598,334 +375,6 @@ fn request_desktop_icon_thumbnail(img: &Image, path: &Path, icon_size: i32) -> b
         enqueue_desktop_thumbnail_decode(key);
     }
     false
-}
-
-fn build_aurora_gradient_texture(
-    target_w: i32,
-    target_h: i32,
-    is_dark: bool,
-) -> Option<gtk4::gdk::Texture> {
-    let raw_w = target_w.max(1);
-    let raw_h = target_h.max(1);
-    // Los degradados suaves se escalan linealmente en GPU sin pérdida visual: acotar el lado
-    // mayor a 512 px ahorra ~65 MB de RAM transitoria por monitor en pantallas 4K.
-    let max_side = raw_w.max(raw_h);
-    let (target_w, target_h) = if max_side > 512 {
-        let ratio = 512.0 / max_side as f64;
-        (
-            ((raw_w as f64 * ratio).round() as i32).max(1),
-            ((raw_h as f64 * ratio).round() as i32).max(1),
-        )
-    } else {
-        (raw_w, raw_h)
-    };
-    let surface =
-        gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, target_w, target_h).ok()?;
-    {
-        let cr = gtk4::cairo::Context::new(&surface).ok()?;
-        let cx = target_w as f64 * 0.35;
-        let cy = target_h as f64 * 0.25;
-        let radius = (target_w as f64 - cx).hypot(target_h as f64 - cy);
-        let grad = gtk4::cairo::RadialGradient::new(cx, cy, 0.0, cx, cy, radius);
-        if is_dark {
-            grad.add_color_stop_rgba(0.0, 0x2e as f64 / 255.0, 0x10 as f64 / 255.0, 0x65 as f64 / 255.0, 1.0);
-            grad.add_color_stop_rgba(0.35, 0x17 as f64 / 255.0, 0x25 as f64 / 255.0, 0x54 as f64 / 255.0, 1.0);
-            grad.add_color_stop_rgba(0.70, 0x0f as f64 / 255.0, 0x17 as f64 / 255.0, 0x2a as f64 / 255.0, 1.0);
-            grad.add_color_stop_rgba(1.0, 0x0d as f64 / 255.0, 0x15 as f64 / 255.0, 0x26 as f64 / 255.0, 1.0);
-        } else {
-            grad.add_color_stop_rgba(0.0, 0x7c as f64 / 255.0, 0xb8 as f64 / 255.0, 0xff as f64 / 255.0, 1.0);
-            grad.add_color_stop_rgba(0.38, 0x4f as f64 / 255.0, 0x8a as f64 / 255.0, 0xe8 as f64 / 255.0, 1.0);
-            grad.add_color_stop_rgba(0.72, 0x5a as f64 / 255.0, 0x67 as f64 / 255.0, 0xd8 as f64 / 255.0, 1.0);
-            grad.add_color_stop_rgba(1.0, 0x2d as f64 / 255.0, 0x3a as f64 / 255.0, 0x8c as f64 / 255.0, 1.0);
-        }
-        let _ = cr.set_source(&grad);
-        let _ = cr.paint();
-    }
-    let data = surface.take_data().ok()?;
-    let bytes = glib::Bytes::from_owned(data.to_vec());
-    let tex = gtk4::gdk::MemoryTexture::new(
-        target_w,
-        target_h,
-        gtk4::gdk::MemoryFormat::B8g8r8a8Premultiplied,
-        &bytes,
-        (target_w as usize) * 4,
-    );
-    Some(tex.upcast())
-}
-
-fn build_solid_color_texture(color_hex: &str) -> Option<gtk4::gdk::Texture> {
-    let (r, g, b) = parse_wallpaper_hex_color(color_hex).unwrap_or((0x4D, 0xA6, 0xC2));
-    // Cairo/GDK B8g8r8a8Premultiplied en little-endian: B, G, R, A
-    let pixel = [b, g, r, 255u8];
-    let mut buf = Vec::with_capacity(64 * 4);
-    for _ in 0..64 {
-        buf.extend_from_slice(&pixel);
-    }
-    let bytes = glib::Bytes::from_owned(buf);
-    let tex = gtk4::gdk::MemoryTexture::new(
-        8,
-        8,
-        gtk4::gdk::MemoryFormat::B8g8r8a8Premultiplied,
-        &bytes,
-        8 * 4,
-    );
-    Some(tex.upcast())
-}
-
-fn build_centered_wallpaper_bytes(
-    path: &Path,
-    target_w: i32,
-    target_h: i32,
-) -> Option<(i32, i32, Vec<u8>)> {
-    let target_w = target_w.max(1);
-    let target_h = target_h.max(1);
-    let loaded = gdk_pixbuf::Pixbuf::from_file(path).ok()?;
-    let pixbuf = loaded.apply_embedded_orientation().unwrap_or(loaded);
-    let surface =
-        gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, target_w, target_h).ok()?;
-    {
-        let cr = gtk4::cairo::Context::new(&surface).ok()?;
-        cr.set_source_rgb(0.05, 0.08, 0.14);
-        let _ = cr.paint();
-        let dx = (target_w - pixbuf.width()) as f64 / 2.0;
-        let dy = (target_h - pixbuf.height()) as f64 / 2.0;
-        gtk4::cairo::Context::set_source_pixbuf(&cr, &pixbuf, dx, dy);
-        let _ = cr.paint();
-    }
-    let data = surface.take_data().ok()?;
-    Some((target_w, target_h, data.to_vec()))
-}
-
-fn next_picture_load_generation(picture: &Picture) -> u64 {
-    let next = unsafe { picture.data::<u64>("malus-wp-gen") }
-        .map(|p| unsafe { *p.as_ref() }.wrapping_add(1))
-        .unwrap_or(1);
-    unsafe {
-        picture.set_data("malus-wp-gen", next);
-    }
-    next
-}
-
-fn picture_load_generation(picture: &Picture) -> u64 {
-    unsafe { picture.data::<u64>("malus-wp-gen") }
-        .map(|p| unsafe { *p.as_ref() })
-        .unwrap_or(0)
-}
-
-fn apply_cached_or_async_wallpaper(
-    picture: &Picture,
-    img_path: &Path,
-    target_phys_w: i32,
-    target_phys_h: i32,
-    fit_tag: &'static str,
-    fallback_fit: gtk4::ContentFit,
-) {
-    let target_w = target_phys_w.max(1);
-    let target_h = target_phys_h.max(1);
-    let load_gen = next_picture_load_generation(picture);
-    let cache_dir = wallpaper_cache_dir();
-    let cache_path = wallpaper_cache_path_for(&cache_dir, img_path, target_w, target_h, fit_tag);
-
-    if let Some(ref cp) = cache_path {
-        if let Some((w, h, bgra)) = load_cached_wallpaper_bytes(cp) {
-            if let Some(tex) = memory_texture_from_bgra(w, h, bgra) {
-                picture.set_paintable(Some(&tex));
-                picture.set_content_fit(gtk4::ContentFit::Fill);
-                return;
-            }
-        }
-    }
-
-    // Cache miss: decodificar y reescalar 4K fuera del hilo principal de GTK para no bloquear el login.
-    let img_owned = img_path.to_path_buf();
-    let img_fallback = img_path.to_path_buf();
-    let cache_path_bg = cache_path;
-    let pic_weak = picture.downgrade();
-    let (tx, rx) = async_channel::bounded::<Option<(i32, i32, Vec<u8>)>>(1);
-
-    std::thread::spawn(move || {
-        let computed = if fit_tag == "center" {
-            build_centered_wallpaper_bytes(&img_owned, target_w, target_h)
-        } else {
-            build_scaled_wallpaper_bytes(&img_owned, target_w, target_h)
-        };
-        if let (Some((w, h, ref bgra)), Some(ref cp)) = (&computed, &cache_path_bg) {
-            save_cached_wallpaper_bytes(cp, *w, *h, bgra);
-        }
-        let _ = tx.send_blocking(computed);
-    });
-
-    glib::spawn_future_local(async move {
-        let Ok(result) = rx.recv().await else {
-            return;
-        };
-        let Some(pic) = pic_weak.upgrade() else {
-            return;
-        };
-        if picture_load_generation(&pic) != load_gen {
-            return;
-        }
-        if let Some((w, h, bgra)) = result {
-            if let Some(tex) = memory_texture_from_bgra(w, h, bgra) {
-                pic.set_paintable(Some(&tex));
-                pic.set_content_fit(gtk4::ContentFit::Fill);
-                return;
-            }
-        }
-        pic.set_filename(Some(&img_fallback));
-        pic.set_content_fit(fallback_fit);
-    });
-}
-
-fn apply_image_with_fit_mode(
-    picture: &Picture,
-    img_path: &Path,
-    target_phys_w: i32,
-    target_phys_h: i32,
-    fit_mode: WallpaperFitMode,
-) {
-    match fit_mode {
-        WallpaperFitMode::Fill => {
-            apply_cached_or_async_wallpaper(
-                picture,
-                img_path,
-                target_phys_w,
-                target_phys_h,
-                "fill",
-                gtk4::ContentFit::Cover,
-            );
-        }
-        WallpaperFitMode::Fit => {
-            let _ = next_picture_load_generation(picture);
-            if let Ok(loaded) = gdk_pixbuf::Pixbuf::from_file(img_path) {
-                let pb = loaded.apply_embedded_orientation().unwrap_or(loaded);
-                let tex = gtk4::gdk::Texture::for_pixbuf(&pb);
-                picture.set_paintable(Some(&tex));
-            } else {
-                picture.set_filename(Some(img_path));
-            }
-            picture.set_content_fit(gtk4::ContentFit::Contain);
-        }
-        WallpaperFitMode::Stretch => {
-            let _ = next_picture_load_generation(picture);
-            if let Ok(loaded) = gdk_pixbuf::Pixbuf::from_file(img_path) {
-                let pb = loaded.apply_embedded_orientation().unwrap_or(loaded);
-                let tex = gtk4::gdk::Texture::for_pixbuf(&pb);
-                picture.set_paintable(Some(&tex));
-            } else {
-                picture.set_filename(Some(img_path));
-            }
-            picture.set_content_fit(gtk4::ContentFit::Fill);
-        }
-        WallpaperFitMode::Center => {
-            apply_cached_or_async_wallpaper(
-                picture,
-                img_path,
-                target_phys_w,
-                target_phys_h,
-                "center",
-                gtk4::ContentFit::ScaleDown,
-            );
-        }
-    }
-}
-
-fn apply_wallpaper_to_picture(
-    picture: &Picture,
-    window: &ApplicationWindow,
-    cli_image: &Option<PathBuf>,
-    target_phys_w: i32,
-    target_phys_h: i32,
-) {
-    if let Some(ref img_path) = cli_image.as_ref().filter(|p| p.exists()) {
-        apply_image_with_fit_mode(
-            picture,
-            img_path,
-            target_phys_w,
-            target_phys_h,
-            WallpaperFitMode::Fill,
-        );
-        window.add_css_class("has-wallpaper-texture");
-        return;
-    }
-
-    let wp_cfg = WallpaperConfig::load();
-    let is_dark = is_dark_mode_active();
-    match wp_cfg.mode {
-        WallpaperMode::SolidColor => {
-            if let Some(tex) = build_solid_color_texture(&wp_cfg.color_hex) {
-                picture.set_paintable(Some(&tex));
-                picture.set_content_fit(gtk4::ContentFit::Fill);
-                window.add_css_class("has-wallpaper-texture");
-                return;
-            }
-        }
-        WallpaperMode::Gradient => {
-            if let Some(tex) =
-                build_aurora_gradient_texture(target_phys_w, target_phys_h, is_dark)
-            {
-                picture.set_paintable(Some(&tex));
-                picture.set_content_fit(gtk4::ContentFit::Fill);
-                window.add_css_class("has-wallpaper-texture");
-                return;
-            }
-        }
-        WallpaperMode::DynamicPair => {
-            let chosen = if is_dark {
-                wp_cfg.dark_image_path.as_deref()
-            } else {
-                wp_cfg.light_image_path.as_deref()
-            };
-            if let Some(p) = chosen.map(PathBuf::from).filter(|p| p.is_file()) {
-                info!("Cargando fondo dinámico ({}): {:?}", if is_dark { "obscuro" } else { "claro" }, p);
-                apply_image_with_fit_mode(
-                    picture,
-                    &p,
-                    target_phys_w,
-                    target_phys_h,
-                    wp_cfg.fit_mode,
-                );
-                window.add_css_class("has-wallpaper-texture");
-                return;
-            }
-        }
-        WallpaperMode::Image => {
-            if let Some(p) = wp_cfg
-                .image_path
-                .as_deref()
-                .map(PathBuf::from)
-                .filter(|p| p.is_file())
-            {
-                info!("Cargando imagen configurada de fondo: {:?}", p);
-                apply_image_with_fit_mode(
-                    picture,
-                    &p,
-                    target_phys_w,
-                    target_phys_h,
-                    wp_cfg.fit_mode,
-                );
-                window.add_css_class("has-wallpaper-texture");
-                return;
-            }
-        }
-    }
-
-    let fallback_path = resolve_wallpaper_image_path(&None);
-    if let Some(ref img_path) = fallback_path.as_ref().filter(|p| p.exists()) {
-        info!("Cargando imagen de fondo: {:?}", img_path);
-        apply_image_with_fit_mode(
-            picture,
-            img_path,
-            target_phys_w,
-            target_phys_h,
-            wp_cfg.fit_mode,
-        );
-        window.add_css_class("has-wallpaper-texture");
-    } else if let Some(tex) = build_aurora_gradient_texture(target_phys_w, target_phys_h, is_dark) {
-        picture.set_paintable(Some(&tex));
-        picture.set_content_fit(gtk4::ContentFit::Fill);
-        window.add_css_class("has-wallpaper-texture");
-    }
 }
 
 static CURRENT_IS_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1141,13 +590,8 @@ fn ensure_monitor_sync_hooks(
 struct WallpaperWindowSlot {
     monitor: Option<gtk4::gdk::Monitor>,
     window: ApplicationWindow,
-    icons_window: Option<ApplicationWindow>,
-    root_overlay: Overlay,
-    picture: Picture,
     role_host: Option<Overlay>,
     key_controller: Option<EventControllerKey>,
-    phys_w: i32,
-    phys_h: i32,
     desktop_w: i32,
     desktop_h: i32,
     is_primary: bool,
@@ -1199,28 +643,13 @@ fn park_layer_window(win: ApplicationWindow) -> ApplicationWindow {
 }
 
 fn park_wallpaper_slot(mut slot: WallpaperWindowSlot) -> Vec<ApplicationWindow> {
-    let mut parked = Vec::with_capacity(2);
     if let Some(kc) = slot.key_controller.take() {
-        if let Some(ref icons_win) = slot.icons_window {
-            icons_win.remove_controller(&kc);
-        } else {
-            slot.window.remove_controller(&kc);
-        }
+        slot.window.remove_controller(&kc);
     }
-    if let Some(host) = slot.role_host.take() {
-        if let Some(ref icons_win) = slot.icons_window {
-            icons_win.set_child(gtk4::Widget::NONE);
-        } else {
-            slot.root_overlay.remove_overlay(&host);
-        }
+    if slot.role_host.take().is_some() {
+        slot.window.set_child(gtk4::Widget::NONE);
     }
-    if let Some(icons_win) = slot.icons_window.take() {
-        parked.push(park_layer_window(icons_win));
-    }
-    slot.picture.set_paintable(gtk4::gdk::Paintable::NONE);
-    slot.root_overlay.set_visible(false);
-    parked.push(park_layer_window(slot.window));
-    parked
+    vec![park_layer_window(slot.window)]
 }
 
 pub fn apply_theme_to_popover(popover: &Popover, is_dark: bool) {
@@ -2079,7 +1508,7 @@ fn handle_desktop_quick_look_nav(pid: u32, direction: DesktopNavDirection) {
     *foc.borrow_mut() = Some(path.clone());
     let rect = desktop_icon_widget_for_path(&icons, &path)
         .as_ref()
-        .and_then(malus_de_common::quicklook_zoom::source_rect_for_widget);
+        .and_then(malus_de_ui::quicklook_zoom::source_rect_for_widget);
     let line = match rect {
         Some((x, y, w, h)) => format!("show\t{x}\t{y}\t{w}\t{h}\t{}\n", path.display()),
         None => format!("show\t\t\t\t\t{}\n", path.display()),
@@ -2098,7 +1527,7 @@ fn handle_desktop_quick_look_nav(pid: u32, direction: DesktopNavDirection) {
 /// previa desde él y la encoge de vuelta hacia él al cerrarla, como en macOS. Las flechas en
 /// Quick Look mueven la selección del escritorio (canal por stdin/stdout con el proceso).
 fn launch_quick_look(path: &Path, source: Option<&gtk4::Widget>) {
-    let rect = source.and_then(malus_de_common::quicklook_zoom::source_rect_for_widget);
+    let rect = source.and_then(malus_de_ui::quicklook_zoom::source_rect_for_widget);
     let mut cmd = std::process::Command::new("malus-de-branches");
     cmd.arg("-q").arg(path);
     cmd.env("MALUS_QL_NAV", "1");
@@ -2108,7 +1537,7 @@ fn launch_quick_look(path: &Path, source: Option<&gtk4::Widget>) {
     match cmd.spawn() {
         Ok(mut child) => {
             let pid = child.id();
-            malus_de_common::quicklook_zoom::notify_open(
+            malus_de_ui::quicklook_zoom::notify_open(
                 pid,
                 malus_de_common::ipc::QuickLookZoomSpace::DesktopIcons,
                 rect,
@@ -3958,7 +3387,7 @@ fn build_desktop_item_data(path: &Path) -> Option<DesktopItemData> {
         if let Some(entry) = malus_de_common::apps::parse_desktop_file_any(path) {
             // Uno sin confianza se enseña con su nombre de archivo real y un icono
             // genérico, no con el nombre y el icono que declara (ADR 0024, A1).
-            let trusted = malus_de_common::apps::desktop_entry_trust(path)
+            let trusted = malus_de_ui::desktop_trust::desktop_entry_trust(path)
                 != malus_de_common::apps::DesktopTrust::Untrusted;
             let (display_name, icon) = if trusted {
                 (entry.name, resolve_desktop_app_gicon(&entry.icon))
@@ -4032,7 +3461,7 @@ fn refresh_desktop_icons(
     icon_context_menu: &Rc<DesktopIconContextMenu>,
     top_margin: f64,
 ) {
-    malus_de_common::video_thumb::stop_active_inline_video_playback();
+    malus_de_ui::video_thumb::stop_active_inline_video_playback();
     let mut child = fixed.first_child();
     while let Some(current) = child {
         child = current.next_sibling();
@@ -4170,13 +3599,13 @@ fn refresh_desktop_icons(
                 .css_classes(["desktop-icon-label"])
                 .build();
 
-            malus_de_common::icon_selection::populate_icon_with_macos_selection(
+            malus_de_ui::icon_selection::populate_icon_with_macos_selection(
                 &stack_box,
                 &icon_overlay,
                 metrics.icon_size,
                 &label,
                 None,
-                malus_de_common::icon_selection::IconSelectionTheme::DesktopWallpaper,
+                malus_de_ui::icon_selection::IconSelectionTheme::DesktopWallpaper,
             );
 
             let (x, y) = calculate_grid_position(
@@ -6089,7 +5518,7 @@ impl DesktopIconContextMenu {
                     popdown_desktop_popover_lifo(&pop);
                 }
                 if let Some((path, _)) = target_c.borrow().as_ref() {
-                    if let Some(app_cfg) = malus_de_common::apps::desktop_file_to_dock_app(path) {
+                    if let Some(app_cfg) = malus_de_ui::desktop_trust::desktop_file_to_dock_app(path) {
                         let dock_cfg =
                             malus_de_common::config::DockConfig::load_or_create_default();
                         let pinned = is_desktop_dock_app_pinned(&dock_cfg, &app_cfg);
@@ -6210,7 +5639,7 @@ impl DesktopIconContextMenu {
         *self.target.borrow_mut() = Some((path.to_path_buf(), item_box.downgrade()));
         let is_dir = path.is_dir();
         let desktop_app = if !is_dir {
-            malus_de_common::apps::desktop_file_to_dock_app(path)
+            malus_de_ui::desktop_trust::desktop_file_to_dock_app(path)
         } else {
             None
         };
@@ -6296,7 +5725,7 @@ fn build_desktop_item_image(
         match icon {
             Some(i) => {
                 if !(path.is_dir()
-                    && malus_de_common::folder_icon::apply_tinted_folder_icon_for_path(
+                    && malus_de_ui::folder_icon::apply_tinted_folder_icon_for_path(
                         &icon_image,
                         path,
                         i,
@@ -6334,7 +5763,7 @@ fn build_desktop_stack_preview(items: &[DesktopItemData], icon_size: i32) -> gtk
             .as_deref()
             .is_some_and(|ct| ct.starts_with("image/"))
             || (!item.path.is_dir()
-                && malus_de_common::video_thumb::is_video_file(
+                && malus_de_ui::video_thumb::is_video_file(
                     &item.path,
                     item.content_type.as_deref(),
                 ));
@@ -6572,7 +6001,7 @@ fn render_single_icon(
         .as_deref()
         .is_some_and(|ct| ct.starts_with("image/"));
     let is_video = !path.is_dir()
-        && malus_de_common::video_thumb::is_video_file(&path, content_type.as_deref());
+        && malus_de_ui::video_thumb::is_video_file(&path, content_type.as_deref());
 
     let icon_image =
         build_desktop_item_image(&path, icon.as_ref(), is_image || is_video, metrics.icon_size);
@@ -6606,7 +6035,7 @@ fn render_single_icon(
         icon_image.set_size_request(metrics.icon_size, metrics.icon_size);
         icon_image.set_halign(Align::Center);
         icon_image.set_valign(Align::Center);
-        malus_de_common::video_thumb::wrap_video_thumbnail_with_play_button(
+        malus_de_ui::video_thumb::wrap_video_thumbnail_with_play_button(
             &icon_image,
             &path,
             metrics.icon_size,
@@ -6616,13 +6045,13 @@ fn render_single_icon(
     } else {
         icon_image.upcast()
     };
-    malus_de_common::icon_selection::populate_icon_with_macos_selection(
+    malus_de_ui::icon_selection::populate_icon_with_macos_selection(
         &item_box,
         &icon_visual,
         metrics.icon_size,
         &label,
         None,
-        malus_de_common::icon_selection::IconSelectionTheme::DesktopWallpaper,
+        malus_de_ui::icon_selection::IconSelectionTheme::DesktopWallpaper,
     );
 
     unsafe {
@@ -7129,7 +6558,7 @@ fn create_wallpaper_window(
     application: &Application,
     monitor: Option<&gtk4::gdk::Monitor>,
     displays_cfg: &DisplaysConfig,
-    cli_image: &Option<PathBuf>,
+    _cli_image: &Option<PathBuf>,
     desktop_dir: Option<&Path>,
     desktop_monitors: &Rc<RefCell<Vec<gio::FileMonitor>>>,
     icon_positions: &Rc<RefCell<HashMap<PathBuf, (f64, f64)>>>,
@@ -7138,64 +6567,28 @@ fn create_wallpaper_window(
     shortcut_handler: &DesktopShortcutHandler,
     is_primary: bool,
 ) -> WallpaperWindowSlot {
-    let layer_shell_supported = gtk4_layer_shell::is_supported();
-    // Cada pantalla tiene su rejilla de iconos en su propia capa.
-    let use_separate_icons_layer = layer_shell_supported && desktop_dir.is_some();
     let grid_positions = grid_icon_positions_for(monitor, is_primary, icon_positions);
+    let ((_, _), (desktop_w, desktop_h)) = monitor_target_sizes(monitor, displays_cfg);
 
-    let window = ApplicationWindow::builder()
-        .application(application)
-        .title(t("wallpaper.window_title_wallpaper"))
-        .decorated(false)
-        .css_classes(["malus-wallpaper-window"])
-        .build();
-    window.connect_close_request(|_| glib::Propagation::Stop);
-
-    if layer_shell_supported {
-        info!("Anclando Fondo de Pantalla en capa Background a pantalla completa...");
-        window.init_layer_shell();
-        if let Some(mon) = monitor {
-            window.set_monitor(mon);
-            disconnect_layer_shell_monitor_invalidate(mon);
-        }
-        window.set_layer(Layer::Background);
-        window.set_namespace("malus-wallpaper");
-        window.set_anchor(Edge::Top, true);
-        window.set_anchor(Edge::Bottom, true);
-        window.set_anchor(Edge::Left, true);
-        window.set_anchor(Edge::Right, true);
-        window.set_exclusive_zone(-1);
-        window.set_keyboard_mode(if use_separate_icons_layer {
-            KeyboardMode::None
-        } else {
-            KeyboardMode::OnDemand
-        });
-    } else {
-        window.maximize();
-    }
-
-    let root_overlay = Overlay::new();
-    let ((target_phys_w, target_phys_h), (desktop_w, desktop_h)) =
-        monitor_target_sizes(monitor, displays_cfg);
-
-    let picture = Picture::new();
-    picture.set_hexpand(true);
-    picture.set_vexpand(true);
-    picture.set_halign(Align::Fill);
-    picture.set_valign(Align::Fill);
-    apply_wallpaper_to_picture(&picture, &window, cli_image, target_phys_w, target_phys_h);
-    root_overlay.set_child(Some(&picture));
-
-    let icons_window = if use_separate_icons_layer {
+    // El fondo de pantalla lo dibuja nativamente `malus-de-compositor` en GPU (ADR 0026).
+    // Aquí solo montamos la capa Bottom transparente para iconos, pilas y menús del escritorio.
+    let window = if gtk4_layer_shell::is_supported() {
         info!("Anclando Iconos del Escritorio en capa Bottom transparente dedicada...");
-        Some(create_desktop_icons_layer_window(application, monitor))
+        create_desktop_icons_layer_window(application, monitor)
     } else {
-        None
+        let w = ApplicationWindow::builder()
+            .application(application)
+            .title(t("wallpaper.window_title_icons"))
+            .decorated(false)
+            .css_classes(["malus-desktop-icons-window"])
+            .build();
+        w.connect_close_request(|_| glib::Propagation::Stop);
+        w.maximize();
+        w
     };
 
-    let host_window = icons_window.as_ref().unwrap_or(&window);
     let (role_host, key_controller) = populate_wallpaper_role(
-        host_window,
+        &window,
         desktop_dir,
         (desktop_w, desktop_h),
         desktop_monitors,
@@ -7206,27 +6599,13 @@ fn create_wallpaper_window(
         is_primary,
     );
 
-    if let Some(ref icons_win) = icons_window {
-        icons_win.set_child(Some(&role_host));
-    } else {
-        root_overlay.add_overlay(&role_host);
-    }
-
-    window.set_child(Some(&root_overlay));
+    window.set_child(Some(&role_host));
     window.present();
-    if let Some(ref icons_win) = icons_window {
-        icons_win.present();
-    }
     WallpaperWindowSlot {
         monitor: monitor.cloned(),
         window,
-        icons_window,
-        root_overlay,
-        picture,
         role_host: Some(role_host),
         key_controller,
-        phys_w: target_phys_w,
-        phys_h: target_phys_h,
         desktop_w,
         desktop_h,
         is_primary,
@@ -9284,32 +8663,6 @@ fn populate_wallpaper_role(
     (overlay, attached_key_ctrl)
 }
 
-fn resolve_wallpaper_image_path(image_path: &Option<PathBuf>) -> Option<PathBuf> {
-    image_path.clone().or_else(|| {
-        let config_dir = std::env::var("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::env::var("HOME")
-                    .map(|h| PathBuf::from(h).join(".config/malus-de"))
-                    .unwrap_or_else(|_| PathBuf::from("/etc/malus-de"))
-            });
-        let candidates = [
-            config_dir.join("wallpaper.png"),
-            config_dir.join("wallpaper.jpg"),
-            config_dir.join("wallpaper.jpeg"),
-            config_dir.join("wallpaper.webp"),
-            config_dir.join("wallpaper.svg"),
-        ];
-        candidates.into_iter().find(|p| p.exists()).or_else(|| {
-            if config_dir.join(".wallpaper-gradient").exists() {
-                None
-            } else {
-                malus_de_common::config::default_bundled_wallpaper_path()
-            }
-        })
-    })
-}
-
 fn select_primary_monitor_index(
     monitor_list: &[gtk4::gdk::Monitor],
     displays_cfg: &DisplaysConfig,
@@ -9331,23 +8684,12 @@ fn select_primary_monitor_index(
         .unwrap_or(0)
 }
 
-fn main() -> Result<()> {
-    init_logging("malus_de_wallpaper");
-    let _ = malus_de_common::i18n::init();
-    let args = Args::parse();
-    info!("Iniciando Malus DE Wallpaper Daemon...");
+/// Adjunta la superficie transparente de iconos, pilas y menús del escritorio (`Layer::Bottom`)
+/// a la instancia compartida de `malus-de-shell`. El fondo de pantalla lo dibuja `malus-de-compositor`.
+pub fn attach(application: &Application) {
+    info!("Iniciando módulo Desktop Icons dentro de Malus DE Shell...");
 
-    // Inicializar entorno aislado de Malus DE y limpiar variables residuales
-    let _ = malus_de_common::config::setup_isolated_session_environment();
-
-    // Esperar de forma activa a que el compositor esté listo y aceptando conexiones
-    malus_de_common::wayland::wait_for_wayland(10);
-
-    let app = Application::builder()
-        .application_id("org.malus_de.Wallpaper")
-        .build();
-
-    let image_path = args.image;
+    let image_path: Option<PathBuf> = None;
     let desktop_dir = resolve_desktop_dir();
     let desktop_monitors = Rc::new(RefCell::new(Vec::new()));
     let wallpaper_surfaces: Rc<RefCell<Vec<WallpaperWindowSlot>>> =
@@ -9355,7 +8697,6 @@ fn main() -> Result<()> {
     let parked_windows: Rc<RefCell<Vec<ApplicationWindow>>> = Rc::new(RefCell::new(Vec::new()));
     let wallpaper_cfg_monitors: Rc<RefCell<Vec<gio::FileMonitor>>> =
         Rc::new(RefCell::new(Vec::new()));
-    let hold_guard: Rc<RefCell<Option<gio::ApplicationHoldGuard>>> = Rc::new(RefCell::new(None));
     let sync_handler: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let sync_handler_ipc = sync_handler.clone();
     let bg_refresh_handler: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
@@ -9366,7 +8707,7 @@ fn main() -> Result<()> {
     let shortcut_handler: DesktopShortcutHandler = Rc::new(RefCell::new(None));
     let shortcut_handler_ipc = shortcut_handler.clone();
 
-    app.connect_startup(move |_| {
+    {
         let initial_dark = malus_de_common::config::is_dark_mode_active();
         set_is_dark_mode(initial_dark);
         refresh_cached_accent_color();
@@ -9487,13 +8828,10 @@ fn main() -> Result<()> {
             *cell.borrow_mut() = Some(glass_provider);
         });
         apply_wallpaper_liquid_glass_opacity(malus_de_common::config::load_liquid_glass_opacity());
-    });
+    }
 
     let monitors_hooked = Rc::new(Cell::new(false));
-    app.connect_activate(move |application| {
-        if hold_guard.borrow().is_none() {
-            *hold_guard.borrow_mut() = Some(application.hold());
-        }
+    {
 
         if let Some(desktop_dir) = &desktop_dir {
             info!(
@@ -9506,62 +8844,15 @@ fn main() -> Result<()> {
 
         let app_sync = application.clone();
         let image_path_sync = image_path.clone();
-        let image_path_bg = image_path.clone();
         let desktop_dir_sync = desktop_dir.clone();
         let desktop_monitors_sync = desktop_monitors.clone();
         let wallpaper_surfaces_sync = wallpaper_surfaces.clone();
-        let wallpaper_surfaces_bg = wallpaper_surfaces.clone();
         let parked_windows_sync = parked_windows.clone();
         let icon_positions_sync = icon_positions.clone();
         let internal_drag_sync = internal_drag_paths.clone();
         let active_drag_sync = active_icon_drag.clone();
         let shortcut_handler_sync = shortcut_handler.clone();
-
-        let refresh_backgrounds: Rc<dyn Fn()> = Rc::new(move || {
-            for slot in wallpaper_surfaces_bg.borrow().iter() {
-                apply_wallpaper_to_picture(
-                    &slot.picture,
-                    &slot.window,
-                    &image_path_bg,
-                    slot.phys_w,
-                    slot.phys_h,
-                );
-            }
-        });
-        let pending_bg_refresh: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-        let schedule_bg_refresh: Rc<dyn Fn()> = {
-            let refresh_c = refresh_backgrounds.clone();
-            let pending_c = pending_bg_refresh.clone();
-            Rc::new(move || {
-                if let Some(source) = pending_c.borrow_mut().take() {
-                    source.remove();
-                }
-                let cb = refresh_c.clone();
-                let done_c = pending_c.clone();
-                let source = glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(60),
-                    move || {
-                        *done_c.borrow_mut() = None;
-                        cb();
-                    },
-                );
-                *pending_c.borrow_mut() = Some(source);
-            })
-        };
-        *bg_refresh_handler.borrow_mut() = Some(schedule_bg_refresh.clone());
-
-        if wallpaper_cfg_monitors.borrow().is_empty() {
-            let wp_cfg_file = gio::File::for_path(WallpaperConfig::config_path());
-            if let Ok(mon) =
-                wp_cfg_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-            {
-                let sched = schedule_bg_refresh.clone();
-                mon.connect_changed(move |_, _, _, _| {
-                    sched();
-                });
-                wallpaper_cfg_monitors.borrow_mut().push(mon);
-            }
-        }
+        let _ = (&bg_refresh_handler, &wallpaper_cfg_monitors);
 
         let geometry_retry_count: Rc<Cell<u8>> = Rc::new(Cell::new(0));
         let sync_handler_mon = sync_handler.clone();
@@ -9698,18 +8989,10 @@ fn main() -> Result<()> {
                                     *shortcut_handler_sync.borrow_mut() = None;
                                 }
                                 if let Some(old_kc) = slot.key_controller.take() {
-                                    if let Some(ref icons_win) = slot.icons_window {
-                                        icons_win.remove_controller(&old_kc);
-                                    } else {
-                                        slot.window.remove_controller(&old_kc);
-                                    }
+                                    slot.window.remove_controller(&old_kc);
                                 }
-                                if let Some(old_host) = slot.role_host.take() {
-                                    if let Some(ref icons_win) = slot.icons_window {
-                                        icons_win.set_child(gtk4::Widget::NONE);
-                                    } else {
-                                        slot.root_overlay.remove_overlay(&old_host);
-                                    }
+                                if slot.role_host.take().is_some() {
+                                    slot.window.set_child(gtk4::Widget::NONE);
                                 }
                             }
                         }
@@ -9745,35 +9028,16 @@ fn main() -> Result<()> {
                 let is_primary = index == primary_index;
                 if let Some(pi) = matched_indices[index] {
                     if let Some(mut slot) = remaining_slots[pi].take() {
-                        let ((phys_w, phys_h), (dw, dh)) =
+                        let ((_, _), (dw, dh)) =
                             monitor_target_sizes(Some(monitor), &displays_cfg);
-                        if slot.phys_w != phys_w || slot.phys_h != phys_h {
-                            slot.phys_w = phys_w;
-                            slot.phys_h = phys_h;
-                            apply_wallpaper_to_picture(
-                                &slot.picture,
-                                &slot.window,
-                                &image_path_sync,
-                                phys_w,
-                                phys_h,
-                            );
-                        }
                         if slot.role_host.is_none() {
-                            let use_separate =
-                                desktop_dir_sync.is_some() && gtk4_layer_shell::is_supported();
-                            if use_separate && slot.icons_window.is_none() {
-                                slot.window.set_keyboard_mode(KeyboardMode::None);
-                                slot.icons_window =
-                                    Some(create_desktop_icons_layer_window(&app_sync, Some(monitor)));
-                            }
-                            let host_window = slot.icons_window.as_ref().unwrap_or(&slot.window);
                             let grid_positions = grid_icon_positions_for(
                                 Some(monitor),
                                 is_primary,
                                 &icon_positions_sync,
                             );
                             let (new_host, new_kc) = populate_wallpaper_role(
-                                host_window,
+                                &slot.window,
                                 desktop_dir_sync.as_deref(),
                                 (dw, dh),
                                 &desktop_monitors_sync,
@@ -9783,12 +9047,8 @@ fn main() -> Result<()> {
                                 &shortcut_handler_sync,
                                 is_primary,
                             );
-                            if let Some(ref icons_win) = slot.icons_window {
-                                icons_win.set_child(Some(&new_host));
-                                icons_win.present();
-                            } else {
-                                slot.root_overlay.add_overlay(&new_host);
-                            }
+                            slot.window.set_child(Some(&new_host));
+                            slot.window.present();
                             slot.role_host = Some(new_host);
                             slot.key_controller = new_kc;
                             slot.desktop_w = dw;
@@ -9877,10 +9137,7 @@ fn main() -> Result<()> {
                 WALLPAPER_MENUBAR_MONITOR.with(|c| *c.borrow_mut() = Some(monitor));
             }
         }
-    });
-
-    app.run_with_args(&["malus-de-wallpaper"]);
-    Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -10283,9 +9540,9 @@ mod tests {
         assert!(css.contains("rgba(30, 30, 36, 0.78)"));
         // Fondo claro acrílico de popover unificado con Top Bar
         assert!(css.contains("rgba(244, 246, 250, 0.76)"));
-        // Clase reactiva light-popover y selectores
+        // Clase reactiva light-popover acotada a desktop-popover-menu (ADR 0026)
         assert!(css.contains("popover.desktop-popover-menu.light-popover > contents"));
-        assert!(css.contains("popover.light-popover > contents"));
+        assert!(!css.contains("\npopover.light-popover > contents"));
         assert!(css.contains(".desktop-context-btn"));
         assert!(css.contains(".desktop-context-separator"));
         // Colores de texto oscuro (#f4f4f5 / #e4e4e7) y claro (#1d1d1f)
@@ -10465,10 +9722,6 @@ mod tests {
             super::compute_cover_crop_geometry(1000, 2000, 1920, 1080),
             (1920, 3840, 0, 1380)
         );
-        let tex = super::build_aurora_gradient_texture(64, 36, true)
-            .expect("Debe poder pre-rasterizar el fondo degradado");
-        assert_eq!(tex.width(), 64);
-        assert_eq!(tex.height(), 36);
     }
 }
 
@@ -10548,40 +9801,6 @@ mod squircle_thumb_tests {
             true,
             (1920, 1080)
         ));
-    }
-
-    #[test]
-    fn wallpaper_binary_cache_roundtrip_and_key_uniqueness() {
-        let dir = std::env::temp_dir().join("malus_wallpaper_cache_test");
-        let _ = std::fs::remove_dir_all(&dir);
-        let cache_file = dir.join(super::wallpaper_cache_filename(
-            Path::new("/tmp/bg.jpg"),
-            1700000000,
-            12345,
-            9999,
-            4,
-            2,
-            "fill",
-        ));
-        let other_name = super::wallpaper_cache_filename(
-            Path::new("/tmp/bg.jpg"),
-            1700000001,
-            12345,
-            9999,
-            4,
-            2,
-            "fill",
-        );
-        assert_ne!(
-            cache_file.file_name().unwrap().to_string_lossy(),
-            other_name
-        );
-
-        let pixels: Vec<u8> = (0..(4 * 2 * 4)).map(|i| (i * 7) as u8).collect();
-        super::save_cached_wallpaper_bytes(&cache_file, 4, 2, &pixels);
-        let loaded = super::load_cached_wallpaper_bytes(&cache_file).unwrap();
-        assert_eq!(loaded, (4, 2, pixels));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

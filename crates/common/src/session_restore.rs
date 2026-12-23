@@ -165,6 +165,7 @@ pub fn is_excluded_session_app(app_id: &str, command: Option<&str>) -> bool {
 
     const EXCLUDED_TOKENS: &[&str] = &[
         "malus-de-compositor",
+        "malus-de-shell",
         "malus-de-top-bar",
         "malus-de-dock",
         "malus-de-wallpaper",
@@ -173,9 +174,12 @@ pub fn is_excluded_session_app(app_id: &str, command: Option<&str>) -> bool {
         "malus-de-canopy",
         "malus-de-screenshot",
         "malus-de-clipboard",
+        "malus-de-clipboard-ui",
+        "malus-de-polkit-dialog",
         "malus-de-link",
         "malus-de-dialogs",
         "malus-top-bar",
+        "org.malus_de.shell",
         "org.malus_de.dock",
         "org.malus_de.topbar",
         "org.malus_de.top-bar",

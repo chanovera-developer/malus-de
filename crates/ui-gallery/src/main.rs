@@ -16,7 +16,8 @@ use malus_de_ui::modal::Scrim;
 use malus_de_ui::shape::{self, Arrow, Side};
 use malus_de_ui::{button, field, list, popover};
 use malus_de_ui::tokens::{self, alpha, color, radius, text, Rgba};
-use malus_de_common::{config, sidebar_style};
+use malus_de_common::config;
+use malus_de_ui::sidebar_style;
 
 const APP_ID: &str = "dev.malus.UiGallery";
 

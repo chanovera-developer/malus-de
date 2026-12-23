@@ -531,7 +531,7 @@ fn build_peer_card(peer: &DiscoveredPeer) -> GtkBox {
             let pid = peer_id.clone();
             let st = status_click.clone();
             let dsub = default_sub.clone();
-            malus_de_common::file_chooser::choose(parent.as_ref(), request, move |paths| {
+            malus_de_ui::file_chooser::choose(parent.as_ref(), request, move |paths| {
                 if !paths.is_empty() {
                     send_files_to_peer(pid.clone(), paths, st.clone(), dsub.clone());
                 }

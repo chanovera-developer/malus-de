@@ -1400,7 +1400,7 @@ pub(super) fn show_item_context_menu(
     let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
 
     let desktop_app = if !is_dir {
-        malus_de_common::apps::desktop_file_to_dock_app(path)
+        malus_de_ui::desktop_trust::desktop_file_to_dock_app(path)
     } else {
         None
     };
@@ -2275,7 +2275,7 @@ pub(super) fn is_image_thumbnail_candidate(item: &crate::fs_backend::FileItem) -
 }
 
 pub(super) fn is_video_thumbnail_candidate(item: &crate::fs_backend::FileItem) -> bool {
-    !item.is_dir && item.size > 0 && malus_de_common::video_thumb::is_video_path(&item.path)
+    !item.is_dir && item.size > 0 && malus_de_ui::video_thumb::is_video_path(&item.path)
 }
 
 pub(super) fn is_thumbnail_candidate(item: &crate::fs_backend::FileItem) -> bool {
@@ -2339,8 +2339,8 @@ fn apply_squircle_clip_rgba(rgba: &mut [u8], width: usize, height: usize, radius
 }
 
 fn decode_thumbnail_bytes(path: &std::path::Path, target_px: i32) -> Option<DecodedThumbnail> {
-    if malus_de_common::video_thumb::is_video_path(path) {
-        let video = malus_de_common::video_thumb::extract_video_thumbnail_rgba(path, target_px)?;
+    if malus_de_ui::video_thumb::is_video_path(path) {
+        let video = malus_de_ui::video_thumb::extract_video_thumbnail_rgba(path, target_px)?;
         return Some(DecodedThumbnail {
             width: video.width,
             height: video.height,
@@ -2430,7 +2430,7 @@ pub(super) fn update_item_image_thumbnail(
         .and_then(|p| p.downcast::<gtk4::Overlay>().ok())
     {
         if overlay.has_css_class("malus-video-thumb-overlay") {
-            malus_de_common::video_thumb::update_video_play_overlay_size(&overlay, pixel_size);
+            malus_de_ui::video_thumb::update_video_play_overlay_size(&overlay, pixel_size);
         }
     }
     if !is_thumbnail_candidate(item) {
@@ -2595,8 +2595,8 @@ fn create_item_media_widget_with_policy(
     img.set_halign(gtk4::Align::Center);
     img.set_valign(gtk4::Align::Center);
 
-    if !item.is_dir && pixel_size >= 36 && malus_de_common::video_thumb::is_video_path(&item.path) {
-        let overlay = malus_de_common::video_thumb::wrap_video_thumbnail_with_play_button(
+    if !item.is_dir && pixel_size >= 36 && malus_de_ui::video_thumb::is_video_path(&item.path) {
+        let overlay = malus_de_ui::video_thumb::wrap_video_thumbnail_with_play_button(
             &img,
             &item.path,
             pixel_size,
@@ -2936,7 +2936,7 @@ pub(crate) fn apply_item_gicon_or_tinted_folder(
     pixel_size: i32,
 ) {
     if item.is_dir {
-        let custom_style = malus_de_common::folder_icon::get_folder_custom_style(&item.path);
+        let custom_style = malus_de_ui::folder_icon::get_folder_custom_style(&item.path);
         let has_explicit_color = custom_style
             .as_ref()
             .and_then(|s| s.color_hex.as_deref())
@@ -2944,7 +2944,7 @@ pub(crate) fn apply_item_gicon_or_tinted_folder(
         if !has_explicit_color {
             if let Some(tag_hex) = folder_tag_tint_hex(&item.path) {
                 let glyph_override = custom_style.as_ref().and_then(|s| s.glyph_icon.as_deref());
-                if let Some(tex) = malus_de_common::folder_icon::tinted_folder_texture_with_overrides(
+                if let Some(tex) = malus_de_ui::folder_icon::tinted_folder_texture_with_overrides(
                     &item.gicon,
                     pixel_size,
                     Some(tag_hex),
@@ -2955,7 +2955,7 @@ pub(crate) fn apply_item_gicon_or_tinted_folder(
                 }
             }
         }
-        if malus_de_common::folder_icon::apply_tinted_folder_icon_for_path(
+        if malus_de_ui::folder_icon::apply_tinted_folder_icon_for_path(
             img,
             &item.path,
             &item.gicon,

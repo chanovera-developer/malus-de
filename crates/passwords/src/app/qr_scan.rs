@@ -76,7 +76,7 @@ pub fn button(dialog: &Window, done: ScanDone) -> gtk4::MenuButton {
 fn from_image(dialog: &Window, done: ScanDone) {
     let request = malus_de_common::file_chooser::ChooserRequest::open(t("passwords.qr_choose_image"))
         .filter(t("passwords.qr_images"), &[(1, "image/*")]);
-    malus_de_common::file_chooser::choose(Some(dialog), request, move |paths| {
+    malus_de_ui::file_chooser::choose(Some(dialog), request, move |paths| {
         let Some(path) = paths.into_iter().next() else { return };
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(move || scan_file(&path)).await.unwrap_or(Err(ScanError::Unreadable));

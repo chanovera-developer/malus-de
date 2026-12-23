@@ -950,12 +950,12 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     window.set_default_widget(Some(&accept_btn));
 
     // ---------- Ensamblaje (mismo esquema que la ventana de Branches) ----------
-    let right_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+    let right_frosted = malus_de_ui::frosted_header::FrostedHeaderOverlay::new(
         pane.widget(),
         &top_chrome,
         24.0,
         6.0,
-        malus_de_common::frosted_header::FrostedHeaderKind::Content,
+        malus_de_ui::frosted_header::FrostedHeaderKind::Content,
     );
     right_frosted.set_footer(&footer);
     right_frosted.set_uniform(true);
@@ -993,12 +993,12 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         .build();
     sidebar.widget().set_vexpand(true);
     sidebar.widget().set_hexpand(true);
-    let sidebar_frosted = malus_de_common::frosted_header::FrostedHeaderOverlay::new(
+    let sidebar_frosted = malus_de_ui::frosted_header::FrostedHeaderOverlay::new(
         sidebar.widget(),
         &sidebar_top,
         24.0,
         4.0,
-        malus_de_common::frosted_header::FrostedHeaderKind::GlassSidebar,
+        malus_de_ui::frosted_header::FrostedHeaderKind::GlassSidebar,
     );
     let left_pane = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -1331,7 +1331,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
         .filter(|p| !p.is_empty())
     {
         WidgetExt::realize(&window);
-        if malus_de_common::file_chooser::set_transient_for_exported(
+        if malus_de_ui::file_chooser::set_transient_for_exported(
             window.upcast_ref(),
             &parent,
         ) {

@@ -4,12 +4,13 @@
 use std::collections::HashMap;
 use std::ffi::CStr;
 
+use serde::{Deserialize, Serialize};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 pub const AGENT_PATH: &str = "/org/malusde/PolkitAgent";
 
 /// Cuenta que puede autorizar la acción (polkit acepta usuarios concretos o miembros de grupos).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
     pub uid: u32,
     pub username: String,
@@ -17,7 +18,7 @@ pub struct Identity {
     pub home: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRequest {
     pub message: String,
     pub cookie: String,
@@ -248,6 +249,7 @@ fn group_members(gid: u32) -> Vec<String> {
 
 /// Busca la cuenta que el usuario escribió (nombre de usuario o nombre completo, sin distinguir
 /// mayúsculas) entre las que pueden autorizar la acción.
+#[allow(dead_code)]
 pub fn find_identity<'a>(identities: &'a [Identity], typed: &str) -> Option<&'a Identity> {
     let typed = typed.trim();
     if typed.is_empty() {
@@ -260,6 +262,7 @@ pub fn find_identity<'a>(identities: &'a [Identity], typed: &str) -> Option<&'a 
 }
 
 /// Nombre que se muestra en el campo de usuario: el nombre completo si existe, como en macOS.
+#[allow(dead_code)]
 pub fn display_name(id: &Identity) -> String {
     if id.full_name.is_empty() {
         id.username.clone()

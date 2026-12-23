@@ -1148,7 +1148,7 @@ struct ImageViewSlot {
     picture: Picture,
     img_frame: Overlay,
     size_spacer: GtkBox,
-    live_text: Option<malus_de_common::live_text::LiveTextController>,
+    live_text: Option<malus_de_ui::live_text::LiveTextController>,
 }
 
 /// Ventana de previsualización idéntica a Quick Look en Branches (`crates/branches/src/quick_look.rs`):
@@ -1848,7 +1848,7 @@ fn open_preview_editor_window(
 
         let live_text = initial_img_dims.and_then(|(iw, ih)| {
             if iw > 0 && ih > 0 {
-                Some(malus_de_common::live_text::LiveTextController::attach(
+                Some(malus_de_ui::live_text::LiveTextController::attach(
                     &img_frame,
                     &initial_path,
                     iw,

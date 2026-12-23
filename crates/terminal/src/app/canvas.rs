@@ -1459,7 +1459,7 @@ fn open_detected_link(target: &LinkTarget) {
         LinkTarget::FilePath { path, .. } => {
             if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
                 // No ejecutar lanzadores `.desktop` sin confianza desde ⌘+clic (ADR 0024, M5).
-                if malus_de_common::apps::desktop_entry_trust(path)
+                if malus_de_ui::desktop_trust::desktop_entry_trust(path)
                     == malus_de_common::apps::DesktopTrust::Untrusted
                 {
                     tracing::warn!(

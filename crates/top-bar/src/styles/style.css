@@ -41,8 +41,8 @@ window.malus-topbar decoration {
 }
 
 /* Contenedor menubutton: transparente, sin bordes, sin sombras ni márgenes duplicados */
-menubutton,
-menubutton.topbar-btn {
+window.malus-topbar menubutton,
+window.malus-topbar menubutton.topbar-btn {
     background: transparent;
     background-color: transparent;
     border: none;
@@ -51,21 +51,21 @@ menubutton.topbar-btn {
     margin: 0;
 }
 
-menubutton:hover,
-menubutton.topbar-btn:hover {
+window.malus-topbar menubutton:hover,
+window.malus-topbar menubutton.topbar-btn:hover {
     background: transparent;
     background-color: transparent;
     box-shadow: none;
 }
 
-/* Ocultar chevron / flecha indicadora en todos los menús */
-menubutton arrow,
-menubutton image.arrow,
-menubutton .arrow,
-menubutton>button arrow,
-menubutton>button image.arrow,
-menubutton>button>box>arrow,
-menubutton>button>box>image.arrow {
+/* Ocultar chevron / flecha indicadora en los menús de la barra superior */
+window.malus-topbar menubutton arrow,
+window.malus-topbar menubutton image.arrow,
+window.malus-topbar menubutton .arrow,
+window.malus-topbar menubutton>button arrow,
+window.malus-topbar menubutton>button image.arrow,
+window.malus-topbar menubutton>button>box>arrow,
+window.malus-topbar menubutton>button>box>image.arrow {
     opacity: 0;
     -gtk-icon-size: 0;
     min-width: 0;
@@ -75,10 +75,10 @@ menubutton>button>box>image.arrow {
 }
 
 /* Botón interactivo único (limpio, sin recuadros superpuestos, estilo squircle) */
-button.topbar-btn,
-menubutton.topbar-btn>button,
-menubutton>button,
-label.clock-label {
+window.malus-topbar button.topbar-btn,
+window.malus-topbar menubutton.topbar-btn>button,
+window.malus-topbar menubutton>button,
+window.malus-topbar label.clock-label {
     background: transparent;
     background-color: transparent;
     border: none;
@@ -98,21 +98,21 @@ menubutton.control-center-toggle image {
     color: #ffffff;
 }
 
-button.topbar-btn:hover,
-menubutton.topbar-btn>button:hover,
-menubutton>button:hover,
-label.clock-label:hover {
+window.malus-topbar button.topbar-btn:hover,
+window.malus-topbar menubutton.topbar-btn>button:hover,
+window.malus-topbar menubutton>button:hover,
+window.malus-topbar label.clock-label:hover {
     background-color: rgba(255, 255, 255, 0.08);
     border-radius: 12px;
     box-shadow: none;
 }
 
-button.topbar-btn:active,
-button.topbar-btn:checked,
-menubutton.topbar-btn>button:active,
-menubutton.topbar-btn>button:checked,
-menubutton>button:active,
-menubutton>button:checked {
+window.malus-topbar button.topbar-btn:active,
+window.malus-topbar button.topbar-btn:checked,
+window.malus-topbar menubutton.topbar-btn>button:active,
+window.malus-topbar menubutton.topbar-btn>button:checked,
+window.malus-topbar menubutton>button:active,
+window.malus-topbar menubutton>button:checked {
     background-color: rgba(255, 255, 255, 0.02);
     border-radius: 12px;
     box-shadow: none;
@@ -337,11 +337,11 @@ popover.light-popover .cc-item-lock,
     color: rgba(0, 0, 0, 0.40);
 }
 
-.popover-menu-item,
-button.popover-menu-item,
-popover.malus-popover-menu button,
-popover.malus-popover-menu button.flat,
-popover modelbutton {
+popover.malus-popover-menu:not(.malus-dock-popover) .popover-menu-item,
+popover.malus-popover-menu:not(.malus-dock-popover) button.popover-menu-item,
+popover.malus-popover-menu:not(.malus-dock-popover) button,
+popover.malus-popover-menu:not(.malus-dock-popover) button.flat,
+window.malus-topbar popover modelbutton {
     background: transparent;
     background-color: transparent;
     border: none;
@@ -356,11 +356,11 @@ popover modelbutton {
     box-shadow: none;
 }
 
-.popover-menu-item *,
-button.popover-menu-item *,
-popover.malus-popover-menu button *,
-popover.malus-popover-menu button.flat *,
-popover modelbutton *,
+popover.malus-popover-menu:not(.malus-dock-popover) .popover-menu-item *,
+popover.malus-popover-menu:not(.malus-dock-popover) button.popover-menu-item *,
+popover.malus-popover-menu:not(.malus-dock-popover) button *,
+popover.malus-popover-menu:not(.malus-dock-popover) button.flat *,
+window.malus-topbar popover modelbutton *,
 .menu-row-label,
 .menu-shortcut-hint,
 image.menu-item-icon,
@@ -369,11 +369,11 @@ image.menu-item-icon,
     transition: none;
 }
 
-.popover-menu-item:hover,
-button.popover-menu-item:hover,
-popover.malus-popover-menu button:hover,
-popover.malus-popover-menu button.flat:hover,
-popover modelbutton:hover {
+popover.malus-popover-menu:not(.malus-dock-popover) .popover-menu-item:hover,
+popover.malus-popover-menu:not(.malus-dock-popover) button.popover-menu-item:hover,
+popover.malus-popover-menu:not(.malus-dock-popover) button:hover,
+popover.malus-popover-menu:not(.malus-dock-popover) button.flat:hover,
+window.malus-topbar popover modelbutton:hover {
     background-color: @accent_bg_color;
     border-radius: 6px;
     color: @accent_fg_color;

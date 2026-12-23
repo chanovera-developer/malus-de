@@ -627,7 +627,7 @@ pub(super) fn pick_and_send_airdrop_file(target: String) {
     // Sin ventana padre: el panel se abre como ventana suelta, no como hoja.
     let request =
         malus_de_common::file_chooser::ChooserRequest::open(t("tray.airdrop_file_dialog_title"));
-    malus_de_common::file_chooser::choose(None, request, move |paths| {
+    malus_de_ui::file_chooser::choose(None, request, move |paths| {
         if let Some(path) = paths.into_iter().next() {
             let path_str = path.to_string_lossy().into_owned();
             let target_c = target.clone();

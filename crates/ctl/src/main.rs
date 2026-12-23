@@ -799,16 +799,11 @@ fn main() -> Result<()> {
                 .unwrap_or_else(|| std::path::PathBuf::from("/usr/bin"));
 
             let targets = match comp {
-                "top-bar" | "topbar" => vec!["malus-de-top-bar"],
-                "dock" => vec!["malus-de-dock"],
-                "notifications" => vec!["malus-de-notifications"],
+                "shell" | "top-bar" | "topbar" | "dock" | "notifications" | "wallpaper" => {
+                    vec!["malus-de-shell"]
+                }
                 "link" => vec!["malus-de-link"],
-                "wallpaper" => vec!["malus-de-wallpaper"],
-                _ => vec![
-                    "malus-de-top-bar",
-                    "malus-de-dock",
-                    "malus-de-notifications",
-                ],
+                _ => vec!["malus-de-shell"],
             };
 
             let wayland_disp =

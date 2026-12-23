@@ -1617,7 +1617,7 @@ impl ColumnViewInner {
                 img.set_halign(Align::Center);
                 thumb_box.append(&img);
             }
-        } else if !item.is_dir && malus_de_common::video_thumb::is_video_path(&item.path) {
+        } else if !item.is_dir && malus_de_ui::video_thumb::is_video_path(&item.path) {
             let (media_w, _) =
                 crate::views::create_item_media_widget(item, 220, Some("branches-preview-image"));
             media_w.set_halign(Align::Center);

@@ -806,7 +806,7 @@ fn build_general_tab(parent_window: &Window) -> GtkBox {
                 ));
                 let parent = win_weak.upgrade().map(|w| w.upcast::<gtk4::Window>());
                 let apply_cb = apply_other.clone();
-                malus_de_common::file_chooser::choose(parent.as_ref(), request, move |paths| {
+                malus_de_ui::file_chooser::choose(parent.as_ref(), request, move |paths| {
                     if let Some(path) = paths.into_iter().next() {
                         apply_cb(path.to_string_lossy().to_string());
                     }

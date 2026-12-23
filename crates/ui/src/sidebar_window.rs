@@ -28,7 +28,7 @@ use gtk4::{
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use malus_de_common::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
+use crate::frosted_header::{FrostedHeaderKind, FrostedHeaderOverlay};
 
 /// Ancho de la barra lateral (el de Ajustes y Branches).
 pub const SIDEBAR_WIDTH: i32 = malus_de_common::config::GLASS_SIDEBAR_WIDTH;
@@ -643,7 +643,7 @@ pub fn install_css() {
          .malus-sw-content {{ background-color: transparent; background-image: {content_bg}; }}\n"
     ));
     gtk4::style_context_add_provider_for_display(&display, &provider, gtk4::STYLE_PROVIDER_PRIORITY_USER);
-    malus_de_common::sidebar_style::install_sidebar_size_sync(&display);
+    crate::sidebar_style::install_sidebar_size_sync(&display);
 }
 
 /// Fila de barra lateral con icono del color de acento y texto (la de Ajustes).
@@ -681,8 +681,8 @@ pub fn nav_button(icon_name: &str, label: &str) -> Button {
         .hexpand(true)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
-    malus_de_common::sidebar_style::register_sidebar_row(&row);
-    malus_de_common::sidebar_style::register_sidebar_icon(&glyph);
+    crate::sidebar_style::register_sidebar_row(&row);
+    crate::sidebar_style::register_sidebar_icon(&glyph);
     row.append(&glyph);
     row.append(&lbl);
     btn.add_css_class("mui-nav-row");
@@ -824,7 +824,7 @@ pub fn search_shell(entry: &SearchEntry) -> (Overlay, DrawingArea) {
         let dark = crate::glass::widget_is_dark(area);
         let focused = focus_state.contains_focus();
         if cr.save().is_ok() {
-            malus_de_common::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, SEARCH_RADIUS, true, true, true, true);
+            crate::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, SEARCH_RADIUS, true, true, true, true);
             if dark {
                 cr.set_source_rgba(1.0, 1.0, 1.0, if focused { 0.11 } else { 0.08 });
             } else {

@@ -134,7 +134,7 @@ pub fn history_sections() -> Vec<(&'static str, Vec<HistoryEntry>)> {
 /// Clic en la fila de un elemento: lo pega en la ventana activa y llama a `on_restored`; arrastrarla
 /// lo suelta donde se quiera. Si el gestor no responde, lo dice en `status`.
 pub fn connect_entry(button: &Button, id: u64, on_restored: std::rc::Rc<dyn Fn()>, status: &Label) {
-    clipboard::drag::attach(button, id, Some(on_restored.clone()));
+    malus_de_ui::clipboard_drag::attach(button, id, Some(on_restored.clone()));
     let status = status.clone();
     button.connect_clicked(move |_| match clipboard::send(&ClipboardCommand::Paste { id }) {
         Ok(()) => on_restored(),

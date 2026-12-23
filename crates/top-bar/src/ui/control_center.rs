@@ -2200,7 +2200,7 @@ fn load_safe_mpris_art_bytes(url: &str) -> Option<Vec<u8>> {
 /// rasterizados seguros y acotados (nunca SVG/XML; ADR 0024, M8 y M10).
 fn square_cover_texture(bytes: &[u8], side: i32) -> Option<gdk::Texture> {
     use gtk4::gdk_pixbuf::InterpType;
-    use malus_de_common::sandbox::{decode_untrusted_image_bytes, ThumbnailFit};
+    use malus_de_ui::image_decode::{decode_untrusted_image_bytes, ThumbnailFit};
 
     let (pixbuf, _, _) =
         decode_untrusted_image_bytes(bytes, side, ThumbnailFit::CoverShortSide)?;

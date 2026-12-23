@@ -3,7 +3,7 @@
 //!
 //! `GlassPill` hereda de `GtkBox` para sustituir a las cajas de la barra sin cambiar el resto del
 //! código, y dibuja:
-//! - el cristal ([`malus_de_common::toolbar_glass`]): deforma lo que pasa por debajo si la barra es un
+//! - el cristal ([`crate::toolbar_glass`]): deforma lo que pasa por debajo si la barra es un
 //!   [`FrostedHeaderOverlay`], y si no, es un velo translúcido. Es squircle (`n = 4.2`, como las
 //!   esquinas de la ventana), con radio **concéntrico** al de la ventana:
 //!   `radio_ventana − separación al borde`;
@@ -14,15 +14,15 @@
 //! ([`PillMotion`]) y los niveles están medidos en el Finder de macOS Tahoe: al pulsar, la cápsula crece y
 //! se ilumina; en una ventana en segundo plano queda lisa y con los iconos atenuados.
 
+use crate::frosted_header::FrostedHeaderOverlay;
+use crate::toolbar_glass::GlassSlot;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
-use malus_de_common::frosted_header::FrostedHeaderOverlay;
-use malus_de_common::toolbar_glass::GlassSlot;
 use std::rc::Rc;
 
 fn squircle_path(cr: &gtk4::cairo::Context, w: f64, h: f64, radius: f64) {
-    malus_de_common::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, radius, true, true, true, true);
+    crate::icon_selection::squircle_path_4corners(cr, 0.0, 0.0, w, h, radius, true, true, true, true);
 }
 
 /// Separación entre la cápsula y el borde de la ventana (= padding de `.branches-header-toolbar`).
