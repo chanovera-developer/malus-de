@@ -4,6 +4,26 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Canopy: se separa en burbujas como Spotlight y lleva el cristal de los menús
+
+Canopy se dividía estirando puentes entre la barra y los botones, y tenía un trazo negro en el borde. Todo está medido fotograma a fotograma en dos vídeos de Spotlight (60 fps, 2 px por punto, modo claro).
+
+### Cambios Clave
+- **Separación ([`canopy_motion.rs`](../crates/compositor/src/canopy_motion.rs)):** la barra se encoge con un muelle, se pasa un poco y vuelve. Las cuatro burbujas nacen juntas en su extremo y cada una responde más despacio que la anterior. Se cortan limpiamente, sin puentes, y los iconos se enfocan al llegar.
+- **Recogida:** al elegir un modo, las piezas se funden en una sola silueta ondulada mientras los iconos se desenfocan y crece la tarjeta. El alto va 30 ms por detrás del ancho.
+- **Abrir y cerrar:** la barra llega un 11,5 % más ancha y se asienta; al cerrar se desvanece en 70 ms. Los dos backends siguen dibujando hasta que termina (`CanopyState::is_visible`).
+- **Cristal ([`cc_glass.rs`](../crates/compositor/src/cc_glass.rs)):** el material, la lente y el filo claro de los menús, que es lo que miden los vídeos. Fuera el trazo negro y el velo de papel. La captura de pantalla y «Editar controles» conservan el cristal anterior (`CanopyLook::Dock`), trazo incluido.
+- **Contenido:** el icono del modo aparece con la tarjeta, y al volver a la barra ya no asoma «No se encontraron resultados».
+- Se mantienen los tamaños propios de Canopy. Con «Reducir movimiento» solo se funden los iconos.
+
+### Verificación
+- Pruebas nuevas: la separación contra las posiciones medidas, la recogida, el cambio de sentido a medias, «Reducir movimiento», el cierre y el desenfoque de los iconos.
+- Shader y contenido reales dibujados fuera de pantalla con la GPU a escala 2, sobre el fondo de los vídeos, en claro y en oscuro: sin errores de GL y comparados a ojo con Spotlight.
+- Instalado y probado en la sesión real antes del commit.
+- Pendiente: comparar el modo oscuro con Spotlight (no hay grabación).
+
+---
+
 ## [2026-12-22] — Malus Link: avisa si el firewall no deja recibir
 
 El instalador abre el puerto 53317, pero en un equipo instalado antes, con el firewall encendido después o con la red en otra zona seguía cerrado. La MacBook veía el equipo y decía «conexión rechazada»; aquí no quedaba ningún rastro del intento.

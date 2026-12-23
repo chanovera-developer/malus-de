@@ -33,7 +33,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
-use crate::cc_glass::{CanopyGlass, CanopyShape, Glass};
+use crate::canopy_motion::{self, BubblePose, Bubbles, Spring};
+use crate::cc_glass::{CanopyGlass, CanopyLook, CanopyShape, Glass};
 
 const WIDTH: i32 = 626;
 const HEIGHT: i32 = 110;
@@ -56,10 +57,24 @@ pub const SQUIRCLE_EXPONENT: f64 = 4.2;
 pub const CANOPY_TOP_MARGIN: i32 = 160;
 /// Radio con que dobla la lente las esquinas de la tarjeta desplegada, el de los menús.
 const GLASS_LENS_RADIUS: f64 = 24.0;
-/// Alcance de la fusión de los botones con la barra mientras se separan.
-const GLASS_BLEND: f64 = 12.0;
-/// Medio grosor al que se rompen los puentes entre botones: antes de quedar en un hilo.
-const GLASS_BRIDGE_CUT: f64 = 5.0;
+/// Alcance de la fusión de los botones al recogerse, en radios: con ella los huecos entre ellos se
+/// cierran y queda una sola silueta de borde ondulado.
+const GLASS_BLEND: f64 = 2.1;
+/// Dónde nacen las burbujas, desde el extremo de la barra separada, y su tamaño respecto al del botón.
+const BUBBLE_START_X: f64 = 8.0;
+const BUBBLE_START_SIZE: f64 = 0.13;
+/// Desenfoque de los iconos (σ, px lógicos) cuando empiezan a verse.
+const ICON_BLUR: f64 = 6.0;
+/// Cuánto más ancha llega la barra al abrirse Canopy.
+const APPEAR_STRETCH: f64 = 0.115;
+/// Lo que tarda el alto de la tarjeta en seguir al ancho.
+const CARD_HEIGHT_DELAY: Duration = Duration::from_millis(30);
+const CLOSE_DURATION: Duration = Duration::from_millis(70);
+/// Tras el cierre se sigue dibujando un momento, ya invisible, para que cada pantalla limpie el último
+/// fotograma.
+const CLOSE_TAIL: Duration = Duration::from_millis(60);
+/// Cuánto crece al cerrarse.
+const CLOSE_GROW: f64 = 0.02;
 
 #[derive(Debug, Clone)]
 pub struct CanopyControlsTransition {
@@ -468,15 +483,38 @@ pub struct DockPoofAnimation {
 
 const DOCK_POOF_DURATION: Duration = Duration::from_millis(380);
 
+/// Todo lo que se mueve en Canopy, en un instante.
+#[derive(Debug, Clone, Copy)]
+struct Pose {
+    bubbles: BubblePose,
+    /// De barra (`0`) a tarjeta (`1`).
+    expand: f64,
+    /// Alto de la barra o de la tarjeta.
+    height: f64,
+    /// Ancho de más, respecto al de la barra entera, repartido a los dos lados.
+    stretch: f64,
+}
+
+/// Canopy desvaneciéndose: se conserva su último fotograma.
+#[derive(Debug, Clone)]
+struct Closing {
+    started_at: Instant,
+    output_name: Option<String>,
+    alpha: f64,
+    grow: f64,
+}
+
 pub struct CanopyState {
     is_open: bool,
+    closing: Option<Closing>,
     active_output_name: Option<String>,
     pub query: String,
     pub mode: CanopyMode,
-    pub hover_transition: SmoothTransition,
-    pub expand_transition: SmoothTransition,
-    pub height_transition: SmoothTransition,
-    pub open_transition: SmoothTransition,
+    bubbles: Bubbles,
+    expand_transition: SmoothTransition,
+    height: Spring,
+    open_transition: SmoothTransition,
+    stretch: Spring,
     pub hovered_button: Option<usize>,
     pub hovered_row: Option<usize>,
     pub hovered_filter: Option<usize>,
@@ -527,13 +565,15 @@ impl CanopyState {
         let clipboard_items = load_clipboard_items(&canopy_cfg);
         Self {
             is_open: false,
+            closing: None,
             active_output_name: None,
             query: String::new(),
             mode: CanopyMode::Search,
-            hover_transition: SmoothTransition::settled(0.0),
+            bubbles: Bubbles::default(),
             expand_transition: SmoothTransition::settled(0.0),
-            height_transition: SmoothTransition::settled(CAPSULE_H),
+            height: Spring::settled(CAPSULE_H),
             open_transition: SmoothTransition::settled(0.0),
+            stretch: Spring::settled(0.0),
             hovered_button: None,
             hovered_row: None,
             hovered_filter: None,
@@ -565,6 +605,17 @@ impl CanopyState {
             last_render_signature: 0,
             glass_shape: None,
         }
+    }
+
+    /// Abierto, o todavía desvaneciéndose: hay que seguir dibujando.
+    pub fn is_visible(&self) -> bool {
+        self.is_open || self.is_closing(Instant::now())
+    }
+
+    fn is_closing(&self, now: Instant) -> bool {
+        self.closing.as_ref().is_some_and(|c| {
+            now.saturating_duration_since(c.started_at) < CLOSE_DURATION + CLOSE_TAIL
+        })
     }
 
     pub fn is_open(&self) -> bool {
@@ -668,13 +719,15 @@ impl CanopyState {
     }
 
     pub fn should_render_on_output(&self, output_name: &str) -> bool {
-        if !self.is_open {
-            return false;
-        }
-        match self.active_output_name.as_deref() {
-            Some(target) => target == output_name,
-            None => true,
-        }
+        let target = if self.is_open {
+            &self.active_output_name
+        } else {
+            match &self.closing {
+                Some(closing) if self.is_closing(Instant::now()) => &closing.output_name,
+                _ => return false,
+            }
+        };
+        target.as_deref().is_none_or(|target| target == output_name)
     }
 
     /// Abre Canopy reiniciando siempre a su estado compacto original:
@@ -682,12 +735,15 @@ impl CanopyState {
     pub fn open(&mut self) {
         let now = Instant::now();
         self.is_open = true;
+        self.closing = None;
         self.query.clear();
         self.mode = CanopyMode::Search;
-        self.hover_transition = SmoothTransition::settled(0.0);
-        self.expand_transition = SmoothTransition::settled(0.0);
-        self.height_transition = SmoothTransition::settled(CAPSULE_H);
-        self.open_transition = SmoothTransition::new(0.0, 1.0, now, Duration::from_millis(180));
+        self.reset_motion();
+        self.open_transition = SmoothTransition::new(0.0, 1.0, now, Duration::from_millis(140));
+        if !crate::state::is_reduced_motion() {
+            self.stretch = Spring::settled(APPEAR_STRETCH);
+            self.stretch.retarget(0.0, now, canopy_motion::APPEAR);
+        }
         self.hovered_button = None;
         self.hovered_row = None;
         self.hovered_filter = None;
@@ -759,13 +815,17 @@ impl CanopyState {
         if !self.is_open {
             return;
         }
+        let now = Instant::now();
         self.is_open = false;
-        self.active_output_name = None;
+        self.closing = Some(Closing {
+            started_at: now,
+            output_name: self.active_output_name.take(),
+            alpha: self.open_transition.value_at(now),
+            grow: if crate::state::is_reduced_motion() { 0.0 } else { CLOSE_GROW },
+        });
         self.query.clear();
         self.mode = CanopyMode::Search;
-        self.hover_transition = SmoothTransition::settled(0.0);
-        self.expand_transition = SmoothTransition::settled(0.0);
-        self.height_transition = SmoothTransition::settled(CAPSULE_H);
+        self.reset_motion();
         self.hovered_button = None;
         self.hovered_row = None;
         self.hovered_filter = None;
@@ -778,6 +838,42 @@ impl CanopyState {
         self.last_dock_gap_preview = None;
         self.mask_dirty = true;
         self.last_render_signature = 0;
+    }
+
+    /// Barra compacta y quieta.
+    fn reset_motion(&mut self) {
+        self.bubbles = Bubbles::default();
+        self.expand_transition = SmoothTransition::settled(0.0);
+        self.height = Spring::settled(CAPSULE_H);
+        self.stretch = Spring::settled(0.0);
+    }
+
+    fn pose_at(&self, now: Instant) -> Pose {
+        Pose {
+            bubbles: self.bubbles.pose_at(now),
+            expand: self.expand_transition.value_at(now),
+            height: self.height.value_at(now),
+            stretch: self.stretch.value_at(now),
+        }
+    }
+
+    /// La misma, con la tarjeta ya en su tamaño: para saber qué hay bajo el cursor.
+    fn hit_pose_at(&self, now: Instant) -> Pose {
+        let pose = self.pose_at(now);
+        Pose {
+            expand: pose.expand.max(self.expand_transition.target()),
+            height: pose.height.max(self.height.target()),
+            stretch: 0.0,
+            ..pose
+        }
+    }
+
+    fn is_animating(&self, now: Instant) -> bool {
+        self.bubbles.is_animating(now)
+            || self.expand_transition.is_animating(now)
+            || self.height.is_animating(now)
+            || self.open_transition.is_animating(now)
+            || self.stretch.is_animating(now)
     }
 
     pub fn toggle(&mut self) {
@@ -811,38 +907,26 @@ impl CanopyState {
         Rectangle::new((x, y).into(), (CANVAS_LOGICAL_W, CANVAS_LOGICAL_H).into())
     }
 
-    fn capsule_rect_at(
-        &self,
-        hover_t: f64,
-        expand_t: f64,
-        card_h: f64,
-    ) -> (f64, f64, f64, f64, f64) {
-        let x = GUTTER;
-        let y = GUTTER;
-        let split_t = (hover_t * (1.0 - expand_t)).clamp(0.0, 1.0);
-        let w = CONTENT_W - (CONTENT_W - CAPSULE_W) * split_t;
-        let h = CAPSULE_H + (card_h - CAPSULE_H) * expand_t;
-        let r = (CAPSULE_H * 0.5) + (CARD_RADIUS - CAPSULE_H * 0.5) * expand_t;
-        (x, y, w, h, r)
+    fn capsule_rect_at(&self, pose: &Pose) -> (f64, f64, f64, f64, f64) {
+        let extra = CONTENT_W * pose.stretch;
+        let w = CONTENT_W - (CONTENT_W - CAPSULE_W) * pose.bubbles.bar + extra;
+        let h = pose.height.max(1.0);
+        (GUTTER - extra * 0.5, GUTTER, w, h, CARD_RADIUS.min(h * 0.5))
     }
 
-    fn mode_button_centers_at(&self, hover_t: f64, expand_t: f64) -> [(f64, f64, f64); 4] {
-        let center_y = GUTTER + CAPSULE_H * 0.5;
+    /// Centro y radio de cada botón.
+    fn mode_button_centers_at(&self, pose: &Pose) -> [(f64, f64, f64); 4] {
         let btn_r = MODE_BTN_SIZE * 0.5;
-        let vis = (hover_t * (1.0 - expand_t)).clamp(0.0, 1.0);
-
-        let mut out = [(0.0, center_y, btn_r); 4];
-        for (i, slot) in out.iter_mut().enumerate() {
-            let target_cx = GUTTER
-                + CAPSULE_W
-                + MODE_BTN_GAP
-                + btn_r
-                + (i as f64) * (MODE_BTN_SIZE + MODE_BTN_GAP);
-            let start_cx = target_cx - ((3 - i) as f64) * MODE_BTN_GAP;
-            let cx = start_cx + (target_cx - start_cx) * vis;
-            *slot = (cx, center_y, btn_r);
-        }
-        out
+        let start = GUTTER + CAPSULE_W + BUBBLE_START_X;
+        std::array::from_fn(|i| {
+            let target = GUTTER + CAPSULE_W + MODE_BTN_GAP + btn_r + i as f64 * (MODE_BTN_SIZE + MODE_BTN_GAP);
+            let size = BUBBLE_START_SIZE + (1.0 - BUBBLE_START_SIZE) * pose.bubbles.size[i];
+            (
+                start + (target - start) * pose.bubbles.x[i],
+                GUTTER + CAPSULE_H * 0.5,
+                (btn_r * size).max(0.0),
+            )
+        })
     }
 
     fn sync_transitions(&mut self, now: Instant) {
@@ -851,9 +935,9 @@ impl CanopyState {
         self.expand_transition
             .retarget(target_expand, now, Duration::from_millis(260));
 
+        let reduced_motion = crate::state::is_reduced_motion();
         if expanded {
-            self.hover_transition
-                .retarget(0.0, now, Duration::from_millis(220));
+            self.bubbles.set_split(false, now, reduced_motion);
             self.hovered_button = None;
         }
 
@@ -872,8 +956,14 @@ impl CanopyState {
                 (112.0 + (count.min(6) as f64) * 56.0 + 16.0).clamp(180.0, 456.0)
             }
         };
-        self.height_transition
-            .retarget(target_h, now, Duration::from_millis(250));
+        if reduced_motion {
+            if self.height.target() != target_h {
+                self.height.jump(target_h);
+            }
+        } else {
+            let delay = if self.height.target() == CAPSULE_H { CARD_HEIGHT_DELAY } else { Duration::ZERO };
+            self.height.retarget_after(target_h, now, delay, canopy_motion::CARD);
+        }
     }
 
     pub fn update_pointer_motion(
@@ -902,16 +992,8 @@ impl CanopyState {
         let lx = pointer_loc.x - canvas.loc.x as f64;
         let ly = pointer_loc.y - canvas.loc.y as f64;
 
-        let hover_t = self.hover_transition.value_at(now);
-        let expand_t = self
-            .expand_transition
-            .value_at(now)
-            .max(self.expand_transition.target());
-        let card_h = self
-            .height_transition
-            .value_at(now)
-            .max(self.height_transition.target());
-        let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(hover_t, expand_t, card_h);
+        let pose = self.hit_pose_at(now);
+        let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(&pose);
 
         if !self.is_expanded() {
             // En modo compacto, el ancho total ocupado es siempre CONTENT_W (al pasar el cursor se divide sin crecer)
@@ -923,18 +1005,15 @@ impl CanopyState {
 
             if inside_bar {
                 self.hover_armed = true;
-                self.hover_transition
-                    .retarget(1.0, now, Duration::from_millis(380));
-            } else if self.hover_armed || self.hover_transition.target() > 0.0 {
-                self.hover_transition
-                    .retarget(0.0, now, Duration::from_millis(320));
+                self.bubbles.set_split(true, now, crate::state::is_reduced_motion());
+            } else if self.hover_armed || self.bubbles.is_split() {
+                self.bubbles.set_split(false, now, crate::state::is_reduced_motion());
                 self.hovered_button = None;
             }
 
-            let updated_hover_t = self.hover_transition.value_at(now);
             let mut hit_btn = None;
-            if updated_hover_t > 0.25 {
-                let centers = self.mode_button_centers_at(updated_hover_t, expand_t);
+            if self.buttons_ready(&pose) {
+                let centers = self.mode_button_centers_at(&pose);
                 for (i, (cx, cy, r)) in centers.iter().enumerate() {
                     let dx = lx - *cx;
                     let dy = ly - *cy;
@@ -1003,6 +1082,11 @@ impl CanopyState {
         }
     }
 
+    /// Los botones ya se pueden pulsar: se están separando y han salido de la barra.
+    fn buttons_ready(&self, pose: &Pose) -> bool {
+        self.bubbles.is_split() && pose.bubbles.bar > 0.5
+    }
+
     /// Procesa un clic izquierdo del ratón.
     /// Devuelve `true` si el clic ocurrió dentro de Canopy (o si Canopy estaba abierto y lo consumió/cerró).
     pub fn handle_pointer_button(
@@ -1023,21 +1107,13 @@ impl CanopyState {
         let lx = pointer_loc.x - canvas.loc.x as f64;
         let ly = pointer_loc.y - canvas.loc.y as f64;
 
-        let hover_t = self.hover_transition.value_at(now);
-        let expand_t = self
-            .expand_transition
-            .value_at(now)
-            .max(self.expand_transition.target());
-        let card_h = self
-            .height_transition
-            .value_at(now)
-            .max(self.height_transition.target());
-        let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(hover_t, expand_t, card_h);
+        let pose = self.hit_pose_at(now);
+        let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(&pose);
 
         if !self.is_expanded() {
             // Comprobar clic en cualquiera de los 4 botones circulares de modo
-            if hover_t > 0.25 {
-                let centers = self.mode_button_centers_at(hover_t, expand_t);
+            if self.buttons_ready(&pose) {
+                let centers = self.mode_button_centers_at(&pose);
                 for (i, (cx, cy, r)) in centers.iter().enumerate() {
                     let dx = lx - *cx;
                     let dy = ly - *cy;
@@ -1203,16 +1279,8 @@ impl CanopyState {
         let canvas = self.canvas_logical_rect(output_geo);
         let lx = pointer_loc.x - canvas.loc.x as f64;
         let ly = pointer_loc.y - canvas.loc.y as f64;
-        let hover_t = self.hover_transition.value_at(now);
-        let expand_t = self
-            .expand_transition
-            .value_at(now)
-            .max(self.expand_transition.target());
-        let card_h = self
-            .height_transition
-            .value_at(now)
-            .max(self.height_transition.target());
-        let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(hover_t, expand_t, card_h);
+        let pose = self.hit_pose_at(now);
+        let (cap_x, cap_y, cap_w, cap_h, _) = self.capsule_rect_at(&pose);
         let inside_card = lx >= cap_x && lx <= cap_x + cap_w && ly >= cap_y && ly <= cap_y + cap_h;
         if !inside_card {
             self.close();
@@ -1835,22 +1903,18 @@ impl CanopyState {
     }
 
     /// Forma del cristal para el shader (ver [`crate::cc_glass::CanopyGlass`]).
-    fn glass_shape_at(&self, hover_t: f64, expand_t: f64, card_h: f64) -> CanopyShape {
-        let (x, y, w, h, r) = self.capsule_rect_at(hover_t, expand_t, card_h);
-        let t = expand_t.clamp(0.0, 1.0);
-        let vis = (hover_t * (1.0 - expand_t)).clamp(0.0, 1.0);
+    fn glass_shape_at(&self, pose: &Pose) -> CanopyShape {
+        let (x, y, w, h, r) = self.capsule_rect_at(pose);
         CanopyShape {
             card: [x, y, w, h].map(|v| v as f32),
             radius: r as f32,
-            exponent: (2.0 + (SQUIRCLE_EXPONENT - 2.0) * t) as f32,
-            lens_radius: (r + (GLASS_LENS_RADIUS - r) * t) as f32,
-            buttons: (vis > 0.005).then(|| {
-                self.mode_button_centers_at(hover_t, expand_t)
+            exponent: (2.0 + (SQUIRCLE_EXPONENT - 2.0) * pose.expand.clamp(0.0, 1.0)) as f32,
+            lens_radius: GLASS_LENS_RADIUS.min(h * 0.5) as f32,
+            buttons: pose.bubbles.visible().then(|| {
+                self.mode_button_centers_at(pose)
                     .map(|(cx, cy, r)| [cx as f32, cy as f32, r as f32])
             }),
-            bridge: ((MODE_BTN_SIZE * 0.5 + GLASS_BRIDGE_CUT) * (1.0 - vis).powf(1.15) - GLASS_BRIDGE_CUT) as f32,
-            // Nula en los dos extremos: ni engorda la barra al empezar ni deforma los botones al acabar.
-            blend: (GLASS_BLEND * (1.0 - vis) * (vis * 6.0).min(1.0)) as f32,
+            blend: (GLASS_BLEND * pose.bubbles.fuse) as f32,
         }
     }
 
@@ -1864,7 +1928,8 @@ impl CanopyState {
     ) -> Option<Glass> {
         self.glass_shape.map(|shape| {
             Glass::Canopy(CanopyGlass {
-                shape,
+                shape: grown(shape, self.close_grow(Instant::now()) as f32),
+                look: CanopyLook::Menu,
                 origin,
                 scale: scale.max(1.0) as f32,
                 dark: is_dark_theme,
@@ -1872,6 +1937,20 @@ impl CanopyState {
                 alpha,
             })
         })
+    }
+
+    /// Avance del cierre, de `0` a `1`.
+    fn close_progress(&self, now: Instant) -> f64 {
+        self.closing.as_ref().map_or(0.0, |c| {
+            (now.saturating_duration_since(c.started_at).as_secs_f64() / CLOSE_DURATION.as_secs_f64()).min(1.0)
+        })
+    }
+
+    /// Escala del último fotograma mientras se cierra. Sin el cristal de la GPU no crece, porque la
+    /// máscara del desenfoque no lo haría.
+    fn close_grow(&self, now: Instant) -> f64 {
+        let grow = self.closing.as_ref().filter(|_| self.glass_shape.is_some()).map_or(0.0, |c| c.grow);
+        1.0 + grow * self.close_progress(now)
     }
 
     /// Prepara la capa visual de Cairo y devuelve el rectángulo físico en pantalla, los píxeles de la
@@ -1884,14 +1963,11 @@ impl CanopyState {
         is_dark_theme: bool,
         gpu_glass: bool,
     ) -> Option<(Rectangle<i32, Physical>, Option<&[u8]>, (i32, i32), f32)> {
-        if !self.is_open {
+        let now = Instant::now();
+        if !self.is_open && !self.is_closing(now) {
+            self.closing = None;
             return None;
         }
-
-        self.poll_reactive_updates();
-
-        let now = Instant::now();
-        self.sync_transitions(now);
 
         let scale = scale.max(1.0);
         let logical_rect = self.canvas_logical_rect(output_geo);
@@ -1907,18 +1983,21 @@ impl CanopyState {
         let phys_w = phys_rect.size.w.max(2);
         let phys_h = phys_rect.size.h.max(2);
 
-        let hover_t = self.hover_transition.value_at(now);
-        let expand_t = self.expand_transition.value_at(now);
-        let card_h = self.height_transition.value_at(now);
+        if let Some(closing) = self.closing.as_ref() {
+            let alpha = closing.alpha * (1.0 - self.close_progress(now));
+            return Some((phys_rect, None, self.mask_size, alpha as f32));
+        }
+
+        self.poll_reactive_updates();
+        self.sync_transitions(now);
+
+        let pose = self.pose_at(now);
         let open_t = self.open_transition.value_at(now);
 
-        self.glass_shape = gpu_glass.then(|| self.glass_shape_at(hover_t, expand_t, card_h));
+        self.glass_shape = gpu_glass.then(|| self.glass_shape_at(&pose));
 
         let caret_blink = ((now.elapsed().as_millis() / 530) % 2) as u64;
-        let animating = self.hover_transition.is_animating(now)
-            || self.expand_transition.is_animating(now)
-            || self.height_transition.is_animating(now)
-            || self.open_transition.is_animating(now);
+        let animating = self.is_animating(now);
 
         let mut sig = 1469598103934665603u64;
         let mix = |s: &mut u64, v: u64| {
@@ -1927,9 +2006,10 @@ impl CanopyState {
         };
         let glass_scale = malus_de_common::config::current_liquid_glass_scale();
         mix(&mut sig, (glass_scale * 1000.0).round() as u64);
-        mix(&mut sig, (hover_t * 2000.0).round() as u64);
-        mix(&mut sig, (expand_t * 2000.0).round() as u64);
-        mix(&mut sig, (card_h * 20.0).round() as u64);
+        mix(&mut sig, (pose.bubbles.bar * 2000.0).round() as i64 as u64);
+        mix(&mut sig, (pose.bubbles.icons * 2000.0).round() as u64);
+        mix(&mut sig, (pose.expand * 2000.0).round() as u64);
+        mix(&mut sig, (pose.height * 20.0).round() as u64);
         mix(&mut sig, (open_t * 1000.0).round() as u64);
         mix(&mut sig, self.mode as u64);
         mix(&mut sig, self.hovered_button.unwrap_or(99) as u64);
@@ -1968,9 +2048,7 @@ impl CanopyState {
                 phys_w,
                 phys_h,
                 scale,
-                hover_t,
-                expand_t,
-                card_h,
+                &pose,
                 is_dark_theme,
                 gpu_glass,
             );
@@ -2001,13 +2079,23 @@ impl CanopyState {
         alpha: f32,
     ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
         let buffer = self.visual_buffer.as_ref()?;
+        // Al cerrarse crece con el cristal, alrededor de su mismo centro.
+        let grow = self.close_grow(Instant::now());
+        let (mut location, mut size) = (location, None);
+        if let Some(shape) = self.glass_shape.filter(|_| grow > 1.0) {
+            let (w, h) = self.visual_buffer_size;
+            let [cx, cy] = shape_center(&shape).map(f64::from);
+            let px = w as f64 / CANVAS_LOGICAL_W as f64;
+            location -= Point::from((cx, cy)).upscale(px * (grow - 1.0));
+            size = Some(Size::from(((w as f64 * grow).round() as i32, (h as f64 * grow).round() as i32)));
+        }
         MemoryRenderBufferRenderElement::from_buffer(
             renderer,
             location,
             buffer,
             Some(alpha.clamp(0.0, 1.0)),
             None,
-            None,
+            size,
             Kind::Unspecified,
         )
         .ok()
@@ -2216,12 +2304,11 @@ impl CanopyState {
         phys_w: i32,
         phys_h: i32,
         scale: f64,
-        hover_t: f64,
-        expand_t: f64,
-        card_h: f64,
+        pose: &Pose,
         is_dark: bool,
         gpu_glass: bool,
     ) {
+        let expand_t = pose.expand;
         // 1. Sin el cristal de la GPU, la silueta exacta para el desenfoque (100% opaca dentro, 0% fuera)
         let mut mask_surface = None;
         if !gpu_glass {
@@ -2232,7 +2319,7 @@ impl CanopyState {
                 return;
             };
             mask_ctx.scale(scale, scale);
-            self.draw_silhouette_shapes(&mask_ctx, hover_t, expand_t, card_h);
+            self.draw_silhouette_shapes(&mask_ctx, pose);
             drop(mask_ctx);
             surface.flush();
             mask_surface = Some(surface);
@@ -2252,18 +2339,18 @@ impl CanopyState {
         let _ = vis_ctx.paint();
         vis_ctx.set_operator(Operator::Over);
 
-        let (cap_x, cap_y, cap_w, cap_h, cap_r) = self.capsule_rect_at(hover_t, expand_t, card_h);
-        let btn_vis = (hover_t * (1.0 - expand_t)).clamp(0.0, 1.0);
-        let centers = self.mode_button_centers_at(hover_t, expand_t);
+        let (cap_x, cap_y, cap_w, cap_h, cap_r) = self.capsule_rect_at(pose);
+        let btn_vis = pose.bubbles.icons;
+        let centers = self.mode_button_centers_at(pose);
 
         if let Some(mask) = mask_surface.as_ref() {
             // 2.1. Sombra exterior suave alrededor de cada forma activa, luego recortada dentro de la silueta
             draw_soft_drop_shadow(
                 &vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t, is_dark,
             );
-            if btn_vis > 0.02 {
+            if pose.bubbles.visible() {
                 for (cx, cy, r) in &centers {
-                    draw_soft_circle_shadow(&vis_ctx, *cx, *cy, *r, btn_vis, is_dark);
+                    draw_soft_circle_shadow(&vis_ctx, *cx, *cy, *r, 1.0, is_dark);
                 }
             }
             // Recortar el interior de la silueta para que la sombra jamás oscurezca el cristal translúcido
@@ -2277,7 +2364,7 @@ impl CanopyState {
         }
 
         // 2.2. Rellenar el cuerpo Liquid Glass usando mask_surface como máscara unificada
-        // (Cero doble mezcla alfa en los puentes líquidos entre la cápsula y los círculos)
+        // (Cero doble mezcla alfa donde se solapan la cápsula y los círculos)
         let glass_scale = malus_de_common::config::current_liquid_glass_scale();
         let (glass_top, glass_bottom, fg_main, mut fg_muted, border_rgba) = if is_dark {
             let a_top =
@@ -2361,7 +2448,7 @@ impl CanopyState {
                 let is_hovered = self.hovered_button == Some(i);
                 if is_hovered {
                     vis_ctx.new_sub_path();
-                    vis_ctx.arc(*cx, *cy, *r - 0.5, 0.0, TAU);
+                    vis_ctx.arc(*cx, *cy, (*r - 0.5).max(0.0), 0.0, TAU);
                     vis_ctx.set_source_rgba(
                         1.0,
                         1.0,
@@ -2384,15 +2471,16 @@ impl CanopyState {
                     let _ = vis_ctx.stroke();
                 }
 
-                draw_mode_button_icon(&vis_ctx, i, *cx, *cy, fg_main, btn_vis);
+                draw_focusing_icon(&vis_ctx, i, (*cx, *cy), fg_main, btn_vis, scale);
             }
         }
 
         // 2.5. Dibujar el contenido de la barra de búsqueda superior (lupa, texto/placeholder/plantilla, autocompletado, badge)
-        self.draw_search_bar_contents(&vis_ctx, cap_x, cap_y, cap_w, fg_main, fg_muted, is_dark);
+        self.draw_search_bar_contents(&vis_ctx, cap_x, cap_y, cap_w, expand_t, fg_main, fg_muted, is_dark);
 
-        // 2.6. Si está expandido (expand_t > 0.05), dibujar chips de filtro y el cuerpo de resultados / cuadrícula de apps
-        if expand_t > 0.05 {
+        // 2.6. Si está expandido (expand_t > 0.05), dibujar chips de filtro y el cuerpo de resultados / cuadrícula de apps.
+        // Al volver a la barra ya no hay nada que listar, y saldría «sin resultados» mientras se pliega.
+        if expand_t > 0.05 && self.is_expanded() {
             self.draw_expanded_contents(
                 &vis_ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t, fg_main, fg_muted, is_dark,
             );
@@ -2430,62 +2518,23 @@ impl CanopyState {
         };
     }
 
-    fn draw_silhouette_shapes(&self, ctx: &Context, hover_t: f64, expand_t: f64, card_h: f64) {
-        let (cap_x, cap_y, cap_w, cap_h, cap_r) = self.capsule_rect_at(hover_t, expand_t, card_h);
+    fn draw_silhouette_shapes(&self, ctx: &Context, pose: &Pose) {
+        let (cap_x, cap_y, cap_w, cap_h, cap_r) = self.capsule_rect_at(pose);
         ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
 
-        path_card_shape(ctx, cap_x, cap_y, cap_w, cap_h, cap_r, expand_t);
+        path_card_shape(ctx, cap_x, cap_y, cap_w, cap_h, cap_r, pose.expand);
         let _ = ctx.fill();
 
-        let btn_vis = (hover_t * (1.0 - expand_t)).clamp(0.0, 1.0);
-        if btn_vis > 0.005 {
-            let centers = self.mode_button_centers_at(hover_t, expand_t);
-            for (cx, cy, r) in &centers {
+        if pose.bubbles.visible() {
+            for (cx, cy, r) in self.mode_button_centers_at(pose) {
                 ctx.new_sub_path();
-                ctx.arc(*cx, *cy, *r, 0.0, TAU);
+                ctx.arc(cx, cy, r, 0.0, TAU);
                 let _ = ctx.fill();
-            }
-
-            // Puentes líquidos metaball durante la separación/retracción (0.005 < btn_vis < 0.985)
-            let neck_height = MODE_BTN_SIZE * (1.0 - btn_vis).powf(1.15);
-            if neck_height > 0.5 {
-                let btn_r = MODE_BTN_SIZE * 0.5;
-                let half_neck = (neck_height * 0.5).min(btn_r - 0.5);
-                let tangent_offset = (btn_r.powi(2) - half_neck.powi(2)).max(0.0).sqrt();
-                let mut prev_cx = cap_x + cap_w - btn_r;
-                let center_y = cap_y + CAPSULE_H * 0.5;
-
-                for (cx, _, _) in &centers {
-                    let left = prev_cx + tangent_offset;
-                    let right = *cx - tangent_offset;
-                    if right > left {
-                        let _ = draw_liquid_bridge(
-                            ctx,
-                            left,
-                            right,
-                            center_y,
-                            neck_height,
-                            [1.0, 1.0, 1.0],
-                        );
-                        // Asegurar alfa 1.0 en la máscara de silueta
-                        let half_h = neck_height * 0.5;
-                        let width = right - left;
-                        let r = half_h.min(width * 0.5);
-                        if r > 0.0 {
-                            ctx.new_path();
-                            ctx.arc(right - r, center_y, r, -FRAC_PI_2, FRAC_PI_2);
-                            ctx.arc(left + r, center_y, r, FRAC_PI_2, 3.0 * FRAC_PI_2);
-                            ctx.close_path();
-                            ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0);
-                            let _ = ctx.fill();
-                        }
-                    }
-                    prev_cx = *cx;
-                }
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     fn draw_search_bar_contents(
         &self,
@@ -2493,6 +2542,7 @@ impl CanopyState {
         cap_x: f64,
         cap_y: f64,
         cap_w: f64,
+        expand_t: f64,
         fg_main: [f64; 3],
         fg_muted: [f64; 3],
         is_dark: bool,
@@ -2612,15 +2662,17 @@ impl CanopyState {
             let _ = ctx.stroke();
         }
 
-        // Si estamos en un modo específico, mostrar el botón de modo activo a la derecha del encabezado
+        // Si estamos en un modo específico, mostrar el botón de modo activo a la derecha del encabezado.
+        // Llega con la tarjeta: antes estaría encima de los iconos que se recogen.
+        let alpha = ((expand_t - 0.35) / 0.65).clamp(0.0, 1.0);
         if let Some(mode_idx) = self.mode.button_index() {
             let bx = cap_x + cap_w - 33.0;
             let by = center_y;
             ctx.new_sub_path();
             ctx.arc(bx, by, 17.0, 0.0, TAU);
-            ctx.set_source_rgba(0.25, 0.54, 0.98, if is_dark { 0.38 } else { 0.24 });
+            ctx.set_source_rgba(0.25, 0.54, 0.98, if is_dark { 0.38 } else { 0.24 } * alpha);
             let _ = ctx.fill();
-            draw_mode_button_icon(ctx, mode_idx, bx, by, fg_main, 0.95);
+            draw_mode_button_icon(ctx, mode_idx, bx, by, fg_main, 0.95 * alpha);
         }
     }
 
@@ -3222,6 +3274,84 @@ fn draw_mode_button_icon(ctx: &Context, index: usize, cx: f64, cy: f64, col: [f6
         }
     }
     ctx.restore().ok();
+}
+
+/// Icono de un botón que aparece enfocándose: `t` de `0` (invisible y borroso) a `1` (nítido).
+fn draw_focusing_icon(ctx: &Context, index: usize, (cx, cy): (f64, f64), col: [f64; 3], t: f64, scale: f64) {
+    let sigma = ICON_BLUR * (1.0 - t).powf(1.5) * scale;
+    let alpha = t * t * (3.0 - 2.0 * t);
+    if sigma < 0.4 {
+        draw_mode_button_icon(ctx, index, cx, cy, col, alpha);
+        return;
+    }
+    let half = ((12.0 + ICON_BLUR * 3.0) * scale).ceil();
+    let side = half as i32 * 2;
+    let Ok(mut surface) = ImageSurface::create(Format::A8, side, side) else {
+        return;
+    };
+    if let Ok(icon) = Context::new(&surface) {
+        icon.translate(half, half);
+        icon.scale(scale, scale);
+        draw_mode_button_icon(&icon, index, 0.0, 0.0, [0.0; 3], 1.0);
+    }
+    surface.flush();
+    let stride = surface.stride() as usize;
+    if let Ok(mut data) = surface.data() {
+        blur_alpha(&mut data, side as usize, side as usize, stride, sigma);
+    }
+    ctx.save().ok();
+    ctx.translate(cx, cy);
+    ctx.scale(1.0 / scale, 1.0 / scale);
+    ctx.set_source_rgba(col[0], col[1], col[2], alpha);
+    let _ = ctx.mask_surface(&surface, -half, -half);
+    ctx.restore().ok();
+}
+
+/// Desenfoque gaussiano de un canal, aproximado con tres medias móviles por eje.
+fn blur_alpha(data: &mut [u8], w: usize, h: usize, stride: usize, sigma: f64) {
+    let radius = ((((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) * 0.5).round() as usize).max(1);
+    let mut line = vec![0u32; w.max(h)];
+    let mut pass = |data: &mut [u8], start: usize, step: usize, len: usize| {
+        for (i, v) in line[..len].iter_mut().enumerate() {
+            *v = data[start + i * step] as u32;
+        }
+        let window = 2 * radius as u32 + 1;
+        let mut sum: u32 = line[..len.min(radius)].iter().sum();
+        for i in 0..len {
+            sum += if i + radius < len { line[i + radius] } else { 0 };
+            data[start + i * step] = ((sum + window / 2) / window) as u8;
+            sum -= if i >= radius { line[i - radius] } else { 0 };
+        }
+    };
+    for _ in 0..3 {
+        for y in 0..h {
+            pass(data, y * stride, 1, w);
+        }
+        for x in 0..w {
+            pass(data, x, stride, h);
+        }
+    }
+}
+
+fn shape_center(shape: &CanopyShape) -> [f32; 2] {
+    let [x, y, w, h] = shape.card;
+    [x + w * 0.5, y + h * 0.5]
+}
+
+/// La misma forma, `k` veces mayor alrededor del centro de la barra o la tarjeta.
+fn grown(shape: CanopyShape, k: f32) -> CanopyShape {
+    if k == 1.0 {
+        return shape;
+    }
+    let [cx, cy] = shape_center(&shape);
+    let [x, y, w, h] = shape.card;
+    CanopyShape {
+        card: [cx + (x - cx) * k, cy + (y - cy) * k, w * k, h * k],
+        radius: shape.radius * k,
+        lens_radius: shape.lens_radius * k,
+        buttons: shape.buttons.map(|b| b.map(|[x, y, r]| [cx + (x - cx) * k, cy + (y - cy) * k, r * k])),
+        ..shape
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4784,7 +4914,7 @@ mod tests {
         assert!(canopy.is_open());
         assert_eq!(canopy.mode, CanopyMode::Search);
         assert!(canopy.query.is_empty());
-        assert_eq!(canopy.hover_transition.value_at(Instant::now()), 0.0);
+        assert!(!canopy.bubbles.is_split());
 
         // Simular hover sobre la cápsula y seleccionar un modo
         let canvas = canopy.canvas_logical_rect(output_geo);
@@ -4792,7 +4922,7 @@ mod tests {
             output_geo,
             Point::from((canvas.loc.x as f64 + 320.0, canvas.loc.y as f64 + 50.0)),
         );
-        assert_eq!(canopy.hover_transition.target(), 1.0);
+        assert!(canopy.bubbles.is_split());
         canopy.set_mode(CanopyMode::Applications, Instant::now());
         canopy.query.push_str("term");
         assert!(canopy.is_expanded());
@@ -4805,8 +4935,7 @@ mod tests {
         assert!(!canopy.is_expanded());
         assert_eq!(canopy.mode, CanopyMode::Search);
         assert!(canopy.query.is_empty());
-        assert_eq!(canopy.hover_transition.value_at(Instant::now()), 0.0);
-        assert_eq!(canopy.hover_transition.target(), 0.0);
+        assert_eq!(canopy.pose_at(Instant::now()).bubbles, BubblePose::rest(false));
         assert_eq!(canopy.hovered_button, None);
     }
 
@@ -4815,6 +4944,7 @@ mod tests {
         let mut canopy = CanopyState::new();
         let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
         canopy.open();
+        canopy.stretch = Spring::settled(0.0);
         let (_, mask_opt, (mw, mh), _) = canopy
             .prepare_frame(output_geo, 1.0, true, false)
             .expect("frame prepared");
@@ -4841,6 +4971,7 @@ mod tests {
         let mut canopy = CanopyState::new();
         let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
         canopy.open();
+        canopy.stretch = Spring::settled(0.0);
         let (rect, mask, ..) = canopy.prepare_frame(output_geo, 1.0, true, true).unwrap();
         assert!(mask.is_none());
         let Some(Glass::Canopy(glass)) = canopy.glass(rect.loc, 1.0, 1.0, true) else {
@@ -4863,17 +4994,21 @@ mod tests {
         assert!(canopy.glass(rect.loc, 1.0, 1.0, true).is_none());
     }
 
+    fn compact(split: bool) -> Pose {
+        Pose { bubbles: BubblePose::rest(split), expand: 0.0, height: CAPSULE_H, stretch: 0.0 }
+    }
+
     #[test]
-    fn glass_bridges_hold_the_buttons_and_then_break() {
+    fn glass_only_fuses_the_buttons_while_they_gather() {
         let canopy = CanopyState::new();
-        let at = |hover| canopy.glass_shape_at(hover, 0.0, CAPSULE_H);
-        assert!(at(0.0).buttons.is_none());
-        let (start, middle, end) = (at(0.01), at(0.5), at(1.0));
-        assert!(start.bridge > 23.0 && start.blend < 1.0, "{start:?}");
-        assert!(middle.bridge > 0.0 && middle.blend > 4.0, "{middle:?}");
-        assert!(end.bridge < 0.0 && end.blend == 0.0, "{end:?}");
+        assert!(canopy.glass_shape_at(&compact(false)).buttons.is_none());
+        let split = canopy.glass_shape_at(&compact(true));
+        assert_eq!((split.blend, split.buttons.map(|b| b[0][2])), (0.0, Some(24.0)));
+        let mut gathering = compact(true);
+        gathering.bubbles.fuse = 1.0;
+        assert!(canopy.glass_shape_at(&gathering).blend > 2.0);
         // Desplegada: tarjeta squircle, sin botones.
-        let card = canopy.glass_shape_at(0.0, 1.0, 300.0);
+        let card = canopy.glass_shape_at(&Pose { expand: 1.0, height: 300.0, ..compact(false) });
         assert_eq!((card.exponent, card.radius), (4.2, CARD_RADIUS as f32));
         assert!(card.buttons.is_none());
     }
@@ -4881,9 +5016,9 @@ mod tests {
     #[test]
     fn canopy_splits_on_hover_without_growing_total_width() {
         let canopy = CanopyState::new();
-        let (x0, _, w0, _, _) = canopy.capsule_rect_at(0.0, 0.0, CAPSULE_H);
-        let (x1, _, w1, _, _) = canopy.capsule_rect_at(1.0, 0.0, CAPSULE_H);
-        let centers_hovered = canopy.mode_button_centers_at(1.0, 0.0);
+        let (x0, _, w0, _, _) = canopy.capsule_rect_at(&compact(false));
+        let (x1, _, w1, _, _) = canopy.capsule_rect_at(&compact(true));
+        let centers_hovered = canopy.mode_button_centers_at(&compact(true));
         let last_btn_right = centers_hovered[3].0 + centers_hovered[3].2;
 
         assert_eq!(x0, GUTTER);
@@ -4892,6 +5027,47 @@ mod tests {
         assert_eq!(w1, CAPSULE_W);
         // El borde derecho total al dividirse en cápsula + 4 botones sigue siendo exactamente GUTTER + CONTENT_W
         assert!((last_btn_right - (GUTTER + CONTENT_W)).abs() < 1e-6);
+        // Recogidas, las burbujas quedan escondidas dentro de la barra entera.
+        for (cx, _, r) in canopy.mode_button_centers_at(&compact(false)) {
+            assert!(cx + r < GUTTER + CONTENT_W - CAPSULE_H && r > 0.0);
+        }
+    }
+
+    #[test]
+    fn closing_keeps_the_last_frame_and_fades_it_out() {
+        let mut canopy = CanopyState::new();
+        let output_geo = Rectangle::new((0, 0).into(), (1920, 1080).into());
+        canopy.open_on_output(Some("DP-1".to_string()));
+        canopy.open_transition = SmoothTransition::settled(1.0);
+        canopy.stretch = Spring::settled(0.0);
+        canopy.prepare_frame(output_geo, 1.0, true, true).unwrap();
+        canopy.close();
+        assert!(!canopy.is_open() && canopy.is_visible());
+        assert!(canopy.should_render_on_output("DP-1") && !canopy.should_render_on_output("HDMI-A-1"));
+        canopy.closing.as_mut().unwrap().started_at -= CLOSE_DURATION / 2;
+        let alpha = canopy.prepare_frame(output_geo, 1.0, true, true).unwrap().3;
+        assert!((0.2..0.55).contains(&alpha), "{alpha}");
+        // Un último fotograma invisible, y nada más.
+        canopy.closing.as_mut().unwrap().started_at -= CLOSE_DURATION;
+        assert_eq!(canopy.prepare_frame(output_geo, 1.0, true, true).unwrap().3, 0.0);
+        canopy.closing.as_mut().unwrap().started_at -= CLOSE_TAIL;
+        assert!(!canopy.is_visible());
+        assert!(canopy.prepare_frame(output_geo, 1.0, true, true).is_none());
+    }
+
+    #[test]
+    fn icon_blur_spreads_the_ink_without_losing_it() {
+        let (w, h, stride) = (41, 41, 44);
+        let mut data = vec![0u8; stride * h];
+        for y in 16..25 {
+            data[y * stride + 16..y * stride + 25].fill(255);
+        }
+        let ink = |d: &[u8]| d.iter().map(|v| *v as f64).sum::<f64>();
+        let before = ink(&data);
+        blur_alpha(&mut data, w, h, stride, 3.0);
+        assert!((ink(&data) / before - 1.0).abs() < 0.03);
+        assert!(data[20 * stride + 20] < 240 && data[20 * stride + 11] > 5);
+        assert_eq!(data[20 * stride + 17], data[20 * stride + 23]);
     }
 
     #[test]
@@ -4901,7 +5077,7 @@ mod tests {
         assert!(canopy.should_render_on_output("DP-1"));
         assert!(!canopy.should_render_on_output("HDMI-A-1"));
         canopy.close();
-        assert!(!canopy.should_render_on_output("DP-1"));
+        assert!(!canopy.should_render_on_output("HDMI-A-1"));
     }
 
     #[test]

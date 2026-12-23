@@ -275,6 +275,7 @@ pub(super) fn draw_editor_panel(
                     origin: rect.loc,
                     scale: scale as f32,
                     dark,
+                    look: crate::cc_glass::CanopyLook::Dock,
                     opacity: opacity as f32,
                     alpha: 1.0,
                 },

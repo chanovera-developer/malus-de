@@ -3842,7 +3842,7 @@ pub fn run_drm() -> Result<()> {
             || state.hot_corner_hover.is_some()
             || state.dnd_drop_hold.is_some()
             || state.ssd.grab_active
-            || state.canopy.is_open()
+            || state.canopy.is_visible()
             || state.screenshot_ui.is_open()
             || state.active_screen_recording.is_some()
             || state.pending_displays_reload

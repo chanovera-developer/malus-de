@@ -499,9 +499,7 @@ pub struct CanopyShape {
     pub lens_radius: f32,
     /// Centro y radio de cada botón de modo, si asoman.
     pub buttons: Option<[[f32; 3]; 4]>,
-    /// Medio alto de los puentes que unen los botones con la barra (negativo: ya rotos).
-    pub bridge: f32,
-    /// Alcance de la fusión entre las piezas.
+    /// Alcance de la fusión de los botones con la barra y entre sí, en radios (`0`: corte limpio).
     pub blend: f32,
 }
 
@@ -514,10 +512,18 @@ impl CanopyShape {
             exponent: 4.2,
             lens_radius: radius,
             buttons: None,
-            bridge: 0.0,
             blend: 0.0,
         }
     }
+}
+
+/// Aspecto del cristal de Canopy y de las piezas que comparten su shader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanopyLook {
+    /// Canopy: material, lente y filo de los menús.
+    Menu,
+    /// Captura y «Editar controles»: lente nítida del Dock, más papel y trazo oscuro.
+    Dock,
 }
 
 /// Cristal de Canopy, en una salida.
@@ -528,6 +534,7 @@ pub struct CanopyGlass {
     pub origin: Point<i32, Physical>,
     pub scale: f32,
     pub dark: bool,
+    pub look: CanopyLook,
     /// Factor de opacidad de Liquid Glass (`1` = macOS; menos, más transparente).
     pub opacity: f32,
     pub alpha: f32,
@@ -1218,10 +1225,11 @@ void main() {
 "#
 );
 
-/// Canopy: la barra (o la tarjeta de resultados), sus cuatro botones y los puentes que los unen mientras
-/// se separan, como un solo cristal. El material es el de los menús, con algo más de papel porque lleva
-/// mucho texto; la lente del borde es la del Dock (`REFRACT_FRAG_SRC`), que deja ver el fondo doblado y
-/// casi nítido. `u_sharp` es la pantalla capturada entera.
+/// Canopy: la barra (o la tarjeta de resultados) y sus cuatro botones como un solo cristal, el de los
+/// menús: en las grabaciones de Spotlight, su material y su lente aciertan el color con menos de un 1 %
+/// de error. La captura y «Editar controles» (`u_menu` a 0) llevan la lente del Dock
+/// (`REFRACT_FRAG_SRC`), que deja ver el fondo doblado y casi nítido, y algo más de papel. `u_sharp` es
+/// la pantalla capturada entera.
 const CANOPY_FRAG_SRC: &str = concat!(
     r#"#version 300 es
 precision highp float;
@@ -1242,10 +1250,11 @@ uniform float u_alpha;
 // Centro y medio tamaño de la barra; radio y exponente de sus esquinas, y radio con que dobla la lente.
 uniform vec4 u_card;
 uniform vec3 u_corner;
-// Centro y radio de cada botón; medio alto de los puentes, y alcance de la fusión (0: sin botones).
+// Centro y radio de cada botón, y alcance de su fusión, en radios.
 uniform vec3 u_button[4];
-uniform vec2 u_bridge;
+uniform float u_blend;
 uniform float u_buttons;
+uniform float u_menu;
 
 // Ancho de la lente del borde (px lógicos) y papel que se añade al material de los menús.
 const float LENS_PT = 12.5;
@@ -1272,18 +1281,13 @@ float shape(vec2 px, float r, float e) {
     if (u_buttons < 0.5) {
         return d;
     }
-    float from0 = u_card.x + u_card.z - u_button[0].z;
-    float from = from0;
+    float all = d;
     for (int i = 0; i < 4; i++) {
         vec3 b = u_button[i];
-        // Dentro de la barra no se funde: la abombaría.
-        float k = u_bridge.y * clamp((b.x - from0) / b.z, 0.0, 1.0);
-        d = join(d, length(px - b.xy) - b.z, k);
-        vec2 s = abs(px - vec2(0.5 * (from + b.x), b.y)) - vec2(0.5 * abs(b.x - from), u_bridge.x);
-        d = join(d, max(s.x, s.y), k);
-        from = b.x;
+        all = join(all, length(px - b.xy) - b.z, u_blend * b.z);
     }
-    return d;
+    // La fusión no abomba la barra: no sale de su franja.
+    return min(d, max(all, abs(px.y - u_card.y) - u_card.w));
 }
 
 // Fondo casi nítido, para la lente.
@@ -1318,8 +1322,9 @@ void main() {
     float shade = 0.0;
     if (cover < 1.0) {
         float sd = shape(v_px - vec2(0.0, 14.0 * u_scale), u_corner.x, u_corner.y) / u_scale;
-        // Trazo oscuro de medio punto, marcado a los lados y tenue arriba y abajo. Los menús no lo llevan.
-        float line = band(-d_pt, half_px, 0.0, 0.5) * mix(0.22, 0.62, n.x * n.x);
+        // Trazo oscuro de medio punto, marcado a los lados y tenue arriba y abajo. Ni los menús ni Canopy
+        // lo llevan.
+        float line = band(-d_pt, half_px, 0.0, 0.5) * mix(0.22, 0.62, n.x * n.x) * (1.0 - u_menu);
         shade = 1.0 - (1.0 - menu_shade(sd, 1.0)) * (1.0 - line);
     }
     if (cover <= 0.0) {
@@ -1330,6 +1335,16 @@ void main() {
         return;
     }
     vec3 near, c;
+    if (u_menu > 0.5) {
+        vec2 px = v_px;
+        if (rim) {
+            px -= normal(v_px, u_corner.z, 2.0) * 26.2 * exp(-max(d_pt, 0.0) / 4.5) * u_scale;
+        }
+        menu_frosted(px, near, c);
+        vec3 col = menu_color(near, c) + vec3(menu_rim(n, d_pt, half_px));
+        frag_color = vec4(clamp(col, 0.0, 1.0) * cover, cover + shade * (1.0 - cover)) * u_alpha;
+        return;
+    }
     menu_frosted(v_px, near, c);
     float bend = clamp(1.0 - max(d_pt, 0.0) / LENS_PT, 0.0, 1.0);
     if (bend > 0.0) {
@@ -2138,6 +2153,7 @@ impl ControlCenterGlass {
             let [cx, cy] = at(s.card[0] + half[0], s.card[1] + half[1]);
             p.f4(gl, c"u_card", [cx, cy, half[0] * scale, half[1] * scale]);
             gl.Uniform3f(p.loc(gl, c"u_corner"), s.radius * scale, s.exponent, s.lens_radius * scale);
+            p.f1(gl, c"u_menu", if glass.look == CanopyLook::Menu { 1.0 } else { 0.0 });
             p.f1(gl, c"u_buttons", if s.buttons.is_some() { 1.0 } else { 0.0 });
             if let Some(buttons) = s.buttons {
                 let px = buttons.map(|[x, y, r]| {
@@ -2145,7 +2161,7 @@ impl ControlCenterGlass {
                     [x, y, r * scale]
                 });
                 gl.Uniform3fv(p.loc(gl, c"u_button"), px.len() as i32, px.as_ptr().cast());
-                p.f2(gl, c"u_bridge", [s.bridge * scale, s.blend * scale]);
+                p.f1(gl, c"u_blend", s.blend);
             }
             gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
 
@@ -2541,12 +2557,12 @@ mod tests {
                 exponent: 2.0,
                 lens_radius: 27.0,
                 buttons: Some([486.0, 542.0, 598.0, 654.0].map(|x| [x, 55.0, 24.0])),
-                bridge: -5.0,
                 blend: 0.0,
             },
             origin: Point::from((1000, 300)),
             scale: 2.0,
             dark: false,
+            look: CanopyLook::Menu,
             opacity: 1.0,
             alpha: 1.0,
         };

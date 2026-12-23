@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use tracing::info;
 
-use crate::cc_glass::{CanopyGlass, CanopyShape, Glass, MenuGlass};
+use crate::cc_glass::{CanopyGlass, CanopyLook, CanopyShape, Glass, MenuGlass};
 
 pub const SQUIRCLE_EXPONENT: f64 = 4.2;
 pub const TOOLBAR_WIDTH: f64 = 544.0;
@@ -743,6 +743,7 @@ impl ScreenshotUiState {
                 origin: Point::default(),
                 scale: scale as f32,
                 dark: is_dark,
+                look: CanopyLook::Dock,
                 opacity,
                 alpha: 1.0,
             })
