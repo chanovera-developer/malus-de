@@ -1,9 +1,13 @@
 # ADR 0001: Migración de la Shell de GTK4 a Stack Nativo en Rust (SCTK + WGPU + Taffy + Cosmic-Text)
 
 * **Fecha:** 2026-11-04  
-* **Estado:** Aceptado  
+* **Estado:** Descartado el 2026-12-23  
 * **Decisores:** Equipo Malus DE  
 * **Ámbito:** `malus-de-top-bar`, `malus-de-canopy`, `malus-de-notifications`, `malus-de-dock`
+
+> **Por qué se descartó.** Solo se llegó al prototipo de la barra superior (`malus-wgpu-topbar`), que nunca sustituyó a la real ni se arrancaba en la sesión. El shell siguió en GTK4: el [ADR 0022](0022-framework-ui-malus.md) reúne sus componentes en `crates/ui` y el [ADR 0026](0026-arquitectura-ligera-shell-unificado.md) lo unificó en un proceso para ahorrar memoria. Mantener además un segundo motor gráfico obligaba a compilar 69 paquetes que nadie usaba.
+>
+> Se eliminó `crates/render` entero; el último commit que lo contiene es `5bb9a7a7`. Lo que sigue es la decisión original, sin cambios.
 
 ---
 

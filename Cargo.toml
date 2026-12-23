@@ -19,7 +19,6 @@ members = [
     "crates/wallpaper",
     "crates/ctl",
     "crates/settings",
-    "crates/render",
     "crates/branches",
     "crates/portal",
     "crates/passwords",
@@ -43,14 +42,7 @@ malus-de-common = { path = "crates/common" }
 malus-de-dialogs = { path = "crates/dialogs" }
 malus-de-ui = { path = "crates/ui" }
 
-# Renderizado GPU Nativo & Shell
-wgpu = "24"
-bytemuck = { version = "1.25", features = ["derive"] }
-taffy = "0.15"
-glyphon = "0.8.0"
-cosmic-text = "0.12"
-smithay-client-toolkit = "0.19"
-raw-window-handle = "0.6"
+# Bucle de eventos Wayland
 calloop = "0.13"
 calloop-wayland-source = "0.3"
 

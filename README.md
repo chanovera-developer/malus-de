@@ -131,7 +131,7 @@ El proyecto sigue un monorepo Rust con varios crates especializados:
 - `crates/canopy`: lanzador universal.
 - `crates/wallpaper`: escritorio, iconos y fondo.
 - `crates/clipboard`, `screenshot`, `settings`, `branches`, `session-lock`, `notifications`, `link`, `ctl`.
-- `crates/common` y `crates/render`: librerías compartidas y motor gráfico.
+- `crates/common` y `crates/ui`: librerías compartidas y componentes de interfaz.
 
 ## Requisitos
 

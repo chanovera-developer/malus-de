@@ -4,6 +4,21 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Se elimina `crates/render` y su barra de prueba
+
+El prototipo de barra superior en `wgpu` (`malus-wgpu-topbar`) y la biblioteca `malus-de-render` no los usaba ningún otro programa. El [ADR 0001](decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md) pasa a «Descartado»: el shell sigue en GTK4.
+
+### Cambios Clave
+- **Código:** fuera `crates/render` (unas 7.800 líneas) y las siete dependencias que solo usaba él, entre ellas `wgpu`, `taffy` y `cosmic-text`.
+- **Compilación:** 69 paquetes menos de 384. No cambia la memoria ni la fluidez, porque nunca se ejecutaba.
+- **Documentos:** README, los dos PRD y el ADR 0005. Las entradas antiguas de este diario se dejan como están, así que sus enlaces a `crates/render` ya no abren.
+
+### Verificación
+- Compilan los 25 paquetes propios, igual que con el instalador (`cargo build --release --workspace`), y `Cargo.lock` solo pierde paquetes: ninguna versión cambia.
+- `malus-de-compositor` 230/230, `malus-de-common` 159/159 y `malus-de-clipboard` 12/12, los que comparten dependencias con lo eliminado.
+
+---
+
 ## [2026-12-23] — El cristal de las ventanas se guarda ya dibujado
 
 Fase 4 del [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md). Cada fotograma volvía a desenfocar lo que hay detrás del Dock y de las ventanas translúcidas, aunque no hubiera cambiado. Ahora se guarda el resultado y se copia hasta que cambie algo.

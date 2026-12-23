@@ -2,7 +2,7 @@
 
 **Versión:** 2.0.0  
 **Estado:** Activo / Producción Temprana (Sesión DRM/KMS Nativa)  
-**Stack Principal:** Rust (Edición 2021), Smithay 0.7, Wayland Protocols, GTK4 / Libadwaita + Layer Shell, Motor Nativo GPU (`wgpu` + `taffy` + `cosmic-text` + `glyphon` + SCTK), OpenGL ES / GLSL Shaders, PipeWire/WirePlumber, NetworkManager, BlueZ, XWayland  
+**Stack Principal:** Rust (Edición 2021), Smithay 0.7, Wayland Protocols, GTK4 / Libadwaita + Layer Shell, OpenGL ES / GLSL Shaders, PipeWire/WirePlumber, NetworkManager, BlueZ, XWayland  
 
 ---
 
@@ -34,11 +34,10 @@ graph TD
 
     subgraph SharedCore ["Bibliotecas Compartidas del Workspace"]
         Common["malus-de-common\n(config, ipc, theme, wayland, logging)"]
-        Render["malus-de-render\n(Motor Nativo GPU: wgpu, taffy,\ncosmic-text, glyphon, SCTK)"]
         Dialogs["malus-de-dialogs\n(Diálogos modales del sistema)"]
     end
 
-    subgraph ShellComponents ["Componentes Shell (GTK4 Layer-Shell + Transición a WGPU)"]
+    subgraph ShellComponents ["Componentes Shell (GTK4 Layer-Shell)"]
         TopBar["Top Bar (malus-de-top-bar)\n- Menú Apple & Menú Global\n- Centro de Control & Reloj"]
         Dock["Floating Dock (malus-de-dock)\n- Magnificación, Stacks y Miniaturas"]
         Canopy["Canopy (malus-de-canopy)\n- Lanzador, Calculadora & Archivos"]
@@ -300,8 +299,7 @@ graph TD
 * **Objetivo:** Reemplazar por completo la dependencia de `gnome-control-center` mediante una aplicación nativa en Rust (**GTK4 / Libadwaita**) con estética macOS *System Settings* (barra lateral acrílica + panel de detalles).
 * **Capacidades:** Configuración en vivo de pantallas Dual 4K y *TrueSize Link*, red/Wi-Fi, Bluetooth, apariencia (tema claro/oscuro, acento y material acrílico), configuración de Dock, distribución de teclado XKB y administración del entorno sin contaminar las preferencias de GNOME.
 
-### 3.9. Motor Nativo GPU y Diálogos Compartidos (`crates/render`, `crates/dialogs`)
-* **`malus-de-render` (ADR 0001):** Biblioteca de infraestructura gráfica nativa en Rust basada en `wgpu` 24, `taffy` 0.15 (Flexbox/Grid), `cosmic-text` + `glyphon` (tipografía subpíxel) y `smithay-client-toolkit` (Layer-Shell y popups). Provee los cimientos para la migración progresiva de los clientes Shell fuera de GTK4 hacia renderizado GPU directo con squircles $G^2$ exactos (`squircle.rs`, `popover.rs`, `top_bar.rs`, `dbus_menu.rs`, `status_notifier.rs`).
+### 3.9. Diálogos Compartidos (`crates/dialogs`)
 * **`malus-de-dialogs`:** Ventanas modales compartidas del sistema para confirmaciones críticas y diálogos de sesión.
 
 ### 3.10. Aislamiento Bidireccional, Sesión y Wrappers (`scripts/`, `crates/common`)
@@ -407,7 +405,7 @@ Revisión de capacidades estándar de escritorio esperadas en el uso diario (esp
 | **M10** | Captura y Grabación de Pantalla | ✅ Hecho | Barra interactiva arrastrable (`Super + Shift + 5`), captura completa, de área y de ventana individual aislada en PNG RGBA transparente (`Espacio`), grabación MP4 H.264/Lossless con temporizador y extractor OCR (`Super + Shift + T`). |
 | **M11** | Explorador de Archivos (Branches) | 🟡 En Progreso | Gestor nativo `malus-de-branches`: Fases 1 a 4 completadas (MVP, Split View dual pane con DnD, canvas libre SQLite, Columnas Miller, Quick Look modal, Galería, etiquetas cromáticas y papelera). Fase 5 (escritorio) planificada. |
 | **M12** | Ajustes del Sistema Nativo | ✅ Hecho | Aplicación `malus-de-settings` sustituyendo la dependencia externa de `gnome-control-center`. |
-| **M13** | Motor Nativo GPU (`malus-de-render`) | 🟡 En Progreso | Infraestructura `wgpu` + `taffy` + `cosmic-text` + `glyphon` + SCTK implementada y probada (`tests/`), lista para migración progresiva de los clientes GTK4. |
+| **M13** | Motor Nativo GPU (`malus-de-render`) | ❌ Descartado | Prototipo en `wgpu` retirado el 2026-12-23; el shell sigue en GTK4 ([ADR 0001](docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md)). |
 | **M14** | Optimización DRM KMS & Electron | ✅ Hecho | Idle sleeping (0% GPU en reposo), despacho `Duration::ZERO` para animaciones web a 60/120 Hz, caché estática de fondo para blur y wrapper Electron sin *layout thrashing*. |
 | **M15** | Indexación Reactiva Canopy | ✅ Hecho | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano (`malus-canopy-inotify`) sobre directorios `.desktop` (`/usr/share/applications`, `~/.local/share/applications`, Flatpak y ancestros aún inexistentes) y carpetas de usuario con *debounce* de 120 ms y caché en memoria sin I/O síncrono al abrir Canopy. |
 | **M16** | Teclas Multimedia (`XF86*`) & OSD | 📋 Planificado | Hotkeys de volumen, micrófono, MPRIS, brillo de pantalla, luz de teclado (`KbdBrightness`) y OSD flotante estilo macOS. |

@@ -2,7 +2,7 @@
 
 **Estado:** Actualizado a Arquitectura Actual (`master`)  
 **Fecha:** Noviembre 2026  
-**Stack Principal:** Rust (Workspace de 16 crates), Smithay 0.7 (DRM/KMS, Winit, XWayland), Wayland Protocols, Shaders GLSL/WGPU, GTK4 / Libadwaita + Base `malus-de-render` (WGPU + Taffy + Cosmic-Text + Glyphon + SCTK)  
+**Stack Principal:** Rust (Workspace de 16 crates), Smithay 0.7 (DRM/KMS, Winit, XWayland), Wayland Protocols, Shaders GLSL, GTK4 / Libadwaita  
 
 ---
 
@@ -10,7 +10,7 @@
 
 > [!IMPORTANT]
 > **Filosofía y Manifiesto Arquitectónico:**  
-> Este proyecto **NO es una extensión ni adaptación de `gnome-shell`**, evitando la fragilidad de scripts en JavaScript, fugas de memoria y limitaciones de Mutter. Se trata de un **entorno de escritorio autónomo y ultraligero compilado en Rust nativo sobre Smithay 0.7**, que combina compatibilidad estratégica con demonios del sistema y aplicaciones GTK4/Libadwaita/XWayland con **aislamiento estricto respecto a la sesión GNOME** (`XDG_CONFIG_HOME` propio, backend `keyfile` y portales dedicados), mientras reemplaza progresivamente piezas externas por herramientas nativas en Rust (`malus-de-settings`, `malus-de-branches`, `malus-de-render`) inspiradas en la ergonomía y fluidez de macOS.
+> Este proyecto **NO es una extensión ni adaptación de `gnome-shell`**, evitando la fragilidad de scripts en JavaScript, fugas de memoria y limitaciones de Mutter. Se trata de un **entorno de escritorio autónomo y ultraligero compilado en Rust nativo sobre Smithay 0.7**, que combina compatibilidad estratégica con demonios del sistema y aplicaciones GTK4/Libadwaita/XWayland con **aislamiento estricto respecto a la sesión GNOME** (`XDG_CONFIG_HOME` propio, backend `keyfile` y portales dedicados), mientras reemplaza progresivamente piezas externas por herramientas nativas en Rust (`malus-de-settings`, `malus-de-branches`) inspiradas en la ergonomía y fluidez de macOS.
 
 Crear un entorno de escritorio moderno, minimalista, ultra seguro y eficiente en recursos para Linux, caracterizado por:
 1. **Identidad visual fluida y bordes redondeados globales:** 
@@ -101,8 +101,7 @@ graph TD
         GlobalMenuService["Servicio Global Menu D-Bus\n(com.canonical.dbusmenu / kappmenu)"]
     end
 
-    subgraph DesktopClients ["Componentes Shell, Apps Nativas y Base Render"]
-        RenderCore["Base GPU Compartida (malus-de-render)\nWGPU 24 + Taffy 0.15 + Cosmic-Text + Glyphon + SCTK"]
+    subgraph DesktopClients ["Componentes Shell y Apps Nativas"]
         Wallpaper["Fondo de Pantalla (malus-de-wallpaper)\n(wlr-layer-shell: Background)"]
         TopBar["Barra Superior (malus-de-top-bar)\n(Global Menu, Estado, Malus Link, Reloj)"]
         NotificationCenter["Centro de Notificaciones (malus-de-notifications)\n(Drawer Lateral, Notificaciones, EDS, UPower)"]
@@ -176,7 +175,6 @@ graph TD
     Nautilus -->|XDG Shell| Protocols
     OtherApps -->|XDG Shell / XWayland| Protocols
     OtherApps -->|D-Bus Notificaciones| NotificationCenter
-    RenderCore -.->|Base WGPU/Taffy ADR-0001| DesktopClients
     Protocols --> Shaders
     Shaders --> Compositor
     VideoEngine -.->|Reemplazará a Wallpaper| Protocols
@@ -1064,8 +1062,6 @@ malus-de/
 └── crates/                             # 16 Crates del Workspace de Rust
     ├── common/                         # [malus-de-common] Config TOML, IPC, temas, Wayland helpers y logging
     ├── dialogs/                        # [malus-de-dialogs] Biblioteca compartida de diálogos nativos
-    ├── render/                         # [malus-de-render] Base GPU WGPU 24 + Taffy + Cosmic-Text + Glyphon + SCTK
-    │   └── src/                        # renderer.rs, squircle.rs, layout.rs, text.rs, luminance.rs, top_bar.rs, popover.rs, dbus_menu.rs, status_notifier.rs, wayland.rs
     │
     ├── compositor/                     # [malus-de-compositor] Compositor Smithay 0.7 Wayland
     │   ├── src/
@@ -1116,7 +1112,6 @@ members = [
     "crates/wallpaper",
     "crates/ctl",
     "crates/settings",
-    "crates/render",
     "crates/branches",
 ]
 
@@ -1130,16 +1125,8 @@ license = "MIT OR Apache-2.0"
 # Dependencias internas del Workspace
 malus-de-common = { path = "crates/common" }
 malus-de-dialogs = { path = "crates/dialogs" }
-malus-de-render = { path = "crates/render" }
 
-# Renderizado GPU Nativo & Shell
-wgpu = "24"
-bytemuck = { version = "1.25", features = ["derive"] }
-taffy = "0.15"
-glyphon = "0.8.0"
-cosmic-text = "0.12"
-smithay-client-toolkit = "0.19"
-raw-window-handle = "0.6"
+# Bucle de eventos Wayland
 calloop = "0.13"
 calloop-wayland-source = "0.3"
 
@@ -1227,7 +1214,7 @@ flowchart LR
     Fase1["Fase 1 (Completada):\nEsqueleto Compositor (Smithay + Winit)\n+ Squircle, Screen Border-Radius\n+ Acrílico Dual-Kawase + Caché\n+ HiDPI Fraccionario Nativo"] --> Fase2["Fase 2 (Completada):\nHiDPI Fraccionario\n+ XDG Shell & XWayland\n+ D-Bus DisplayConfig & Color-Scheme\n+ Decoraciones Semáforo macOS"]
     Fase2 --> Fase3["Fase 3 (Completada):\nLayer Shell & Shell Completa\n+ Top Bar, Dock (Genie Effect), Canopy\n+ Notificaciones, Captura, Link, Clipboard\n+ Aislamiento GNOME & Wrappers IDE"]
     Fase3 --> Fase4["Fase 4 (Completada):\nmalus-de-settings Nativa + Dialogs\n+ Sesión Nativa DRM/KMS (Idle Sleeping)\n+ Pantalla de Bloqueo ext-session-lock-v1\n+ Branches (Fases 1–4)"]
-    Fase4 -.-> FaseFutura["Fase 5 / En Curso:\nMigración Shell WGPU/Taffy (ADR-0001)\n+ Branches Fase 5 Escritorio\n+ Motor Vídeo Dinámico"]
+    Fase4 -.-> FaseFutura["Fase 5 / En Curso:\nBranches Fase 5 Escritorio\n+ Motor Vídeo Dinámico"]
 ```
 
 | Fase | Estado | Tarea / Entregable Actual |
@@ -1236,7 +1223,7 @@ flowchart LR
 | **Fase 2** | Completada | `xdg-shell`, `XWayland`, protocolo de decoraciones `zxdg_decoration_manager_v1` (layout macOS configurable), servicio D-Bus `org.gnome.Mutter.DisplayConfig`, portal `color-scheme`, transición de tema (`theme_transition.rs`) y wrapper ligero `scripts/malus-ide-wrapper`. |
 | **Fase 3** | Completada | `wlr-layer-shell`, `malus-de-wallpaper`, `malus-de-top-bar`, `malus-de-dock` (Genie Effect GPU y miniaturas), `malus-de-canopy`, `malus-de-notifications`, `malus-de-screenshot`, `malus-de-clipboard`, `malus-de-link`, `malus-de-ctl` y aislamiento bidireccional GNOME (`XDG_CONFIG_HOME` + `GSETTINGS_BACKEND=keyfile`). |
 | **Fase 4** | Completada | Aplicación nativa `malus-de-settings` (en lugar de `gnome-control-center`), `malus-de-dialogs`, `malus-de-session-lock` (`ext-session-lock-v1` + PAM + Polkit), sesión standalone DRM/KMS (`scripts/install-session.sh`) con bucle `Duration::ZERO` + Idle Sleeping y gestor de archivos nativo `malus-de-branches` (Fases 1–4). |
-| **Fase 5 / Futura** | En curso / Planificada | Adopción progresiva de la base GPU compartida `malus-de-render` (`wgpu` + `taffy` + `cosmic-text` + `glyphon` + SCTK, según ADR-0001), Branches Fase 5 (escritorio espacial y registro por defecto) y motor dinámico de vídeo. |
+| **Fase 5 / Futura** | En curso / Planificada | Branches Fase 5 (escritorio espacial y registro por defecto) y motor dinámico de vídeo. |
 
 ---
 
@@ -1248,7 +1235,6 @@ flowchart LR
 - [x] **Aplicación Nativa de Configuración (`malus-de-settings`):** Sustitución de `gnome-control-center` por interfaz nativa en GTK4/Libadwaita sincronizada con el entorno aislado de Malus DE.
 - [x] **Sombras suaves procedurales adaptadas a la geometría squircle:** Implementadas en [`crates/compositor/src/shadow.rs`](crates/compositor/src/shadow.rs).
 - [x] **Servicio independiente de historial de portapapeles (`malus-de-clipboard`)** y diálogos compartidos (`malus-de-dialogs`).
-- [ ] **Migración Progresiva de Shell a `malus-de-render` (`WGPU 24` + `Taffy 0.15`):** Migrar `top-bar`, `dock`, `canopy` y `notifications` desde GTK4 a la base compartida GPU según [`docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md`](docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md).
 - [ ] **Widgets Interactivos en el Escritorio (Estilo macOS Sonoma / Sequoia):**
   - Colocación en cuadrícula sobre el fondo de pantalla (Calendario EDS, Tiempo, Baterías Bluetooth, Notas adhesivas, Reproductor MPRIS) con atenuación automática cuando hay ventanas en primer plano.
 - [ ] **Motor de Fondo Dinámico en Vídeo:** Reproductor acelerado por GPU con transiciones suaves según franja solar.

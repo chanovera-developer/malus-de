@@ -23,10 +23,10 @@ Parcialmente resuelto el `2026-11-11`: **Problema 4 (heurística de diagonal/PPI
 - **Problema:** Se inicia `XWayland::spawn` y `X11Wm::start_wm`, pero no se configura escala de XWayland ni `Xft.dpi`. Las apps X11 renderizan a `1x` y el compositor las estira por GPU (`Scale::Fractional`), viéndose borrosas en pantallas HiDPI o fraccionarias.
 - **Acciones sugeridas:** Evaluar soporte de escalado nativo en XWayland / propagación de `Xft.dpi` y escala X11 según la configuración de monitores.
 
-### 3. Clientes Wayland sin `wp_fractional_scale_v1` y estado de `malus-wgpu-topbar` *(Problema 2)*
-- **Dónde ocurre:** [`crates/compositor/src/backend/drm.rs`](../../crates/compositor/src/backend/drm.rs) (`Scale::Fractional`) y [`crates/render/src/wayland.rs`](../../crates/render/src/wayland.rs) / [`crates/render/src/text.rs`](../../crates/render/src/text.rs).
-- **Problema:** Los clientes que solo implementan `wl_output.scale` (entero) renderizan a escala entera y son reescalados por el compositor con pérdida de nitidez. Además, `crates/render` (`malus-wgpu-topbar`) solo escucha `CompositorHandler::scale_factor_changed` entero e ignora `_scale_factor` en `TextSystem::prepare`.
-- **Acciones sugeridas:** Implementar `wp_fractional_scale_v1` + `wp_viewporter` en `crates/render` (`malus-de-render`) y aplicar correctamente `scale_factor` al texto/viewport.
+### 3. Clientes Wayland sin `wp_fractional_scale_v1` *(Problema 2)*
+- **Dónde ocurre:** [`crates/compositor/src/backend/drm.rs`](../../crates/compositor/src/backend/drm.rs) (`Scale::Fractional`).
+- **Problema:** Los clientes que solo implementan `wl_output.scale` (entero) renderizan a escala entera y son reescalados por el compositor con pérdida de nitidez.
+- **Nota (2026-12-23):** el cliente propio que tenía este problema, `malus-wgpu-topbar`, se eliminó ([ADR 0001](0001-migracion-shell-gtk4-a-wgpu-taffy.md)). Queda el de las apps externas.
 
 ### 4. Imprecisiones de ±1 px por escalas fraccionarias arbitrarias y redondeo lógico *(Problema 3)*
 - **Dónde ocurre:** [`crates/common/src/config.rs`](../../crates/common/src/config.rs) (`DisplayOutputConfig::logical_size`, `set_output_scale`), [`crates/compositor/src/backend/drm.rs`](../../crates/compositor/src/backend/drm.rs) y [`crates/top-bar/src/ui/control_center.rs`](../../crates/top-bar/src/ui/control_center.rs).
