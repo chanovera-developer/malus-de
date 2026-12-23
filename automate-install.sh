@@ -16,6 +16,12 @@
 # ==============================================================================
 set -euo pipefail
 
+# Todo el script va dentro de { ... } para que bash lo lea completo antes de ejecutar nada.
+# Con `curl | bash` la entrada estándar es el propio script: sin las llaves, cualquier comando
+# que lea stdin (sudo, dnf...) se come un trozo y bash sigue a mitad de una línea. También evita
+# ejecutar a medias una descarga cortada. No añadir código después de la llave de cierre.
+{
+
 REPO_URL="https://github.com/chanovera-developer/malus-de.git"
 BRANCH="${MALUS_BRANCH:-main}"
 INSTALL_DIR="${MALUS_DIR:-}"
@@ -533,3 +539,6 @@ fi
 echo "Terminal incluida: Terminal de Malus (malus-de-terminal)"
 echo "Registro de sesión: ~/.local/share/malus-de/session.log"
 echo "============================================================"
+
+exit 0
+}

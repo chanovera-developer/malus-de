@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/a
 curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --tty-autostart
 
 # O con gestor visual ligero greetd + tuigreet
-curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --greetd
+curl -fsSL https://raw.githubusercontent.com/chanovera-developer/malus-de/main/automate-install.sh | bash -s -- --dm tuigreet
 ```
 
 > [!NOTE]
