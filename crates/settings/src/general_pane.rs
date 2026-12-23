@@ -489,7 +489,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
     ));
     pane.append(&surface::section_card(&g1, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Grupo 2: AirDrop y continuidad
+    // Grupo 2: Malus Link y continuidad
     let g3 = GtkBox::builder().orientation(Orientation::Vertical).build();
     g3.append(&build_hub_nav_row(
         badge::blue(
@@ -499,7 +499,7 @@ fn build_general_hub_pane(navigate: &Rc<dyn Fn(&str)>) -> ScrolledWindow {
             WIFI_BADGE_SQUIRCLE_RADIUS,
         ),
         t("settings_general.subpanel_airdrop"),
-        true,
+        false,
         "general-airdrop",
         navigate,
     ));
