@@ -24,6 +24,8 @@ use tracing::info;
 
 static STACK_ANIM_ID: AtomicU64 = AtomicU64::new(1);
 const STACK_ANIM_MS: u64 = 210;
+/// Espera tras cerrar la burbuja antes de soltar su contenido, por si se reabre enseguida.
+const STACK_RELEASE_DELAY_MS: u64 = 1000;
 
 thread_local! {
     static ACTIVE_OPEN_FOLDER: RefCell<Option<(u64, Rc<dyn Fn()>)>> = const { RefCell::new(None) };
@@ -1876,6 +1878,35 @@ fn scroll_widget_into_view(
         let max_val = (vadj.upper() - page).max(vadj.lower());
         vadj.set_value((bottom - page + inset_b + 6.0).min(max_val));
     }
+}
+
+/// Suelta el contenido y la superficie de la burbuja un momento después de cerrarla y devuelve la
+/// memoria al sistema. Cada apertura reconstruye el contenido, así que conservarlo no ahorra nada;
+/// las miniaturas sí se conservan, porque volver a decodificarlas se notaría al reabrir.
+fn release_stack_content_later(
+    popover: &Popover,
+    bubble_box: &GtkBox,
+    key_slot: &Rc<RefCell<Option<crate::StackKeyHandler>>>,
+    close_gen: &Rc<Cell<u64>>,
+) {
+    let (popover, bubble_box) = (popover.downgrade(), bubble_box.downgrade());
+    let (key_slot, close_gen) = (key_slot.clone(), close_gen.clone());
+    let closed_gen = close_gen.get();
+    glib::timeout_add_local_once(Duration::from_millis(STACK_RELEASE_DELAY_MS), move || {
+        // Abrir o cerrar de nuevo cambia la generación: ese cierre tendrá su propia espera.
+        if close_gen.get() != closed_gen {
+            return;
+        }
+        let (Some(popover), Some(bubble_box)) = (popover.upgrade(), bubble_box.upgrade()) else {
+            return;
+        };
+        *key_slot.borrow_mut() = None;
+        while let Some(child) = bubble_box.first_child() {
+            bubble_box.remove(&child);
+        }
+        gtk4::prelude::WidgetExt::unrealize(&popover);
+        malus_de_common::memory::release_free_heap();
+    });
 }
 
 /// Lienzo interactivo Cairo para la vista de **Abanico (Fan)** sin marco estilo macOS Tahoe:
@@ -4132,7 +4163,7 @@ pub(crate) fn create_folder_dock_item(
         let closing_show = is_closing.clone();
         let close_reg = close_stack_animated.clone();
         let frameless_show = is_frameless_fan.clone();
-        let key_slot_show = active_stack_key_slot;
+        let key_slot_show = active_stack_key_slot.clone();
         stack_popover.connect_show(move |_| {
             gen_show.set(gen_show.get().wrapping_add(1));
             closing_show.set(false);
@@ -4162,12 +4193,15 @@ pub(crate) fn create_folder_dock_item(
         let btn_close = btn.clone();
         let gen_close = close_gen.clone();
         let closing_reset = is_closing.clone();
-        stack_popover.connect_closed(move |_| {
+        let bubble_close = bubble_box.clone();
+        let key_slot_close = active_stack_key_slot.clone();
+        stack_popover.connect_closed(move |pop| {
             // info!("🫧 [dock-stack] burbuja cerrada (closed)");
             gen_close.set(gen_close.get().wrapping_add(1));
             closing_reset.set(false);
             btn_close.remove_css_class("dock-menu-open");
             set_open_close(false);
+            release_stack_content_later(pop, &bubble_close, &key_slot_close, &gen_close);
             let was_active = ACTIVE_OPEN_FOLDER.with(|cell| {
                 let is_mine = cell
                     .borrow()

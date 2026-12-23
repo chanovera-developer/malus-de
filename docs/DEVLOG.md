@@ -4,6 +4,30 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — La pila de carpetas del Dock devuelve la memoria al cerrarse
+
+Tras abrir y cerrar la pila de Descargas unas cuantas veces, el shell se quedaba con unos 45 MB más que en reposo. Los demás paneles dejan 3 MB o menos. No era una fuga: dejaba de crecer a partir de la tercera apertura.
+
+### Cambios Clave
+- **[`folders.rs`](../crates/dock/src/folders.rs):** un segundo después de cerrar la burbuja se sueltan sus widgets y su superficie, y se llama a `release_free_heap()`. Cada apertura ya reconstruía el contenido, así que conservarlo no servía de nada. Si se reabre antes de ese segundo, no se suelta nada.
+- **Miniaturas:** la caché se conserva (unos 8 MB). Vaciarla obligaría a decodificar de nuevo las imágenes en cada apertura.
+
+### Mediciones (shell en release, entorno aislado, pantalla 4K, carpeta con 189 elementos)
+
+| Memoria anónima + búferes | Antes | Ahora |
+|---|---|---|
+| En reposo, sin abrir la pila | 37,5 MB | 37,5 MB |
+| Tras abrirla y cerrarla 4 veces | 82,8 MB | 45,8 MB |
+
+Reconstruir la pila al abrir sigue costando entre 6 y 13 ms.
+
+### Verificación
+- Capturas de la pila en cuadrícula idénticas byte a byte antes y después, también al reabrirla enseguida. La pila reabierta sigue recibiendo el puntero.
+- `malus-de-dock`: 43 de 44. Falla `pin_desktop_apps_from_branches_drop_inserts_into_dock_config`, que ya fallaba en `7a96f4fc`.
+- Pendiente: probar en la sesión real las vistas de lista y abanico, y abrir archivos desde la pila.
+
+---
+
 ## [2026-12-23] — Ventana del escritorio a demanda y memoria devuelta al sistema
 
 Con el escritorio vacío, el shell mantenía una ventana transparente a pantalla completa: a 4K, dos búferes de unos 32 MB por pantalla. Ahora esa ventana solo existe mientras hace falta, y cada pantalla va por separado.
