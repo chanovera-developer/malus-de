@@ -1,6 +1,7 @@
 //! Cristal de las cápsulas de las barras de herramientas. La óptica es la de las tarjetas del Centro de
 //! Control (`TILE_FRAG_SRC` del compositor), con esmerilado y lente en el borde; los colores, la línea y
-//! la sombra están medidos en el Finder de macOS Tahoe, con la ventana activa y en segundo plano.
+//! la sombra están medidos en el Finder de macOS Tahoe, con la ventana activa y en segundo plano. La
+//! transparencia no es propia: el cristal lleva el mismo velo que la barra ([`Shape::veil`]).
 //!
 //! Las apps dibujan sin GPU, así que aquí se calcula por píxel. Todo lo que depende solo de la forma se
 //! guarda en un [`Mold`]; en cada fotograma solo se difumina y se deforma lo que hay detrás.
@@ -19,11 +20,18 @@ const EXPONENT: f32 = 4.2;
 const FROST_SIGMA: f32 = 2.3;
 /// Luminancia mínima del cristal claro y máxima del oscuro, para que los iconos se lean con cualquier
 /// cosa detrás.
-const LIGHT_FLOOR: f32 = 0.60;
-const DARK_CEIL: f32 = 0.42;
-/// Cuerpo de la cápsula con la ventana en segundo plano: liso, sin nada detrás.
+const LIGHT_FLOOR: f32 = 0.55;
+const DARK_CEIL: f32 = 0.48;
+/// Lo que se distingue el cuerpo de la barra: en claro la oscurece y en oscuro la aclara.
+const BODY_LIGHT: f32 = 0.95;
+const BODY_DARK: f32 = 0.10;
+/// Lo mismo con la ventana en segundo plano, y el color del cuerpo si no se conoce el fondo.
+const IDLE_BODY_LIGHT: f32 = 0.93;
+const IDLE_BODY_DARK: f32 = 0.094;
 const IDLE_LIGHT: f32 = 0.930;
 const IDLE_DARK: f32 = 0.208;
+/// Opacidad del cuerpo oscuro si no se conoce el fondo.
+const DARK_VEIL: f32 = 0.135;
 /// Grosor de la línea que rodea la cápsula, en puntos; como poco, un píxel.
 const LINE: f32 = 0.5;
 
@@ -39,8 +47,10 @@ pub struct Shape {
     pub radius: f32,
     pub scale: f32,
     pub dark: bool,
-    /// La ventana es la activa; si no, la cápsula es lisa, sin brillo ni sombra.
+    /// La ventana es la activa; si no, la cápsula no tiene brillo ni sombra.
     pub active: bool,
+    /// Color y opacidad del velo de la barra, que también tapa lo que se ve por el cristal.
+    pub veil: [f32; 4],
 }
 
 /// Un píxel de la cápsula: de dónde toma el color y cómo lo transforma.
@@ -52,6 +62,9 @@ struct Texel {
     cover: f32,
     /// Sombra y contorno que asoman en un píxel del borde.
     shade: f32,
+    /// Claridad del cuerpo.
+    body: f32,
+    /// Oscurecimiento de la línea.
     gain: f32,
     lift: f32,
     /// Luz que se suma al final: halo y filo.
@@ -133,31 +146,34 @@ impl Mold {
                     src: (vx - 0.5, vy - 0.5),
                     cover,
                     shade,
+                    body: 1.0,
                     gain: 1.0,
                     lift: 0.0,
                     light: 0.0,
                 };
-                if !shape.active {
-                    texel.gain = if shape.dark { 1.0 } else { 1.0 - 0.10 * line };
-                    texels.push(texel);
-                    continue;
-                }
                 let bend = 56.7 * fit * (1.0 - d_in / (17.5 * fit)).clamp(0.0, 1.0).powf(3.12) * s;
                 // La lente sigue la normal de una cápsula, para que no se corte en las diagonales.
                 let (cx, cy) = ((px.abs() - hw + min_half).max(0.0), (py.abs() - hh + min_half).max(0.0));
                 let len = cx.hypot(cy);
                 let ln = if len > 1e-3 { (px.signum() * cx / len, py.signum() * cy / len) } else { n };
                 texel.src = (vx - ln.0 * bend - 0.5, vy - ln.1 * bend - 0.5);
-                if shape.dark {
+                if !shape.active {
+                    if shape.dark {
+                        texel.lift = IDLE_BODY_DARK;
+                    } else {
+                        texel.body = IDLE_BODY_LIGHT;
+                        texel.gain = 1.0 - 0.10 * line;
+                    }
+                } else if shape.dark {
                     // Dos filos de luz, arriba y abajo, que se apagan en los lados.
                     let k = if n.1 < 0.0 { 1.0 } else { 0.82 };
                     let glow = 0.045 * (-(d_in - 1.0).max(0.0) / 2.0).exp();
-                    texel.lift = 0.135;
+                    texel.lift = BODY_DARK;
                     texel.light = ny * k * (0.21 * band(d_pt, 0.0, 0.5) + 0.10 * band(d_pt, 0.5, 1.0) + glow);
                 } else {
                     // Más gris arriba y casi blanco abajo; la línea se ve sobre todo en los lados.
                     let down = ((py / hh * 0.5 + 0.5 - 0.25) / 0.47).clamp(0.0, 1.0);
-                    texel.lift = 0.39 + 0.038 * down * down * (3.0 - 2.0 * down);
+                    texel.body = BODY_LIGHT + 0.038 * down * down * (3.0 - 2.0 * down);
                     texel.gain = 1.0 - (0.10 + 0.19 * (1.0 - n.1.abs().powf(1.5))) * line;
                     texel.light = 0.02 * ny * band(d_pt, 0.5, 1.75);
                 }
@@ -173,12 +189,10 @@ impl Mold {
 
     /// Color del cristal sobre `c`, sin la luz del borde.
     fn tint(&self, c: [f32; 3], t: &Texel) -> [f32; 3] {
-        let l = luma(c);
-        let k = if self.shape.dark { 0.72 } else { 0.56 };
-        // Los colores vivos se avivan; un fondo casi gris se queda neutro.
-        let chroma = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
-        let vivid = 1.0 + 0.8 * (chroma / 0.15).min(1.0);
-        let mut out = c.map(|v| (k * (l + (v - l) * vivid) + t.lift).clamp(0.0, 1.0));
+        let [veil @ .., alpha] = self.shape.veil;
+        let mut out: [f32; 3] = std::array::from_fn(|i| {
+            ((c[i] + (veil[i] - c[i]) * alpha) * t.body + t.lift).clamp(0.0, 1.0)
+        });
         let l = luma(out);
         if self.shape.dark && l > DARK_CEIL {
             let f = (DARK_CEIL + (l - DARK_CEIL) * 0.12) / l;
@@ -194,16 +208,15 @@ impl Mold {
     /// fondo conocido, el cuerpo es un velo blanco translúcido.
     pub fn cast(&self, backdrop: Option<&[u8]>) -> Vec<u8> {
         let (w, h) = (self.shape.width, self.shape.height);
-        let frosted = backdrop.filter(|_| self.shape.active).map(|b| frost(b, w, h, FROST_SIGMA * self.shape.scale));
+        let frosted = backdrop.map(|b| frost(b, w, h, FROST_SIGMA * self.shape.scale));
         let mut out = self.shadow.clone();
         for t in &self.texels {
             let (col, body) = match &frosted {
-                _ if !self.shape.active => {
-                    let v = if self.shape.dark { IDLE_DARK } else { IDLE_LIGHT };
-                    ([v * t.gain; 3], if backdrop.is_some() { 1.0 } else { 0.9 })
-                }
                 Some(f) => (self.tint(f.at(t.src), t), 1.0),
-                None if self.shape.dark => ([1.0; 3], t.lift),
+                None if !self.shape.active => {
+                    ([if self.shape.dark { IDLE_DARK } else { IDLE_LIGHT } * t.gain; 3], 0.9)
+                }
+                None if self.shape.dark => ([1.0; 3], DARK_VEIL),
                 None => (self.tint([1.0; 3], t), 0.94),
             };
             let a = t.cover * body;
@@ -306,8 +319,15 @@ pub struct GlassSlot {
 
 impl GlassSlot {
     /// Prepara el cristal de `widget`. `paint` dibuja lo que hay detrás en las coordenadas de la
-    /// superficie de la ventana. Devuelve si la imagen ha cambiado.
-    fn update(&self, widget: &gtk4::Widget, radius: f64, paint: Option<&dyn Fn(&cairo::Context, &gtk4::Widget)>) -> bool {
+    /// superficie de la ventana, y va con la opacidad del velo de la barra. Devuelve si la imagen ha
+    /// cambiado.
+    #[allow(clippy::type_complexity)]
+    fn update(
+        &self,
+        widget: &gtk4::Widget,
+        radius: f64,
+        paint: Option<(&dyn Fn(&cairo::Context, &gtk4::Widget), f32)>,
+    ) -> bool {
         let Some(native) = widget.native() else { return false };
         let Some(scale) = native.surface().map(|s| s.scale() as f32) else { return false };
         let root: &gtk4::Widget = native.upcast_ref();
@@ -319,6 +339,8 @@ impl GlassSlot {
         let (tx, ty) = native.surface_transform();
         let (gx, gy) = ((b.x() + tx as f32) * scale, (b.y() + ty as f32) * scale);
         let (x0, y0) = ((gx - MARGIN * scale).floor(), (gy - MARGIN * scale).floor());
+        let dark = is_dark(widget);
+        let (red, green, blue) = view_background(widget, dark);
         let shape = Shape {
             width: (gx + (b.width() + MARGIN) * scale - x0).ceil() as usize,
             height: (gy + (b.height() + MARGIN) * scale - y0).ceil() as usize,
@@ -328,15 +350,15 @@ impl GlassSlot {
             h: b.height() * scale,
             radius: radius as f32 * scale,
             scale,
-            dark: is_dark(widget),
+            dark,
             active: !widget.state_flags().contains(gtk4::StateFlags::BACKDROP),
+            veil: [red as f32, green as f32, blue as f32, paint.map_or(0.0, |(_, veil)| veil)],
         };
-        let behind = paint.and_then(|paint| {
+        let behind = paint.and_then(|(paint, _)| {
             let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, shape.width as i32, shape.height as i32).ok()?;
             {
                 let cr = cairo::Context::new(&surface).ok()?;
-                let (r, g, b) = view_background(widget, shape.dark);
-                cr.set_source_rgb(r, g, b);
+                cr.set_source_rgb(red, green, blue);
                 cr.paint().ok()?;
                 cr.scale(scale as f64, scale as f64);
                 cr.translate(tx - (x0 / scale) as f64, ty - (y0 / scale) as f64);
@@ -375,15 +397,23 @@ impl GlassSlot {
         true
     }
 
-    /// Cristal con lo que `content` (en las coordenadas de `host`) tiene justo debajo de `widget`.
-    pub(crate) fn refract(&self, widget: &gtk4::Widget, radius: f64, host: &gtk4::Widget, content: &gsk::RenderNode) -> bool {
+    /// Cristal con lo que `content` (en las coordenadas de `host`) tiene justo debajo de `widget`, tras
+    /// un velo de opacidad `veil`.
+    pub(crate) fn refract(
+        &self,
+        widget: &gtk4::Widget,
+        radius: f64,
+        host: &gtk4::Widget,
+        content: &gsk::RenderNode,
+        veil: f32,
+    ) -> bool {
         let paint = |cr: &cairo::Context, root: &gtk4::Widget| {
             if let Some(at) = host.compute_point(root, &graphene::Point::new(0.0, 0.0)) {
                 cr.translate(at.x() as f64, at.y() as f64);
                 content.draw(cr);
             }
         };
-        self.update(widget, radius, Some(&paint))
+        self.update(widget, radius, Some((&paint, veil)))
     }
 
     pub(crate) fn unplug(&self) {
@@ -401,14 +431,14 @@ impl GlassSlot {
     }
 }
 
-fn is_dark(widget: &gtk4::Widget) -> bool {
+pub(crate) fn is_dark(widget: &gtk4::Widget) -> bool {
     let fg = widget.color();
     fg.red() * 0.299 + fg.green() * 0.587 + fg.blue() * 0.114 > 0.5
 }
 
 /// Fondo del contenido, que suele pintarlo un contenedor y no el propio contenido.
 #[allow(deprecated)]
-fn view_background(widget: &gtk4::Widget, dark: bool) -> (f64, f64, f64) {
+pub(crate) fn view_background(widget: &gtk4::Widget, dark: bool) -> (f64, f64, f64) {
     match widget.style_context().lookup_color("view_bg_color") {
         Some(c) => (c.red() as f64, c.green() as f64, c.blue() as f64),
         None if dark => (0.12, 0.12, 0.13),
@@ -439,6 +469,7 @@ mod tests {
             scale: s,
             dark,
             active,
+            veil: if dark { [0.114, 0.114, 0.125, 0.5] } else { [1.0, 1.0, 1.0, 0.5] },
         })
     }
 
@@ -468,15 +499,29 @@ mod tests {
     }
 
     #[test]
-    fn in_a_background_window_it_is_flat_and_hides_what_is_behind() {
-        for (dark, expected) in [(false, 237u8), (true, 53)] {
+    fn in_a_background_window_it_has_no_light_or_shadow() {
+        for (dark, behind, expected) in [(false, 255, 237u8), (true, 29, 53)] {
             let m = mold_in(dark, false);
-            let img = m.cast(Some(&flat(&m, 128)));
+            let img = m.cast(Some(&flat(&m, behind)));
             let (cx, cy) = (m.shape.width / 2, m.shape.height / 2);
             for (x, y) in [(cx, cy), (cx, m.shape.y as usize + 4), (cx, (m.shape.y + m.shape.h) as usize - 5)] {
-                assert_eq!(at(&m, &img, x, y), [expected, expected, expected, 255], "oscuro={dark}");
+                assert!(at(&m, &img, x, y)[1].abs_diff(expected) <= 1, "oscuro={dark}");
             }
             assert_eq!(at(&m, &img, cx, (m.shape.y + m.shape.h) as usize + 3)[3], 0, "sin sombra");
+        }
+    }
+
+    #[test]
+    fn it_is_as_transparent_as_the_bar() {
+        for active in [true, false] {
+            for dark in [false, true] {
+                let m = mold_in(dark, active);
+                let seen = |v: u8| at(&m, &m.cast(Some(&flat(&m, v))), m.shape.width / 2, m.shape.height / 2)[1];
+                // Sin llegar a los topes de contraste, deja pasar la misma parte del fondo que el velo.
+                let (a, b) = if dark { (20, 120) } else { (120, 220) };
+                let through = f32::from(seen(b) - seen(a)) / 100.0;
+                assert!((through - (1.0 - m.shape.veil[3])).abs() < 0.05, "oscuro={dark}: {through}");
+            }
         }
     }
 

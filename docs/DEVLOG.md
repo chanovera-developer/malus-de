@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Barras de herramientas: más transparentes, y los botones con ellas
+
+La barra tapaba el 74 % de lo que pasa por debajo y cada cápsula aplicaba su propio velo, con los colores avivados: los botones parecían pegados encima.
+
+### Cambios Clave
+- **Barra ([`HEADER_VEIL_ALPHA`](../crates/common/src/frosted_header.rs)):** el velo baja del 74 % al 50 %, con el mismo desenfoque. Incluye la cabecera de columnas de la vista de lista. El pie sigue en el 74 %.
+- **Botones ([`Shape::veil`](../crates/common/src/toolbar_glass.rs)):** llevan el velo de la barra, con su color y su opacidad. Conservan la lente, el esmerilado fino, la línea y la sombra, y sin nada debajo se ven como antes. Ya no avivan los colores.
+- **Ventana en segundo plano:** los botones también dejan ver lo de debajo (antes eran lisos, como en Finder), sin brillo ni sombra.
+- **«Reducir transparencia»:** la barra pasa a ser opaca. Antes conservaba el velo sin desenfoque y se leía lo de debajo.
+- **Alcance:** Branches y su selector de archivos, Ajustes, Portapapeles y Contraseñas.
+
+### Verificación
+- La barra real (`SidebarWindow`) antes y después, sobre fotos, colores vivos y texto, en claro y en oscuro; también en segundo plano y con «Reducir transparencia».
+- Prueba nueva: los botones dejan pasar la misma parte del fondo que la barra.
+- Instalado y visto en la sesión real antes del commit.
+
+---
+
 ## [2026-12-22] — Canopy: se separa en burbujas como Spotlight y lleva el cristal de los menús
 
 Canopy se dividía estirando puentes entre la barra y los botones, y tenía un trazo negro en el borde. Todo está medido fotograma a fotograma en dos vídeos de Spotlight (60 fps, 2 px por punto, modo claro).

@@ -25,6 +25,9 @@ pub enum FrostedHeaderKind {
     GlassSidebar,
 }
 
+/// Opacidad del velo parejo de las barras de herramientas. Sus cápsulas de cristal llevan el mismo.
+const HEADER_VEIL_ALPHA: f32 = 0.50;
+
 const FROSTED_HEADER_CSS: &str = r#"
 .malus-frosted-header-veil {
     background-color: transparent;
@@ -46,6 +49,10 @@ const FROSTED_HEADER_CSS: &str = r#"
 
 .malus-frosted-header-veil.malus-frosted-veil-uniform {
     background-image: none;
+    background-color: alpha(@view_bg_color, HEADER_VEIL);
+}
+
+.malus-frosted-footer-veil-content.malus-frosted-veil-uniform {
     background-color: alpha(@view_bg_color, 0.74);
 }
 
@@ -81,7 +88,7 @@ fn ensure_frosted_header_css() {
         }
         if let Some(display) = gdk::Display::default() {
             let provider = gtk4::CssProvider::new();
-            provider.load_from_string(FROSTED_HEADER_CSS);
+            provider.load_from_string(&FROSTED_HEADER_CSS.replace("HEADER_VEIL", &HEADER_VEIL_ALPHA.to_string()));
             gtk4::style_context_add_provider_for_display(
                 &display,
                 &provider,
@@ -631,7 +638,9 @@ mod imp {
                 match content {
                     // Dentro de nuestro propio `snapshot` esto no pide otro fotograma: solo evita que
                     // la cabecera reutilice el dibujo anterior de la cápsula.
-                    Some(node) if slot.refract(&pill, radius(pill_height(&pill)), obj.upcast_ref(), node) => pill.queue_draw(),
+                    Some(node) if slot.refract(&pill, radius(pill_height(&pill)), obj.upcast_ref(), node, HEADER_VEIL_ALPHA) => {
+                        pill.queue_draw()
+                    }
                     Some(_) => {}
                     None => slot.unplug(),
                 }
@@ -725,7 +734,15 @@ mod imp {
             // Velos lineales de transparencia (interior) a opacidad (borde) en el color del tema.
             if let Some(veil) = self.veil.borrow().as_ref() {
                 if header_h > 1.0 && strength > 0.001 {
-                    if strength < 0.999 {
+                    if reduce && uniform {
+                        // «Reducir transparencia»: sin desenfoque, el velo dejaría leer lo de debajo.
+                        if let Some(rect) = veil.compute_bounds(&*obj) {
+                            use crate::toolbar_glass::{is_dark, view_background};
+                            let bar = obj.upcast_ref();
+                            let (r, g, b) = view_background(bar, is_dark(bar));
+                            snapshot.append_color(&gdk::RGBA::new(r as f32, g as f32, b as f32, 1.0), &rect);
+                        }
+                    } else if strength < 0.999 {
                         snapshot.push_opacity(strength as f64);
                         obj.snapshot_child(veil, snapshot);
                         snapshot.pop();
