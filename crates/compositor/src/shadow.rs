@@ -224,6 +224,12 @@ pub(crate) fn window_shadow_style(is_active: bool, scale: f64) -> (f32, f32, f32
     }
 }
 
+/// Hasta dónde llega la sombra de una ventana desde su borde, por el lado que más.
+pub(crate) fn window_shadow_reach(scale: f64) -> i32 {
+    let (blur_radius, offset_y, _) = window_shadow_style(true, scale);
+    (blur_radius * 2.8 + offset_y).ceil() as i32
+}
+
 #[derive(Debug)]
 pub struct WindowShadowPipeline {
     program: ffi::types::GLuint,

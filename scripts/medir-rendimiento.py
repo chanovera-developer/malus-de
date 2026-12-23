@@ -184,6 +184,11 @@ def informe(filas, cuadros, duracion, nota):
             f"GPU por fotograma: {gpu * 10 * duracion / n:.1f} ms de media",
             f"Bloqueo más largo del compositor: {cuadros['longest_block_ms']:.1f} ms",
         ]
+        copiados, dibujados = cuadros.get("glass_reused", 0), cuadros.get("glass_drawn", 0)
+        if copiados + dibujados:
+            lineas.append(
+                f"Cristal de ventanas y Dock: {copiados} copiados, {dibujados} dibujados"
+            )
     return "\n".join(lineas) + "\n"
 
 

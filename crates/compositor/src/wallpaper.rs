@@ -51,6 +51,8 @@ enum ActiveWallpaper {
 /// Estado GPU compartido del fondo de pantalla dentro del backend del compositor.
 pub struct CompositorWallpaper {
     active: ActiveWallpaper,
+    /// Cambia cada vez que cambia lo que se pinta.
+    version: u64,
     last_revision: Option<u64>,
     last_dark: Option<bool>,
     /// Tamaños de pantalla para los que se decodificó la imagen, sin repetir y ordenados.
@@ -70,6 +72,7 @@ impl CompositorWallpaper {
     pub fn new() -> Self {
         Self {
             active: ActiveWallpaper::Empty,
+            version: 0,
             last_revision: None,
             last_dark: None,
             last_outputs: Vec::new(),
@@ -152,6 +155,7 @@ impl CompositorWallpaper {
         match decoded.kind {
             DecodedKind::Solid(color) => {
                 self.active = ActiveWallpaper::Solid(color);
+                self.version += 1;
                 info!("🖼️ [Wallpaper GPU] Color sólido aplicado");
                 true
             }
@@ -164,6 +168,7 @@ impl CompositorWallpaper {
             } => match renderer.import_memory(&bytes, fourcc, Size::from((width, height)), false) {
                 Ok(texture) => {
                     self.active = ActiveWallpaper::Texture { texture, fit };
+                    self.version += 1;
                     info!(
                         "🖼️ [Wallpaper GPU] Textura cargada ({}x{}, modo {:?})",
                         width, height, fit
@@ -176,6 +181,11 @@ impl CompositorWallpaper {
                 }
             },
         }
+    }
+
+    /// Versión de lo que se pinta: si no cambia, el fondo tampoco.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Pinta el fondo en el `frame` para la salida de tamaño físico `output_size`.

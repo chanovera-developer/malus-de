@@ -25,6 +25,8 @@ pub struct FrameRecorder {
     /// Momento en que terminó la espera de eventos de la vuelta actual.
     work_started: Option<Instant>,
     presented: bool,
+    glass_reused: u64,
+    glass_drawn: u64,
 }
 
 impl Default for FrameRecorder {
@@ -39,6 +41,8 @@ impl Default for FrameRecorder {
             iteration_cpu: thread_cpu_time(),
             work_started: None,
             presented: false,
+            glass_reused: 0,
+            glass_drawn: 0,
         }
     }
 }
@@ -73,6 +77,12 @@ impl FrameRecorder {
         }
     }
 
+    /// Cristales copiados de lo guardado y dibujados en un fotograma.
+    pub fn glass(&mut self, (reused, drawn): (u64, u64)) {
+        self.glass_reused += reused;
+        self.glass_drawn += drawn;
+    }
+
     fn record_iteration(&mut self, cpu: Duration, work: Duration, presented: bool) {
         self.longest_block = self.longest_block.max(cpu).max(work);
         if presented {
@@ -105,6 +115,8 @@ impl FrameRecorder {
             cpu_p95_ms: self.percentile_ms(0.95),
             cpu_max_ms: ms(self.cpu_max),
             longest_block_ms: ms(self.longest_block),
+            glass_reused: std::mem::take(&mut self.glass_reused),
+            glass_drawn: std::mem::take(&mut self.glass_drawn),
         };
         self.since = Instant::now();
         self.histogram.fill(0);

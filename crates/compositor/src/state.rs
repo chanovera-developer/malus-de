@@ -839,6 +839,8 @@ pub struct MalusState {
     pub workspace_revision: u64,
     pub wallpaper_revision: u64,
     pub frame_stats: crate::frame_stats::FrameRecorder,
+    /// Reutilizar el cristal ya dibujado (`malus-de-ctl glass-cache`).
+    pub glass_cache_enabled: bool,
     pub swipe_gesture: SwipeGestureState,
     pub pinch_gesture: PinchGestureState,
     pub shake_cursor: ShakeCursorState,
@@ -2689,6 +2691,7 @@ impl MalusState {
             workspace_revision: 0,
             wallpaper_revision: 0,
             frame_stats: crate::frame_stats::FrameRecorder::default(),
+            glass_cache_enabled: true,
             swipe_gesture: SwipeGestureState::default(),
             pinch_gesture: PinchGestureState::default(),
             shake_cursor: ShakeCursorState::default(),
@@ -3923,6 +3926,7 @@ impl MalusState {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::FrameStatsReport { request_id, stats });
                 }
+                IpcMessage::SetGlassCache { enabled } => self.glass_cache_enabled = enabled,
                 IpcMessage::PrepareThemeTransition { request_id } => {
                     let origin = self
                         .seat

@@ -95,6 +95,12 @@ enum Commands {
         state: String,
     },
 
+    /// Reutiliza o no el cristal ya dibujado de ventanas y Dock, hasta que se cierre la sesión
+    GlassCache {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+
     /// Cierra y descarta el selector visual de aplicaciones (Alt-Tab / App Switcher)
     DismissAppSwitcher,
 
@@ -1358,6 +1364,20 @@ fn main() -> Result<()> {
                     "ctl.hardware_cursor_on"
                 } else {
                     "ctl.hardware_cursor_off"
+                })
+            );
+        }
+        Commands::GlassCache { state } => {
+            let enabled = state == "on";
+            malus_de_common::ipc::send_ipc_message(
+                &malus_de_common::ipc::IpcMessage::SetGlassCache { enabled },
+            )?;
+            println!(
+                "{}",
+                t(if enabled {
+                    "ctl.glass_cache_on"
+                } else {
+                    "ctl.glass_cache_off"
                 })
             );
         }

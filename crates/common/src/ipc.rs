@@ -43,6 +43,11 @@ pub struct FrameStats {
     pub cpu_max_ms: f32,
     /// Lo máximo que el bucle estuvo ocupado sin atender entrada.
     pub longest_block_ms: f32,
+    /// Cristales de ventanas y Dock que se copiaron de lo guardado, y los que hubo que dibujar.
+    #[serde(default)]
+    pub glass_reused: u64,
+    #[serde(default)]
+    pub glass_drawn: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
@@ -363,6 +368,8 @@ pub enum IpcMessage {
         request_id: String,
         stats: FrameStats,
     },
+    /// Usa o no el cristal guardado de ventanas y Dock, hasta que se cierre la sesión (ADR 0027).
+    SetGlassCache { enabled: bool },
     /// Confirmación enviada cuando el fotograma anterior quedó guardado.
     ThemeTransitionPrepared { request_id: String },
     /// Solicitud de anclar una aplicación al Dock

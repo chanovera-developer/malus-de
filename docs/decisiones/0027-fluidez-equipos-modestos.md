@@ -1,6 +1,6 @@
 # ADR 0027 — Fluidez y memoria en equipos modestos (Celeron N5100)
 
-- **Estado:** En curso. Fases 0, 1 y 2 implementadas el 2026-12-23 y en uso en una sesión real con amdgpu; falta el N5100. Las demás, propuestas.
+- **Estado:** En curso. Fases 0 a 4 implementadas el 2026-12-23. Las fases 0, 1 y 2, en uso en una sesión real con amdgpu; faltan ahí la 3 y la 4, y todas en el N5100. Las demás, propuestas.
 - **Fecha:** 2026-12-23
 - **Relacionados:** [ADR 0002](0002-arquitectura-damage-tracking-y-desenfoque-gpu.md) (repintado y desenfoque), [ADR 0003](0003-optimizacion-latencia-y-throttling-drm.md) (latencia), [ADR 0026](0026-arquitectura-ligera-shell-unificado.md) (shell unificado)
 
@@ -105,13 +105,14 @@ De los 187 avisos, 44 salen justo después de abrir la barra de captura y 16 des
 
 ## Parada: prueba en el N5100
 
-Con las fases 0 a 3 instaladas. Actualizar con `automate-install.sh`; compilar allí tardará bastante.
+Con las fases 0 a 4 instaladas. Actualizar con `automate-install.sh`; compilar allí tardará bastante.
 
 1. Reiniciar la sesión, no abrir nada y ejecutar `python3 scripts/medir-rendimiento.py --nota reposo`.
 2. Repetirlo, cambiando la nota, mientras se mueve el ratón sin parar, y otra vez moviendo una ventana de Branches.
 3. Repetir el paso 2 con **Ajustes › Accesibilidad › Reducir transparencia** activado.
 4. Abrir Canopy, la captura, el Centro de Control y la pila de Descargas, y desplazarse por una carpeta grande de Branches. Anotar qué se nota lento.
 5. Comparar el ratón con `malus-de-ctl hardware-cursor off`, y volver a activarlo con `on`.
+6. Escribir en la Terminal sobre el fondo de pantalla, medirlo, y repetirlo con `malus-de-ctl glass-cache off`.
 
 | Prueba en el N5100 | Fotogramas/s (tarde) | CPU p95 | GPU por fotograma | Nota |
 |---|---|---|---|---|
@@ -120,6 +121,8 @@ Con las fases 0 a 3 instaladas. Actualizar con `automate-install.sh`; compilar a
 | Mover una ventana | | | | |
 | Mover una ventana, sin transparencia | | | | |
 | Desplazarse en Branches | | | | |
+| Escribir en la Terminal | | | | |
+| Escribir en la Terminal, `glass-cache off` | | | | |
 
 RAM instalada, resolución y versión del sistema: _por anotar_.
 
@@ -135,12 +138,28 @@ RAM instalada, resolución y versión del sistema: _por anotar_.
 
 ## Fase 4 — Guardar el desenfoque ya calculado
 
-La mayor mejora posible de GPU, y la de más riesgo visual. Es la opción A del ADR 0002.
+Es la opción A del ADR 0002. Se esperaba la mayor mejora posible de GPU; medida, es moderada: el resto del fotograma (fondo, sombras y contenido) se sigue dibujando entero.
 
-- [ ] Guardar por ventana translúcida, Dock y barra el resultado del desenfoque, con una clave que cambie si cambia algo de lo que hay detrás: fondo, contenido, posición u opacidad de lo que quede debajo, y el propio tamaño y parámetros.
-- [ ] Si la clave no cambia, saltarse la captura del fondo y las pasadas de desenfoque, y dibujar la textura guardada. El fotograma se sigue dibujando completo.
-- [ ] Empezar por el Dock y la barra sobre el fondo de pantalla. Seguir con las ventanas solo si se mide mejora.
-- [ ] Liberar las texturas al cerrar u ocultar, con un tope: esta fase gasta memoria de vídeo.
+- [x] **Medir** el coste de cada paso. La barra superior no lleva cristal, así que solo quedan el Dock y las ventanas. El caro es el de una ventana entera, como la Terminal; el del Dock y el de una barra lateral cuestan una quinta parte.
+- [x] **Clave** ([`glass_cache.rs`](../../crates/compositor/src/glass_cache.rs)). Reúne el fondo de pantalla, el escritorio, las ventanas de debajo que llegan al cristal (también con su sombra o a través de otro cristal), la sombra propia, el tamaño y los parámetros. Se compara entera, sin resumirla.
+- [x] **Reutilizar.** Tras tres fotogramas con la misma clave se guarda la zona ya dibujada. Después se copia tal cual, sin capturar el fondo ni desenfocarlo. El fotograma se sigue dibujando completo.
+- [x] **Cuándo no se usa:** en Exposé, al cambiar de tema o de escritorio, y durante animaciones, ajustes de ventana y hojas de Abrir o Guardar. Con el Centro de Control, las notificaciones u otra capa de cristal a la vista, el Dock se dibuja como siempre.
+- [x] **Memoria:** lo guardado se libera al cerrar u ocultar la ventana. Una Terminal de 1000 × 650 ocupa 2,5 MB a 1080p. El tope por pantalla es un fotograma: 8 MB a 1080p y 32 MB a 4K.
+- [x] **Apagarlo:** `malus-de-ctl glass-cache off` (y `on`), sin reiniciar la sesión. No se recuerda al cerrarla.
+- [x] **Filo de las ventanas:** se probó a dibujar solo su contorno. Ganaba entre un 0 y un 2 % y cambiaba algún píxel, así que se descartó.
+
+| Fotograma completo, GPU (Ryzen), con el Dock | Antes | Fondo quieto |
+|---|---|---|
+| Terminal, 1080p | 1,81 ms | 1,39 ms (−23 %) |
+| Terminal, 4K a escala 1,75 | 6,34 ms | 4,81 ms (−24 %) |
+| Barra lateral de Branches, 1080p | 1,42 ms | 1,31 ms (−8 %) |
+| Barra lateral de Branches, 4K a escala 1,75 | 5,21 ms | 4,70 ms (−10 %) |
+
+Se midió con un fotograma de prueba fuera de la sesión, así que las cifras sirven para comparar entre sí. **No mejora** al mover la propia ventana de cristal ni con un vídeo detrás: ahí el fondo cambia y hay que desenfocarlo.
+
+**Imágenes:** 539 fotogramas al azar, con y sin lo guardado, son idénticos byte a byte (`cached_frames_match_drawn_frames`, que necesita una gráfica y se lanza con `--ignored`). Mueven, activan, abren, cierran y reordenan ventanas, y cambian su contenido, el escritorio y el fondo. La prueba falla si se quita de la clave el fondo, la sombra o el cristal visto a través de otro.
+
+**Falta:** comprobarlo en la sesión real, con vídeo detrás, al arrastrar, en Exposé y al cambiar de tema. La prueba usa superficies lisas y no pasa por `drm.rs`.
 
 **Listo cuando:** las capturas con y sin caché son idénticas, también con vídeo detrás del cristal, al arrastrar, en Exposé y al cambiar de tema.
 

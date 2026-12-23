@@ -313,7 +313,7 @@ const BLUR_SLOT_COUNT: usize = 12;
 const BLUR_DOWNSAMPLE_DIVISOR: i32 = 3;
 const BLUR_GAUSSIAN_PASSES: usize = 3;
 const LOCKSCREEN_BLUR_GAUSSIAN_PASSES: usize = 6;
-const CAPTURE_PAD_PX: i32 = 32;
+pub(crate) const CAPTURE_PAD_PX: i32 = 32;
 
 const REFRACT_VERT_SRC: &str = r#"#version 300 es
 precision highp float;

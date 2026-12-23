@@ -630,6 +630,7 @@ struct DrmOutputSurface {
     trailing_frame: bool,
     last_background_size: (i32, i32),
     background_dirty: bool,
+    glass_cache: crate::glass_cache::GlassCache,
     last_expose_revision: u64,
     last_workspace_revision: u64,
     hw_gamma_brightness_applied: bool,
@@ -1428,6 +1429,7 @@ fn create_drm_output_surface_for_connector(
         trailing_frame: false,
         last_background_size: (0, 0),
         background_dirty: true,
+        glass_cache: Default::default(),
         last_expose_revision: 0,
         last_workspace_revision: 0,
         hw_gamma_brightness_applied: false,
@@ -6650,6 +6652,79 @@ pub fn run_drm() -> Result<()> {
 
                 let damage = render_damage.as_slice();
 
+                let force_full_bg_capture = out_surface.background_dirty
+                    || out_surface.last_background_size
+                        != (out_surface.size.w, out_surface.size.h)
+                    || expose_render_bundle.is_some()
+                    || app_switcher_deck_frame.is_some()
+                    || state.theme_transition_started_at.is_some()
+                    || theme_capture_request.is_some()
+                    || state.workspace_transition.is_some()
+                    || workspace_switch_pending;
+
+                // Cristal ya dibujado: solo con las ventanas quietas y sin nada pasajero entre medias.
+                let glass_is_cacheable = !session_locked
+                    && !force_full_bg_capture
+                    && active_genies.is_empty()
+                    && !black_hole_active_on_output
+                    && state.snap_transitions.is_empty()
+                    && !state.quicklook_zoom_animating()
+                    && state.snap_preview.is_none()
+                    && snap_layouts_preview.is_none()
+                    && state.live_sheet_parents().is_empty()
+                    && window_render_data.iter().all(|w| w.11.is_none() && w.16.is_none());
+                if !state.glass_cache_enabled || crate::blur::reduce_transparency_active() {
+                    out_surface.glass_cache.clear();
+                } else if glass_is_cacheable {
+                    let scene = crate::glass_cache::Scene {
+                        screen: out_surface.size,
+                        scale,
+                        dark: is_dark_theme,
+                        wallpaper: (!wallpaper_occluded).then(|| wallpaper_gpu.version()),
+                        lower: &lower_elements,
+                        windows: window_render_data
+                            .iter()
+                            .enumerate()
+                            .map(|(idx, w)| crate::glass_cache::Window {
+                                id: &w.0,
+                                look: crate::glass_cache::WindowLook {
+                                    rect: w.6,
+                                    radius: win_phys_r,
+                                    rounded: w.4,
+                                    active: w.5,
+                                    firefox: w.9,
+                                    maximized: w.13,
+                                    branches: w.14,
+                                    translucent: w.10,
+                                    full_translucent: w.15,
+                                    tone: w.17,
+                                    body_hidden: body_occluded[idx],
+                                    shadow_hidden: shadow_occluded[idx],
+                                },
+                                glass_rect: super::translucent_window_blur_rect(
+                                    w.6, w.14, w.10, w.15, win_phys_r, scale,
+                                ),
+                                elements: &w.1,
+                                title_bar: w.12.as_ref(),
+                            })
+                            .collect(),
+                    };
+                    let mut wanted = scene.window_keys();
+                    let dock_look = crate::glass_cache::DockLook {
+                        radii: state.dock_cfg.dock_corner_radii(),
+                        refraction: state
+                            .dock_cfg
+                            .effective_refraction_enabled()
+                            .then(|| state.dock_cfg.clamped_refraction_intensity()),
+                    };
+                    wanted.extend(dock_clip_roots.iter().filter_map(|(id, rect)| {
+                        Some((id.clone(), scene.dock_key(*rect, dock_look.clone())?))
+                    }));
+                    out_surface.glass_cache.plan(&mut renderer, out_surface.size, wanted);
+                } else {
+                    out_surface.glass_cache.bypass();
+                }
+
                 let mut frame_rendered = false;
                 if let Ok(mut target) = renderer.bind(&mut dmabuf) {
                     let screenshot_request = state
@@ -6733,20 +6808,10 @@ pub fn run_drm() -> Result<()> {
                             // La copia de pantalla completa se reserva para lo que la necesita; en el resto de fotogramas solo se
                             // copia lo que hay detrás de la ventana translúcida inferior. Eso, siempre: la textura es compartida y
                             // las ventanas de encima, los menús y las capas dejan en ella lo suyo.
-                            let force_full_bg_capture = out_surface.background_dirty
-                                || out_surface.last_background_size
-                                    != (out_surface.size.w, out_surface.size.h)
-                                || expose_render_bundle.is_some()
-                                || app_switcher_deck_frame.is_some()
-                                || state.theme_transition_started_at.is_some()
-                                || theme_capture_request.is_some()
-                                || state.workspace_transition.is_some()
-                                || workspace_switch_pending;
-
                             let (bottom_translucent_rect, bottom_needs_shadow_blur) =
                                 if app_switcher_deck_frame.is_none() {
                                     if let Some((
-                                        _,
+                                        root_id,
                                         win_elems,
                                         _,
                                         _,
@@ -6772,7 +6837,9 @@ pub fn run_drm() -> Result<()> {
                                                     || (c.loc.y + c.size.h)
                                                         < (win_rect.loc.y + win_rect.size.h)
                                             });
-                                        let is_visible = !win_elems.is_empty() && !body_occluded[0];
+                                        let is_visible = !win_elems.is_empty()
+                                            && !body_occluded[0]
+                                            && !out_surface.glass_cache.is_ready(root_id);
                                         if is_visible
                                             && (*is_translucent || needs_transition_backdrop)
                                         {
@@ -7182,7 +7249,11 @@ pub fn run_drm() -> Result<()> {
                                                 alpha: zoom_alpha,
                                             };
                                             let screen_size = out_surface.size;
+                                            let cache = &mut out_surface.glass_cache;
                                             let _ = frame.with_context(|gl| {
+                                                if cache.restore(gl, &projection, root_id) {
+                                                    return;
+                                                }
                                                 // Si hay ventanas dibujadas debajo de esta ventana translúcida (idx > 0),
                                                 // actualizar la región de snapshot con el contenido de las ventanas inferiores
                                                 // para que el desenfoque refleje tanto el wallpaper como las ventanas subyacentes.
@@ -7195,6 +7266,7 @@ pub fn run_drm() -> Result<()> {
                                                     );
                                                 }
                                                 blur.render_window_glass(gl, &projection, screen_size, &glass);
+                                                cache.store(gl, &projection, root_id);
                                             });
                                         }
                                     }
@@ -7802,7 +7874,28 @@ pub fn run_drm() -> Result<()> {
                                             )
                                                 .into(),
                                         );
+                                        // El Dock comparte captura con las demás capas de cristal: lo guardado
+                                        // solo vale cuando está él solo.
+                                        let lone_dock = match (&layer_blur_items[..], &dock_clip_roots[..]) {
+                                            ([(_, _, _, 3)], [(root_id, _)])
+                                                if cc_scene.is_none()
+                                                    && nc_scene.is_none()
+                                                    && banner_scene.is_none()
+                                                    && cc_refract_items.is_empty()
+                                                    && feathered_backdrops.is_empty()
+                                                    && nc_glass_items.is_empty() =>
+                                            {
+                                                Some(root_id)
+                                            }
+                                            _ => None,
+                                        };
+                                        let cache = &mut out_surface.glass_cache;
                                         let _ = frame.with_context(|gl| {
+                                            if lone_dock
+                                                .is_some_and(|id| cache.restore(gl, &projection, id))
+                                            {
+                                                return;
+                                            }
                                             if cc_scene.is_some() {
                                                 blur.render_control_center_edit_dim(
                                                     gl,
@@ -8105,6 +8198,9 @@ pub fn run_drm() -> Result<()> {
                                                         vis_alpha.powf(0.6),
                                                     );
                                                 }
+                                            }
+                                            if let Some(id) = lone_dock {
+                                                cache.store(gl, &projection, id);
                                             }
                                         });
                                     }
@@ -9557,6 +9653,7 @@ pub fn run_drm() -> Result<()> {
                 } else if frame_rendered {
                     out_surface.flip_pending = Some(Instant::now());
                     state.frame_stats.frame_presented();
+                    state.frame_stats.glass(out_surface.glass_cache.take_counts());
                     out_surface.popup_motion.presented(popup_now);
                     out_surface.last_commit_counter = state.surface_commit_counter;
                     out_surface.last_output_commit_counter = current_output_commit_counter;

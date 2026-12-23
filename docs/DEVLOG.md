@@ -4,6 +4,33 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — El cristal de las ventanas se guarda ya dibujado
+
+Fase 4 del [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md). Cada fotograma volvía a desenfocar lo que hay detrás del Dock y de las ventanas translúcidas, aunque no hubiera cambiado. Ahora se guarda el resultado y se copia hasta que cambie algo.
+
+### Cambios Clave
+- **[`glass_cache.rs`](../crates/compositor/src/glass_cache.rs):** decide si lo que hay detrás de cada cristal es lo mismo que en el fotograma anterior, y guarda y copia su zona de la pantalla. Lo guardado ocupa como mucho un fotograma por pantalla y se libera al cerrar u ocultar la ventana.
+- **[`drm.rs`](../crates/compositor/src/backend/drm.rs):** en Exposé, animaciones y cambios de tema o de escritorio se dibuja como siempre.
+- **Interruptor:** `malus-de-ctl glass-cache on|off`, hasta que se cierre la sesión.
+- **Medición:** `malus-de-ctl frame-stats` y [`medir-rendimiento.py`](../scripts/medir-rendimiento.py) cuentan los cristales copiados y los dibujados.
+
+### Mediciones (Ryzen 5 5600G, GPU por fotograma, fondo quieto)
+
+| | Antes | Ahora |
+|---|---|---|
+| Terminal, 1080p | 1,81 ms | 1,39 ms |
+| Terminal, 4K a escala 1,75 | 6,34 ms | 4,81 ms |
+| Barra lateral de Branches, 4K a escala 1,75 | 5,21 ms | 4,70 ms |
+
+No mejora al mover una ventana de cristal ni con un vídeo detrás.
+
+### Verificación
+- 539 fotogramas al azar, idénticos byte a byte con y sin lo guardado (prueba permanente; necesita una gráfica).
+- `malus-de-compositor` 230/230.
+- Pendiente: la sesión real y el N5100.
+
+---
+
 ## [2026-12-23] — Captura y Canopy sin tirones
 
 Fase 3 del [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md). La barra de captura repintaba la pantalla entera por CPU con cada movimiento del ratón, y Canopy decodificaba los iconos dentro del fotograma.
