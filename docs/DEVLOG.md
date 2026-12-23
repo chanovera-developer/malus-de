@@ -4,6 +4,24 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-22] — Iconos: todos los glifos son de Phosphor
+
+El tema `Malus` solo había sustituido una parte: 148 glifos de los que usa el sistema seguían siendo de Colloid. Y los que sí eran de Phosphor se perdían a 18 px, el tamaño de las barras: GTK prefería la copia de 22 px de Colloid. Por eso los botones de vistas de Branches no parecían del sistema.
+
+### Cambios Clave
+- **Tema ([`phosphor-icons.py`](../scripts/phosphor-icons.py)):** el script tiene la tabla de qué dibujo lleva cada icono y los pone en `Malus` y `Malus-Dark` desde el paquete oficial (`@phosphor-icons/core` 2.1.1). Son 534: los nuestros y los nombres estándar de GNOME, que usan las apps de terceros. También quita de Colloid las copias de esos glifos en otras carpetas.
+- **Vistas de Branches:** Columnas usa `view-column` (un recuadro dividido) y Galería, `view-gallery` (una imagen entre otras dos), en la barra, el selector de archivos y el menú Visualización. Antes tomaban prestados los de «vista doble» y «páginas».
+- **Batería:** Phosphor tiene cinco niveles y un solo dibujo de carga, así que los iconos de 10 en 10 comparten dibujo.
+- **Al iniciar sesión ([`malus-session`](../scripts/malus-session)):** la copia del tema en `~/.local/share/icons` se renueva si cambia cualquier carpeta de iconos, también las de Colloid. Antes solo miraba la fecha del tema y no veía los iconos cambiados.
+- **Sin cambios:** los de la señal del Wi-Fi, que son de Phosphor adaptados a cada estado, y los nombres de otras apps que no están en la tabla, que siguen en Colloid. Tampoco los glifos dibujados por código (Canopy, indicador de volumen y brillo, captura de pantalla…).
+
+### Verificación
+- Qué archivo elige GTK para 609 glifos, a diez tamaños y tres escalas, en los dos temas: siempre el de Phosphor. Los 12 633 iconos restantes no cambian.
+- Prueba nueva: todo glifo que nombra el código es de Phosphor en los dos temas y en todas sus carpetas.
+- Pendiente: verlo en la sesión real.
+
+---
+
 ## [2026-12-22] — Barras de herramientas: más transparentes, y los botones con ellas
 
 La barra tapaba el 74 % de lo que pasa por debajo y cada cápsula aplicaba su propio velo, con los colores avivados: los botones parecían pegados encima.

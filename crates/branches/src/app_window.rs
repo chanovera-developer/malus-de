@@ -359,8 +359,8 @@ pub(crate) fn show_branches_alert_modal(
 const VIEW_MODES: [(&str, &str, &str, &str, &str, &str); 4] = [
     ("icons", "view-grid-symbolic", "branches_menu.view_as_icons", "Ctrl+1", "Iconos", "Icons"),
     ("list", "view-list-symbolic", "branches_menu.view_as_list", "Ctrl+2", "Lista", "List"),
-    ("columns", "view-dual-symbolic", "branches_menu.view_as_columns", "Ctrl+3", "Columnas", "Columns"),
-    ("gallery", "view-paged-symbolic", "branches_menu.view_as_gallery", "Ctrl+4", "Galería", "Gallery"),
+    ("columns", "view-column-symbolic", "branches_menu.view_as_columns", "Ctrl+3", "Columnas", "Columns"),
+    ("gallery", "view-gallery-symbolic", "branches_menu.view_as_gallery", "Ctrl+4", "Galería", "Gallery"),
 ];
 
 /// Primer `MenuButton` de un elemento de la barra.

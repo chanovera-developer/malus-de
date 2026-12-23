@@ -324,14 +324,13 @@ sync_bundled_icons_bg() {
 
         local stamp_file="$dst_dir/.malus-sync-stamp"
         local src_stamp
-        src_stamp="$(stat -c '%Y:%n' "$src_dir" "$src_dir/index.theme" 2>/dev/null | tr '\n' '|')"
+        # Con las carpetas de iconos: al cambiar uno cambia la fecha de la suya, no la del tema.
+        src_stamp="$(stat -c '%Y:%n' "$src_dir" "$src_dir/index.theme" "$src_dir"/*/*/ 2>/dev/null | tr '\n' '|')"
         local needs_sync=0
         if [ ! -f "$dst_dir/index.theme" ]; then
             needs_sync=1
-        elif [ "$icon_theme" = "Malus" ] || [ "$icon_theme" = "Malus-Dark" ]; then
-            if [ ! -f "$stamp_file" ] || [ "$(cat "$stamp_file" 2>/dev/null || true)" != "$src_stamp" ]; then
-                needs_sync=1
-            fi
+        elif [ "$(cat "$stamp_file" 2>/dev/null || true)" != "$src_stamp" ]; then
+            needs_sync=1
         fi
 
         if [ "$needs_sync" -eq 1 ]; then

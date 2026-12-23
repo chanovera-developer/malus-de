@@ -1185,4 +1185,50 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    /// Glifos `"…-symbolic"` que nombra el código de `dir`.
+    fn glyphs_used_in(dir: &Path, out: &mut std::collections::BTreeSet<String>) {
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                glyphs_used_in(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = fs::read_to_string(&path).unwrap();
+                let names = source.split('"').filter(|s| s.len() > "-symbolic".len() && s.ends_with("-symbolic"));
+                out.extend(names.filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).map(String::from));
+            }
+        }
+    }
+
+    #[test]
+    fn every_glyph_we_use_is_from_phosphor() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut used = std::collections::BTreeSet::new();
+        for krate in fs::read_dir(root.join("crates")).unwrap().flatten() {
+            let src = krate.path().join("src");
+            if src.is_dir() {
+                glyphs_used_in(&src, &mut used);
+            }
+        }
+        // Nombre inventado de una prueba de Branches.
+        used.remove("unknown-symbolic");
+        assert!(used.len() > 150, "{}", used.len());
+
+        for theme in ["Malus", "Malus-Dark"] {
+            // Por nombre: si en alguna carpeta hay otro dibujo, GTK puede elegirlo según el tamaño.
+            let mut phosphor: std::collections::HashMap<String, bool> = Default::default();
+            for context in fs::read_dir(root.join("assets/icons").join(theme)).unwrap().flatten() {
+                for folder in fs::read_dir(context.path()).into_iter().flatten().flatten() {
+                    for icon in fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+                        let file = icon.file_name().to_string_lossy().into_owned();
+                        let Some(name) = file.strip_suffix(".svg").filter(|n| used.contains(*n)) else { continue };
+                        let svg = fs::read_to_string(icon.path()).unwrap_or_default();
+                        *phosphor.entry(name.to_string()).or_insert(true) &= svg.contains("viewBox=\"0 0 256 256\"");
+                    }
+                }
+            }
+            let wrong: Vec<_> = used.iter().filter(|n| phosphor.get(*n) != Some(&true)).collect();
+            assert!(wrong.is_empty(), "{theme}: añádelos a scripts/phosphor-icons.py: {wrong:?}");
+        }
+    }
 }

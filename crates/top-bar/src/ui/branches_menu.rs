@@ -1762,8 +1762,8 @@ fn build_view_menu(title: &str) -> MenuButton {
     for (mode_id, icon, key, shortcut) in [
         ("icons", "view-grid-symbolic", "branches_menu.view_as_icons", "⌘1"),
         ("list", "view-list-symbolic", "branches_menu.view_as_list", "⌘2"),
-        ("columns", "view-dual-symbolic", "branches_menu.view_as_columns", "⌘3"),
-        ("gallery", "view-paged-symbolic", "branches_menu.view_as_gallery", "⌘4"),
+        ("columns", "view-column-symbolic", "branches_menu.view_as_columns", "⌘3"),
+        ("gallery", "view-gallery-symbolic", "branches_menu.view_as_gallery", "⌘4"),
     ] {
         let (btn, check) = create_check_menu_item_dynamic(false, Some(icon), t(key), Some(shortcut), true);
         close_submenus_on_hover(&btn, &submenus);

@@ -728,8 +728,8 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
     for (i, (mode, icon, es_tip, en_tip)) in [
         ("icons", "view-grid-symbolic", "Iconos", "Icons"),
         ("list", "view-list-symbolic", "Lista", "List"),
-        ("columns", "view-dual-symbolic", "Columnas", "Columns"),
-        ("gallery", "view-paged-symbolic", "Galería", "Gallery"),
+        ("columns", "view-column-symbolic", "Columnas", "Columns"),
+        ("gallery", "view-gallery-symbolic", "Galería", "Gallery"),
     ]
     .into_iter()
     .enumerate()
