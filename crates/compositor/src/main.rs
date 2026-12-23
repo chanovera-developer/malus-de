@@ -18,6 +18,7 @@ pub mod screenshot_ui;
 pub mod shadow;
 pub mod shortcuts;
 pub mod snap_layouts;
+pub mod spatial;
 pub mod canopy_motion;
 pub mod canopy_visual;
 pub mod client_trust;

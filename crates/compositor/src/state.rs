@@ -827,6 +827,7 @@ pub struct MalusState {
     /// Cristal que va debajo del icono cuando se arrastra un control del Centro de Control.
     pub dnd_icon_glass: Option<malus_de_common::ipc::GlassRegion>,
     pub active_screen_recording: Option<crate::recording::ScreenRecordingSession>,
+    pub spatial: crate::spatial::SpatialCompositorEngine,
     pub screenshot_ui: crate::screenshot_ui::ScreenshotUiState,
     pub snap_layouts: crate::snap_layouts::SnapLayoutsState,
     pub media_keys: crate::media_keys::MediaKeysState,
@@ -2665,6 +2666,7 @@ impl MalusState {
             dnd_icon_cache_dirty: false,
             dnd_icon_glass: None,
             active_screen_recording: None,
+            spatial: crate::spatial::SpatialCompositorEngine::new(),
             screenshot_ui: crate::screenshot_ui::ScreenshotUiState::new(),
             snap_layouts: crate::snap_layouts::SnapLayoutsState::new(),
             media_keys: crate::media_keys::MediaKeysState::new(),
@@ -3794,6 +3796,7 @@ impl MalusState {
 
     pub fn process_ipc_messages(&mut self) {
         self.tick_pending_paste();
+        self.process_spatial_events();
         while let Some(msg) = self.ipc_broadcaster.try_recv() {
             self.loop_last_activity = Instant::now();
             if self.is_session_locked() && !Self::ipc_message_allowed_when_locked(&msg) {
@@ -4319,6 +4322,64 @@ impl MalusState {
                 }
                 IpcMessage::ReleaseDockKeyboardFocus => {
                     self.release_dock_keyboard_focus();
+                }
+                IpcMessage::ConfigureUniversalControl {
+                    enabled,
+                    push_through_edge,
+                    left_edge_device,
+                    right_edge_device,
+                } => {
+                    self.spatial.configure_universal_control(
+                        enabled,
+                        push_through_edge,
+                        left_edge_device,
+                        right_edge_device,
+                    );
+                }
+                IpcMessage::CreateVirtualDisplay {
+                    session_id,
+                    target_fingerprint,
+                    width,
+                    height,
+                    scale,
+                    fps,
+                    side,
+                    jpeg_quality,
+                } => {
+                    self.create_virtual_display(
+                        session_id,
+                        target_fingerprint,
+                        width,
+                        height,
+                        scale,
+                        fps,
+                        side,
+                        jpeg_quality,
+                    );
+                }
+                IpcMessage::DestroyVirtualDisplay => {
+                    self.destroy_virtual_display();
+                }
+                IpcMessage::StartRemoteWindowStream {
+                    session_id,
+                    target_fingerprint,
+                    window_id,
+                    fps,
+                    jpeg_quality,
+                } => {
+                    self.start_remote_window_stream(
+                        session_id,
+                        target_fingerprint,
+                        window_id,
+                        fps,
+                        jpeg_quality,
+                    );
+                }
+                IpcMessage::StopRemoteWindowStream { session_id } => {
+                    self.stop_remote_window_stream(&session_id);
+                }
+                IpcMessage::UniversalControlReleased => {
+                    self.spatial.release_universal_control_capture(false);
                 }
                 _ => {}
             }
@@ -11742,6 +11803,7 @@ impl XdgShellHandler for MalusState {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        let _ = self.get_or_assign_window_id(surface.wl_surface());
         tracing::info!("✨ Nueva ventana XDG Toplevel recibida y mapeada en Space!");
         let target_output = self
             .seat

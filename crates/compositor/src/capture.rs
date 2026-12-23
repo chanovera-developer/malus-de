@@ -257,6 +257,215 @@ pub fn capture_isolated_window_to_png(
     Ok(())
 }
 
+/// Captura una ventana individual aislada en RGBA en memoria (sin disco) para Ventana Remota Individual (ADR 0025).
+#[allow(clippy::too_many_arguments)]
+pub fn capture_isolated_window_rgba(
+    renderer: &mut GlesRenderer,
+    ssd: &mut crate::ssd::SsdManager,
+    squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,
+    window: &Window,
+    window_loc_logical: Point<i32, Logical>,
+    output_origin_logical: Point<i32, Logical>,
+    screen_size: Size<i32, Physical>,
+    scale: f64,
+    win_phys_r: Option<i32>,
+    is_dark_theme: bool,
+) -> Result<(u32, u32, Vec<u8>)> {
+    let captured = capture_window_offscreen(
+        renderer,
+        ssd,
+        squircle_shader,
+        None,
+        window,
+        window_loc_logical,
+        output_origin_logical,
+        screen_size,
+        scale,
+        win_phys_r,
+        is_dark_theme,
+        None,
+    )?;
+    let tex_size = smithay::backend::renderer::Texture::size(&captured.texture);
+    let w = tex_size.w.max(1);
+    let h = tex_size.h.max(1);
+    let mut tex = captured.texture;
+    let target = renderer
+        .bind(&mut tex)
+        .map_err(|e| anyhow::anyhow!("No se pudo enlazar textura de ventana remota: {e:?}"))?;
+    let region = Rectangle::from_size(Size::<i32, BufferCoord>::from((w, h)));
+    let mapping = renderer
+        .copy_framebuffer(&target, region, Fourcc::Abgr8888)
+        .map_err(|e| anyhow::anyhow!("No se pudo leer textura de ventana remota: {e:?}"))?;
+    let mapped = renderer
+        .map_texture(&mapping)
+        .map_err(|e| anyhow::anyhow!("No se pudo mapear textura de ventana remota: {e:?}"))?;
+    let rgba = unpremultiply_rgba(&mapped);
+    Ok((w as u32, h as u32, rgba))
+}
+
+/// Renderiza un output virtual (`VIRTUAL-GRAFT-1`) completo a un buffer RGBA en memoria para
+/// streaming de Pantalla Externa Virtual (ADR 0025).
+#[allow(clippy::too_many_arguments)]
+pub fn render_virtual_output_rgba(
+    renderer: &mut GlesRenderer,
+    ssd: &mut crate::ssd::SsdManager,
+    squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,
+    output_origin_logical: Point<i32, Logical>,
+    output_size_physical: Size<i32, Physical>,
+    scale: f64,
+    windows: &[(Window, Point<i32, Logical>)],
+    cursor_local_px: Option<(i32, i32)>,
+    is_dark_theme: bool,
+) -> Result<(u32, u32, Vec<u8>)> {
+    let w = output_size_physical.w.max(1);
+    let h = output_size_physical.h.max(1);
+    let buf_size: Size<i32, BufferCoord> = Size::from((w, h));
+    let mut tex: GlesTexture = renderer
+        .create_buffer(Fourcc::Abgr8888, buf_size)
+        .map_err(|e| anyhow::anyhow!("No se pudo crear buffer offscreen virtual: {e:?}"))?;
+
+    let scale_f = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let render_scale = Scale::from(scale_f);
+
+    // Construir todos los elementos de ventana antes de enlazar el FBO y abrir `frame`.
+    let mut prepared = Vec::with_capacity(windows.len());
+    for (win, win_loc) in windows {
+        let Some(surface) = win.wl_surface() else {
+            continue;
+        };
+        let rel_logical = Point::<i32, Logical>::from((
+            win_loc.x - output_origin_logical.x,
+            win_loc.y - output_origin_logical.y,
+        ));
+        let rel_phys: Point<i32, Physical> = rel_logical.to_physical_precise_round(scale_f);
+        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                renderer,
+                surface.as_ref(),
+                rel_phys,
+                render_scale,
+                1.0,
+                Kind::Unspecified,
+            );
+        if elements.is_empty() {
+            continue;
+        }
+        let bbox = win.bbox();
+        let clip_rect = Rectangle::new(rel_phys, bbox.size.to_physical_precise_round(scale_f));
+        let ssd_elem = if crate::state::window_uses_ssd(win) {
+            let tb_h = (crate::ssd::SSD_TITLEBAR_HEIGHT as f64 * scale_f).round() as i32;
+            let tb_loc = Point::from((rel_phys.x, rel_phys.y - tb_h));
+            let title = crate::state::window_title_for_ssd(win);
+            ssd.render_element_for_window(
+                renderer,
+                surface.as_ref(),
+                tb_loc,
+                clip_rect.size.w.max(1),
+                tb_h.max(1),
+                scale_f,
+                &title,
+                true,
+                is_dark_theme,
+            )
+        } else {
+            None
+        };
+        let root_id = Id::from_wayland_resource(surface.as_ref());
+        prepared.push((root_id, elements, ssd_elem, clip_rect));
+    }
+
+    let pixels = {
+        let mut target = renderer
+            .bind(&mut tex)
+            .map_err(|e| anyhow::anyhow!("No se pudo enlazar FBO virtual: {e:?}"))?;
+        {
+            let mut frame = renderer
+                .render(&mut target, output_size_physical, Transform::Normal)
+                .map_err(|e| anyhow::anyhow!("No se pudo iniciar frame virtual: {e:?}"))?;
+            let full_rect = Rectangle::from_size(output_size_physical);
+            let bg = if is_dark_theme {
+                Color32F::new(0.08, 0.10, 0.14, 1.0)
+            } else {
+                Color32F::new(0.84, 0.88, 0.94, 1.0)
+            };
+            let _ = frame.clear(bg, &[full_rect]);
+
+            for (root_id, elements, ssd_elem, clip_rect) in &prepared {
+                crate::window_corners::render_window_elements(
+                    &mut frame,
+                    scale_f,
+                    &[full_rect],
+                    squircle_shader,
+                    root_id,
+                    elements,
+                    ssd_elem.as_ref(),
+                    *clip_rect,
+                    None,
+                    false,
+                    false,
+                    crate::window_corners::WindowBorder::NONE,
+                    None,
+                    None,
+                );
+            }
+            let _ = frame
+                .finish()
+                .map_err(|e| anyhow::anyhow!("Error finalizando frame virtual: {e:?}"))?;
+        }
+        let region = Rectangle::from_size(buf_size);
+        let mapping = renderer
+            .copy_framebuffer(&target, region, Fourcc::Abgr8888)
+            .map_err(|e| anyhow::anyhow!("Error leyendo framebuffer virtual: {e:?}"))?;
+        let mapped = renderer
+            .map_texture(&mapping)
+            .map_err(|e| anyhow::anyhow!("Error mapeando framebuffer virtual: {e:?}"))?;
+        mapped.to_vec()
+    };
+
+    let mut rgba = pixels;
+    if let Some((cx, cy)) = cursor_local_px {
+        draw_software_cursor(&mut rgba, w as usize, h as usize, cx, cy);
+    }
+    Ok((w as u32, h as u32, rgba))
+}
+
+/// Dibuja un puntero nítido blanco con borde negro sobre el buffer RGBA de la Pantalla Virtual.
+fn draw_software_cursor(rgba: &mut [u8], w: usize, h: usize, cx: i32, cy: i32) {
+    let shape: [(i32, i32, bool); 34] = [
+        (0, 0, false), (0, 1, false), (1, 1, false), (0, 2, false), (1, 2, true), (2, 2, false),
+        (0, 3, false), (1, 3, true), (2, 3, true), (3, 3, false),
+        (0, 4, false), (1, 4, true), (2, 4, true), (3, 4, true), (4, 4, false),
+        (0, 5, false), (1, 5, true), (2, 5, true), (3, 5, true), (4, 5, true), (5, 5, false),
+        (0, 6, false), (1, 6, true), (2, 6, true), (3, 6, true), (4, 6, false),
+        (0, 7, false), (1, 7, true), (2, 7, false), (3, 7, false),
+        (0, 8, false), (1, 8, false), (0, 9, false), (2, 8, false),
+    ];
+    for (dx, dy, is_fill) in shape {
+        let px = cx + dx;
+        let py = cy + dy;
+        if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+            let off = ((py as usize) * w + (px as usize)) * 4;
+            if off + 4 <= rgba.len() {
+                if is_fill {
+                    rgba[off] = 255;
+                    rgba[off + 1] = 255;
+                    rgba[off + 2] = 255;
+                    rgba[off + 3] = 255;
+                } else {
+                    rgba[off] = 15;
+                    rgba[off + 1] = 18;
+                    rgba[off + 2] = 24;
+                    rgba[off + 3] = 255;
+                }
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn capture_window_offscreen(
     renderer: &mut GlesRenderer,

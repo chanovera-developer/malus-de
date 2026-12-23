@@ -2607,6 +2607,12 @@ pub fn run_drm() -> Result<()> {
                 libinput_devices_ev.borrow_mut().retain(|d| d != &device);
             }
             InputEvent::Keyboard { event } => {
+                if state.spatial.handle_local_key(
+                    event.key_code().raw(),
+                    event.state() == smithay::backend::input::KeyState::Pressed,
+                ) {
+                    return;
+                }
                 if let Some(keyboard) = state.seat.get_keyboard() {
                     crate::shortcuts::dispatch_keyboard_input(
                         state,
@@ -2635,6 +2641,21 @@ pub fn run_drm() -> Result<()> {
                     let mut current_pos = pointer.current_location();
                     current_pos.x += event.delta_x();
                     current_pos.y += event.delta_y();
+                    let bounds = state.spatial_desktop_bounds();
+                    let locked = state.is_session_locked();
+                    if let Some(trigger_msg) = state.spatial.handle_local_pointer_motion(
+                        event.delta_x(),
+                        event.delta_y(),
+                        current_pos,
+                        bounds,
+                        locked,
+                    ) {
+                        state.ipc_broadcaster.broadcast(&trigger_msg);
+                        return;
+                    }
+                    if state.spatial.is_capturing_universal_control() {
+                        return;
+                    }
                     let point = clamp_pointer_location(state, current_pos);
                     state.last_pointer_location = Some(point);
                     state.shake_cursor.record_motion(
@@ -2773,6 +2794,13 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::PointerButton { event } => {
+                let is_pressed_uc = event.state() == ButtonState::Pressed;
+                if state
+                    .spatial
+                    .handle_local_pointer_button(event.button_code(), is_pressed_uc)
+                {
+                    return;
+                }
                 if let Some(pointer) = state.seat.get_pointer() {
                     let point = pointer.current_location();
                     state.last_pointer_location = Some(point);
@@ -3177,6 +3205,15 @@ pub fn run_drm() -> Result<()> {
                 }
             }
             InputEvent::PointerAxis { event } => {
+                if state.spatial.is_capturing_universal_control() {
+                    let dx = event.amount(Axis::Horizontal).unwrap_or(0.0);
+                    let dy = event.amount(Axis::Vertical).unwrap_or(0.0);
+                    let disc_x = event.amount_v120(Axis::Horizontal).unwrap_or(0.0) as i32 / 120;
+                    let disc_y = event.amount_v120(Axis::Vertical).unwrap_or(0.0) as i32 / 120;
+                    if state.spatial.handle_local_pointer_axis(dx, dy, disc_x, disc_y) {
+                        return;
+                    }
+                }
                 if let Some(vertical) = event.amount(Axis::Vertical) {
                     if state.handle_app_switcher_deck_axis(vertical) {
                         return;
@@ -3930,6 +3967,7 @@ pub fn run_drm() -> Result<()> {
                 let has_pending_captures = !state.pending_black_holes.is_empty()
                     || !state.active_animations.is_empty()
                     || !state.pending_window_screenshot_requests.is_empty()
+                    || state.spatial.has_due_capture()
                     || theme_capture_request.is_some()
                     || workspace_switch_pending;
                 if out_surface.is_flip_pending() && !has_pending_captures {
@@ -4842,6 +4880,13 @@ pub fn run_drm() -> Result<()> {
                         }
                     }
                 }
+
+                // Capturas offscreen de Continuidad Espacial (Pantalla Externa Virtual y Ventana Remota Individual).
+                state.tick_spatial_captures(
+                    &mut renderer,
+                    window_squircle_shader.as_deref(),
+                    is_dark_theme,
+                );
 
                 let canopy_frame = if state
                     .canopy

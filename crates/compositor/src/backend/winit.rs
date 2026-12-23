@@ -1685,6 +1685,11 @@ pub fn run_winit() -> Result<()> {
                         crate::capture::write_capture_error(&destination, &error);
                     }
                 }
+                state.tick_spatial_captures(
+                    renderer,
+                    window_squircle_shader.as_ref(),
+                    is_dark_theme,
+                );
                 let canopy_frame = if state.canopy.is_visible() {
                     let gpu_glass = blur_pipeline.as_ref().is_some_and(|b| b.has_control_center_glass());
                     if let Some((spot_rect, mask_opt, mask_sz, spot_alpha)) = state
