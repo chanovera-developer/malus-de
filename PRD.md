@@ -1,343 +1,388 @@
-# Malus DE: Product Requirements Document (PRD) & Arquitectura Técnica
+# Malus DE: requisitos del producto (PRD)
 
-**Versión:** 2.0.0  
-**Estado:** Activo / Producción Temprana (Sesión DRM/KMS Nativa)  
-**Stack Principal:** Rust (Edición 2021), Smithay 0.7, Wayland Protocols, GTK4 / Libadwaita + Layer Shell, OpenGL ES / GLSL Shaders, PipeWire/WirePlumber, NetworkManager, BlueZ, XWayland  
+**Versión:** 3.0.0 (2026-12-23)  
+**Estado del proyecto:** prototipo funcional en desarrollo activo, con sesión Wayland propia sobre DRM/KMS  
+**Tecnología:** Rust (edición 2021), Smithay 0.7, GTK4 / Libadwaita con Layer Shell, OpenGL ES, PipeWire, NetworkManager, BlueZ, XWayland  
+**Licencia:** GPL-3.0-or-later
 
----
+Este es el único PRD del proyecto. Dice qué debe ser Malus DE, qué existe hoy y qué falta. Sustituye también a `prd_entorno_escritorio.md`, que se eliminó al fusionarlo aquí.
 
-## 1. Visión del Producto
+- El **cómo y el porqué** de cada pieza están en los [ADR](docs/decisiones/), y el **historial** en el [DEVLOG](docs/DEVLOG.md). Si un ADR y este documento no coinciden en un detalle técnico, manda el ADR.
+- Los estados se comprobaron contra el código el 2026-12-23. «Hecho» significa que está implementado, no que se haya probado en todo tipo de hardware.
+- **Estados:** ✅ hecho · 🟡 en progreso · 📋 planificado · ⏸️ aplazado · ❌ descartado.
 
-**Malus DE** es un entorno de escritorio independiente para Linux que combina la estética, coherencia visual y ergonomía de **macOS** con el rendimiento, control y privacidad de Linux y Wayland moderno:
-1. **Identidad Visual Squircle y Glassmorphism:** Esquinas continuas mediante superelipses ($n \approx 4.2$) y desenfoque acelerado por GPU.
-2. **Shell Desacoplada y Modular:** Compositor Wayland ultra-ligero ([`Smithay`](https://github.com/Smithay/smithay)) con clientes shell independientes que se comunican mediante protocolos estándar de Wayland (`wlr-layer-shell`, `xdg-shell`).
-3. **Ergonomía macOS Auténtica:** 
-   - Barra superior global (Menú Apple, Global Menu reactivo a la ventana activa, Centro de Control, Reloj).
-   - Dock flotante con efecto aumento (*magnification*), miniaturas de ventanas minimizadas y animación *Magic Lamp* / *Genie*.
-   - Lanzador universal tipo Canopy (`Cmd + Espacio`).
-4. **Continuidad y Ecosistema:** Soporte nativo para interoperabilidad con dispositivos Apple (compatibilidad con AirDrop mediante protocolos AWDL/BLE).
+**Contenido:** [1. Visión](#1-visión) · [2. Arquitectura](#2-arquitectura) · [3. Componentes](#3-componentes) · [4. Hitos](#4-hitos) · [5. Trabajo pendiente](#5-trabajo-pendiente) · [Anexo A. Navegador](#anexo-a-plan-del-navegador-m25)
 
 ---
 
-## 2. Arquitectura General del Sistema
+## 1. Visión
 
-El entorno se organiza como un **monorepo Rust (Cargo Workspace de 16 crates)** completamente aislado de GNOME (`XDG_CONFIG_HOME=~/.config/malus-de`, backend `keyfile` de GSettings, `malus-portals.conf`).
+Malus DE es un entorno de escritorio independiente para Linux. Une la estética y la ergonomía de **macOS**, la organización de ventanas de **Windows** y el control y la privacidad de Linux.
+
+No es una extensión ni una adaptación de GNOME Shell: tiene su propio compositor y su propio shell, escritos en Rust. Usa servicios estándar del sistema (NetworkManager, BlueZ, PipeWire, UPower, polkit) y ejecuta sin cambios las aplicaciones GTK, Qt, Electron y X11.
+
+### 1.1. Principios
+
+1. **Fidelidad a macOS.** Barra superior con menú global, Dock con lupa, Canopy, Centro de Control, Mission Control y ventanas con semáforo. Donde macOS no tiene referencia, el diseño es propio pero coherente.
+2. **Un solo lenguaje visual.** Se aplica a todo el sistema, también a las aplicaciones propias:
+   - todas las esquinas son squircle con exponente n = 4,2, nunca el `border-radius` circular de CSS;
+   - los materiales son cristal translúcido con desenfoque por GPU, en claro y en oscuro;
+   - los iconos simbólicos salen de Phosphor;
+   - los controles salen de `malus-de-ui`, no se copian en cada aplicación.
+3. **Aislamiento de GNOME.** Usar Malus DE no cambia la configuración de una sesión GNOME en el mismo equipo, ni al revés.
+4. **Privacidad local.** Sin cuentas obligatorias. El historial, las contraseñas y el emparejamiento entre equipos se quedan en los equipos del usuario.
+5. **Ligereza.** En reposo, un único proceso GTK4 residente y ningún fotograma nuevo si nada cambia. Debe ir fluido en equipos modestos: la referencia es un Celeron N5100.
+6. **Seguridad por defecto.** Las aplicaciones aisladas no acceden a protocolos privilegiados, y un fallo del bloqueo nunca deja ver el escritorio.
+
+### 1.2. Fuera del alcance
+
+- Receptor de AirPlay y duplicación de pantalla de iPhone: dependen de protocolos cerrados de Apple ([ADR 0011](docs/decisiones/0011-general-pendiente.md), [ADR 0019](docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md)).
+- Widgets de Android en el escritorio: Android no permite exportarlos.
+- Reescribir el shell en `wgpu`: descartado ([ADR 0001](docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md)).
+- Damage tracking parcial con `glScissor` en el pase inmediato: rompe el desenfoque y el triple búfer ([ADR 0002](docs/decisiones/0002-arquitectura-damage-tracking-y-desenfoque-gpu.md)).
+
+---
+
+## 2. Arquitectura
+
+### 2.1. Procesos de la sesión
 
 ```mermaid
 graph TD
-    subgraph CompositorCore ["Núcleo Compositor (malus-de-compositor · Smithay 0.7)"]
-        Compositor["Compositor Wayland + XWayland\n(backend/drm.rs, winit.rs, xwayland.rs)"]
-        Shaders["Pipeline GLES/GLSL:\n- Squircle SDF & Window Corners\n- Sombras Procedurales n=4.2 (shadow.rs)\n- Dual-Kawase Blur con Caché de Fondo (blur.rs)\n- Genie Effect, Canopy Visual & Theme Transition"]
-        Protocols["Protocolos Wayland:\n- xdg-shell, layer-shell, fractional-scale\n- zxdg-decoration (SSD), ext-session-lock\n- wp_presentation_time, screencopy"]
-        IPC["Daemon IPC Socket & D-Bus\n(/run/user/$UID/malus-de.sock,\nDisplayConfig, AppMenu)"]
+    subgraph Residentes ["Siempre en marcha"]
+        Compositor["malus-de-compositor<br/>Wayland, XWayland, efectos, fondo de pantalla,<br/>Canopy, Mission Control, OSD"]
+        Shell["malus-de-shell (único proceso GTK4)<br/>barra superior, Dock, notificaciones,<br/>iconos del escritorio"]
+        Clip["malus-de-clipboard<br/>historial, sin ventana"]
+        Polkit["malus-de-polkit-agent<br/>sin ventana"]
+        Link["malus-de-link<br/>archivos, Graft y teléfono"]
     end
 
-    subgraph SharedCore ["Bibliotecas Compartidas del Workspace"]
-        Common["malus-de-common\n(config, ipc, theme, wayland, logging)"]
-        Dialogs["malus-de-dialogs\n(Diálogos modales del sistema)"]
+    subgraph Demanda ["Se abren al usarlos"]
+        Apps["Branches · Ajustes · Terminal · Contraseñas"]
+        Dialogs["clipboard-ui · polkit-dialog · screenshot<br/>portal · spatial-viewer"]
+        Lock["malus-de-session-lock<br/>bloqueo y pantalla de acceso"]
     end
 
-    subgraph ShellComponents ["Componentes Shell (GTK4 Layer-Shell)"]
-        TopBar["Top Bar (malus-de-top-bar)\n- Menú Apple & Menú Global\n- Centro de Control & Reloj"]
-        Dock["Floating Dock (malus-de-dock)\n- Magnificación, Stacks y Miniaturas"]
-        Canopy["Canopy (malus-de-canopy)\n- Lanzador, Calculadora & Archivos"]
-        Clipboard["Portapapeles (malus-de-clipboard)\n- Historial Super + V"]
-        Screenshot["Captura & Grabación (malus-de-screenshot)\n- Foto PNG & Vídeo MP4 H.264"]
-        Notifications["Notificaciones (malus-de-notifications)\n- Daemon D-Bus & Drawer"]
-        SessionLock["Bloqueo (malus-de-session-lock)\n- Lockscreen & Agente Polkit"]
-        Wallpaper["Fondo (malus-de-wallpaper)\n- Capa Background estática/dinámica"]
+    subgraph Sistema ["Servicios del sistema"]
+        Sys["PipeWire · NetworkManager · BlueZ<br/>UPower · logind · polkit · PAM"]
     end
 
-    subgraph NativeAppsAndTools ["Aplicaciones Nativas, CLI & Wrappers"]
-        Settings["Ajustes (malus-de-settings)\n- Pantallas 4K, Red, Tema, Dock, Input"]
-        Branches["Branches (malus-de-branches)\n- Explorador macOS Finder (Fases 1-4)"]
-        Browser["Navegador Nativo (malus-de-browser)\n- GTK4 + CEF OSR + adblock-rust (M25)"]
-        Link["Malus Link (malus-de-link)\n- Integración móvil & AirDrop"]
-        Ctl["CLI (malus-de-ctl)\n- Control por terminal"]
-        IdeWrapper["Electron Wrapper (scripts/malus-ide-wrapper)\n- Botones semáforo sin reflujos"]
-    end
-
-    subgraph IntegrationServices ["Servicios del Sistema & Sesión"]
-        Session["Sesión Aislada (scripts/malus-session)\n+ install-session.sh + GDM .desktop"]
-        Audio["PipeWire / WirePlumber"]
-        Network["NetworkManager (D-Bus / nmcli)"]
-        BT["BlueZ (D-Bus)"]
-        Portals["xdg-desktop-portal-gtk, keyring & Polkit"]
-    end
-
-    TopBar -->|wlr-layer-shell: Top| Protocols
-    Dock -->|wlr-layer-shell: Top/Bottom| Protocols
-    Canopy -->|wlr-layer-shell: Overlay| Protocols
-    Notifications -->|wlr-layer-shell: Overlay| Protocols
-    SessionLock -->|ext-session-lock-v1| Protocols
-    Wallpaper -->|wlr-layer-shell: Background| Protocols
-    Settings -->|xdg-shell| Protocols
-    Branches -->|xdg-shell| Protocols
-    Browser -->|xdg-shell| Protocols
-    Clipboard -->|Wayland data-control| Protocols
-    Screenshot -->|screencopy / IPC| Protocols
-
-    TopBar <-->|IPC| IPC
-    Dock <-->|IPC| IPC
-    Settings <-->|IPC / TOML| IPC
-    Ctl -->|IPC| IPC
-
-    ShellComponents --> SharedCore
-    NativeAppsAndTools --> Common
-    TopBar --> IntegrationServices
-    Settings --> IntegrationServices
-    Session -.->|Inicia| CompositorCore
-    Session -.->|Inicia| ShellComponents
+    Shell -->|layer-shell + IPC| Compositor
+    Apps -->|xdg-shell| Compositor
+    Dialogs --> Compositor
+    Lock -->|ext-session-lock-v1| Compositor
+    Clip -->|data-control| Compositor
+    Link <-->|IPC y socket espacial| Compositor
+    Clip --> Dialogs
+    Polkit --> Dialogs
+    Shell --> Sys
+    Apps --> Sys
+    Polkit --> Sys
 ```
 
----
+El shell se unificó en un proceso para ahorrar memoria ([ADR 0026](docs/decisiones/0026-arquitectura-ligera-shell-unificado.md)). La barra, el Dock, las notificaciones y el escritorio son bibliotecas dentro de `malus-de-shell`.
 
-## 3. Especificación de Componentes
+### 2.2. Crates
 
-### 3.1. Barra Superior y Centro de Control (`crates/top-bar`)
-* **Principio Rector de Diseño:** Reimplementación fiel y estricta de la ergonomía, jerarquía y disposición espacial de **macOS** (Big Sur / Sonoma / Sequoia).
-* **Ubicación:** `Layer: Top`, altura 28px-32px, anclada a los bordes superior, izquierdo y derecho.
-* **Componentes Principales:**
-  1. **Menú del Sistema (Menú Apple):**
-     - Icono de manzana en el extremo izquierdo absoluto.
-     - Opciones: *Acerca de este equipo*, *Preferencias del Sistema...*, separador, *Bloquear Pantalla*, *Cerrar Sesión...*, *Reiniciar...*, *Apagar...*.
-  2. **Menú Global Dinámico:**
-     - Título en negrita de la aplicación enfocada.
-     - Menús contextuales (*Archivo*, *Editar*, *Ver*, *Ventana*, *Ayuda*) con atajos de teclado estándar.
-  3. **Disposición de Menu Extras en la Esquina Superior Derecha (Orden Estricto):**
-     De izquierda a derecha hacia el borde derecho de la pantalla:
-     - **Auto-Tiling & Perfil de Energía:** Conmutadores discretos de gestión de ventanas y rendimiento.
-     - **AirDrop / Malus Link:** Icono de conexión móvil con popover de estado y visibilidad.
-     - **Bluetooth (Menu Extra):** Icono dinámico con popover propio (switch maestro, lista de dispositivos emparejados, batería, conexión directa a un clic y acceso a preferencias).
-     - **Wi-Fi (Menu Extra):** Icono dinámico de señal con popover propio (switch maestro, red activa con checkmark, lista de redes disponibles, conexión a un clic y acceso a preferencias).
-     - **Sonido (Menu Extra):** Icono dinámico con popover propio (slider horizontal de volumen suave, mute, dispositivo de salida activo con checkmark y acceso a preferencias).
-     - **Canopy Search:** Icono de lupa (`Cmd + Espacio`).
-     - **Centro de Control (Control Center):** Ubicado en la esquina derecha (inmediatamente a la izquierda del reloj). Dispone del icono de diseño auténtico de macOS: **dos interruptores en cápsula horizontal (`control-center-symbolic`)**, no un engranaje.
-     - **Reloj y Fecha:** Extremo derecho absoluto (`%a %-d %b  %H:%M:%S`), anclaje del Centro de Notificaciones.
-  4. **Centro de Control Desplegable (Popover Unificado):**
-     - **Icono disparador:** Icono auténtico de doble cápsula (`control-center-symbolic`).
-     - **Contenedor animado:** Ventana emergente con esquinas redondeadas (16px), fondo translúcido y navegación interna mediante `GtkStack` con transiciones deslizantes.
-     - **Vista Principal:**
-       - **Matriz 2x2 de Módulos Superiores:**
-         - **Wi-Fi:** Botón circular izquierdo para encender/apagar de un toque. Botón derecho con nombre de SSID actual y flecha `>` para abrir la subvista.
-         - **Bluetooth:** Botón circular para encender/apagar. Botón derecho con nombre de dispositivo conectado (ej. *soundcore Space One*) y flecha `>` para abrir la subvista.
-         - **AirDrop:** Botón circular con modo actual (*Todos*, *Contactos*, *Desactivado*) y navegación a subvista.
-         - **Modo Oscuro:** Conmutador directo con icono solar/lunar.
-       - **Tarjeta Deslizadora de Sonido:**
-         - Control de volumen interactivo en tiempo real conectado a PipeWire vía `wpctl` y servicio asíncrono.
-         - Botón de silencio con cambio automático de icono según nivel de volumen.
-       - **Tarjeta Deslizadora de Pantalla, Disposición y Enlace Físico 1:1 (TrueSize Link):**
-         - Deslizador rápido de brillo y deslizador de escala maestra/primaria (100% a 250%).
-         - Botón de enlace `🔗 TrueSize 1:1` / `🔓 Escala Libre` para vincular matemáticamente ambas pantallas según su densidad física de píxeles (`163.18 PPI` en 27" ↔ `183.58 PPI` en 24", factor `1.125x`), recalculando instantáneamente las coordenadas lógicas contiguas sin solapamientos.
-         - Botón `📐 Disposición y Escalas ›` que abre la **Subvista de Pantallas Dual 4K** con:
-           - **Disposición Física (Arrangement):** Previsualización lado a lado (`⬅ Izquierda` / `➡ Derecha`), botón `⇄ Invertir Izq / Der`, selector de monitor principal (`★`), alineación vertical (`⬆ Arriba`, `⬌ Centro`, `⬇ Abajo`, `🖥 Escritorio y=519`) y ajuste fino vertical (`-50px` / `+50px`).
-           - **Escalado Individual por Monitor:** Deslizadores independientes (`100%`–`250%`) y botones de presets rápidos para **Monitor 1 (`DP-1 · LG 27" 4K`)** y **Monitor 2 (`HDMI-A-1 · Mi 24" 4K`)**, sincronizados automáticamente cuando el enlace 1:1 está activo.
-       - **Tarjeta y Selector de Teclado (`latam` Español Latinoamericano):**
-         - Distribución XKB predeterminada **`latam` (Español Latinoamericano)** con soporte completo para `ñ`, acentos muertos (`´`, `¨`) y símbolos latinoamericanos.
-         - Selector en vivo en el Centro de Control (`🇲🇽 Latam (ñ)`, `🇪🇸 España`, `🇺🇸 Inglés US`), indicador interactivo `⌨ LAT` en la Barra Superior y comando CLI `malus-ctl keyboard set latam`.
-       - **Tarjeta Multimedia "En Reproducción" (MPRIS D-Bus):**
-         - Título de canción/video, artista y nombre de la app (Brave, Spotify, VLC).
-         - Botones de pista anterior, play/pause y siguiente pista.
-       - **Accesos Rápidos Inferiores:** Canopy (`Cmd + Espacio`) y Preferencias del Sistema (`malus-de-settings`).
-     - **Subvista Wi-Fi:**
-       - Cabecera con botón de retorno `< Atrás`, título e interruptor maestro.
-       - Sección de *Red Actual* destacada con potencia de señal y marca de verificación.
-       - Sección de *Otras Redes* con escaneo en segundo plano, indicador de red protegida (candado) y botón de refresco.
-       - Conexión interactiva a redes al hacer clic mediante `NetworkService`.
-     - **Subvista Bluetooth:**
-       - Cabecera con botón `< Atrás`, título e interruptor maestro.
-       - Lista de dispositivos emparejados con icono según tipo (auriculares, teclado, ratón, teléfono), porcentaje de batería y estado de conexión.
-       - Alternancia de conexión/desconexión con un solo clic mediante `BluetoothService`.
-     - **Subvista AirDrop:**
-       - Configuración de modos de visibilidad y botón de prueba de recepción.
+Un workspace de Cargo con **25 crates**:
+
+| Grupo | Crates |
+| :--- | :--- |
+| Núcleo | `compositor`, `common` (configuración, IPC, traducciones, tema), `ctl` (línea de comandos) |
+| Shell | `shell` (binario), `top-bar`, `dock`, `notifications`, `wallpaper` (escritorio), `canopy` (lanza el Canopy del compositor) |
+| Interfaz | `ui` (componentes), `ui-gallery` (muestra), `dialogs` |
+| Servicios | `clipboard`, `clipboard-ui`, `polkit-agent`, `polkit-dialog`, `portal`, `session-lock`, `link`, `spatial-viewer`, `screenshot` |
+| Aplicaciones | `branches`, `settings`, `terminal`, `passwords` |
+
+### 2.3. Comunicación y configuración
+
+- **Wayland:** `xdg-shell`, `wlr-layer-shell`, `ext-session-lock`, `fractional-scale`, `viewporter`, `linux-dmabuf`, `presentation-time`, `xdg-decoration`, `xdg-dialog`, `xdg-foreign`, `security-context`, `data-control`, selección primaria y `xwayland-shell`.
+- **IPC propio:** el socket `malus-de-ipc.sock` del directorio de ejecución une el compositor, el shell, las aplicaciones y `malus-ctl`. Las sesiones de pantalla remota usan otro socket, binario.
+- **Configuración:** archivos TOML en `~/.config/malus-de/` que se aplican en vivo.
+- **Idiomas:** español e inglés.
+
+### 2.4. Sesión e instalación
+
+- El lanzador [`malus-session`](scripts/malus-session) aísla la sesión: `XDG_CONFIG_HOME` propio, GSettings con backend `keyfile` y portales propios ([`malus-portals.conf`](data/malus-portals.conf)).
+- Se entra desde GDM, SDDM, LightDM, greetd o una TTY.
+- El [instalador](automate-install.sh) funciona en Fedora, Arch, Debian, Ubuntu y derivadas. La distribución de referencia es Fedora 45.
+- [`malus-ide-wrapper`](scripts/malus-ide-wrapper) pone el semáforo en VS Code y Antigravity sin modificar sus archivos.
+- Pruebas en ventana, sin salir de la sesión actual: `cargo run -p malus-de-compositor -- --backend winit`.
 
 ---
 
-### 3.2. Módulo de Integración Móvil y AirDrop (`crates/link`)
-* **Objetivo:** Permitir enviar y recibir fotos, vídeos, enlaces y documentos entre dispositivos móviles (Android vía protocolo KDE Connect / iPhone vía AirDrop) y Malus DE sin cables ni cuentas en la nube.
-* **Arquitectura Actual:**
-  - Implementado como crate independiente [`crates/link`](file:///home/cristian/Proyectos/malus-de/crates/link/Cargo.toml) (`malus-de-link`) con `protocol.rs` y servicio D-Bus propio.
-  - Descubrimiento en red local e interoperabilidad futura con **`omdrop`** (AWDL/BLE) para compatibilidad directa con dispositivos Apple.
-* **Flujos de Usuario:**
-  1. **Recepción de Archivos (Móvil/Mac → Malus DE):**
-     - Al detectar una transferencia entrante, Malus DE muestra un banner de notificación interactivo con dispositivo remitente, archivo, tamaño y botones `Aceptar` / `Rechazar`.
-     - Al aceptar, el archivo se guarda automáticamente en `~/Descargas` y se puede abrir en Branches.
-  2. **Envío de Archivos (Malus DE → Móvil/Mac):**
-     - Integración con menú de compartir o mediante el applet de la Barra Superior / Canopy.
-  3. **Control de Privacidad en Centro de Control:**
-     - Selector de tres estados: *Desactivado*, *Solo Contactos* y *Todos* (con temporizador).
+## 3. Componentes
+
+Cada apartado describe lo que **ya funciona**. Lo que falta está en la línea «Pendiente» y, con más detalle, en el [apartado 5](#5-trabajo-pendiente).
+
+### 3.1. Compositor (`crates/compositor`)
+
+- **Backends:** DRM/KMS con varias pantallas y Winit (en ventana) para desarrollo. XWayland para aplicaciones X11.
+- **Rendimiento:** no dibuja si nada cambia, despacho inmediato mientras hay actividad, cursor por hardware y cristal ya dibujado en caché ([ADR 0003](docs/decisiones/0003-optimizacion-latencia-y-throttling-drm.md), [ADR 0027](docs/decisiones/0027-fluidez-equipos-modestos.md)).
+- **Efectos:** esquinas squircle, sombras procedurales, desenfoque Dual-Kawase con refracción en los bordes, esquinas redondeadas de la pantalla, transición animada entre claro y oscuro.
+- **Animaciones:** Genie o escala al minimizar, Hoyo Negro al cerrar y apertura y cierre comunes para los modales ([ADR 0021](docs/decisiones/0021-animacion-modales.md)).
+- **Decoraciones:** semáforo a la izquierda (cerrar, minimizar, maximizar) o a la derecha (minimizar, maximizar, cerrar) para las ventanas que no dibujan su propia barra.
+- **Pantallas:** escala fraccionaria por pantalla, conexión en caliente, disposición en vivo y enlace *TrueSize* 1:1 según la densidad física de cada panel.
+- **Fondo:** imagen, par claro/oscuro, degradado o color sólido. Lo dibuja el propio compositor.
+- **Pendiente:** compartir pantalla (M20), inactividad (M18), Night Shift, VRR y color (M19), métodos de entrada y protocolos para juegos (M21), y los puntos 2–7 del [ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md) sobre escalado.
+
+### 3.2. Ventanas y espacios (`crates/compositor`)
+
+- **Ajuste a bordes:** arrastrar a la izquierda o a la derecha ocupa media pantalla, y arriba maximiza. Una silueta muestra antes dónde quedará la ventana.
+- **Snap Layouts:** menú con seis plantillas al posar el cursor sobre el botón de maximizar.
+- **Mosaico automático:** se alterna desde la barra o con el teclado.
+- **Espacios:** hasta ocho escritorios virtuales, comunes a todas las pantallas.
+- **Mission Control y App Exposé:** todas las ventanas sin solaparse, barra de espacios, filtro al teclear y Quick Look con `Espacio`.
+- **Conmutador de aplicaciones**, **mostrar el escritorio** y **esquinas activas**.
+- **Gestos:** cambio de espacio, Mission Control y App Exposé siguiendo los dedos; pellizco para Canopy y para mostrar el escritorio; zoom y rotación hacia las aplicaciones. Agitar el ratón agranda el cursor.
+- **Pendiente:** ver [5.6](#56-ventanas-y-espacios).
+
+### 3.3. Barra superior y Centro de Control (`crates/top-bar`)
+
+- **Izquierda:** menú del sistema, nombre de la aplicación activa y su menú global (`com.canonical.dbusmenu`, con un menú estándar para las que no lo exportan).
+- **Derecha:** bandeja de aplicaciones (StatusNotifierItem), indicadores de estado, Centro de Control y reloj, que abre el Centro de Notificaciones. Qué iconos se muestran se elige en Ajustes.
+- **Menús de estado:** Wi-Fi, Bluetooth, sonido con mezclador por aplicación, batería y perfil de energía, mosaico automático, Malus Link y grabación en curso.
+- **Centro de Control:** cuadrícula editable de controles (Wi-Fi, Bluetooth, Malus Link, reproducción, modo oscuro, Concentración, pantalla, sonido, portapapeles) con subvistas.
+- **Pendiente:** indicadores de cámara, micrófono y pantalla en uso (M23).
+
+### 3.4. Dock (`crates/dock`)
+
+- **Aspecto:** flotante o de borde a borde, abajo o a los lados, con lupa, opacidad, separación e indicadores configurables.
+- **Contenido:** aplicaciones fijadas y recientes, carpetas (abanico, cuadrícula, lista o automático), ventanas minimizadas con miniatura y papelera.
+- **Comportamiento:** ocultación automática, Dock en las pantallas secundarias con ajustes propios, arrastrar para ordenar, fijar, abrir o mover archivos, rebote al lanzar, globos de avisos y progreso de descargas.
+- **Pendiente:** porcentaje de descarga en Chromium y Brave ([ADR 0013](docs/decisiones/0013-dock-progreso-descargas-chromium-pendiente.md)), lo único que falta para la Beta ([ADR 0014](docs/decisiones/0014-dock-beta-pendiente.md)).
+
+### 3.5. Canopy (`crates/compositor`)
+
+- Buscador universal en el centro de la pantalla, con cuatro modos: aplicaciones (`Super + 1`), archivos (`Super + 2`), acciones (`Super + 3`) y portapapeles (`Super + 4`).
+- Calcula operaciones aritméticas mientras se escribe.
+- El índice se actualiza solo al instalar aplicaciones o cambiar archivos.
+- **Pendiente:** ver [5.7](#57-canopy-dock-y-escritorio).
+
+### 3.6. Escritorio (`crates/wallpaper`)
+
+- Archivos de `~/Escritorio` como iconos, con selección elástica, Quick Look, menús y arrastrar y soltar.
+- Pilas por categoría, como en macOS.
+- La ventana del escritorio solo existe cuando hace falta, para ahorrar memoria.
+
+### 3.7. Notificaciones y Concentración (`crates/notifications`)
+
+- Avisos agrupados por aplicación, con acciones, respuesta rápida, miniaturas y Centro de Notificaciones.
+- **Concentración:** perfiles con horarios, aplicaciones permitidas y excepción para lo urgente.
+- Privacidad: la vista previa puede ocultarse con la sesión bloqueada.
+
+### 3.8. Portapapeles (`crates/clipboard`, `crates/clipboard-ui`)
+
+- Conserva lo copiado aunque se cierre la aplicación de origen: texto, enlaces, archivos, imágenes, PDF y RTF.
+- Historial local de hasta 50 elementos y 50 MiB (10 MiB por elemento), con búsqueda y fijados.
+- Omite por defecto lo que la aplicación marca como contraseña y lo que parece una credencial. El filtro es heurístico: no garantiza detectarlo todo y puede equivocarse.
+- Se abre desde Canopy, el Centro de Control o el menú global. `Super + V` pega, como en macOS.
+- **Pendiente:** decidir si tiene atajo propio.
+
+### 3.9. Captura y grabación (`crates/screenshot`)
+
+- Captura de pantalla, área o ventana aislada con fondo transparente, y miniatura flotante con editor.
+- Grabación MP4 (H.264 por hardware con VA-API, o por CPU) con temporizador y audio opcional.
+- Extracción de texto (OCR) de cualquier zona, en local con Tesseract.
+- **Pendiente:** ver [5.8](#58-captura-y-continuidad).
+
+### 3.10. Bloqueo, acceso y permisos (`crates/session-lock`, `crates/polkit-agent`)
+
+- Bloqueo con `ext-session-lock-v1` y PAM. Si el programa de bloqueo falla, la pantalla queda en negro y se relanza: nunca se ve el escritorio.
+- El mismo programa sirve de pantalla de acceso para greetd.
+- Diálogo de autorización propio para polkit, con contraseña o huella.
+- **Pendiente:** bloqueo automático por inactividad y al suspender (M18).
+
+### 3.11. Branches (`crates/branches`)
+
+Explorador de archivos, inspirado en Finder. Es el predeterminado del sistema y está en **Beta** (`v0.2.0-beta.1`).
+
+- **Vistas:** iconos (con posición libre o cuadrícula), lista, columnas y galería, con agrupación por secciones.
+- **Navegación:** pestañas, vista dividida, barra de ruta y barra lateral con favoritos, ubicaciones y etiquetas.
+- **Operaciones:** en segundo plano, con progreso, conflictos, deshacer y rehacer. Renombrado por lotes, compresión, carpetas inteligentes y papelera.
+- **Más:** Quick Look, texto en vivo, terminal incrustada, red (SMB, SFTP, NFS) y Malus Link.
+- Detalle en el [ADR 0006](docs/decisiones/0006-branches-pendiente.md) y el [ADR 0015](docs/decisiones/0015-branches-beta-pendiente.md).
+- **Pendiente:** panel Abrir/Guardar (M31) y sección Nube (M34).
+
+### 3.12. Ajustes (`crates/settings`)
+
+- Sustituye a GNOME Control Center, con la estructura de Ajustes del Sistema de macOS.
+- **Paneles:** Wi-Fi, Bluetooth, red y firewall, VPN, batería, General, accesibilidad, Aspecto, Canopy, barra de menús, Escritorio y Dock, fondo, pantallas, sonido, notificaciones, Concentración, tiempo de uso, pantalla bloqueada, privacidad, biometría, usuarios, cuentas, cartera, teclado, ratón, trackpad e impresoras.
+- **Pendiente:** algunos paneles muestran opciones con la etiqueta «por implementar» ([ADR 0010](docs/decisiones/0010-bateria-pendiente.md), [0011](docs/decisiones/0011-general-pendiente.md), [0012](docs/decisiones/0012-accesibilidad-pendiente.md)). Otras se guardan sin tener efecto: ver [5.5](#55-ajustes-que-se-guardan-pero-no-hacen-nada).
+
+### 3.13. Terminal (`crates/terminal`)
+
+- Terminal propia con pestañas, perfiles de color, autosugerencias y resaltado de sintaxis ([ADR 0023](docs/decisiones/0023-app-terminal.md)).
+- **Pendiente:** completar la prueba en pantalla.
+
+### 3.14. Contraseñas (`crates/passwords`)
+
+- Contraseñas, códigos de verificación y redes Wi-Fi, guardados en el llavero del sistema ([ADR 0020](docs/decisiones/0020-app-contrasenas.md)).
+- **Pendiente:** desbloqueo con huella, importar y exportar, ventana de configuración, extensión del navegador y autorrelleno.
+
+### 3.15. Continuidad (`crates/link`, `crates/spatial-viewer`)
+
+- **Archivos con cualquier dispositivo:** compatible con LocalSend, por la red local. AirDrop con equipos Apple es opcional y depende de `owly`. Visibilidad: nadie, contactos o todos.
+- **Graft, entre equipos con Malus DE:** se emparejan con un código, sin cuenta. Permite seguir en un equipo lo empezado en otro y compartir el portapapeles ([ADR 0018](docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md)).
+- **Control Universal, pantalla externa virtual y ventana remota:** un teclado y un ratón para dos equipos, uno como monitor del otro, o una sola ventana llevada al otro ([ADR 0025](docs/decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)).
+- **Teléfono Android:** duplicar la pantalla, usar la cámara como webcam y, con KDE Connect, compartir archivos, portapapeles, notificaciones con respuesta, control multimedia, batería y localizar el teléfono ([ADR 0019](docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md)).
+- **Pendiente:** probarlo entre equipos y teléfonos reales, y lo indicado en [5.8](#58-captura-y-continuidad).
+
+### 3.16. Atajos de teclado
+
+Hay dos modos, que se eligen en Ajustes. En el modo **Super** (predeterminado), `Super` hace de tecla ⌘ y se traduce a `Ctrl` en las aplicaciones: `Super + C` copia y `Super + V` pega.
+
+| Acción | Modo Super | Modo Ctrl |
+| :--- | :--- | :--- |
+| Canopy | `Super + Espacio` | `Ctrl + Espacio` |
+| Cambiar de aplicación | `Super + Tab` | `Alt + Tab` |
+| Cerrar | `Super + Q` | `Alt + F4` |
+| Minimizar | `Super + M` o `H` | `Ctrl + Alt + M` o `H` |
+| Mission Control / App Exposé | `Ctrl + ↑` / `Ctrl + ↓` | `Ctrl + Alt + ↑` / `↓` |
+| Espacio anterior / siguiente | `Ctrl + ←` / `→` | `Ctrl + Alt + ←` / `→` |
+| Media pantalla, maximizar, restaurar | `Super + ←`, `→`, `↑`, `↓` | igual |
+| Mosaico automático | `Super + Y` | `Ctrl + Alt + Y` |
+| Captura completa / área / panel | `Super + Mayús + 3` / `4` / `5` | `Ctrl + Mayús + 3` / `4` / `5` |
+| Extraer texto (OCR) | `Super + Mayús + O` | `Ctrl + Alt + O` |
+| Detener la grabación | `Ctrl + Super + Esc` | `Ctrl + Alt + Esc` |
+| Bloquear | `Ctrl + Super + Q` | `Ctrl + Alt + L` |
+| Ajustes | `Super + ,` sin ventana activa | `Ctrl + Alt + ,` |
+| Llevar el foco al Dock | `Ctrl + F3` | igual |
+| Salida de emergencia | `Ctrl + Alt + Retroceso` | igual |
+
+`Impr Pant` captura la pantalla; con `Mayús`, un área. Las teclas de volumen, brillo, multimedia y luz del teclado muestran un OSD.
 
 ---
 
-### 3.3. Dock Flotante (`crates/dock`)
-* **Ubicación:** `Layer: Top`, centrado horizontalmente en la parte inferior con margen flotante de 10px.
-* **Funcionalidades:**
-  - Efecto de ampliación fluida (*magnification curve*) en hover.
-  - Separador que divide las aplicaciones ancladas fijas de las ventanas activas/minimizadas.
-  - Previsualizaciones en miniatura de las ventanas minimizadas con título y botón de cierre.
-  - Indicadores luminosos circulares (*running dots*) bajo las aplicaciones activas.
+## 4. Hitos
+
+M1–M25 conservan su número original. M26–M35 recogen lo que se añadió después o tenía ADR sin hito.
+
+| Hito | Módulo | Estado | Situación |
+| :--- | :--- | :---: | :--- |
+| **M1** | Compositor base | ✅ | DRM/KMS, Winit, XWayland, efectos squircle y cristal. |
+| **M2** | Dock | ✅ | Falta un punto para la Beta ([ADR 0014](docs/decisiones/0014-dock-beta-pendiente.md)). |
+| **M3** | Menú global y del sistema | ✅ | |
+| **M4** | Centro de Control | ✅ | Cuadrícula editable y subvistas. |
+| **M5** | Animación Genie | ✅ | También escala y Hoyo Negro. |
+| **M6** | Malus Link | 🟡 | LocalSend implementado; falta probarlo con sus aplicaciones oficiales. |
+| **M7** | Sesión e instalador | ✅ | Cinco formas de entrar y cuatro familias de distribuciones. |
+| **M8** | Varias pantallas y teclado latam | ✅ | Quedan detalles de escalado ([ADR 0005](docs/decisiones/0005-escalado-pantallas-pendiente.md)). |
+| **M9** | Portapapeles | ✅ | |
+| **M10** | Captura y grabación | ✅ | |
+| **M11** | Branches | ✅ | Beta desde el 2026-12-06. |
+| **M12** | Ajustes | ✅ | Los paneles existen; ver M23 y [5.5](#55-ajustes-que-se-guardan-pero-no-hacen-nada). |
+| **M13** | Motor gráfico en `wgpu` | ❌ | Descartado el 2026-12-23 ([ADR 0001](docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md)). |
+| **M14** | Optimización DRM y Electron | ✅ | Continúa en M33. |
+| **M15** | Índice reactivo de Canopy | ✅ | |
+| **M16** | Teclas multimedia y OSD | ✅ | |
+| **M17** | Gestos y esquinas activas | ✅ | |
+| **M18** | Energía e inactividad | 🟡 | Hay batería y perfiles; falta todo lo de inactividad, tapa y suspensión. |
+| **M19** | Night Shift y pantalla | 🟡 | Hay brillo por pantalla; el botón de Night Shift no tiene efecto. |
+| **M20** | Compartir pantalla | 📋 | Sin empezar. |
+| **M21** | Métodos de entrada, emojis y juegos | 📋 | Sin empezar. |
+| **M22** | Concentración y avisos | ✅ | |
+| **M23** | Ajustes completos y privacidad | 🟡 | Hechos los paneles, polkit propio y huella; faltan los indicadores de cámara, micrófono y pantalla. |
+| **M24** | Accesibilidad | 🟡 | Hechos mezclador, lector de pantalla y reducir transparencia; reducir movimiento es parcial y falta el zoom. |
+| **M25** | Navegador | 📋 | Sin empezar ([Anexo A](#anexo-a-plan-del-navegador-m25)). |
+| **M26** | Graft y continuidad entre equipos | 🟡 | Implementado para dos equipos; falta probarlo en equipos reales y admitir un tercero ([ADR 0018](docs/decisiones/0018-graft-continuidad-entre-equipos-sin-cuenta.md), [0025](docs/decisiones/0025-continuidad-espacial-control-pantalla-ventana.md)). |
+| **M27** | Teléfono Android | 🟡 | Implementado; faltan pruebas con teléfonos y los paquetes ([ADR 0019](docs/decisiones/0019-telefono-android-duplicacion-y-continuidad.md)). |
+| **M28** | Contraseñas | 🟡 | Funciona la aplicación; falta todo lo del navegador ([ADR 0020](docs/decisiones/0020-app-contrasenas.md)). |
+| **M29** | Terminal | 🟡 | Implementada; falta terminar la prueba en pantalla ([ADR 0023](docs/decisiones/0023-app-terminal.md)). |
+| **M30** | Componentes de interfaz | 🟡 | Los usan el shell y todas las aplicaciones; falta terminar la barra superior ([ADR 0022](docs/decisiones/0022-framework-ui-malus.md)). |
+| **M31** | Panel Abrir/Guardar | 🟡 | Código hecho; falta probarlo con aplicaciones reales y pulirlo ([ADR 0016](docs/decisiones/0016-file-chooser-pendiente.md)). |
+| **M32** | Seguridad | ✅ | Dos auditorías aplicadas; quedan pruebas manuales ([ADR 0024](docs/decisiones/0024-auditoria-seguridad.md)). |
+| **M33** | Memoria y fluidez | ✅ | Shell unificado y fases 0–4. Las fases 5 y 6 están aplazadas (⏸️): el N5100 ya va fluido ([ADR 0026](docs/decisiones/0026-arquitectura-ligera-shell-unificado.md), [0027](docs/decisiones/0027-fluidez-equipos-modestos.md)). |
+| **M34** | Nube | 📋 | Propuesta: Google Drive y OneDrive con archivos a demanda ([ADR 0017](docs/decisiones/0017-nube-servicios-externos-y-archivos-a-demanda.md)). |
+| **M35** | Vista Previa | 📋 | Aplicación propia para imágenes, PDF, documentos y vídeo ([ADR 0007](docs/decisiones/0007-preview-app-pendiente.md)). |
 
 ---
 
-### 3.4. Compositor Wayland (`crates/compositor`)
-* **Framework:** Smithay 0.7 en Rust.
-* **Backends:**
-  - **Winit Backend (`backend/winit.rs`):** Modo anidado para desarrollo en ventana.
-  - **DRM/KMS Backend (`backend/drm.rs`):** Modo nativo Multi-CRTC para sesión directa desde GDM/TTY con soporte para múltiples pantallas 4K independientes a 60/120 Hz (`DP-1` + `HDMI-A-1`) y *TrueSize Link* por PPI.
-  - **XWayland (`backend/xwayland.rs`):** Integración transparente para aplicaciones heredadas X11.
-* **Rendimiento DRM, Idle Sleeping y Latencia Cero (ADR 0002 / 0003):**
-  - **Idle Sleeping Real:** Omite adquisición de búferes (`next_buffer()`) cuando la pantalla física está estática (0% GPU en reposo), garantizando la integridad de ranuras en triple-buffering KMS.
-  - **Despacho Inmediato (`Duration::ZERO`):** Elimina esperas artificiales al inicio del bucle cuando existen commits de clientes o búferes pendientes, entregando callbacks `wl_surface.frame` sincronizados al vblank nativo (60.0 / 120.0 FPS fluidos en animaciones web).
-  - **Caché de Fondo para Blur:** `blur.capture_background` reutiliza la instantánea limpia (`snapshot_tex`) y solo realiza `glCopyTexSubImage2D` cuando `malus-wallpaper`, la resolución o el tema cambian (`background_commit_counter`).
-* **Gestión de Entrada y Teclado XKB:**
-  - Inicialización automática con distribución **`latam` (Español Latinoamericano)** desde `~/.config/malus-de/input.toml`.
-  - Conmutación de keymap XKB en caliente (`set_xkb_config`) vía IPC (`SetKeyboardLayout`) y vigilancia de archivo sin reiniciar el compositor.
-* **Escala Fraccionaria (`wp_fractional_scale_v1`) y Disposición en Vivo:**
-  - Recarga instantánea de `~/.config/malus-de/monitors.toml` vía IPC (`ReloadDisplaysConfig`), actualizando escalas fraccionarias por monitor, reconfigurando superficies Layer-Shell y migrando ventanas automáticamente al cambiar el orden o alineación de las pantallas.
-* **Pipeline de Renderizado & Efectos:**
-  - **Sombras Procedurales Squircle (`shadow.rs`):** Cálculo analítico SDF con exponente $n=4.2$ de doble lóbulo en tiempo real.
-  - **Desenfoque Acrílico Dual-Kawase (`blur.rs`) & Esquinas Squircle (`window_corners.rs`):** Recorte continuo y material acrílico claro/oscuro con transición animada (`theme_transition.rs`).
-  - **Módulos Visuales en GPU:** Animación *Genie / Magic Lamp* (`genie.rs`, `magic_lamp.rs`), interfaz Canopy integrada (`canopy_visual.rs`), UI de capturas y grabación (`screenshot_ui.rs`, `recording.rs`) y motor de decoraciones SSD estilo macOS (`ssd.rs`).
+## 5. Trabajo pendiente
 
-### 3.5. Gestor de Portapapeles (`crates/clipboard`)
-* **Objetivo:** Mantener disponible el contenido copiado aunque la aplicación que lo originó se cierre y ofrecer un historial visual accesible desde el escritorio.
-* **Estado actual:** Servicio en Rust con historial persistente local de hasta 50 elementos y 50 MiB en total (10 MiB por elemento). Los datos se guardan con permisos privados en el directorio XDG de datos y se eliminan al borrar el historial. Requiere `wl-clipboard`.
-* **Capacidades implementadas:**
-  - Capturar texto, enlaces, URI de archivos, formatos de imagen y documentos comunes como PDF y RTF, con un límite de 10 MiB por elemento.
-  - Abrir la vista con `Super + V`, buscar por contenido o tipo MIME, fijar elementos, volver a copiarlos y borrar el historial.
-  - Mantener los elementos capturados disponibles desde el historial aunque se cierre la aplicación que los originó o termine la sesión.
-  - Sincronizar opcionalmente el portapapeles principal y la selección primaria de Wayland; la opción está desactivada por defecto y se configura desde la interfaz.
-  - Omitir del historial, por defecto, selecciones marcadas como contraseñas por la aplicación de origen y contenido que coincida con patrones comunes de credenciales o claves privadas. El filtro se puede desactivar desde la interfaz.
-* **Limitaciones:** El filtro es heurístico y no garantiza la detección de todos los secretos; puede producir falsos positivos y no revisa el historial ya guardado. Solo se conservan formatos MIME de texto e imagen y una lista de formatos de documento explícitamente admitidos; cada elemento sigue limitado a 10 MiB.
-* **Privacidad:** El historial se conserva localmente entre sesiones, no se sincroniza con otros dispositivos y se puede borrar desde la interfaz. El contenido que el filtro clasifica como sensible no se persiste, pero puede seguir siendo el contenido actual del portapapeles.
+El orden es una propuesta: primero lo que impide usar el escritorio a diario, al final lo más grande.
 
-### 3.6. Captura y Grabación de Pantalla (`crates/screenshot`)
-* **Estado actual:** Barra interactiva flotante arrastrable (`Super + Shift + 5`), captura de pantalla completa (`Super + Shift + 3`), selección interactiva de área (`Super + Shift + 4`), captura aislada de ventana individual en PNG RGBA transparente con esquinas squircle (`Espacio`), extractor de texto OCR en pantalla (`Super + Shift + T`) con copia automática al portapapeles, miniatura flotante interactiva con editor y grabación MP4 (`H.264`/Lossless) con temporizador e indicador cronométrico interactivo en la barra superior.
-* **Requisitos de ejecución:** `wl-clipboard` para copiar imágenes/texto, `pipewire-utils` (`pw-play`) para sonido de obturador, `ffmpeg` para codificación de vídeo y `tesseract` (`tesseract-langpack-spa`) para OCR local.
+1. **M20, compartir pantalla:** sin esto no se puede presentar en una videollamada.
+2. **M18, inactividad y tapa:** un portátil no se bloquea ni se suspende solo.
+3. **Probar lo ya hecho:** M26, M27, M29 y M31 dependen de pruebas en equipos reales.
+4. **M19 y M21:** Night Shift, métodos de entrada, emojis y juegos.
+5. **M23, M24, M28 y M30:** terminar lo empezado.
+6. **M35, M34 y M25:** aplicaciones y servicios nuevos. El navegador es, con diferencia, el mayor.
 
-### 3.7. Explorador de Archivos Nativo Branches (`crates/branches` — Fases 1–4 Implementadas)
-* **Objetivo:** **Branches** (`malus-de-branches`) es el explorador de archivos nativo, autónomo y ultraligero de Malus DE escrito en Rust sobre **GTK4 / Libadwaita** y **SQLite** (`rusqlite`). Bautizado en honor a las ramas del árbol de manzanas (*Malus*) y a la estructura ramificada del sistema de archivos (*directory tree*), reproduce fielmente la ergonomía, diseño y controles de **macOS Finder** con independencia progresiva frente a GNOME Nautilus.
-* **Carencias de Nautilus resueltas:**
-  - Nautilus carece de división de pantalla (*Split View*) ágil e intuitiva en su interfaz moderna.
-  - Nautilus no soporta disposición libre de iconos con persistencia de coordenadas arbitrarias `(x, y)` ni cuadrícula magnética personalizable (*Snap to Grid*).
-  - Ausencia de navegación en columnas Miller nativas con previsualización encadenada de metadatos.
-  - Carencia de previsualización ultrarrápida desacoplada mediante barra espaciadora (*Quick Look* nativo).
-  - Falta de un sistema nativo de etiquetas de color (*Color Tags/Labels*) para clasificación visual transversal.
+### 5.1. Compartir pantalla (M20)
 
-* **Diseño e Interfaz Unificada (Paridad Estricta con macOS Finder):**
-  1. **Barra de Herramientas Unificada (*Unified Toolbar*):**
-     - **Controles de Ventana Semáforo:** `[Cerrar, Minimizar, Maximizar]` integrados al borde superior izquierdo.
-     - **Navegación Histórica:** Botones `[ < ]` y `[ > ]` con soporte para clic sostenido / menú contextual con el historial de carpetas.
-     - **Selector Segmentado de Vista (4 Modos):** Botón cuádruple con glifos idénticos a macOS:
-       - *Iconos* (icono cuadrícula 2x2).
-       - *Lista* (icono líneas de texto con viñetas).
-       - *Columnas Miller* (icono 3 columnas verticales).
-       - *Galería* (icono marco de imagen sobre carrusel).
-     - **División de Pantalla (*Split View Toggle*):** Botón con icono de doble panel vertical (`sidebar-show-right-symbolic` o cápsula dividida) para activar/desactivar el modo de doble panel interactivo.
-     - **Menú de Agrupación y Orden (*Grouping / Sort*):** Selector desplegable con opciones idénticas a Finder (*Ninguno, Nombre, Clase/Tipo, Fecha de Modificación, Tamaño, Etiquetas*).
-     - **Menú de Acción (*Action / Gear Menu*):** Acciones contextuales globales (*Nueva Carpeta, Obtener Información [Cmd+I], Renombrar, Duplicar, Comprimir*).
-     - **Compartir (*Share*):** Integración nativa con `malus-de-link` (AirDrop) y copiado rápido de rutas.
-     - **Etiquetas (*Tag Button*):** Selector cromático rápido para aplicar etiquetas al archivo o carpeta seleccionada.
-     - **Campo de Búsqueda Integrado:** Conmutador interactivo entre búsqueda local en la carpeta actual o global mediante Canopy.
-  2. **Barra de Ruta (*Path Bar / Breadcrumbs*):**
-     - Barra delgada en la base de la ventana que muestra la jerarquía completa (`Disco > Usuarios > cristian > Documentos > ...`).
-     - Cada nodo es clicable y soporta arrastrar y soltar hacia él (*drop target*).
-  3. **Barra de Estado (*Status Bar*):**
-     - Muestra el recuento de elementos (`14 ítems`), selección activa (`1 ítem seleccionado, 4.2 MB`) y almacenamiento disponible restante (`185.3 GB disponibles`).
-  4. **Barra Lateral Translúcida (*Sidebar* con Blur Acrílico):**
-     - Secciones colapsables idénticas a macOS:
-       - **Favoritos:** *AirDrop, Recientes, Aplicaciones, Escritorio, Documentos, Descargas, Imágenes*.
-       - **iCloud / Nube:** Integración con proveedores locales o servicios sincronizados.
-       - **Ubicaciones:** Discos duros, memorias USB, particiones montadas y servidores de red (SMB/NFS).
-       - **Etiquetas (*Tags*):** Lista de puntos de color (Rojo, Naranja, Amarillo, Verde, Azul, Púrpura, Gris) para filtrar archivos etiquetados al instante.
+- Interfaz `ScreenCast` de `xdg-desktop-portal` con PipeWire, para navegadores, OBS y videollamadas.
+- Elegir pantalla, ventana o área en un selector propio, y mostrar en la barra que se está compartiendo.
+- El compositor tampoco ofrece un protocolo de captura a otros programas: las herramientas de terceros como `grim` no funcionan.
 
-* **Requerimientos Específicos Clave:**
-  - **División de Pantalla (Dual Pane / Split View):**
-    - Contenedor `GtkPaned` que divide la ventana en dos paneles independientes (`LeftPane` y `RightPane`).
-    - Atajo de teclado directo (`Cmd + Option + 2` o `F3`).
-    - Cada panel mantiene su propio historial de navegación, modo de vista (uno puede estar en columnas y el otro en iconos) y selección.
-    - Soporte completo para arrastrar y soltar (*Drag & Drop*) entre ambos paneles para copiar o mover con modificadores (`Shift`/`Ctrl`).
-    - Resaltado visual sutil para indicar cuál es el panel activo/enfocado.
-  - **Modo Libre de Iconos (*Freeform Canvas / Spatial View*):**
-    - En la vista de iconos (y en el escritorio), los archivos pueden ser arrastrados y colocados en cualquier coordenada `(x, y)` dentro del lienzo.
-    - Soporte para alternar entre:
-      - *Colocación Libre:* Los iconos conservan exactamente la posición espacial donde el usuario los suelte.
-      - *Alinear a Cuadrícula (Snap to Grid):* Los iconos se imantan a una rejilla invisible regular sin forzar ordenación alfabética.
-      - *Limpieza / Ordenar Automáticamente:* Reordena al instante según el criterio elegido (nombre, fecha, etc.).
-    - Persistencia de coordenadas mediante base de datos ligera SQLite (`~/.local/share/malus-de/branches_views.sqlite`) o metadatos extendidos `xattr`, guardando escala de iconos, offset de scroll y posición `(x, y)` por ruta.
-    - Selección rectangular elástica (*rubber-band selection*) mediante arrastre en el fondo.
+### 5.2. Energía e inactividad (M18)
 
-* **Hoja de Ruta: Fases de Implementación para Reemplazo Progresivo de Nautilus:**
-  - **Fase 1: Andamiaje GTK4 y Navegación Básica (MVP)**
-    - Creación del crate `crates/branches` e integración en el workspace Cargo de Malus DE.
-    - Ventana principal en GTK4 / Libadwaita con *Unified HeaderBar*, barra lateral básica con accesos XDG y barra de ruta.
-    - Motor asíncrono con Tokio (`tokio::fs`) para listar directorios sin congelar el hilo de UI.
-    - Vigilancia reactiva de archivos en tiempo real con el crate `notify`.
-    - Vista de lista básica con iconos, nombres, tamaños y fechas.
-    - Lanzamiento de archivos con aplicaciones predeterminadas mediante `gio` / `xdg-open`.
-  - **Fase 2: División de Pantalla (Split View) y Canvas de Iconos Libres**
-    - Implementación del contenedor de vista dividida (`GtkPaned`) con dos controladores `FolderPane` autónomos.
-    - Implementación del canvas de vista de iconos (`GtkFixed` o widget de dibujo personalizado) con soporte para coordenadas libres `(x, y)` y snap-to-grid.
-    - Drag & drop fluido de archivos dentro del panel, entre paneles y desde/hacia aplicaciones externas.
-    - Capa de persistencia SQLite para almacenar posiciones de iconos por carpeta.
-  - **Fase 3: Vista de Columnas Miller & Quick Look**
-    - Implementación de la vista de columnas multinivel con desplazamiento horizontal automático al profundizar en la jerarquía.
-    - Panel derecho de previsualización con metadatos extendidos (resolución, códecs, fecha de modificación, permisos POSIX).
-    - Módulo modal Quick Look activado con `Espacio`: previsualización instantánea de imágenes (`gdk-pixbuf`), texto y código con resaltado sintáctico (`gtksourceview5`), y audio/vídeo.
-  - **Fase 4: Etiquetas de Color (Color Tags), Operaciones y Galería**
-    - Vista de galería con carrusel inferior de miniaturas y visor central.
-    - Almacenamiento de etiquetas cromáticas en atributos extendidos (`user.malus.tags`).
-    - Gestor de operaciones en segundo plano con cola no bloqueante (copiar, mover, enviar a papelera `gio::Trash`), con indicador de progreso circular en la barra de herramientas.
-    - Filtro instantáneo por etiquetas en la barra lateral.
-  - **Fase 5: Reemplazo Completo de Nautilus & Gestión de Escritorio**
-    - Registro formal como manejador de directorios predeterminado del sistema (`xdg-mime default malus-de-branches.desktop inode/directory`).
-    - Extensión del canvas de iconos libres al fondo de escritorio como cliente Layer-Shell (`wlr-layer-shell`), administrando los archivos de `~/Desktop` sobre el wallpaper dinámico.
-    - Eliminación de dependencias de demonios específicos de GNOME (Tracker, GVfs) sustituyéndolos por servicios internos livianos (`udisks2` para montajes y `malus-de-canopy` para búsqueda indexada).
-* **Stack Técnico:** Rust (Edición 2021), GTK4 (`gtk4-rs`), Libadwaita (`libadwaita-rs`), operaciones asíncronas con `gio`/`glib` y persistencia en SQLite (`rusqlite`).
+- **Protocolos:** `ext-idle-notify-v1` e `idle-inhibit-unstable-v1`, para no apagar la pantalla durante un vídeo o una llamada.
+- **Secuencia:** atenuar (3–5 min), bloquear (5–10 min), apagar las pantallas (10–15 min) y suspender. Los tiempos se configuran, y cualquier entrada restaura el brillo al instante.
+- **Tapa:** bloquear y suspender al cerrarla. Con monitor externo y corriente, apagar solo la pantalla interna.
+- **Suspensión:** bloquear siempre antes de suspender.
+- **Perfiles:** pasar a ahorro con batería baja (20 % por defecto) o al desconectar el cargador y, si se quiere, reducir los efectos.
+- Pendientes propios del panel de Batería en el [ADR 0010](docs/decisiones/0010-bateria-pendiente.md).
 
-### 3.8. Ajustes del Sistema (`crates/settings`)
-* **Objetivo:** Reemplazar por completo la dependencia de `gnome-control-center` mediante una aplicación nativa en Rust (**GTK4 / Libadwaita**) con estética macOS *System Settings* (barra lateral acrílica + panel de detalles).
-* **Capacidades:** Configuración en vivo de pantallas Dual 4K y *TrueSize Link*, red/Wi-Fi, Bluetooth, apariencia (tema claro/oscuro, acento y material acrílico), configuración de Dock, distribución de teclado XKB y administración del entorno sin contaminar las preferencias de GNOME.
+### 5.3. Pantalla y color (M19)
 
-### 3.9. Diálogos Compartidos (`crates/dialogs`)
-* **`malus-de-dialogs`:** Ventanas modales compartidas del sistema para confirmaciones críticas y diálogos de sesión.
+- Night Shift real con la LUT de gamma del CRTC, que hoy solo se usa para el brillo. Con horario o según la salida y la puesta del sol.
+- VRR (*Adaptive Sync*), perfiles ICC y HDR.
 
-### 3.10. Aislamiento Bidireccional, Sesión y Wrappers (`scripts/`, `crates/common`)
-* **Aislamiento Estricto Malus DE ↔ GNOME:** El lanzador [`scripts/malus-session`](file:///home/cristian/Proyectos/malus-de/scripts/malus-session) aísla `XDG_CONFIG_HOME` en `~/.config/malus-de` y fuerza el backend `keyfile` de GSettings, evitando que los botones semáforo a la izquierda, temas GTK o configuraciones de portal se filtren hacia GNOME Shell (y viceversa).
-* **Wrapper Optimizado para IDEs Electron (`scripts/malus-ide-wrapper`):** Inyecta estilos de botones semáforo macOS en tiempo de ejecución en **Antigravity IDE** y **VS Code** (`antigravity-ide-wrapper`, `code-wrapper`) sin alterar archivos en disco (evitando alertas de integridad). Utiliza un `MutationObserver` restringido estrictamente a `.part.titlebar` con `subtree: false` y caché de URL en Python para operar con 0% de impacto en CPU y sin provocar *reflows* en el editor.
-* **Instalador y CLI (`scripts/install-session.sh`, `crates/ctl`):** Compila el workspace completo en perfil `release` e instala los 13 binarios ejecutables, cursores macOS, temas, portales (`malus-portals.conf`), políticas de Firefox y la entrada GDM.
+### 5.4. Entrada, privacidad y accesibilidad (M21, M23, M24)
 
-### 3.11. Funcionalidades de Uso Común Pendientes (Alcance M16–M24)
-Revisión de capacidades estándar de escritorio esperadas en el uso diario (especialmente en portátiles, multimedia, videollamadas y juegos) que aún no están conectadas o implementadas:
-* **Teclas de Hardware (`XF86*`) y OSD Flotante (M16):**
-  - Captura en `drm.rs` / `winit.rs` de `XF86AudioRaiseVolume`, `XF86AudioLowerVolume`, `XF86AudioMute`, `XF86AudioMicMute`, controles multimedia MPRIS (`XF86AudioPlay`/`Pause`/`Next`/`Prev`), brillo de pantalla (`XF86MonBrightnessUp`/`Down`), retroiluminación de teclado (`XF86KbdBrightnessUp`/`Down` vía `UPower`/`sysfs`) y teclas de energía/pantalla (`XF86PowerOff`, `XF86Sleep`, `XF86Display`).
-  - Overlay OSD translúcido estilo macOS al variar volumen, brillo o luz de teclado.
-* **Gestos Multitáctiles, Trackpad/Ratón y Esquinas Activas (M17 — Completado):**
-  - Deslizamientos de 3+ dedos (`GestureSwipe*`: Mission Control con *scrubbing* 1:1, App Exposé y cambio de escritorios), gestos de pellizco (`GesturePinch*`: 4 dedos Canopy / Mostrar escritorio y 2 dedos zoom/rotación hacia clientes) y retención (`GestureHoldBegin`/`GestureHoldEnd`).
-  - Configuración `libinput` aplicada en vivo desde `input.toml` y `malus-de-settings`: *tap-to-click* / *tap-drag*, desplazamiento natural (trackpad y ratón), velocidad y perfil de aceleración (`Adaptive`/`Flat`), método de clic secundario (`Clickfinger`/`ButtonAreas`), mano izquierda, activación de touchpad y *Disable While Typing* (DWT).
-  - *Shake cursor to locate* (`ShakeCursorState` con detección de inversiones rápidas y escalado suave alrededor del *hotspot*), soporte táctil `wl_touch` (`TouchDown`/`TouchMotion`/`TouchUp`/`TouchFrame`/`TouchCancel`) y Esquinas Activas (`MissionControl`, `ShowDesktop`, `LockScreen` y `NotificationCenter` con temporizador `delay_ms`).
-* **Energía, Batería, Inactividad y Tapa (M18):**
-  - Indicador de batería del sistema (`UPower`) en Barra Superior y Centro de Control (porcentaje, tiempo restante y estado de carga).
-  - Protocolos `ext-idle-notify-v1` e `idle-inhibit-unstable-v1` para atenuar pantalla, bloquear automáticamente con `malus-de-session-lock`, suspender por inactividad y respetar inhibidores (vídeo en pantalla completa / llamadas).
-  - Reacción a cierre de tapa (`SwitchToggle` / `logind` `PrepareForSleep`) para bloquear y suspender.
-* **Night Shift Real y Capacidades Avanzadas de Pantalla (M19):**
-  - Hoy `BrightnessService::set_night_shift` solo escribe una clave GSettings sin efecto visual; falta aplicar temperatura cálida real vía gamma LUT de DRM CRTC o shader post-proceso, además de programación automática, VRR (*Adaptive Sync*) y perfiles ICC/HDR.
-* **Compartición de Pantalla PipeWire (M20):**
-  - Exposición de stream PipeWire vía `xdg-desktop-portal` (`ScreenCast`) para compartir pantalla, monitor o ventana en navegadores (Meet, Discord, Zoom) y OBS.
-* **IME, Selector de Emojis y Protocolos para Juegos (M21):**
-  - Soporte de métodos de entrada (`zwp-text-input-v3`, `zwp-input-method-v2` para IBus/Fcitx5) y teclado virtual (`zwp-virtual-keyboard-v1`).
-  - Selector nativo de Emojis y Símbolos (`Cmd + Ctrl + Espacio`).
-  - Protocolos `zwp-pointer-constraints-v1` y `zwp-relative-pointer-v1` para juegos 3D/FPS y clientes de escritorio remoto.
-* **Modo Concentración (DND) y Notificaciones Enriquecidas (M22 — Completado):**
-  - `FocusConfig` (`focus.toml`) con perfiles (*No molestar*, *Menos interrupciones* y personalizados), horarios automáticos, apps permitidas, excepción de urgentes y silenciado de globos del Dock; selector de perfiles en vivo desde el Centro de Control (`focus` subview), barra superior y Ajustes.
-  - `malus-de-notifications` enriquecido con agrupación por aplicación (pilas colapsables con tarjetas apiladas y `+N más`), botones de acción interactivos (`ActionInvoked`), miniaturas `image-data`/`image-path`, respeto de `expire_timeout`, privacidad `WhenUnlocked` enlazada con `SessionLockChanged`, e historial desplegable en el Centro de Notificaciones (clic en fecha/hora o esquina activa `NotificationCenter`).
-* **Paneles Faltantes de Ajustes, Polkit Nativo y Privacidad (M23):**
-  - Añadir a `malus-de-settings` paneles para: Red/Wi-Fi, Bluetooth, Batería/Energía, Ratón y Trackpad, Notificaciones/Concentración, Idioma/Región/Fecha y Hora, Usuarios/Huella (`fprintd`) y Aplicaciones Predeterminadas.
-  - Reemplazar `mate-polkit` por un diálogo Polkit nativo coherente con `malus-de-dialogs` y añadir indicadores de privacidad en barra superior cuando micrófono/cámara/pantalla estén activos.
-* **Accesibilidad y Mezclador por Aplicación (M24):**
-  - Zoom de pantalla accesible, alto contraste, reducir movimiento/transparencia, soporte AT-SPI/lector de pantalla, mezclador de volumen por flujo PipeWire e integración visual de actualizaciones (DNF/Flatpak).
+- **Métodos de entrada:** `text-input-v3`, `input-method-v2` y `virtual-keyboard-v1`, para IBus y Fcitx5.
+- **Emojis y símbolos:** selector junto al cursor de texto, con búsqueda, símbolos matemáticos, flechas, divisas y kaomojis (`Ctrl + Super + Espacio`).
+- **Juegos y escritorio remoto:** `pointer-constraints-v1` y `relative-pointer-v1`.
+- **Privacidad:** indicadores en la barra cuando la cámara, el micrófono o la pantalla estén en uso.
+- **Accesibilidad:** zoom de pantalla en el compositor y reducir movimiento en todo el sistema. Hoy solo lo respetan los modales, Canopy y el Hoyo Negro. El resto, en el [ADR 0012](docs/decisiones/0012-accesibilidad-pendiente.md).
 
-### 3.12. Navegador Web Nativo (`crates/browser` — Alcance M25)
+### 5.5. Ajustes que se guardan pero no hacen nada
+
+Estas opciones aparecen en Ajustes y se guardan, pero ningún componente de Malus DE las aplica. Hay que conectarlas o marcarlas como «por implementar». La lista sale de buscar en el código qué preferencias no lee nadie, así que puede haber alguna más:
+
+- **Pantalla bloqueada:** tiempo para apagar la pantalla y tiempo para pedir la contraseña. Dependen de M18.
+- **Tiempo de uso:** límites, horario, aplicaciones bloqueadas y restricciones de contenido.
+- **Escritorio y Dock:** Stage Manager, widgets en el escritorio, preferir pestañas y ajustar ventanas arrastrando con `Opción`.
+- **Mission Control:** espacios separados por pantalla, reordenar espacios, cambiar al espacio de la aplicación y agrupar por aplicación.
+- **Teclado, ratón y trackpad:** sustituciones de texto, dictado, pasar páginas con el gesto y abrir el Centro de Notificaciones desde el borde.
+- **Centro de Control:** Night Shift, que solo escribe una clave de GSettings (M19).
+
+En la línea de comandos, `malus-ctl pip` y `malus-ctl ocr` solo escriben un mensaje.
+
+### 5.6. Ventanas y espacios
+
+- **Esquinas:** arrastrar a una esquina ocupa un cuarto de pantalla. Hoy solo se consigue con Snap Layouts.
+- **Snap Assist:** tras acoplar una ventana, ofrecer las demás para rellenar el hueco.
+- **Divisor común:** redimensionar a la vez dos ventanas acopladas.
+- **Grupos:** recuperar juntas las ventanas acopladas desde el Dock y el conmutador.
+- **Espacios independientes por pantalla** y pantalla completa como espacio propio.
+- **Imagen dentro de imagen** para cualquier ventana: siempre visible, en todos los espacios e imantada a las esquinas.
+- **Mosaico:** dejar flotando una sola ventana sin salir del modo.
+- **Atajos:** mostrar el escritorio, abrir Snap Layouts e ir a un espacio por su número.
+- **Gesto** de dos dedos desde el borde derecho para el Centro de Notificaciones.
+
+### 5.7. Canopy, Dock y escritorio
+
+- **Canopy:** convertir unidades y divisas, buscar dentro de los documentos y ejecutar comandos con `>`.
+- **Dock:** ocultarse solo si una ventana lo tapa, y pasar a la pantalla en la que se insiste con el cursor.
+- **Widgets:** calendario, tiempo, batería de dispositivos, notas y reloj mundial, en el Centro de Notificaciones y en el escritorio. Hoy «Editar widgets» abre Ajustes.
+- **Temas:** hojas de estilo propias en `~/.config/malus-de/themes/` con recarga en vivo. Las rutas están definidas, pero nadie las lee.
+- **Fondo de vídeo** con transición según la hora del día.
+- **Complementos** de terceros para la barra, el Dock y los widgets.
+
+### 5.8. Captura y continuidad
+
+- **Captura:** elegir si la ventana sale con sombra y añadirle margen y fondo para publicarla.
+- **Graft:** clave de grupo para tres o más equipos.
+- **Teléfono:** SMS, pausar la música al recibir una llamada, y paquetes de `scrcpy` y `v4l2loopback`.
+
+---
+
+## Anexo A. Plan del navegador (M25)
+
+Plan original, sin empezar. Antes de hacerlo hay que revisar las versiones que cita y convertirlo en un ADR.
+
 * **Objetivo:** Incorporar un navegador web nativo para Malus DE (`malus-de-browser`) con interfaz 100% diseñada en **Rust + GTK4 / Libadwaita** inspirada en **macOS Safari Tahoe**, renderizado web moderno con soporte nativo para **`corner-shape: squircle`**, bloqueo integrado de anuncios y rastreadores de nivel Brave, soporte multimedia **H.264/AAC** y reproducción **DRM Widevine L3** bajo demanda en Linux, sin mantener un fork de código de Chromium ni WebKit.
 * **Arquitectura y Stack Técnico:**
   - **Interfaz y Shell:** Rust (Edición 2021), `gtk4-rs`, `libadwaita-rs`, Cairo (squircles $n=4.2$) y `malus-de-common` (tema claro/oscuro, color de acento, Liquid Glass, IPC y D-Bus).
@@ -386,35 +431,3 @@ Revisión de capacidades estándar de escritorio esperadas en el uso diario (esp
   - **Fase 7: Herramientas de Usuario, DevTools y Empaquetado**
     1. Integrar DevTools de Chromium (acoplables o en ventana independiente), búsqueda en página (`Cmd+F`), zoom persistente por sitio, modo lectura (*Reader Mode*), impresión/exportar a PDF, atajos macOS (`Cmd+T`, `Cmd+W`, `Cmd+L`, `Cmd+Shift+T`, `Cmd+R`, `Cmd+[`/`]`) y guardado seguro de contraseñas vía `libsecret`.
     2. Integrar `malus-de-browser` en `scripts/install-session.sh`, crear `malus-de-browser.desktop`, registrar manejadores `http`/`https` opcionales y añadir pruebas unitarias del motor de filtrado, historial/marcadores SQLite y mapeo de entrada/atajos.
-
----
-
-## 4. Estado de Implementación & Roadmap
-
-| Hito | Módulo | Estado | Descripción |
-| :--- | :--- | :---: | :--- |
-| **M1** | Compositor Base | ✅ Hecho | Pipeline Smithay 0.7, Winit/DRM/XWayland, squircle shaders, sombras procedurales $n=4.2$ y gestión de popups. |
-| **M2** | Floating Dock | ✅ Hecho | Dock flotante, ampliación, miniaturas de ventanas e IPC. |
-| **M3** | Menú Global & Apple | ✅ Hecho | Menú Apple completo, daemon `com.canonical.AppMenu.Registrar`, cliente `com.canonical.dbusmenu` dinámico con cascada de submenús y fallback estático macOS. |
-| **M4** | Centro de Control & D-Bus | ✅ Hecho | Popover macOS con `GtkStack`, toggles D-Bus (NetworkManager, BlueZ, MPRIS, PipeWire) y subvistas completas. |
-| **M5** | Animación Genie | ✅ Hecho | Renderizado elástico Compiz/macOS con física no lineal y textura continua. |
-| **M6** | Integración Móvil / Link | 🟡 En Progreso | Crate `crates/link`, servicio D-Bus `malus-de-link` y protocolo base. Backend AWDL/BLE (`omdrop`) en progreso. |
-| **M7** | Sesión GDM Nativa | ✅ Hecho | Entrada `malus.desktop`, lanzador `malus-session` con aislamiento GNOME, instalador `install-session.sh`, binarios Release y backend DRM/KMS. |
-| **M8** | Multi-Monitor 4K & Teclado Latam | ✅ Hecho | Disposición dual 4K en vivo, escalado independiente y enlazado 1:1 por PPI (`TrueSize`), y soporte nativo de teclado XKB Español Latinoamericano (`latam`). |
-| **M9** | Gestor de Portapapeles | ✅ Hecho | Historial persistente de hasta 50 elementos y 50 MiB; búsqueda, fijados, recopia y borrado con `Super + V`. Sincronización opcional con selección primaria y filtro heurístico. |
-| **M10** | Captura y Grabación de Pantalla | ✅ Hecho | Barra interactiva arrastrable (`Super + Shift + 5`), captura completa, de área y de ventana individual aislada en PNG RGBA transparente (`Espacio`), grabación MP4 H.264/Lossless con temporizador y extractor OCR (`Super + Shift + T`). |
-| **M11** | Explorador de Archivos (Branches) | 🟡 En Progreso | Gestor nativo `malus-de-branches`: Fases 1 a 4 completadas (MVP, Split View dual pane con DnD, canvas libre SQLite, Columnas Miller, Quick Look modal, Galería, etiquetas cromáticas y papelera). Fase 5 (escritorio) planificada. |
-| **M12** | Ajustes del Sistema Nativo | ✅ Hecho | Aplicación `malus-de-settings` sustituyendo la dependencia externa de `gnome-control-center`. |
-| **M13** | Motor Nativo GPU (`malus-de-render`) | ❌ Descartado | Prototipo en `wgpu` retirado el 2026-12-23; el shell sigue en GTK4 ([ADR 0001](docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md)). |
-| **M14** | Optimización DRM KMS & Electron | ✅ Hecho | Idle sleeping (0% GPU en reposo), despacho `Duration::ZERO` para animaciones web a 60/120 Hz, caché estática de fondo para blur y wrapper Electron sin *layout thrashing*. |
-| **M15** | Indexación Reactiva Canopy | ✅ Hecho | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano (`malus-canopy-inotify`) sobre directorios `.desktop` (`/usr/share/applications`, `~/.local/share/applications`, Flatpak y ancestros aún inexistentes) y carpetas de usuario con *debounce* de 120 ms y caché en memoria sin I/O síncrono al abrir Canopy. |
-| **M16** | Teclas Multimedia (`XF86*`) & OSD | 📋 Planificado | Hotkeys de volumen, micrófono, MPRIS, brillo de pantalla, luz de teclado (`KbdBrightness`) y OSD flotante estilo macOS. |
-| **M17** | Gestos, Trackpad & Hot Corners | ✅ Hecho | Gestos `GestureSwipe*`, `GesturePinch*` (Canopy, Mostrar escritorio, zoom/rotación) y `GestureHold*`, configuración `libinput` en vivo (scroll natural, velocidad/aceleración, clic secundario y DWT), *shake cursor* animado sobre *hotspot*, soporte táctil `wl_touch` (`Touch*`) y Esquinas Activas completas (incluyendo Centro de Control). |
-| **M18** | Energía, Batería & Inactividad | 📋 Planificado | Indicador de batería (`UPower`), `ext-idle-notify-v1`, `idle-inhibit`, bloqueo/suspensión automática y soporte de cierre de tapa. |
-| **M19** | Night Shift Real & Display | 📋 Planificado | Temperatura cálida real vía gamma LUT DRM o shader, programación por horario, VRR (*Adaptive Sync*) y gestión de color/HDR. |
-| **M20** | ScreenCast PipeWire (`Portal`) | 📋 Planificado | Flujo PipeWire vía `xdg-desktop-portal` para compartir pantalla o ventanas en navegadores y OBS. |
-| **M21** | IME, Selector de Emojis & Juegos | 📋 Planificado | Protocolos `text-input-v3`/`input-method-v2`/`virtual-keyboard`, selector de emojis (`Cmd+Ctrl+Espacio`) y `pointer-constraints`/`relative-pointer`. |
-| **M22** | Concentración (DND) & Avisos | ✅ Hecho | Enfoque real multiperfil con horarios, apps permitidas y selector en Centro de Control/Barra; `malus-de-notifications` con agrupación por app (pilas colapsables), acciones interactivas, miniaturas `image-data`/`image-path`, `expire_timeout`, privacidad `WhenUnlocked` y Centro de Notificaciones desplegable. |
-| **M23** | Ajustes Completos & Seguridad | 📋 Planificado | Paneles de Red, Bluetooth, Energía, Trackpad, Región/Hora y Huella (`fprintd`); agente Polkit nativo e indicadores de cámara/micrófono. |
-| **M24** | Accesibilidad & Mezclador | 🟡 En Progreso | Mezclador PipeWire por app, enrutamiento, balance L/R, sonidos del sistema, panel de Accesibilidad, reducir transparencia real y Orca/`spd-say`; pendientes zoom GPU y reducir movimiento en compositor/shell. |
-| **M25** | Navegador Web Nativo (`crates/browser`) | 📋 Planificado | Navegador propio estilo Safari Tahoe en Rust + GTK4 + CEF (OSR) con `corner-shape: squircle` nativo, bloqueador `adblock-rust` (Brave Shields), H.264/AAC, Widevine L3 bajo demanda e integración completa con Dock, Top Bar y Notificaciones. |

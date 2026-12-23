@@ -72,7 +72,7 @@ La pantalla de arranque también se puede activar por separado con `sudo scripts
 - Decoraciones de ventanas estilo macOS, barra superior de `24 px`, dock flotante con carpetas/pilas (*Stacks*) y switcher de apps.
 - Espacios virtuales, exposé/mission control y soporte multi-monitor.
 - Efectos visuales GPU: esquinas squircle, sombra procedural, desenfoque Dual-Kawase y animaciones sincronizadas en un solo pase.
-- Canopy (buscador rápido), portapapeles, captura/grabación arrastrable con OCR (`Super + Shift + T`), fondo de escritorio y configuración nativa bilingüe (`es`/`en`).
+- Canopy (buscador rápido), portapapeles, captura/grabación arrastrable con OCR (`Super + Shift + O`), fondo de escritorio y configuración nativa bilingüe (`es`/`en`).
 - Explorador de archivos nativo (**Branches**) con 4 vistas (Iconos, Lista, Columnas y Galería), pestañas, Split View, Quick Look Liquid Glass con **Texto en vivo (Live Text)** y servicios de sesión propios.
 - Los nombres de las carpetas personales XDG estándar siguen el idioma de la interfaz y se actualizan en el siguiente inicio de sesión tras cambiarlo desde **Ajustes → General → Idioma y región**; se conservan las ubicaciones personalizadas y las carpetas existentes si hay conflictos de nombre.
 
@@ -102,10 +102,10 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M7 | Sesión GDM nativa | ✅ | Launcher, aislamiento, instalación en release y arranque optimizado sin bloqueos. |
 | M8 | Multi-monitor 4K y teclado | ✅ | Soporte dual 4K, hotplug sin desconexión, brillo por pantalla vía LUT gamma CRTC y XKB latam. |
 | M9 | Portapapeles | ✅ | Historial persistente con búsqueda y fijados. |
-| M10 | Captura y grabación | ✅ | Barra interactiva arrastrable (`Super + Shift + 5`), captura completa/área/ventana aislada RGBA transparente (`Espacio`), grabación MP4 H.264/Lossless, OCR de región (`Super + Shift + T`) y Quick Look Liquid Glass unificado con Texto en vivo (Live Text). |
+| M10 | Captura y grabación | ✅ | Barra interactiva arrastrable (`Super + Shift + 5`), captura completa/área/ventana aislada RGBA transparente (`Espacio`), grabación MP4 H.264/Lossless, OCR de región (`Super + Shift + O`) y Quick Look Liquid Glass unificado con Texto en vivo (Live Text). |
 | M11 | Explorador de archivos | ✅ | **Branches `v0.2.0-beta.1` (Beta)**: 4 vistas (Iconos, Lista con árbol desplegable, Columnas redimensionables y Galería), barra lateral translúcida con secciones colapsables, **terminal incrustada 100 % Rust** con seguimiento silencioso de carpeta, vista integrada **Malus Link**, Opciones de visualización y Personalizar barra, Carpetas Inteligentes guardables, *Todas las etiquetas…*, *spring-loaded folders*, acciones rápidas (Crear PDF / Convertir imagen), operaciones asíncronas con conflictos y `Deshacer`/`Rehacer`, Papelera, `Obtener Información`, red `SMB`/`SFTP`/`NFS`, D-Bus `FileManager1` y Quick Look con Texto en vivo ([ADR 0015](./docs/decisiones/0015-branches-beta-pendiente.md) completado). |
 | M12 | Ajustes del sistema | ✅ | App nativa bilingüe (`es`/`en`) con carga diferida y modales squircle; paneles de Apariencia, Pantallas, Fondo, Escritorio y Dock, Barra de menús, Sonido, Notificaciones, Canopy, Red, Wi-Fi, Bluetooth, VPN, Batería, Accesibilidad, Trackpad, Mouse, Teclado, Usuarios/Biometría, Impresoras, Privacidad y General. |
-| M13 | Motor gráfico nativo | 🟡 | Infraestructura lista, migración progresiva en marcha. |
+| M13 | Motor gráfico nativo | ❌ | Prototipo en `wgpu` descartado; el shell sigue en GTK4 ([ADR 0001](./docs/decisiones/0001-migracion-shell-gtk4-a-wgpu-taffy.md)). |
 | M14 | Optimización DRM | ✅ | Idle sleep, caché de fondos/miniaturas y ajustes de rendimiento ya aplicados. |
 | M15 | Canopy reactivo | ✅ | Monitoreo reactivo nativo con `inotify` + `eventfd` en segundo plano para directorios `.desktop` (incluyendo Flatpak y carpetas creadas después del arranque) y archivos de usuario con *debounce* y apertura de Canopy sin I/O síncrono. |
 | M16 | Hotkeys (`XF86*`) y OSD | ✅ | Teclas de volumen, micrófono, brillo, luz de teclado, controles MPRIS2 y OSD flotante Liquid Glass squircle de 16 segmentos. |
@@ -115,9 +115,11 @@ El proyecto sigue una hoja de ruta incremental por hitos. La base del escritorio
 | M20 | ScreenCast PipeWire | 📋 | Compartición de pantalla/ventana vía `xdg-desktop-portal` para navegadores y OBS. |
 | M21 | IME, Emojis y Juegos | 📋 | `text-input-v3`/Fcitx5, selector de emojis y `pointer-constraints`/`relative-pointer`. |
 | M22 | Concentración (DND) y Avisos | ✅ | Modo Enfoque real multiperfil con horarios, apps permitidas y selector desde Centro de Control y barra superior; `malus-de-notifications` con agrupación por app (pilas `+N más`), botones de acción, miniaturas `image-data`/`image-path`, `expire_timeout`, privacidad `WhenUnlocked` y Centro de Notificaciones desplegable al pulsar el reloj o esquina activa. |
-| M23 | Ajustes completos y Polkit | 🟡 | Paneles de Red, Wi-Fi, Bluetooth, VPN, Batería, Sonido, Notificaciones, Trackpad/Mouse y Usuarios/Biometría operativos; pendientes agente Polkit nativo e indicadores de cámara/mic. |
+| M23 | Ajustes completos y Polkit | 🟡 | Paneles de Red, Wi-Fi, Bluetooth, VPN, Batería, Sonido, Notificaciones, Trackpad/Mouse y Usuarios/Biometría operativos, y agente Polkit nativo; pendientes los indicadores de cámara, micrófono y pantalla. |
 | M24 | Accesibilidad y Mezclador | 🟡 | Mezclador PipeWire por app (enrutamiento, balance L/R y sonidos), panel de Accesibilidad, reducir transparencia real en el compositor y soporte Orca/`spd-say`; faltan zoom GPU de pantalla y aplicar reducir movimiento en compositor/shell. |
 | M25 | Navegador web nativo | 📋 | Navegador estilo Safari Tahoe en Rust + GTK4 + CEF (OSR) con `corner-shape: squircle` nativo, `adblock-rust`, H.264/AAC, Widevine L3 bajo demanda e integración completa con Malus DE. |
+
+Los hitos M26–M35 (continuidad entre equipos, teléfono, Contraseñas, Terminal y otros) están en el [PRD](./PRD.md#4-hitos).
 
 En conjunto, el proyecto está en una fase de maduración técnica: la infraestructura principal ya está construida y la mayor parte del trabajo actual está centrado en estabilización, validación y completitud funcional de módulos específicos.
 
@@ -171,8 +173,7 @@ La documentación de instalación y soporte para Fedora está en:
 
 ## Documentación
 
-- [PRD.md](./PRD.md): visión del producto, roadmap y arquitectura técnica.
-- [prd_entorno_escritorio.md](./prd_entorno_escritorio.md): especificación más detallada del entorno y módulos.
+- [PRD.md](./PRD.md): visión del producto, arquitectura, componentes, hitos y trabajo pendiente.
 - [docs/DEVLOG.md](./docs/DEVLOG.md): registro de avances y soluciones técnicas.
 - [docs/THEME_DEVELOPMENT_GUIDE.md](./docs/THEME_DEVELOPMENT_GUIDE.md): guía para temas visuales y estilos.
 - Decisiones y checklists de pendientes en [docs/decisiones/](./docs/decisiones/):

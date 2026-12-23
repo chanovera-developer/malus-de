@@ -4,6 +4,23 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Un solo PRD, comprobado contra el código
+
+Había dos PRD que se solapaban y se contradecían. Ahora solo queda [`PRD.md`](../PRD.md), y `prd_entorno_escritorio.md` se elimina.
+
+### Cambios Clave
+- **Estados comprobados en el código:** M11 y M16 pasan a hechos, M18, M19 y M23 a en progreso, y M13 a descartado.
+- **Hitos nuevos, M26–M35:** lo que se construyó fuera del PRD (Graft, teléfono, Contraseñas, Terminal, panel Abrir/Guardar, seguridad, memoria) y lo que solo tenía ADR (nube, Vista Previa).
+- **Datos corregidos:** 25 crates, shell unificado y los atajos reales. El OCR es `Super + Mayús + O` y `Super + V` pega: no abre el historial.
+- **Funciones que se daban por hechas y no existen:** Snap Assist, divisor común, imagen dentro de imagen, espacios por pantalla y la interfaz `org.gnome.Mutter.DisplayConfig`, entre otras. Las que siguen interesando están en «Trabajo pendiente».
+- **Ajustes sin efecto:** el apartado 5.5 lista opciones que se guardan pero nada aplica, como los límites de Tiempo de uso.
+- **README:** enlace, filas M13 y M23 y atajo del OCR.
+
+### Verificación
+- Todos los enlaces y anclas del PRD y del README existen.
+
+---
+
 ## [2026-12-23] — Graft: el código para emparejar ya no se cancela solo
 
 Al emparejar dos equipos, el que introducía el código recibía siempre «Emparejamiento no activo».
