@@ -89,6 +89,12 @@ enum Commands {
     /// Muestra en JSON la fluidez del compositor desde la consulta anterior y la pone a cero
     FrameStats,
 
+    /// Activa o desactiva el puntero por hardware, sin reiniciar la sesión
+    HardwareCursor {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+
     /// Cierra y descarta el selector visual de aplicaciones (Alt-Tab / App Switcher)
     DismissAppSwitcher,
 
@@ -1340,6 +1346,20 @@ fn main() -> Result<()> {
             let stats = malus_de_common::ipc::IpcClient::take_frame_stats()?
                 .ok_or_else(|| anyhow::anyhow!("{}", t("ctl.frame_stats_unavailable")))?;
             println!("{}", serde_json::to_string(&stats)?);
+        }
+        Commands::HardwareCursor { state } => {
+            // El compositor vigila `input.toml` y lo aplica solo.
+            let mut cfg = malus_de_common::config::InputConfig::load();
+            cfg.hardware_cursor = state == "on";
+            cfg.save()?;
+            println!(
+                "{}",
+                t(if cfg.hardware_cursor {
+                    "ctl.hardware_cursor_on"
+                } else {
+                    "ctl.hardware_cursor_off"
+                })
+            );
         }
         Commands::DismissAppSwitcher => {
             println!("{}", t("ctl.dismiss_app_switcher"));

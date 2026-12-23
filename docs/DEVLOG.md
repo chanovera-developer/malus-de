@@ -4,6 +4,25 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Cursor por hardware
+
+Fase 2 del [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md). Mover el ratón redibujaba la pantalla entera; ahora el puntero va en el plano de cursor de la gráfica y moverlo no dibuja nada.
+
+### Cambios Clave
+- **[`hw_cursor.rs`](../crates/compositor/src/hw_cursor.rs):** maneja el plano con las llamadas clásicas de KMS, porque Smithay 0.7 solo gestiona el principal aquí. Si no se puede usar, el cursor se dibuja como antes.
+- **[`drm.rs`](../crates/compositor/src/backend/drm.rs):** decide en cada vuelta cómo se muestra. En capturas, en grabaciones y al agitar el ratón se dibuja en el fotograma. El cambio entre las dos formas se solapa para que no parpadee.
+- **Redibujados que dependían del ratón:** los botones de ventana, el icono de arrastre, los iconos que se sacan del Dock, la pila de carpetas y el borrado de efectos al terminar piden ahora su propio fotograma.
+- **Cursores de las apps:** cambiar su imagen ya no redibuja todas las pantallas.
+- **Interruptor:** `malus-de-ctl hardware-cursor on|off` (`hardware_cursor` en `input.toml`), sin reiniciar la sesión.
+
+### Verificación
+- El cursor del plano difiere como mucho en 1 sobre 255 del que dibuja la GPU, en 15 combinaciones de tema, tamaño y escala. Los cursores reales de la Terminal y de Branches se copian bien.
+- `malus-de-compositor` 220/220 y `malus-de-common` 159/159.
+- Sesión real (amdgpu, una pantalla 4K): cursor activo en el plano y ningún aviso en el registro. Moviendo el ratón, 26,8 fotogramas por segundo y ninguno tarde.
+- Pendiente: i915 (el N5100), dos pantallas, volver de otra TTY y repetir la medida solo sobre el escritorio.
+
+---
+
 ## [2026-12-23] — Fluidez en equipos modestos: medición y primeras mejoras
 
 Fases 0 y 1 del [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md), que busca que el sistema vaya fluido en un Celeron N5100.

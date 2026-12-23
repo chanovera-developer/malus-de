@@ -169,6 +169,15 @@ impl SsdManager {
         }
     }
 
+    /// Lo que cambia en pantalla al pasar el puntero por el semáforo: la ventana con el grupo
+    /// resaltado y el botón señalado. `None` si no hay nada resaltado.
+    pub fn visible_hover(&self) -> Option<(WlSurface, Option<SsdButton>)> {
+        self.hovered_surface
+            .clone()
+            .filter(|_| self.group_hovered)
+            .map(|surface| (surface, self.hovered_button))
+    }
+
     pub fn retain_alive(&mut self) {
         self.cache.retain(|surf, _| surf.alive());
         if self

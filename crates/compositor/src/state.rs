@@ -843,6 +843,9 @@ pub struct MalusState {
     pub pinch_gesture: PinchGestureState,
     pub shake_cursor: ShakeCursorState,
     pub surface_commit_counter: usize,
+    /// Commits de superficies de cursor. Van aparte: con el cursor por hardware no obligan a
+    /// redibujar la pantalla.
+    pub cursor_commit_counter: usize,
     pub output_commit_counters: HashMap<String, usize>,
     pub auto_tiling_enabled: bool,
     pub dock_cfg: DockConfig,
@@ -2690,6 +2693,7 @@ impl MalusState {
             pinch_gesture: PinchGestureState::default(),
             shake_cursor: ShakeCursorState::default(),
             surface_commit_counter: 0,
+            cursor_commit_counter: 0,
             output_commit_counters: HashMap::new(),
             auto_tiling_enabled: false,
             dock_cfg: dock_config,
@@ -11242,7 +11246,11 @@ impl CompositorHandler for MalusState {
                 }
             }
         }
-        if !matched_outputs.is_empty() && !self.expose.active {
+        if smithay::wayland::compositor::get_role(surface)
+            == Some(smithay::wayland::seat::CURSOR_IMAGE_ROLE)
+        {
+            self.cursor_commit_counter = self.cursor_commit_counter.wrapping_add(1);
+        } else if !matched_outputs.is_empty() && !self.expose.active {
             for out_name in matched_outputs {
                 self.bump_output_commit_counter(&out_name);
             }

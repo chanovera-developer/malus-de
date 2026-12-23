@@ -573,6 +573,10 @@ struct DrmOutputSurface {
     output: Output,
     connector: connector::Handle,
     global: GlobalId,
+    /// Antes que `surface`: al soltarse retira el cursor, y eso va antes de apagar el CRTC.
+    hw_cursor: Option<crate::hw_cursor::HwCursor>,
+    /// El cursor lo muestra el plano de la gráfica: no se dibuja en el fotograma.
+    cursor_on_plane: bool,
     surface: GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>,
     crtc: crtc::Handle,
     modes: Vec<smithay::reexports::drm::control::Mode>,
@@ -613,6 +617,17 @@ struct DrmOutputSurface {
     last_cursor_draw_point: Option<(i32, i32)>,
     last_cursor_status: smithay::input::pointer::CursorImageStatus,
     last_cursor_scale_milli: i32,
+    last_cursor_commit: usize,
+    /// Botones del semáforo resaltados en el último fotograma.
+    last_ssd_hover: Option<(
+        smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+        Option<crate::ssd::SsdButton>,
+    )>,
+    /// Dónde se dibujó el icono de arrastre en el último fotograma.
+    last_dnd_point: Option<(i32, i32)>,
+    /// El último fotograma tenía un efecto pasajero (previsualización, animación, captura…): al
+    /// terminar hace falta uno más para borrarlo.
+    trailing_frame: bool,
     last_background_size: (i32, i32),
     background_dirty: bool,
     last_expose_revision: u64,
@@ -653,6 +668,21 @@ fn popup_effect_ids_for(
 }
 
 impl DrmOutputSurface {
+    /// Si el cursor dibujado en el último fotograma ya no vale. `point` es `None` cuando no hay
+    /// que dibujarlo: está en otra pantalla, oculto o en el plano de la gráfica.
+    fn drawn_cursor_changed(
+        &self,
+        point: Option<(i32, i32)>,
+        state: &MalusState,
+        scale_milli: i32,
+    ) -> bool {
+        point != self.last_cursor_draw_point
+            || (point.is_some()
+                && (state.cursor_status != self.last_cursor_status
+                    || state.cursor_commit_counter != self.last_cursor_commit
+                    || scale_milli != self.last_cursor_scale_milli))
+    }
+
     fn is_flip_pending(&self) -> bool {
         self.flip_pending.map_or(false, |submitted_at| {
             submitted_at.elapsed() < Duration::from_millis(250)
@@ -677,11 +707,188 @@ impl DrmOutputSurface {
 
 struct ThemedCursor {
     texture: GlesTexture,
+    /// La misma imagen, para el plano de cursor.
+    argb: Vec<u8>,
     size: u32,
     width: i32,
     height: i32,
     xhot: i32,
     yhot: i32,
+}
+
+impl ThemedCursor {
+    /// Tamaño y punto activo en píxeles físicos para un cursor de `size_px`.
+    fn geometry(&self, size_px: f64) -> ((i32, i32), (i32, i32)) {
+        let factor = size_px / self.size as f64;
+        let scaled = |v: i32| (v as f64 * factor).round() as i32;
+        (
+            (scaled(self.width), scaled(self.height)),
+            (scaled(self.xhot), scaled(self.yhot)),
+        )
+    }
+}
+
+type NamedCursors =
+    std::collections::HashMap<smithay::input::pointer::CursorIcon, Option<ThemedCursor>>;
+
+/// Cursor del tema para `status`; la flecha si no tiene uno propio.
+fn themed_cursor<'a>(
+    status: &CursorImageStatus,
+    named: &'a NamedCursors,
+    arrow: Option<&'a ThemedCursor>,
+) -> Option<&'a ThemedCursor> {
+    match status {
+        CursorImageStatus::Named(icon) => named.get(icon).and_then(|c| c.as_ref()).or(arrow),
+        _ => arrow,
+    }
+}
+
+/// Tamaño y punto activo en píxeles físicos del cursor de una app, que siempre se dibuja con el
+/// ancho configurado en el sistema (`size_px`).
+fn surface_cursor_geometry(
+    logical_size: Size<i32, Logical>,
+    hotspot: Point<i32, Logical>,
+    size_px: f64,
+) -> ((i32, i32), (i32, i32)) {
+    let factor = size_px / logical_size.w as f64;
+    let scaled = |v: i32| (v as f64 * factor).round() as i32;
+    (
+        (size_px.round() as i32, scaled(logical_size.h)),
+        (scaled(hotspot.x), scaled(hotspot.y)),
+    )
+}
+
+fn surface_cursor_hotspot(
+    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+) -> Point<i32, Logical> {
+    smithay::wayland::compositor::with_states(surface, |states| {
+        states
+            .data_map
+            .get::<smithay::input::pointer::CursorImageSurfaceData>()
+            .map(|attrs| attrs.lock().unwrap().hotspot)
+            .unwrap_or_default()
+    })
+}
+
+/// Pone el cursor en el plano de la gráfica o decide que se dibuje en el fotograma
+/// (`cursor_on_plane`). Va en cada vuelta del bucle, antes de saber si hay que dibujar.
+fn sync_hw_cursor(
+    s: &mut DrmOutputSurface,
+    state: &MalusState,
+    named: &NamedCursors,
+    arrow: Option<&ThemedCursor>,
+    theme_generation: u64,
+    cursor_size: u32,
+    enlarged: bool,
+) {
+    use crate::hw_cursor::{surface_cursor, surface_pixels, ImageId, Pixels, Sprite, SurfaceCursor};
+
+    s.cursor_on_plane = false;
+    let Some(hw) = s.hw_cursor.as_mut() else {
+        return;
+    };
+    let scale = s.output.current_scale().fractional_scale();
+    let point = state.space.output_geometry(&s.output).and_then(|geo| {
+        cursor_point_on_output(state, geo, scale)
+    });
+    let Some(point) = point else {
+        hw.hide();
+        return;
+    };
+
+    let out_name = s.output.name();
+    // En capturas y grabaciones el cursor tiene que estar en la imagen.
+    let captured = state
+        .pending_screenshot_requests
+        .iter()
+        .any(|(_, name)| name.as_deref().is_none_or(|name| name == out_name))
+        || state
+            .active_screen_recording
+            .as_ref()
+            .is_some_and(|rec| rec.matches_output(&out_name));
+
+    if state.input_cfg.hardware_cursor && !captured && !enlarged {
+        let size_px = cursor_size as f64 * scale;
+        let surface = match &state.cursor_status {
+            CursorImageStatus::Surface(surface) => Some((surface, surface_cursor(surface))),
+            _ => None,
+        };
+        s.cursor_on_plane = match surface {
+            Some((_, SurfaceCursor::Unsupported)) => false,
+            Some((surface, SurfaceCursor::Image(image))) => {
+                let (size, hotspot) = surface_cursor_geometry(
+                    image.logical_size,
+                    surface_cursor_hotspot(surface),
+                    size_px,
+                );
+                let sprite = Sprite {
+                    id: image.id.clone(),
+                    size,
+                    hotspot,
+                };
+                hw.show(sprite, point, || surface_pixels(&image))
+            }
+            Some((_, SurfaceCursor::Empty)) | None => {
+                themed_cursor(&state.cursor_status, named, arrow).is_some_and(|cursor| {
+                    let (size, hotspot) = cursor.geometry(size_px);
+                    let icon = match &state.cursor_status {
+                        CursorImageStatus::Named(icon) => *icon,
+                        _ => smithay::input::pointer::CursorIcon::Default,
+                    };
+                    let sprite = Sprite {
+                        id: ImageId::Theme {
+                            icon,
+                            generation: theme_generation,
+                        },
+                        size,
+                        hotspot,
+                    };
+                    hw.show(sprite, point, || {
+                        Some(Pixels {
+                            size: (cursor.width, cursor.height),
+                            argb: cursor.argb.clone(),
+                        })
+                    })
+                })
+            }
+        };
+    }
+
+    // Al pasar a dibujarlo, el plano se retira cuando el dibujado ya está en pantalla: así no
+    // desaparece ni un fotograma.
+    if !s.cursor_on_plane && hw.is_visible() {
+        if s.last_cursor_draw_point.is_some() && s.flip_pending.is_none() {
+            hw.hide();
+        } else {
+            hw.follow(point);
+        }
+    }
+}
+
+/// Punto físico del puntero en la pantalla; `None` si está en otra o el cursor está oculto.
+fn cursor_point_on_output(
+    state: &MalusState,
+    output_geo: Rectangle<i32, Logical>,
+    scale: f64,
+) -> Option<(i32, i32)> {
+    if matches!(&state.cursor_status, CursorImageStatus::Hidden) {
+        return None;
+    }
+    let loc = state.seat.get_pointer()?.current_location();
+    physical_point_on_output(loc, output_geo, scale)
+}
+
+fn physical_point_on_output(
+    loc: Point<f64, Logical>,
+    output_geo: Rectangle<i32, Logical>,
+    scale: f64,
+) -> Option<(i32, i32)> {
+    output_geo.to_f64().contains(loc).then(|| {
+        (
+            ((loc.x - output_geo.loc.x as f64) * scale).round() as i32,
+            ((loc.y - output_geo.loc.y as f64) * scale).round() as i32,
+        )
+    })
 }
 
 fn create_gbm_surface_with_fallback(
@@ -1179,10 +1386,18 @@ fn create_drm_output_surface_for_connector(
     state.space.map_output(&output, (loc_x, loc_y));
 
     let damage_tracker = OutputDamageTracker::from_output(&output);
+    let hw_cursor = crate::hw_cursor::HwCursor::new(
+        drm_device.device_fd().clone(),
+        crtc,
+        drm_device.cursor_size(),
+        conn_name,
+    );
     Some(DrmOutputSurface {
         output,
         connector: conn_handle,
         global,
+        hw_cursor,
+        cursor_on_plane: false,
         surface: gbm_surface,
         crtc,
         modes: conn_info.modes().to_vec(),
@@ -1207,6 +1422,10 @@ fn create_drm_output_surface_for_connector(
         last_cursor_draw_point: None,
         last_cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
         last_cursor_scale_milli: 1000,
+        last_cursor_commit: 0,
+        last_ssd_hover: None,
+        last_dnd_point: None,
+        trailing_frame: false,
         last_background_size: (0, 0),
         background_dirty: true,
         last_expose_revision: 0,
@@ -1463,8 +1682,12 @@ fn reconcile_drm_outputs(
         }
         state.space.unmap_output(&removed.output);
         let DrmOutputSurface {
-            global, surface, ..
+            global,
+            surface,
+            hw_cursor,
+            ..
         } = removed;
+        drop(hw_cursor);
         drop(surface);
         removed_globals.push(global);
     }
@@ -1634,6 +1857,7 @@ fn parse_xcursor_bytes_to_texture(
         .ok()?;
     Some(ThemedCursor {
         texture,
+        argb: best.pixels_rgba.clone(),
         size: best.size,
         width: best.width as i32,
         height: best.height as i32,
@@ -1790,6 +2014,7 @@ fn create_cursor_texture(
         .ok()?;
     Some(ThemedCursor {
         texture,
+        argb: data,
         size: 16,
         width: 16,
         height: 16,
@@ -2468,6 +2693,11 @@ pub fn run_drm() -> Result<()> {
                 SessionEvent::PauseSession => {
                     info!("⏸️ Sesión TTY pausada (VT switch away)");
                     session_active_vt.store(false, Ordering::Relaxed);
+                    if let Ok(mut surfs) = surfaces_for_vt.lock() {
+                        for hw_cursor in surfs.iter_mut().filter_map(|s| s.hw_cursor.as_mut()) {
+                            hw_cursor.invalidate();
+                        }
+                    }
                     libinput_context.suspend();
                 }
                 SessionEvent::ActivateSession => {
@@ -2479,6 +2709,9 @@ pub fn run_drm() -> Result<()> {
                     }
                     if let Ok(mut surfs) = surfaces_for_vt.lock() {
                         for s in surfs.iter_mut() {
+                            if let Some(hw_cursor) = s.hw_cursor.as_mut() {
+                                hw_cursor.invalidate();
+                            }
                             s.full_damage_buffers = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
                             s.flip_pending = None;
                             s.pending_damage_buffers = 1;
@@ -2505,6 +2738,9 @@ pub fn run_drm() -> Result<()> {
                             if s.crtc == crtc {
                                 let _ = s.surface.frame_submitted();
                                 if let Some(submitted_at) = s.flip_pending.take() {
+                                    if let Some(hw_cursor) = s.hw_cursor.as_mut() {
+                                        hw_cursor.output_presented();
+                                    }
                                     let refresh = s.output.current_mode().map_or(
                                         Duration::from_micros(16_667),
                                         |m| Duration::from_secs_f64(1000.0 / m.refresh.max(1) as f64),
@@ -3555,10 +3791,8 @@ pub fn run_drm() -> Result<()> {
     let mut current_displays_cfg = DisplaysConfig::load();
     let mut squircle_corner_cache: std::collections::HashMap<i32, [GlesTexture; 4]> =
         std::collections::HashMap::new();
-    let mut named_cursor_cache: std::collections::HashMap<
-        smithay::input::pointer::CursorIcon,
-        Option<ThemedCursor>,
-    > = std::collections::HashMap::new();
+    let mut named_cursor_cache = NamedCursors::new();
+    let mut cursor_theme_generation = 0u64;
     let mut blur_pipeline: Option<std::sync::Arc<std::sync::Mutex<crate::blur::GaussianBlur>>> =
         None;
     let mut blur_init_attempted = false;
@@ -3674,6 +3908,7 @@ pub fn run_drm() -> Result<()> {
                     cursor_texture =
                         create_cursor_texture(&mut renderer, &cursor_theme, cursor_size);
                     named_cursor_cache.clear();
+                    cursor_theme_generation += 1;
                 }
             }
             let current_mtime = std::fs::metadata(&monitors_toml_path)
@@ -3978,6 +4213,35 @@ pub fn run_drm() -> Result<()> {
         let mut visible_surface_ids = std::collections::HashSet::new();
         let mut rendered_outputs = std::collections::HashSet::new();
         if let Ok(mut surfs) = shared_surfaces.lock() {
+            if matches!(&state.cursor_status, CursorImageStatus::Surface(s) if !s.alive()) {
+                state.cursor_status = CursorImageStatus::default_named();
+            }
+            if let CursorImageStatus::Named(icon) = state.cursor_status {
+                if icon != smithay::input::pointer::CursorIcon::Default
+                    && !named_cursor_cache.contains_key(&icon)
+                {
+                    let loaded = load_cursor_texture_by_names(
+                        &mut renderer,
+                        &cursor_theme,
+                        cursor_size,
+                        cursor_names_for_icon(icon),
+                    );
+                    named_cursor_cache.insert(icon, loaded);
+                }
+            }
+            // Lo primero, para que el puntero no espere a los fotogramas de esta vuelta.
+            for s in surfs.iter_mut() {
+                sync_hw_cursor(
+                    s,
+                    &state,
+                    &named_cursor_cache,
+                    cursor_texture.as_ref(),
+                    cursor_theme_generation,
+                    cursor_size,
+                    shake_cursor_animating || cursor_scale_milli != 1000,
+                );
+            }
+            let ssd_hover = state.ssd.visible_hover();
             let output_sizes: Vec<_> = surfs.iter().map(|s| s.size).collect();
             if wallpaper_gpu.sync(
                 &mut renderer,
@@ -4010,6 +4274,9 @@ pub fn run_drm() -> Result<()> {
                 let out_name = out_surface.output.name();
                 // Cada Dock (el principal o el de una pantalla secundaria) con su posición.
                 let dock_position = state.dock_position_for_output(&out_surface.output);
+                let dnd_point = state
+                    .active_dnd_icon_draw_location()
+                    .and_then(|loc| physical_point_on_output(loc, output_geo, scale));
 
                 // Fast-path en reposo / flip pendiente: evitar construir todos los elementos de
                 // escena (`render_elements_from_surface_tree`, SSD, oclusión, overlays) cuando
@@ -4024,31 +4291,25 @@ pub fn run_drm() -> Result<()> {
                     continue;
                 }
                 if !has_pending_captures {
-                    let quick_cursor_point = state.seat.get_pointer().and_then(|pointer| {
-                        let loc = pointer.current_location();
-                        if output_geo.to_f64().contains(loc)
-                            && !matches!(&state.cursor_status, CursorImageStatus::Hidden)
-                        {
-                            let px = ((loc.x - output_geo.loc.x as f64) * scale).round() as i32;
-                            let py = ((loc.y - output_geo.loc.y as f64) * scale).round() as i32;
-                            Some((px, py))
-                        } else {
-                            None
-                        }
-                    });
+                    let quick_cursor_point = cursor_point_on_output(&state, output_geo, scale)
+                        .filter(|_| !out_surface.cursor_on_plane);
                     let quick_has_commits = state.surface_commit_counter
                         != out_surface.last_commit_counter
                         || state.output_commit_counter(&out_name)
                             != out_surface.last_output_commit_counter;
-                    let quick_cursor_changed = quick_cursor_point
-                        != out_surface.last_cursor_draw_point
-                        || state.cursor_status != out_surface.last_cursor_status
-                        || cursor_scale_milli != out_surface.last_cursor_scale_milli;
+                    let quick_cursor_changed = out_surface.drawn_cursor_changed(
+                        quick_cursor_point,
+                        &state,
+                        cursor_scale_milli,
+                    );
                     let quick_has_effects = out_surface.pending_damage_buffers > 0
                         || out_surface.full_damage_buffers > 0
                         || out_surface.dock_redraw_buffers > 0
                         || quick_has_commits
                         || quick_cursor_changed
+                        || out_surface.trailing_frame
+                        || ssd_hover != out_surface.last_ssd_hover
+                        || dnd_point != out_surface.last_dnd_point
                         || shake_cursor_animating
                         || state.dnd_drop_hold.is_some()
                         || state.active_dnd_icon_draw_location().is_some()
@@ -4166,47 +4427,24 @@ pub fn run_drm() -> Result<()> {
 
                 // Preparar elementos de cursor antes de comenzar el pase de renderizado
                 let mut cursor_elems = Vec::new();
-                let mut cursor_draw_point = None;
+                let cursor_draw_point = cursor_point_on_output(&state, output_geo, scale)
+                    .filter(|_| !out_surface.cursor_on_plane);
                 let mut cursor_hotspot = Point::from((0, 0));
-
-                if let Some(pointer) = state.seat.get_pointer() {
-                    let loc = pointer.current_location();
-                    if output_geo.to_f64().contains(loc) {
-                        let phys_x = ((loc.x - output_geo.loc.x as f64) * scale).round() as i32;
-                        let phys_y = ((loc.y - output_geo.loc.y as f64) * scale).round() as i32;
-                        if !matches!(&state.cursor_status, CursorImageStatus::Hidden) {
-                            cursor_draw_point = Some((phys_x, phys_y));
-                        }
-
-                        if let CursorImageStatus::Surface(ref surf) = state.cursor_status {
-                            if !surf.alive() {
-                                state.cursor_status = CursorImageStatus::default_named();
-                            }
-                        }
-
-                        if let CursorImageStatus::Surface(ref surf) = state.cursor_status {
-                            cursor_hotspot =
-                                smithay::wayland::compositor::with_states(surf, |states| {
-                                    states
-                                        .data_map
-                                        .get::<smithay::input::pointer::CursorImageSurfaceData>()
-                                        .map(|attrs| attrs.lock().unwrap().hotspot)
-                                        .unwrap_or_default()
-                                });
-
-                            cursor_elems = render_elements_from_surface_tree::<
-                                GlesRenderer,
-                                WaylandSurfaceRenderElement<GlesRenderer>,
-                            >(
-                                &mut renderer,
-                                surf,
-                                Point::from((0, 0)),
-                                smithay::utils::Scale::from(1.0),
-                                1.0,
-                                Kind::Unspecified,
-                            );
-                        }
-                    }
+                if let (Some(_), CursorImageStatus::Surface(surf)) =
+                    (cursor_draw_point, &state.cursor_status)
+                {
+                    cursor_hotspot = surface_cursor_hotspot(surf);
+                    cursor_elems = render_elements_from_surface_tree::<
+                        GlesRenderer,
+                        WaylandSurfaceRenderElement<GlesRenderer>,
+                    >(
+                        &mut renderer,
+                        surf,
+                        Point::from((0, 0)),
+                        smithay::utils::Scale::from(1.0),
+                        1.0,
+                        Kind::Unspecified,
+                    );
                 }
 
                 let mut dnd_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
@@ -5082,20 +5320,6 @@ pub fn run_drm() -> Result<()> {
                         None
                     };
 
-                if let CursorImageStatus::Named(icon) = state.cursor_status {
-                    if icon != smithay::input::pointer::CursorIcon::Default
-                        && !named_cursor_cache.contains_key(&icon)
-                    {
-                        let loaded = load_cursor_texture_by_names(
-                            &mut renderer,
-                            &cursor_theme,
-                            cursor_size,
-                            cursor_names_for_icon(icon),
-                        );
-                        named_cursor_cache.insert(icon, loaded);
-                    }
-                }
-
                 let damage_buffers_per_event = if ENABLE_DAMAGE_TRACKING { 3 } else { 1 };
                 let expose_rev_changed =
                     out_surface.last_expose_revision != state.expose.render_revision;
@@ -5700,10 +5924,15 @@ pub fn run_drm() -> Result<()> {
                         .max(damage_buffers_per_event);
                 }
 
-                let cursor_changed = cursor_draw_point != out_surface.last_cursor_draw_point
-                    || state.cursor_status != out_surface.last_cursor_status
-                    || cursor_scale_milli != out_surface.last_cursor_scale_milli;
-                if cursor_changed {
+                let cursor_changed = out_surface.drawn_cursor_changed(
+                    cursor_draw_point,
+                    &state,
+                    cursor_scale_milli,
+                );
+                if cursor_changed
+                    || ssd_hover != out_surface.last_ssd_hover
+                    || dnd_point != out_surface.last_dnd_point
+                {
                     out_surface.pending_damage_buffers = out_surface.pending_damage_buffers.max(1);
                 }
                 if state.dnd_drop_hold.is_some() {
@@ -5767,7 +5996,7 @@ pub fn run_drm() -> Result<()> {
                     .as_ref()
                     .is_some_and(|s| s.matches_output(&out_name) && !s.first_frame_captured);
 
-                let has_active_effects = !active_genies.is_empty()
+                let transient_effects = !active_genies.is_empty()
                     || black_hole_active_on_output
                     || !state.snap_transitions.is_empty()
                     || state.quicklook_zoom_animating()
@@ -5789,6 +6018,16 @@ pub fn run_drm() -> Result<()> {
                     || workspace_rev_changed
                     || popup_count_changed
                     || out_surface.popup_motion.is_animating()
+                    || state.canopy.has_active_drag_or_poof()
+                    || state
+                        .dock_folder_popup_closing
+                        .is_some_and(|(started, duration)| started.elapsed() < duration)
+                    || out_surface
+                        .dock_stack_popup_opened_at
+                        .values()
+                        .any(|opened| opened.elapsed() < Duration::from_millis(240));
+                let has_active_effects = transient_effects
+                    || out_surface.trailing_frame
                     || out_surface.dock_redraw_buffers > 0
                     || out_surface.full_damage_buffers > 0;
 
@@ -6074,17 +6313,12 @@ pub fn run_drm() -> Result<()> {
                         let elem = &cursor_elems[0];
                         let view_dst = elem.view().dst;
                         if view_dst.w > 0 && view_dst.h > 0 {
-                            let target_logical_w = effective_cursor_size;
-                            let target_logical_h =
-                                target_logical_w * (view_dst.h as f64 / view_dst.w as f64);
-                            let ratio_x = target_logical_w / view_dst.w as f64;
-                            let ratio_y = target_logical_h / view_dst.h as f64;
-                            let hot_phys_x =
-                                (cursor_hotspot.x as f64 * ratio_x * scale).round() as i32;
-                            let hot_phys_y =
-                                (cursor_hotspot.y as f64 * ratio_y * scale).round() as i32;
-                            let cursor_phys_w = (target_logical_w * scale).round() as i32;
-                            let cursor_phys_h = (target_logical_h * scale).round() as i32;
+                            let ((cursor_phys_w, cursor_phys_h), (hot_phys_x, hot_phys_y)) =
+                                surface_cursor_geometry(
+                                    view_dst,
+                                    cursor_hotspot,
+                                    effective_cursor_size * scale,
+                                );
                             Some(Rectangle::new(
                                 (phys_x - hot_phys_x - 2, phys_y - hot_phys_y - 2).into(),
                                 (cursor_phys_w + 4, cursor_phys_h + 4).into(),
@@ -6093,23 +6327,14 @@ pub fn run_drm() -> Result<()> {
                             None
                         }
                     } else {
-                        let active_cursor = match state.cursor_status {
-                            CursorImageStatus::Named(icon)
-                                if icon != smithay::input::pointer::CursorIcon::Default =>
-                            {
-                                named_cursor_cache
-                                    .get(&icon)
-                                    .and_then(|c| c.as_ref())
-                                    .or(cursor_texture.as_ref())
-                            }
-                            _ => cursor_texture.as_ref(),
-                        };
+                        let active_cursor = themed_cursor(
+                            &state.cursor_status,
+                            &named_cursor_cache,
+                            cursor_texture.as_ref(),
+                        );
                         if let Some(cur) = active_cursor {
-                            let scale_factor = (effective_cursor_size * scale) / cur.size as f64;
-                            let cursor_w = (cur.width as f64 * scale_factor).round() as i32;
-                            let cursor_h = (cur.height as f64 * scale_factor).round() as i32;
-                            let hot_x = (cur.xhot as f64 * scale_factor).round() as i32;
-                            let hot_y = (cur.yhot as f64 * scale_factor).round() as i32;
+                            let ((cursor_w, cursor_h), (hot_x, hot_y)) =
+                                cur.geometry(effective_cursor_size * scale);
                             Some(Rectangle::new(
                                 (phys_x - hot_x - 2, phys_y - hot_y - 2).into(),
                                 (cursor_w + 4, cursor_h + 4).into(),
@@ -9077,23 +9302,12 @@ pub fn run_drm() -> Result<()> {
                                     let view_dst = elem.view().dst;
                                     if view_dst.w > 0 && view_dst.h > 0 {
                                         rendered_surface_cursor = true;
-                                        let target_logical_w = effective_cursor_size;
-                                        let target_logical_h = target_logical_w
-                                            * (view_dst.h as f64 / view_dst.w as f64);
-                                        let ratio_x = target_logical_w / view_dst.w as f64;
-                                        let ratio_y = target_logical_h / view_dst.h as f64;
-
-                                        let hot_phys_x = (cursor_hotspot.x as f64 * ratio_x * scale)
-                                            .round()
-                                            as i32;
-                                        let hot_phys_y = (cursor_hotspot.y as f64 * ratio_y * scale)
-                                            .round()
-                                            as i32;
-                                        let cursor_phys_w =
-                                            (target_logical_w * scale).round() as i32;
-                                        let cursor_phys_h =
-                                            (target_logical_h * scale).round() as i32;
-
+                                        let ((cursor_phys_w, cursor_phys_h), (hot_phys_x, hot_phys_y)) =
+                                            surface_cursor_geometry(
+                                                view_dst,
+                                                cursor_hotspot,
+                                                effective_cursor_size * scale,
+                                            );
                                         let cursor_rect = Rectangle::new(
                                             (phys_x - hot_phys_x, phys_y - hot_phys_y).into(),
                                             (cursor_phys_w, cursor_phys_h).into(),
@@ -9125,25 +9339,14 @@ pub fn run_drm() -> Result<()> {
                                 }
                             }
                             if !rendered_surface_cursor {
-                                let active_cursor = match state.cursor_status {
-                                    CursorImageStatus::Named(icon)
-                                        if icon != smithay::input::pointer::CursorIcon::Default =>
-                                    {
-                                        named_cursor_cache
-                                            .get(&icon)
-                                            .and_then(|c| c.as_ref())
-                                            .or(cursor_texture.as_ref())
-                                    }
-                                    _ => cursor_texture.as_ref(),
-                                };
+                                let active_cursor = themed_cursor(
+                                    &state.cursor_status,
+                                    &named_cursor_cache,
+                                    cursor_texture.as_ref(),
+                                );
                                 if let Some(cur) = active_cursor {
-                                    let scale_factor =
-                                        (effective_cursor_size * scale) / cur.size as f64;
-                                    let cursor_w = (cur.width as f64 * scale_factor).round() as i32;
-                                    let cursor_h =
-                                        (cur.height as f64 * scale_factor).round() as i32;
-                                    let hot_x = (cur.xhot as f64 * scale_factor).round() as i32;
-                                    let hot_y = (cur.yhot as f64 * scale_factor).round() as i32;
+                                    let ((cursor_w, cursor_h), (hot_x, hot_y)) =
+                                        cur.geometry(effective_cursor_size * scale);
                                     let cursor_rect = Rectangle::new(
                                         (phys_x - hot_x, phys_y - hot_y).into(),
                                         (cursor_w, cursor_h).into(),
@@ -9386,6 +9589,10 @@ pub fn run_drm() -> Result<()> {
                     out_surface.last_cursor_draw_point = cursor_draw_point;
                     out_surface.last_cursor_status = state.cursor_status.clone();
                     out_surface.last_cursor_scale_milli = cursor_scale_milli;
+                    out_surface.last_cursor_commit = state.cursor_commit_counter;
+                    out_surface.last_ssd_hover.clone_from(&ssd_hover);
+                    out_surface.last_dnd_point = dnd_point;
+                    out_surface.trailing_frame = transient_effects;
                     out_surface.last_expose_revision = state.expose.render_revision;
                     out_surface.last_workspace_revision = state.workspace_revision;
                     if out_surface.pending_damage_buffers > 0 {

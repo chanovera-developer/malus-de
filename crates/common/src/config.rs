@@ -4792,6 +4792,9 @@ pub struct InputConfig {
     pub use_super_as_command: bool,
     pub natural_scrolling: bool,
     pub shake_to_find_cursor: bool,
+    /// Mostrar el puntero en el plano de cursor de la gráfica, sin redibujar la pantalla.
+    #[serde(default = "default_true")]
+    pub hardware_cursor: bool,
     pub show_desktop_gesture: bool,
     #[serde(default = "default_true")]
     pub touchpad_enabled: bool,
@@ -4887,6 +4890,7 @@ impl Default for InputConfig {
             use_super_as_command: true,
             natural_scrolling: true,
             shake_to_find_cursor: true,
+            hardware_cursor: true,
             show_desktop_gesture: true,
             touchpad_enabled: true,
             trackpad_speed: default_trackpad_speed(),

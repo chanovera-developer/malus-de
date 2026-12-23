@@ -1,6 +1,6 @@
 # ADR 0027 — Fluidez y memoria en equipos modestos (Celeron N5100)
 
-- **Estado:** En curso. Fases 0 y 1 implementadas el 2026-12-23; falta comprobarlas en una sesión real. Las demás, propuestas.
+- **Estado:** En curso. Fases 0, 1 y 2 implementadas el 2026-12-23 y en uso en una sesión real con amdgpu; falta el N5100. Las demás, propuestas.
 - **Fecha:** 2026-12-23
 - **Relacionados:** [ADR 0002](0002-arquitectura-damage-tracking-y-desenfoque-gpu.md) (repintado y desenfoque), [ADR 0003](0003-optimizacion-latencia-y-throttling-drm.md) (latencia), [ADR 0026](0026-arquitectura-ligera-shell-unificado.md) (shell unificado)
 
@@ -60,15 +60,20 @@ Sin esto no se puede saber si algo mejora en el N5100.
 
 ## Fase 2 — Cursor por hardware
 
-Hoy cada movimiento del ratón redibuja la pantalla entera (`cursor_changed` en [`drm.rs`](../../crates/compositor/src/backend/drm.rs#L5693)). Con el plano de cursor de la gráfica, moverlo no dibuja nada, y sigue suave aunque el resto vaya justo.
+Antes, cada movimiento del ratón redibujaba la pantalla entera. Con el plano de cursor de la gráfica, moverlo no dibuja nada, y sigue suave aunque el resto vaya justo.
 
-- [ ] Por pantalla, un búfer GBM ARGB lineal del tamaño que dé `DrmDevice::cursor_size()`. Se rellena solo cuando cambian la imagen, la escala o el punto activo.
-- [ ] Moverlo con `move_cursor` al llegar la entrada, sin esperar al fotograma. `GbmBufferedSurface` (Smithay 0.7) solo gestiona el plano principal, por eso se propone la llamada clásica en lugar de reescribir la salida con `DrmCompositor`. **Es lo primero que hay que comprobar:** que convive con los commits atómicos de Smithay en amdgpu e i915.
-- [ ] Volver al cursor dibujado cuando la imagen no quepa en el plano (agrandar al agitar, tamaños grandes), cuando el cursor de una app no se pueda copiar, en capturas y grabaciones que lo incluyan, en el modo anidado (winit) y si la llamada falla. El icono de arrastre se sigue componiendo.
-- [ ] Restaurarlo al volver de otra TTY, al despertar y al conectar o quitar pantallas. Ocultarlo en las pantallas donde no está.
-- [ ] `MALUS_HW_CURSOR=0` para desactivarlo: sirve de salida de emergencia y para comparar en el N5100.
+- [x] **Plano de cursor** ([`hw_cursor.rs`](../../crates/compositor/src/hw_cursor.rs)). Por pantalla, dos búferes del tamaño que admite la gráfica, que se rellenan solo cuando cambia la imagen, la escala o el punto activo. Vale para los cursores del tema y para los de las apps que usan memoria compartida (GTK, entre otras).
+- [x] **Movimiento.** Se mueve al principio de cada vuelta del bucle, antes de dibujar. `GbmBufferedSurface` (Smithay 0.7) solo gestiona el plano principal, por eso se usan las llamadas clásicas de KMS (`set_cursor2` y `move_cursor`) en lugar de reescribir la salida con `DrmCompositor`.
+- [x] **Vuelta al cursor dibujado** cuando la imagen no cabe en el plano, al agitar el ratón, si la app usa un cursor que no se puede copiar, en capturas y grabaciones, y si la gráfica rechaza la llamada (tras tres fallos seguidos no se insiste). El modo anidado (winit) no cambia.
+- [x] **Cambios de TTY y de pantallas.** El cursor se retira al salir de la TTY y se repone tras el primer fotograma al volver. También se retira antes de apagar una pantalla.
+- [x] **Apagarlo:** `malus-de-ctl hardware-cursor off` (y `on`), sin reiniciar la sesión y también desde otra TTY. Sustituye a la variable `MALUS_HW_CURSOR` prevista.
+- [x] **Lo que dependía de que el ratón provocara un fotograma** ahora lo pide por su cuenta: el resaltado de los botones de ventana, el icono de arrastre, los iconos que se sacan del Dock, la animación de la pila de carpetas y el fotograma que borra un efecto al terminar.
 
-**Riesgo:** algo podría depender de que el ratón provoque un fotograma. Revisar Canopy, captura, Exposé, zonas de acople, esquinas activas y bloqueo de pantalla.
+**Comprobado sin pantalla:** el cursor del plano es igual al que dibuja la GPU (diferencia máxima de 1 sobre 255, con escalas 1, 1,75 y 2), y los cursores de la Terminal y de Branches se copian con su tamaño y punto activo.
+
+**Comprobado en una sesión real** (Ryzen 5 5600G, amdgpu, una pantalla 4K): la llamada clásica convive con los commits atómicos de Smithay, sin avisos en el registro, y el usuario lo ve bien. Moviendo el ratón 20 s salieron 26,8 fotogramas por segundo, ninguno tarde. No son 0: el shell también trabajaba (4,9 % de CPU), quizá por pasar sobre el Dock o la barra, y falta repetirlo solo sobre el escritorio.
+
+**Falta:** i915 (el N5100), dos pantallas y volver de otra TTY. Si la llamada choca, en `session.log` saldrán avisos «No se pudo mostrar el cursor por hardware» o «Error al encolar buffer en DRM».
 
 **Listo cuando:** mover el ratón sobre un escritorio quieto dibuja 0 fotogramas, y no hay cursor doble, perdido ni desplazado con escala 1, 1,75 y 2, con dos pantallas y tras cambiar de TTY.
 
@@ -92,7 +97,7 @@ Con las fases 0 a 3 instaladas. Actualizar con `automate-install.sh`; compilar a
 2. Repetirlo, cambiando la nota, mientras se mueve el ratón sin parar, y otra vez moviendo una ventana de Branches.
 3. Repetir el paso 2 con **Ajustes › Accesibilidad › Reducir transparencia** activado.
 4. Abrir Canopy, la captura, el Centro de Control y la pila de Descargas, y desplazarse por una carpeta grande de Branches. Anotar qué se nota lento.
-5. Comparar el ratón con `MALUS_HW_CURSOR=0`.
+5. Comparar el ratón con `malus-de-ctl hardware-cursor off`, y volver a activarlo con `on`.
 
 | Prueba en el N5100 | Fotogramas/s (tarde) | CPU p95 | GPU por fotograma | Nota |
 |---|---|---|---|---|

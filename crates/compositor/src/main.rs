@@ -11,6 +11,7 @@ pub mod expose;
 pub mod frame_stats;
 pub mod genie;
 pub mod grabs;
+pub mod hw_cursor;
 pub mod magic_lamp;
 pub mod media_keys;
 pub mod popup_motion;
