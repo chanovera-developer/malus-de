@@ -23,7 +23,7 @@ Reconstruir la pila al abrir sigue costando entre 6 y 13 ms.
 
 ### Verificación
 - Capturas de la pila en cuadrícula idénticas byte a byte antes y después, también al reabrirla enseguida. La pila reabierta sigue recibiendo el puntero.
-- `malus-de-dock`: 43 de 44. Falla `pin_desktop_apps_from_branches_drop_inserts_into_dock_config`, que ya fallaba en `7a96f4fc`.
+- `malus-de-dock`: 44 de 44. `pin_desktop_apps_from_branches_drop_inserts_into_dock_config` fallaba desde antes porque arrastraba un lanzador sin confianza, que el Dock rechaza ([ADR 0024](decisiones/0024-auditoria-seguridad.md), M5). Ahora usa una carpeta de aplicaciones temporal y comprueba también ese rechazo.
 - Pendiente: probar en la sesión real las vistas de lista y abanico, y abrir archivos desde la pila.
 
 ---

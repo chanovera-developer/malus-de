@@ -12027,17 +12027,54 @@ mod tests {
 
     #[test]
     fn pin_desktop_apps_from_branches_drop_inserts_into_dock_config() {
-        let temp_dir = std::env::temp_dir().join("malus_dock_drop_test");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(&temp_dir).unwrap();
-        let desktop_path = temp_dir.join("org.example.BranchesDrop.desktop");
-        std::fs::write(
-            &desktop_path,
-            "[Desktop Entry]\nType=Application\nName=Drop App\nExec=drop-app %u\nIcon=drop-app-icon\n",
-        )
-        .unwrap();
+        const DATA_HOME_ENV: &str = "MALUS_DOCK_DROP_TEST_DATA_HOME";
+        // El Dock solo ancla lanzadores de confianza (ADR 0024, M5), como los de una carpeta de
+        // aplicaciones. La prueba se relanza en otro proceso con una temporal en `XDG_DATA_HOME`:
+        // cambiar esa variable aquí afectaría a las pruebas que corren en paralelo.
+        let Some(data_home) = std::env::var_os(DATA_HOME_ENV).map(PathBuf::from) else {
+            let data_home = std::env::temp_dir()
+                .join(format!("malus_dock_drop_test_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&data_home);
+            std::fs::create_dir_all(&data_home).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::pin_desktop_apps_from_branches_drop_inserts_into_dock_config",
+                ])
+                .env("XDG_DATA_HOME", &data_home)
+                .env(DATA_HOME_ENV, &data_home)
+                .output()
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&data_home);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        };
 
-        let file_list = gdk::FileList::from_array(&[gio::File::for_path(&desktop_path)]);
+        let write_launcher = |dir: &str| {
+            let dir = data_home.join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("org.example.BranchesDrop.desktop");
+            std::fs::write(
+                &path,
+                "[Desktop Entry]\nType=Application\nName=Drop App\nExec=drop-app %u\nIcon=drop-app-icon\n",
+            )
+            .unwrap();
+            gio::File::for_path(&path)
+        };
+        let installed = write_launcher("applications");
+        let downloaded = write_launcher("Descargas");
+
+        let file_list = gdk::FileList::from_array(&[downloaded]);
+        assert!(
+            extract_dropped_desktop_apps(&file_list).is_empty(),
+            "Un lanzador descargado sin confianza no se debe anclar"
+        );
+        let file_list = gdk::FileList::from_array(&[installed]);
         let apps = extract_dropped_desktop_apps(&file_list);
         assert_eq!(apps.len(), 1);
 
@@ -12057,8 +12094,6 @@ mod tests {
         assert_eq!(cfg.apps[0].name, "Drop App");
         assert_eq!(cfg.apps[0].command, "drop-app");
         assert_eq!(cfg.apps[0].icon, "drop-app-icon");
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
