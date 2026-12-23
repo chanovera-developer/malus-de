@@ -16,18 +16,35 @@
 set -eu
 
 PORT=53317
+KDC_RANGE=1714-1764
 UFW_MARKER=/var/lib/malus-de/link-ufw-allowed
+WITH_KDC=0
+ZONE_ARG=""
+for arg in "$@"; do
+    if [ "$arg" = "--with-kdeconnect" ]; then
+        WITH_KDC=1
+    else
+        ZONE_ARG="$arg"
+    fi
+done
 
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-    zone="${1:-$(firewall-cmd --get-default-zone)}"
+    zone="${ZONE_ARG:-$(firewall-cmd --get-default-zone)}"
     for scope in "" --permanent; do
         # shellcheck disable=SC2086 # $scope vacío no debe pasar como argumento
         firewall-cmd $scope --zone="$zone" --add-port="$PORT/tcp" --add-port="$PORT/udp" >/dev/null
+        if [ "$WITH_KDC" = "1" ]; then
+            # shellcheck disable=SC2086
+            firewall-cmd $scope --zone="$zone" --add-port="$KDC_RANGE/tcp" --add-port="$KDC_RANGE/udp" >/dev/null
+        fi
     done
     echo "firewalld, zona $zone"
 elif command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'; then
     for proto in tcp udp; do
         ufw allow "$PORT/$proto" comment 'Malus Link (LocalSend)' >/dev/null
+        if [ "$WITH_KDC" = "1" ]; then
+            ufw allow "1714:1764/$proto" comment 'Malus Link (KDE Connect)' >/dev/null
+        fi
     done
     (umask 022 && mkdir -p "${UFW_MARKER%/*}" && : >"$UFW_MARKER") || true
     echo "ufw"

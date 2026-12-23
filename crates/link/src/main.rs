@@ -14,9 +14,10 @@ mod airdrop;
 mod firewall;
 mod graft;
 mod graft_pairing;
+mod kdeconnect;
 mod localsend;
-// Paquetes de KDE Connect (ADR 0019), para cuando se implemente.
-#[allow(dead_code)]
+mod phone_camera;
+mod phone_mirror;
 mod protocol;
 mod spatial;
 
@@ -24,7 +25,11 @@ use airdrop::{
     scan_airdrop_peers, send_airdrop_file, send_airdrop_url, set_airdrop_mode, AirDropEngine,
     AirDropMode, AirDropPeer,
 };
+use kdeconnect::KdeConnectEngine;
 use localsend::{LocalSendEngine, LOCALSEND_PEER_PREFIX};
+use malus_de_common::phone::{PhoneCameraFacing, PhoneContinuityPrefs};
+use phone_camera::PhoneCameraManager;
+use phone_mirror::PhoneMirrorManager;
 use spatial::SpatialManager;
 
 #[derive(Clone)]
@@ -32,6 +37,9 @@ pub struct LinkServer {
     pub airdrop: Arc<Mutex<AirDropEngine>>,
     pub localsend: Arc<LocalSendEngine>,
     pub spatial: Arc<SpatialManager>,
+    pub phone_mirror: Arc<PhoneMirrorManager>,
+    pub phone_camera: Arc<PhoneCameraManager>,
+    pub kdeconnect: Arc<KdeConnectEngine>,
     pub awdl_enabled: Arc<AtomicBool>,
     #[allow(dead_code)]
     pub is_running: Arc<AtomicBool>,
@@ -314,18 +322,36 @@ impl LinkServer {
                 out.push((p.id.clone(), display, 0));
             }
         }
+        for (id, name, bat) in self.kdeconnect.paired_connected_devices() {
+            out.push((id, format!("{name} (Android)"), bat));
+        }
         out
     }
 
     async fn ring_device(&self, device_id: String) {
-        info!("Enviando solicitud de llamada a dispositivo: {}", device_id);
+        let kdc = Arc::clone(&self.kdeconnect);
+        std::thread::spawn(move || {
+            if let Err(err) = kdc.ring_device(&device_id) {
+                warn!("⚠️ [KDE Connect] RingDevice('{}') falló: {}", device_id, err);
+            }
+        });
     }
 
     async fn share_file(&self, device_id: String, path: String) {
         let ls = Arc::clone(&self.localsend);
         let engine = Arc::clone(&self.airdrop);
+        let kdc = Arc::clone(&self.kdeconnect);
         let awdl_on = self.awdl_enabled.load(Ordering::SeqCst);
         std::thread::spawn(move || {
+            if !device_id.starts_with(LOCALSEND_PEER_PREFIX)
+                && !ls.has_peer(&device_id)
+                && !kdc.paired_connected_devices().is_empty()
+            {
+                if let Err(err) = kdc.share_file(&device_id, &path) {
+                    warn!("⚠️ [KDE Connect] ShareFile('{}', '{}') falló: {}", device_id, path, err);
+                }
+                return;
+            }
             let use_localsend = device_id.starts_with(LOCALSEND_PEER_PREFIX)
                 || ls.has_peer(&device_id)
                 || ((device_id.trim().is_empty() || device_id.trim() == "auto")
@@ -349,9 +375,10 @@ impl LinkServer {
 
     async fn sync_clipboard(&self, content: String) {
         let ls = Arc::clone(&self.localsend);
-        let bytes = content.into_bytes();
+        let kdc = Arc::clone(&self.kdeconnect);
         std::thread::spawn(move || {
-            let _ = ls.publish_universal_clipboard("text/plain".to_string(), bytes);
+            kdc.publish_clipboard(&content);
+            let _ = ls.publish_universal_clipboard("text/plain".to_string(), content.into_bytes());
         });
     }
 
@@ -464,8 +491,14 @@ impl LinkServer {
     #[zbus(name = "PublishUniversalClipboard")]
     async fn publish_universal_clipboard(&self, mime_type: String, data: Vec<u8>) -> bool {
         let ls = Arc::clone(&self.localsend);
+        let kdc = Arc::clone(&self.kdeconnect);
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
+            if mime_type.starts_with("text/") {
+                if let Ok(text) = std::str::from_utf8(&data) {
+                    kdc.publish_clipboard(text);
+                }
+            }
             let ok = ls
                 .publish_universal_clipboard(mime_type, data)
                 .unwrap_or(false);
@@ -563,6 +596,190 @@ impl LinkServer {
     async fn stop_remote_window(&self) -> bool {
         self.spatial.stop_remote_window()
     }
+
+    // =====================================================================
+    // Teléfono Android (ADR 0019): Duplicación, Cámara como webcam y KDE Connect
+    // =====================================================================
+
+    #[zbus(name = "GetAndroidStatusJson")]
+    async fn get_android_status_json(&self) -> String {
+        let cam_serial = self.phone_camera.active_serial();
+        let status = self.phone_mirror.status(cam_serial.as_deref());
+        serde_json::to_string(&status).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    #[zbus(name = "StartWirelessQrPairing")]
+    async fn start_wireless_qr_pairing(&self) -> (bool, String, u32) {
+        match self.phone_mirror.start_wireless_qr_pairing() {
+            Ok((qr, secs)) => (true, qr, secs),
+            Err(err) => (false, err, 0),
+        }
+    }
+
+    #[zbus(name = "CancelWirelessPairing")]
+    async fn cancel_wireless_pairing(&self) -> bool {
+        self.phone_mirror.cancel_wireless_pairing()
+    }
+
+    #[zbus(name = "PairAndroidWithCode")]
+    async fn pair_android_with_code(&self, host_port: String, code: String) -> (bool, String) {
+        let pm = Arc::clone(&self.phone_mirror);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let res = match pm.pair_with_code(&host_port, &code) {
+                Ok(msg) => (true, msg),
+                Err(err) => (false, err),
+            };
+            let _ = tx.send_blocking(res);
+        });
+        rx.recv()
+            .await
+            .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
+    }
+
+    #[zbus(name = "MirrorAndroidDevice")]
+    async fn mirror_android_device(&self, serial: String, turn_off_screen: bool) -> (bool, String) {
+        match self.phone_mirror.mirror_device(&serial, turn_off_screen) {
+            Ok(msg) => (true, msg),
+            Err(err) => (false, err),
+        }
+    }
+
+    #[zbus(name = "StopAndroidMirror")]
+    async fn stop_android_mirror(&self, serial: String) -> bool {
+        self.phone_mirror.stop_mirror(&serial)
+    }
+
+    #[zbus(name = "ForgetAndroidDevice")]
+    async fn forget_android_device(&self, serial: String) -> (bool, String) {
+        match self.phone_mirror.forget_device(&serial) {
+            Ok(ok) => (ok, String::new()),
+            Err(err) => (false, err),
+        }
+    }
+
+    #[zbus(name = "GetPhoneCameraStatusJson")]
+    async fn get_phone_camera_status_json(&self) -> String {
+        serde_json::to_string(&self.phone_camera.status()).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    #[zbus(name = "StartPhoneCamera")]
+    async fn start_phone_camera(
+        &self,
+        serial: String,
+        facing: String,
+        width: u32,
+        height: u32,
+        fps: u32,
+        use_mic: bool,
+    ) -> (bool, String) {
+        let target = if serial.trim().is_empty() {
+            match self.phone_mirror.first_ready_serial() {
+                Some(s) => s,
+                None => {
+                    return (
+                        false,
+                        "No hay ningún teléfono Android autorizado conectado.".to_string(),
+                    )
+                }
+            }
+        } else {
+            serial
+        };
+        let facing_enum = PhoneCameraFacing::from_str_lossy(&facing);
+        match self
+            .phone_camera
+            .start_camera(&target, facing_enum, width, height, fps, use_mic)
+        {
+            Ok(st) => (
+                true,
+                serde_json::to_string(&st).unwrap_or_else(|_| "{}".to_string()),
+            ),
+            Err(err) => (false, err),
+        }
+    }
+
+    #[zbus(name = "StopPhoneCamera")]
+    async fn stop_phone_camera(&self) -> bool {
+        self.phone_camera.stop_camera()
+    }
+
+    #[zbus(name = "SetupPhoneCameraModule")]
+    async fn setup_phone_camera_module(&self) -> (bool, String) {
+        let pc = Arc::clone(&self.phone_camera);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let res = match pc.setup_v4l2loopback_module() {
+                Ok(msg) => (true, msg),
+                Err(err) => (false, err),
+            };
+            let _ = tx.send_blocking(res);
+        });
+        rx.recv()
+            .await
+            .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
+    }
+
+    #[zbus(name = "GetPhonePrefsJson")]
+    async fn get_phone_prefs_json(&self) -> String {
+        serde_json::to_string(&self.kdeconnect.prefs()).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    #[zbus(name = "SetPhonePrefsJson")]
+    async fn set_phone_prefs_json(&self, json: String) -> bool {
+        let Ok(prefs) = serde_json::from_str::<PhoneContinuityPrefs>(&json) else {
+            return false;
+        };
+        self.kdeconnect.set_prefs(prefs)
+    }
+
+    #[zbus(name = "ListKdeConnectDevicesJson")]
+    async fn list_kdeconnect_devices_json(&self) -> String {
+        serde_json::to_string(&self.kdeconnect.status()).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    #[zbus(name = "ScanKdeConnect")]
+    async fn scan_kdeconnect(&self) -> bool {
+        self.kdeconnect.broadcast_identity();
+        true
+    }
+
+    #[zbus(name = "RequestKdeConnectPair")]
+    async fn request_kdeconnect_pair(&self, device_id: String) -> (bool, String) {
+        match self.kdeconnect.request_pair(&device_id) {
+            Ok(msg) => (true, msg),
+            Err(err) => (false, err),
+        }
+    }
+
+    #[zbus(name = "AcceptKdeConnectPair")]
+    async fn accept_kdeconnect_pair(&self, device_id: String) -> (bool, String) {
+        match self.kdeconnect.accept_pair(&device_id) {
+            Ok(ok) => (ok, String::new()),
+            Err(err) => (false, err),
+        }
+    }
+
+    #[zbus(name = "UnpairKdeConnectDevice")]
+    async fn unpair_kdeconnect_device(&self, device_id: String) -> bool {
+        self.kdeconnect.unpair_device(&device_id)
+    }
+
+    #[zbus(name = "SendKdeConnectMediaAction")]
+    async fn send_kdeconnect_media_action(&self, device_id: String, action: String) -> (bool, String) {
+        match self.kdeconnect.send_media_action(&device_id, &action) {
+            Ok(ok) => (ok, String::new()),
+            Err(err) => (false, err),
+        }
+    }
+
+    #[zbus(name = "ShareKdeConnectUrl")]
+    async fn share_kdeconnect_url(&self, device_id: String, url: String) -> (bool, String) {
+        match self.kdeconnect.share_url(&device_id, &url) {
+            Ok(msg) => (true, msg),
+            Err(err) => (false, err),
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -592,9 +809,19 @@ fn main() -> Result<()> {
         }));
     }
 
+    // Subsistemas de Teléfono Android (ADR 0019): Duplicación ADB/scrcpy, Webcam y KDE Connect.
+    let phone_mirror = PhoneMirrorManager::start(is_running.clone());
+    let phone_camera = PhoneCameraManager::new();
+    let kdeconnect = KdeConnectEngine::start(
+        device_name.clone(),
+        downloads_dir.clone(),
+        is_running.clone(),
+    );
+
     // Suscribirse al IPC del compositor para idioma, foco de ventanas (Graft), bloqueo y bordes de Control Universal.
     let ls_ipc = Arc::clone(&localsend_engine);
     let sp_ipc = Arc::clone(&spatial_manager);
+    let kdc_ipc = Arc::clone(&kdeconnect);
     std::thread::spawn(move || loop {
         if let Ok(stream) = connect_ipc_socket() {
             sp_ipc.push_universal_control_config_to_compositor();
@@ -611,6 +838,7 @@ fn main() -> Result<()> {
                     Ok(IpcMessage::SessionLockChanged { locked }) => {
                         ls_ipc.set_session_locked(locked);
                         sp_ipc.set_session_locked(locked);
+                        kdc_ipc.set_session_locked(locked);
                     }
                     Ok(IpcMessage::UniversalControlEdgeTriggered {
                         edge,
@@ -633,21 +861,23 @@ fn main() -> Result<()> {
         std::thread::sleep(Duration::from_secs(2));
     });
 
-    // KDE Connect (ADR 0019) aún no está implementado: no se abre el puerto UDP 1716 hasta
-    // que lo esté (ADR 0024, B2).
-
     // Publicar servicio D-Bus org.malus_de.Link
     let s_server = LinkServer {
         airdrop: airdrop_engine.clone(),
         localsend: Arc::clone(&localsend_engine),
         spatial: Arc::clone(&spatial_manager),
+        phone_mirror: Arc::clone(&phone_mirror),
+        phone_camera: Arc::clone(&phone_camera),
+        kdeconnect: Arc::clone(&kdeconnect),
         awdl_enabled: Arc::new(AtomicBool::new(false)),
         is_running: is_running.clone(),
     };
 
-    // Escuchar suspensión del sistema (`PrepareForSleep`) en segundo plano para pausar Graft y Continuidad Espacial al dormir.
+    // Escuchar suspensión del sistema (`PrepareForSleep`) en segundo plano para pausar Graft, Continuidad Espacial y KDE Connect al dormir.
     let ls_sleep = Arc::clone(&localsend_engine);
     let sp_sleep = Arc::clone(&spatial_manager);
+    let kdc_sleep = Arc::clone(&kdeconnect);
+    let cam_sleep = Arc::clone(&phone_camera);
     std::thread::spawn(move || {
         let Ok(sys_conn) = zbus::blocking::Connection::system() else {
             return;
@@ -668,6 +898,8 @@ fn main() -> Result<()> {
                 if going_to_sleep {
                     ls_sleep.set_session_locked(true);
                     sp_sleep.set_session_locked(true);
+                    kdc_sleep.set_session_locked(true);
+                    let _ = cam_sleep.stop_camera();
                 }
             }
         }

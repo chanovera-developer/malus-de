@@ -13,6 +13,7 @@ pub mod config;
 pub mod crash;
 pub mod file_chooser;
 pub mod graft;
+pub mod phone;
 pub mod spatial;
 #[cfg(feature = "gtk-ui")]
 pub mod folder_icon;
