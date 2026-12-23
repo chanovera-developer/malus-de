@@ -173,31 +173,33 @@ pub fn indent(row: &impl IsA<gtk4::Widget>) {
 pub const COPIED_FOR: Duration = Duration::from_millis(1400);
 
 /// Hace que `value` copie al hacer clic: llama a `on_copy` y, durante [`COPIED_FOR`], cambia
-/// el valor por una cápsula gris con `copied_text`. Devuelve la caja que hay que colocar.
+/// el valor por una cápsula gris con `copied_text`. Devuelve la caja que hay que colocar, que
+/// no cambia de tamaño al copiar: el ratón sigue encima.
 pub fn copy_on_click(value: &impl IsA<gtk4::Widget>, copied_text: &str, on_copy: impl Fn() + 'static) -> GtkBox {
     crate::style::ensure();
     let holder = GtkBox::builder().halign(gtk4::Align::End).valign(gtk4::Align::Center).build();
-    let pill = Label::builder().label(copied_text).visible(false).css_classes(["mui-copied-pill"]).build();
-    holder.append(&pill);
-    holder.append(value);
+    let pill = Label::builder().label(copied_text).halign(gtk4::Align::End).css_classes(["mui-copied-pill"]).build();
+    let stack = gtk4::Stack::builder().hhomogeneous(true).vhomogeneous(true).build();
+    value.set_halign(gtk4::Align::End);
+    stack.add_child(value);
+    stack.add_child(&pill);
+    holder.append(&stack);
     holder.set_cursor_from_name(Some("pointer"));
     let click = gtk4::GestureClick::new();
-    let (value, pill) = (value.as_ref().downgrade(), pill.downgrade());
+    let (value, stack) = (value.as_ref().downgrade(), stack.downgrade());
     let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     click.connect_released(move |_, _, _, _| {
         on_copy();
-        let (Some(value), Some(pill)) = (value.upgrade(), pill.upgrade()) else { return };
-        value.set_visible(false);
-        pill.set_visible(true);
+        let Some(shown) = stack.upgrade() else { return };
+        shown.set_visible_child(&pill);
         if let Some(id) = timer.borrow_mut().take() {
             id.remove();
         }
-        let (value, pill, slot) = (value.downgrade(), pill.downgrade(), timer.clone());
+        let (value, stack, slot) = (value.clone(), stack.clone(), timer.clone());
         let id = glib::timeout_add_local_once(COPIED_FOR, move || {
             slot.borrow_mut().take();
-            if let (Some(value), Some(pill)) = (value.upgrade(), pill.upgrade()) {
-                pill.set_visible(false);
-                value.set_visible(true);
+            if let (Some(value), Some(stack)) = (value.upgrade(), stack.upgrade()) {
+                stack.set_visible_child(&value);
             }
         });
         *timer.borrow_mut() = Some(id);

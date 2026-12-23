@@ -6,6 +6,9 @@
 //! - `GetSecrets("802-11-wireless-security")` da la contraseña. NetworkManager la entrega si
 //!   polkit lo permite; si no, la red sale igual, sin contraseña.
 //!
+//!   Las que no usan contraseña de red (abiertas) o no la dan aquí (de empresa) no se listan
+//!   ([`has_network_password`]); siguen en Ajustes > Wi-Fi, y el equipo se conecta igual.
+//!
 //! - `ActiveConnections` dice cuál está conectada ahora.
 //! - [`forget`] la borra (`Connection.Delete`), como «Olvidar esta red» en Ajustes.
 //!
@@ -97,7 +100,7 @@ pub fn load() -> Result<Vec<Item>, String> {
     for path in paths {
         let Ok(settings) = call(&path, CONNECTION, "GetSettings", None, "(a{sa{sv}})") else { continue };
         let settings = settings.child_value(0);
-        let Some(mut item) = item_from_settings(&settings) else { continue };
+        let Some(mut item) = item_from_settings(&settings).filter(has_network_password) else { continue };
         if let Some(info) = item.wifi.as_mut() {
             info.connected = active.contains(&info.uuid);
         }
@@ -105,16 +108,19 @@ pub fn load() -> Result<Vec<Item>, String> {
             let ssid = item.title.as_bytes();
             info.security = refine_security(info.security, visible.get(ssid).copied());
         }
-        let needs_secret = item.wifi.as_ref().is_some_and(|w| w.security.needs_password());
-        if needs_secret {
-            match call(&path, CONNECTION, "GetSecrets", Some(&(SECURITY,).into()), "(a{sa{sv}})") {
-                Ok(secrets) => item.password = password_from_secrets(&secrets.child_value(0)).unwrap_or_default(),
-                Err(e) => tracing::info!("Sin contraseña para la red «{}»: {e}", item.title),
-            }
+        match call(&path, CONNECTION, "GetSecrets", Some(&(SECURITY,).into()), "(a{sa{sv}})") {
+            Ok(secrets) => item.password = password_from_secrets(&secrets.child_value(0)).unwrap_or_default(),
+            Err(e) => tracing::info!("Sin contraseña para la red «{}»: {e}", item.title),
         }
         out.push(item);
     }
     Ok(out)
+}
+
+/// ¿La red se une con una contraseña que se pueda enseñar aquí? Las abiertas no tienen, y las de
+/// empresa usan una cuenta. Una red con contraseña que el sistema no dejó leer sí cuenta.
+pub fn has_network_password(item: &Item) -> bool {
+    item.wifi.as_ref().is_some_and(|w| w.security.needs_password())
 }
 
 /// Sección `name` de un `a{sa{sv}}` de NetworkManager.
@@ -280,8 +286,8 @@ pub fn sample() -> Vec<Item> {
     vec![
         make("Casa", "naranja-limon-42", WifiSecurity::Wpa3Personal, false, 1),
         make("Oficina 5G", "Oficina;2024", WifiSecurity::WpaPersonal, false, 6),
-        make("Biblioteca", "", WifiSecurity::Open, false, 40),
-        make("Universidad", "", WifiSecurity::Enterprise, true, 90),
+        // Con contraseña, pero el sistema no dejó leerla.
+        make("Taller", "", WifiSecurity::WpaPersonal, true, 40),
     ]
 }
 
@@ -315,6 +321,26 @@ mod tests {
             "{'connection': {'type': <'802-11-wireless'>, 'uuid': <'o'>}, '802-11-wireless': {'ssid': <b'Cafe'>}}",
         );
         assert_eq!(item_from_settings(&open).unwrap().wifi.unwrap().security, WifiSecurity::Open);
+    }
+
+    #[test]
+    fn only_networks_with_a_password_are_listed() {
+        let listed = |key_mgmt: Option<&str>| {
+            let security = key_mgmt
+                .map(|k| format!(", '802-11-wireless-security': {{'key-mgmt': <'{k}'>}}"))
+                .unwrap_or_default();
+            let settings = parse(&format!(
+                "{{'connection': {{'type': <'802-11-wireless'>, 'uuid': <'u'>}}, '802-11-wireless': {{'ssid': <b'Red'>}}{security}}}"
+            ));
+            has_network_password(&item_from_settings(&settings).unwrap())
+        };
+        for with in ["wpa-psk", "sae", "none"] {
+            assert!(listed(Some(with)), "{with}");
+        }
+        for without in [None, Some("owe"), Some("wpa-eap")] {
+            assert!(!listed(without), "{without:?}");
+        }
+        assert!(sample().iter().all(has_network_password));
     }
 
     #[test]

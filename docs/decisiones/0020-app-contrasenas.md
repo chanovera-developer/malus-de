@@ -209,7 +209,8 @@ Igual que la de macOS:
   - El hilo del llavero las lee en cada carga y al abrir el mosaico, y las añade a la biblioteca como `ItemKind::WiFi` (`id` `wifi:<uuid>`). Nunca se guardan en el llavero y se olvidan al bloquear.
   - Solo salen en su mosaico: ni en Todo ni en Seguridad. La conectada va primera, con el icono azul y «(conectada)»; las demás, en gris.
   - Detalle con el diseño de macOS: tarjeta con icono y nombre, filas Nombre, Contraseña (se ve al pasar el ratón, se copia con un clic), Tipo y Código QR. En la cabecera, Compartir (copiar o ver el QR) y Olvidar.
-  - Si polkit no deja leer la contraseña, la red sale igual, sin ella. Las redes empresariales (802.1X) no tienen QR.
+  - Solo se listan las redes que usan contraseña (WEP, WPA, WPA3). Las abiertas y las empresariales (802.1X, van con una cuenta) se quedan en Ajustes > Wi-Fi; no se borran del sistema.
+  - Si polkit no deja leer la contraseña, la red sale igual, sin ella.
   - El QR (`WIFI:T:WPA;S:…;P:…;;`, crate `qrcode`) solo se muestra en su modal, al pedirlo, porque lleva la contraseña.
 
 ### Fase 4 — Seguridad y privacidad 🟡

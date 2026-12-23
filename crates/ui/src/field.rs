@@ -7,7 +7,7 @@ use gtk4::prelude::*;
 use gtk4::{DrawingArea, Overlay, StateFlags};
 
 /// Holgura alrededor del campo para el halo de foco.
-const RING: f64 = 3.0;
+pub const RING: f64 = 3.0;
 
 /// Envuelve un campo (`Entry`, `PasswordEntry` o un `ScrolledWindow` con un `TextView`) con
 /// fondo y filo squircle y, con el foco, halo y filo de acento. `radius` es el del campo;

@@ -19,7 +19,7 @@ use super::widgets::{monogram, wifi_security_label};
 use super::worker::Command;
 use super::UiRc;
 use gtk4::prelude::*;
-use gtk4::{glib, Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Popover, Window};
+use gtk4::{glib, Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Popover, Stack, Window};
 use malus_de_common::i18n::{t, tf};
 use passwords_core::model::{Item, WifiSecurity};
 use passwords_core::wifi::share_payload;
@@ -27,6 +27,7 @@ use std::rc::Rc;
 
 /// Siempre los mismos puntos, sea cual sea el largo de la contraseña (no lo delatan).
 const MASK: &str = "••••••••••••••••••••";
+const MASKED: &str = "masked";
 /// Casi la mitad del ancho del modal, como en el diseño de macOS.
 const QR_SIZE: i32 = 232;
 
@@ -37,8 +38,8 @@ pub fn build(ui: &UiRc, item: &Item) -> GtkBox {
 
     let root = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .margin_start(22)
-        .margin_end(22)
+        .margin_start(super::shell::CONTENT_INSET)
+        .margin_end(super::shell::CONTENT_INSET)
         .margin_top(12)
         .margin_bottom(22)
         .css_classes(["pw-detail"])
@@ -75,42 +76,16 @@ pub fn build(ui: &UiRc, item: &Item) -> GtkBox {
             let missing = value(t("passwords.wifi_no_password"));
             add_row(&card, t("passwords.field_password"), &missing);
         } else {
-            // Dos etiquetas: los puntos, siempre en una línea y sin relación con el largo; y la
-            // contraseña, que si no cabe ocupa hasta dos líneas (cortando donde haga falta: las
-            // contraseñas no tienen palabras) y solo entonces se recorta.
-            let mask = Label::builder().label(MASK).xalign(1.0).css_classes(["pw-wifi-value", "pw-wifi-secret"]).build();
-            let revealed = Label::builder()
-                .label(&item.password)
-                .xalign(1.0)
-                .justify(gtk4::Justification::Right)
-                .wrap(true)
-                .wrap_mode(gtk4::pango::WrapMode::Char)
-                .lines(2)
-                .ellipsize(gtk4::pango::EllipsizeMode::End)
-                .visible(false)
-                .css_classes(["pw-wifi-value"])
-                .build();
-            let both = GtkBox::builder().halign(Align::End).build();
-            both.append(&mask);
-            both.append(&revealed);
-            let holder = copyable(ui, &both, &item.password, true, t("passwords.copy_password"));
+            let (secret, revealed) = secret_value(&item.password);
+            let holder = copyable(ui, &secret, &item.password, true, t("passwords.copy_password"));
             add_row(&card, t("passwords.field_password"), &holder);
             // Al pasar el ratón se ve; con un clic, se copia.
             let motion = gtk4::EventControllerMotion::new();
             {
-                let (m, r) = (mask.clone(), revealed.clone());
-                motion.connect_enter(move |_, _, _| {
-                    m.set_visible(false);
-                    r.set_visible(true);
-                });
+                let secret = secret.clone();
+                motion.connect_enter(move |_, _, _| secret.set_visible_child(&revealed));
             }
-            {
-                let (m, r) = (mask.clone(), revealed.clone());
-                motion.connect_leave(move |_| {
-                    r.set_visible(false);
-                    m.set_visible(true);
-                });
-            }
+            motion.connect_leave(move |_| secret.set_visible_child_name(MASKED));
             holder.add_controller(motion);
         }
     }
@@ -299,6 +274,36 @@ fn glass(child: &impl IsA<gtk4::Widget>) -> GtkBox {
     pill.set_valign(Align::Center);
     pill.append(child);
     pill
+}
+
+/// La contraseña tapada y destapada: los puntos, sin relación con el largo, y el texto, en una
+/// línea si cabe; si no, en dos (cortando donde haga falta: no tiene palabras), y solo entonces
+/// se recorta. Devuelve también la etiqueta destapada.
+///
+/// Las dos ocupan siempre el mismo hueco, el de la mayor. Si al destaparla cambiara de tamaño,
+/// el ratón se quedaría fuera, se volvería a tapar, y así en bucle.
+fn secret_value(password: &str) -> (Stack, Label) {
+    let mask = Label::builder().label(MASK).xalign(1.0).css_classes(["pw-wifi-value", "pw-wifi-secret"]).build();
+    // Al partir la línea, Pango añadiría un guion que no es de la contraseña.
+    let no_hyphens = gtk4::pango::AttrList::new();
+    no_hyphens.insert(gtk4::pango::AttrInt::new_insert_hyphens(false));
+    let revealed = Label::builder()
+        .label(password)
+        .xalign(1.0)
+        .justify(gtk4::Justification::Right)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::Char)
+        // Pide el ancho de una sola línea; sin esto GTK la parte aunque sobre sitio.
+        .natural_wrap_mode(gtk4::NaturalWrapMode::None)
+        .lines(2)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .attributes(&no_hyphens)
+        .css_classes(["pw-wifi-value"])
+        .build();
+    let secret = Stack::builder().hhomogeneous(true).vhomogeneous(true).build();
+    secret.add_named(&mask, Some(MASKED));
+    secret.add_child(&revealed);
+    (secret, revealed)
 }
 
 fn value(text: &str) -> Label {

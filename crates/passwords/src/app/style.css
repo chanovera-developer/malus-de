@@ -78,7 +78,8 @@ button.pw-share-close { min-width: 18px; min-height: 18px; padding: 0; backgroun
 /* ---- Contenido (lista y detalle) ---- */
 box.pw-content { background-color: @view_bg_color; }
 separator.pw-col-sep { background-color: alpha(@view_fg_color, 0.10); min-width: 1px; }
-box.pw-list-header { min-height: 53px; padding: 0 12px 0 16px; }
+/* A los lados, lo mismo que la lista (`list.pw-list`): la cápsula acaba donde las filas. */
+box.pw-list-header { min-height: 53px; padding: 0 8px; }
 label.pw-list-title { font-weight: 700; font-size: 14px; }
 label.pw-list-subtitle { font-size: 12px; color: alpha(@view_fg_color, 0.55); }
 /* Fondo squircle dibujado por `widgets::squircle_card`; aquí solo el relleno interior. */
@@ -87,7 +88,7 @@ label.pw-banner-text { font-size: 12px; color: alpha(@view_fg_color, 0.65); }
 label.pw-banner-title { font-size: 12px; font-weight: 700; }
 /* Como la cabecera de la barra lateral: 53 px sin relleno vertical (el campo de 37 queda con
    8 px arriba y abajo) y el borde visible del campo a 8 px del de la ventana: 5 px de relleno
-   más los 3 px de holgura del anillo de foco (`FIELD_RING`). */
+   más los 3 px de holgura del anillo de foco (`malus_de_ui::field::RING`). */
 box.pw-detail-header { min-height: 53px; padding: 0 5px; }
 /* Alto de la cápsula del botón de la barra lateral (46 × 37). */
 entry.pw-search { min-height: 37px; padding: 0 12px; }
@@ -125,6 +126,8 @@ label.pw-code { font-family: monospace; font-size: 20px; font-weight: 600; lette
 label.pw-code-remaining { font-size: 12px; color: alpha(@view_fg_color, 0.6); font-feature-settings: "tnum"; }
 button.pw-link, .pw-link-button { padding: 0; min-height: 0; color: @accent_color; }
 button.pw-link label { color: @accent_color; }
+/* Los de la tarjeta de aviso, alineados con su icono y su texto. */
+button.pw-link.pw-field, button.pw-link-button.pw-field { margin: 0 14px 10px; }
 button.pw-pill-button { border-radius: 99px; padding: 3px 14px; min-height: 24px; }
 button.pw-pill-button.destructive { color: @destructive_color; }
 image.pw-warning-icon { color: #ff9500; }

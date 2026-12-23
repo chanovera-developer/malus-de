@@ -4,6 +4,22 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Contraseñas: todo alineado y sin redes abiertas
+
+### Cambios Clave
+- **Alineación:** las barras de herramientas, la lista y el detalle comparten el mismo margen lateral (`CONTENT_INSET`, 8 px, en [`shell.rs`](../crates/passwords/src/app/shell.rs)). Antes cada zona tenía el suyo.
+- **Avisos de Seguridad:** la tarjeta ya no se estira en vertical.
+- **Wi-Fi:** solo se listan las redes que usan contraseña ([`wifi.rs`](../crates/passwords/src/wifi.rs)). Las abiertas y las de empresa (802.1X) no salen, pero siguen guardadas en NetworkManager y el equipo se conecta igual.
+- Una red con contraseña que el sistema no deja leer sí sale, con su aviso.
+- **Contraseña de la red, en una línea:** GTK pedía la mitad del ancho y la partía siempre. Ahora solo ocupa dos si no cabe, y sin el guion que añadía al partirla.
+- **Parpadeo al pasar el ratón:** los puntos y la contraseña medían distinto, el cursor se quedaba fuera al destaparla y se volvía a tapar, en bucle. Ahora ocupan el mismo hueco, igual que la cápsula «Copiado» ([`copy_on_click`](../crates/ui/src/list.rs)).
+
+### Verificación
+- Pruebas de `malus-de-passwords` y `malus-de-ui`, con una nueva para el filtro de redes.
+- Alineación comprobada con capturas aisladas en modo claro. El filtro no se ha probado con una red abierta real.
+
+---
+
 ## [2026-12-23] — Un solo PRD, comprobado contra el código
 
 Había dos PRD que se solapaban y se contradecían. Ahora solo queda [`PRD.md`](../PRD.md), y `prd_entorno_escritorio.md` se elimina.

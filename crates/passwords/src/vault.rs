@@ -478,7 +478,7 @@ mod tests {
         // Una red con la misma contraseña débil que una cuenta: ni débil ni reutilizada.
         items[0].password = "123456".into();
         let lib = Library::new(items);
-        assert_eq!(lib.count(Category::WiFi), 4);
+        assert_eq!(lib.count(Category::WiFi), 3);
         assert_eq!(lib.count(Category::All), 1);
         assert!(lib.list(Category::All, "", SortOrder::Title).iter().all(|i| !i.is_wifi()));
         assert!(lib.warnings(&lib.items()[0]).is_empty());
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(lib.list(Category::WiFi, "ofi", SortOrder::Title).len(), 1);
         // La conectada («Casa») va primera aunque no le toque por orden alfabético.
         let titles: Vec<&str> = lib.list(Category::WiFi, "", SortOrder::Title).iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(titles, vec!["Casa", "Biblioteca", "Oficina 5G", "Universidad"]);
+        assert_eq!(titles, vec!["Casa", "Oficina 5G", "Taller"]);
     }
 
     #[test]

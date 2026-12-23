@@ -33,6 +33,9 @@ const SEARCH_WIDTH: i32 = 220;
 /// abajo de la cápsula de 37 px en la cabecera de 53 (`(53 − 37) / 2`), para que el hueco se
 /// vea igual por los cuatro lados. La columna del detalle usa la misma (`style.css`).
 pub(super) const SIDEBAR_INSET: i32 = 8;
+/// Lo mismo en la lista y el detalle: barra de herramientas, filas, avisos y tarjetas empiezan y
+/// acaban en la misma línea. En `style.css`, `pw-list-header`, `pw-list` y `pw-detail-header`.
+pub(super) const CONTENT_INSET: i32 = SIDEBAR_INSET;
 
 pub struct Shell {
     pub window: ApplicationWindow,
@@ -258,10 +261,17 @@ impl Shell {
 
         // ---- Lista ----
         let (list_toggle_pill, list_toggle) = sidebar_button();
-        let collapsed_controls = GtkBox::builder().spacing(10).visible(false).margin_end(8).build();
+        let collapsed_controls = GtkBox::builder().spacing(10).visible(false).build();
         collapsed_controls.append(&controls());
         collapsed_controls.append(&list_toggle_pill);
-        let titles = GtkBox::builder().orientation(Orientation::Vertical).valign(Align::Center).hexpand(true).build();
+        // Sangrado como el contenido de las filas (`box.pw-row`), para que el título quede sobre
+        // los iconos de la lista.
+        let titles = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .valign(Align::Center)
+            .hexpand(true)
+            .margin_start(8)
+            .build();
         let title = Label::builder().xalign(0.0).ellipsize(gtk4::pango::EllipsizeMode::End).css_classes(["pw-list-title"]).build();
         let subtitle = Label::builder().xalign(0.0).ellipsize(gtk4::pango::EllipsizeMode::End).css_classes(["pw-list-subtitle"]).build();
         titles.append(&title);
@@ -315,9 +325,12 @@ impl Shell {
 
         // Avisos en tarjeta squircle, con el margen por fuera del fondo.
         let banner = |content: &GtkBox| {
+            // Arriba y no estirado: `Overlay` reserva el alto que pediría con el ancho mínimo, y el
+            // texto, centrado en ese alto, caía fuera de la tarjeta.
+            content.set_valign(Align::Start);
             let b = malus_de_ui::surface::card(content, 12.0, 0.045, 0.0);
-            b.set_margin_start(12);
-            b.set_margin_end(12);
+            b.set_margin_start(CONTENT_INSET);
+            b.set_margin_end(CONTENT_INSET);
             b.set_margin_top(6);
             b.set_margin_bottom(14);
             b.set_visible(false);
@@ -361,7 +374,13 @@ impl Shell {
         search_field.set_hexpand(true);
         search_field.set_halign(Align::End);
         let detail_header = GtkBox::builder().spacing(8).css_classes(["pw-detail-header"]).build();
-        let detail_actions = GtkBox::builder().spacing(8).valign(Align::Center).build();
+        // La cabecera lleva 3 px menos de relleno por la holgura del campo de búsqueda; las
+        // cápsulas no la tienen, así que la recuperan aquí.
+        let detail_actions = GtkBox::builder()
+            .spacing(8)
+            .valign(Align::Center)
+            .margin_start(malus_de_ui::field::RING as i32)
+            .build();
         detail_header.append(&detail_actions);
         detail_header.append(&search_field);
         let detail_empty = widgets::empty_state(true);
