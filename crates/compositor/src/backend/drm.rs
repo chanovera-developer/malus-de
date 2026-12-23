@@ -2498,13 +2498,19 @@ pub fn run_drm() -> Result<()> {
     loop_handle
         .insert_source(
             drm_notifier,
-            move |event, _metadata, _state: &mut MalusState| match event {
+            move |event, _metadata, state: &mut MalusState| match event {
                 DrmEvent::VBlank(crtc) => {
                     if let Ok(mut surfs) = surfaces_for_drm.lock() {
                         for s in surfs.iter_mut() {
                             if s.crtc == crtc {
                                 let _ = s.surface.frame_submitted();
-                                s.flip_pending = None;
+                                if let Some(submitted_at) = s.flip_pending.take() {
+                                    let refresh = s.output.current_mode().map_or(
+                                        Duration::from_micros(16_667),
+                                        |m| Duration::from_secs_f64(1000.0 / m.refresh.max(1) as f64),
+                                    );
+                                    state.frame_stats.frame_shown(submitted_at.elapsed(), refresh);
+                                }
                             }
                         }
                     }
@@ -3592,6 +3598,7 @@ pub fn run_drm() -> Result<()> {
             state.is_running = false;
             break;
         }
+        state.frame_stats.next_iteration();
         let frame_start = Instant::now();
         state.check_session_lock_liveness();
         let session_locked_now = state.is_session_locked();
@@ -3822,8 +3829,8 @@ pub fn run_drm() -> Result<()> {
             if cur_input_mtime.is_some() && cur_input_mtime != last_input_mtime {
                 last_input_mtime = cur_input_mtime;
                 let input_cfg = malus_de_common::config::InputConfig::load();
-                state
-                    .apply_keyboard_layout(&input_cfg.keyboard_layout, &input_cfg.keyboard_variant);
+                // Sin guardar: escribir aquí el archivo que se vigila lo recargaría sin fin.
+                state.set_keyboard_layout(&input_cfg);
                 state.input_cfg = input_cfg;
                 state.input_config_dirty = true;
             }
@@ -3921,6 +3928,7 @@ pub fn run_drm() -> Result<()> {
             IDLE_DISPATCH_TIMEOUT
         };
         let _ = event_loop.dispatch(Some(dispatch_timeout), &mut state);
+        state.frame_stats.work_begins();
         let _ = display.flush_clients();
 
         state.process_ipc_messages();
@@ -3970,10 +3978,12 @@ pub fn run_drm() -> Result<()> {
         let mut visible_surface_ids = std::collections::HashSet::new();
         let mut rendered_outputs = std::collections::HashSet::new();
         if let Ok(mut surfs) = shared_surfaces.lock() {
+            let output_sizes: Vec<_> = surfs.iter().map(|s| s.size).collect();
             if wallpaper_gpu.sync(
                 &mut renderer,
                 state.wallpaper_revision,
                 crate::state::is_dark_color_scheme(),
+                &output_sizes,
             ) {
                 for s in surfs.iter_mut() {
                     s.background_dirty = true;
@@ -9369,6 +9379,7 @@ pub fn run_drm() -> Result<()> {
                     out_surface.pending_damage_buffers = out_surface.pending_damage_buffers.max(1);
                 } else if frame_rendered {
                     out_surface.flip_pending = Some(Instant::now());
+                    state.frame_stats.frame_presented();
                     out_surface.popup_motion.presented(popup_now);
                     out_surface.last_commit_counter = state.surface_commit_counter;
                     out_surface.last_output_commit_counter = current_output_commit_counter;

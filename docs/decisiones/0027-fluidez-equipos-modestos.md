@@ -1,0 +1,147 @@
+# ADR 0027 — Fluidez y memoria en equipos modestos (Celeron N5100)
+
+- **Estado:** En curso. Fases 0 y 1 implementadas el 2026-12-23; falta comprobarlas en una sesión real. Las demás, propuestas.
+- **Fecha:** 2026-12-23
+- **Relacionados:** [ADR 0002](0002-arquitectura-damage-tracking-y-desenfoque-gpu.md) (repintado y desenfoque), [ADR 0003](0003-optimizacion-latencia-y-throttling-drm.md) (latencia), [ADR 0026](0026-arquitectura-ligera-shell-unificado.md) (shell unificado)
+
+## Objetivo
+
+Que Malus DE se use con fluidez en un Celeron N5100 (4 núcleos a 1,1 GHz, gráfica integrada) a 1080p y 60 Hz, sin cambiar el diseño. Un fotograma tiene 16,6 ms para CPU y GPU.
+
+**Qué se espera:** ratón, ventanas, menús y Dock fluidos casi siempre, y entre 70 y 100 MB menos de RAM.
+
+**Qué no se promete:** fluidez constante con varias ventanas translúcidas apiladas, con el Centro de Control abierto o a 4K. Tampoco que mejoren las webs pesadas o VS Code.
+
+## Punto de partida
+
+Medido el 2026-12-23 en la sesión real de un Ryzen 5 5600G a 4K. **No hay medidas del N5100.** Se estima que su CPU va unas 5 veces más lenta, porque la misma carga en reposo gastaba un 8 % allí y un 1,6 % en el Ryzen (DEVLOG, 2026-12-21).
+
+| Qué | Medida |
+|---|---|
+| GPU por fotograma | unos 9 ms |
+| CPU del compositor por fotograma | unos 1,6 ms (unos 8 ms estimados en el N5100) |
+| Memoria de vídeo del compositor | 403–412 MB a 4K; en una gráfica integrada sale de la RAM |
+| Memoria (PSS) del compositor / shell / Xwayland / Link | 116 / 105 / 33 / 26 MB |
+| Shell en reposo | casi 0 % de CPU |
+| Terminal | 82 despertares por segundo |
+| Avisos de libinput «event processing lagging» desde el 4 de diciembre | 187; mediana 31 ms, máximo 1,09 s |
+
+El número de fotogramas se dedujo de los envíos a la GPU, así que los costes por fotograma son aproximados. La fase 0 los mide bien.
+
+## Reglas para todas las fases
+
+- Nada de daño parcial con `glScissor` en `drm.rs` (AGENTS.md, sección 1). Los fotogramas que se dibujan, se dibujan completos.
+- No cambian el cristal del Centro de Control ni la distorsión del Dock, y los bordes siguen siendo squircle.
+- Cada fase se mide antes y después, y va en su propio commit cuando el usuario lo autorice.
+
+---
+
+## Fase 0 — Medir
+
+Sin esto no se puede saber si algo mejora en el N5100.
+
+- [x] **`scripts/medir-rendimiento.py`**, sin dependencias ni permisos de root. En 25 s recoge CPU, despertares, PSS, memoria de vídeo y tiempo de GPU por proceso de Malus DE, y añade el resumen a `~/.local/share/malus-de/rendimiento.txt`. Las demás apps se suman en una sola fila, sin nombrarlas. Lee los contadores de Intel (`drm-engine-render`) y de AMD (`drm-engine-gfx`); solo se ha probado en AMD.
+- [x] **Contadores de fotogramas del compositor** ([`frame_stats.rs`](../../crates/compositor/src/frame_stats.rs)): fotogramas, cuántos llegan tarde, CPU por fotograma (mediana, p95 y máximo) y el bloqueo más largo. Se leen con `malus-de-ctl frame-stats`, que los pone a cero. Están siempre activos, en lugar de depender de `MALUS_FRAME_STATS=1`: solo suman en memoria, y así no hay que reiniciar la sesión para medir.
+
+**Listo cuando:** en este equipo da cifras coherentes con la tabla anterior y el informe no incluye nombres de archivos, ventanas ni datos personales.
+
+## Fase 1 — Mejoras de poco riesgo
+
+- [x] **Terminal sin sondeo.** La Terminal ([`canvas.rs`](../../crates/terminal/src/app/canvas.rs)) y el cajón de Branches ([`terminal_drawer.rs`](../../crates/branches/src/terminal_drawer.rs)) esperan a que el PTY tenga datos. Mientras llegan, leen al mismo ritmo y con el mismo tope que antes. La Terminal en reposo pasa de 87 a 9,5 despertares por segundo: 4 son la revisión de carpeta y proceso activo, y el resto, el parpadeo del cursor.
+- [x] **Registro de sesión.** Las trazas por píxel de las zonas de acople y las de menús creados y destruidos pasan a `trace`. `session.log` se rota a `session.log.1` al iniciar sesión si pasa de 5 MB.
+- [x] **Recargas del Dock.** Las 8 962 vienen en ráfagas de una cada 16,7 ms: son los deslizadores de Ajustes, que aplican el cambio en vivo. No hay nada que corregir.
+- [x] **Bucle al recargar el teclado** (encontrado al revisar el registro). Si otro programa modificaba `input.toml`, el compositor lo aplicaba y lo volvía a guardar, y eso contaba como otro cambio: cada 250 ms hasta cerrar la sesión. El 13 de diciembre ocurrió 4 443 veces. Ahora lo aplica sin guardarlo.
+- [x] **Fondo ajustado a la pantalla** ([`wallpaper.rs`](../../crates/compositor/src/wallpaper.rs)). La textura se reduce a lo que pide la pantalla más exigente y se recalcula si cambian las pantallas. «Centrar» conserva el tamaño original. Con una foto de 5120 px a 1080p: de 35,4 a 8,9 MB. A 4K, igual.
+- [x] **Título deslizante de la Terminal** (encontrado al medir). Si el título no cabía en la pestaña, la ventana enfocada se redibujaba en cada fotograma, incluso en las pausas. Ahora se desliza a 30 pasos por segundo y en las pausas no dibuja ([`marquee.rs`](../../crates/terminal/src/marquee.rs)). En la prueba a 4K, sin límite de 60 Hz: de 167 dibujados por segundo y un 52 % de un núcleo, a 21 de media y un 10 %. A 60 Hz, la versión anterior gastaría cerca de un 19 % (estimado).
+
+**Comprobado:** `yes` y un archivo de 22 MB no bloquean la Terminal (hueco máximo entre dibujados, 23 ms; antes, 27). El fondo dibujado en la GPU con la textura de antes y la de ahora difiere de media 0,3 de 255 a 1080p, y «Rellenar» a 4K es idéntico. **Falta:** verlo en una sesión real.
+
+**Listo cuando:** la Terminal en reposo baja de 5 despertares por segundo más el parpadeo del cursor, `yes` y `cat` de un archivo grande no la bloquean, y el fondo se ve igual en capturas a tamaño real en todos los modos.
+
+## Fase 2 — Cursor por hardware
+
+Hoy cada movimiento del ratón redibuja la pantalla entera (`cursor_changed` en [`drm.rs`](../../crates/compositor/src/backend/drm.rs#L5693)). Con el plano de cursor de la gráfica, moverlo no dibuja nada, y sigue suave aunque el resto vaya justo.
+
+- [ ] Por pantalla, un búfer GBM ARGB lineal del tamaño que dé `DrmDevice::cursor_size()`. Se rellena solo cuando cambian la imagen, la escala o el punto activo.
+- [ ] Moverlo con `move_cursor` al llegar la entrada, sin esperar al fotograma. `GbmBufferedSurface` (Smithay 0.7) solo gestiona el plano principal, por eso se propone la llamada clásica en lugar de reescribir la salida con `DrmCompositor`. **Es lo primero que hay que comprobar:** que convive con los commits atómicos de Smithay en amdgpu e i915.
+- [ ] Volver al cursor dibujado cuando la imagen no quepa en el plano (agrandar al agitar, tamaños grandes), cuando el cursor de una app no se pueda copiar, en capturas y grabaciones que lo incluyan, en el modo anidado (winit) y si la llamada falla. El icono de arrastre se sigue componiendo.
+- [ ] Restaurarlo al volver de otra TTY, al despertar y al conectar o quitar pantallas. Ocultarlo en las pantallas donde no está.
+- [ ] `MALUS_HW_CURSOR=0` para desactivarlo: sirve de salida de emergencia y para comparar en el N5100.
+
+**Riesgo:** algo podría depender de que el ratón provoque un fotograma. Revisar Canopy, captura, Exposé, zonas de acople, esquinas activas y bloqueo de pantalla.
+
+**Listo cuando:** mover el ratón sobre un escritorio quieto dibuja 0 fotogramas, y no hay cursor doble, perdido ni desplazado con escala 1, 1,75 y 2, con dos pantallas y tras cambiar de TTY.
+
+## Fase 3 — Tirones al abrir la captura y Canopy
+
+De los 187 avisos, 44 salen justo después de abrir la barra de captura y 16 después de abrir Canopy.
+
+- [ ] **Medir** con la fase 0 cuánto bloquea cada apertura, antes de cambiar nada.
+- [ ] **Captura.** `prepare_frame` ([`screenshot_ui.rs:849`](../../crates/compositor/src/screenshot_ui.rs#L849)) pinta por CPU una imagen del tamaño de la pantalla, y la repite entera al mover la selección. Separar la barra y el menú (superficies pequeñas) del oscurecido y el marco de selección, que puede dibujar la GPU.
+- [ ] **Canopy.** Los iconos se leen y decodifican dentro del fotograma ([`canopy_visual.rs:2953`](../../crates/compositor/src/canopy_visual.rs#L2953)), los de `dev.malus.*` se descartan en cada apertura, y `open()` lee la configuración y el portapapeles del disco. Pasar esas lecturas a un hilo y mostrar un hueco hasta que llegue cada icono.
+
+**Listo cuando:** abrir cualquiera de las dos no bloquea el bucle más de 16 ms en el Ryzen, sin contar la primera vez, y las capturas de ambas son iguales a las de ahora.
+
+---
+
+## Parada: prueba en el N5100
+
+Con las fases 0 a 3 instaladas. Actualizar con `automate-install.sh`; compilar allí tardará bastante.
+
+1. Reiniciar la sesión, no abrir nada y ejecutar `python3 scripts/medir-rendimiento.py --nota reposo`.
+2. Repetirlo, cambiando la nota, mientras se mueve el ratón sin parar, y otra vez moviendo una ventana de Branches.
+3. Repetir el paso 2 con **Ajustes › Accesibilidad › Reducir transparencia** activado.
+4. Abrir Canopy, la captura, el Centro de Control y la pila de Descargas, y desplazarse por una carpeta grande de Branches. Anotar qué se nota lento.
+5. Comparar el ratón con `MALUS_HW_CURSOR=0`.
+
+| Prueba en el N5100 | Fotogramas/s (tarde) | CPU p95 | GPU por fotograma | Nota |
+|---|---|---|---|---|
+| Reposo | | | | |
+| Mover el ratón | | | | |
+| Mover una ventana | | | | |
+| Mover una ventana, sin transparencia | | | | |
+| Desplazarse en Branches | | | | |
+
+RAM instalada, resolución y versión del sistema: _por anotar_.
+
+**Según el resultado:**
+
+| Si pasa esto | Sigue por |
+|---|---|
+| Sin transparencia mejora mucho | Fase 4: limita la GPU |
+| Sin transparencia apenas cambia, y desplazarse va lento | Fase 5: limita la CPU |
+| Va fluido | Fase 6, solo por memoria |
+
+---
+
+## Fase 4 — Guardar el desenfoque ya calculado
+
+La mayor mejora posible de GPU, y la de más riesgo visual. Es la opción A del ADR 0002.
+
+- [ ] Guardar por ventana translúcida, Dock y barra el resultado del desenfoque, con una clave que cambie si cambia algo de lo que hay detrás: fondo, contenido, posición u opacidad de lo que quede debajo, y el propio tamaño y parámetros.
+- [ ] Si la clave no cambia, saltarse la captura del fondo y las pasadas de desenfoque, y dibujar la textura guardada. El fotograma se sigue dibujando completo.
+- [ ] Empezar por el Dock y la barra sobre el fondo de pantalla. Seguir con las ventanas solo si se mide mejora.
+- [ ] Liberar las texturas al cerrar u ocultar, con un tope: esta fase gasta memoria de vídeo.
+
+**Listo cuando:** las capturas con y sin caché son idénticas, también con vídeo detrás del cristal, al arrastrar, en Exposé y al cambiar de tema.
+
+## Fase 5 — Dibujo de las apps GTK
+
+La sesión fija `GSK_RENDERER=cairo`: ahorra memoria y a cambio dibuja con la CPU.
+
+- [ ] Comparar en el N5100 `cairo` y `gl` en Branches, Ajustes y la Terminal: fluidez al desplazarse y memoria de cada proceso.
+- [ ] Cambiarlo solo en las apps que ganen claramente. El shell se queda en `cairo` salvo que las medidas digan lo contrario.
+
+**Listo cuando:** hay una decisión anotada aquí con sus cifras. Es un cambio que puede empeorar la memoria, así que «no cambiar nada» es un resultado válido.
+
+## Fase 6 — Memoria
+
+- [ ] **Memoria retenida en el compositor.** Durante la medición pasó de 116 a 202 MB, en cuatro zonas de unos 26 MB que glibc reserva por hilo. Podría venir de los hilos que compilan shaders en AMD, y entonces no afectaría al N5100. Reproducirlo antes de probar `mallopt(M_ARENA_MAX)` o `release_free_heap()`.
+- [ ] **Malus Link solo si se usa (26 MB).** Arranca siempre y recibe archivos por la red local, así que no arrancarlo cambia una función. Hace falta decidir qué ajuste lo apaga y arrancarlo por D-Bus cuando se abra su panel.
+- [ ] **Xwayland al abrir la primera app X11 (33 MB).** Smithay 0.7 lo lanza al crear los sockets, así que el compositor tendría que crearlos y vigilarlos él. Solo ahorra si no se usan apps X11. Si resulta frágil, se descarta.
+
+---
+
+## Orden
+
+0 → 1 → 2 → 3 → prueba en el N5100 → 4 o 5 según las medidas → 6.

@@ -94,7 +94,8 @@ const FIREFOX_ANCHOR_EXTRA_DX: i32 = -2;
 const CSD_OTHER_ANCHOR_X: i32 = 56 - 5;
 const CSD_OTHER_ANCHOR_Y: i32 = 13 + 3;
 /// Navegadores Chromium/Brave con CSD propia: sus botones no siguen la métrica GTK, así que
-/// tienen zona de hover y ancla propias. AJUSTE MANUAL: medir con el log `[snap-calib]`.
+/// tienen zona de hover y ancla propias. AJUSTE MANUAL: medir con el log `[snap-calib]`
+/// (`RUST_LOG=malus_de_compositor=trace`).
 const BROWSER_MAX_MIN_X: f64 = 53.0;
 const BROWSER_MAX_MAX_X: f64 = 78.0;
 const BROWSER_ANCHOR_X: i32 = GNOME_LEFT_ANCHOR_X;
@@ -1471,7 +1472,7 @@ fn log_snap_calibration(lx: f64, ly: f64) {
     thread_local!(static LAST: Cell<(i32, i32)> = const { Cell::new((i32::MIN, i32::MIN)) });
     let cur = (lx.round() as i32, ly.round() as i32);
     if LAST.with(|l| l.replace(cur)) != cur {
-        tracing::info!("[snap-calib] navegador: cursor local x={} y={}", cur.0, cur.1);
+        tracing::trace!("[snap-calib] navegador: cursor local x={} y={}", cur.0, cur.1);
     }
 }
 

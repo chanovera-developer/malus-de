@@ -53,6 +53,8 @@ pub struct CompositorWallpaper {
     active: ActiveWallpaper,
     last_revision: Option<u64>,
     last_dark: Option<bool>,
+    /// Tamaños de pantalla para los que se decodificó la imagen, sin repetir y ordenados.
+    last_outputs: Vec<(i32, i32)>,
     generation: u64,
     pending: Arc<Mutex<Option<DecodedWallpaper>>>,
     has_pending: Arc<AtomicBool>,
@@ -70,19 +72,43 @@ impl CompositorWallpaper {
             active: ActiveWallpaper::Empty,
             last_revision: None,
             last_dark: None,
+            last_outputs: Vec::new(),
             generation: 0,
             pending: Arc::new(Mutex::new(None)),
             has_pending: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// Dispara la carga en hilo de fondo si cambió la revisión o el tema, y sube la textura
-    /// lista a `renderer`. Devuelve `true` cuando cambió lo que se pinta (para invalidar
+    /// Dispara la carga en hilo de fondo si cambió la revisión, el tema o el tamaño de las
+    /// pantallas (la imagen se reduce a lo que ellas necesitan), y sube la textura lista a
+    /// `renderer`. Devuelve `true` cuando cambió lo que se pinta (para invalidar
     /// `background_dirty` y refrescar el desenfoque `GaussianBlur`).
-    pub fn sync(&mut self, renderer: &mut GlesRenderer, revision: u64, is_dark: bool) -> bool {
-        if self.last_revision != Some(revision) || self.last_dark != Some(is_dark) {
+    pub fn sync(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        revision: u64,
+        is_dark: bool,
+        output_sizes: &[Size<i32, Physical>],
+    ) -> bool {
+        let mut outputs: Vec<(i32, i32)> = output_sizes
+            .iter()
+            .filter(|s| s.w > 0 && s.h > 0)
+            .map(|s| (s.w, s.h))
+            .collect();
+        outputs.sort_unstable();
+        outputs.dedup();
+        // Sin pantallas (todas desconectadas) se conserva lo cargado.
+        let outputs_changed = !outputs.is_empty() && outputs != self.last_outputs;
+        if self.last_revision != Some(revision)
+            || self.last_dark != Some(is_dark)
+            || outputs_changed
+        {
             self.last_revision = Some(revision);
             self.last_dark = Some(is_dark);
+            if outputs_changed {
+                self.last_outputs = outputs;
+            }
+            let outputs = self.last_outputs.clone();
             self.generation = self.generation.wrapping_add(1);
             let gen = self.generation;
             let pending = self.pending.clone();
@@ -90,7 +116,7 @@ impl CompositorWallpaper {
             std::thread::Builder::new()
                 .name("malus-wp-decode".to_string())
                 .spawn(move || {
-                    let decoded = load_wallpaper_cpu(is_dark);
+                    let decoded = load_wallpaper_cpu(is_dark, &outputs);
                     if let Ok(mut slot) = pending.lock() {
                         *slot = Some(DecodedWallpaper {
                             generation: gen,
@@ -254,17 +280,50 @@ fn parse_hex_color(hex: &str) -> Option<(f32, f32, f32)> {
     Some((r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0))
 }
 
-fn decode_image_rgba(path: &Path) -> Option<(i32, i32, Vec<u8>)> {
+/// Tamaño al que reducir una imagen de `(w, h)` para que cubra sin ampliarse todas las
+/// `outputs` con el ajuste `fit`. Nunca la agranda ni pasa de [`MAX_WALLPAPER_TEX_SIDE`].
+fn texture_size_for(
+    (w, h): (i32, i32),
+    fit: WallpaperFitMode,
+    outputs: &[(i32, i32)],
+) -> (i32, i32) {
+    let (wf, hf) = (f64::from(w.max(1)), f64::from(h.max(1)));
+    // Proporción de la imagen que pide cada pantalla en cada eje; manda la más exigente.
+    let (sx, sy) = outputs
+        .iter()
+        .map(|&(ow, oh)| {
+            let (rx, ry) = (f64::from(ow) / wf, f64::from(oh) / hf);
+            match fit {
+                WallpaperFitMode::Fill => (rx.max(ry), rx.max(ry)),
+                WallpaperFitMode::Fit => (rx.min(ry), rx.min(ry)),
+                WallpaperFitMode::Stretch => (rx, ry),
+                // Se muestra a tamaño real.
+                WallpaperFitMode::Center => (1.0, 1.0),
+            }
+        })
+        .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+        .unwrap_or((1.0, 1.0));
+    let (tw, th) = (wf * sx.min(1.0), hf * sy.min(1.0));
+    let cap = (f64::from(MAX_WALLPAPER_TEX_SIDE) / tw.max(th)).min(1.0);
+    (
+        ((tw * cap).round() as i32).max(1),
+        ((th * cap).round() as i32).max(1),
+    )
+}
+
+fn decode_image_rgba(
+    path: &Path,
+    fit: WallpaperFitMode,
+    outputs: &[(i32, i32)],
+) -> Option<(i32, i32, Vec<u8>)> {
     let raw = gdk_pixbuf::Pixbuf::from_file(path).ok()?;
     let mut pb = raw.apply_embedded_orientation().unwrap_or(raw);
     let (w, h) = (pb.width(), pb.height());
     if w <= 0 || h <= 0 {
         return None;
     }
-    if w > MAX_WALLPAPER_TEX_SIDE || h > MAX_WALLPAPER_TEX_SIDE {
-        let scale = MAX_WALLPAPER_TEX_SIDE as f64 / w.max(h) as f64;
-        let nw = ((w as f64 * scale).round() as i32).max(1);
-        let nh = ((h as f64 * scale).round() as i32).max(1);
+    let (nw, nh) = texture_size_for((w, h), fit, outputs);
+    if (nw, nh) != (w, h) {
         if let Some(scaled) = pb.scale_simple(nw, nh, gdk_pixbuf::InterpType::Bilinear) {
             pb = scaled;
         }
@@ -331,7 +390,7 @@ fn find_legacy_wallpaper_image(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn load_wallpaper_cpu(is_dark: bool) -> DecodedKind {
+fn load_wallpaper_cpu(is_dark: bool, outputs: &[(i32, i32)]) -> DecodedKind {
     let dir = malus_config_dir();
     let cfg_path = dir.join("wallpaper.toml");
     if cfg_path.is_file() {
@@ -352,7 +411,7 @@ fn load_wallpaper_cpu(is_dark: bool) -> DecodedKind {
                     cfg.light_image_path.as_deref()
                 };
                 if let Some(p) = chosen.map(Path::new).filter(|p| p.is_file()) {
-                    if let Some((w, h, bytes)) = decode_image_rgba(p) {
+                    if let Some((w, h, bytes)) = decode_image_rgba(p, cfg.fit_mode, outputs) {
                         return DecodedKind::Pixels {
                             width: w,
                             height: h,
@@ -370,7 +429,7 @@ fn load_wallpaper_cpu(is_dark: bool) -> DecodedKind {
                     .map(Path::new)
                     .filter(|p| p.is_file())
                 {
-                    if let Some((w, h, bytes)) = decode_image_rgba(p) {
+                    if let Some((w, h, bytes)) = decode_image_rgba(p, cfg.fit_mode, outputs) {
                         return DecodedKind::Pixels {
                             width: w,
                             height: h,
@@ -385,7 +444,7 @@ fn load_wallpaper_cpu(is_dark: bool) -> DecodedKind {
     }
 
     if let Some(p) = find_legacy_wallpaper_image(&dir) {
-        if let Some((w, h, bytes)) = decode_image_rgba(&p) {
+        if let Some((w, h, bytes)) = decode_image_rgba(&p, WallpaperFitMode::Fill, outputs) {
             return DecodedKind::Pixels {
                 width: w,
                 height: h,
@@ -401,7 +460,7 @@ fn load_wallpaper_cpu(is_dark: bool) -> DecodedKind {
     }
 
     if let Some(bundled) = default_bundled_wallpaper_path() {
-        if let Some((w, h, bytes)) = decode_image_rgba(&bundled) {
+        if let Some((w, h, bytes)) = decode_image_rgba(&bundled, WallpaperFitMode::Fill, outputs) {
             return DecodedKind::Pixels {
                 width: w,
                 height: h,
@@ -496,6 +555,25 @@ mod tests {
         let (src, dst) = compute_center_rects(Size::from((800, 600)), Size::from((1920, 1080)));
         assert_eq!(src.size, Size::from((800.0, 600.0)));
         assert_eq!(dst.loc, Point::from((560, 240)));
+    }
+
+    #[test]
+    fn texture_shrinks_to_the_most_demanding_output_without_upscaling() {
+        use WallpaperFitMode::{Center, Fill, Fit, Stretch};
+        let photo = (4096, 2726);
+        let hd = (1920, 1080);
+        assert_eq!(texture_size_for(photo, Fill, &[hd]), (1920, 1278));
+        assert_eq!(texture_size_for(photo, Fit, &[hd]), (1623, 1080));
+        assert_eq!(texture_size_for(photo, Stretch, &[hd]), hd);
+        assert_eq!(texture_size_for(photo, Center, &[hd]), photo);
+        // Dos pantallas: manda la que más píxeles necesita, también en vertical.
+        assert_eq!(texture_size_for(photo, Fill, &[hd, (3840, 2160)]), (3840, 2556));
+        assert_eq!(texture_size_for(photo, Fill, &[hd, (1080, 1920)]), (2885, 1920));
+        // Ni ampliar una imagen pequeña ni superar el tope de GPU.
+        assert_eq!(texture_size_for((800, 600), Fill, &[hd]), (800, 600));
+        assert_eq!(texture_size_for((8000, 4000), Center, &[hd]), (4096, 2048));
+        assert_eq!(texture_size_for((5120, 2698), Fill, &[(3840, 2160)]), (4096, 2158));
+        assert_eq!(texture_size_for(photo, Fill, &[]), photo);
     }
 
     #[test]

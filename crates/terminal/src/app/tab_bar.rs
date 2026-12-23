@@ -12,6 +12,7 @@ use malus_de_ui::shape;
 use malus_de_ui::tokens::Rgba;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 use terminal_core::marquee::MarqueeState;
 use terminal_core::profile::Rgb;
 
@@ -42,8 +43,8 @@ pub struct MarqueeTab {
     unread_done: Rc<Cell<bool>>,
     fg_rgb: Rc<Cell<Rgb>>,
     marquee: Rc<RefCell<MarqueeState>>,
-    tick_active: Rc<Cell<bool>>,
-    last_frame_us: Rc<Cell<i64>>,
+    /// Espera hasta el paso siguiente de la marquesina.
+    marquee_timer: RefCell<Option<glib::SourceId>>,
 }
 
 impl MarqueeTab {
@@ -131,8 +132,7 @@ impl MarqueeTab {
             unread_done,
             fg_rgb: fg_cell,
             marquee,
-            tick_active: Rc::new(Cell::new(false)),
-            last_frame_us: Rc::new(Cell::new(0)),
+            marquee_timer: RefCell::new(None),
         });
 
         // Fondo squircle translúcido de la pestaña (superelipse n = 4.2)
@@ -176,24 +176,15 @@ impl MarqueeTab {
                     return;
                 }
 
-                let display_text = t.title.borrow().clone();
-
-                let mut prefix_x = 0.0;
-                if t.unread_done.get() && !t.active.get() {
+                let prefix_x = t.unread_dot_width();
+                if prefix_x > 0.0 {
                     cr.set_source_rgba(0.18, 0.58, 1.0, 0.95);
                     cr.arc(4.0, vh / 2.0, 3.0, 0.0, std::f64::consts::TAU);
                     let _ = cr.fill();
-                    prefix_x = 12.0;
                 }
 
                 let avail_w = (vw - prefix_x).max(4.0);
-                let layout = pango::Layout::new(&area.pango_context());
-                let mut fd = pango::FontDescription::from_string("Sans 11.5");
-                if t.active.get() {
-                    fd.set_weight(pango::Weight::Medium);
-                }
-                layout.set_font_description(Some(&fd));
-                layout.set_text(&display_text);
+                let layout = t.title_layout(area);
                 let (tw_i, th_i) = layout.pixel_size();
                 let text_w = tw_i as f64;
                 let text_h = th_i as f64;
@@ -217,13 +208,13 @@ impl MarqueeTab {
                 pango_show_layout(cr, &layout);
                 cr.restore().ok();
 
-                // Si desborda y está activa/hover con ventana enfocada, arrancar tick de marquesina
+                // Si desborda y está activa/hover con ventana enfocada, arrancar la marquesina
                 if text_w > avail_w + 1.0
                     && t.marquee_enabled.get()
                     && t.window_focused.get()
                     && (t.active.get() || t.hovered.get())
                 {
-                    t.ensure_tick_running();
+                    t.start_marquee();
                 }
             });
         }
@@ -251,7 +242,7 @@ impl MarqueeTab {
                 if let Some(t) = tab_w.upgrade() {
                     t.hovered.set(false);
                     if !t.active.get() {
-                        t.marquee.borrow_mut().reset();
+                        t.reset_marquee();
                     }
                     t.bg_area.queue_draw();
                     t.label_area.queue_draw();
@@ -272,7 +263,7 @@ impl MarqueeTab {
         if *cur != next {
             *cur = next.to_string();
             drop(cur);
-            self.marquee.borrow_mut().reset();
+            self.reset_marquee();
             self.label_area.queue_draw();
         }
     }
@@ -282,7 +273,7 @@ impl MarqueeTab {
             if active {
                 self.unread_done.set(false);
             } else {
-                self.marquee.borrow_mut().reset();
+                self.reset_marquee();
             }
             self.bg_area.queue_draw();
             self.label_area.queue_draw();
@@ -292,7 +283,7 @@ impl MarqueeTab {
     pub fn set_window_focused(&self, focused: bool) {
         if self.window_focused.replace(focused) != focused {
             if !focused {
-                self.marquee.borrow_mut().reset();
+                self.reset_marquee();
             }
             self.label_area.queue_draw();
         }
@@ -301,7 +292,7 @@ impl MarqueeTab {
     pub fn set_marquee_enabled(&self, enabled: bool) {
         if self.marquee_enabled.replace(enabled) != enabled {
             if !enabled {
-                self.marquee.borrow_mut().reset();
+                self.reset_marquee();
             }
             self.label_area.queue_draw();
         }
@@ -320,49 +311,68 @@ impl MarqueeTab {
         }
     }
 
-    fn ensure_tick_running(self: &Rc<Self>) {
-        if self.tick_active.replace(true) {
-            return;
+    /// Ancho que ocupa el punto de «comando terminado» delante del título.
+    fn unread_dot_width(&self) -> f64 {
+        if self.unread_done.get() && !self.active.get() {
+            12.0
+        } else {
+            0.0
         }
-        self.last_frame_us.set(0);
-        let tab_w = Rc::downgrade(self);
-        self.label_area.add_tick_callback(move |area, clock| {
-            let Some(t) = tab_w.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let now_us = clock.frame_time();
-            let prev = t.last_frame_us.replace(now_us);
-            let dt = if prev == 0 {
-                0.016
-            } else {
-                ((now_us - prev).max(0) as f64) / 1_000_000.0
-            };
+    }
 
-            let vw = area.width() as f64;
-            let layout = pango::Layout::new(&area.pango_context());
-            let mut fd = pango::FontDescription::from_string("Sans 11.5");
-            if t.active.get() {
-                fd.set_weight(pango::Weight::Medium);
-            }
-            layout.set_font_description(Some(&fd));
-            layout.set_text(&t.title.borrow());
-            let text_w = layout.pixel_size().0 as f64;
+    fn title_layout(&self, area: &DrawingArea) -> pango::Layout {
+        let layout = pango::Layout::new(&area.pango_context());
+        let mut fd = pango::FontDescription::from_string("Sans 11.5");
+        if self.active.get() {
+            fd.set_weight(pango::Weight::Medium);
+        }
+        layout.set_font_description(Some(&fd));
+        layout.set_text(&self.title.borrow());
+        layout
+    }
 
-            let (_, keep) = t.marquee.borrow_mut().step(
-                dt,
-                text_w,
-                vw,
-                t.active.get() || t.hovered.get(),
-                t.window_focused.get(),
-                t.marquee_enabled.get(),
-            );
+    /// Vuelve al principio. Si sigue sin caber, el siguiente dibujado la arranca de nuevo.
+    fn reset_marquee(&self) {
+        if let Some(id) = self.marquee_timer.take() {
+            id.remove();
+        }
+        self.marquee.borrow_mut().reset();
+    }
+
+    fn start_marquee(self: &Rc<Self>) {
+        if self.marquee_timer.borrow().is_none() {
+            self.step_marquee(0.0);
+        }
+    }
+
+    /// Avanza la marquesina y programa el paso siguiente. Solo redibuja si el texto se movió, así
+    /// que las pausas no cuestan nada.
+    fn step_marquee(self: &Rc<Self>, dt_secs: f64) {
+        let area = &self.label_area;
+        let before = self.marquee.borrow().offset();
+        let wait = self.marquee.borrow_mut().step(
+            dt_secs,
+            f64::from(self.title_layout(area).pixel_size().0),
+            f64::from(area.width()) - self.unread_dot_width(),
+            self.active.get() || self.hovered.get(),
+            // Sin verse no avanza; al volver a mostrarse se redibuja y arranca de nuevo.
+            self.window_focused.get() && area.is_mapped(),
+            self.marquee_enabled.get(),
+        );
+        if self.marquee.borrow().offset() != before {
             area.queue_draw();
-            if keep {
-                glib::ControlFlow::Continue
-            } else {
-                t.tick_active.set(false);
-                glib::ControlFlow::Break
+        }
+        let Some(wait) = wait else {
+            return;
+        };
+        let tab_w = Rc::downgrade(self);
+        let since = Instant::now();
+        let id = glib::timeout_add_local_once(wait, move || {
+            if let Some(t) = tab_w.upgrade() {
+                t.marquee_timer.take();
+                t.step_marquee(since.elapsed().as_secs_f64());
             }
         });
+        self.marquee_timer.replace(Some(id));
     }
 }

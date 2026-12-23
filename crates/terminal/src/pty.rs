@@ -129,6 +129,11 @@ impl PtySession {
         })
     }
 
+    /// Descriptor del PTY, para esperar datos sin sondear. Vale mientras viva la sesión.
+    pub fn raw_fd(&self) -> RawFd {
+        self.master_fd
+    }
+
     pub fn resize(&self, cols: u16, rows: u16) {
         let ws = libc::winsize {
             ws_row: rows.max(2),

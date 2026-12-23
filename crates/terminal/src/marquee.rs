@@ -3,10 +3,13 @@
 
 use crate::profile::TabTitleMode;
 use std::path::Path;
+use std::time::Duration;
 
 const PAUSE_START_SECS: f64 = 1.5;
 const PAUSE_END_SECS: f64 = 1.3;
 const SCROLL_SPEED_PX_PER_SEC: f64 = 32.0;
+/// Paso del desplazamiento: 30 por segundo, cerca de un píxel cada uno.
+const SCROLL_STEP: Duration = Duration::from_millis(33);
 
 /// Abrevia una ruta usando `~` para `$HOME` y compactando directorios intermedios si supera `max_chars`.
 pub fn format_short_path(cwd: &Path, home: Option<&Path>) -> String {
@@ -141,9 +144,9 @@ impl MarqueeState {
         self.offset_px
     }
 
-    /// Avanza la marquesina `dt_secs`. Devuelve `(offset_px, needs_next_frame)`.
-    /// Si el texto cabe, la marquesina está apagada o la ventana perdió el foco, devuelve `(0.0, false)`
-    /// para mantener `0 % GPU en reposo`.
+    /// Avanza la marquesina `dt_secs` y devuelve cuánto esperar hasta el paso siguiente: en las
+    /// pausas, de una vez lo que queda. `None` si no hay nada que mover: el texto cabe, la
+    /// marquesina está apagada o la ventana no tiene el foco.
     pub fn step(
         &mut self,
         dt_secs: f64,
@@ -152,17 +155,16 @@ impl MarqueeState {
         active_or_hovered: bool,
         window_focused: bool,
         enabled: bool,
-    ) -> (f64, bool) {
+    ) -> Option<Duration> {
         let max_offset = (text_width - viewport_width).max(0.0);
         if !enabled || !window_focused || !active_or_hovered || max_offset <= 1.0 {
             self.reset();
-            return (0.0, false);
+            return None;
         }
 
-        let dt = dt_secs.clamp(0.0, 0.1);
+        let dt = dt_secs.max(0.0);
         match self.phase {
             Phase::PauseStart => {
-                self.offset_px = 0.0;
                 self.elapsed_in_phase += dt;
                 if self.elapsed_in_phase >= PAUSE_START_SECS {
                     self.phase = Phase::Scrolling;
@@ -170,7 +172,9 @@ impl MarqueeState {
                 }
             }
             Phase::Scrolling => {
-                self.offset_px = (self.offset_px + SCROLL_SPEED_PX_PER_SEC * dt).min(max_offset);
+                // Tras un parón largo sigue desde donde iba, sin saltar.
+                let advance = SCROLL_SPEED_PX_PER_SEC * dt.min(0.1);
+                self.offset_px = (self.offset_px + advance).min(max_offset);
                 if self.offset_px >= max_offset - 0.1 {
                     self.offset_px = max_offset;
                     self.phase = Phase::PauseEnd;
@@ -185,7 +189,12 @@ impl MarqueeState {
                 }
             }
         }
-        (self.offset_px, true)
+        let pause_left = |total: f64| Duration::from_secs_f64((total - self.elapsed_in_phase).max(0.001));
+        Some(match self.phase {
+            Phase::PauseStart => pause_left(PAUSE_START_SECS),
+            Phase::Scrolling => SCROLL_STEP,
+            Phase::PauseEnd => pause_left(PAUSE_END_SECS),
+        })
     }
 }
 
@@ -212,18 +221,41 @@ mod tests {
     }
 
     #[test]
-    fn marquee_idles_when_fits_or_unfocused_and_scrolls_when_overflowing() {
+    fn marquee_stops_when_it_fits_is_off_or_unfocused() {
         let mut m = MarqueeState::default();
-        assert_eq!(m.step(0.05, 80.0, 120.0, true, true, true), (0.0, false));
-        assert_eq!(m.step(0.05, 220.0, 120.0, true, false, true), (0.0, false));
+        assert_eq!(m.step(0.05, 80.0, 120.0, true, true, true), None);
+        assert_eq!(m.step(0.05, 220.0, 120.0, false, true, true), None);
+        assert_eq!(m.step(0.05, 220.0, 120.0, true, false, true), None);
+        assert_eq!(m.step(0.05, 220.0, 120.0, true, true, false), None);
+        assert_eq!(m.offset(), 0.0);
+    }
 
-        // Pausa inicial de 1.5s y luego desplazamiento suave
-        for _ in 0..16 {
-            let (_, keep) = m.step(0.1, 220.0, 120.0, true, true, true);
-            assert!(keep);
-        }
-        let (off, keep) = m.step(0.1, 220.0, 120.0, true, true, true);
-        assert!(keep);
-        assert!(off > 0.0 && off <= 100.0);
+    #[test]
+    fn marquee_waits_out_each_pause_in_one_go_and_scrolls_at_30_steps_per_second() {
+        let mut m = MarqueeState::default();
+        let mut step = |dt: f64| {
+            let wait = m.step(dt, 220.0, 120.0, true, true, true).unwrap();
+            (wait, m.offset())
+        };
+        // Una sola espera para toda la pausa inicial; si algo la interrumpe, solo el resto.
+        assert_eq!(step(0.0), (Duration::from_secs_f64(PAUSE_START_SECS), 0.0));
+        assert_eq!(step(0.5), (Duration::from_secs_f64(PAUSE_START_SECS - 0.5), 0.0));
+        assert_eq!(step(1.0), (SCROLL_STEP, 0.0));
+
+        // 100 px a 32 px/s son unos 3,1 s.
+        let mut steps = 0;
+        let end_pause = loop {
+            steps += 1;
+            let (wait, offset) = step(SCROLL_STEP.as_secs_f64());
+            if offset >= 100.0 {
+                break wait;
+            }
+            assert_eq!(wait, SCROLL_STEP);
+        };
+        assert!((90..=100).contains(&steps), "{steps} pasos");
+        assert_eq!(end_pause, Duration::from_secs_f64(PAUSE_END_SECS));
+
+        // Al acabar la pausa final vuelve al principio.
+        assert_eq!(step(PAUSE_END_SECS), (Duration::from_secs_f64(PAUSE_START_SECS), 0.0));
     }
 }

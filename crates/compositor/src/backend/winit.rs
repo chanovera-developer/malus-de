@@ -1064,6 +1064,8 @@ pub fn run_winit() -> Result<()> {
                     renderer,
                     state.wallpaper_revision,
                     crate::state::is_dark_color_scheme(),
+                    // Sin tamaño: la ventana anidada cambia al arrastrarla y volvería a decodificar.
+                    &[],
                 );
                 let now = Instant::now();
                 state.sync_popup_arrow_shapes(now);

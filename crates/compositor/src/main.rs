@@ -8,6 +8,7 @@ pub mod cc_glass;
 mod cpu_priority;
 pub mod desktop_on_demand;
 pub mod expose;
+pub mod frame_stats;
 pub mod genie;
 pub mod grabs;
 pub mod magic_lamp;

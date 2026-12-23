@@ -4,6 +4,37 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Fluidez en equipos modestos: medición y primeras mejoras
+
+Fases 0 y 1 del [ADR 0027](decisiones/0027-fluidez-equipos-modestos.md), que busca que el sistema vaya fluido en un Celeron N5100.
+
+### Cambios Clave
+- **Medición:** [`scripts/medir-rendimiento.py`](../scripts/medir-rendimiento.py) resume CPU, despertares, memoria y GPU por proceso. El compositor cuenta sus fotogramas ([`frame_stats.rs`](../crates/compositor/src/frame_stats.rs)) y los entrega con `malus-de-ctl frame-stats`.
+- **Terminal y cajón de Branches:** esperan a que el PTY tenga datos en lugar de consultarlo cada 12 y 16 ms.
+- **Título deslizante de la Terminal:** se mueve a 30 pasos por segundo y no dibuja durante las pausas. Antes, un título que no cabía en la pestaña redibujaba la ventana enfocada en cada fotograma.
+- **Fondo de pantalla:** la textura se reduce al tamaño que necesitan las pantallas conectadas.
+- **Teclado:** un cambio externo en `input.toml` dejaba al compositor aplicándolo y guardándolo cada 250 ms hasta cerrar la sesión. Ahora no lo guarda.
+- **Registro:** las trazas por píxel y las de menús pasan a `trace`, y `session.log` se rota al superar 5 MB.
+
+### Mediciones (Ryzen 5 5600G, release, entorno aislado)
+
+| | Antes | Ahora |
+|---|---|---|
+| Despertares/s de la Terminal en reposo | 87,0 | 9,5 |
+| CPU de la Terminal con un título que no cabe (4K, sin límite de 60 Hz) | 52 % | 10 % |
+| Textura del fondo a 1080p | 35,4 MB | 8,9 MB |
+| Textura del fondo a 4K, «Rellenar» | 35,4 MB | 35,4 MB |
+
+Con un título que cabe, la CPU de la Terminal en reposo no cambia en este equipo (1 %). Con uno que no cabe, a 60 Hz la versión anterior gastaría cerca de un 19 % (estimado).
+
+### Verificación
+- `malus-de-compositor` 215/215, `malus-de-common` 159/159, `malus-de-terminal` 16/16.
+- `malus-de-branches` 131/133. `grid_columns_adapt_to_window_and_pane_width` espera el tamaño de icono anterior, y `multi_selection_helpers…` solo falla en paralelo con otras pruebas de GTK. Ninguna toca código de este cambio.
+- Con salida continua (`yes`) y un archivo de 22 MB, la Terminal sigue dibujando sin huecos de más de 23 ms. Al terminar el shell, la ventana se cierra.
+- Pendiente: probarlo en la sesión real (DRM), donde también se verán por primera vez los contadores de fotogramas.
+
+---
+
 ## [2026-12-23] — La pila de carpetas del Dock devuelve la memoria al cerrarse
 
 Tras abrir y cerrar la pila de Descargas unas cuantas veces, el shell se quedaba con unos 45 MB más que en reposo. Los demás paneles dejan 3 MB o menos. No era una fuga: dejaba de crecer a partir de la tercera apertura.

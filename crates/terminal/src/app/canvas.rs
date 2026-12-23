@@ -26,6 +26,18 @@ use terminal_core::syntax::{highlight_command_line, SystemCommandResolver, Token
 
 const PAD_X: f64 = 12.0;
 const PAD_Y: f64 = 8.0;
+/// Ritmo de lectura del PTY mientras siguen llegando datos.
+const PTY_BURST_INTERVAL: std::time::Duration = std::time::Duration::from_millis(12);
+/// Cada cuánto se revisan la carpeta y el proceso activo aunque no lleguen datos.
+const META_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Resultado de una lectura del PTY.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PtyPump {
+    Data,
+    Idle,
+    Exited,
+}
 
 #[link(name = "pangocairo-1.0")]
 extern "C" {
@@ -73,7 +85,21 @@ struct PaneState {
     cmd_held: bool,
     poll_source: Option<glib::SourceId>,
     blink_source: Option<glib::SourceId>,
-    poll_ticks: u32,
+    meta_source: Option<glib::SourceId>,
+}
+
+impl PaneState {
+    /// Quita los temporizadores y la espera del PTY. Va siempre antes de cerrarlo.
+    fn stop_sources(&mut self) {
+        let sources = [
+            self.poll_source.take(),
+            self.meta_source.take(),
+            self.blink_source.take(),
+        ];
+        for id in sources.into_iter().flatten() {
+            id.remove();
+        }
+    }
 }
 
 pub struct TerminalPane {
@@ -137,7 +163,7 @@ impl TerminalPane {
             cmd_held: false,
             poll_source: None,
             blink_source: None,
-            poll_ticks: 0,
+            meta_source: None,
         }));
 
         let close_icon = Image::from_icon_name("window-close-symbolic");
@@ -390,12 +416,7 @@ impl TerminalPane {
     pub fn shutdown(&self) {
         self.closed.set(true);
         let mut st = self.state.borrow_mut();
-        if let Some(id) = st.poll_source.take() {
-            id.remove();
-        }
-        if let Some(id) = st.blink_source.take() {
-            id.remove();
-        }
+        st.stop_sources();
         st.pty = None;
     }
 
@@ -471,126 +492,178 @@ impl TerminalPane {
         }
     }
 
-    fn start_timers(self: &Rc<Self>) {
+    /// Espera a que el PTY tenga datos (o se cierre) sin despertar mientras tanto.
+    fn watch_pty(self: &Rc<Self>) {
+        let Some(fd) = self.state.borrow().pty.as_ref().map(|p| p.raw_fd()) else {
+            // No se pudo abrir: la siguiente lectura cierra el panel.
+            self.poll_pty_again();
+            return;
+        };
         let pane_weak = Rc::downgrade(self);
-        let poll_id = glib::timeout_add_local(std::time::Duration::from_millis(12), move || {
+        let ready = glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR;
+        let id = glib::unix_fd_add_local(fd, ready, move |_, _| {
+            if let Some(pane) = pane_weak.upgrade() {
+                pane.state.borrow_mut().poll_source = None;
+                if pane.pump_pty(false) != PtyPump::Exited {
+                    pane.poll_pty_again();
+                }
+            }
+            glib::ControlFlow::Break
+        });
+        self.state.borrow_mut().poll_source = Some(id);
+    }
+
+    /// Mientras lleguen datos se lee cada [`PTY_BURST_INTERVAL`], no con cada escritura: así un
+    /// programa que escribe sin parar no acapara la ventana. Al agotarse, se vuelve a esperar.
+    fn poll_pty_again(self: &Rc<Self>) {
+        let pane_weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(PTY_BURST_INTERVAL, move || {
             let Some(pane) = pane_weak.upgrade() else {
+                return;
+            };
+            pane.state.borrow_mut().poll_source = None;
+            match pane.pump_pty(false) {
+                PtyPump::Data => pane.poll_pty_again(),
+                PtyPump::Idle => pane.watch_pty(),
+                PtyPump::Exited => {}
+            }
+        });
+        self.state.borrow_mut().poll_source = Some(id);
+    }
+
+    /// Lee lo que haya en el PTY (con tope) y actualiza la pantalla y los metadatos.
+    fn pump_pty(self: &Rc<Self>, refresh_meta: bool) -> PtyPump {
+        if self.closed.get() {
+            return PtyPump::Exited;
+        }
+        let mut got_data = false;
+        let mut exited = false;
+        let mut buf = [0u8; 16_384];
+        let completed_cmds: Vec<CommandCompletion>;
+        let mut meta_changed: Option<PaneMetadata> = None;
+
+        {
+            let mut st = self.state.borrow_mut();
+            for _ in 0..8 {
+                let status = match st.pty.as_ref() {
+                    Some(p) => p.read_chunk(&mut buf),
+                    None => PtyReadStatus::Closed,
+                };
+                match status {
+                    PtyReadStatus::Data(n) => {
+                        st.emu.advance(&buf[..n]);
+                        got_data = true;
+                    }
+                    PtyReadStatus::Empty => break,
+                    PtyReadStatus::Closed => {
+                        exited = true;
+                        break;
+                    }
+                }
+            }
+
+            // Actualizar ECHO, proceso en primer plano y CWD al llegar datos y periódicamente.
+            if got_data || refresh_meta {
+                let mut changed = false;
+                if let Some(osc_cwd) = st.emu.osc_cwd().cloned() {
+                    if osc_cwd != st.cwd {
+                        st.cwd = osc_cwd;
+                        changed = true;
+                    }
+                } else if let Some(pty_cwd) = st.pty.as_ref().and_then(|p| p.current_working_dir()) {
+                    if pty_cwd != st.cwd {
+                        st.cwd = pty_cwd;
+                        changed = true;
+                    }
+                }
+                let fg = st.pty.as_ref().and_then(|p| p.foreground_process_name());
+                if fg != st.fg_process {
+                    st.fg_process = fg;
+                    changed = true;
+                }
+                let osc_t = st.emu.osc_title();
+                if osc_t != st.osc_title {
+                    st.osc_title = osc_t;
+                    changed = true;
+                }
+                let echo = st.pty.as_ref().is_none_or(|p| p.is_echo_enabled());
+                if echo != st.echo_enabled {
+                    st.echo_enabled = echo;
+                }
+                let active_job = st.pty.as_ref().is_some_and(|p| p.has_active_foreground_job());
+                if active_job != st.has_active_job {
+                    st.has_active_job = active_job;
+                    changed = true;
+                }
+                if changed {
+                    meta_changed = Some(PaneMetadata {
+                        cwd: st.cwd.clone(),
+                        fg_process: st.fg_process.clone(),
+                        osc_title: st.osc_title.clone(),
+                    });
+                }
+            }
+
+            completed_cmds = st.emu.take_completed_commands();
+            if !completed_cmds.is_empty() {
+                let cwd = st.cwd.clone();
+                let echo = st.echo_enabled;
+                let mut hist = self.history.borrow_mut();
+                for done in &completed_cmds {
+                    hist.record(&done.command, &cwd, echo);
+                }
+            }
+
+            if got_data {
+                let cfg = self.config.borrow();
+                let hist = self.history.borrow();
+                Self::refresh_suggestions(&mut st, &cfg, &hist);
+                if !st.search_query.is_empty() {
+                    let q = st.search_query.clone();
+                    st.search_hits = st.emu.search_scrollback(&q);
+                }
+            }
+        }
+
+        if let Some(meta) = meta_changed {
+            if let Some(cb) = self.on_meta_changed.borrow().clone() {
+                cb(meta);
+            }
+        }
+        for done in completed_cmds {
+            if let Some(cb) = self.on_command_finished.borrow().clone() {
+                cb(done);
+            }
+        }
+        if got_data {
+            self.canvas.queue_draw();
+        }
+        if exited {
+            self.shutdown();
+            if let Some(cb) = self.on_exited.borrow().clone() {
+                cb();
+            }
+            return PtyPump::Exited;
+        }
+        if got_data {
+            PtyPump::Data
+        } else {
+            PtyPump::Idle
+        }
+    }
+
+    fn start_timers(self: &Rc<Self>) {
+        self.watch_pty();
+
+        let pane_meta = Rc::downgrade(self);
+        let meta_id = glib::timeout_add_local(META_REFRESH_INTERVAL, move || {
+            let Some(pane) = pane_meta.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            if pane.closed.get() {
-                return glib::ControlFlow::Break;
+            match pane.pump_pty(true) {
+                PtyPump::Exited => glib::ControlFlow::Break,
+                PtyPump::Data | PtyPump::Idle => glib::ControlFlow::Continue,
             }
-            let mut got_data = false;
-            let mut exited = false;
-            let mut buf = [0u8; 16_384];
-            let completed_cmds: Vec<CommandCompletion>;
-            let mut meta_changed: Option<PaneMetadata> = None;
-
-            {
-                let mut st = pane.state.borrow_mut();
-                st.poll_ticks = st.poll_ticks.wrapping_add(1);
-                for _ in 0..8 {
-                    let status = match st.pty.as_ref() {
-                        Some(p) => p.read_chunk(&mut buf),
-                        None => PtyReadStatus::Closed,
-                    };
-                    match status {
-                        PtyReadStatus::Data(n) => {
-                            st.emu.advance(&buf[..n]);
-                            got_data = true;
-                        }
-                        PtyReadStatus::Empty => break,
-                        PtyReadStatus::Closed => {
-                            exited = true;
-                            break;
-                        }
-                    }
-                }
-
-                // Actualizar estado de ECHO, proceso en primer plano y CWD cada ~240 ms o cuando llegaron datos
-                if got_data || st.poll_ticks % 20 == 0 {
-                    let mut changed = false;
-                    if let Some(osc_cwd) = st.emu.osc_cwd().cloned() {
-                        if osc_cwd != st.cwd {
-                            st.cwd = osc_cwd;
-                            changed = true;
-                        }
-                    } else if let Some(pty_cwd) = st.pty.as_ref().and_then(|p| p.current_working_dir()) {
-                        if pty_cwd != st.cwd {
-                            st.cwd = pty_cwd;
-                            changed = true;
-                        }
-                    }
-                    let fg = st.pty.as_ref().and_then(|p| p.foreground_process_name());
-                    if fg != st.fg_process {
-                        st.fg_process = fg;
-                        changed = true;
-                    }
-                    let osc_t = st.emu.osc_title();
-                    if osc_t != st.osc_title {
-                        st.osc_title = osc_t;
-                        changed = true;
-                    }
-                    let echo = st.pty.as_ref().is_none_or(|p| p.is_echo_enabled());
-                    if echo != st.echo_enabled {
-                        st.echo_enabled = echo;
-                    }
-                    let active_job = st.pty.as_ref().is_some_and(|p| p.has_active_foreground_job());
-                    if active_job != st.has_active_job {
-                        st.has_active_job = active_job;
-                        changed = true;
-                    }
-                    if changed {
-                        meta_changed = Some(PaneMetadata {
-                            cwd: st.cwd.clone(),
-                            fg_process: st.fg_process.clone(),
-                            osc_title: st.osc_title.clone(),
-                        });
-                    }
-                }
-
-                completed_cmds = st.emu.take_completed_commands();
-                if !completed_cmds.is_empty() {
-                    let cwd = st.cwd.clone();
-                    let echo = st.echo_enabled;
-                    let mut hist = pane.history.borrow_mut();
-                    for done in &completed_cmds {
-                        hist.record(&done.command, &cwd, echo);
-                    }
-                }
-
-                if got_data {
-                    let cfg = pane.config.borrow();
-                    let hist = pane.history.borrow();
-                    Self::refresh_suggestions(&mut st, &cfg, &hist);
-                    if !st.search_query.is_empty() {
-                        let q = st.search_query.clone();
-                        st.search_hits = st.emu.search_scrollback(&q);
-                    }
-                }
-            }
-
-            if let Some(meta) = meta_changed {
-                if let Some(cb) = pane.on_meta_changed.borrow().clone() {
-                    cb(meta);
-                }
-            }
-            for done in completed_cmds {
-                if let Some(cb) = pane.on_command_finished.borrow().clone() {
-                    cb(done);
-                }
-            }
-            if got_data {
-                pane.canvas.queue_draw();
-            }
-            if exited {
-                pane.shutdown();
-                if let Some(cb) = pane.on_exited.borrow().clone() {
-                    cb();
-                }
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
         });
 
         let pane_blink = Rc::downgrade(self);
@@ -617,7 +690,7 @@ impl TerminalPane {
         });
 
         let mut st = self.state.borrow_mut();
-        st.poll_source = Some(poll_id);
+        st.meta_source = Some(meta_id);
         st.blink_source = Some(blink_id);
     }
 

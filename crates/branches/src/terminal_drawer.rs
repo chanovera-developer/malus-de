@@ -23,6 +23,18 @@ const PAD_X: f64 = 14.0;
 const PAD_Y: f64 = 10.0;
 const SILENT_SYNC_SENTINEL: &[u8] = b"\x1b]1337;MalusSyncDone\x07";
 const SILENT_SYNC_TIMEOUT_MS: u64 = 450;
+/// Ritmo de lectura del PTY mientras siguen llegando datos.
+const PTY_BURST_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+/// Cada cuánto se revisan la carpeta y el proceso activo aunque no lleguen datos.
+const META_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Resultado de una lectura del PTY.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PtyPump {
+    Data,
+    Idle,
+    Exited,
+}
 
 #[link(name = "pangocairo-1.0")]
 extern "C" {
@@ -56,7 +68,21 @@ struct TerminalRuntime {
     focused: bool,
     poll_source: Option<glib::SourceId>,
     blink_source: Option<glib::SourceId>,
-    poll_ticks: u32,
+    meta_source: Option<glib::SourceId>,
+}
+
+impl TerminalRuntime {
+    /// Quita los temporizadores y la espera del PTY. Va siempre antes de cerrarlo.
+    fn stop_sources(&mut self) {
+        let sources = [
+            self.poll_source.take(),
+            self.meta_source.take(),
+            self.blink_source.take(),
+        ];
+        for id in sources.into_iter().flatten() {
+            id.remove();
+        }
+    }
 }
 
 pub struct TerminalDrawer {
@@ -249,7 +275,7 @@ impl TerminalDrawer {
             focused: false,
             poll_source: None,
             blink_source: None,
-            poll_ticks: 0,
+            meta_source: None,
         }));
 
         let drawer_height = Rc::new(Cell::new(initial_height));
@@ -330,12 +356,7 @@ impl TerminalDrawer {
     /// Termina limpiamente el PTY al cerrar la ventana (sin dejar procesos zombis).
     pub fn shutdown(&self) {
         let mut rt = self.runtime.borrow_mut();
-        if let Some(src) = rt.poll_source.take() {
-            src.remove();
-        }
-        if let Some(src) = rt.blink_source.take() {
-            src.remove();
-        }
+        rt.stop_sources();
         rt.pty = None;
     }
 
@@ -427,18 +448,12 @@ impl TerminalDrawer {
             Ok(pty) => {
                 {
                     let mut rt = self.runtime.borrow_mut();
-                    if let Some(src) = rt.poll_source.take() {
-                        src.remove();
-                    }
-                    if let Some(src) = rt.blink_source.take() {
-                        src.remove();
-                    }
+                    rt.stop_sources();
                     rt.grid = TerminalGrid::new(rows, cols);
                     rt.last_known_cwd = safe_dir.clone();
                     rt.selection = None;
                     rt.selecting = false;
                     rt.pty = Some(pty);
-                    rt.poll_ticks = 0;
                 }
                 self.update_cwd_header(&safe_dir);
                 self.jump_to_shell_btn.set_visible(false);
@@ -454,100 +469,144 @@ impl TerminalDrawer {
         }
     }
 
-    fn start_timers(self: &Rc<Self>) {
-        let weak_poll = Rc::downgrade(self);
-        let poll_id = glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-            let Some(drawer) = weak_poll.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let mut buf = Vec::new();
-            let mut closed = false;
-            let mut need_redraw = false;
-            let mut update_meta = false;
-
-            {
-                let mut rt = drawer.runtime.borrow_mut();
-                rt.poll_ticks = rt.poll_ticks.wrapping_add(1);
-                if rt.poll_ticks % 25 == 0 {
-                    update_meta = true;
+    /// Espera a que el PTY tenga datos (o se cierre) sin despertar mientras tanto.
+    fn watch_pty(self: &Rc<Self>) {
+        let Some(fd) = self.runtime.borrow().pty.as_ref().map(|p| p.raw_fd()) else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        let ready = glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR;
+        let id = glib::unix_fd_add_local(fd, ready, move |_, _| {
+            if let Some(drawer) = weak.upgrade() {
+                drawer.runtime.borrow_mut().poll_source = None;
+                if drawer.pump_pty() != PtyPump::Exited {
+                    drawer.poll_pty_again();
                 }
-                let status = if let Some(ref mut pty) = rt.pty {
-                    pty.read_available(&mut buf)
-                } else {
-                    PtyReadStatus::Closed
-                };
-                match status {
-                    PtyReadStatus::Data => {
-                        if let Some(started) = rt.silent_sync_started {
-                            rt.silent_sync_buf.extend_from_slice(&buf);
-                            if let Some(pos) =
-                                find_subsequence(&rt.silent_sync_buf, SILENT_SYNC_SENTINEL)
-                            {
-                                let after_idx = pos + SILENT_SYNC_SENTINEL.len();
-                                let mut tail = &rt.silent_sync_buf[after_idx..];
-                                if let Some(rest) = tail.strip_prefix(b"\r\n") {
-                                    tail = rest;
-                                } else if let Some(rest) = tail.strip_prefix(b"\n") {
-                                    tail = rest;
-                                }
-                                let tail_owned = tail.to_vec();
-                                rt.silent_sync_started = None;
-                                rt.silent_sync_buf.clear();
-                                rt.grid.clear_current_line_and_carriage_return();
-                                rt.grid.feed(&tail_owned);
-                                need_redraw = true;
-                            } else if started.elapsed()
-                                >= std::time::Duration::from_millis(SILENT_SYNC_TIMEOUT_MS)
-                            {
-                                rt.silent_sync_started = None;
-                                rt.silent_sync_buf.clear();
-                                need_redraw = true;
+            }
+            glib::ControlFlow::Break
+        });
+        self.runtime.borrow_mut().poll_source = Some(id);
+    }
+
+    /// Mientras lleguen datos se lee cada [`PTY_BURST_INTERVAL`], no con cada escritura: así un
+    /// programa que escribe sin parar no acapara la ventana. Al agotarse, se vuelve a esperar.
+    fn poll_pty_again(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(PTY_BURST_INTERVAL, move || {
+            let Some(drawer) = weak.upgrade() else {
+                return;
+            };
+            drawer.runtime.borrow_mut().poll_source = None;
+            match drawer.pump_pty() {
+                PtyPump::Data => drawer.poll_pty_again(),
+                PtyPump::Idle => drawer.watch_pty(),
+                PtyPump::Exited => {}
+            }
+        });
+        self.runtime.borrow_mut().poll_source = Some(id);
+    }
+
+    /// Lee lo que haya en el PTY (con tope) y lo lleva a la cuadrícula.
+    fn pump_pty(&self) -> PtyPump {
+        let mut buf = Vec::new();
+        let mut got_data = false;
+        let mut closed = false;
+        let mut need_redraw = false;
+
+        {
+            let mut rt = self.runtime.borrow_mut();
+            let status = if let Some(ref mut pty) = rt.pty {
+                pty.read_available(&mut buf)
+            } else {
+                PtyReadStatus::Closed
+            };
+            match status {
+                PtyReadStatus::Data => {
+                    got_data = true;
+                    if let Some(started) = rt.silent_sync_started {
+                        rt.silent_sync_buf.extend_from_slice(&buf);
+                        if let Some(pos) =
+                            find_subsequence(&rt.silent_sync_buf, SILENT_SYNC_SENTINEL)
+                        {
+                            let after_idx = pos + SILENT_SYNC_SENTINEL.len();
+                            let mut tail = &rt.silent_sync_buf[after_idx..];
+                            if let Some(rest) = tail.strip_prefix(b"\r\n") {
+                                tail = rest;
+                            } else if let Some(rest) = tail.strip_prefix(b"\n") {
+                                tail = rest;
                             }
-                        } else {
-                            rt.grid.feed(&buf);
+                            let tail_owned = tail.to_vec();
+                            rt.silent_sync_started = None;
+                            rt.silent_sync_buf.clear();
+                            rt.grid.clear_current_line_and_carriage_return();
+                            rt.grid.feed(&tail_owned);
+                            need_redraw = true;
+                        } else if started.elapsed()
+                            >= std::time::Duration::from_millis(SILENT_SYNC_TIMEOUT_MS)
+                        {
+                            rt.silent_sync_started = None;
+                            rt.silent_sync_buf.clear();
                             need_redraw = true;
                         }
-                        let replies = rt.grid.take_replies();
-                        if !replies.is_empty() {
-                            if let Some(ref pty) = rt.pty {
-                                for rep in replies {
-                                    pty.write_bytes(&rep);
-                                }
+                    } else {
+                        rt.grid.feed(&buf);
+                        need_redraw = true;
+                    }
+                    let replies = rt.grid.take_replies();
+                    if !replies.is_empty() {
+                        if let Some(ref pty) = rt.pty {
+                            for rep in replies {
+                                pty.write_bytes(&rep);
                             }
                         }
-                    }
-                    PtyReadStatus::Empty => {
-                        if let Some(started) = rt.silent_sync_started {
-                            if started.elapsed()
-                                >= std::time::Duration::from_millis(SILENT_SYNC_TIMEOUT_MS)
-                            {
-                                rt.silent_sync_started = None;
-                                rt.silent_sync_buf.clear();
-                            }
-                        }
-                    }
-                    PtyReadStatus::Closed => {
-                        rt.pty = None;
-                        rt.poll_source = None;
-                        if let Some(bs) = rt.blink_source.take() {
-                            bs.remove();
-                        }
-                        closed = true;
                     }
                 }
+                PtyReadStatus::Empty => {
+                    if let Some(started) = rt.silent_sync_started {
+                        if started.elapsed()
+                            >= std::time::Duration::from_millis(SILENT_SYNC_TIMEOUT_MS)
+                        {
+                            rt.silent_sync_started = None;
+                            rt.silent_sync_buf.clear();
+                        }
+                    }
+                }
+                PtyReadStatus::Closed => {
+                    rt.stop_sources();
+                    rt.pty = None;
+                    closed = true;
+                }
             }
+        }
 
-            if closed {
-                drawer.hide();
+        if closed {
+            self.hide();
+            return PtyPump::Exited;
+        }
+        if need_redraw {
+            self.canvas.queue_draw();
+        }
+        if got_data {
+            PtyPump::Data
+        } else {
+            PtyPump::Idle
+        }
+    }
+
+    fn start_timers(self: &Rc<Self>) {
+        self.watch_pty();
+
+        let weak_meta = Rc::downgrade(self);
+        let meta_id = glib::timeout_add_local(META_REFRESH_INTERVAL, move || {
+            let Some(drawer) = weak_meta.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            // También detecta que el shell terminó dejando el PTY abierto en otro proceso.
+            if drawer.pump_pty() == PtyPump::Exited {
                 return glib::ControlFlow::Break;
             }
-            if need_redraw {
-                drawer.canvas.queue_draw();
-            }
-            if update_meta {
-                drawer.try_flush_pending_sync_cwd();
-                drawer.refresh_header_metadata();
-            }
+            drawer.try_flush_pending_sync_cwd();
+            drawer.refresh_header_metadata();
             glib::ControlFlow::Continue
         });
 
@@ -581,7 +640,7 @@ impl TerminalDrawer {
         });
 
         let mut rt = self.runtime.borrow_mut();
-        rt.poll_source = Some(poll_id);
+        rt.meta_source = Some(meta_id);
         rt.blink_source = Some(blink_id);
     }
 

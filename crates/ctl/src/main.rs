@@ -86,6 +86,9 @@ enum Commands {
         action: KeyboardAction,
     },
 
+    /// Muestra en JSON la fluidez del compositor desde la consulta anterior y la pone a cero
+    FrameStats,
+
     /// Cierra y descarta el selector visual de aplicaciones (Alt-Tab / App Switcher)
     DismissAppSwitcher,
 
@@ -1333,6 +1336,11 @@ fn main() -> Result<()> {
                 );
             }
         },
+        Commands::FrameStats => {
+            let stats = malus_de_common::ipc::IpcClient::take_frame_stats()?
+                .ok_or_else(|| anyhow::anyhow!("{}", t("ctl.frame_stats_unavailable")))?;
+            println!("{}", serde_json::to_string(&stats)?);
+        }
         Commands::DismissAppSwitcher => {
             println!("{}", t("ctl.dismiss_app_switcher"));
             let _ = malus_de_common::ipc::send_ipc_message(

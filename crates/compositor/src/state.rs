@@ -838,6 +838,7 @@ pub struct MalusState {
     pub workspaces: crate::workspaces::WorkspaceManager,
     pub workspace_revision: u64,
     pub wallpaper_revision: u64,
+    pub frame_stats: crate::frame_stats::FrameRecorder,
     pub swipe_gesture: SwipeGestureState,
     pub pinch_gesture: PinchGestureState,
     pub shake_cursor: ShakeCursorState,
@@ -2684,6 +2685,7 @@ impl MalusState {
             workspaces: crate::workspaces::WorkspaceManager::default(),
             workspace_revision: 0,
             wallpaper_revision: 0,
+            frame_stats: crate::frame_stats::FrameRecorder::default(),
             swipe_gesture: SwipeGestureState::default(),
             pinch_gesture: PinchGestureState::default(),
             shake_cursor: ShakeCursorState::default(),
@@ -3912,6 +3914,11 @@ impl MalusState {
                     self.ipc_broadcaster
                         .broadcast(&IpcMessage::FocusedWindowGeometry { request_id, geometry });
                 }
+                IpcMessage::QueryFrameStats { request_id } => {
+                    let stats = self.frame_stats.take();
+                    self.ipc_broadcaster
+                        .broadcast(&IpcMessage::FrameStatsReport { request_id, stats });
+                }
                 IpcMessage::PrepareThemeTransition { request_id } => {
                     let origin = self
                         .seat
@@ -4448,7 +4455,11 @@ impl MalusState {
         input_cfg.keyboard_layout = layout.to_string();
         input_cfg.keyboard_variant = variant.to_string();
         let _ = input_cfg.save();
+        self.set_keyboard_layout(&input_cfg);
+    }
 
+    /// Aplica a la sesión la distribución de `input_cfg` y avisa al shell, sin tocar el disco.
+    pub fn set_keyboard_layout(&mut self, input_cfg: &malus_de_common::config::InputConfig) {
         if let Some(kb) = self.seat.get_keyboard() {
             let xkb_config = smithay::input::keyboard::XkbConfig {
                 rules: "",
@@ -4467,15 +4478,19 @@ impl MalusState {
                     );
                 }
                 Err(e) => {
-                    tracing::error!("❌ Error aplicando distribución XKB '{}': {:?}", layout, e);
+                    tracing::error!(
+                        "❌ Error aplicando distribución XKB '{}': {:?}",
+                        input_cfg.keyboard_layout,
+                        e
+                    );
                 }
             }
         }
 
         self.ipc_broadcaster
             .broadcast(&IpcMessage::KeyboardLayoutChanged {
-                layout: input_cfg.keyboard_layout,
-                variant: input_cfg.keyboard_variant,
+                layout: input_cfg.keyboard_layout.clone(),
+                variant: input_cfg.keyboard_variant.clone(),
             });
     }
 
@@ -11929,7 +11944,7 @@ impl XdgShellHandler for MalusState {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
-        tracing::info!("✨ [XdgShell] Nueva PopupSurface recibida; registrando en PopupManager");
+        tracing::trace!("✨ [XdgShell] Nueva PopupSurface recibida; registrando en PopupManager");
         surface.with_pending_state(|state| {
             state.geometry = positioner.get_geometry();
             state.positioner = positioner;
@@ -12030,7 +12045,7 @@ impl XdgShellHandler for MalusState {
     }
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
-        tracing::info!("🗑️ [XdgShell] Popup surface destruida");
+        tracing::trace!("🗑️ [XdgShell] Popup surface destruida");
         let surf = surface.wl_surface();
         self.active_popups.retain(|p| p.wl_surface() != surf);
         let was_dock_popup = find_popup_root_surface(&PopupKind::Xdg(surface.clone()))
@@ -12762,7 +12777,7 @@ impl WlrLayerShellHandler for MalusState {
         parent: LayerSurface,
         popup: smithay::wayland::shell::xdg::PopupSurface,
     ) {
-        tracing::info!(
+        tracing::trace!(
             "✨ [LayerShell] Nuevo Popup para Layer Surface recibido; registrando en PopupManager"
         );
         // Superficie recreada de una burbuja de carpeta que sigue abierta: restaurar su estado.

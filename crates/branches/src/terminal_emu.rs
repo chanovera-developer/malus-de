@@ -1305,6 +1305,11 @@ impl PtySession {
         })
     }
 
+    /// Descriptor del PTY, para esperar datos sin sondear. Vale mientras viva la sesión.
+    pub fn raw_fd(&self) -> RawFd {
+        self.master_fd
+    }
+
     pub fn resize(&self, rows: u16, cols: u16) {
         if self.exited || self.master_fd < 0 {
             return;

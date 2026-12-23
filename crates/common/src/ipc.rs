@@ -30,6 +30,21 @@ pub struct MinimizedWindowInfo {
     pub dock_output: Option<String>,
 }
 
+/// Fluidez del compositor desde la consulta anterior. Solo la mide el backend DRM.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+pub struct FrameStats {
+    pub interval_ms: u64,
+    pub frames: u64,
+    /// Fotogramas que llegaron a la pantalla más de 1,5 refrescos después de entregarlos.
+    pub late_frames: u64,
+    /// CPU del bucle por fotograma: mediana, percentil 95 y máximo.
+    pub cpu_p50_ms: f32,
+    pub cpu_p95_ms: f32,
+    pub cpu_max_ms: f32,
+    /// Lo máximo que el bucle estuvo ocupado sin atender entrada.
+    pub longest_block_ms: f32,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct GlassRegion {
     pub x: i32,
@@ -340,6 +355,13 @@ pub enum IpcMessage {
     FocusedWindowGeometry {
         request_id: String,
         geometry: Option<WindowGeometry>,
+    },
+    /// Pide los contadores de fluidez del compositor y los pone a cero (ADR 0027).
+    QueryFrameStats { request_id: String },
+    /// Respuesta a `QueryFrameStats`.
+    FrameStatsReport {
+        request_id: String,
+        stats: FrameStats,
     },
     /// Confirmación enviada cuando el fotograma anterior quedó guardado.
     ThemeTransitionPrepared { request_id: String },
@@ -993,8 +1015,13 @@ impl IpcClient {
         send_ipc_message(&msg)
     }
 
-    /// Geometría de la ventana de aplicación enfocada, según el compositor (espera 250 ms).
-    pub fn query_focused_window() -> std::io::Result<Option<WindowGeometry>> {
+    /// Envía la petición que construye `request` con un identificador nuevo y espera hasta
+    /// `timeout` la respuesta que reconozca `reply`. `None` si no llega.
+    fn query<T>(
+        timeout: std::time::Duration,
+        request: impl FnOnce(String) -> IpcMessage,
+        reply: impl Fn(IpcMessage, &str) -> Option<T>,
+    ) -> std::io::Result<Option<T>> {
         let request_id = format!(
             "{}-{}",
             std::process::id(),
@@ -1004,11 +1031,8 @@ impl IpcClient {
                 .as_nanos()
         );
         let mut stream = connect_ipc_socket()?;
-        stream.set_read_timeout(Some(std::time::Duration::from_millis(250)))?;
-        let request = IpcMessage::QueryFocusedWindow {
-            request_id: request_id.clone(),
-        };
-        writeln!(stream, "{}", serde_json::to_string(&request)?)?;
+        stream.set_read_timeout(Some(timeout))?;
+        writeln!(stream, "{}", serde_json::to_string(&request(request_id.clone()))?)?;
 
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
@@ -1017,14 +1041,11 @@ impl IpcClient {
             match reader.read_line(&mut line) {
                 Ok(0) => return Ok(None),
                 Ok(_) => {
-                    if let Ok(IpcMessage::FocusedWindowGeometry {
-                        request_id: id,
-                        geometry,
-                    }) = serde_json::from_str(&line)
-                    {
-                        if id == request_id {
-                            return Ok(geometry);
-                        }
+                    let answer = serde_json::from_str(&line)
+                        .ok()
+                        .and_then(|msg| reply(msg, &request_id));
+                    if answer.is_some() {
+                        return Ok(answer);
                     }
                 }
                 Err(error)
@@ -1038,6 +1059,37 @@ impl IpcClient {
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    /// Geometría de la ventana de aplicación enfocada, según el compositor (espera 250 ms).
+    pub fn query_focused_window() -> std::io::Result<Option<WindowGeometry>> {
+        let answer = Self::query(
+            std::time::Duration::from_millis(250),
+            |request_id| IpcMessage::QueryFocusedWindow { request_id },
+            |msg, id| match msg {
+                IpcMessage::FocusedWindowGeometry {
+                    request_id,
+                    geometry,
+                } if request_id == id => Some(geometry),
+                _ => None,
+            },
+        )?;
+        Ok(answer.flatten())
+    }
+
+    /// Contadores de fluidez del compositor desde la consulta anterior, que quedan a cero.
+    /// `None` si el compositor es anterior a esta consulta.
+    pub fn take_frame_stats() -> std::io::Result<Option<FrameStats>> {
+        Self::query(
+            std::time::Duration::from_secs(1),
+            |request_id| IpcMessage::QueryFrameStats { request_id },
+            |msg, id| match msg {
+                IpcMessage::FrameStatsReport { request_id, stats } if request_id == id => {
+                    Some(stats)
+                }
+                _ => None,
+            },
+        )
     }
 
     pub fn prepare_theme_transition() -> std::io::Result<bool> {
