@@ -4,6 +4,27 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Shell unificado: la hoja del escritorio ya no pisa a la barra, el Dock ni el Centro de Control
+
+Al pasar el escritorio a `malus-de-shell` ([ADR 0026](decisiones/0026-arquitectura-ligera-shell-unificado.md)), su hoja CSS empezó a aplicarse a todo el proceso, y con la prioridad más alta (`USER + 100`). Traía reglas genéricas y redefinía `window_bg_color` y `window_fg_color`.
+
+### Qué se veía mal
+- **Menús de la barra, en claro:** texto oscuro sobre el azul de la opción resaltada, atajos ennegrecidos y un fondo casi opaco sobre el cristal.
+- **Dock, en claro:** flechas de los submenús y nombres de la pila de carpetas en blanco.
+- **Centro de Control, en claro y oscuro:** deslizadores de pantalla y sonido azules y con tirador.
+
+### Cambios Clave
+- **[`default-gradient.css`](../crates/wallpaper/src/styles/default-gradient.css):** sin `@define-color`, y con las reglas de texto, campos y deslizadores acotadas a `popover.desktop-popover-menu`.
+- **[`wallpaper/src/lib.rs`](../crates/wallpaper/src/lib.rs):** la hoja que se genera con la opacidad del cristal tenía la misma fuga (`popover.light-popover > contents`).
+- **Prueba `desktop_css_only_matches_desktop_widgets`:** falla si una regla de cualquiera de las dos hojas no empieza por una clase del escritorio o si se redefine un color.
+
+### Verificación
+- Capturas fuera de pantalla de la versión anterior a la unificación (`503341bb`) y de la actual, en claro y oscuro: barra, Centro de Control, Dock, escritorio, notificaciones y cambio de tema en caliente vuelven a coincidir. También se compararon 29 paneles de Ajustes, Branches, Terminal, Contraseñas, Portapapeles y la pantalla de bloqueo, que no tenían regresiones.
+- `malus-de-wallpaper`: 27/27, cada prueba en su propio proceso. Ejecutadas juntas se cierran con violación de segmento; ya ocurría antes de este cambio.
+- Pendiente: el diálogo de administrador, la barra de captura y el visor remoto no se compararon con imágenes, y el cristal del compositor hay que verlo en la sesión real.
+
+---
+
 ## [2026-12-23] — Teléfono Android: duplicación de pantalla, cámara webcam y continuidad KDE Connect (Fases 1–5)
 
 Se implementa la integración de **Teléfono Android** ([ADR 0019](decisiones/0019-telefono-android-duplicacion-y-continuidad.md), Fases 1–5) con duplicación de pantalla vía ADB/`scrcpy`, cámara del teléfono como webcam virtual (`v4l2loopback` con respaldo PipeWire/GStreamer) y protocolo KDE Connect nativo en Rust dentro de `malus-de-link`.

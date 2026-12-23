@@ -405,19 +405,18 @@ fn refresh_cached_desktop_dock_config() {
     CACHED_CLICK_WALLPAPER_SHOWS_DESKTOP.with(|cell| cell.set(mode));
 }
 
-fn apply_wallpaper_liquid_glass_opacity(opacity: f64) {
+fn wallpaper_glass_css(opacity: f64) -> String {
     let scale = malus_de_common::config::liquid_glass_scale_for(opacity);
     let dark_a = malus_de_common::config::scaled_liquid_glass_alpha(0.78, scale, 0.14, 0.96);
     let light_a = malus_de_common::config::scaled_liquid_glass_alpha(0.76, scale, 0.14, 0.96);
-    let css = format!(
+    format!(
         "popover.desktop-popover-menu > contents, \
          popover.desktop-popover-menu > contents.background {{ \
              background-color: rgba(30, 30, 36, {dark_a:.3}); \
          }} \
          popover.desktop-popover-menu.light-popover > contents, \
          popover.desktop-popover-menu.light-popover > contents.background, \
-         popover.light-popover.desktop-popover-menu > contents, \
-         popover.light-popover > contents {{ \
+         popover.light-popover.desktop-popover-menu > contents {{ \
              background-color: rgba(244, 246, 250, {light_a:.3}); \
          }} \
          popover.desktop-popover-menu.compositor-glass > contents, \
@@ -426,7 +425,11 @@ fn apply_wallpaper_liquid_glass_opacity(opacity: f64) {
          popover.desktop-popover-menu.light-popover.compositor-glass > contents.background {{ \
              background-color: transparent; \
          }}"
-    );
+    )
+}
+
+fn apply_wallpaper_liquid_glass_opacity(opacity: f64) {
+    let css = wallpaper_glass_css(opacity);
     WALLPAPER_GLASS_PROVIDER.with(|cell| {
         if let Some(provider) = cell.borrow().as_ref() {
             provider.load_from_string(&css);
@@ -9531,6 +9534,43 @@ mod tests {
         let pos1 = calculate_grid_position(1, 5, &metrics, false, (1920, 1080), DESKTOP_TOP_MARGIN);
         assert_eq!(pos0.0, pos1.0); // Misma columna
         assert!(pos1.1 > pos0.1); // Siguiente fila hacia abajo
+    }
+
+    /// Esta hoja se aplica a todo `malus-de-shell` por encima de las demás: una regla genérica
+    /// cambiaría los menús de la barra, el Dock o el Centro de Control.
+    #[test]
+    fn desktop_css_only_matches_desktop_widgets() {
+        let mut css = super::DEFAULT_GRADIENT_CSS.to_string();
+        css.push_str(&super::wallpaper_glass_css(0.5));
+        while let Some(start) = css.find("/*") {
+            let end = css[start..].find("*/").unwrap() + start + 2;
+            css.replace_range(start..end, "");
+        }
+        assert!(!css.contains("@define-color"), "un color redefinido vale para todo el shell");
+        // Los fotogramas de `@keyframes` no son selectores.
+        while let Some(start) = css.find("@keyframes") {
+            let mut depth = 0;
+            let end = css[start..]
+                .char_indices()
+                .find_map(|(i, c)| {
+                    depth += (c == '{') as i32 - (c == '}') as i32;
+                    (c == '}' && depth == 0).then_some(start + i + 1)
+                })
+                .unwrap();
+            css.replace_range(start..end, "");
+        }
+        for rule in css.split('}') {
+            let Some((selectors, _)) = rule.split_once('{') else { continue };
+            for selector in selectors.split(',') {
+                assert!(
+                    selector.contains(".desktop-")
+                        || selector.contains(".malus-desktop-")
+                        || selector.contains(".malus-wallpaper-"),
+                    "regla sin acotar al escritorio: {}",
+                    selector.trim()
+                );
+            }
+        }
     }
 
     #[test]
