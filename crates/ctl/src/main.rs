@@ -312,12 +312,47 @@ enum WorkspaceAction {
 
 #[derive(Subcommand, Debug)]
 enum LinkAction {
-    /// Muestra el estado de sincronización y batería del móvil
+    /// Muestra el estado de teléfonos Android (ADB, cámara virtual y KDE Connect)
     Status,
-    /// Hace sonar el teléfono móvil vinculado
-    Ring,
-    /// Comparte un archivo o texto con el dispositivo
-    Share { path: String },
+    /// Hace sonar el teléfono móvil emparejado (KDE Connect)
+    Ring {
+        /// ID del dispositivo opcional (vacío = primer teléfono emparejado conectado)
+        #[arg(long, default_value = "")]
+        device: String,
+    },
+    /// Comparte un archivo con el teléfono móvil vinculado
+    Share {
+        path: String,
+        #[arg(long, default_value = "")]
+        device: String,
+    },
+    /// Empareja un teléfono Android por código de 6 dígitos (Depuración inalámbrica)
+    PairCode {
+        /// Dirección IP:puerto mostrada por el teléfono
+        host_port: String,
+        /// Código de 6 dígitos
+        code: String,
+    },
+    /// Abre la ventana de duplicación scrcpy del teléfono Android
+    Mirror {
+        #[arg(long, default_value = "")]
+        serial: String,
+        #[arg(long, default_value_t = false)]
+        turn_off_screen: bool,
+    },
+    /// Activa o desactiva la cámara del teléfono como webcam (`on` o `off`)
+    Camera {
+        /// `on` o `off`
+        mode: String,
+        #[arg(long, default_value = "")]
+        serial: String,
+        #[arg(long, default_value = "back")]
+        facing: String,
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+        #[arg(long, default_value_t = false)]
+        mic: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -489,17 +524,7 @@ fn main() -> Result<()> {
         },
         Commands::Graft { action } => handle_graft_command(action)?,
         Commands::Spatial { action } => handle_spatial_command(action)?,
-        Commands::Link { action } => match action {
-            LinkAction::Status => {
-                println!("{}", t("ctl.link_status"));
-            }
-            LinkAction::Ring => {
-                println!("{}", t("ctl.link_ring"));
-            }
-            LinkAction::Share { path } => {
-                println!("{}", tf("ctl.link_share", &[("path", &path)]));
-            }
-        },
+        Commands::Link { action } => handle_link_phone_command(action)?,
         Commands::AirDrop { action } => {
             zbus::block_on(async {
                 let conn = match zbus::Connection::session().await {
@@ -1687,6 +1712,184 @@ fn handle_spatial_command(action: SpatialAction) -> Result<()> {
             )?;
             let ok: bool = reply.body().deserialize()?;
             println!("Ventana remota individual detenida: {ok}");
+        }
+    }
+    Ok(())
+}
+
+fn handle_link_phone_command(action: LinkAction) -> Result<()> {
+    let conn = zbus::blocking::Connection::session()?;
+    match action {
+        LinkAction::Status => {
+            let adb_json: String = conn
+                .call_method(
+                    Some("org.malus_de.Link"),
+                    "/org/malus_de/Link",
+                    Some("org.malus_de.Link"),
+                    "GetAndroidStatusJson",
+                    &(),
+                )?
+                .body()
+                .deserialize()?;
+            let cam_json: String = conn
+                .call_method(
+                    Some("org.malus_de.Link"),
+                    "/org/malus_de/Link",
+                    Some("org.malus_de.Link"),
+                    "GetPhoneCameraStatusJson",
+                    &(),
+                )?
+                .body()
+                .deserialize()?;
+            let kdc_json: String = conn
+                .call_method(
+                    Some("org.malus_de.Link"),
+                    "/org/malus_de/Link",
+                    Some("org.malus_de.Link"),
+                    "ListKdeConnectDevicesJson",
+                    &(),
+                )?
+                .body()
+                .deserialize()?;
+
+            if let Ok(adb) =
+                serde_json::from_str::<malus_de_common::phone::AndroidMirrorStatus>(&adb_json)
+            {
+                println!(
+                    "Android ADB: {} (adb={}, scrcpy={})",
+                    adb.devices.len(),
+                    adb.adb_available,
+                    adb.scrcpy_available
+                );
+                for d in adb.devices {
+                    println!("  - {} [{}] ({:?}, {})", d.model, d.serial, d.transport, d.state);
+                }
+            }
+            if let Ok(cam) =
+                serde_json::from_str::<malus_de_common::phone::PhoneCameraStatus>(&cam_json)
+            {
+                println!(
+                    "Cámara webcam: {} (backend={:?}, v4l2={:?})",
+                    if cam.active { "activa" } else { "inactiva" },
+                    cam.backend,
+                    cam.v4l2_state
+                );
+            }
+            if let Ok(kdc) =
+                serde_json::from_str::<malus_de_common::phone::KdeConnectStatus>(&kdc_json)
+            {
+                println!(
+                    "KDE Connect: {} (en ejecución={}, conflicto={})",
+                    if kdc.enabled { "activo" } else { "desactivado" },
+                    kdc.running,
+                    kdc.conflict_detected
+                );
+                for d in kdc.devices {
+                    let bat = if d.battery_charge >= 0 {
+                        format!("{}%", d.battery_charge)
+                    } else {
+                        "—".to_string()
+                    };
+                    println!(
+                        "  - {} [{}] (emparejado={}, conectado={}, batería={})",
+                        d.name, d.device_id, d.paired, d.reachable, bat
+                    );
+                }
+            }
+        }
+        LinkAction::Ring { device } => {
+            conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "RingDevice",
+                &(device.as_str(),),
+            )?;
+            println!("{}", t("ctl.link_ring"));
+        }
+        LinkAction::Share { path, device } => {
+            conn.call_method(
+                Some("org.malus_de.Link"),
+                "/org/malus_de/Link",
+                Some("org.malus_de.Link"),
+                "ShareFile",
+                &(device.as_str(), path.as_str()),
+            )?;
+            println!("{}", tf("ctl.link_share", &[("path", &path)]));
+        }
+        LinkAction::PairCode { host_port, code } => {
+            let (ok, msg): (bool, String) = conn
+                .call_method(
+                    Some("org.malus_de.Link"),
+                    "/org/malus_de/Link",
+                    Some("org.malus_de.Link"),
+                    "PairAndroidWithCode",
+                    &(host_port.as_str(), code.as_str()),
+                )?
+                .body()
+                .deserialize()?;
+            if ok {
+                println!("{msg}");
+            } else {
+                anyhow::bail!("{msg}");
+            }
+        }
+        LinkAction::Mirror {
+            serial,
+            turn_off_screen,
+        } => {
+            let (ok, msg): (bool, String) = conn
+                .call_method(
+                    Some("org.malus_de.Link"),
+                    "/org/malus_de/Link",
+                    Some("org.malus_de.Link"),
+                    "MirrorAndroidDevice",
+                    &(serial.as_str(), turn_off_screen),
+                )?
+                .body()
+                .deserialize()?;
+            if ok {
+                println!("{msg}");
+            } else {
+                anyhow::bail!("{msg}");
+            }
+        }
+        LinkAction::Camera {
+            mode,
+            serial,
+            facing,
+            fps,
+            mic,
+        } => {
+            if mode.eq_ignore_ascii_case("off") || mode.eq_ignore_ascii_case("stop") {
+                let ok: bool = conn
+                    .call_method(
+                        Some("org.malus_de.Link"),
+                        "/org/malus_de/Link",
+                        Some("org.malus_de.Link"),
+                        "StopPhoneCamera",
+                        &(),
+                    )?
+                    .body()
+                    .deserialize()?;
+                println!("Cámara del teléfono detenida: {ok}");
+            } else {
+                let (ok, msg): (bool, String) = conn
+                    .call_method(
+                        Some("org.malus_de.Link"),
+                        "/org/malus_de/Link",
+                        Some("org.malus_de.Link"),
+                        "StartPhoneCamera",
+                        &(serial.as_str(), facing.as_str(), 1920u32, 1080u32, fps, mic),
+                    )?
+                    .body()
+                    .deserialize()?;
+                if ok {
+                    println!("Cámara del teléfono activa.");
+                } else {
+                    anyhow::bail!("{msg}");
+                }
+            }
         }
     }
     Ok(())

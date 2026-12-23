@@ -1987,36 +1987,8 @@ fn build_airdrop_subpane(
     c2.append(&r_my_devs);
     pane.append(&surface::section_card(&c2, WIFI_CARD_SQUIRCLE_RADIUS));
 
-    // Widgets y duplicación
-    let hdr3 = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .margin_top(6)
-        .build();
-    hdr3.append(
-        &Label::builder()
-            .label(t("settings_general.widgets_section"))
-            .css_classes(["wifi-section-title"])
-            .xalign(0.0)
-            .build(),
-    );
-    hdr3.append(&make_pending_badge());
-    pane.append(&hdr3);
-    let c3 = GtkBox::builder().orientation(Orientation::Vertical).build();
-    c3.append(&pref_switch_row(
-        t("settings_general.widgets_phone"),
-        None,
-        prefs.borrow().iphone_widgets_enabled,
-        {
-            let p = prefs.clone();
-            move |val| {
-                p.borrow_mut().iphone_widgets_enabled = val;
-                p.borrow().save();
-            }
-        },
-    ));
-    pane.append(&surface::section_card(&c3, WIFI_CARD_SQUIRCLE_RADIUS));
-
+    // Teléfono Android (ADR 0019): Duplicación, Cámara como webcam y Continuidad KDE Connect
+    pane.append(&crate::link_phone::build_android_phone_section(parent_window));
 
     scrolled
 }

@@ -2263,7 +2263,7 @@ dependencies = [
  "malus-de-common",
  "malus-de-dialogs",
  "malus-de-ui",
- "qrcode",
+ "qrcode 0.15.0",
  "rqrr",
  "serde",
  "serde_json",
@@ -2377,6 +2377,7 @@ dependencies = [
  "libadwaita",
  "malus-de-common",
  "malus-de-ui",
+ "qrcode 0.14.1",
  "serde",
  "serde_json",
  "toml 0.8.23",
@@ -3129,6 +3130,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "qrcode"

@@ -68,6 +68,121 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
     );
     root.append(&peers_section);
 
+    // Widget «Teléfono Android» (ADR 0019, Fase 5): visible solo si hay un teléfono conectado/emparejado.
+    let phone_section = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .visible(false)
+        .build();
+    phone_section.append(&separator());
+    phone_section.append(&heading(t("tray.phone_heading")));
+    let phone_info_lbl = Label::builder()
+        .label("")
+        .css_classes(["cc-item-subtitle"])
+        .xalign(0.0)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .margin_start(8)
+        .margin_end(8)
+        .margin_bottom(2)
+        .build();
+    phone_section.append(&phone_info_lbl);
+    let phone_mirror_btn = menu_row(t("tray.phone_mirror"));
+    let phone_cam_btn = menu_row(t("tray.phone_camera_on"));
+    let phone_ring_btn = menu_row(t("tray.phone_ring"));
+    phone_section.append(&phone_mirror_btn);
+    phone_section.append(&phone_cam_btn);
+    phone_section.append(&phone_ring_btn);
+    root.append(&phone_section);
+
+    let phone_cam_active = Rc::new(Cell::new(false));
+    let phone_kdc_id = Rc::new(std::cell::RefCell::new(String::new()));
+    let phone_adb_serial = Rc::new(std::cell::RefCell::new(String::new()));
+
+    {
+        let close_c = close.clone();
+        let adb_s = phone_adb_serial.clone();
+        phone_mirror_btn.connect_clicked(move |_| {
+            close_c();
+            let serial = adb_s.borrow().clone();
+            glib::MainContext::default().spawn_local(async move {
+                if let Ok(conn) = zbus::Connection::session().await {
+                    let _ = conn
+                        .call_method(
+                            Some("org.malus_de.Link"),
+                            "/org/malus_de/Link",
+                            Some("org.malus_de.Link"),
+                            "MirrorAndroidDevice",
+                            &(serial.as_str(), false),
+                        )
+                        .await;
+                }
+            });
+        });
+    }
+    {
+        let cam_flag = phone_cam_active.clone();
+        let adb_s = phone_adb_serial.clone();
+        phone_cam_btn.connect_clicked(move |btn| {
+            let currently_on = cam_flag.get();
+            let serial = adb_s.borrow().clone();
+            let cam_flag_c = cam_flag.clone();
+            let btn_c = btn.clone();
+            glib::MainContext::default().spawn_local(async move {
+                if let Ok(conn) = zbus::Connection::session().await {
+                    if currently_on {
+                        let _ = conn
+                            .call_method(
+                                Some("org.malus_de.Link"),
+                                "/org/malus_de/Link",
+                                Some("org.malus_de.Link"),
+                                "StopPhoneCamera",
+                                &(),
+                            )
+                            .await;
+                        cam_flag_c.set(false);
+                        set_link_row_text(&btn_c, t("tray.phone_camera_on"));
+                    } else {
+                        let ok = conn
+                            .call_method(
+                                Some("org.malus_de.Link"),
+                                "/org/malus_de/Link",
+                                Some("org.malus_de.Link"),
+                                "StartPhoneCamera",
+                                &(serial.as_str(), "back", 1920u32, 1080u32, 30u32, false),
+                            )
+                            .await
+                            .ok()
+                            .and_then(|r| r.body().deserialize::<(bool, String)>().ok())
+                            .map(|(b, _)| b)
+                            .unwrap_or(false);
+                        if ok {
+                            cam_flag_c.set(true);
+                            set_link_row_text(&btn_c, t("tray.phone_camera_off"));
+                        }
+                    }
+                }
+            });
+        });
+    }
+    {
+        let kdc_id = phone_kdc_id.clone();
+        phone_ring_btn.connect_clicked(move |_| {
+            let id = kdc_id.borrow().clone();
+            glib::MainContext::default().spawn_local(async move {
+                if let Ok(conn) = zbus::Connection::session().await {
+                    let _ = conn
+                        .call_method(
+                            Some("org.malus_de.Link"),
+                            "/org/malus_de/Link",
+                            Some("org.malus_de.Link"),
+                            "RingDevice",
+                            &(id.as_str(),),
+                        )
+                        .await;
+                }
+            });
+        });
+    }
+
     // Compatibilidad con AirDrop (AWDL), con el interruptor del sistema.
     root.append(&separator());
     let awdl_row = GtkBox::builder()
@@ -162,10 +277,39 @@ pub(crate) fn build(close: Rc<dyn Fn()>, on_mode: Rc<dyn Fn(&str)>) -> LinkPanel
         let close = close.clone();
         let awdl_sw = awdl_switch.clone();
         let sync_awdl = syncing_awdl.clone();
+        let ph_sec = phone_section.clone();
+        let ph_lbl = phone_info_lbl.clone();
+        let ph_mir = phone_mirror_btn.clone();
+        let ph_cam = phone_cam_btn.clone();
+        let ph_ring = phone_ring_btn.clone();
+        let ph_cam_flag = phone_cam_active.clone();
+        let ph_kdc_id = phone_kdc_id.clone();
+        let ph_adb_ser = phone_adb_serial.clone();
         Rc::new(move || {
             let (u, s, (section, list), close) = (u_mode.clone(), status.clone(), peers.clone(), close.clone());
             let (sw, sync_flag) = (awdl_sw.clone(), sync_awdl.clone());
+            let (ph_sec, ph_lbl, ph_mir, ph_cam, ph_ring, ph_cam_flag, ph_kdc_id, ph_adb_ser) = (
+                ph_sec.clone(),
+                ph_lbl.clone(),
+                ph_mir.clone(),
+                ph_cam.clone(),
+                ph_ring.clone(),
+                ph_cam_flag.clone(),
+                ph_kdc_id.clone(),
+                ph_adb_ser.clone(),
+            );
             glib::MainContext::default().spawn_local(async move {
+                refresh_phone_widget_section(
+                    &ph_sec,
+                    &ph_lbl,
+                    &ph_mir,
+                    &ph_cam,
+                    &ph_ring,
+                    &ph_cam_flag,
+                    &ph_kdc_id,
+                    &ph_adb_ser,
+                )
+                .await;
                 if let Some(v) = get_airdrop_status_json_dbus().await {
                     u(v["mode"].as_str().unwrap_or("off"));
                     let awdl_on = v["awdl_enabled"].as_bool().unwrap_or(false);
@@ -246,6 +390,119 @@ fn set_link_row_text(row: &Button, text: &str) {
     if let Some(label) = malus_de_ui::button::content(row).and_downcast::<Label>() {
         label.set_label(text);
     }
+}
+
+/// Actualiza el widget «Teléfono Android» del Centro de Control (ADR 0019, Fase 5).
+#[allow(clippy::too_many_arguments)]
+async fn refresh_phone_widget_section(
+    section: &GtkBox,
+    info_lbl: &Label,
+    mirror_btn: &Button,
+    cam_btn: &Button,
+    ring_btn: &Button,
+    cam_active_flag: &Rc<Cell<bool>>,
+    kdc_id_slot: &Rc<std::cell::RefCell<String>>,
+    adb_serial_slot: &Rc<std::cell::RefCell<String>>,
+) {
+    let Ok(conn) = zbus::Connection::session().await else {
+        section.set_visible(false);
+        return;
+    };
+    let adb_st = conn
+        .call_method(
+            Some("org.malus_de.Link"),
+            "/org/malus_de/Link",
+            Some("org.malus_de.Link"),
+            "GetAndroidStatusJson",
+            &(),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.body().deserialize::<String>().ok())
+        .and_then(|j| serde_json::from_str::<malus_de_common::phone::AndroidMirrorStatus>(&j).ok());
+
+    let cam_st = conn
+        .call_method(
+            Some("org.malus_de.Link"),
+            "/org/malus_de/Link",
+            Some("org.malus_de.Link"),
+            "GetPhoneCameraStatusJson",
+            &(),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.body().deserialize::<String>().ok())
+        .and_then(|j| serde_json::from_str::<malus_de_common::phone::PhoneCameraStatus>(&j).ok());
+
+    let kdc_st = conn
+        .call_method(
+            Some("org.malus_de.Link"),
+            "/org/malus_de/Link",
+            Some("org.malus_de.Link"),
+            "ListKdeConnectDevicesJson",
+            &(),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.body().deserialize::<String>().ok())
+        .and_then(|j| serde_json::from_str::<malus_de_common::phone::KdeConnectStatus>(&j).ok());
+
+    let ready_adb = adb_st
+        .as_ref()
+        .and_then(|s| s.devices.iter().find(|d| d.state == "device").cloned());
+    let scrcpy_ok = adb_st.as_ref().is_some_and(|s| s.scrcpy_available);
+    let paired_kdc = kdc_st
+        .as_ref()
+        .and_then(|s| s.devices.iter().find(|d| d.paired && d.reachable).cloned());
+
+    if ready_adb.is_none() && paired_kdc.is_none() {
+        section.set_visible(false);
+        return;
+    }
+
+    let mut summary_parts = Vec::new();
+    if let Some(ref kdc) = paired_kdc {
+        summary_parts.push(kdc.name.clone());
+        if kdc.battery_charge >= 0 {
+            if kdc.battery_charging {
+                summary_parts.push(format!("{}% ⚡", kdc.battery_charge));
+            } else {
+                summary_parts.push(format!("{}%", kdc.battery_charge));
+            }
+        }
+        *kdc_id_slot.borrow_mut() = kdc.device_id.clone();
+        ring_btn.set_visible(true);
+    } else {
+        kdc_id_slot.borrow_mut().clear();
+        ring_btn.set_visible(false);
+    }
+
+    if let Some(ref adb) = ready_adb {
+        if summary_parts.is_empty() {
+            summary_parts.push(adb.model.clone());
+        }
+        *adb_serial_slot.borrow_mut() = adb.serial.clone();
+        mirror_btn.set_visible(scrcpy_ok);
+        cam_btn.set_visible(scrcpy_ok);
+    } else {
+        adb_serial_slot.borrow_mut().clear();
+        mirror_btn.set_visible(false);
+        cam_btn.set_visible(false);
+    }
+
+    let is_cam_on = cam_st.as_ref().is_some_and(|c| c.active);
+    cam_active_flag.set(is_cam_on);
+    set_link_row_text(
+        cam_btn,
+        if is_cam_on {
+            t("tray.phone_camera_off")
+        } else {
+            t("tray.phone_camera_on")
+        },
+    );
+
+    info_lbl.set_label(&summary_parts.join(" · "));
+    section.set_visible(true);
 }
 
 /// Abre la carpeta donde se guarda lo recibido.
