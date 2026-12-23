@@ -1,4 +1,5 @@
 use anyhow::Result;
+use malus_de_common::graft::GraftActivity;
 use malus_de_common::i18n::{t, tf};
 use malus_de_common::ipc::{connect_ipc_socket, IpcMessage};
 use malus_de_common::logging::init_logging;
@@ -11,6 +12,8 @@ use zbus::interface;
 
 mod airdrop;
 mod firewall;
+mod graft;
+mod graft_pairing;
 mod localsend;
 // Paquetes de KDE Connect (ADR 0019), para cuando se implemente.
 #[allow(dead_code)]
@@ -257,6 +260,18 @@ impl LinkServer {
             .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
     }
 
+    /// Contactos de «Sólo contactos» como lista JSON de `LinkContact`, por nombre.
+    #[zbus(name = "GetContactsJson")]
+    async fn get_contacts_json(&self) -> String {
+        serde_json::to_string(&self.localsend.contacts()).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Quita el contacto con esa huella; `false` si no estaba.
+    #[zbus(name = "RemoveContact")]
+    async fn remove_contact(&self, fingerprint: String) -> bool {
+        self.localsend.remove_contact(&fingerprint)
+    }
+
     #[zbus(name = "SimulateAirDropReceive")]
     async fn simulate_airdrop_receive(&self, sender_name: String, file_name: String) -> bool {
         info!(
@@ -330,31 +345,143 @@ impl LinkServer {
     }
 
     async fn sync_clipboard(&self, content: String) {
-        info!(
-            "Sincronizando portapapeles hacia dispositivo móvil (longitud: {})",
-            content.len()
-        );
+        let ls = Arc::clone(&self.localsend);
+        let bytes = content.into_bytes();
+        std::thread::spawn(move || {
+            let _ = ls.publish_universal_clipboard("text/plain".to_string(), bytes);
+        });
     }
+
+    // =====================================================================
+    // Graft (ADR 0018, Fases 1–5): emparejamiento, «Mis equipos», actividad y portapapeles
+    // =====================================================================
+
+    #[zbus(name = "StartPairing")]
+    async fn start_pairing(&self) -> (String, u32) {
+        self.localsend.start_pairing()
+    }
+
+    #[zbus(name = "CancelPairing")]
+    async fn cancel_pairing(&self) -> bool {
+        self.localsend.cancel_pairing()
+    }
+
+    #[zbus(name = "JoinPairing")]
+    async fn join_pairing(&self, target: String, code: String) -> (bool, String) {
+        let ls = Arc::clone(&self.localsend);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let res = match ls.join_pairing(&target, &code) {
+                Ok(dev) => (true, dev.alias),
+                Err(err) => (false, err),
+            };
+            let _ = tx.send_blocking(res);
+        });
+        rx.recv()
+            .await
+            .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
+    }
+
+    #[zbus(name = "ListMyDevicesJson")]
+    async fn list_my_devices_json(&self) -> String {
+        serde_json::to_string(&self.localsend.my_devices()).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    #[zbus(name = "RemoveMyDevice")]
+    async fn remove_my_device(&self, fingerprint: String) -> bool {
+        self.localsend.remove_my_device(&fingerprint)
+    }
+
+    #[zbus(name = "GetGraftEnabled")]
+    async fn get_graft_enabled(&self) -> bool {
+        self.localsend.graft_enabled()
+    }
+
+    #[zbus(name = "SetGraftEnabled")]
+    async fn set_graft_enabled(&self, enabled: bool) -> bool {
+        self.localsend.set_graft_enabled(enabled);
+        true
+    }
+
+    #[zbus(name = "GetUniversalClipboardEnabled")]
+    async fn get_universal_clipboard_enabled(&self) -> bool {
+        self.localsend.universal_clipboard_enabled()
+    }
+
+    #[zbus(name = "SetUniversalClipboardEnabled")]
+    async fn set_universal_clipboard_enabled(&self, enabled: bool) -> bool {
+        self.localsend.set_universal_clipboard_enabled(enabled);
+        true
+    }
+
+    #[zbus(name = "PublishGraftActivity")]
+    async fn publish_graft_activity(&self, app_id: String, json: String) -> (bool, String) {
+        let Ok(mut activity) = serde_json::from_str::<GraftActivity>(&json) else {
+            return (false, "JSON de GraftActivity inválido".to_string());
+        };
+        if activity.app_id.trim().is_empty() {
+            activity.app_id = app_id;
+        }
+        match self.localsend.publish_graft_activity(activity) {
+            Ok(()) => (true, String::new()),
+            Err(err) => (false, err),
+        }
+    }
+
+    #[zbus(name = "ClearGraftActivity")]
+    async fn clear_graft_activity(&self, app_id: String) -> bool {
+        self.localsend.clear_graft_activity(&app_id);
+        true
+    }
+
+    #[zbus(name = "GetRemoteGraftOfferJson")]
+    async fn get_remote_graft_offer_json(&self) -> String {
+        self.localsend
+            .remote_graft_offer()
+            .and_then(|o| serde_json::to_string(&o).ok())
+            .unwrap_or_default()
+    }
+
+    #[zbus(name = "ActivateRemoteGraft")]
+    async fn activate_remote_graft(&self, fingerprint: String) -> (bool, String) {
+        let ls = Arc::clone(&self.localsend);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let res = match ls.activate_remote_graft(&fingerprint) {
+                Ok(msg) => (true, msg),
+                Err(err) => (false, err),
+            };
+            let _ = tx.send_blocking(res);
+        });
+        rx.recv()
+            .await
+            .unwrap_or_else(|_| (false, t("link.internal_channel_closed").to_string()))
+    }
+
+    #[zbus(name = "PublishUniversalClipboard")]
+    async fn publish_universal_clipboard(&self, mime_type: String, data: Vec<u8>) -> bool {
+        let ls = Arc::clone(&self.localsend);
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let ok = ls
+                .publish_universal_clipboard(mime_type, data)
+                .unwrap_or(false);
+            let _ = tx.send_blocking(ok);
+        });
+        rx.recv().await.unwrap_or(false)
+    }
+
+    #[zbus(signal, name = "GraftOfferChanged")]
+    async fn graft_offer_changed(
+        signal_ctxt: &zbus::SignalContext<'_>,
+        offer_json: &str,
+    ) -> zbus::Result<()>;
 }
 
 fn main() -> Result<()> {
     init_logging("malus_de_link");
     let _ = malus_de_common::i18n::init();
-    info!("Iniciando Malus Link Daemon (LocalSend v2.1 Wi-Fi/LAN + AirDrop AWDL opcional)...");
-
-    std::thread::spawn(|| loop {
-        if let Ok(stream) = connect_ipc_socket() {
-            let reader = BufReader::new(stream);
-            for line in reader.lines().map_while(Result::ok) {
-                if let Ok(IpcMessage::LanguageChanged { .. }) =
-                    serde_json::from_str::<IpcMessage>(&line)
-                {
-                    malus_de_common::i18n::reload_from_disk();
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_secs(2));
-    });
+    info!("Iniciando Malus Link Daemon (LocalSend v2.1 Wi-Fi/LAN + Graft + AirDrop AWDL opcional)...");
 
     let is_running = Arc::new(AtomicBool::new(true));
     let airdrop_engine = Arc::new(Mutex::new(AirDropEngine::new()));
@@ -363,9 +490,36 @@ fn main() -> Result<()> {
         (st.device_name.clone(), st.downloads_dir.clone())
     };
 
-    // Motor LocalSend v2.1 siempre listo sobre Wi-Fi/Ethernet (sin desconectar el Wi-Fi)
+    // Motor LocalSend v2.1 + Graft siempre listo sobre Wi-Fi/Ethernet (sin desconectar el Wi-Fi)
     let localsend_engine =
         LocalSendEngine::start(device_name.clone(), downloads_dir.clone(), is_running.clone());
+
+    let (offer_tx, offer_rx) = async_channel::bounded::<String>(32);
+    localsend_engine.set_graft_offer_notifier(offer_tx);
+
+    // Suscribirse al IPC del compositor para idioma, foco de ventanas (Graft) y bloqueo de pantalla.
+    let ls_ipc = Arc::clone(&localsend_engine);
+    std::thread::spawn(move || loop {
+        if let Ok(stream) = connect_ipc_socket() {
+            let reader = BufReader::new(stream);
+            for line in reader.lines().map_while(Result::ok) {
+                match serde_json::from_str::<IpcMessage>(&line) {
+                    Ok(IpcMessage::LanguageChanged { .. }) => {
+                        malus_de_common::i18n::reload_from_disk();
+                    }
+                    Ok(IpcMessage::ActiveAppChanged { app_id, .. }) => {
+                        let focused = app_id.filter(|s| !s.trim().is_empty());
+                        ls_ipc.set_focused_app(focused);
+                    }
+                    Ok(IpcMessage::SessionLockChanged { locked }) => {
+                        ls_ipc.set_session_locked(locked);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    });
 
     // KDE Connect (ADR 0019) aún no está implementado: no se abre el puerto UDP 1716 hasta
     // que lo esté (ADR 0024, B2).
@@ -373,20 +527,58 @@ fn main() -> Result<()> {
     // Publicar servicio D-Bus org.malus_de.Link
     let s_server = LinkServer {
         airdrop: airdrop_engine.clone(),
-        localsend: localsend_engine,
+        localsend: Arc::clone(&localsend_engine),
         awdl_enabled: Arc::new(AtomicBool::new(false)),
         is_running: is_running.clone(),
     };
 
+    // Escuchar suspensión del sistema (`PrepareForSleep`) en segundo plano para pausar Graft al dormir.
+    let ls_sleep = Arc::clone(&localsend_engine);
+    std::thread::spawn(move || {
+        let Ok(sys_conn) = zbus::blocking::Connection::system() else {
+            return;
+        };
+        let Ok(proxy) = zbus::blocking::Proxy::new(
+            &sys_conn,
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+        ) else {
+            return;
+        };
+        let Ok(stream) = proxy.receive_signal("PrepareForSleep") else {
+            return;
+        };
+        for msg in stream {
+            if let Ok(going_to_sleep) = msg.body().deserialize::<bool>() {
+                if going_to_sleep {
+                    ls_sleep.set_session_locked(true);
+                }
+            }
+        }
+    });
+
     zbus::block_on(async {
-        let _connection = zbus::connection::Builder::session()?
+        let connection = zbus::connection::Builder::session()?
             .name("org.malus_de.Link")?
             .serve_at("/org/malus_de/Link", s_server)?
             .build()
             .await?;
 
-        info!("Servicio D-Bus org.malus_de.Link listo (LocalSend v2.1 activo, AWDL opcional).");
-        std::future::pending::<()>().await;
+        info!("Servicio D-Bus org.malus_de.Link listo (LocalSend v2.1 + Graft activos).");
+        while let Ok(offer_json) = offer_rx.recv().await {
+            if let Ok(iface_ref) = connection
+                .object_server()
+                .interface::<_, LinkServer>("/org/malus_de/Link")
+                .await
+            {
+                let _ = LinkServer::graft_offer_changed(
+                    iface_ref.signal_context(),
+                    &offer_json,
+                )
+                .await;
+            }
+        }
         Ok::<(), zbus::Error>(())
     })?;
 

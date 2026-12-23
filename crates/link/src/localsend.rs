@@ -1,8 +1,20 @@
 use crate::airdrop::{ask_airdrop, notify_airdrop, AirDropMode};
+use crate::graft::{
+    sha256_hex, unix_now_secs, GraftClipboardDto, GraftFileRequest, GraftState,
+};
+use crate::graft_pairing::{
+    decode_hex, encode_hex, load_my_devices, normalize_code, save_my_devices, sorted_my_devices,
+    ClientPairingState, PairFinishRequest, PairFinishResponse, PairStartRequest,
+    PairStartResponse, PairingWindow,
+};
 use gio::prelude::*;
+use malus_de_common::graft::{
+    is_desktop_entry_path, is_valid_graft_url, resolve_portable_path, write_graft_handoff_file,
+    GraftActivity, GraftTarget, MyDevice, RemoteGraftOffer, MAX_UNIVERSAL_CLIPBOARD_BYTES,
+};
 use malus_de_common::i18n::{t, tf};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -36,6 +48,8 @@ const SWEEP_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 const SWEEP_MIN_INTERVAL: Duration = Duration::from_secs(20);
 /// Un equipo que lleva este tiempo callado se consulta directamente antes de olvidarlo.
 const PEER_QUIET_SECS: u64 = 20;
+/// Tamaño máximo permitido para descargar un archivo ofrecido por Graft al pulsar el icono.
+const MAX_GRAFT_FILE_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
 
 fn default_version() -> String {
     LOCALSEND_PROTOCOL_VERSION.to_string()
@@ -68,6 +82,12 @@ pub struct AnnouncementDto {
     pub download: bool,
     #[serde(default)]
     pub announce: bool,
+    /// Contador monótono de actividad de Graft (nunca incluye títulos, rutas ni URLs; ADR 0018 §5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graft_seq: Option<u64>,
+    /// Contador monótono del Portapapeles Universal (nunca incluye datos; ADR 0018 §7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_seq: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,7 +204,17 @@ struct LocalSendShared {
     /// Pregunta al usuario: [`ask_airdrop`] (notificación con botones); las pruebas ponen
     /// una que responde sola.
     ask_user: AskUserFn,
-    trusted_fingerprints: HashSet<String>,
+    /// Carpeta de `trusted_peers.json`. Las pruebas usan una propia: con la del usuario le
+    /// borraban los contactos.
+    data_dir: PathBuf,
+    /// Contactos por huella.
+    contacts: HashMap<String, LinkContact>,
+    /// Equipos propios emparejados por SPAKE2 (`my_devices.json`, separado de `contacts`).
+    my_devices: HashMap<String, MyDevice>,
+    /// Ventana efímera de emparejamiento de 6 dígitos (solo activa cuando el usuario lo pide).
+    pairing: Option<PairingWindow>,
+    /// Estado de actividad y Portapapeles Universal de Graft (ADR 0018).
+    graft: GraftState,
     last_received_files: Vec<String>,
     last_error: Option<String>,
 }
@@ -211,6 +241,92 @@ impl LocalSendShared {
         self.scan_active_until
             .is_some_and(|until| Instant::now() < until)
     }
+
+    /// Apunta como contacto a un equipo que aceptó un envío, o actualiza su nombre. Sin HTTPS no
+    /// hay certificado con el que reconocerlo después, así que no se apunta.
+    fn remember_contact(&mut self, peer: &LocalSendPeer) {
+        if peer.fingerprint.is_empty() || !peer.protocol.eq_ignore_ascii_case("https") {
+            return;
+        }
+        let added = match self.contacts.get(&peer.fingerprint) {
+            Some(known) if known.added > 0 => known.added,
+            _ => SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+        };
+        self.store_contact(peer, added);
+    }
+
+    /// Pone al día el nombre de un contacto al que se acaba de ver con su certificado.
+    fn refresh_contact(&mut self, peer: &LocalSendPeer) {
+        if let Some(added) = self.contacts.get(&peer.fingerprint).map(|c| c.added) {
+            self.store_contact(peer, added);
+        }
+    }
+
+    fn store_contact(&mut self, peer: &LocalSendPeer, added: u64) {
+        let contact = LinkContact {
+            fingerprint: peer.fingerprint.clone(),
+            alias: peer.alias.clone(),
+            device_model: peer.device_model.clone(),
+            device_type: peer.device_type.clone(),
+            added,
+        };
+        if self.contacts.get(&peer.fingerprint) != Some(&contact) {
+            self.contacts.insert(contact.fingerprint.clone(), contact);
+            self.save_contacts();
+        }
+    }
+
+    fn save_contacts(&self) {
+        if let Err(err) = save_contacts(&self.data_dir, &sorted_contacts(&self.contacts)) {
+            warn!("⚠️ [LocalSend] No se pudo guardar la lista de contactos: {}", err);
+        }
+    }
+
+    fn is_my_device(&self, fingerprint: &str) -> bool {
+        self.my_devices
+            .keys()
+            .any(|fp| fingerprints_match(fp, fingerprint))
+    }
+
+    fn my_device_by_fp(&self, fingerprint: &str) -> Option<&MyDevice> {
+        self.my_devices
+            .iter()
+            .find(|(fp, _)| fingerprints_match(fp, fingerprint))
+            .map(|(_, dev)| dev)
+    }
+
+    fn store_my_device(&mut self, device: MyDevice) {
+        self.my_devices.insert(device.fingerprint.clone(), device);
+        self.save_my_devices();
+    }
+
+    fn save_my_devices(&self) {
+        if let Err(err) = save_my_devices(&self.data_dir, &sorted_my_devices(&self.my_devices)) {
+            warn!("⚠️ [Graft] No se pudo guardar my_devices.json: {}", err);
+        }
+    }
+
+    fn allows_graft_multicast(&self) -> bool {
+        (self.graft.enabled && !self.my_devices.is_empty())
+            || self.pairing.as_ref().is_some_and(|w| w.is_active())
+    }
+}
+
+/// Equipo al que se puede recibir en «Sólo contactos»: aceptó algo que le enviamos por HTTPS, así
+/// que su huella es la de su certificado. Se guarda en `trusted_peers.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkContact {
+    pub fingerprint: String,
+    /// Vacío en los contactos guardados antes de apuntar el nombre, hasta que se les vuelva a ver.
+    #[serde(default)]
+    pub alias: String,
+    #[serde(default)]
+    pub device_model: String,
+    #[serde(default)]
+    pub device_type: String,
+    /// Fecha en segundos Unix; `0` si no se sabe.
+    #[serde(default)]
+    pub added: u64,
 }
 
 /// Tope de conexiones HTTP simultáneas en el servidor LocalSend (ADR 0024, M7).
@@ -277,7 +393,8 @@ impl LocalSendEngine {
         let _ = fs::create_dir_all(&data_dir);
 
         let (fingerprint, cert_path, key_path, protocol) = ensure_tls_identity(&data_dir);
-        let trusted_fingerprints = load_trusted_peers(&data_dir);
+        let contacts = load_contacts(&data_dir);
+        let my_devices = load_my_devices(&data_dir);
 
         // Bind del servidor TCP LocalSend (53317 o puerto efímero si ya está ocupado)
         let listener = TcpListener::bind(("0.0.0.0", LOCALSEND_DEFAULT_PORT))
@@ -314,7 +431,11 @@ impl LocalSendEngine {
             sessions: HashMap::new(),
             prompt_active: false,
             ask_user: ask_airdrop,
-            trusted_fingerprints,
+            data_dir,
+            contacts,
+            my_devices,
+            pairing: None,
+            graft: GraftState::default(),
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -366,7 +487,7 @@ impl LocalSendEngine {
                     if tick % 6 == 0 {
                         let visible = {
                             let mut st = shared_ann.lock().unwrap();
-                            st.effective_mode() != AirDropMode::Off
+                            st.effective_mode() != AirDropMode::Off || st.allows_graft_multicast()
                         };
                         if visible {
                             send_multicast_announcement(&shared_ann, true, false);
@@ -472,6 +593,190 @@ impl LocalSendEngine {
         st.peers.contains_key(target_id)
     }
 
+    // ---------------------------------------------------------------------
+    // Graft: emparejamiento SPAKE2, «Mis equipos», actividad y portapapeles
+    // ---------------------------------------------------------------------
+
+    pub fn start_pairing(&self) -> (String, u32) {
+        let (code, remaining) = {
+            let mut st = self.shared.lock().unwrap();
+            let window = PairingWindow::start_new();
+            let code = window.code().to_string();
+            let rem = window.remaining_seconds();
+            st.pairing = Some(window);
+            (code, rem)
+        };
+        send_multicast_announcement(&self.shared, true, true);
+        (code, remaining)
+    }
+
+    pub fn cancel_pairing(&self) -> bool {
+        let mut st = self.shared.lock().unwrap();
+        st.pairing.take().is_some()
+    }
+
+    pub fn my_devices(&self) -> Vec<MyDevice> {
+        let st = self.shared.lock().unwrap();
+        sorted_my_devices(&st.my_devices)
+    }
+
+    pub fn remove_my_device(&self, fingerprint: &str) -> bool {
+        let mut st = self.shared.lock().unwrap();
+        let target_key = st
+            .my_devices
+            .keys()
+            .find(|fp| fingerprints_match(fp, fingerprint))
+            .cloned();
+        let Some(key) = target_key else {
+            return false;
+        };
+        st.my_devices.remove(&key);
+        st.graft.remove_device_state(&key);
+        st.save_my_devices();
+        true
+    }
+
+    pub fn graft_enabled(&self) -> bool {
+        self.shared.lock().unwrap().graft.enabled
+    }
+
+    pub fn set_graft_enabled(&self, enabled: bool) {
+        {
+            let mut st = self.shared.lock().unwrap();
+            st.graft.set_enabled(enabled);
+        }
+        send_multicast_announcement(&self.shared, false, false);
+    }
+
+    pub fn universal_clipboard_enabled(&self) -> bool {
+        self.shared.lock().unwrap().graft.universal_clipboard_enabled
+    }
+
+    pub fn set_universal_clipboard_enabled(&self, enabled: bool) {
+        let mut st = self.shared.lock().unwrap();
+        st.graft.universal_clipboard_enabled = enabled;
+        if !enabled {
+            st.graft.local_clipboard = None;
+        }
+    }
+
+    pub fn set_graft_offer_notifier(&self, tx: async_channel::Sender<String>) {
+        let mut st = self.shared.lock().unwrap();
+        st.graft.offer_changed_tx = Some(tx);
+    }
+
+    pub fn publish_graft_activity(&self, activity: GraftActivity) -> Result<(), String> {
+        let should_announce = {
+            let mut st = self.shared.lock().unwrap();
+            st.graft.publish_local_activity(activity)? && !st.my_devices.is_empty()
+        };
+        if should_announce {
+            send_multicast_announcement(&self.shared, false, false);
+        }
+        Ok(())
+    }
+
+    pub fn clear_graft_activity(&self, app_id: &str) {
+        let should_announce = {
+            let mut st = self.shared.lock().unwrap();
+            st.graft.clear_local_activity(app_id);
+            st.allows_graft_multicast()
+        };
+        if should_announce {
+            send_multicast_announcement(&self.shared, false, false);
+        }
+    }
+
+    pub fn set_focused_app(&self, app_id: Option<String>) {
+        let should_announce = {
+            let mut st = self.shared.lock().unwrap();
+            st.graft.set_focused_app(app_id) && st.allows_graft_multicast()
+        };
+        if should_announce {
+            send_multicast_announcement(&self.shared, false, false);
+        }
+    }
+
+    pub fn set_session_locked(&self, locked: bool) {
+        let should_announce = {
+            let mut st = self.shared.lock().unwrap();
+            st.graft.set_session_locked(locked) && !st.my_devices.is_empty()
+        };
+        if should_announce {
+            send_multicast_announcement(&self.shared, false, true);
+        }
+    }
+
+    pub fn remote_graft_offer(&self) -> Option<RemoteGraftOffer> {
+        let mut st = self.shared.lock().unwrap();
+        st.graft.freshest_remote_offer(unix_now_secs())
+    }
+
+    pub fn publish_universal_clipboard(
+        &self,
+        mime_type: String,
+        data: Vec<u8>,
+    ) -> Result<bool, String> {
+        let changed = {
+            let mut st = self.shared.lock().unwrap();
+            if st.my_devices.is_empty() {
+                return Ok(false);
+            }
+            st.graft.publish_local_clipboard(mime_type, data)?
+        };
+        if changed {
+            send_multicast_announcement(&self.shared, false, false);
+        }
+        Ok(changed)
+    }
+
+    /// Une este equipo (Equipo B) con otro equipo Malus DE (Equipo A) mediante SPAKE2 sobre mTLS.
+    /// `target` puede ser un `peer.id`, una huella o una dirección `IP` / `IP:puerto`.
+    pub fn join_pairing(&self, target: &str, code: &str) -> Result<MyDevice, String> {
+        let trimmed = target.trim();
+        let (ip, port, known_fp) = if let Ok(peer) = self.resolve_target_peer(trimmed) {
+            if !peer.protocol.eq_ignore_ascii_case("https") {
+                return Err("El emparejamiento de Graft requiere HTTPS (TLS mutuo)".to_string());
+            }
+            (peer.ip, peer.port, Some(peer.fingerprint))
+        } else if let Ok(sock) = trimmed.parse::<SocketAddr>() {
+            (sock.ip(), sock.port(), None)
+        } else if let Ok(ip_only) = trimmed.parse::<IpAddr>() {
+            (ip_only, LOCALSEND_DEFAULT_PORT, None)
+        } else {
+            return Err("No se encontró el equipo destino ni es una dirección IP válida".to_string());
+        };
+        join_pairing_with_endpoint(&self.shared, ip, port, known_fp.as_deref(), code)
+    }
+
+    /// Activa la oferta de Graft remota de `device_fp` (abre URL, carpeta local, archivo local o
+    /// descarga el archivo remoto a Descargas y lanza la app destino).
+    pub fn activate_remote_graft(&self, device_fp: &str) -> Result<String, String> {
+        let (offer, peer_opt, downloads_dir) = {
+            let mut st = self.shared.lock().unwrap();
+            let now = unix_now_secs();
+            st.graft.prune_expired(now);
+            let offer = if device_fp.trim().is_empty() {
+                st.graft.freshest_remote_offer(now)
+            } else {
+                st.graft
+                    .remote_offers
+                    .iter()
+                    .find(|(fp, _)| fingerprints_match(fp, device_fp))
+                    .map(|(_, o)| o.clone())
+            }
+            .ok_or_else(|| "No hay ninguna actividad de Graft activa".to_string())?;
+            let peer = st
+                .peers
+                .values()
+                .find(|p| fingerprints_match(&p.fingerprint, &offer.device_fingerprint))
+                .cloned();
+            (offer, peer, st.downloads_dir.clone())
+        };
+        offer.activity.validate()?;
+        activate_graft_offer(&self.shared, &offer, peer_opt.as_ref(), &downloads_dir)
+    }
+
     pub fn send_file(&self, target_id: &str, file_path: &str) -> Result<String, String> {
         let path = PathBuf::from(file_path);
         if !path.is_file() {
@@ -485,8 +790,8 @@ impl LocalSendEngine {
                 .shared
                 .lock()
                 .unwrap()
-                .trusted_fingerprints
-                .contains(&peer.fingerprint)
+                .contacts
+                .contains_key(&peer.fingerprint)
         {
             warn!(
                 "🔒 [LocalSend] Envío abortado: el contacto '{}' no anuncia HTTPS",
@@ -546,9 +851,11 @@ impl LocalSendEngine {
             "/api/localsend/v2/prepare-upload",
             &prep_body,
         )?;
-        // Al enviar explícitamente a un equipo (con su identidad ya comprobada si va por
-        // HTTPS), pasa a ser un contacto para «Sólo contactos».
-        self.mark_peer_trusted(&peer.fingerprint);
+        // Si acepta el envío (con su identidad ya comprobada por HTTPS), pasa a ser un contacto
+        // para «Sólo contactos».
+        if (200..300).contains(&status) {
+            self.shared.lock().unwrap().remember_contact(&peer);
+        }
 
         if status == 204 {
             let msg = tf(
@@ -637,8 +944,8 @@ impl LocalSendEngine {
                 .shared
                 .lock()
                 .unwrap()
-                .trusted_fingerprints
-                .contains(&peer.fingerprint)
+                .contacts
+                .contains_key(&peer.fingerprint)
         {
             warn!(
                 "🔒 [LocalSend] Envío abortado: el contacto '{}' no anuncia HTTPS",
@@ -676,7 +983,9 @@ impl LocalSendEngine {
             "/api/localsend/v2/prepare-upload",
             &prep_body,
         )?;
-        self.mark_peer_trusted(&peer.fingerprint);
+        if (200..300).contains(&status) {
+            self.shared.lock().unwrap().remember_contact(&peer);
+        }
 
         if status == 204 {
             let msg = tf(
@@ -744,16 +1053,20 @@ impl LocalSendEngine {
         Err(t("link.localsend_err_peer_not_found").to_string())
     }
 
-    fn mark_peer_trusted(&self, fingerprint: &str) {
-        if fingerprint.is_empty() {
-            return;
-        }
+    /// Contactos de «Sólo contactos», por nombre.
+    pub fn contacts(&self) -> Vec<LinkContact> {
+        sorted_contacts(&self.shared.lock().unwrap().contacts)
+    }
+
+    /// Quita un contacto: en «Sólo contactos» deja de poder enviarnos nada hasta que le volvamos
+    /// a enviar algo. `false` si no estaba.
+    pub fn remove_contact(&self, fingerprint: &str) -> bool {
         let mut st = self.shared.lock().unwrap();
-        if st.trusted_fingerprints.insert(fingerprint.to_string()) {
-            let list: Vec<String> = st.trusted_fingerprints.iter().cloned().collect();
-            drop(st);
-            save_trusted_peers(&resolve_link_data_dir(), &list);
+        let removed = st.contacts.remove(fingerprint).is_some();
+        if removed {
+            st.save_contacts();
         }
+        removed
     }
 }
 
@@ -1003,7 +1316,14 @@ fn handle_discovered_announcement(
     src_ip: IpAddr,
     authenticated: bool,
 ) {
-    let (is_self, should_respond, our_info) = {
+    let (
+        is_self,
+        should_respond,
+        our_info,
+        should_fetch_activity,
+        should_fetch_clipboard,
+        peer_for_graft,
+    ) = {
         let mut st = shared.lock().unwrap();
         if dto.fingerprint.is_empty() || dto.fingerprint == st.fingerprint {
             return;
@@ -1014,10 +1334,12 @@ fn handle_discovered_announcement(
         } else {
             "https"
         };
-        // Los contactos confiables requieren HTTPS siempre, incluso tras expirar `PEER_TTL_SECS` (M7).
-        if st.trusted_fingerprints.contains(&dto.fingerprint) && incoming_protocol != "https" {
+        // Los contactos confiables y «Mis equipos» requieren HTTPS siempre, incluso tras expirar `PEER_TTL_SECS` (M7).
+        if (st.contacts.contains_key(&dto.fingerprint) || st.is_my_device(&dto.fingerprint))
+            && incoming_protocol != "https"
+        {
             warn!(
-                "🔒 [LocalSend] Ignorando anuncio HTTP para contacto confiable '{}'",
+                "🔒 [LocalSend] Ignorando anuncio HTTP para equipo confiable '{}'",
                 dto.alias
             );
             return;
@@ -1065,8 +1387,71 @@ fn handle_discovered_announcement(
                 peer.alias, peer.device_model, peer.protocol, peer.ip, peer.port
             );
         }
+        let is_my_dev = st.is_my_device(&peer.fingerprint);
+        let peer_for_graft = peer.clone();
+        let should_fetch_activity = if is_my_dev && st.graft.enabled {
+            match dto.graft_seq {
+                Some(seq) => {
+                    let prev = st
+                        .graft
+                        .remote_seen_graft_seq
+                        .get(&peer.fingerprint)
+                        .copied()
+                        .unwrap_or(0);
+                    if seq != prev {
+                        st.graft
+                            .remote_seen_graft_seq
+                            .insert(peer.fingerprint.clone(), seq);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => st.graft.remote_offers.contains_key(&peer.fingerprint),
+            }
+        } else {
+            false
+        };
+        let should_fetch_clipboard = if is_my_dev
+            && st.graft.enabled
+            && st.graft.universal_clipboard_enabled
+            && !st.graft.session_locked
+        {
+            match dto.clip_seq {
+                Some(seq) if seq > 0 => {
+                    let prev = st
+                        .graft
+                        .remote_seen_clip_seq
+                        .get(&peer.fingerprint)
+                        .copied()
+                        .unwrap_or(0);
+                    if seq != prev {
+                        st.graft
+                            .remote_seen_clip_seq
+                            .insert(peer.fingerprint.clone(), seq);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
+        if authenticated {
+            st.refresh_contact(&peer);
+            if let Some(dev) = st.my_devices.get_mut(&peer.fingerprint) {
+                if !peer.alias.is_empty() && dev.alias != peer.alias {
+                    dev.alias = peer.alias.clone();
+                    st.save_my_devices();
+                }
+            }
+        }
         st.peers.insert(peer_id, peer);
         let respond = dto.announce && st.effective_mode() != AirDropMode::Off;
+        let now_secs = unix_now_secs();
+        let include_graft = st.allows_graft_multicast();
         let info_dto = AnnouncementDto {
             alias: st.alias.clone(),
             version: LOCALSEND_PROTOCOL_VERSION.to_string(),
@@ -1077,9 +1462,48 @@ fn handle_discovered_announcement(
             protocol: st.protocol.clone(),
             download: false,
             announce: false,
+            graft_seq: include_graft
+                .then(|| st.graft.advertised_graft_seq(now_secs))
+                .flatten(),
+            clip_seq: include_graft
+                .then(|| st.graft.advertised_clip_seq(now_secs))
+                .flatten(),
         };
-        (false, respond, info_dto)
+        (
+            false,
+            respond,
+            info_dto,
+            should_fetch_activity,
+            should_fetch_clipboard,
+            peer_for_graft,
+        )
     };
+
+    if should_fetch_activity {
+        if let Some(slot) =
+            SlotGuard::try_acquire(&ACTIVE_MCAST_REPLIES, MAX_CONCURRENT_MCAST_REPLIES)
+        {
+            let shared_g = Arc::clone(shared);
+            let peer_g = peer_for_graft.clone();
+            std::thread::spawn(move || {
+                let _guard = slot;
+                fetch_remote_graft_activity(&shared_g, &peer_g);
+            });
+        }
+    }
+
+    if should_fetch_clipboard {
+        if let Some(slot) =
+            SlotGuard::try_acquire(&ACTIVE_MCAST_REPLIES, MAX_CONCURRENT_MCAST_REPLIES)
+        {
+            let shared_c = Arc::clone(shared);
+            let peer_c = peer_for_graft;
+            std::thread::spawn(move || {
+                let _guard = slot;
+                fetch_remote_graft_clipboard(&shared_c, &peer_c);
+            });
+        }
+    }
 
     if is_self || !should_respond {
         return;
@@ -1119,9 +1543,11 @@ fn send_multicast_announcement(
 ) {
     let dto = {
         let st = shared.lock().unwrap();
-        if st.mode == AirDropMode::Off && !allow_when_off {
+        let graft_active = st.allows_graft_multicast();
+        if st.mode == AirDropMode::Off && !allow_when_off && !graft_active {
             return;
         }
+        let now_secs = unix_now_secs();
         AnnouncementDto {
             alias: st.alias.clone(),
             version: LOCALSEND_PROTOCOL_VERSION.to_string(),
@@ -1132,6 +1558,12 @@ fn send_multicast_announcement(
             protocol: st.protocol.clone(),
             download: false,
             announce,
+            graft_seq: graft_active
+                .then(|| st.graft.advertised_graft_seq(now_secs))
+                .flatten(),
+            clip_seq: graft_active
+                .then(|| st.graft.advertised_clip_seq(now_secs))
+                .flatten(),
         }
     };
     let Ok(payload) = serde_json::to_vec(&dto) else {
@@ -1272,6 +1704,8 @@ fn probe_host(shared: &Arc<Mutex<LocalSendShared>>, ip: IpAddr, port: u16) -> bo
             protocol: protocol.to_string(),
             download: info.download,
             announce: false,
+            graft_seq: None,
+            clip_seq: None,
         };
         handle_discovered_announcement(shared, dto, ip, authenticated);
         return true;
@@ -1281,6 +1715,8 @@ fn probe_host(shared: &Arc<Mutex<LocalSendShared>>, ip: IpAddr, port: u16) -> bo
 
 fn build_our_announcement(shared: &Arc<Mutex<LocalSendShared>>, announce: bool) -> AnnouncementDto {
     let st = shared.lock().unwrap();
+    let now_secs = unix_now_secs();
+    let include_graft = st.allows_graft_multicast();
     AnnouncementDto {
         alias: st.alias.clone(),
         version: LOCALSEND_PROTOCOL_VERSION.to_string(),
@@ -1291,6 +1727,12 @@ fn build_our_announcement(shared: &Arc<Mutex<LocalSendShared>>, announce: bool) 
         protocol: st.protocol.clone(),
         download: false,
         announce,
+        graft_seq: include_graft
+            .then(|| st.graft.advertised_graft_seq(now_secs))
+            .flatten(),
+        clip_seq: include_graft
+            .then(|| st.graft.advertised_clip_seq(now_secs))
+            .flatten(),
     }
 }
 
@@ -1302,6 +1744,10 @@ fn prune_stale_state(shared: &Arc<Mutex<LocalSendShared>>) {
     let sess_ttl = Duration::from_secs(SESSION_TTL_SECS);
     st.sessions
         .retain(|_, s| s.created_at.elapsed() < sess_ttl);
+    if st.pairing.as_ref().is_some_and(|w| !w.is_active()) {
+        st.pairing = None;
+    }
+    st.graft.prune_expired(unix_now_secs());
 }
 
 // =========================================================================
@@ -1522,6 +1968,27 @@ fn handle_http_connection(
             }
             let _ = write_http_response(reader.get_mut(), 200, "OK", "text/plain", b"");
         }
+        // =================================================================
+        // Rutas privadas de Graft (ADR 0018) — mTLS estricto obligatorio
+        // =================================================================
+        ("POST", "/api/malus/v1/graft/pair/start") => {
+            let body = read_small_body(&mut reader, content_length, is_chunked, 16 * 1024);
+            handle_graft_pair_start(reader.get_mut(), shared, client_fp, &body);
+        }
+        ("POST", "/api/malus/v1/graft/pair/finish") => {
+            let body = read_small_body(&mut reader, content_length, is_chunked, 16 * 1024);
+            handle_graft_pair_finish(reader.get_mut(), shared, client_fp, &body);
+        }
+        ("GET", "/api/malus/v1/graft/activity") => {
+            handle_graft_get_activity(reader.get_mut(), shared, client_fp);
+        }
+        ("POST", "/api/malus/v1/graft/file") => {
+            let body = read_small_body(&mut reader, content_length, is_chunked, 16 * 1024);
+            handle_graft_post_file(reader.get_mut(), shared, client_fp, &body);
+        }
+        ("GET", "/api/malus/v1/graft/clipboard") => {
+            handle_graft_get_clipboard(reader.get_mut(), shared, client_fp);
+        }
         _ => {
             let _ = write_http_response(reader.get_mut(), 404, "Not Found", "text/plain", b"");
         }
@@ -1566,7 +2033,7 @@ fn handle_prepare_upload(
     let (mode, is_contact) = {
         let mut st = shared.lock().unwrap();
         let m = st.effective_mode();
-        (m, st.trusted_fingerprints.contains(&req.info.fingerprint))
+        (m, st.contacts.contains_key(&req.info.fingerprint))
     };
     let reject_contacts_only = |stream: &mut LinkStream, why: &str| {
         info!(
@@ -2146,6 +2613,13 @@ fn http_post_file_stream(
 }
 
 fn read_http_response(stream: LinkStream) -> Result<(u16, Vec<u8>), String> {
+    read_http_response_bounded(stream, 4 * 1024 * 1024)
+}
+
+fn read_http_response_bounded(
+    stream: LinkStream,
+    max_body_bytes: usize,
+) -> Result<(u16, Vec<u8>), String> {
     let mut reader = BufReader::new(stream);
     let status_line = read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES)
         .map_err(|e| format!("Error leyendo respuesta HTTP: {}", e))?
@@ -2185,9 +2659,780 @@ fn read_http_response(stream: LinkStream) -> Result<(u16, Vec<u8>), String> {
     let body = if status == 204 {
         Vec::new()
     } else {
-        read_small_body(&mut reader, content_length, is_chunked, 4 * 1024 * 1024)
+        read_small_body(&mut reader, content_length, is_chunked, max_body_bytes)
     };
     Ok((status, body))
+}
+
+fn http_get_bounded(
+    ip: IpAddr,
+    port: u16,
+    protocol: &str,
+    auth: &PeerAuth,
+    path: &str,
+    max_body_bytes: usize,
+) -> Result<(u16, Vec<u8>), String> {
+    let mut stream = connect_peer_stream(ip, port, protocol, auth)?;
+    let header = format!(
+        "GET {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n\r\n",
+        path, ip, port
+    );
+    stream
+        .write_all(header.as_bytes())
+        .map_err(|e| format!("Error enviando GET HTTP: {}", e))?;
+    stream.flush().ok();
+    read_http_response_bounded(stream, max_body_bytes)
+}
+
+// =========================================================================
+// Handlers HTTP/mTLS y cliente de Graft (ADR 0018, Fases 1–5)
+// =========================================================================
+
+fn require_my_device_fp<'a>(
+    stream: &mut LinkStream,
+    shared: &Arc<Mutex<LocalSendShared>>,
+    client_fp: Option<&'a str>,
+) -> Option<&'a str> {
+    let Some(fp) = client_fp else {
+        let _ = write_http_response(
+            stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"mTLS client certificate required",
+        );
+        return None;
+    };
+    let is_mine = shared.lock().unwrap().is_my_device(fp);
+    if !is_mine {
+        let _ = write_http_response(
+            stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"Not in my_devices",
+        );
+        return None;
+    }
+    Some(fp)
+}
+
+fn handle_graft_pair_start(
+    stream: &mut LinkStream,
+    shared: &Arc<Mutex<LocalSendShared>>,
+    client_fp: Option<&str>,
+    body: &[u8],
+) {
+    let Some(fp) = client_fp else {
+        let _ = write_http_response(
+            stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"mTLS client certificate required",
+        );
+        return;
+    };
+    let Ok(req) = serde_json::from_slice::<PairStartRequest>(body) else {
+        let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"Invalid JSON");
+        return;
+    };
+    let res = {
+        let mut st = shared.lock().unwrap();
+        let our_fp = st.fingerprint.clone();
+        let our_alias = st.alias.clone();
+        let our_model = st.device_model.clone();
+        match st.pairing.as_mut() {
+            Some(window) => window.handle_start(&our_fp, fp, &our_alias, &our_model, &req),
+            None => Err("Emparejamiento no activo".to_string()),
+        }
+    };
+    match res {
+        Ok(resp) => {
+            let out = serde_json::to_vec(&resp).unwrap_or_default();
+            let _ = write_http_response(stream, 200, "OK", "application/json", &out);
+        }
+        Err(msg) => {
+            let _ = write_http_response(stream, 403, "Forbidden", "text/plain", msg.as_bytes());
+        }
+    }
+}
+
+fn handle_graft_pair_finish(
+    stream: &mut LinkStream,
+    shared: &Arc<Mutex<LocalSendShared>>,
+    client_fp: Option<&str>,
+    body: &[u8],
+) {
+    let Some(fp) = client_fp else {
+        let _ = write_http_response(
+            stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"mTLS client certificate required",
+        );
+        return;
+    };
+    let Ok(req) = serde_json::from_slice::<PairFinishRequest>(body) else {
+        let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"Invalid JSON");
+        return;
+    };
+    let res = {
+        let mut st = shared.lock().unwrap();
+        let outcome = match st.pairing.as_mut() {
+            Some(window) => window.handle_finish(fp, &req),
+            None => Err("Emparejamiento no activo".to_string()),
+        };
+        if st.pairing.as_ref().is_some_and(|w| !w.is_active()) {
+            st.pairing = None;
+        }
+        if let Ok(ref device) = outcome {
+            st.store_my_device(device.clone());
+        }
+        outcome
+    };
+    match res {
+        Ok(device) => {
+            info!(
+                "🔗 [Graft] Equipo emparejado en «Mis equipos»: '{}' ({}…)",
+                device.alias,
+                &device.fingerprint[..device.fingerprint.len().min(12)]
+            );
+            let out = serde_json::to_vec(&PairFinishResponse { paired: true }).unwrap_or_default();
+            let _ = write_http_response(stream, 200, "OK", "application/json", &out);
+        }
+        Err(msg) => {
+            warn!("🔒 [Graft] Intento de emparejamiento fallido: {}", msg);
+            let _ = write_http_response(stream, 403, "Forbidden", "text/plain", msg.as_bytes());
+        }
+    }
+}
+
+fn handle_graft_get_activity(
+    stream: &mut LinkStream,
+    shared: &Arc<Mutex<LocalSendShared>>,
+    client_fp: Option<&str>,
+) {
+    if require_my_device_fp(stream, shared, client_fp).is_none() {
+        return;
+    }
+    let act_opt = {
+        let st = shared.lock().unwrap();
+        st.graft.active_local_activity(unix_now_secs()).cloned()
+    };
+    match act_opt {
+        Some(act) => {
+            let out = serde_json::to_vec(&act).unwrap_or_default();
+            let _ = write_http_response(stream, 200, "OK", "application/json", &out);
+        }
+        None => {
+            let _ = write_http_response(stream, 204, "No Content", "text/plain", b"");
+        }
+    }
+}
+
+fn handle_graft_post_file(
+    stream: &mut LinkStream,
+    shared: &Arc<Mutex<LocalSendShared>>,
+    client_fp: Option<&str>,
+    body: &[u8],
+) {
+    if require_my_device_fp(stream, shared, client_fp).is_none() {
+        return;
+    }
+    let Ok(req) = serde_json::from_slice::<GraftFileRequest>(body) else {
+        let _ = write_http_response(stream, 400, "Bad Request", "text/plain", b"Invalid JSON");
+        return;
+    };
+    // Solo se permite descargar el archivo exacto que está actualmente ofrecido en la actividad activa.
+    let offered_path = {
+        let st = shared.lock().unwrap();
+        let Some(act) = st.graft.active_local_activity(unix_now_secs()) else {
+            drop(st);
+            let _ = write_http_response(
+                stream,
+                403,
+                "Forbidden",
+                "text/plain",
+                b"No active graft activity",
+            );
+            return;
+        };
+        match &act.target {
+            GraftTarget::File {
+                path,
+                is_dir: false,
+                ..
+            } if path == &req.path => path.clone(),
+            _ => {
+                drop(st);
+                let _ = write_http_response(
+                    stream,
+                    403,
+                    "Forbidden",
+                    "text/plain",
+                    b"Requested path is not the active offered file",
+                );
+                return;
+            }
+        }
+    };
+
+    if is_desktop_entry_path(&offered_path) {
+        let _ = write_http_response(
+            stream,
+            403,
+            "Forbidden",
+            "text/plain",
+            b"Desktop entry files are not transferable",
+        );
+        return;
+    }
+
+    let Some(resolved) = resolve_portable_path(&offered_path) else {
+        let _ = write_http_response(stream, 403, "Forbidden", "text/plain", b"Invalid path");
+        return;
+    };
+    let Ok(meta) = fs::metadata(&resolved) else {
+        let _ = write_http_response(stream, 404, "Not Found", "text/plain", b"File not found");
+        return;
+    };
+    if !meta.is_file() || meta.len() > MAX_GRAFT_FILE_DOWNLOAD_BYTES {
+        let _ = write_http_response(
+            stream,
+            413,
+            "Payload Too Large",
+            "text/plain",
+            b"File not eligible",
+        );
+        return;
+    }
+    let Ok(mut file) = File::open(&resolved) else {
+        let _ = write_http_response(stream, 404, "Not Found", "text/plain", b"Cannot open file");
+        return;
+    };
+
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        meta.len()
+    );
+    if stream.write_all(header.as_bytes()).is_err() {
+        return;
+    }
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if stream.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = stream.flush();
+}
+
+fn handle_graft_get_clipboard(
+    stream: &mut LinkStream,
+    shared: &Arc<Mutex<LocalSendShared>>,
+    client_fp: Option<&str>,
+) {
+    if require_my_device_fp(stream, shared, client_fp).is_none() {
+        return;
+    }
+    let dto_opt = {
+        let st = shared.lock().unwrap();
+        st.graft
+            .active_local_clipboard(unix_now_secs())
+            .map(|c| GraftClipboardDto {
+                mime_type: c.mime_type.clone(),
+                sha256: c.sha256.clone(),
+                updated_at: c.updated_at,
+                data_hex: encode_hex(&c.data),
+            })
+    };
+    match dto_opt {
+        Some(dto) => {
+            let out = serde_json::to_vec(&dto).unwrap_or_default();
+            let _ = write_http_response(stream, 200, "OK", "application/json", &out);
+        }
+        None => {
+            let _ = write_http_response(stream, 204, "No Content", "text/plain", b"");
+        }
+    }
+}
+
+/// Realiza el emparejamiento SPAKE2 completo como Equipo B contra `ip:port` sobre mTLS.
+fn join_pairing_with_endpoint(
+    shared: &Arc<Mutex<LocalSendShared>>,
+    ip: IpAddr,
+    port: u16,
+    known_fp: Option<&str>,
+    code: &str,
+) -> Result<MyDevice, String> {
+    let norm_code = normalize_code(code);
+    if norm_code.len() != 6 {
+        return Err("El código de emparejamiento debe tener 6 dígitos".to_string());
+    }
+    let (our_fp, our_alias, our_model, client_identity) = {
+        let st = shared.lock().unwrap();
+        let ident = st.cert_path.clone().zip(st.key_path.clone());
+        (
+            st.fingerprint.clone(),
+            st.alias.clone(),
+            st.device_model.clone(),
+            ident,
+        )
+    };
+    if client_identity.is_none() {
+        return Err("Este equipo no tiene certificado TLS configurado para mTLS".to_string());
+    }
+    let auth = PeerAuth {
+        expected_fingerprint: known_fp.map(str::to_string),
+        client_identity,
+    };
+
+    // Paso 1: abrir conexión TLS y obtener la huella real del certificado del servidor (Equipo A).
+    let mut start_stream = connect_peer_stream(ip, port, "https", &auth)?;
+    let server_fp = match &start_stream {
+        LinkStream::Tls(tls) => tls.peer_certificate().as_ref().and_then(certificate_sha256),
+        LinkStream::Plain(_) => None,
+    }
+    .ok_or_else(|| "El equipo destino no presentó un certificado TLS válido".to_string())?;
+    if server_fp.eq_ignore_ascii_case(&our_fp) {
+        return Err("No puedes emparejar un equipo consigo mismo".to_string());
+    }
+
+    let (client_state, start_req) = ClientPairingState::start(&norm_code, &server_fp, &our_fp);
+    let start_body = serde_json::to_vec(&start_req).map_err(|e| e.to_string())?;
+    let start_hdr = format!(
+        "POST /api/malus/v1/graft/pair/start HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        ip,
+        port,
+        start_body.len()
+    );
+    start_stream
+        .write_all(start_hdr.as_bytes())
+        .and_then(|_| start_stream.write_all(&start_body))
+        .map_err(|e| format!("Error enviando pair/start: {}", e))?;
+    start_stream.flush().ok();
+    let (st1, body1) = read_http_response_bounded(start_stream, 64 * 1024)?;
+    if st1 != 200 {
+        let detail = String::from_utf8_lossy(&body1).trim().to_string();
+        return Err(if detail.is_empty() {
+            format!("El equipo rechazó el emparejamiento (HTTP {})", st1)
+        } else {
+            detail
+        });
+    }
+    let start_resp: PairStartResponse =
+        serde_json::from_slice(&body1).map_err(|e| format!("Respuesta pair/start inválida: {}", e))?;
+
+    // Paso 2: verificar MAC del Equipo A (atado a ambos certificados TLS) y enviar MAC del Equipo B.
+    let (finish_req, peer_device) =
+        client_state.verify_and_build_finish(&start_resp, &our_alias, &our_model)?;
+    let finish_body = serde_json::to_vec(&finish_req).map_err(|e| e.to_string())?;
+    let finish_auth = PeerAuth {
+        expected_fingerprint: Some(server_fp.clone()),
+        client_identity: PeerAuth::our_identity(shared),
+    };
+    let (st2, body2) = http_post_json(
+        ip,
+        port,
+        "https",
+        &finish_auth,
+        "/api/malus/v1/graft/pair/finish",
+        &finish_body,
+    )?;
+    if st2 != 200 {
+        let detail = String::from_utf8_lossy(&body2).trim().to_string();
+        return Err(if detail.is_empty() {
+            format!("Fallo confirmando el emparejamiento (HTTP {})", st2)
+        } else {
+            detail
+        });
+    }
+    let finish_resp: PairFinishResponse = serde_json::from_slice(&body2)
+        .map_err(|e| format!("Respuesta pair/finish inválida: {}", e))?;
+    if !finish_resp.paired {
+        return Err("El equipo destino no completó el emparejamiento".to_string());
+    }
+
+    {
+        let mut st = shared.lock().unwrap();
+        st.store_my_device(peer_device.clone());
+        let peer_id = format!("{}{}", LOCALSEND_PEER_PREFIX, peer_device.fingerprint);
+        st.peers.entry(peer_id.clone()).or_insert(LocalSendPeer {
+            id: peer_id,
+            fingerprint: peer_device.fingerprint.clone(),
+            alias: peer_device.alias.clone(),
+            device_model: peer_device.device_model.clone(),
+            device_type: peer_device.device_type.clone(),
+            ip,
+            port,
+            protocol: "https".to_string(),
+            last_seen: Instant::now(),
+        });
+    }
+    send_multicast_announcement(shared, false, false);
+    info!(
+        "🔗 [Graft] Emparejado correctamente con '{}' ({}…)",
+        peer_device.alias,
+        &peer_device.fingerprint[..peer_device.fingerprint.len().min(12)]
+    );
+    Ok(peer_device)
+}
+
+fn fetch_remote_graft_activity(shared: &Arc<Mutex<LocalSendShared>>, peer: &LocalSendPeer) {
+    if !peer.protocol.eq_ignore_ascii_case("https") {
+        return;
+    }
+    let auth = PeerAuth::for_peer(shared, peer);
+    let res = http_get_bounded(
+        peer.ip,
+        peer.port,
+        "https",
+        &auth,
+        "/api/malus/v1/graft/activity",
+        64 * 1024,
+    );
+    match res {
+        Ok((200, body)) => {
+            if let Ok(activity) = serde_json::from_slice::<GraftActivity>(&body) {
+                if activity.validate().is_ok() {
+                    let mut st = shared.lock().unwrap();
+                    let (alias, model, dtype) = st
+                        .my_device_by_fp(&peer.fingerprint)
+                        .map(|d| {
+                            (
+                                if d.alias.is_empty() {
+                                    peer.alias.clone()
+                                } else {
+                                    d.alias.clone()
+                                },
+                                if d.device_model.is_empty() {
+                                    peer.device_model.clone()
+                                } else {
+                                    d.device_model.clone()
+                                },
+                                if d.device_type.is_empty() {
+                                    peer.device_type.clone()
+                                } else {
+                                    d.device_type.clone()
+                                },
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            (
+                                peer.alias.clone(),
+                                peer.device_model.clone(),
+                                peer.device_type.clone(),
+                            )
+                        });
+                    let offer = RemoteGraftOffer {
+                        device_fingerprint: peer.fingerprint.clone(),
+                        device_alias: alias,
+                        device_model: model,
+                        device_type: dtype,
+                        activity,
+                    };
+                    st.graft.set_remote_offer(&peer.fingerprint, Some(offer));
+                }
+            }
+        }
+        Ok((204, _)) | Ok((403, _)) => {
+            let mut st = shared.lock().unwrap();
+            st.graft.set_remote_offer(&peer.fingerprint, None);
+        }
+        _ => {}
+    }
+}
+
+fn fetch_remote_graft_clipboard(shared: &Arc<Mutex<LocalSendShared>>, peer: &LocalSendPeer) {
+    if !peer.protocol.eq_ignore_ascii_case("https") {
+        return;
+    }
+    let auth = PeerAuth::for_peer(shared, peer);
+    // 4 MiB en hex son ~8 MiB + JSON; 10 MiB de cota estricta.
+    let res = http_get_bounded(
+        peer.ip,
+        peer.port,
+        "https",
+        &auth,
+        "/api/malus/v1/graft/clipboard",
+        10 * 1024 * 1024,
+    );
+    let Ok((200, body)) = res else {
+        return;
+    };
+    let Ok(dto) = serde_json::from_slice::<GraftClipboardDto>(&body) else {
+        return;
+    };
+    let mime_lower = dto.mime_type.trim().to_ascii_lowercase();
+    if mime_lower.is_empty() || mime_lower.len() > 128 || mime_lower.contains("svg") {
+        return;
+    }
+    let Some(data) = decode_hex(&dto.data_hex) else {
+        return;
+    };
+    if data.is_empty() || data.len() > MAX_UNIVERSAL_CLIPBOARD_BYTES {
+        return;
+    }
+    let computed_sha = sha256_hex(&data);
+    if !computed_sha.eq_ignore_ascii_case(&dto.sha256) {
+        return;
+    }
+    {
+        let mut st = shared.lock().unwrap();
+        if !st.graft.enabled || !st.graft.universal_clipboard_enabled || st.graft.session_locked {
+            return;
+        }
+        st.graft.mark_remote_clipboard_injected(computed_sha);
+    }
+    if let Err(err) = malus_de_common::clipboard::inject_remote(&dto.mime_type, &data) {
+        warn!(
+            "⚠️ [Graft] No se pudo inyectar portapapeles remoto de '{}': {}",
+            peer.alias, err
+        );
+    } else {
+        info!(
+            "📋 [Graft] Portapapeles universal recibido de '{}' ({}, {} B)",
+            peer.alias,
+            dto.mime_type,
+            data.len()
+        );
+    }
+}
+
+fn activate_graft_offer(
+    shared: &Arc<Mutex<LocalSendShared>>,
+    offer: &RemoteGraftOffer,
+    peer_opt: Option<&LocalSendPeer>,
+    downloads_dir: &Path,
+) -> Result<String, String> {
+    match &offer.activity.target {
+        GraftTarget::Url { url } => {
+            if !is_valid_graft_url(url) {
+                return Err("URL de Graft inválida o esquema no permitido".to_string());
+            }
+            spawn_detached("xdg-open", &[url.as_str()])?;
+            Ok(format!("Abriendo URL desde {}", offer.device_alias))
+        }
+        GraftTarget::File {
+            path,
+            is_dir: true,
+            ..
+        } => {
+            let resolved = resolve_portable_path(path).unwrap_or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/"))
+            });
+            let dir_to_open = if resolved.is_dir() {
+                resolved
+            } else {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or(resolved)
+            };
+            if offer.activity.app_id == "dev.malus.Terminal" {
+                let dir_str = dir_to_open.to_string_lossy().to_string();
+                spawn_detached("malus-de-terminal", &["--working-directory", &dir_str])?;
+            } else if offer.activity.app_id == "dev.malus.Branches" {
+                let mut act = offer.activity.clone();
+                if let GraftTarget::File {
+                    path: ref mut p, ..
+                } = act.target
+                {
+                    *p = dir_to_open.to_string_lossy().to_string();
+                }
+                if let Ok(handoff_file) = write_graft_handoff_file(&act) {
+                    let hf_str = handoff_file.to_string_lossy().to_string();
+                    spawn_detached("malus-de-branches", &["--graft", &hf_str])?;
+                } else {
+                    let dir_str = dir_to_open.to_string_lossy().to_string();
+                    spawn_detached("malus-de-branches", &[&dir_str])?;
+                }
+            } else {
+                let dir_str = dir_to_open.to_string_lossy().to_string();
+                spawn_detached("xdg-open", &[&dir_str])?;
+            }
+            Ok(format!("Continuando carpeta desde {}", offer.device_alias))
+        }
+        GraftTarget::File {
+            path,
+            size,
+            is_dir: false,
+            ..
+        } => {
+            if is_desktop_entry_path(path) {
+                return Err("No se permite abrir lanzadores .desktop mediante Graft".to_string());
+            }
+            // Si el archivo ya existe localmente con el mismo tamaño, abrirlo directo; si no, descargarlo.
+            let local_target = match resolve_portable_path(path) {
+                Some(p)
+                    if p.is_file()
+                        && (*size == 0
+                            || fs::metadata(&p).map(|m| m.len()).unwrap_or(0) == *size) =>
+                {
+                    p
+                }
+                _ => {
+                    let peer = peer_opt.ok_or_else(|| {
+                        "El equipo remoto no está accesible para descargar el archivo".to_string()
+                    })?;
+                    download_graft_file(shared, peer, path, downloads_dir)?
+                }
+            };
+            if offer.activity.app_id == "dev.malus.Branches" {
+                let mut act = offer.activity.clone();
+                if let GraftTarget::File {
+                    path: ref mut p, ..
+                } = act.target
+                {
+                    *p = local_target.to_string_lossy().to_string();
+                }
+                if let Ok(handoff_file) = write_graft_handoff_file(&act) {
+                    let hf_str = handoff_file.to_string_lossy().to_string();
+                    spawn_detached("malus-de-branches", &["--graft", &hf_str])?;
+                } else {
+                    let p_str = local_target.to_string_lossy().to_string();
+                    spawn_detached("malus-de-branches", &[&p_str])?;
+                }
+            } else {
+                let p_str = local_target.to_string_lossy().to_string();
+                spawn_detached("xdg-open", &[&p_str])?;
+            }
+            Ok(format!("Continuando archivo desde {}", offer.device_alias))
+        }
+        GraftTarget::None => {
+            if offer.activity.app_id == "dev.malus.Terminal" {
+                spawn_detached("malus-de-terminal", &[])?;
+            } else if offer.activity.app_id == "dev.malus.Branches" {
+                spawn_detached("malus-de-branches", &[])?;
+            } else {
+                return Err("Aplicación sin lanzador directo soportado".to_string());
+            }
+            Ok(format!("Continuando aplicación desde {}", offer.device_alias))
+        }
+    }
+}
+
+fn download_graft_file(
+    shared: &Arc<Mutex<LocalSendShared>>,
+    peer: &LocalSendPeer,
+    remote_portable_path: &str,
+    downloads_dir: &Path,
+) -> Result<PathBuf, String> {
+    if is_desktop_entry_path(remote_portable_path) {
+        return Err("No se permite descargar archivos .desktop".to_string());
+    }
+    let auth = PeerAuth::for_peer(shared, peer);
+    let body = serde_json::to_vec(&GraftFileRequest {
+        path: remote_portable_path.to_string(),
+    })
+    .map_err(|e| e.to_string())?;
+    let mut stream = connect_peer_stream(peer.ip, peer.port, "https", &auth)?;
+    let header = format!(
+        "POST /api/malus/v1/graft/file HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        peer.ip,
+        peer.port,
+        body.len()
+    );
+    stream
+        .write_all(header.as_bytes())
+        .and_then(|_| stream.write_all(&body))
+        .map_err(|e| format!("Error solicitando archivo Graft: {}", e))?;
+    stream.flush().ok();
+
+    let mut reader = BufReader::new(stream);
+    let status_line = read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Respuesta vacía al descargar archivo Graft".to_string())?;
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(500);
+    let mut content_length: Option<u64> = None;
+    let mut header_count = 0usize;
+    while let Some(line) = read_line_limited(&mut reader, MAX_HTTP_LINE_BYTES)
+        .map_err(|e| e.to_string())?
+    {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        header_count += 1;
+        if header_count > MAX_HTTP_HEADERS {
+            return Err("Demasiadas cabeceras al descargar archivo Graft".to_string());
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_length = v.trim().parse::<u64>().ok();
+            }
+        }
+    }
+    if status != 200 {
+        return Err(format!("El equipo remoto rechazó la descarga (HTTP {})", status));
+    }
+    let len = content_length.ok_or_else(|| "Falta Content-Length en archivo Graft".to_string())?;
+    if len > MAX_GRAFT_FILE_DOWNLOAD_BYTES {
+        return Err("El archivo remoto supera el límite permitido para Graft".to_string());
+    }
+
+    let raw_name = Path::new(remote_portable_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("graft-file");
+    let rel = sanitize_relative_filename(raw_name, "graft");
+    ensure_safe_destination_parent(downloads_dir, &rel).map_err(|e| e.to_string())?;
+    let final_path = unique_destination_path(downloads_dir, &rel);
+    let tmp_path = downloads_dir.join(format!(".graft-{}.part", random_hex(12)));
+
+    let write_res = (|| -> io::Result<()> {
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        let mut limited = LimitedWriter {
+            inner: &mut out,
+            remaining: len,
+        };
+        let written = copy_exact_body(&mut reader, &mut limited, len)?;
+        limited.flush()?;
+        if written != len {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "descarga incompleta",
+            ));
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Fallo guardando archivo Graft: {}", err));
+    }
+    fs::rename(&tmp_path, &final_path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("No se pudo finalizar archivo Graft: {}", e)
+    })?;
+    Ok(final_path)
+}
+
+fn spawn_detached(program: &str, args: &[&str]) -> Result<(), String> {
+    Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("No se pudo abrir '{}': {}", program, e))
 }
 
 fn write_http_response(
@@ -2478,21 +3723,47 @@ fn extract_cert_sha256_fingerprint(cert_path: &Path) -> Option<String> {
     }
 }
 
-fn load_trusted_peers(data_dir: &Path) -> HashSet<String> {
-    let path = data_dir.join("trusted_peers.json");
-    fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .map(|v| v.into_iter().collect())
-        .unwrap_or_default()
+const CONTACTS_FILE: &str = "trusted_peers.json";
+
+fn sorted_contacts(contacts: &HashMap<String, LinkContact>) -> Vec<LinkContact> {
+    let mut list: Vec<LinkContact> = contacts.values().cloned().collect();
+    // Los que aún no tienen nombre, al final.
+    list.sort_by_cached_key(|c| (c.alias.is_empty(), c.alias.to_lowercase(), c.fingerprint.clone()));
+    list
 }
 
-fn save_trusted_peers(data_dir: &Path, list: &[String]) {
-    let _ = fs::create_dir_all(data_dir);
-    let path = data_dir.join("trusted_peers.json");
-    if let Ok(json) = serde_json::to_string_pretty(list) {
-        let _ = fs::write(path, json);
+fn load_contacts(data_dir: &Path) -> HashMap<String, LinkContact> {
+    /// Antes solo se guardaba la huella.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Contact(LinkContact),
+        Fingerprint(String),
     }
+    fs::read_to_string(data_dir.join(CONTACTS_FILE))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<Stored>>(&raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|stored| match stored {
+            Stored::Contact(contact) => contact,
+            Stored::Fingerprint(fingerprint) => LinkContact {
+                fingerprint,
+                alias: String::new(),
+                device_model: String::new(),
+                device_type: String::new(),
+                added: 0,
+            },
+        })
+        .map(|contact| (contact.fingerprint.clone(), contact))
+        .collect()
+}
+
+fn save_contacts(data_dir: &Path, list: &[LinkContact]) -> io::Result<()> {
+    fs::create_dir_all(data_dir)?;
+    let json = serde_json::to_string_pretty(list)?;
+    malus_de_common::config::write_file_atomic_if_changed(&data_dir.join(CONTACTS_FILE), &json)?;
+    Ok(())
 }
 
 pub(crate) fn sanitize_relative_filename(raw: &str, fallback_id: &str) -> PathBuf {
@@ -2751,7 +4022,11 @@ mod tests {
             sessions: HashMap::new(),
             prompt_active: false,
             ask_user: |_, _, _, _, _| true,
-            trusted_fingerprints: HashSet::new(),
+            data_dir: test_data_dir(),
+            contacts: HashMap::new(),
+            my_devices: HashMap::new(),
+            pairing: None,
+            graft: GraftState::default(),
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -2793,7 +4068,11 @@ mod tests {
             sessions: HashMap::new(),
             prompt_active: false,
             ask_user: |_, _, _, _, _| true,
-            trusted_fingerprints: HashSet::new(),
+            data_dir: test_data_dir(),
+            contacts: HashMap::new(),
+            my_devices: HashMap::new(),
+            pairing: None,
+            graft: GraftState::default(),
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -2848,7 +4127,11 @@ mod tests {
             prompt_active: false,
             // El usuario rechaza (o no contesta) la pregunta de «Todos».
             ask_user: |_, _, _, _, _| false,
-            trusted_fingerprints: HashSet::new(),
+            data_dir: test_data_dir(),
+            contacts: HashMap::new(),
+            my_devices: HashMap::new(),
+            pairing: None,
+            graft: GraftState::default(),
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -2890,7 +4173,11 @@ mod tests {
             sessions: HashMap::new(),
             prompt_active: false,
             ask_user: |_, _, _, _, _| true,
-            trusted_fingerprints: HashSet::new(),
+            data_dir: test_data_dir(),
+            contacts: HashMap::new(),
+            my_devices: HashMap::new(),
+            pairing: None,
+            graft: GraftState::default(),
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -2949,7 +4236,11 @@ mod tests {
             sessions: HashMap::new(),
             prompt_active: false,
             ask_user: |_, _, _, _, _| true,
-            trusted_fingerprints: HashSet::new(),
+            data_dir: test_data_dir(),
+            contacts: HashMap::new(),
+            my_devices: HashMap::new(),
+            pairing: None,
+            graft: GraftState::default(),
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -2991,7 +4282,11 @@ mod tests {
             sessions: HashMap::new(),
             prompt_active: false,
             ask_user: |_, _, _, _, _| true,
-            trusted_fingerprints: HashSet::new(),
+            data_dir: test_data_dir(),
+            contacts: HashMap::new(),
+            my_devices: HashMap::new(),
+            pairing: None,
+            graft: GraftState::default(),
             last_received_files: Vec::new(),
             last_error: None,
         }));
@@ -3033,6 +4328,21 @@ mod tests {
         }
     }
 
+    fn contact(fingerprint: &str, alias: &str) -> LinkContact {
+        LinkContact {
+            fingerprint: fingerprint.to_string(),
+            alias: alias.to_string(),
+            device_model: String::new(),
+            device_type: String::new(),
+            added: 0,
+        }
+    }
+
+    /// Carpeta de datos de las pruebas que no miran los contactos: no se puede escribir en ella.
+    fn test_data_dir() -> PathBuf {
+        PathBuf::from("/dev/null/malus-link")
+    }
+
     fn engine_state(
         mode: AirDropMode,
         alias: &str,
@@ -3059,7 +4369,11 @@ mod tests {
             sessions: HashMap::new(),
             prompt_active: false,
             ask_user: |_, _, _, _, _| true,
-            trusted_fingerprints: trusted.iter().map(|s| s.to_string()).collect(),
+            data_dir: downloads_dir.join("datos"),
+            contacts: trusted.iter().map(|fp| (fp.to_string(), contact(fp, ""))).collect(),
+            my_devices: HashMap::new(),
+            pairing: None,
+            graft: GraftState::default(),
             last_received_files: Vec::new(),
             last_error: None,
         }))
@@ -3186,12 +4500,97 @@ mod tests {
         assert!(res.is_err(), "no debe enviar a un certificado ajeno");
         assert!(!dl.join("secreto.txt").exists());
         assert!(
-            !sender_shared.lock().unwrap().trusted_fingerprints.contains(&claimed),
+            !sender_shared.lock().unwrap().contacts.contains_key(&claimed),
             "un envío fallido por identidad no crea un contacto"
         );
 
         running.store(false, Ordering::SeqCst);
         let _ = handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn only_a_peer_that_accepts_over_https_becomes_a_contact() {
+        let tmp = scratch("contacts");
+        let recv_id = make_identity(&tmp.join("recv"));
+        let dl = tmp.join("dl");
+        fs::create_dir_all(&dl).unwrap();
+        let running = Arc::new(AtomicBool::new(true));
+        let recv = engine_state(AirDropMode::Everyone, "Mac", &recv_id.fp, 0, Some(&recv_id), &dl, &[]);
+        recv.lock().unwrap().ask_user = |_, _, _, _, _| false;
+        let (port, handle) = spawn_receiver(&recv, &running);
+        let sender_shared = engine_state(AirDropMode::Everyone, "Emisor", "SENDER", 0, None, &tmp, &[]);
+        let peer_id = add_peer(&sender_shared, &recv_id.fp, port);
+        let sender = LocalSendEngine {
+            shared: Arc::clone(&sender_shared),
+            running: Arc::clone(&running),
+        };
+        let src = tmp.join("nota.txt");
+        fs::write(&src, b"hola").unwrap();
+        let src = src.to_str().unwrap();
+
+        // Rechaza el archivo y el texto: no es un contacto.
+        assert!(sender.send_file(&peer_id, src).is_err());
+        assert!(sender.send_text_or_url(&peer_id, "hola").is_err());
+        assert!(sender.contacts().is_empty());
+
+        // Sin HTTPS tampoco, y se le puede seguir enviando.
+        recv.lock().unwrap().ask_user = |_, _, _, _, _| true;
+        sender_shared.lock().unwrap().peers.get_mut(&peer_id).unwrap().protocol = "http".to_string();
+        for _ in 0..2 {
+            sender.send_file(&peer_id, src).expect("envío por HTTP");
+        }
+        assert!(sender.contacts().is_empty());
+
+        // Acepta por HTTPS: contacto con nombre y fecha, y guardado en disco.
+        sender_shared.lock().unwrap().peers.get_mut(&peer_id).unwrap().protocol = "https".to_string();
+        sender.send_file(&peer_id, src).expect("envío por HTTPS");
+        let list = sender.contacts();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].fingerprint.as_str(), list[0].alias.as_str()), (recv_id.fp.as_str(), "Receptor"));
+        assert!(list[0].added > 0);
+        let data_dir = sender_shared.lock().unwrap().data_dir.clone();
+        assert_eq!(sorted_contacts(&load_contacts(&data_dir)), list);
+
+        // Quitarlo también lo borra del disco.
+        assert!(sender.remove_contact(&recv_id.fp));
+        assert!(!sender.remove_contact(&recv_id.fp));
+        assert!(load_contacts(&data_dir).is_empty());
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn contacts_saved_without_a_name_get_it_when_seen_with_their_certificate() {
+        let tmp = scratch("contacts_old");
+        let fp = "CD".repeat(32);
+        fs::write(tmp.join(CONTACTS_FILE), format!("[\"{fp}\"]")).unwrap();
+        assert_eq!(load_contacts(&tmp), HashMap::from([(fp.clone(), contact(&fp, ""))]));
+
+        let shared = engine_state(AirDropMode::ContactsOnly, "PC", "PC", 0, None, &tmp, &[&fp]);
+        let seen = |authenticated: bool| {
+            let dto = AnnouncementDto {
+                alias: "MacBook".to_string(),
+                version: LOCALSEND_PROTOCOL_VERSION.to_string(),
+                device_model: Some("macOS".to_string()),
+                device_type: Some("desktop".to_string()),
+                fingerprint: fp.clone(),
+                port: 53317,
+                protocol: "https".to_string(),
+                download: false,
+                announce: false,
+                graft_seq: None,
+                clip_seq: None,
+            };
+            handle_discovered_announcement(&shared, dto, IpAddr::V4(Ipv4Addr::LOCALHOST), authenticated);
+            shared.lock().unwrap().contacts[&fp].alias.clone()
+        };
+        // Un anuncio suelto lo puede enviar cualquiera: no le pone nombre.
+        assert_eq!(seen(false), "");
+        assert_eq!(seen(true), "MacBook");
+        assert_eq!(load_contacts(&tmp.join("datos"))[&fp].device_model, "macOS");
         let _ = fs::remove_dir_all(&tmp);
     }
 
@@ -3214,6 +4613,8 @@ mod tests {
                 protocol: "https".to_string(),
                 download: false,
                 announce: false,
+                graft_seq: None,
+                clip_seq: None,
             },
             files: HashMap::from([(
                 "f1".to_string(),
@@ -3356,6 +4757,8 @@ mod tests {
                 protocol: "http".to_string(),
                 download: false,
                 announce: false,
+                graft_seq: None,
+                clip_seq: None,
             },
             files: HashMap::from([(
                 "x/../../.bashrc".to_string(),
@@ -3412,6 +4815,8 @@ mod tests {
             protocol: protocol.to_string(),
             download: false,
             announce: false,
+            graft_seq: None,
+            clip_seq: None,
         };
 
         // Registro inicial por HTTPS
@@ -3469,6 +4874,8 @@ mod tests {
                 protocol: "http".to_string(),
                 download: false,
                 announce: false,
+                graft_seq: None,
+                clip_seq: None,
             },
             files: HashMap::from([(
                 "f1".to_string(),
@@ -3626,6 +5033,8 @@ mod tests {
             protocol: "http".to_string(),
             download: false,
             announce: false,
+            graft_seq: None,
+            clip_seq: None,
         };
         handle_discovered_announcement(
             &recv,
@@ -3674,6 +5083,8 @@ mod tests {
                 protocol: "http".to_string(),
                 download: false,
                 announce: false,
+                graft_seq: None,
+                clip_seq: None,
             },
             files,
         };
@@ -3711,6 +5122,253 @@ mod tests {
 
         running.store(false, Ordering::SeqCst);
         let _ = handle.join();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    // ---------------------------------------------------------------------
+    // Graft (ADR 0018 Fases 1–5): emparejamiento SPAKE2, mTLS, actividad y portapapeles
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn graft_spake2_pairing_and_mtls_activity_enforcement() {
+        let tmp = scratch("graft-e2e");
+        let id_a = make_identity(&tmp.join("a"));
+        let id_b = make_identity(&tmp.join("b"));
+        let id_contact = make_identity(&tmp.join("contact"));
+        let dl_a = tmp.join("dl_a");
+        let dl_b = tmp.join("dl_b");
+        fs::create_dir_all(&dl_a).unwrap();
+        fs::create_dir_all(&dl_b).unwrap();
+
+        let running = Arc::new(AtomicBool::new(true));
+        // Equipo A tiene a `id_contact` en contactos LocalSend, pero NO en `my_devices`.
+        let shared_a = engine_state(
+            AirDropMode::ContactsOnly,
+            "Equipo A",
+            &id_a.fp,
+            0,
+            Some(&id_a),
+            &dl_a,
+            &[id_contact.fp.as_str()],
+        );
+        shared_a.lock().unwrap().graft.enabled = true;
+        shared_a.lock().unwrap().graft.universal_clipboard_enabled = true;
+        let (port_a, handle_a) = spawn_receiver(&shared_a, &running);
+
+        let shared_b = engine_state(
+            AirDropMode::Off,
+            "Equipo B",
+            &id_b.fp,
+            0,
+            Some(&id_b),
+            &dl_b,
+            &[],
+        );
+        shared_b.lock().unwrap().graft.enabled = true;
+        shared_b.lock().unwrap().graft.universal_clipboard_enabled = true;
+
+        let engine_a = LocalSendEngine {
+            shared: Arc::clone(&shared_a),
+            running: Arc::clone(&running),
+        };
+        let engine_b = LocalSendEngine {
+            shared: Arc::clone(&shared_b),
+            running: Arc::clone(&running),
+        };
+
+        // 1. Antes de emparejar, tanto Equipo B como un contacto LocalSend reciben 403 en /graft/activity.
+        let auth_b = PeerAuth {
+            expected_fingerprint: Some(id_a.fp.clone()),
+            client_identity: Some((id_b.cert.clone(), id_b.key.clone())),
+        };
+        let auth_contact = PeerAuth {
+            expected_fingerprint: Some(id_a.fp.clone()),
+            client_identity: Some((id_contact.cert.clone(), id_contact.key.clone())),
+        };
+        assert_eq!(
+            http_get_bounded(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port_a,
+                "https",
+                &auth_b,
+                "/api/malus/v1/graft/activity",
+                16 * 1024,
+            )
+            .unwrap()
+            .0,
+            403
+        );
+        assert_eq!(
+            http_get_bounded(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port_a,
+                "https",
+                &auth_contact,
+                "/api/malus/v1/graft/activity",
+                16 * 1024,
+            )
+            .unwrap()
+            .0,
+            403
+        );
+
+        // 2. Equipo A abre ventana SPAKE2; un código incorrecto desde Equipo B falla.
+        let (code, rem) = engine_a.start_pairing();
+        assert_eq!(code.len(), 6);
+        assert!(rem > 0);
+        let wrong_code = if code == "000000" { "111111" } else { "000000" };
+        let target_a = format!("127.0.0.1:{port_a}");
+        assert!(engine_b.join_pairing(&target_a, wrong_code).is_err());
+        assert!(engine_a.my_devices().is_empty());
+
+        // 3. Con el código correcto, ambos quedan guardados mutuamente en «Mis equipos».
+        let paired = engine_b
+            .join_pairing(&target_a, &code)
+            .expect("emparejamiento SPAKE2 debe completarse");
+        assert_eq!(paired.fingerprint, id_a.fp);
+        assert_eq!(engine_a.my_devices().len(), 1);
+        assert_eq!(engine_b.my_devices().len(), 1);
+        assert_eq!(engine_a.my_devices()[0].fingerprint, id_b.fp);
+
+        // 4. Sin actividad publicada -> 204 No Content.
+        assert_eq!(
+            http_get_bounded(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port_a,
+                "https",
+                &auth_b,
+                "/api/malus/v1/graft/activity",
+                16 * 1024,
+            )
+            .unwrap()
+            .0,
+            204
+        );
+
+        // 5. Publicar actividad de archivo en Equipo A -> Equipo B recibe 200 y puede descargar SOLO ese archivo.
+        let offered_file = tmp.join("nota-graft.txt");
+        let other_file = tmp.join("privado.txt");
+        fs::write(&offered_file, b"contenido graft").unwrap();
+        fs::write(&other_file, b"no ofrecido").unwrap();
+
+        engine_a
+            .publish_graft_activity(GraftActivity {
+                activity_type: "malus.branches.file".into(),
+                app_id: "dev.malus.Branches".into(),
+                title: "nota-graft.txt".into(),
+                target: GraftTarget::File {
+                    path: offered_file.to_string_lossy().to_string(),
+                    size: 15,
+                    mtime: 100,
+                    is_dir: false,
+                },
+                state: serde_json::json!({ "view": "list" }),
+                updated_at: unix_now_secs(),
+            })
+            .unwrap();
+        engine_a.set_focused_app(Some("dev.malus.Branches".into()));
+
+        let (st_act, body_act) = http_get_bounded(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port_a,
+            "https",
+            &auth_b,
+            "/api/malus/v1/graft/activity",
+            16 * 1024,
+        )
+        .unwrap();
+        assert_eq!(st_act, 200);
+        let parsed_act: GraftActivity = serde_json::from_slice(&body_act).unwrap();
+        assert_eq!(parsed_act.title, "nota-graft.txt");
+
+        // Pedir un archivo distinto al ofrecido debe devolver 403.
+        let bad_req = serde_json::to_vec(&GraftFileRequest {
+            path: other_file.to_string_lossy().to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            http_post_json(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port_a,
+                "https",
+                &auth_b,
+                "/api/malus/v1/graft/file",
+                &bad_req,
+            )
+            .unwrap()
+            .0,
+            403
+        );
+
+        // Pedir el archivo ofrecido sí devuelve 200 y el contenido exacto.
+        let ok_req = serde_json::to_vec(&GraftFileRequest {
+            path: offered_file.to_string_lossy().to_string(),
+        })
+        .unwrap();
+        let (st_file, body_file) = http_post_json(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port_a,
+            "https",
+            &auth_b,
+            "/api/malus/v1/graft/file",
+            &ok_req,
+        )
+        .unwrap();
+        assert_eq!(st_file, 200);
+        assert_eq!(body_file, b"contenido graft");
+
+        // 6. Al bloquear la sesión en Equipo A -> 204 No Content.
+        engine_a.set_session_locked(true);
+        assert_eq!(
+            http_get_bounded(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port_a,
+                "https",
+                &auth_b,
+                "/api/malus/v1/graft/activity",
+                16 * 1024,
+            )
+            .unwrap()
+            .0,
+            204
+        );
+        engine_a.set_session_locked(false);
+
+        // 7. Portapapeles Universal: Equipo A publica texto -> Equipo B lo recupera vía mTLS.
+        assert!(engine_a
+            .publish_universal_clipboard("text/plain".into(), b"copiado en A".to_vec())
+            .unwrap());
+        let (st_clip, body_clip) = http_get_bounded(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port_a,
+            "https",
+            &auth_b,
+            "/api/malus/v1/graft/clipboard",
+            64 * 1024,
+        )
+        .unwrap();
+        assert_eq!(st_clip, 200);
+        let clip_dto: GraftClipboardDto = serde_json::from_slice(&body_clip).unwrap();
+        assert_eq!(clip_dto.mime_type, "text/plain");
+        assert_eq!(decode_hex(&clip_dto.data_hex).unwrap(), b"copiado en A");
+
+        // 8. Contacto LocalSend sigue recibiendo 403 en /graft/clipboard.
+        assert_eq!(
+            http_get_bounded(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port_a,
+                "https",
+                &auth_contact,
+                "/api/malus/v1/graft/clipboard",
+                64 * 1024,
+            )
+            .unwrap()
+            .0,
+            403
+        );
+
+        running.store(false, Ordering::SeqCst);
+        let _ = handle_a.join();
         let _ = fs::remove_dir_all(&tmp);
     }
 }

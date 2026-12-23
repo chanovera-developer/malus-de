@@ -71,6 +71,35 @@ pub fn send(command: &ClipboardCommand) -> std::io::Result<()> {
     stream.write_all(line.as_bytes())
 }
 
+/// Inyecta en `malus-de-clipboard` un contenido recibido desde otro equipo por Graft
+/// (Portapapeles Universal, ADR 0018 Fase 5) marcándolo `remote_origin: true` para evitar
+/// bucles de replicación.
+pub fn inject_remote(mime_type: &str, data: &[u8]) -> std::io::Result<()> {
+    #[derive(Serialize)]
+    struct RemoteCaptureHeader<'a> {
+        mime_type: &'a str,
+        size: usize,
+        primary_selection: bool,
+        sensitive_hint: bool,
+        remote_origin: bool,
+    }
+    let path = socket_path()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "XDG_RUNTIME_DIR"))?;
+    let mut stream = crate::ipc::connect_verified_unix_socket(&path)?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let mut header = serde_json::to_string(&RemoteCaptureHeader {
+        mime_type,
+        size: data.len(),
+        primary_selection: false,
+        sensitive_hint: false,
+        remote_origin: true,
+    })
+    .map_err(std::io::Error::other)?;
+    header.push('\n');
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(data)
+}
+
 /// Tipo de contenido de un elemento (filtros de la barra lateral e iconos).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ClipKind {

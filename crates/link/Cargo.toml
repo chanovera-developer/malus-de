@@ -16,3 +16,7 @@ zbus = { workspace = true }
 async-channel = { workspace = true }
 gio = { workspace = true }
 glib = { workspace = true }
+spake2 = "0.4"
+hmac = "0.12"
+sha2 = "0.10"
+getrandom = "0.2"
