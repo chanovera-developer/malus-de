@@ -27,7 +27,8 @@
 - **Disco de arranque (`General08.png`)**:
   - Muestra el volumen raíz activo y permite reiniciar el sistema (`systemctl reboot`).
 - **Elementos de inicio (`General09.png` / `General10.png`)**:
-  - Gestión real de entradas XDG Autostart (`~/.config/autostart/*.desktop`) con creación `+` y eliminación `-`, más vista de extensiones por app y por categoría.
+  - Elementos de inicio (`+` / `-`) y apps en segundo plano (interruptor) sobre entradas XDG Autostart, que el compositor abre al iniciar sesión ([`autostart.rs`](../../crates/common/src/autostart.rs)).
+  - Extensiones: `por implementar`; la lista del panel sale vacía hasta que existan.
 - **Fecha y hora (`General11.png`)**:
   - Sincronización NTP (`timedatectl set-ntp`), reloj de 24 horas (`org.gnome.desktop.interface` `clock-format`) y zona horaria activa (`/etc/localtime`).
 - **Idioma y región (`General12.png`)**:

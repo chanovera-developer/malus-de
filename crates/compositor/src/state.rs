@@ -13282,11 +13282,11 @@ fn should_play_black_hole_for_close(
     true
 }
 
-/// Si existe una instantánea pendiente de ventanas de la sesión anterior,
-/// lanza un hilo en segundo plano que espera a que el shell y XWayland estén listos
-/// y restaura las aplicaciones de forma one-shot.
-pub fn spawn_pending_session_restore_thread(socket_name: String) {
-    if !malus_de_common::session_restore::has_pending_session_state() {
+/// Lanza un hilo que espera a que el shell y XWayland estén listos, restaura las ventanas de la
+/// sesión anterior y, si `login_items`, abre los elementos de inicio. En una sesión anidada no se
+/// abren: son los del escritorio que la contiene.
+pub fn spawn_session_start_thread(socket_name: String, login_items: bool) {
+    if !login_items && !malus_de_common::session_restore::has_pending_session_state() {
         return;
     }
     std::thread::spawn(move || {
@@ -13303,13 +13303,11 @@ pub fn spawn_pending_session_restore_thread(socket_name: String) {
                 }
             }
         }
-        let restored = malus_de_common::session_restore::restore_pending_session_blocking(Some(
-            &socket_name,
-        ));
-        tracing::info!(
-            "✅ [SessionRestore] Restauración de sesión completada ({} app(s) lanzada(s))",
-            restored
-        );
+        if login_items {
+            malus_de_common::autostart::start_session(Some(&socket_name));
+        } else {
+            malus_de_common::session_restore::restore_pending_session_blocking(Some(&socket_name));
+        }
     });
 }
 

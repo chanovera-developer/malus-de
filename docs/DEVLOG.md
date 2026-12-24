@@ -4,6 +4,30 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Ajustes: los elementos de inicio se abren de verdad
+
+**General > Elementos de inicio** con el diseño de macOS Tahoe, a partir de un video de referencia.
+
+### Causa
+- Nada ejecutaba las entradas de autostart: lo que se añadía en Ajustes o con «Abrir al iniciar sesión» en el Dock no se abría nunca.
+- Ajustes escribía en `~/.config/autostart` y el Dock en `~/.config/malus-de/autostart`: ninguno veía lo del otro.
+
+### Cambios Clave
+- **[`autostart.rs`](../crates/common/src/autostart.rs)**, común a Ajustes, el Dock, Información del sistema y el compositor. Lee `~/.config/malus-de/autostart`, `~/.config/autostart` y `/etc/xdg/autostart`, en ese orden de prioridad.
+- **El compositor las abre** tras restaurar las ventanas de la sesión anterior; un elemento de inicio cuya ventana ya se ha restaurado no se abre otra vez. En una sesión anidada no se abre nada.
+- **Lo que es solo para GNOME no se abre**, aunque Malus se presente como `Malus:GNOME`: el llavero ya lo arranca `malus-session`. Tampoco lo que GNOME excluye.
+- **Abrir al iniciar sesión:** `+` abre el selector de Branches en Aplicaciones (`applications://` como carpeta inicial) y admite apps, programas y documentos. Un `.desktop` que no sea de una app instalada se rechaza (ADR 0024, A1).
+- **Actividad de apps en segundo plano** (nueva): las entradas que ponen las propias apps, con la última ejecución y un interruptor. La decisión se guarda en `autostart.toml`, sin tocar el archivo de la app.
+- **Extensiones** sigue `por implementar`: se quitan las que eran de muestra y la lista queda vacía hasta que las haya.
+- **`segmented::new`** en el framework ([`segmented.rs`](../crates/ui/src/segmented.rs)): control segmentado squircle.
+
+### Verificación
+- 8 pruebas del módulo, una del Dock y una del panel. Arranque completo simulado en una carpeta personal de prueba.
+- Capturas aisladas del panel en claro y en oscuro y del selector.
+- **Pendiente:** un inicio de sesión real. Las apps Flatpak que piden abrirse solas mediante el portal `Background` no pueden todavía: `malus-de-portal` no lo implementa.
+
+---
+
 ## [2026-12-23] — Ajustes: el nombre del host local responde en la red
 
 Editar el nombre en **General > Compartir** cambiaba el del equipo, pero los demás seguían viendo el antiguo hasta reiniciar.

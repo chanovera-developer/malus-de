@@ -8,6 +8,7 @@ use gtk4::{
 };
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use libadwaita as adw;
+use malus_de_common::autostart::{self, Autostart};
 use malus_de_common::config::{DockAppConfig, DockConfig, DockIconAppearance, DockPosition};
 use malus_de_common::i18n::t;
 use malus_de_common::ipc::{connect_ipc_socket, send_ipc_message, IpcMessage, MinimizedWindowInfo};
@@ -10654,54 +10655,25 @@ fn autostart_slug_for_app(app_cfg: &DockAppConfig) -> String {
     }
 }
 
-fn default_autostart_dir() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg).join("autostart");
-        }
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".config").join("autostart")
+/// Los elementos de inicio que abren `app_cfg`, añadidos desde aquí o desde Ajustes.
+fn login_items_of(autostart: &Autostart, app_cfg: &DockAppConfig) -> Vec<autostart::Entry> {
+    let own_id = format!("malus-dock-{}.desktop", autostart_slug_for_app(app_cfg));
+    let mut entries = autostart.entries();
+    entries.retain(|e| e.login_item && (e.id == own_id || e.exec == app_cfg.command));
+    entries
 }
 
-fn autostart_desktop_path_in_dir(autostart_dir: &Path, app_cfg: &DockAppConfig) -> PathBuf {
-    let slug = autostart_slug_for_app(app_cfg);
-    autostart_dir.join(format!("malus-dock-{slug}.desktop"))
-}
-
-fn is_app_open_at_login_in_dir(autostart_dir: &Path, app_cfg: &DockAppConfig) -> bool {
-    autostart_desktop_path_in_dir(autostart_dir, app_cfg).is_file()
-}
-
-fn set_app_open_at_login_in_dir(
-    autostart_dir: &Path,
+fn set_app_open_at_login(
+    autostart: &Autostart,
     app_cfg: &DockAppConfig,
     enabled: bool,
 ) -> std::io::Result<()> {
-    let path = autostart_desktop_path_in_dir(autostart_dir, app_cfg);
-    if !enabled {
-        if path.exists() {
-            std::fs::remove_file(&path)?;
-        }
-        return Ok(());
+    if enabled {
+        let slug = format!("dock-{}", autostart_slug_for_app(app_cfg));
+        let icon = resolve_dock_app_icon_name(app_cfg);
+        return autostart.add_command(&slug, &app_cfg.name, &app_cfg.command, &icon);
     }
-    std::fs::create_dir_all(autostart_dir)?;
-    let icon_name = resolve_dock_app_icon_name(app_cfg);
-    let content = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nIcon={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-Malus-Dock-Autostart=true\n",
-        app_cfg.name.replace('\n', " "),
-        app_cfg.command.replace('\n', " "),
-        icon_name.replace('\n', " "),
-    );
-    std::fs::write(&path, content)
-}
-
-fn is_app_open_at_login(app_cfg: &DockAppConfig) -> bool {
-    is_app_open_at_login_in_dir(&default_autostart_dir(), app_cfg)
-}
-
-fn set_app_open_at_login(app_cfg: &DockAppConfig, enabled: bool) -> std::io::Result<()> {
-    set_app_open_at_login_in_dir(&default_autostart_dir(), app_cfg, enabled)
+    login_items_of(autostart, app_cfg).iter().try_for_each(|entry| autostart.remove(entry))
 }
 
 fn resolve_app_show_in_branches_dir(app_cfg: &DockAppConfig) -> PathBuf {
@@ -11146,7 +11118,7 @@ fn populate_dock_app_menu_box(
     }
 
     // 3b. Abrir al iniciar sesión (XDG autostart)
-    let open_at_login_enabled = is_app_open_at_login(app_cfg);
+    let open_at_login_enabled = !login_items_of(&Autostart::session(), app_cfg).is_empty();
     let btn_autostart = make_dock_menu_button_with_gutter(
         if open_at_login_enabled { Some("✓") } else { None },
         t("dock.menu_open_at_login"),
@@ -11161,7 +11133,7 @@ fn populate_dock_app_menu_box(
         btn_autostart.connect_clicked(move |_| {
             close_a(None);
             p_auto.popdown();
-            if let Err(err) = set_app_open_at_login(&app_auto, next_enabled) {
+            if let Err(err) = set_app_open_at_login(&Autostart::session(), &app_auto, next_enabled) {
                 warn!(
                     "No se pudo actualizar autostart para {}: {}",
                     app_auto.name, err
@@ -12558,30 +12530,23 @@ mod tests {
     }
 
     #[test]
-    fn autostart_open_at_login_writes_and_removes_xdg_desktop_entry() {
-        let dir = std::env::temp_dir().join(format!(
-            "malus_dock_autostart_test_{}",
-            std::process::id()
-        ));
+    fn open_at_login_is_the_same_list_as_in_settings() {
+        let dir = std::env::temp_dir().join(format!("malus_dock_autostart_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let app = DockAppConfig {
-            name: "Terminal".to_string(),
-            icon: "org.gnome.Ptyxis".to_string(),
-            command: "ptyxis --new-window".to_string(),
-            matchers: vec!["org.gnome.Ptyxis".to_string()],
-            icon_appearance: DockIconAppearance::Auto,
-        };
+        let autostart = Autostart::in_folder(&dir);
+        let app = app("Terminal", "ptyxis --new-window");
 
-        assert!(!is_app_open_at_login_in_dir(&dir, &app));
-        set_app_open_at_login_in_dir(&dir, &app, true).unwrap();
-        assert!(is_app_open_at_login_in_dir(&dir, &app));
-        let content =
-            std::fs::read_to_string(autostart_desktop_path_in_dir(&dir, &app)).unwrap();
-        assert!(content.contains("Exec=ptyxis --new-window"));
-        assert!(content.contains("X-GNOME-Autostart-enabled=true"));
+        assert!(login_items_of(&autostart, &app).is_empty());
+        set_app_open_at_login(&autostart, &app, true).unwrap();
+        let entries = login_items_of(&autostart, &app);
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].name.as_str(), entries[0].exec.as_str()), ("Terminal", "ptyxis --new-window"));
 
-        set_app_open_at_login_in_dir(&dir, &app, false).unwrap();
-        assert!(!is_app_open_at_login_in_dir(&dir, &app));
+        // Añadida desde Ajustes: el Dock la marca y también la quita.
+        autostart.add_command("org.gnome.Ptyxis", "Ptyxis", "ptyxis --new-window", "").unwrap();
+        assert_eq!(login_items_of(&autostart, &app).len(), 2);
+        set_app_open_at_login(&autostart, &app, false).unwrap();
+        assert!(autostart.entries().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

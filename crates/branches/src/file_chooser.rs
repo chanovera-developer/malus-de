@@ -654,13 +654,7 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
             let w = weak_holder.clone();
             move || {
                 if let Some(fc) = w.borrow().upgrade() {
-                    fc.pane.show_applications();
-                    fc.title_label
-                        .set_label(if malus_de_common::is_spanish_locale() {
-                            "Aplicaciones"
-                        } else {
-                            "Applications"
-                        });
+                    fc.show_applications();
                 }
             }
         },
@@ -1322,6 +1316,9 @@ pub fn present(app: &Application, opts: ChooserOptions, accepted: Rc<Cell<bool>>
 
     fc.apply_filter();
     fc.on_path_changed(&start_folder);
+    if fc.opts.current_folder.as_deref() == Some(Path::new(malus_de_common::file_chooser::APPLICATIONS_FOLDER)) {
+        fc.show_applications();
+    }
     fc.set_expanded(start_expanded, false);
 
     // Ventana de la app que lo pidió (portal o `file_chooser::choose`). Con xdg-foreign el
@@ -1761,6 +1758,12 @@ impl FileChooser {
                 self.finish(Some(paths));
             }
         }
+    }
+
+    fn show_applications(&self) {
+        self.pane.show_applications();
+        self.title_label.set_label(malus_de_common::i18n::t("branches.sidebar.applications"));
+        self.sidebar.highlight_virtual("target_applications");
     }
 
     fn accept(&self) {

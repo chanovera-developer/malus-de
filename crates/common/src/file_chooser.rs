@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 /// Filtro con la forma `(sa(us))` del portal: reglas 0 = patrón glob, 1 = tipo MIME.
 pub type Filter = (String, Vec<(u32, String)>);
 
+/// Como carpeta inicial, la vista «Aplicaciones» de Branches, que no es una carpeta del disco.
+pub const APPLICATIONS_FOLDER: &str = "applications://";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChooserMode {
     #[default]

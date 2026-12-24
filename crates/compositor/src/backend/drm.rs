@@ -2654,7 +2654,7 @@ pub fn run_drm() -> Result<()> {
     let _clipboard_manager = if state.greeter_mode {
         None
     } else {
-        crate::state::spawn_pending_session_restore_thread(socket_name.clone());
+        crate::state::spawn_session_start_thread(socket_name.clone(), true);
         crate::start_clipboard_manager(&socket_name)
     };
     let greeter_supervisor = crate::greeter_command()

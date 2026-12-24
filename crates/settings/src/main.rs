@@ -30,6 +30,7 @@ mod general_pane;
 mod gtk_test;
 mod keyboard_pane;
 mod lockscreen_pane;
+mod login_items_pane;
 mod menubar_pane;
 mod mouse_pane;
 mod network_pane;

@@ -529,7 +529,7 @@ pub fn build_session_state(windows: Vec<SavedSessionWindow>) -> SavedSessionStat
     }
 }
 
-fn ensure_display_env_for_restore(wayland_display: Option<&str>) {
+pub(crate) fn ensure_display_env_for_restore(wayland_display: Option<&str>) {
     if let Some(wd) = wayland_display.filter(|s| !s.trim().is_empty()) {
         std::env::set_var("WAYLAND_DISPLAY", wd);
     }

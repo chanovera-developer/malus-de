@@ -272,3 +272,12 @@ button.mui-dot:active { transform: scale(1.18); }
 
 /* Aviso al pie (toast::Toast): la cápsula la dibuja Cairo; aquí, el texto. */
 label.mui-toast-label { font-weight: 600; font-size: 13px; }
+
+/* Opción de un control segmentado (segmented.rs); la elegida va sobre el acento. */
+button.mui-segment {
+    font-size: 13px;
+    font-weight: 400;
+}
+.mui-segment-selected > button.mui-segment {
+    color: @accent_fg_color;
+}

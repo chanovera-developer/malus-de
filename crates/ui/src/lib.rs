@@ -43,6 +43,7 @@ pub mod paint;
 pub mod popover;
 pub mod quicklook_zoom;
 pub mod range;
+pub mod segmented;
 pub mod select;
 pub mod shape;
 pub mod sidebar_style;

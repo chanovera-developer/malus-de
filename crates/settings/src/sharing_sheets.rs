@@ -271,6 +271,8 @@ pub(crate) fn plain_header(state: &str) -> GtkBox {
 // ---- Listas ------------------------------------------------------------------------------
 
 const BAR_HEIGHT: i32 = 24;
+/// Clase de una cabecera con los nombres de las columnas: va sobre una franja gris, como la barra.
+pub(crate) const TABLE_HEAD: &str = "list-table-head";
 
 /// Tarjeta con una lista de filas alternas y, si se pide, la barra `+ | −` debajo.
 ///
@@ -339,6 +341,7 @@ impl ListCard {
 
         let area = DrawingArea::builder().can_target(false).build();
         let (weak, header, bar, accent) = (list.downgrade(), options.header.is_some(), options.bar.is_some(), options.accent);
+        let table = options.header.is_some_and(|h| h.has_css_class(TABLE_HEAD));
         area.set_draw_func(move |area, cr, w, h| {
             let Some(list) = weak.upgrade() else { return };
             let (w, h) = (w as f64, h as f64);
@@ -364,6 +367,9 @@ impl ListCard {
             }
             if header {
                 if let Some(at) = list.compute_bounds(area) {
+                    if table {
+                        fill(0.0, at.y() as f64, fg.with_alpha(0.03));
+                    }
                     fill(at.y() as f64 - 1.0, 1.0, fg.with_alpha(0.08));
                 }
             }

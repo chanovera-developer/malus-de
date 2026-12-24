@@ -2749,50 +2749,27 @@ fn systemd_user_show(units: &[String]) -> HashMap<String, HashMap<String, String
 
 /// Elementos de arranque: los `.desktop` de autostart y los servicios de usuario activados.
 fn startup_items() -> Vec<Block> {
-    let home = std::env::var("HOME").unwrap_or_default();
     let mut rows = Vec::new();
-    let mut seen = BTreeSet::new();
     let autostart = t("system_report.v_autostart").to_string();
     let enabled = t("system_report.v_enabled").to_string();
-    for dir in [format!("{home}/.config/autostart"), "/etc/xdg/autostart".to_string()] {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-        paths.sort();
-        for p in paths {
-            let file = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            if !file.ends_with(".desktop") || !seen.insert(file.clone()) {
-                continue;
-            }
-            let raw = read(&p).unwrap_or_default();
-            let get = |key: &str| {
-                raw.lines()
-                    .find_map(|l| l.strip_prefix(key).map(|v| v.trim().to_string()))
-                    .unwrap_or_default()
-            };
-            if get("Hidden=") == "true" {
-                continue;
-            }
-            let name = Some(get("Name=")).filter(|n| !n.is_empty()).unwrap_or(file.clone());
-            let location = p.to_string_lossy().to_string();
-            let mut tree = vec![
-                kv("system_report.k_type", autostart.clone()),
-                kv("system_report.k_status", enabled.clone()),
-                kv("system_report.k_command", get("Exec=")),
-            ];
-            if !get("Comment=").is_empty() {
-                tree.push(kv("system_report.k_description", get("Comment=")));
-            }
-            let only = get("OnlyShowIn=");
-            if !only.is_empty() {
-                tree.push(kv("system_report.k_only_in", only.trim_end_matches(';').replace(';', ", ")));
-            }
-            tree.push(kv("system_report.k_location", location.clone()));
-            rows.push(master_row(
-                vec![name.clone(), autostart.clone(), enabled.clone(), location.clone()],
-                vec![text_key(&name), text_key(&autostart), text_key(&enabled), text_key(&location)],
-                tree,
-            ));
+    for entry in malus_de_common::autostart::Autostart::session().entries() {
+        let status = if entry.enabled { enabled.clone() } else { t("system_report.v_disabled").to_string() };
+        let location = entry.file.to_string_lossy().to_string();
+        let mut tree = vec![
+            kv("system_report.k_type", autostart.clone()),
+            kv("system_report.k_status", status.clone()),
+            kv("system_report.k_command", entry.exec),
+        ];
+        let raw = read(&entry.file).unwrap_or_default();
+        if let Some(comment) = raw.lines().find_map(|l| l.strip_prefix("Comment=")).filter(|c| !c.is_empty()) {
+            tree.push(kv("system_report.k_description", comment.trim().to_string()));
         }
+        tree.push(kv("system_report.k_location", location.clone()));
+        rows.push(master_row(
+            vec![entry.name.clone(), autostart.clone(), status.clone(), location.clone()],
+            vec![text_key(&entry.name), text_key(&autostart), text_key(&status), text_key(&location)],
+            tree,
+        ));
     }
     let units: Vec<String> = run(
         "systemctl",
