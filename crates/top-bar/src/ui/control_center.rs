@@ -48,7 +48,7 @@ struct ControlCenterRuntime {
     send_glass: Rc<dyn Fn()>,
     rebuild_grid: Rc<dyn Fn()>,
     refresh_all: Rc<dyn Fn()>,
-    set_tiling_state: Rc<dyn Fn(bool)>,
+    refresh_stage: Rc<dyn Fn()>,
     sync_theme_fn: Rc<dyn Fn(bool)>,
     set_edit_mode_fn: Rc<dyn Fn(bool)>,
     /// Hay un submenú abierto (o abriéndose).
@@ -227,15 +227,11 @@ pub fn sync_control_center_theme(is_dark: bool) {
     }
 }
 
-/// Actualiza el estado visual del botón Organizador Visual / Auto-Tiling en el Centro de Control.
-pub fn set_auto_tiling_cc_state(enabled: bool) {
-    let cb = CC_RUNTIME.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map(|rt| rt.set_tiling_state.clone())
-    });
-    if let Some(set_tiling_state) = cb {
-        set_tiling_state(enabled);
+/// Pone el botón Organizador visual del Centro de Control según la configuración.
+pub fn refresh_stage_manager_state() {
+    let refresh = CC_RUNTIME.with(|cell| cell.borrow().as_ref().map(|rt| rt.refresh_stage.clone()));
+    if let Some(refresh) = refresh {
+        refresh();
     }
 }
 
@@ -1592,20 +1588,17 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
         header.add_controller(click);
     }
 
-    // Organizador visual / Auto-Tiling
-    let tiling_on = Rc::new(Cell::new(false));
-    let set_tiling_state: Rc<dyn Fn(bool)> = {
-        let (tile, on) = (stage_tile.clone(), tiling_on.clone());
-        Rc::new(move |enabled: bool| {
-            on.set(enabled);
-            tile.set_active(enabled);
-        })
+    // Organizador visual
+    let refresh_stage: Rc<dyn Fn()> = {
+        let tile = stage_tile.clone();
+        Rc::new(move || tile.set_active(super::stage_manager::is_enabled()))
     };
+    refresh_stage();
     on_click(&stage_tile.button, {
-        let set = set_tiling_state.clone();
+        let refresh = refresh_stage.clone();
         Rc::new(move || {
-            set(!tiling_on.get());
-            let _ = IpcClient::send_command(IpcMessage::ToggleAutoTiling);
+            super::stage_manager::toggle();
+            refresh();
         })
     });
 
@@ -1847,7 +1840,7 @@ fn build_control_center_overlay(toggle_btn: &ToggleButton, app: Option<&gtk4::Ap
             send_glass: send_glass_now,
             rebuild_grid,
             refresh_all,
-            set_tiling_state,
+            refresh_stage,
             sync_theme_fn,
             set_edit_mode_fn: set_edit_mode,
             subview_open,

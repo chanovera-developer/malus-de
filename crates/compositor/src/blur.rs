@@ -2041,6 +2041,38 @@ impl GaussianBlur {
         }
     }
 
+    /// Esmerila lo que hay dibujado ahora en `src`, como el cristal de una ventana, para componerlo en otro
+    /// shader. `None` con «Reducir transparencia».
+    pub fn window_frost(
+        &mut self,
+        gl: &ffi::Gles2,
+        projection: &[f32; 9],
+        screen_size: Size<i32, Physical>,
+        src: Rectangle<i32, Physical>,
+        scale: f32,
+    ) -> Option<crate::cc_glass::WindowFrost> {
+        if reduce_transparency_active() {
+            return None;
+        }
+        if self.cc_glass.is_none() {
+            let live = self.prepare_live_backdrop(gl, projection, screen_size, src)?;
+            return Some(crate::cc_glass::WindowFrost {
+                near: live.tex,
+                wide: live.tex,
+                region: live.rect,
+                top_down: live.top_down,
+            });
+        }
+        self.capture_background_region(gl, projection, screen_size, src);
+        let backdrop = crate::cc_glass::Backdrop {
+            tex: self.snapshot_tex,
+            size: self.snapshot_size,
+            top_down: self.snapshot_is_drm,
+            valid_uv: self.snapshot_valid_uv,
+        };
+        self.cc_glass.as_mut()?.window_frost(gl, screen_size, backdrop, src, scale)
+    }
+
     /// Dibuja el cristal de una ventana (su barra lateral o entera) sobre el fondo recién capturado con
     /// `capture_background_region`. `projection` es la del destino, que puede no ser la pantalla. Sin
     /// los shaders, desenfoca como antes y le mezcla el mismo papel.

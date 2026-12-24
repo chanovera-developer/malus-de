@@ -548,7 +548,11 @@ fn build_ui(app: &Application) {
                 }
                 malus_de_common::ipc::IpcMessage::AutoTilingChanged { enabled } => {
                     ui::auto_tiling::set_auto_tiling_visual(enabled);
-                    ui::control_center::set_auto_tiling_cc_state(enabled);
+                    redraw_all_bars();
+                }
+                malus_de_common::ipc::IpcMessage::ReloadDesktopDockConfig => {
+                    ui::control_center::refresh_stage_manager_state();
+                    ui::status_tray::refresh_tray_visibility();
                     redraw_all_bars();
                 }
                 malus_de_common::ipc::IpcMessage::KeyboardLayoutChanged { .. }

@@ -386,7 +386,7 @@ thread_local! {
     static DESKTOP_LAYOUT_ANIM_GEN: Cell<u64> = const { Cell::new(0) };
     static WALLPAPER_GLASS_PROVIDER: RefCell<Option<CssProvider>> = const { RefCell::new(None) };
     static CACHED_ACCENT_COLOR: Cell<(f64, f64, f64)> = const { Cell::new((0.04, 0.52, 1.0)) };
-    static CACHED_CLICK_WALLPAPER_SHOWS_DESKTOP: Cell<u8> = const { Cell::new(0) };
+    static CACHED_CLICK_WALLPAPER_SHOWS_DESKTOP: Cell<bool> = const { Cell::new(true) };
 }
 
 fn cached_accent_color() -> (f64, f64, f64) {
@@ -398,13 +398,15 @@ fn refresh_cached_accent_color() {
     CACHED_ACCENT_COLOR.with(|cell| cell.set(color));
 }
 
-fn cached_click_wallpaper_shows_desktop() -> u8 {
+fn cached_click_wallpaper_shows_desktop() -> bool {
     CACHED_CLICK_WALLPAPER_SHOWS_DESKTOP.with(Cell::get)
 }
 
 fn refresh_cached_desktop_dock_config() {
-    let mode = malus_de_common::config::DesktopDockConfig::load().click_wallpaper_shows_desktop;
-    CACHED_CLICK_WALLPAPER_SHOWS_DESKTOP.with(|cell| cell.set(mode));
+    let config = malus_de_common::config::DesktopDockConfig::load();
+    // O siempre, o solo con el Organizador visual.
+    let shows = config.click_wallpaper_shows_desktop == 0 || config.stage_manager_enabled;
+    CACHED_CLICK_WALLPAPER_SHOWS_DESKTOP.with(|cell| cell.set(shows));
 }
 
 fn wallpaper_glass_css(opacity: f64) -> String {
@@ -7431,7 +7433,7 @@ fn populate_wallpaper_role(
             if is_point_over_icon(&icons_bg_rel, x, y, &rb_check_rel) {
                 return;
             }
-            if cached_click_wallpaper_shows_desktop() == 0 {
+            if cached_click_wallpaper_shows_desktop() {
                 let _ = malus_de_common::ipc::IpcClient::send_command(
                     malus_de_common::ipc::IpcMessage::ToggleShowDesktop,
                 );

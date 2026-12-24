@@ -370,6 +370,39 @@ impl AppSwitcherBar {
         Some(BarFrame { glass, elements })
     }
 
+    /// Los iconos de `items` con `side` píxeles de lado, y el margen que lleva cada imagen.
+    pub fn icons_at(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        items: &[AppSwitcherItem],
+        pinned: &[DockAppConfig],
+        side: i32,
+        dark: bool,
+        places: &[(Point<f64, Physical>, f32)],
+    ) -> Vec<MemoryRenderBufferRenderElement<GlesRenderer>> {
+        let unit = side as f64 / ICON;
+        let pad = (ICON_PAD * unit).ceil();
+        let keys = self.load(items, pinned, side, unit, dark);
+        let mut elements = Vec::with_capacity(items.len());
+        for (key, (at, alpha)) in keys.iter().zip(places) {
+            let Some(Some(buffer)) = self.icons.get(key) else { continue };
+            let at = *at - Point::from((pad, pad));
+            elements.extend(
+                MemoryRenderBufferRenderElement::from_buffer(
+                    renderer,
+                    at,
+                    buffer,
+                    Some(*alpha),
+                    None,
+                    None,
+                    Kind::Unspecified,
+                )
+                .ok(),
+            );
+        }
+        elements
+    }
+
     /// Busca los nombres y dibuja los iconos que falten.
     fn load(
         &mut self,

@@ -3078,6 +3078,9 @@ pub struct MenuBarConfig {
     pub weather: bool,
     pub power_profile: bool,
     pub window_tiling: bool,
+    /// Botón del Organizador visual.
+    #[serde(default)]
+    pub stage_manager: bool,
     #[serde(default)]
     pub dark_mode: bool,
     #[serde(default)]
@@ -3205,6 +3208,7 @@ impl Default for MenuBarConfig {
             weather: false,
             power_profile: false,
             window_tiling: false,
+            stage_manager: false,
             dark_mode: false,
             desktop_finder: false,
             clipboard: false,
@@ -3276,7 +3280,7 @@ impl MenuBarConfig {
             ControlWidgetKind::Bluetooth => self.bluetooth,
             ControlWidgetKind::AirDrop => self.airdrop,
             ControlWidgetKind::NowPlaying => self.now_playing && self.now_playing_mode == 0,
-            ControlWidgetKind::StageManager => self.window_tiling,
+            ControlWidgetKind::StageManager => self.stage_manager,
             ControlWidgetKind::ScreenMirroring => {
                 self.screen_mirroring && self.screen_mirroring_mode == 0
             }
@@ -3300,7 +3304,7 @@ impl MenuBarConfig {
                     self.now_playing_mode = 0;
                 }
             }
-            ControlWidgetKind::StageManager => self.window_tiling = visible,
+            ControlWidgetKind::StageManager => self.stage_manager = visible,
             ControlWidgetKind::ScreenMirroring => {
                 self.screen_mirroring = visible;
                 if visible {
@@ -3441,7 +3445,7 @@ impl ControlWidgetKind {
             Self::Bluetooth => "bluetooth-active-symbolic",
             Self::AirDrop => "network-wireless-hotspot-symbolic",
             Self::NowPlaying => "audio-x-generic-symbolic",
-            Self::StageManager => "view-paged-symbolic",
+            Self::StageManager => "sidebar-show-symbolic",
             Self::ScreenMirroring => "video-display-symbolic",
             Self::DarkMode => "dark-mode-symbolic",
             Self::DesktopFinder => "user-desktop-symbolic",

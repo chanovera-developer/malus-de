@@ -1164,7 +1164,6 @@ pub fn create_dock_pane(
         chk_items_desk.set_active(DesktopIconsConfig::load().show_icons);
         chk_items_sm.set_active(c.show_items_in_stage_manager);
     }));
-    show_items_row.insert_child_after(&make_pending_badge(), show_items_row.first_child().as_ref());
     desk_card1.append(&show_items_row);
     desk_card1.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -1215,7 +1214,6 @@ pub fn create_dock_pane(
     dd_hooks
         .borrow_mut()
         .push(Box::new(move |c| sm_sw.set_active(c.stage_manager_enabled)));
-    sm_row.insert_child_after(&make_pending_badge(), sm_row.first_child().as_ref());
     desk_card2.append(&sm_row);
     desk_card2.append(&GtkBox::builder().css_classes(["wifi-hairline-sep"]).build());
 
@@ -1651,10 +1649,17 @@ pub fn create_dock_pane(
         syncing.set(false);
     });
 
-    // Sincronizar en vivo cuando `dock.toml` se modifica desde el menú contextual del Dock
-    let dock_file = gio::File::for_path(DockConfig::config_path());
-    if let Ok(monitor) = dock_file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
-    {
+    // Sincronizar en vivo con el menú contextual del Dock (`dock.toml`) y con el botón Organizador
+    // visual del Centro de Control (`desktop-dock.toml`)
+    for (key, path) in [
+        ("malus-dock-cfg-monitor", DockConfig::config_path()),
+        ("malus-desktop-dock-cfg-monitor", DesktopDockConfig::config_path()),
+    ] {
+        let file = gio::File::for_path(path);
+        let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+        else {
+            continue;
+        };
         let rf_mon = refresh.clone();
         let sc_weak = scrolled.downgrade();
         monitor.connect_changed(move |_, _, _, ev| {
@@ -1670,7 +1675,7 @@ pub fn create_dock_pane(
             }
         });
         unsafe {
-            scrolled.set_data("malus-dock-cfg-monitor", monitor);
+            scrolled.set_data(key, monitor);
         }
     }
 

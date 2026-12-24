@@ -203,7 +203,7 @@ pub fn create_status_tray_widget() -> GtkBox {
     );
     extras.append_to(&tray);
 
-    // 6b. Controles rápidos fijables desde el Centro de Control (Modo oscuro y Escritorio y Finder)
+    // 6b. Controles rápidos fijables desde el Centro de Control (Modo oscuro, Organizador visual y Escritorio y Finder)
     let (dark_mode_widget, refresh_dark_mode_tray) = create_dark_mode_tray_button();
     attach_drag_source(
         &dark_mode_widget,
@@ -212,6 +212,15 @@ pub fn create_status_tray_widget() -> GtkBox {
         None,
     );
     tray.append(&dark_mode_widget);
+
+    let (stage_widget, refresh_stage_tray) = super::stage_manager::create_tray_button();
+    attach_drag_source(
+        &stage_widget,
+        DragPayload::FromTray(ControlWidgetKind::StageManager),
+        Some(open_cc_on_drag.clone()),
+        None,
+    );
+    tray.append(&stage_widget);
 
     let desktop_finder_widget = create_desktop_finder_tray_button();
     attach_drag_source(
@@ -319,9 +328,11 @@ pub fn create_status_tray_widget() -> GtkBox {
         vol_widget.set_visible(cfg.sound);
         canopy_btn.set_visible(cfg.canopy);
         dark_mode_widget.set_visible(cfg.dark_mode);
+        stage_widget.set_visible(cfg.stage_manager);
         desktop_finder_widget.set_visible(cfg.desktop_finder);
         clipboard_widget.set_visible(cfg.clipboard);
         refresh_dark_mode_tray();
+        refresh_stage_tray();
         super::power_profile::refresh_power_profile_visibility();
         super::auto_tiling::refresh_auto_tiling_visibility();
         extras.refresh(&cfg);

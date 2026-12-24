@@ -437,6 +437,7 @@ mod tests {
             self.display.dispatch_clients(&mut self.state).unwrap();
             self.state.process_ipc_messages();
             self.state.tick_show_desktop(Instant::now());
+            self.state.tick_stage(Instant::now());
             self.state.space.refresh();
             self.state.popups.cleanup();
             self.state.active_popups.retain(|p| p.alive());
@@ -793,6 +794,262 @@ mod tests {
         assert!(!rig.state.canopy.is_open(), "juntar los dedos aquí no abre Apps");
         rig.state.handle_gesture_pinch_end(false);
         rig.until("vuelve", 2, |s| !s.show_desktop.is_active());
+    }
+
+    /// El Organizador visual con ventanas de verdad: qué queda a la vista y qué va a la franja.
+    #[test]
+    #[ignore = "necesita un entorno aislado y los binarios"]
+    fn the_stage_keeps_one_app_in_view() {
+        let bin = std::path::PathBuf::from(std::env::var("MALUS_DE_BIN_DIR").unwrap());
+        let mut rig = Rig::new(&[("DP-1", 0)]);
+        rig.state.desktop_dock_cfg = Default::default();
+        rig.state.desktop_dock_cfg.stage_manager_recent_apps = true;
+        let mut apps = Vec::new();
+        let mut open = |rig: &mut Rig, name: &str| -> u64 {
+            let before: Vec<u64> = rig.state.window_ids.values().copied().collect();
+            apps.push(rig.spawn(&bin.join(name)));
+            let ready = |s: &MalusState| {
+                s.space.elements().find_map(|w| {
+                    let id = *s.window_ids.get(w.toplevel()?.wl_surface())?;
+                    (w.geometry().size.w > 100 && !before.contains(&id)).then_some(id)
+                })
+            };
+            rig.until(name, 20, |s| ready(s).is_some());
+            let id = ready(&rig.state).unwrap();
+            rig.run(Duration::from_millis(700));
+            id
+        };
+        let in_view = |s: &MalusState| -> Vec<u64> {
+            let mut ids: Vec<u64> = s
+                .space
+                .elements()
+                .filter_map(|w| s.window_ids.get(w.toplevel()?.wl_surface()).copied())
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+        let strip = |s: &MalusState| s.stage.items("DP-1");
+        let focus = |s: &MalusState| {
+            let focused = s.seat.get_keyboard().and_then(|k| k.current_focus())?;
+            s.window_ids.get(&focused).copied()
+        };
+        let window = |s: &MalusState, id: u64| {
+            let surface = s.window_ids.iter().find(|(_, i)| **i == id).unwrap().0.clone();
+            s.window_for_surface(&surface).unwrap()
+        };
+        let place = |rig: &mut Rig, id: u64, at: (i32, i32)| {
+            let w = window(&rig.state, id);
+            rig.state.space.map_element(w, at, false);
+        };
+        let press = |rig: &mut Rig, p: Point<f64, Logical>, down: bool| {
+            rig.state.last_pointer_location = Some(p);
+            rig.move_to((p.x, p.y));
+            assert!(rig.state.handle_stage_button(p, LEFT, down));
+        };
+
+        let gallery = open(&mut rig, "malus-de-ui-gallery");
+        let gallery2 = open(&mut rig, "malus-de-ui-gallery");
+        let terminal = open(&mut rig, "malus-de-terminal");
+        let settings = open(&mut rig, "malus-de-settings");
+        for (i, id) in [gallery, gallery2, terminal, settings].into_iter().enumerate() {
+            place(&mut rig, id, (420 + 60 * i as i32, 120 + 40 * i as i32));
+        }
+
+        println!("1. Al activarlo queda la activa, y las del mismo tipo se apilan");
+        rig.state.switch_to_window(settings);
+        rig.state.desktop_dock_cfg.stage_manager_enabled = true;
+        rig.step();
+        assert_eq!(in_view(&rig.state), [settings]);
+        let mut piles = strip(&rig.state);
+        piles.iter_mut().for_each(|p| p.sort_unstable());
+        piles.sort();
+        assert_eq!(piles, [vec![gallery, gallery2], vec![terminal]]);
+        rig.until("en la franja", 3, |s| !s.stage.is_animating());
+
+        println!("2. Clic en la Terminal: cambia el sitio con la que estaba");
+        let slot = strip(&rig.state).iter().position(|p| p.contains(&terminal)).unwrap();
+        let home = rig.state.minimized_windows.values().map(|(w, loc)| (w.clone(), *loc)).collect::<Vec<_>>();
+        let at = rig.state.stage.thumb_center(terminal).unwrap();
+        assert!(rig.state.handle_stage_motion(at), "el puntero está sobre la miniatura");
+        rig.run(Duration::from_millis(300));
+        press(&mut rig, at, true);
+        press(&mut rig, at, false);
+        assert_eq!(in_view(&rig.state), [terminal]);
+        assert_eq!(strip(&rig.state)[slot], [settings]);
+        assert_eq!(focus(&rig.state), Some(terminal));
+        rig.until("cambiadas", 3, |s| !s.stage.is_animating());
+        let shown = window(&rig.state, terminal);
+        let expected = home.iter().find(|(w, _)| *w == shown).unwrap().1;
+        assert_eq!(rig.state.space.element_location(&shown), Some(expected), "vuelve a su sitio");
+
+        println!("3. Una pila trae todas sus ventanas");
+        rig.state.switch_to_window(gallery);
+        assert_eq!(in_view(&rig.state), [gallery, gallery2]);
+        assert_eq!(focus(&rig.state), Some(gallery));
+        rig.until("juntas", 3, |s| !s.stage.is_animating());
+
+        println!("4. Minimizar lleva a la franja, no al Dock");
+        let surface = window(&rig.state, gallery).toplevel().unwrap().clone();
+        rig.state.minimize_toplevel(&surface);
+        assert!(rig.state.active_animations.is_empty(), "sin el efecto del Dock");
+        assert_eq!(in_view(&rig.state), [gallery2]);
+        assert!(strip(&rig.state).contains(&vec![gallery]));
+        assert_eq!(focus(&rig.state), Some(gallery2));
+        rig.until("minimizada", 3, |s| !s.stage.is_animating());
+        rig.state.switch_to_window(gallery);
+        assert_eq!(in_view(&rig.state), [gallery, gallery2], "se une a la suya");
+
+        println!("5. Una aplicación nueva se queda con la pantalla");
+        let branches = open(&mut rig, "malus-de-branches");
+        assert_eq!(in_view(&rig.state), [branches]);
+        rig.until("abierta", 3, |s| !s.stage.is_animating());
+        assert_eq!(strip(&rig.state).len(), 3);
+
+        println!("6. Arrastrar una miniatura al centro la une a lo que hay");
+        let at = rig.state.stage.thumb_center(terminal).unwrap();
+        press(&mut rig, at, true);
+        for x in [60.0, 150.0, 260.0, 700.0] {
+            assert!(rig.state.handle_stage_motion((at.x.max(x), at.y).into()));
+            rig.run(Duration::from_millis(90));
+        }
+        // Quieta en la mano, no se escapa a la franja.
+        rig.run(Duration::from_millis(1200));
+        assert_eq!(rig.state.stage.sprite(terminal).map(|s| s.far.x), Some(1.0), "sigue en la mano");
+        press(&mut rig, (700.0, 500.0).into(), false);
+        let mut both = [terminal, branches];
+        both.sort_unstable();
+        assert_eq!(in_view(&rig.state), both);
+        rig.until("unida", 3, |s| !s.stage.is_animating());
+
+        println!("7. Arrastrar una ventana al borde la guarda, y vuelve a donde estaba");
+        let dragged = window(&rig.state, terminal);
+        let home = rig.state.space.element_location(&dragged).unwrap();
+        for x in [600.0, 300.0, 200.0, 60.0] {
+            rig.state.space.map_element(dragged.clone(), (x as i32 - 200, 400), false);
+            assert_eq!(rig.state.stage_drag_window(&dragged, (x, 410.0).into()), x < 357.0);
+            rig.run(Duration::from_millis(120));
+        }
+        // De vuelta a su tamaño se ve la ventana de verdad, no su foto.
+        rig.state.stage_drag_window(&dragged, (600.0, 410.0).into());
+        rig.run(Duration::from_millis(1200));
+        assert!(!rig.state.stage.draws(Some(terminal)));
+        rig.state.stage_drag_window(&dragged, (60.0, 410.0).into());
+        rig.run(Duration::from_millis(300));
+        assert!(rig.state.stage_drop_window(&dragged, (60.0, 410.0).into(), home));
+        assert_eq!(in_view(&rig.state), [branches]);
+        rig.until("guardada", 3, |s| !s.stage.is_animating());
+        rig.state.switch_to_window(terminal);
+        assert_eq!(rig.state.space.element_location(&dragged), Some(home));
+        rig.until("fuera", 3, |s| !s.stage.is_animating());
+        assert!(!rig.state.stage_drag_window(&dragged, (60.0, 410.0).into()), "la única no encoge");
+
+        println!("7b. Lo mismo con el ratón de verdad, que tiene el puntero bloqueado al soltar");
+        rig.state.switch_to_window(gallery);
+        assert_eq!(in_view(&rig.state), [gallery, gallery2]);
+        rig.until("juntas", 3, |s| !s.stage.is_animating());
+        let dragged = window(&rig.state, gallery2);
+        place(&mut rig, gallery2, (600, 300));
+        rig.state.space.raise_element(&dragged, false);
+        // Un bloqueo no falla: se queda esperando para siempre.
+        let (done, waiting) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if waiting.recv_timeout(Duration::from_secs(20)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                eprintln!("el compositor se ha bloqueado al soltar la ventana");
+                std::process::abort();
+            }
+        });
+        rig.move_to((800.0, 320.0));
+        assert!(!rig.button(LEFT, true));
+        let pointer = rig.state.seat.get_pointer().unwrap();
+        let grab = crate::grabs::MoveSurfaceGrab {
+            start_data: pointer.grab_start_data().unwrap(),
+            window: dragged.clone(),
+            initial_window_location: (600, 300).into(),
+            is_snapped: false,
+            has_dragged: false,
+        };
+        pointer.set_grab(
+            &mut rig.state,
+            grab,
+            SERIAL_COUNTER.next_serial(),
+            smithay::input::pointer::Focus::Clear,
+        );
+        for x in [600.0, 300.0, 150.0, 60.0] {
+            rig.move_to((x, 420.0));
+            rig.run(Duration::from_millis(60));
+        }
+        rig.button(LEFT, false);
+        done.send(()).unwrap();
+        assert!(!pointer.is_grabbed());
+        assert_eq!(in_view(&rig.state), [gallery]);
+        assert!(strip(&rig.state).contains(&vec![gallery2]));
+        rig.until("guardada", 3, |s| !s.stage.is_animating());
+
+        println!("8. Una a la vez");
+        rig.state.desktop_dock_cfg.stage_manager_app_windows = 1;
+        rig.state.switch_to_window(gallery2);
+        assert_eq!(in_view(&rig.state), [gallery2]);
+        rig.state.switch_to_window(gallery);
+        assert_eq!(in_view(&rig.state), [gallery]);
+        assert!(strip(&rig.state).contains(&vec![gallery2]));
+        rig.until("cambiadas", 3, |s| !s.stage.is_animating());
+
+        println!("9. Una ventana encima esconde la franja, y el borde la saca");
+        let at = rig.state.stage.thumb_center(gallery2).unwrap();
+        place(&mut rig, gallery, (40, 200));
+        rig.state.last_pointer_location = Some((900.0, 600.0).into());
+        rig.run(Duration::from_millis(600));
+        assert!(!rig.state.handle_stage_motion(at));
+        rig.state.last_pointer_location = Some((0.0, 600.0).into());
+        rig.run(Duration::from_millis(600));
+        rig.state.last_pointer_location = Some(at);
+        rig.run(Duration::from_millis(100));
+        assert!(rig.state.handle_stage_motion(at));
+
+        println!("10. Mission Control las enseña todas");
+        rig.state.open_expose(crate::expose::ExposeMode::Global);
+        assert_eq!(rig.state.expose.slots.len(), 5);
+        let index = rig.state.expose.slots.iter().position(|s| s.window_id == settings).unwrap();
+        rig.state.close_expose(Some(index));
+        assert_eq!(in_view(&rig.state), [settings]);
+        rig.state.expose.close_immediately();
+        rig.run(Duration::from_millis(600));
+
+        println!("11. Cerrar una de la franja, y al desactivarlo vuelven las demás");
+        rig.state.close_window_by_id(branches);
+        rig.until("cerrada", 5, |s| !s.window_ids.values().any(|id| *id == branches));
+        rig.run(Duration::from_millis(300));
+        assert!(!strip(&rig.state).concat().contains(&branches));
+        rig.state.desktop_dock_cfg.stage_manager_enabled = false;
+        rig.step();
+        let mut all = [gallery, gallery2, terminal, settings];
+        all.sort_unstable();
+        assert_eq!(in_view(&rig.state), all);
+        assert!(rig.state.minimized_windows.is_empty());
+        assert_eq!(focus(&rig.state), Some(settings));
+        rig.until("en su sitio", 3, |s| !s.stage.is_animating());
+        assert!(all.iter().all(|id| !rig.state.stage.draws(Some(*id))));
+
+        println!("12. Una pila de cuatro enseña tres y se queda quieta");
+        let mut pile = vec![gallery, gallery2];
+        for _ in 0..2 {
+            pile.push(open(&mut rig, "malus-de-ui-gallery"));
+        }
+        pile.sort_unstable();
+        rig.state.desktop_dock_cfg.stage_manager_app_windows = 0;
+        rig.state.switch_to_window(settings);
+        rig.state.desktop_dock_cfg.stage_manager_enabled = true;
+        rig.step();
+        assert!(strip(&rig.state).iter().any(|p| p.len() == 4));
+        rig.until("apiladas", 3, |s| !s.stage.is_animating());
+        for _ in 0..30 {
+            rig.run(Duration::from_millis(30));
+            assert!(!rig.state.stage.is_animating(), "la pila parpadea");
+            assert_eq!(pile.iter().filter(|id| rig.state.stage.sprite(**id).is_some()).count(), 3);
+        }
+        rig.state.switch_to_window(gallery);
+        assert_eq!(in_view(&rig.state), pile, "vuelven las cuatro");
+        rig.until("fuera de la pila", 3, |s| !s.stage.is_animating());
     }
 
     /// Cerrar escritorios desde Mission Control no pierde ventanas, ni siquiera las minimizadas.

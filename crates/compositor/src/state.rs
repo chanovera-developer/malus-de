@@ -872,6 +872,7 @@ pub struct MalusState {
     pub input_cfg: malus_de_common::config::InputConfig,
     pub input_config_dirty: bool,
     pub show_desktop: crate::show_desktop::ShowDesktop,
+    pub stage: crate::stage_manager::StageManager,
     pub hot_corner_hover: Option<(String, &'static str, Instant, bool)>,
     /// Última entrada del usuario, mensaje IPC o commit de un cliente. El bucle DRM sigue
     /// despertando a ritmo de fotograma durante un rato después, por los retardos cortos que
@@ -2715,6 +2716,7 @@ impl MalusState {
             input_cfg,
             input_config_dirty: false,
             show_desktop: Default::default(),
+            stage: Default::default(),
             hot_corner_hover: None,
             loop_last_activity: Instant::now(),
             dock_auto_hide_edge_active: false,
@@ -2805,6 +2807,7 @@ impl MalusState {
         }
         self.app_switcher_style = config.app_switcher_style;
         self.app_switcher.bar.forget_apps();
+        self.stage.painter.forget_apps();
     }
 
     /// Carga los tamaños y posiciones de ventana guardados por aplicación desde ~/.config/malus-de/window_sizes.json,
@@ -2952,7 +2955,9 @@ impl MalusState {
 
     pub fn notify_minimized_windows(&self) {
         let mut list = Vec::new();
-        for (surface, (window, loc)) in &self.minimized_windows {
+        // Con el Organizador visual están en su franja, no en el Dock.
+        let in_dock = self.minimized_windows.iter().filter(|_| !self.stage.is_enabled());
+        for (surface, (window, loc)) in in_dock {
             if is_system_action_confirmation_surface(surface) {
                 continue;
             }
@@ -3518,6 +3523,9 @@ impl MalusState {
     }
 
     pub fn restore_window_by_id(&mut self, target_id: u64) -> bool {
+        if self.stage_activate(target_id, true) {
+            return true;
+        }
         let entry = self
             .minimized_windows
             .iter()
@@ -3575,6 +3583,10 @@ impl MalusState {
         // 1. Evitar minimizar si ya está en la lista de minimizadas
         if self.minimized_windows.contains_key(&surf) {
             tracing::warn!("⚠️ Intento de minimizar ventana que ya está minimizada; ignorando");
+            return;
+        }
+        if self.stage.is_enabled() {
+            self.stage_minimize(&surf);
             return;
         }
 
@@ -6039,6 +6051,10 @@ impl MalusState {
         is_minimized: bool,
     ) -> AppSwitcherItem {
         let window_id = self.get_or_assign_window_id(surf);
+        Self::app_switcher_item(surf, window_id, is_minimized)
+    }
+
+    pub(crate) fn app_switcher_item(surf: &WlSurface, window_id: u64, is_minimized: bool) -> AppSwitcherItem {
         let (app_id_opt, title_opt) = toplevel_info(surf);
         let app_id = app_id_opt.unwrap_or_else(|| "application-x-executable".to_string());
         let title = title_opt.unwrap_or_else(|| app_id.clone());
@@ -6081,9 +6097,14 @@ impl MalusState {
             .map(|o| self.is_primary_output(o))
             .unwrap_or(true);
         let active_ws = self.workspaces.active_index;
+        // Con el Organizador visual están en la franja de cada pantalla.
+        let on_strip = target_output
+            .filter(|_| self.stage.is_enabled())
+            .map(|o| self.stage_recent_windows(&o.name()));
         let min_surfaces: Vec<_> = self
             .minimized_windows
             .keys()
+            .filter(|_| on_strip.is_none())
             .filter(|surf| {
                 let win_ws = self
                     .minimized_window_workspaces
@@ -6094,7 +6115,7 @@ impl MalusState {
             })
             .cloned()
             .collect();
-        for surf in min_surfaces {
+        for surf in on_strip.unwrap_or(min_surfaces) {
             items.push(self.app_switcher_item_for_surface(&surf, true));
         }
         items
@@ -6170,7 +6191,8 @@ impl MalusState {
         Vec<crate::expose::SpaceBarHitbox>,
     ) {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        let elements: Vec<smithay::desktop::Window> = self.space.elements().cloned().collect();
+        let mut elements: Vec<smithay::desktop::Window> = self.space.elements().cloned().collect();
+        elements.extend(self.stage_strip_windows());
         let mut slots = Vec::new();
         let mut hitboxes = Vec::new();
         let space_count = self.workspaces.count();
@@ -6199,13 +6221,12 @@ impl MalusState {
             )> = Vec::new();
 
             for (idx, win) in elements.iter().enumerate() {
-                let Some(loc) = self.space.element_location(win) else {
+                let Some(orig_rect) = self.expose_origin(win) else {
                     continue;
                 };
-                let geo = win.geometry();
                 let center = Point::<i32, Logical>::from((
-                    loc.x + geo.size.w.max(1) / 2,
-                    loc.y + geo.size.h.max(1) / 2,
+                    orig_rect.loc.x + orig_rect.size.w.max(1) / 2,
+                    orig_rect.loc.y + orig_rect.size.h.max(1) / 2,
                 ));
                 let belongs = out_geo.contains(center)
                     || (outputs.len() == 1)
@@ -6249,7 +6270,6 @@ impl MalusState {
                     .as_ref()
                     .and_then(|s| self.window_ids.get(s.as_ref()).copied())
                     .unwrap_or(0);
-                let orig_rect = Rectangle::new(loc, geo.size);
                 per_output.push((idx, win.clone(), window_id, app_id, title, orig_rect));
             }
 
@@ -6350,6 +6370,20 @@ impl MalusState {
             });
 
         self.expose.start_close();
+
+        // Una de la franja se queda con la pantalla. Cada carta vuelve a donde está ahora su ventana.
+        let from_strip = chosen_win
+            .as_ref()
+            .filter(|w| !self.space.elements().any(|e| e == *w))
+            .and_then(|w| self.window_ids.get(w.wl_surface()?.as_ref()).copied());
+        if from_strip.is_some_and(|id| self.stage_activate(id, false)) {
+            let places: Vec<_> =
+                self.expose.slots.iter().map(|s| self.expose_origin(&s.window)).collect();
+            for (slot, place) in self.expose.slots.iter_mut().zip(places) {
+                slot.original_rect = place.unwrap_or(slot.original_rect);
+            }
+            return;
+        }
 
         if let Some(win) = chosen_win {
             self.space.raise_element(&win, true);
@@ -6737,7 +6771,15 @@ impl MalusState {
             self.expose.bump_revision();
             return;
         }
-        let loc = self.space.element_location(&window).unwrap_or(orig_loc);
+        let away = window.wl_surface().and_then(|s| {
+            self.minimized_window_workspaces.remove(s.as_ref());
+            self.minimized_windows.remove(s.as_ref())
+        });
+        let loc = self
+            .space
+            .element_location(&window)
+            .or(away.map(|(_, loc)| loc))
+            .unwrap_or(orig_loc);
         self.space.unmap_elem(&window);
         self.space.refresh();
         self.workspaces.workspaces[target_index]
@@ -7119,6 +7161,16 @@ impl MalusState {
             .iter()
             .find(|(s, _)| self.window_ids.get(*s) == Some(&window_id))
             .map(|(s, _)| s.clone());
+
+        // La trae ya colocada: el selector la lleva desde su carta. Lo que se aparta vuela a la franja.
+        if min_surf.is_some() && self.stage_activate(window_id, false) {
+            let places = self.collect_deck_origin_rects();
+            for item in &mut self.app_switcher.items {
+                item.is_minimized = !places.contains_key(&item.window_id);
+            }
+            self.app_switcher.deck.origin_rects = places;
+            return;
+        }
 
         if let Some(surf) = min_surf {
             if let Some((win, loc)) = self.minimized_windows.remove(&surf) {

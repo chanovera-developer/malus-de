@@ -604,6 +604,12 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
             }
         }
 
+        // Hacia la franja del Organizador visual encoge, y no se acopla al borde.
+        if data.stage_drag_window(&self.window, cur_loc) {
+            data.snap_preview = None;
+            return;
+        }
+
         // Actualizar overlay de previsualización Aero Snap en tiempo real
         let dd_cfg = &data.desktop_dock_cfg;
         let preview = active_output.and_then(|output| {
@@ -671,6 +677,9 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
                 return;
             }
 
+            let home = self.initial_window_location;
+            let dropped_on_strip = data.stage_drop_window(&self.window, cur_loc, home);
+
             let win_loc = data
                 .space
                 .element_location(&self.window)
@@ -698,7 +707,7 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
 
             let dd_cfg = &data.desktop_dock_cfg;
             let mut open_expose = false;
-            let snap_action = target_output.and_then(|output| {
+            let snap_action = target_output.filter(|_| !dropped_on_strip).and_then(|output| {
                 let output_geo = data.space.output_geometry(&output).unwrap_or_default();
                 let usable_zone = data.usable_zone_for_output(&output);
 
@@ -734,7 +743,7 @@ impl PointerGrab<MalusState> for MoveSurfaceGrab {
                 crate::state::snap_window(data, &self.window, mode, zone);
             } else if open_expose {
                 data.toggle_expose(crate::expose::ExposeMode::Global);
-            } else if let Some(surf) = self.window.wl_surface() {
+            } else if let Some(surf) = self.window.wl_surface().filter(|_| !dropped_on_strip) {
                 if !self.is_snapped && win_geo.size.w > 150 && win_geo.size.h > 150 {
                     if self.window.toplevel().is_none_or(|t| t.parent().is_none())
                         && !data.has_other_window_for_same_app(&surf)

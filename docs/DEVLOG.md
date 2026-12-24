@@ -4,6 +4,54 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-24] — Organizador visual
+
+Medido sobre una grabación de macOS a 2880×1800. Se activa en **Ajustes > Escritorio y Dock > Organizador visual**; sus opciones ya no llevan la etiqueta «por implementar».
+
+### Cambios Clave
+- **Una aplicación a la vista y el resto en una franja a la izquierda**, como miniaturas en perspectiva con el icono de su aplicación ([`stage_manager.rs`](../crates/compositor/src/stage_manager.rs)). Al elegir una, cambia el sitio con la que estaba, y cada ventana vuelve a donde la dejó el usuario. Una aplicación recién abierta se queda con la pantalla.
+- **Pilas por aplicación:** las ventanas de la misma comparten miniatura (se ven hasta tres). Al pulsarla salen todas, o de una en una con «Una a la vez».
+- **Minimizar lleva a la franja**, encogiendo hasta su miniatura. El Dock no muestra ventanas minimizadas mientras esté activo.
+- **Todas a la vista:** cuando la franja se llena, las miniaturas se juntan y luego encogen, hasta la mitad. Caben al menos 8 con 900 puntos de alto y 11 en un 4K al 175 %; a partir de ahí se esconde la menos reciente. macOS esconde antes (tres con 900 puntos). Cada pantalla tiene su franja.
+- **Arrastrar:** una miniatura al centro se une a lo que hay a la vista; una ventana al borde izquierdo encoge y se guarda.
+- **La franja se esconde** si una ventana la tapa, o siempre con «Mostrar apps recientes» desactivado, que es lo que viene de fábrica. Sale al llevar el puntero al borde izquierdo.
+- **Movimiento y dibujo:** muelle con amortiguación crítica de 20 rad/s, ajustado a la grabación ([`stage_pose.rs`](../crates/compositor/src/stage_pose.rs)). La penumbra y la sombra son más suaves que en macOS. Con la perspectiva, las hace un programa de GPU ([`stage_draw.rs`](../crates/compositor/src/stage_draw.rs)), y quieto no repinta.
+- **Mission Control y Alt+Tab** incluyen las ventanas de la franja y las traen desde ahí.
+- **Escritorio:** los iconos se ocultan si «Mostrar elementos» no incluye el Organizador, y «Hacer clic en el fondo de pantalla > Sólo en el organizador visual» ya funciona.
+- **Centro de Control:** el botón «Organizador visual» activa el Organizador; antes activaba el mosaico automático. Se puede fijar en la barra de menús (`stage_manager` en `menubar.toml`), y Ajustes refleja el cambio al momento. El mosaico conserva su botón de la barra («Ordenamiento de ventanas») y `Super+Y`.
+
+### Bloqueo al guardar una ventana arrastrándola
+- **Síntoma:** al soltar una ventana en la franja se congelaba el escritorio entero, sin pánico ni volcado. En `session.log` lo último es `MoveSurfaceGrab activado`, sin su `Soltado botón`.
+- **Causa:** smithay mantiene bloqueado el `Mutex` del puntero mientras atiende un gesto. `stage_drop_window` → `stage_sync` llamaba ahí a `PointerHandle::is_grabbed()`, que espera ese mismo `Mutex`.
+- **Arreglo:** el dato se toma al empezar el fotograma, en `tick_stage`. Dentro de un gesto (`PointerGrab`) no se puede usar ningún método de `PointerHandle`.
+
+### Miniatura que se escapaba de la mano
+- Al sacar una miniatura y dejar quieto el puntero sin soltarla, volvía a la franja: `tick_stage` olvidaba toda ventana que alcanzara su tamaño, también la que se sujetaba. Ahora se conserva hasta soltarla.
+
+### Cristal de las ventanas translúcidas
+- **Síntoma:** al entrar o salir de la franja, la barra lateral de Branches y Ajustes o el fondo de la Terminal llevaban un desenfoque que no correspondía, y cambiaba de golpe al llegar.
+- **Causa:** el fondo desenfocado iba dentro de la foto. Viajaba congelado con la ventana, y además salía de una captura hecha antes de pintar el fotograma, que comparten las dos pantallas.
+- **Arreglo:** la foto va sin fondo y el cristal se calcula al dibujar, con lo que hay detrás en cada momento (`GaussianBlur::window_frost`). Es el mismo de la ventana quieta: dos esmerilados, lente del borde y papel, llevados a la perspectiva.
+- `glass_in_flight_is_the_glass_of_the_window` los compara en la GPU: difieren como mucho en 2 niveles de 255.
+
+### Ventanas negras al grabar la pantalla
+- **Síntoma:** al grabar, las ventanas translúcidas perdían la transparencia y las esquinas redondeadas, y seguían así al terminar.
+- **Causa:** `copy_framebuffer` de smithay, con el que se graba y se captura, termina con `glReadBuffer(GL_NONE)`. Ese estado es del framebuffer, y los de la pantalla se reutilizan. La caché de cristal copiaba de ahí con `glBlitFramebuffer`, que en ese caso no copia nada ni da error, y guardaba un rectángulo vacío. No dependía del Organizador: sus animaciones vacían la caché y obligan a guardar de nuevo.
+- **Arreglo:** [`glass_cache.rs`](../crates/compositor/src/glass_cache.rs) elige de dónde leer antes de copiar. `cached_frames_match_drawn_frames` usa ahora tres búferes que se turnan, como en DRM; con el código anterior falla en el sexto fotograma.
+
+### Pila de más de tres ventanas que parpadeaba
+- **Causa:** la cuarta miniatura, que no se enseña, se creaba visible, se desvanecía, se eliminaba y se volvía a crear, sin fin. El compositor tampoco llegaba a reposar.
+- **Arreglo:** no se crea. `the_stage_keeps_one_app_in_view` comprueba que una pila de cuatro se queda quieta.
+
+### Sin replicar
+- Las miniaturas son una foto de la ventana al apartarse, no se actualizan en vivo.
+
+### Verificación
+- `the_stage_keeps_one_app_in_view` recorre todo con aplicaciones reales en un entorno aislado (se lanza con `--ignored`). Incluye soltar una ventana en la franja con el puntero real: con el código anterior se bloquea y con el actual pasa. Hay pruebas de la geometría, del muelle, de cuántas caben y del orden de la franja.
+- **Pendiente:** verlo en una sesión real.
+
+---
+
 ## [2026-12-24] — Mission Control sin desenfoque
 
 ### Cambios Clave

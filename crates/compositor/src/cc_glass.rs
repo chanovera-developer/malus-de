@@ -618,14 +618,30 @@ impl WindowGlass {
     /// Zona de pantalla que lee el esmerilado: nunca sale de la ventana, porque fuera están su propia
     /// sombra y lo que no se ha capturado.
     pub fn region(&self, screen: Size<i32, Physical>) -> Rectangle<i32, Physical> {
-        let i = WINDOW_READ_INSET;
-        Rectangle::new(
-            self.src.loc + Point::from((i, i)),
-            Size::from(((self.src.size.w - i * 2).max(0), (self.src.size.h - i * 2).max(0))),
-        )
-        .intersection(Rectangle::from_size(screen))
-        .unwrap_or_default()
+        window_region(self.src, screen)
     }
+}
+
+/// Los dos esmerilados del fondo de una ventana, para componer su cristal en otro shader. Valen hasta el
+/// siguiente cristal de ventana.
+#[derive(Debug, Clone, Copy)]
+pub struct WindowFrost {
+    pub near: ffi::types::GLuint,
+    pub wide: ffi::types::GLuint,
+    /// Zona de pantalla que cubren.
+    pub region: Rectangle<i32, Physical>,
+    pub top_down: bool,
+}
+
+/// Zona de pantalla que lee el cristal de una ventana en `src`.
+fn window_region(src: Rectangle<i32, Physical>, screen: Size<i32, Physical>) -> Rectangle<i32, Physical> {
+    let i = WINDOW_READ_INSET;
+    Rectangle::new(
+        src.loc + Point::from((i, i)),
+        Size::from(((src.size.w - i * 2).max(0), (src.size.h - i * 2).max(0))),
+    )
+    .intersection(Rectangle::from_size(screen))
+    .unwrap_or_default()
 }
 
 /// Curva continua de las esquinas de Apple: puntos desde el vértice, en radios. Va del borde horizontal
@@ -1111,6 +1127,8 @@ vec3 body(vec2 p, vec2 half_size, float r) {
 "#
     };
 }
+
+pub(crate) use squircle_glsl;
 
 /// Filo de luz del cristal: el de los menús, Canopy y la Terminal.
 macro_rules! glass_rim_glsl {
@@ -2104,6 +2122,69 @@ impl ControlCenterGlass {
         }
     }
 
+    /// Esmerila `region` para el cristal de una ventana. Deja enlazado otro FBO y la mezcla apagada.
+    unsafe fn frost_window_region(
+        &mut self,
+        gl: &ffi::Gles2,
+        screen: Size<i32, Physical>,
+        backdrop: Backdrop,
+        region: Rectangle<i32, Physical>,
+        scale: f32,
+    ) -> [VeilTargets; 2] {
+        // Tamaños de 16 en 16: al redimensionar la ventana no se recrean las texturas en cada paso.
+        let side = |v: i32| (v / FROST_DOWNSCALE + 15) / 16 * 16;
+        let (w, h) = (side(region.size.w), side(region.size.h));
+        let slot = self
+            .window_targets
+            .iter()
+            .position(|t| t[0].size == (w, h))
+            .unwrap_or_else(|| {
+                let next = self.window_next;
+                self.window_next = (next + 1) % WINDOW_TARGETS;
+                next
+            });
+        if gl.VertexAttribDivisor.is_loaded() {
+            gl.VertexAttribDivisor(0, 0);
+            gl.VertexAttribDivisor(1, 0);
+        }
+        gl.DisableVertexAttribArray(0);
+        gl.DisableVertexAttribArray(1);
+        gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+        gl.Disable(ffi::SCISSOR_TEST);
+        gl.Disable(ffi::CULL_FACE);
+        gl.Disable(ffi::BLEND);
+        gl.ActiveTexture(ffi::TEXTURE0);
+        for t in &mut self.window_targets[slot] {
+            t.ensure_size(gl, w, h);
+        }
+        let targets = self.window_targets[slot];
+        self.render_frost_pair(gl, screen, backdrop, region, targets, WINDOW_FROST_PT, scale);
+        targets
+    }
+
+    /// Esmerila lo que hay tras una ventana en `src` sin dibujar nada.
+    pub fn window_frost(
+        &mut self,
+        gl: &ffi::Gles2,
+        screen: Size<i32, Physical>,
+        backdrop: Backdrop,
+        src: Rectangle<i32, Physical>,
+        scale: f32,
+    ) -> Option<WindowFrost> {
+        let region = window_region(src, screen);
+        if region.size.w < 8 || region.size.h < 8 || backdrop.size != (screen.w, screen.h) {
+            return None;
+        }
+        let [near, wide] = unsafe {
+            let state = GlState::save(gl);
+            let targets = self.frost_window_region(gl, screen, backdrop, region, scale.max(0.1));
+            gl.BindTexture(ffi::TEXTURE_2D, 0);
+            state.restore(gl);
+            targets
+        };
+        Some(WindowFrost { near: near.textures[0], wide: wide.textures[0], region, top_down: backdrop.top_down })
+    }
+
     /// Dibuja el cristal de una ventana sobre el framebuffer enlazado, que puede no ser la pantalla
     /// (`projection` es la suya; `screen`, el tamaño de la capturada).
     pub fn render_window(
@@ -2119,37 +2200,9 @@ impl ControlCenterGlass {
             return;
         }
         let scale = glass.scale.max(0.1);
-        // Tamaños de 16 en 16: al redimensionar la ventana no se recrean las texturas en cada paso.
-        let side = |v: i32| (v / FROST_DOWNSCALE + 15) / 16 * 16;
-        let (w, h) = (side(region.size.w), side(region.size.h));
-        let slot = self
-            .window_targets
-            .iter()
-            .position(|t| t[0].size == (w, h))
-            .unwrap_or_else(|| {
-                let next = self.window_next;
-                self.window_next = (next + 1) % WINDOW_TARGETS;
-                next
-            });
-
         unsafe {
             let state = GlState::save(gl);
-            if gl.VertexAttribDivisor.is_loaded() {
-                gl.VertexAttribDivisor(0, 0);
-                gl.VertexAttribDivisor(1, 0);
-            }
-            gl.DisableVertexAttribArray(0);
-            gl.DisableVertexAttribArray(1);
-            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
-            gl.Disable(ffi::SCISSOR_TEST);
-            gl.Disable(ffi::CULL_FACE);
-            gl.Disable(ffi::BLEND);
-            gl.ActiveTexture(ffi::TEXTURE0);
-            for t in &mut self.window_targets[slot] {
-                t.ensure_size(gl, w, h);
-            }
-            let [near, wide] = self.window_targets[slot];
-            self.render_frost_pair(gl, screen, backdrop, region, [near, wide], WINDOW_FROST_PT, scale);
+            let [near, wide] = self.frost_window_region(gl, screen, backdrop, region, scale);
 
             state.bind_target(gl);
             gl.Enable(ffi::BLEND);

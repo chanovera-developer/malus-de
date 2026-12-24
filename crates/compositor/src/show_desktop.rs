@@ -371,7 +371,7 @@ impl MalusState {
     }
 
     /// Con el puntero quieto nadie le diría que ya no tiene una ventana debajo, o que vuelve a tenerla.
-    fn retarget_still_pointer(&mut self) {
+    pub(crate) fn retarget_still_pointer(&mut self) {
         let Some(pointer) = self.seat.get_pointer().filter(|p| !p.is_grabbed()) else {
             return;
         };
@@ -393,7 +393,7 @@ impl MalusState {
     }
 
     /// Rectángulo de una ventana en su sitio, con la barra de título si la dibuja el compositor.
-    fn window_frame_rect(&self, window: &smithay::desktop::Window) -> Option<Rectangle<i32, Logical>> {
+    pub(crate) fn window_frame_rect(&self, window: &smithay::desktop::Window) -> Option<Rectangle<i32, Logical>> {
         let loc = self.space.element_location(window)?;
         let size = window.geometry().size;
         let bar = if crate::state::window_uses_ssd(window) { crate::ssd::SSD_TITLEBAR_HEIGHT } else { 0 };

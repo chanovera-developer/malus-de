@@ -467,7 +467,7 @@ fn draw_software_cursor(rgba: &mut [u8], w: usize, h: usize, cx: i32, cy: i32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn capture_window_offscreen(
+pub(crate) fn capture_window_offscreen(
     renderer: &mut GlesRenderer,
     ssd: &mut crate::ssd::SsdManager,
     squircle_shader: Option<&crate::window_corners::WindowSquircleShader>,

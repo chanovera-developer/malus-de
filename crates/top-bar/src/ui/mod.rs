@@ -18,6 +18,7 @@ pub mod link_panel;
 pub mod menubar_extras;
 pub mod power_profile;
 pub mod recording_indicator;
+pub mod stage_manager;
 pub mod sni_tray;
 pub mod status_tray;
 pub mod system_menu;

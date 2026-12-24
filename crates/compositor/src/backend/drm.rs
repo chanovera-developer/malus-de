@@ -2138,7 +2138,7 @@ fn find_layer_under_layer(
     None
 }
 
-fn find_layer_under(
+pub(crate) fn find_layer_under(
     state: &MalusState,
     point: Point<f64, Logical>,
 ) -> Option<(
@@ -2917,7 +2917,7 @@ pub fn run_drm() -> Result<()> {
                     state.update_canopy_drag_dock_hover(point);
                     let _ = state.handle_app_switcher_pointer_motion(point);
 
-                    if state.handle_expose_pointer_motion(point) {
+                    if state.handle_expose_pointer_motion(point) || state.handle_stage_motion(point) {
                         let serial = SERIAL_COUNTER.next_serial();
                         pointer.motion(
                             state,
@@ -2997,7 +2997,7 @@ pub fn run_drm() -> Result<()> {
                         state.update_canopy_drag_dock_hover(point);
                         let _ = state.handle_app_switcher_pointer_motion(point);
 
-                        if state.handle_expose_pointer_motion(point) {
+                        if state.handle_expose_pointer_motion(point) || state.handle_stage_motion(point) {
                             let serial = SERIAL_COUNTER.next_serial();
                             pointer.motion(
                                 state,
@@ -3056,6 +3056,9 @@ pub fn run_drm() -> Result<()> {
                     if state.handle_expose_pointer_button(point, event.button_code(), is_pressed) {
                         return;
                     }
+                    if !is_pressed && state.handle_stage_button(point, event.button_code(), false) {
+                        return;
+                    }
                     if is_pressed {
                         if state.screenshot_ui.is_open() {
                             let output_geo = state.screenshot_ui_output_geometry();
@@ -3112,6 +3115,10 @@ pub fn run_drm() -> Result<()> {
                                 layer_info.as_ref().map(|(_, ns, _)| ns.as_str()),
                                 popup_parent_ns.as_deref(),
                             );
+                        }
+
+                        if state.handle_stage_button(point, event.button_code(), true) {
+                            return;
                         }
 
                         let clicked_on_popup = is_popup
@@ -3838,7 +3845,9 @@ pub fn run_drm() -> Result<()> {
         state.tick_media_keys(frame_start);
         state.tick_app_switcher(frame_start);
         let show_desktop_dirty = state.tick_show_desktop(frame_start);
+        let stage_dirty = state.tick_stage(frame_start);
         if show_desktop_dirty
+            || stage_dirty
             || state.snap_layouts.take_closed_dirty()
             || state.media_keys.take_closed_dirty()
             || state.take_app_switcher_dirty()
@@ -4093,6 +4102,7 @@ pub fn run_drm() -> Result<()> {
             || state.app_switcher.deck.active
             || state.app_switcher.bar.needs_frame()
             || state.show_desktop.is_animating()
+            || state.stage.is_animating()
             || state.theme_transition_started_at.is_some()
             || state.pending_theme_transition_capture.is_some()
             || state.workspace_transition.is_some()
@@ -4328,6 +4338,7 @@ pub fn run_drm() -> Result<()> {
                         || state.deck_should_render_on_output(&out_name)
                         || state.app_switcher.bar.needs_frame()
                         || state.show_desktop.is_animating()
+                        || state.stage.is_animating()
                         || state.dock_folder_popup_closing.is_some()
                         || out_surface.popup_motion.is_animating()
                         || out_surface
@@ -4567,6 +4578,12 @@ pub fn run_drm() -> Result<()> {
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(scale));
                         }
+                        // El Organizador visual esconde los iconos del escritorio.
+                        let layer_alpha = if namespace == "malus-desktop-icons" {
+                            state.stage.desktop_icons_alpha(&out_surface.output.name())
+                        } else {
+                            1.0
+                        };
                         let layer_loc = geo.loc.to_physical_precise_round(scale);
                         let s_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                             render_elements_from_surface_tree(
@@ -4574,7 +4591,7 @@ pub fn run_drm() -> Result<()> {
                                 surface.wl_surface(),
                                 layer_loc,
                                 smithay::utils::Scale::from(scale),
-                                1.0,
+                                layer_alpha,
                                 Kind::Unspecified,
                             );
                         if namespace == "malus-notifications"
@@ -4723,6 +4740,23 @@ pub fn run_drm() -> Result<()> {
 
                 let is_dark_theme = crate::state::is_dark_color_scheme();
                 state.sync_quicklook_zooms(now);
+                let stage_frame = {
+                    let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                    crate::stage_draw::prepare(
+                        &mut state,
+                        &mut renderer,
+                        window_squircle_shader.as_deref(),
+                        blur.as_deref_mut(),
+                        crate::stage_draw::Canvas {
+                            output: &out_surface.output.name(),
+                            geo: output_geo,
+                            screen: out_surface.size,
+                            scale,
+                            radius: win_phys_r,
+                            dark: is_dark_theme,
+                        },
+                    )
+                };
                 let mut window_render_data = Vec::new();
                 for window in state.space.elements() {
                     if let Some(loc) = state.space.element_location(window) {
@@ -4775,6 +4809,9 @@ pub fn run_drm() -> Result<()> {
                         };
                         // Con el escritorio a la vista, dónde se dibuja apartada.
                         let window_id = state.window_ids.get(main_surface.as_ref()).copied();
+                        if state.stage.draws(window_id) {
+                            continue;
+                        }
                         let crate::show_desktop::Placement::At(aside) =
                             state.show_desktop.placement(window_id, &out_surface.output.name())
                         else {
@@ -6025,6 +6062,7 @@ pub fn run_drm() -> Result<()> {
                     || app_switcher_deck_frame.is_some()
                     || app_switcher_bar_closing
                     || state.show_desktop.is_animating()
+                    || state.stage.is_animating()
                     || expose_animating
                     || expose_just_closed
                     || expose_rev_changed
@@ -6696,12 +6734,17 @@ pub fn run_drm() -> Result<()> {
                     && !black_hole_active_on_output
                     && state.snap_transitions.is_empty()
                     && !state.show_desktop.is_animating()
+                    && !state.stage.is_animating()
                     && !state.quicklook_zoom_animating()
                     && state.snap_preview.is_none()
                     && snap_layouts_preview.is_none()
                     && state.live_sheet_parents().is_empty()
                     && window_render_data.iter().all(|w| w.11.is_none() && w.16.is_none());
-                if !state.glass_cache_enabled || crate::blur::reduce_transparency_active() {
+                // La franja y los iconos que se funden no cuentan para la clave del cristal guardado.
+                if !state.glass_cache_enabled
+                    || crate::blur::reduce_transparency_active()
+                    || state.stage.is_animating()
+                {
                     out_surface.glass_cache.clear();
                 } else if glass_is_cacheable {
                     let scene = crate::glass_cache::Scene {
@@ -7402,6 +7445,20 @@ pub fn run_drm() -> Result<()> {
                                             );
                                         }
                                     }
+                                }
+
+                                // Organizador visual: la franja y las ventanas que van o vienen de ella.
+                                if !stage_frame.is_empty() {
+                                    let mut blur = blur_pipeline.as_ref().and_then(|b| b.lock().ok());
+                                    crate::stage_draw::draw(
+                                        &state.stage.painter,
+                                        &mut frame,
+                                        &projection,
+                                        out_surface.size,
+                                        damage,
+                                        blur.as_deref_mut(),
+                                        &stage_frame,
+                                    );
                                 }
 
                                 // Marco oscuro del escritorio a la vista: sobre las ventanas y bajo la barra y el Dock.

@@ -298,6 +298,7 @@ pub fn run_winit() -> Result<()> {
         state.tick_media_keys(frame_start);
         state.tick_app_switcher(frame_start);
         let _ = state.tick_show_desktop(frame_start);
+        let _ = state.tick_stage(frame_start);
         let _ = state.snap_layouts.take_closed_dirty();
         let _ = state.media_keys.take_closed_dirty();
         let _ = state.take_app_switcher_dirty();
@@ -344,7 +345,7 @@ pub fn run_winit() -> Result<()> {
                     state.update_canopy_drag_dock_hover(point);
                     let _ = state.handle_app_switcher_pointer_motion(point);
 
-                    if state.handle_expose_pointer_motion(point) {
+                    if state.handle_expose_pointer_motion(point) || state.handle_stage_motion(point) {
                         let serial = SERIAL_COUNTER.next_serial();
                         pointer.motion(
                             &mut state,
@@ -471,6 +472,9 @@ pub fn run_winit() -> Result<()> {
                         return;
                     }
                     if state.handle_expose_pointer_button(point, event.button_code(), is_pressed) {
+                        return;
+                    }
+                    if !is_pressed && state.handle_stage_button(point, event.button_code(), false) {
                         return;
                     }
 
@@ -649,6 +653,10 @@ pub fn run_winit() -> Result<()> {
                                 layer_info.as_ref().map(|(_, ns, _)| ns.as_str()),
                                 popup_parent_ns.as_deref(),
                             );
+                        }
+
+                        if state.handle_stage_button(point, event.button_code(), true) {
+                            return;
                         }
 
                         // Si hay popups activos y el clic NO fue sobre el popup, descartamos los popups
@@ -1190,6 +1198,12 @@ pub fn run_winit() -> Result<()> {
                         if canopy_active && namespace == "malus-canopy-results" {
                             canopy_shadow_rects.push(geo.to_physical_precise_round(1.0));
                         }
+                        // El Organizador visual esconde los iconos del escritorio.
+                        let layer_alpha = if namespace == "malus-desktop-icons" {
+                            state.stage.desktop_icons_alpha(&output.name())
+                        } else {
+                            1.0
+                        };
                         let layer_loc = geo.loc.to_physical_precise_round(1.0);
                         let s_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                             render_elements_from_surface_tree(
@@ -1197,7 +1211,7 @@ pub fn run_winit() -> Result<()> {
                                 surface.wl_surface(),
                                 layer_loc,
                                 smithay::utils::Scale::from(1.0),
-                                1.0,
+                                layer_alpha,
                                 Kind::Unspecified,
                             );
                         if namespace == "malus-notifications"
@@ -1350,6 +1364,20 @@ pub fn run_winit() -> Result<()> {
                     .space
                     .output_geometry(&output)
                     .unwrap_or_else(|| Rectangle::new((0, 0).into(), (size.w, size.h).into()));
+                let stage_frame = crate::stage_draw::prepare(
+                    &mut state,
+                    renderer,
+                    window_squircle_shader.as_ref(),
+                    blur_pipeline.as_mut(),
+                    crate::stage_draw::Canvas {
+                        output: &output.name(),
+                        geo: output_geo,
+                        screen: size,
+                        scale: 1.0,
+                        radius: win_phys_r,
+                        dark: is_dark_theme,
+                    },
+                );
                 for window in state.space.elements() {
                     if let Some(loc) = state.space.element_location(window) {
                         let geo = window.geometry();
@@ -1370,6 +1398,9 @@ pub fn run_winit() -> Result<()> {
 
                         // Con el escritorio a la vista, dónde se dibuja apartada.
                         let window_id = state.window_ids.get(main_surface.as_ref()).copied();
+                        if state.stage.draws(window_id) {
+                            continue;
+                        }
                         let crate::show_desktop::Placement::At(aside) =
                             state.show_desktop.placement(window_id, &output.name())
                         else {
@@ -2231,6 +2262,19 @@ pub fn run_winit() -> Result<()> {
                                     win_phys_r,
                                 );
                             }
+                        }
+
+                        // Organizador visual: la franja y las ventanas que van o vienen de ella.
+                        if !stage_frame.is_empty() {
+                            crate::stage_draw::draw(
+                                &state.stage.painter,
+                                &mut frame,
+                                &projection,
+                                size,
+                                &[damage],
+                                blur_pipeline.as_mut(),
+                                &stage_frame,
+                            );
                         }
 
                         // Marco oscuro del escritorio a la vista: sobre las ventanas y bajo la barra y el Dock.
