@@ -26,7 +26,7 @@ Sustituye a la «Barra clásica de iconos» (**Ajustes > Escritorio y Dock > Sel
 ### Verificación
 - El shader, dibujado en la GPU sobre el fondo de cada grabación, difiere del fotograma de macOS en 1,31 y 1,44 de media sobre 255 en el cristal, y en 1,26 y 1,98 en el hueco del elegido.
 - Pruebas de disposición, ratón, fundido y repintado; `glass_has_the_measured_tones` necesita una gráfica y se lanza con `--ignored`.
-- **Pendiente:** verlo en una sesión real.
+- Visto en una sesión real.
 
 ---
 
@@ -45,7 +45,7 @@ Sustituye a la «Barra clásica de iconos» (**Ajustes > Escritorio y Dock > Sel
 ### Verificación
 - En la GPU, a 1080p, 1440p y 4K, lo dibujado es idéntico a la textura (`drawn_wallpaper_is_identical_to_the_prepared_pixels`, que necesita una gráfica y se lanza con `--ignored`).
 - Foto de 5120×2698 a 4K: un 11,5 % más de nitidez (energía del gradiente) que antes.
-- **Pendiente:** verlo en una sesión real.
+- Visto en una sesión real.
 
 ---
 
