@@ -2151,3 +2151,57 @@ checkbutton.storage-info-check:disabled check {
 .link-privacy-fade {
     background-image: linear-gradient(to bottom, alpha(@view_bg_color, 0), @view_bg_color);
 }
+
+/* Compartir (sharing_sheets.rs): filas de 52 px con interruptor y ⓘ, listas y pies de hoja. */
+.sharing-row {
+    min-height: 32px;
+    padding: 10px 11px 10px 12px;
+}
+box.mui-row.sharing-access-header {
+    padding-right: 6px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    min-height: 26px;
+}
+list.sharing-list > row {
+    min-height: 0;
+}
+list.sharing-list.sharing-list-accent > row:selected label,
+list.sharing-list.sharing-list-accent > row:selected image {
+    color: @accent_fg_color;
+}
+.sharing-column-line {
+    min-width: 1px;
+    background-color: alpha(@window_fg_color, 0.1);
+}
+.sharing-plain-footer {
+    padding-top: 0;
+}
+button.mui-pill.sharing-button {
+    font-size: 13px;
+    font-weight: 400;
+}
+button.mui-pill.sharing-popup {
+    font-size: 13px;
+    font-weight: 400;
+    padding: 0 8px 0 12px;
+}
+.sharing-table-head label {
+    font-weight: 600;
+}
+label.sharing-plain-note {
+    color: @window_fg_color;
+}
+entry.sharing-entry {
+    min-height: 22px;
+    padding: 0 7px;
+    font-size: 13px;
+}
+.sharing-search {
+    min-height: 0;
+    padding: 0 9px;
+    font-size: 13px;
+}
+checkbutton.sharing-check > label {
+    margin-left: 3px;
+}

@@ -301,6 +301,13 @@ fn probe_luks_active() -> bool {
         })
 }
 
+/// Las cuentas con las que se puede entrar en este equipo: usuario y nombre completo.
+pub(crate) fn login_accounts() -> Vec<(String, String)> {
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    let (users, _) = parse_passwd_and_group(&read("/etc/passwd"), &read("/etc/group"));
+    users.into_iter().map(|u| (u.username, u.full_name)).collect()
+}
+
 fn probe_users_snapshot() -> UsersSnapshot {
     let passwd_raw = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
     let group_raw = std::fs::read_to_string("/etc/group").unwrap_or_default();

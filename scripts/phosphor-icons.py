@@ -307,6 +307,17 @@ battery-medium: battery-level-40 battery-level-50 battery-level-60
 battery-high: battery-good battery-level-70 battery-level-80 battery-level-90
 battery-full: battery battery-full battery-level-100
 battery-charging: battery-caution-charging battery-empty-charging battery-low-charging battery-good-charging battery-full-charging battery-full-charged battery-level-100-charged
+folder/fill: sharing-files
+music-notes/fill: sharing-media
+screencast/fill: sharing-screen
+arrow-circle-down: sharing-cache
+printer/fill: sharing-printers
+binoculars/fill: sharing-remote-management
+terminal-window/fill: sharing-remote-login
+scroll/fill: sharing-remote-scripts
+user/fill: sharing-user
+users/fill: sharing-group
+users-three/fill: sharing-everyone
 """
 
 

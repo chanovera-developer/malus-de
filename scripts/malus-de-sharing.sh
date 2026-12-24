@@ -6,6 +6,7 @@
 #      malus-de-sharing.sh printers on|off
 #      malus-de-sharing.sh files on USUARIO   < contraseña (1.ª línea, puede ir vacía) + carpetas
 #      malus-de-sharing.sh files off
+#      malus-de-sharing.sh hostname set NOMBRE
 #
 # Instala el paquete que falte (dnf, apt o pacman) y abre el cortafuegos (firewalld, solo la zona
 # de la red en uso, o ufw). Lo que abre queda anotado en $STATE, y al desactivar se cierra solo eso:
@@ -14,7 +15,10 @@
 # files: las carpetas van en /etc/samba/malus-de-shares.conf, que smb.conf incluye al final. Si la
 #        configuración nueva no es válida se deja la anterior.
 #
-# Sale con 10 si falta la contraseña de Samba del usuario y con 11 si no sabe instalar el paquete.
+# hostname: además de cambiar el nombre, hace que NOMBRE.local responda en la red (mDNS, con Avahi).
+#
+# Sale con 10 si falta la contraseña de Samba del usuario, con 11 si no sabe instalar el paquete y
+# con 12 si el nombre cambió pero no se pudo anunciar en la red.
 set -eu
 umask 022
 
@@ -70,7 +74,7 @@ zone() {
     firewall-cmd --get-default-zone
 }
 
-# open_firewall NOMBRE SERVICIO_FIREWALLD PUERTO_TCP
+# open_firewall NOMBRE SERVICIO_FIREWALLD PUERTO_TCP (vacío: con ufw no hace falta abrir nada)
 open_firewall() {
     mkdir -p "$STATE"
     if has firewall-cmd && firewall-cmd --state >/dev/null 2>&1; then
@@ -84,7 +88,7 @@ open_firewall() {
             firewall-cmd --permanent --zone="$z" --add-service="$2" >/dev/null
             grep -qxF "permanent $z $2" "$STATE/$1" 2>/dev/null || echo "permanent $z $2" >>"$STATE/$1"
         fi
-    elif has ufw && LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'; then
+    elif [ -n "$3" ] && has ufw && LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'; then
         if ! LC_ALL=C ufw status | grep -qE "^$3(/tcp)? +ALLOW"; then
             ufw allow "$3/tcp" comment 'Malus DE (Compartir)' >/dev/null
             echo "ufw - $3" >>"$STATE/$1"
@@ -210,6 +214,38 @@ files_off() {
     fi
 }
 
+# El nombre que Avahi anuncia ahora mismo.
+announced() {
+    busctl --system call org.freedesktop.Avahi / org.freedesktop.Avahi.Server GetHostName 2>/dev/null |
+        sed -n 's/^s "\(.*\)"$/\1/p'
+}
+
+announce() {
+    install_for avahi-daemon avahi avahi-daemon avahi
+    systemctl enable --now avahi-daemon.service >&2
+    # Avahi solo lee el nombre del equipo al arrancar. Decírselo no corta a quien lo esté usando;
+    # reiniciarlo, sí, y queda para cuando no lo acepte.
+    if [ "$(announced)" != "$1" ]; then
+        busctl --system call org.freedesktop.Avahi / org.freedesktop.Avahi.Server SetHostName s "$1" >/dev/null 2>&1 ||
+            systemctl restart avahi-daemon.service >&2
+    fi
+    # Con ufw no hace falta: sus reglas de fábrica ya dejan pasar mDNS.
+    open_firewall hostname mdns ''
+}
+
+hostname_set() {
+    case "$1" in
+        '' | -* | *- | *[!A-Za-z0-9-]*) die "hostname: $1" 2 ;;
+    esac
+    hostnamectl set-hostname "$1" >&2
+    # Sin `||`: dentro de una condición `set -e` no actuaría.
+    set +e
+    (set -e; announce "$1")
+    code=$?
+    set -e
+    [ "$code" = 0 ] || die "avahi" 12
+}
+
 case "${1:-} ${2:-}" in
     "ssh on") ssh_on ;;
     "ssh off") ssh_off ;;
@@ -217,5 +253,6 @@ case "${1:-} ${2:-}" in
     "printers off") printers_off ;;
     "files on") files_on "${3:?}" ;;
     "files off") files_off ;;
-    *) die "uso: $0 ssh|printers|files on|off" 2 ;;
+    "hostname set") hostname_set "${3:-}" ;;
+    *) die "uso: $0 ssh|printers|files on|off, hostname set NOMBRE" 2 ;;
 esac

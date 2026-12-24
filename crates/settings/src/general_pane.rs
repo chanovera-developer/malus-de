@@ -3605,11 +3605,7 @@ fn make_simple_selector<F: Fn(usize) + 'static>(
 // ============================================================================
 
 fn collect_system_info_fast() -> SystemInfoSnapshot {
-    let hostname = fs::read_to_string("/etc/hostname")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "malus-linux".to_string());
+    let hostname = crate::sharing::hostname();
 
     let product_name = fs::read_to_string("/sys/devices/virtual/dmi/id/product_name")
         .ok()

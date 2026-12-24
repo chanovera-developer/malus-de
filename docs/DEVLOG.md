@@ -4,6 +4,27 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ---
 
+## [2026-12-23] — Ajustes: el nombre del host local responde en la red
+
+Editar el nombre en **General > Compartir** cambiaba el del equipo, pero los demás seguían viendo el antiguo hasta reiniciar.
+
+### Causa
+- Avahi, que anuncia `nombre.local`, solo lee el nombre del equipo al arrancar.
+- Ajustes volvía a mostrar el nombre anterior: `glib::host_name` guarda el primero que lee.
+
+### Cambios Clave
+- `hostname set` en [`malus-de-sharing.sh`](../scripts/malus-de-sharing.sh): cambia el nombre, instala y activa Avahi si falta, le pasa el nombre nuevo sin reiniciarlo y abre mDNS en firewalld.
+- **La dirección es la real:** Compartir muestra la que Avahi anuncia, que lleva un número detrás si otro equipo ya usa el nombre. Si no se anuncia, sale el nombre sin `.local`.
+- Si el nombre cambia pero no se puede anunciar, un aviso lo explica.
+- Información lee el nombre en uso; sin `/etc/hostname` mostraba «malus-linux».
+
+### Verificación
+- Avahi real en una red aislada con un segundo equipo simulado: antes, `nuevo.local` no respondía; ahora sí, y `viejo.local` deja de hacerlo.
+- 3 pruebas nuevas, dos de ellas ejecutan el script con programas simulados.
+- **Pendiente:** cambiarlo en un equipo real. «Usar nombre de host global dinámico» sigue `por implementar`.
+
+---
+
 ## [2026-12-23] — Ajustes: los botones ⓘ, como los de macOS
 
 - **`button::info(ayuda)`** en el framework ([`button.rs`](../crates/ui/src/button.rs)): el ⓘ de 20 px va en gris, no cambia al pasar el ratón y se oscurece solo mientras se pulsa. El gris y el trazo están medidos sobre una captura de macOS Tahoe.
@@ -12,6 +33,28 @@ Registro cronológico y técnico del avance de ingeniería, hitos, experimentos,
 
 ### Verificación
 - Estados normal, ratón encima, pulsado, con foco y desactivado en capturas aisladas, en claro y en oscuro. Bluetooth y VPN no se han visto: hacen falta dispositivos y perfiles.
+
+---
+
+## [2026-12-23] — Ajustes: Compartir con el diseño de macOS Tahoe
+
+La lista y las hojas de **General > Compartir** siguen ahora las capturas de macOS Tahoe. Solo cambia el diseño: funcionan los mismos servicios que antes.
+
+### Cambios Clave
+- **Lista completa:** diez servicios en tres grupos, más el nombre del equipo. Cada uno tiene insignia, interruptor y botón de información ([`sharing_pane.rs`](../crates/settings/src/sharing_pane.rs)).
+- **Una hoja por servicio**, con sus opciones y el selector de usuarios ([`sharing_details.rs`](../crates/settings/src/sharing_details.rs)). Las piezas comunes están en [`sharing_sheets.rs`](../crates/settings/src/sharing_sheets.rs).
+- **«Por implementar»** en todo lo que aún no hace nada, con el control desactivado. Sustituye al criterio anterior de quitar el interruptor.
+- **Carpetas compartidas:** añadir, quitar o cambiar permisos se aplica junto al pulsar «Listo», con una sola autorización.
+- **11 iconos nuevos de Phosphor** (`sharing-*-symbolic`). Se copian al iniciar sesión.
+
+### Diferencias con macOS
+- Archivos y Sesión remota muestran la dirección para entrar desde otro equipo.
+- Compartir Internet tiene un botón propio para el nombre y la contraseña de la red Wi-Fi.
+
+### Verificación
+- Todas las hojas, comparadas con las capturas en modo claro; seis de ellas, también en oscuro.
+- Con servicios simulados: activar y desactivar archivos, cambiar el permiso de una carpeta, desactivar SSH, cambiar el nombre del equipo y el aviso de Internet por Wi-Fi.
+- **Pendiente:** probarlo con los servicios reales y entrar desde otro equipo.
 
 ---
 

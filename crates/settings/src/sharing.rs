@@ -132,18 +132,17 @@ pub(crate) struct Status {
     pub internet: bool,
     pub shares: Vec<Share>,
     pub hostname: String,
-    /// `equipo.local` si Avahi lo anuncia; si no, la IP.
+    /// `equipo.local`, tal como Avahi lo anuncia en la red. Puede llevar un número detrás si otro
+    /// equipo ya usa el nombre. `None` si no se anuncia.
+    pub local_name: Option<String>,
+    /// Con qué entrar desde otro equipo: `local_name` o, si no hay, la IP.
     pub address: String,
 }
 
 pub(crate) fn load_status() -> Status {
-    let hostname = glib::host_name().to_string();
-    let short = hostname.split('.').next().unwrap_or_default().to_string();
-    let address = if unit_active(&["avahi-daemon.service"]) {
-        format!("{short}.local")
-    } else {
-        local_ip().unwrap_or_else(|| short.clone())
-    };
+    let short = hostname().split('.').next().unwrap_or_default().to_string();
+    let local_name = announced_name();
+    let address = local_name.clone().or_else(local_ip).unwrap_or_else(|| short.clone());
     let tcp = ["/proc/net/tcp", "/proc/net/tcp6"].map(|p| std::fs::read_to_string(p).unwrap_or_default()).concat();
     Status {
         files: Service { active: unit_active(&["smb.service", "smbd.service"]), installed: installed("smbd") },
@@ -158,8 +157,34 @@ pub(crate) fn load_status() -> Status {
             .is_ok_and(|out| out.lines().any(|l| l.trim() == HOTSPOT_UUID)),
         shares: load_shares(),
         hostname: short,
+        local_name,
         address,
     }
+}
+
+/// El nombre del equipo ahora mismo. `glib::host_name` no vale: guarda el primero que lee.
+pub(crate) fn hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|name| name.trim().to_string())
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| glib::host_name().to_string())
+}
+
+fn announced_name() -> Option<String> {
+    // Preguntar por D-Bus arrancaría Avahi si está parado.
+    if !unit_active(&["avahi-daemon.service"]) {
+        return None;
+    }
+    let args = ["--system", "call", "org.freedesktop.Avahi", "/", "org.freedesktop.Avahi.Server", "GetHostNameFqdn"];
+    let out = Command::new("busctl").args(args).output().ok().filter(|out| out.status.success())?;
+    parse_busctl_string(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `s "equipo.local"` → `equipo.local`.
+fn parse_busctl_string(reply: &str) -> Option<String> {
+    let name = reply.trim().strip_prefix("s \"")?.strip_suffix('"')?;
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Alguna de las unidades está en marcha (`is-active` acepta varias y basta con una).
@@ -213,6 +238,8 @@ pub(crate) enum Failure {
     Cancelled,
     /// Samba aún no tiene contraseña para este usuario.
     NeedsPassword,
+    /// El nombre cambió, pero `nombre.local` no responde en la red.
+    NotAnnounced,
     Message(String),
 }
 
@@ -224,6 +251,7 @@ impl Failure {
             Some(126) | Some(127) => Self::Cancelled,
             Some(10) => Self::NeedsPassword,
             Some(11) => Self::Message(tf("settings_general.sharing_err_package", &[("package", last)])),
+            Some(12) => Self::NotAnnounced,
             _ => Self::Message(last.to_string()),
         }
     }
@@ -286,11 +314,12 @@ pub(crate) fn valid_hostname(name: &str) -> bool {
         && !name.ends_with('-')
 }
 
+/// Cambia el nombre del equipo y hace que `nombre.local` responda en la red.
 pub(crate) fn set_hostname(name: &str) -> Outcome {
     if !valid_hostname(name) {
         return Err(Failure::Message(name.to_string()));
     }
-    pkexec(&["hostnamectl", "set-hostname", "--", name], "")
+    run_script(&["hostname", "set", name], "")
 }
 
 /// Cumple lo que pide Samba en una línea de la entrada estándar y un mínimo razonable: con ella
@@ -311,6 +340,19 @@ pub(crate) enum HotspotBlock {
     NoDnsmasq,
 }
 
+impl HotspotBlock {
+    /// Clave del texto que lo explica.
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::NoWifi => "settings_general.sharing_internet_no_wifi",
+            Self::NoAccessPointMode => "settings_general.sharing_internet_no_ap",
+            Self::NoInternet => "settings_general.sharing_internet_no_uplink",
+            Self::InternetIsWifi => "settings_general.sharing_internet_is_wifi",
+            Self::NoDnsmasq => "settings_general.sharing_internet_no_dnsmasq",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Hotspot {
     pub ssid: String,
@@ -318,6 +360,8 @@ pub(crate) struct Hotspot {
     /// Nombre de la conexión que se comparte.
     pub uplink: String,
     pub wifi: String,
+    /// Las tarjetas de red por cable que no traen la conexión que se comparte.
+    pub wired: Vec<String>,
     pub block: Option<HotspotBlock>,
 }
 
@@ -387,7 +431,7 @@ pub(crate) fn load_hotspot() -> Hotspot {
         ..Default::default()
     };
     if hotspot.ssid.is_empty() {
-        hotspot.ssid = glib::host_name().chars().take(32).collect();
+        hotspot.ssid = hostname().chars().take(32).collect();
     }
     if hotspot.password.is_empty() {
         hotspot.password = random_password();
@@ -405,6 +449,11 @@ pub(crate) fn load_hotspot() -> Hotspot {
         }
         Err(block) => hotspot.block = Some(block),
     }
+    hotspot.wired = devices
+        .into_iter()
+        .filter(|d| d.kind == "ethernet" && (d.connection.is_empty() || d.connection != hotspot.uplink))
+        .map(|d| d.name)
+        .collect();
     hotspot
 }
 
@@ -608,7 +657,16 @@ mod tests {
     fn exit_codes_say_what_happened() {
         assert_eq!(Failure::from_exit(Some(126), ""), Failure::Cancelled);
         assert_eq!(Failure::from_exit(Some(10), "smbpasswd"), Failure::NeedsPassword);
+        assert_eq!(Failure::from_exit(Some(12), "avahi"), Failure::NotAnnounced);
         assert_eq!(Failure::from_exit(Some(1), "uno\ndos\n\n"), Failure::Message("dos".into()));
+    }
+
+    #[test]
+    fn reads_the_name_announced_by_avahi() {
+        assert_eq!(parse_busctl_string("s \"ana-2.local\"\n").as_deref(), Some("ana-2.local"));
+        assert_eq!(parse_busctl_string("s \"\"\n"), None);
+        assert_eq!(parse_busctl_string(""), None);
+        assert!(!hostname().is_empty() && !hostname().contains('\n'));
     }
 
     /// El script con programas simulados: cada uno apunta en `log` cómo lo llamaron.
@@ -752,6 +810,57 @@ mod tests {
         assert!(log.contains("lpadmin -p HP_Laser -o printer-is-shared=true"), "{log}");
         let (_, log) = sandbox.run(&["printers", "off"], "");
         assert!(log.contains("cupsctl --no-share-printers") && !log.contains("disable"), "{log}");
+    }
+
+    /// Avahi simulado: anuncia lo que haya en `anunciado` y acepta otro nombre salvo que exista `terco`.
+    fn fake_avahi(sandbox: &Sandbox, announced: &str) {
+        sandbox.fake("hostnamectl", "");
+        sandbox.fake("avahi-daemon", "");
+        std::fs::write(sandbox.root.join("anunciado"), announced).unwrap();
+        sandbox.fake(
+            "busctl",
+            r#"case "$6" in GetHostName) printf 's "%s"\n' "$(cat "$ROOT/anunciado")";; SetHostName) [ ! -f "$ROOT/terco" ] && echo "$8" >"$ROOT/anunciado";; esac"#,
+        );
+    }
+
+    #[test]
+    fn script_changes_the_name_and_announces_it() {
+        let sandbox = Sandbox::new("nombre");
+        fake_avahi(&sandbox, "viejo");
+        let (code, log) = sandbox.run(&["hostname", "set", "nuevo"], "");
+        assert_eq!(code, 0, "{log}");
+        assert!(log.contains("hostnamectl set-hostname nuevo\n"), "{log}");
+        assert!(log.contains("systemctl enable --now avahi-daemon.service"), "{log}");
+        assert_eq!(sandbox.read("anunciado").trim(), "nuevo");
+        assert!(!log.contains("restart"), "{log}");
+        assert!(log.contains("--add-service=mdns"), "{log}");
+
+        // Si ya lo anuncia no se le dice nada; si no acepta el nombre, se reinicia.
+        let (_, log) = sandbox.run(&["hostname", "set", "nuevo"], "");
+        assert!(!log.contains("SetHostName") && !log.contains("restart"), "{log}");
+        std::fs::write(sandbox.root.join("terco"), "").unwrap();
+        let (code, log) = sandbox.run(&["hostname", "set", "otro"], "");
+        assert_eq!(code, 0, "{log}");
+        assert!(log.contains("systemctl restart avahi-daemon.service"), "{log}");
+    }
+
+    #[test]
+    fn script_says_when_the_new_name_is_not_announced() {
+        let sandbox = Sandbox::new("nombre-sin-avahi");
+        sandbox.fake("hostnamectl", "");
+        let (code, log) = sandbox.run(&["hostname", "set", "nuevo"], "");
+        assert_eq!(code, 12, "{log}");
+        assert!(log.contains("hostnamectl set-hostname nuevo\n"), "{log}");
+
+        // Un nombre no válido, o un fallo al cambiarlo, no llega a Avahi.
+        for bad in ["", "-a", "a-", "a b", "a;b", "a.b", "ñ"] {
+            let (code, log) = sandbox.run(&["hostname", "set", bad], "");
+            assert!(code != 0 && !log.contains("hostnamectl"), "{bad}: {code} {log}");
+        }
+        fake_avahi(&sandbox, "viejo");
+        sandbox.fake("hostnamectl", "exit 1");
+        let (code, log) = sandbox.run(&["hostname", "set", "nuevo"], "");
+        assert!(code != 0 && code != 12 && !log.contains("busctl"), "{code} {log}");
     }
 
     #[test]
